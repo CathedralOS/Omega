@@ -127,6 +127,16 @@ public data GroupWorkspace {
     group_output_count: u64;
 }
 
+data GroupSliceCounts [copy] {
+    node_count: u64;
+    input_count: u64;
+    orig_count: u64;
+    placed_count: u64;
+    demand_count: u64;
+    member_count: u64;
+    group_output_count: u64;
+}
+
 machine word_equal(
     left: GroupWord,
     right: GroupWord
@@ -222,30 +232,31 @@ machine find_existing_node_loop(
 }
 
 machine intern_term_node(
-    ws: @mutable GroupWorkspace,
+    nodes: @mutable [GroupTermNode],
+    node_count: @mutable u64,
     node: GroupTermNode
 ) -> GroupEvalStepResult {
-    let found: u64 = find_existing_node_loop(@ws.nodes[..], ws.node_count, node, 0u64);
-    match found < ws.node_count {
+    let cur_count: u64 = $node_count;
+    let found: u64 = find_existing_node_loop(@nodes[..], cur_count, node, 0u64);
+    match found < cur_count {
         true -> GroupEvalStepResult {
                 status: GROUP_STATUS_OK,
                 word: GroupWord { kind: WORD_KIND_OPERATION, value: found },
                 price: 0u32
             },
         false ->
-            match ws.node_count < GROUP_MAX_ITEMS {
+            match cur_count < nodes.length {
                 false -> GroupEvalStepResult {
                         status: GROUP_STATUS_CAPACITY_EXCEEDED,
                         word: GroupWord { kind: WORD_KIND_BITS, value: 0u64 },
                         price: 0u32
                     },
                 true -> {
-                    let write_index: u64 = ws.node_count;
-                    ws.nodes[write_index] = node;
-                    ws.node_count = write_index + 1u64;
+                    nodes[cur_count] = node;
+                    $node_count = cur_count + 1u64;
                     GroupEvalStepResult {
                         status: GROUP_STATUS_OK,
-                        word: GroupWord { kind: WORD_KIND_OPERATION, value: write_index },
+                        word: GroupWord { kind: WORD_KIND_OPERATION, value: cur_count },
                         price: 0u32
                     }
                 }
@@ -254,7 +265,8 @@ machine intern_term_node(
 }
 
 machine mask_group_word(
-    ws: @mutable GroupWorkspace,
+    nodes: @[GroupTermNode],
+    node_count: u64,
     input_word: GroupWord,
     width: u8
 ) -> GroupEvalStepResult {
@@ -266,9 +278,9 @@ machine mask_group_word(
                 price: 0u32
             },
         false ->
-            match input_word.kind == WORD_KIND_OPERATION && input_word.value < ws.node_count && input_word.value < GROUP_MAX_ITEMS {
+            match input_word.kind == WORD_KIND_OPERATION && input_word.value < node_count && input_word.value < nodes.length {
                 true -> {
-                    let node: GroupTermNode = ws.nodes[input_word.value];
+                    let node: GroupTermNode = nodes[input_word.value];
                     let ok_select: bool = node.op_kind == GOP_SELECT && node.left.kind == WORD_KIND_BITS && node.right.kind == WORD_KIND_BITS
                         && (node.left.value | node.right.value) <= mask;
                     match ok_select {
@@ -300,7 +312,8 @@ machine wrapping_sub_u64(
 
 // 1:1 port of `groups.rs::Terms::operation`.
 machine eval_group_operation(
-    ws: @mutable GroupWorkspace,
+    nodes: @mutable [GroupTermNode],
+    node_count: @mutable u64,
     target_is_x86: bool,
     row: GroupInstRow,
     arg0: GroupWord,
@@ -324,7 +337,7 @@ machine eval_group_operation(
                         true -> 8u8,
                         false -> 16u8
                     };
-                    let masked: GroupEvalStepResult = mask_group_word(ws, arg0, w);
+                    let masked: GroupEvalStepResult = mask_group_word(@nodes[..], $node_count, arg0, w);
                     match masked.status != GROUP_STATUS_OK {
                         true -> masked,
                         false -> GroupEvalStepResult {
@@ -364,7 +377,8 @@ machine eval_group_operation(
                                             },
                                         false -> {
                                             let interned: GroupEvalStepResult = intern_term_node(
-                                                ws,
+                                                nodes,
+                                                node_count,
                                                 GroupTermNode {
                                                     op_kind: GOP_SELECT,
                                                     op_param: row.op_param,
@@ -387,7 +401,7 @@ machine eval_group_operation(
                                     match row.inst_kind == GINST_BITWISE_AND_MASK && !target_is_x86 && row.read_count == 1u8 && row.op_param >= 1u8
                                             && row.op_param <= 63u8 {
                                         true -> {
-                                            let masked: GroupEvalStepResult = mask_group_word(ws, arg0, row.op_param);
+                                            let masked: GroupEvalStepResult = mask_group_word(@nodes[..], $node_count, arg0, row.op_param);
                                             match masked.status != GROUP_STATUS_OK {
                                                 true -> masked,
                                                 false -> GroupEvalStepResult { status: GROUP_STATUS_OK, word: masked.word, price: 4u32 }
@@ -424,7 +438,8 @@ machine eval_group_operation(
                                                                         true -> GroupEvalStepResult { status: GROUP_STATUS_OK, word: arg0, price: 4u32 },
                                                                         false -> {
                                                                             let interned: GroupEvalStepResult = intern_term_node(
-                                                                                ws,
+                                                                                nodes,
+                                                                                node_count,
                                                                                 GroupTermNode {
                                                                                     op_kind: GOP_OR_SHIFT,
                                                                                     op_param: row.op_param,
@@ -453,7 +468,8 @@ machine eval_group_operation(
                                                                         false -> GOP_SUBTRACT
                                                                     };
                                                                     let interned: GroupEvalStepResult = intern_term_node(
-                                                                        ws,
+                                                                        nodes,
+                                                                        node_count,
                                                                         GroupTermNode {
                                                                             op_kind: op_code,
                                                                             op_param: 0u8,
@@ -486,7 +502,8 @@ machine eval_group_operation(
                                                                                             },
                                                                                         false -> {
                                                                                             let interned: GroupEvalStepResult = intern_term_node(
-                                                                                                ws,
+                                                                                                nodes,
+                                                                                                node_count,
                                                                                                 GroupTermNode {
                                                                                                     op_kind: GOP_SUBTRACT,
                                                                                                     op_param: 0u8,
@@ -558,8 +575,12 @@ machine copy_state_loop(
     }
 }
 
-machine evaluate_into_orig_loop(
-    ws: @mutable GroupWorkspace,
+machine evaluate_into_state_loop(
+    nodes: @mutable [GroupTermNode],
+    node_count: @mutable u64,
+    state_regs: @mutable [u32],
+    state_words: @mutable [GroupWord],
+    state_count: @mutable u64,
     target_is_x86: bool,
     instructions: @[GroupInstRow],
     inst_index: u64
@@ -570,105 +591,53 @@ machine evaluate_into_orig_loop(
     match inst_index < instructions.length {
         false -> GROUP_STATUS_OK,
         true -> {
+            let cur_count: u64 = $state_count;
             let row: GroupInstRow = instructions[inst_index];
             let r0_pos: u64 = match row.read_count >= 1u8 {
-                true -> find_state_reg_loop(@ws.orig_regs[..], ws.orig_count, row.read0, 0u64),
+                true -> find_state_reg_loop(@state_regs[..], cur_count, row.read0, 0u64),
                 false -> 0u64
             };
             let r1_pos: u64 = match row.read_count >= 2u8 {
-                true -> find_state_reg_loop(@ws.orig_regs[..], ws.orig_count, row.read1, 0u64),
+                true -> find_state_reg_loop(@state_regs[..], cur_count, row.read1, 0u64),
                 false -> 0u64
             };
-            let args_missing: bool = (row.read_count >= 1u8 && r0_pos >= ws.orig_count) || (row.read_count >= 2u8 && r1_pos >= ws.orig_count);
+            let args_missing: bool = (row.read_count >= 1u8 && r0_pos >= cur_count) || (row.read_count >= 2u8 && r1_pos >= cur_count);
             match args_missing {
                 true -> GROUP_STATUS_MISSING_INPUT,
                 false -> {
-                    let arg0: GroupWord = match row.read_count >= 1u8 && r0_pos < GROUP_MAX_ITEMS {
-                        true -> ws.orig_words[r0_pos],
+                    let arg0: GroupWord = match row.read_count >= 1u8 && r0_pos < state_words.length {
+                        true -> state_words[r0_pos],
                         false -> GroupWord { kind: WORD_KIND_BITS, value: 0u64 }
                     };
-                    let arg1: GroupWord = match row.read_count >= 2u8 && r1_pos < GROUP_MAX_ITEMS {
-                        true -> ws.orig_words[r1_pos],
+                    let arg1: GroupWord = match row.read_count >= 2u8 && r1_pos < state_words.length {
+                        true -> state_words[r1_pos],
                         false -> GroupWord { kind: WORD_KIND_BITS, value: 0u64 }
                     };
-                    let step: GroupEvalStepResult = eval_group_operation(ws, target_is_x86, row, arg0, arg1);
+                    let step: GroupEvalStepResult = eval_group_operation(nodes, node_count, target_is_x86, row, arg0, arg1);
                     match step.status != GROUP_STATUS_OK {
                         true -> step.status,
                         false -> {
                             let expect_clobber: bool = target_is_x86 && row.inst_kind == GINST_EXACT_SUB_REG;
-                            let dup_def: bool = find_state_reg_loop(@ws.orig_regs[..], ws.orig_count, row.destination, 0u64) < ws.orig_count;
+                            let dup_def: bool = find_state_reg_loop(@state_regs[..], cur_count, row.destination, 0u64) < cur_count;
                             match !row.has_bytes || row.encoded_bytes != step.price || row.clobbers_flags != expect_clobber || dup_def {
                                 true -> GROUP_STATUS_BAD_COST_EFFECT_OR_DEF,
                                 false ->
-                                    match ws.orig_count < GROUP_MAX_ITEMS {
+                                    match cur_count < state_regs.length && cur_count < state_words.length {
                                         false -> GROUP_STATUS_CAPACITY_EXCEEDED,
                                         true -> {
-                                            let dst_pos: u64 = ws.orig_count;
-                                            ws.orig_regs[dst_pos] = row.destination;
-                                            ws.orig_words[dst_pos] = step.word;
-                                            ws.orig_count = dst_pos + 1u64;
-                                            evaluate_into_orig_loop(ws, target_is_x86, instructions, inst_index + 1u64)
-                                        }
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine evaluate_into_placed_loop(
-    ws: @mutable GroupWorkspace,
-    target_is_x86: bool,
-    instructions: @[GroupInstRow],
-    inst_index: u64
-) -> u8
-    requires inst_index <= instructions.length
-    terminates by instructions.length - inst_index
-{
-    match inst_index < instructions.length {
-        false -> GROUP_STATUS_OK,
-        true -> {
-            let row: GroupInstRow = instructions[inst_index];
-            let r0_pos: u64 = match row.read_count >= 1u8 {
-                true -> find_state_reg_loop(@ws.placed_regs[..], ws.placed_count, row.read0, 0u64),
-                false -> 0u64
-            };
-            let r1_pos: u64 = match row.read_count >= 2u8 {
-                true -> find_state_reg_loop(@ws.placed_regs[..], ws.placed_count, row.read1, 0u64),
-                false -> 0u64
-            };
-            let args_missing: bool = (row.read_count >= 1u8 && r0_pos >= ws.placed_count) || (row.read_count >= 2u8 && r1_pos >= ws.placed_count);
-            match args_missing {
-                true -> GROUP_STATUS_MISSING_INPUT,
-                false -> {
-                    let arg0: GroupWord = match row.read_count >= 1u8 && r0_pos < GROUP_MAX_ITEMS {
-                        true -> ws.placed_words[r0_pos],
-                        false -> GroupWord { kind: WORD_KIND_BITS, value: 0u64 }
-                    };
-                    let arg1: GroupWord = match row.read_count >= 2u8 && r1_pos < GROUP_MAX_ITEMS {
-                        true -> ws.placed_words[r1_pos],
-                        false -> GroupWord { kind: WORD_KIND_BITS, value: 0u64 }
-                    };
-                    let step: GroupEvalStepResult = eval_group_operation(ws, target_is_x86, row, arg0, arg1);
-                    match step.status != GROUP_STATUS_OK {
-                        true -> step.status,
-                        false -> {
-                            let expect_clobber: bool = target_is_x86 && row.inst_kind == GINST_EXACT_SUB_REG;
-                            let dup_def: bool = find_state_reg_loop(@ws.placed_regs[..], ws.placed_count, row.destination, 0u64) < ws.placed_count;
-                            match !row.has_bytes || row.encoded_bytes != step.price || row.clobbers_flags != expect_clobber || dup_def {
-                                true -> GROUP_STATUS_BAD_COST_EFFECT_OR_DEF,
-                                false ->
-                                    match ws.placed_count < GROUP_MAX_ITEMS {
-                                        false -> GROUP_STATUS_CAPACITY_EXCEEDED,
-                                        true -> {
-                                            let dst_pos: u64 = ws.placed_count;
-                                            ws.placed_regs[dst_pos] = row.destination;
-                                            ws.placed_words[dst_pos] = step.word;
-                                            ws.placed_count = dst_pos + 1u64;
-                                            evaluate_into_placed_loop(ws, target_is_x86, instructions, inst_index + 1u64)
+                                            state_regs[cur_count] = row.destination;
+                                            state_words[cur_count] = step.word;
+                                            $state_count = cur_count + 1u64;
+                                            evaluate_into_state_loop(
+                                                nodes,
+                                                node_count,
+                                                state_regs,
+                                                state_words,
+                                                state_count,
+                                                target_is_x86,
+                                                instructions,
+                                                inst_index + 1u64
+                                            )
                                         }
                                     }
                             }
@@ -722,13 +691,16 @@ machine maybe_record_external_input(
     original: @[GroupInstRow],
     premises: @[GroupPremiseLiteral],
     source_reg: u32,
-    ws: @mutable GroupWorkspace
+    input_regs: @mutable [u32],
+    input_words: @mutable [GroupWord],
+    input_count: @mutable u64
 ) -> u8 {
-    let already: bool = find_state_reg_loop(@ws.input_regs[..], ws.input_count, source_reg, 0u64) < ws.input_count;
+    let cur_count: u64 = $input_count;
+    let already: bool = find_state_reg_loop(@input_regs[..], cur_count, source_reg, 0u64) < cur_count;
     match already || orig_defines_reg_loop(original, source_reg, 0u64) {
         true -> GROUP_STATUS_OK,
         false ->
-            match ws.input_count < GROUP_MAX_ITEMS {
+            match cur_count < input_regs.length && cur_count < input_words.length {
                 false -> GROUP_STATUS_CAPACITY_EXCEEDED,
                 true -> {
                     let prem_idx: u64 = find_premise_literal_loop(premises, source_reg, 0u64);
@@ -736,10 +708,9 @@ machine maybe_record_external_input(
                         true -> GroupWord { kind: WORD_KIND_BITS, value: premises[prem_idx].bits },
                         false -> GroupWord { kind: WORD_KIND_INPUT, value: source_reg as u64 }
                     };
-                    let write_pos: u64 = ws.input_count;
-                    ws.input_regs[write_pos] = source_reg;
-                    ws.input_words[write_pos] = word;
-                    ws.input_count = write_pos + 1u64;
+                    input_regs[cur_count] = source_reg;
+                    input_words[cur_count] = word;
+                    $input_count = cur_count + 1u64;
                     GROUP_STATUS_OK
                 }
             }
@@ -750,7 +721,9 @@ machine discover_inputs_loop(
     original: @[GroupInstRow],
     premises: @[GroupPremiseLiteral],
     inst_index: u64,
-    ws: @mutable GroupWorkspace
+    input_regs: @mutable [u32],
+    input_words: @mutable [GroupWord],
+    input_count: @mutable u64
 ) -> u8
     requires inst_index <= original.length
     terminates by original.length - inst_index
@@ -760,19 +733,19 @@ machine discover_inputs_loop(
         true -> {
             let row: GroupInstRow = original[inst_index];
             let s0: u8 = match row.read_count >= 1u8 {
-                true -> maybe_record_external_input(original, premises, row.read0, ws),
+                true -> maybe_record_external_input(original, premises, row.read0, input_regs, input_words, input_count),
                 false -> GROUP_STATUS_OK
             };
             match s0 != GROUP_STATUS_OK {
                 true -> s0,
                 false -> {
                     let s1: u8 = match row.read_count >= 2u8 {
-                        true -> maybe_record_external_input(original, premises, row.read1, ws),
+                        true -> maybe_record_external_input(original, premises, row.read1, input_regs, input_words, input_count),
                         false -> GROUP_STATUS_OK
                     };
                     match s1 != GROUP_STATUS_OK {
                         true -> s1,
-                        false -> discover_inputs_loop(original, premises, inst_index + 1u64, ws)
+                        false -> discover_inputs_loop(original, premises, inst_index + 1u64, input_regs, input_words, input_count)
                     }
                 }
             }
@@ -812,7 +785,7 @@ machine count_word_matches_loop(
     match slot_index < count && slot_index < words.length {
         false -> acc,
         true -> {
-            let next_acc: u64 = match word_equal(words[slot_index], target_word) && acc < GROUP_MAX_ITEMS {
+            let next_acc: u64 = match word_equal(words[slot_index], target_word) && acc < 18446744073709551615u64 {
                 true -> acc + 1u64,
                 false -> acc
             };
@@ -829,28 +802,27 @@ machine collect_group_members_loop(
     slot_index: u64,
     members: @mutable [u32],
     member_count: @mutable u64
-)
+) -> u8
     requires slot_index <= input_count
     terminates by input_count - slot_index
 {
-    transition slot_index < input_count && slot_index < input_regs.length && slot_index < input_words.length {
-        true -> {
+    match slot_index < input_count && slot_index < input_regs.length && slot_index < input_words.length {
+        false -> GROUP_STATUS_OK,
+        true ->
             match word_equal(input_words[slot_index], target_word) {
+                false -> collect_group_members_loop(input_regs, input_words, input_count, target_word, slot_index + 1u64, members, member_count),
                 true -> {
                     let pos: u64 = $member_count;
                     match pos < members.length {
+                        false -> GROUP_STATUS_CAPACITY_EXCEEDED,
                         true -> {
                             members[pos] = input_regs[slot_index];
                             $member_count = pos + 1u64;
-                        },
-                        _ -> {}
-                    };
-                },
-                _ -> {}
-            };
-            collect_group_members_loop(input_regs, input_words, input_count, target_word, slot_index + 1u64, members, member_count)
-        },
-        _ -> {}
+                            collect_group_members_loop(input_regs, input_words, input_count, target_word, slot_index + 1u64, members, member_count)
+                        }
+                    }
+                }
+            }
     }
 }
 
@@ -968,16 +940,17 @@ machine stable_partition_direct_loop(
 }
 
 machine find_unique_shared_group_loop(
-    ws: @mutable GroupWorkspace,
+    input_words: @[GroupWord],
+    input_count: u64,
     slot_index: u64,
     found_any: bool,
     found_bits: u64,
     out_bits: @mutable u64
 ) -> u8
-    requires slot_index <= ws.input_count
-    terminates by ws.input_count - slot_index
+    requires slot_index <= input_count
+    terminates by input_count - slot_index
 {
-    match slot_index < ws.input_count && slot_index < GROUP_MAX_ITEMS {
+    match slot_index < input_count && slot_index < input_words.length {
         false ->
             match found_any {
                 true -> {
@@ -987,17 +960,17 @@ machine find_unique_shared_group_loop(
                 false -> GROUP_STATUS_NO_SHARED_GROUP
             },
         true -> {
-            let w: GroupWord = ws.input_words[slot_index];
-            match w.kind != WORD_KIND_BITS || word_seen_before_loop(@ws.input_words[..], slot_index, w, 0u64) {
-                true -> find_unique_shared_group_loop(ws, slot_index + 1u64, found_any, found_bits, out_bits),
+            let w: GroupWord = input_words[slot_index];
+            match w.kind != WORD_KIND_BITS || word_seen_before_loop(input_words, slot_index, w, 0u64) {
+                true -> find_unique_shared_group_loop(input_words, input_count, slot_index + 1u64, found_any, found_bits, out_bits),
                 false -> {
-                    let hits: u64 = count_word_matches_loop(@ws.input_words[..], ws.input_count, w, 0u64, 0u64);
+                    let hits: u64 = count_word_matches_loop(input_words, input_count, w, 0u64, 0u64);
                     match hits < 2u64 {
-                        true -> find_unique_shared_group_loop(ws, slot_index + 1u64, found_any, found_bits, out_bits),
+                        true -> find_unique_shared_group_loop(input_words, input_count, slot_index + 1u64, found_any, found_bits, out_bits),
                         false ->
                             match found_any {
                                 true -> GROUP_STATUS_MULTIPLE_SHARED_GROUPS,
-                                false -> find_unique_shared_group_loop(ws, slot_index + 1u64, true, w.value, out_bits)
+                                false -> find_unique_shared_group_loop(input_words, input_count, slot_index + 1u64, true, w.value, out_bits)
                             }
                     }
                 }
@@ -1207,7 +1180,12 @@ machine count_internal_reads_loop(
 machine collect_demands_loop(
     original: @[GroupInstRow],
     inst_index: u64,
-    ws: @mutable GroupWorkspace
+    orig_regs: @[u32],
+    orig_words: @[GroupWord],
+    orig_count: u64,
+    demand_regs: @mutable [u32],
+    demand_words: @mutable [GroupWord],
+    demand_count: @mutable u64
 ) -> u8
     requires inst_index <= original.length
     terminates by original.length - inst_index
@@ -1218,22 +1196,32 @@ machine collect_demands_loop(
             let row: GroupInstRow = original[inst_index];
             let internal_uses: u32 = count_internal_reads_loop(original, row.destination, 0u64, 0u32);
             match row.uses > internal_uses {
-                false -> collect_demands_loop(original, inst_index + 1u64, ws),
+                false -> collect_demands_loop(original, inst_index + 1u64, orig_regs, orig_words, orig_count, demand_regs, demand_words, demand_count),
                 true -> {
-                    let pos: u64 = find_state_reg_loop(@ws.orig_regs[..], ws.orig_count, row.destination, 0u64);
-                    match pos < ws.orig_count && pos < GROUP_MAX_ITEMS {
+                    let pos: u64 = find_state_reg_loop(orig_regs, orig_count, row.destination, 0u64);
+                    match pos < orig_count && pos < orig_words.length {
                         false -> GROUP_STATUS_MISSING_INPUT,
-                        true ->
-                            match ws.demand_count < GROUP_MAX_ITEMS {
+                        true -> {
+                            let d_pos: u64 = $demand_count;
+                            match d_pos < demand_regs.length && d_pos < demand_words.length {
                                 false -> GROUP_STATUS_CAPACITY_EXCEEDED,
                                 true -> {
-                                    let d_pos: u64 = ws.demand_count;
-                                    ws.demand_regs[d_pos] = row.destination;
-                                    ws.demand_words[d_pos] = ws.orig_words[pos];
-                                    ws.demand_count = d_pos + 1u64;
-                                    collect_demands_loop(original, inst_index + 1u64, ws)
+                                    demand_regs[d_pos] = row.destination;
+                                    demand_words[d_pos] = orig_words[pos];
+                                    $demand_count = d_pos + 1u64;
+                                    collect_demands_loop(
+                                        original,
+                                        inst_index + 1u64,
+                                        orig_regs,
+                                        orig_words,
+                                        orig_count,
+                                        demand_regs,
+                                        demand_words,
+                                        demand_count
+                                    )
                                 }
                             }
+                        }
                     }
                 }
             }
@@ -1242,24 +1230,38 @@ machine collect_demands_loop(
 }
 
 machine verify_demands_match_placed_loop(
-    ws: @mutable GroupWorkspace,
+    demand_regs: @[u32],
+    demand_words: @[GroupWord],
+    demand_count: u64,
+    placed_regs: @[u32],
+    placed_words: @[GroupWord],
+    placed_count: u64,
     demand_index: u64
 ) -> u8
-    requires demand_index <= ws.demand_count
-    terminates by ws.demand_count - demand_index
+    requires demand_index <= demand_count
+    terminates by demand_count - demand_index
 {
-    match demand_index < ws.demand_count && demand_index < GROUP_MAX_ITEMS {
+    match demand_index < demand_count && demand_index < demand_regs.length && demand_index < demand_words.length {
         false -> GROUP_STATUS_OK,
         true -> {
-            let reg: u32 = ws.demand_regs[demand_index];
-            let expected: GroupWord = ws.demand_words[demand_index];
-            let pos: u64 = find_state_reg_loop(@ws.placed_regs[..], ws.placed_count, reg, 0u64);
-            match pos < ws.placed_count && pos < GROUP_MAX_ITEMS {
+            let reg: u32 = demand_regs[demand_index];
+            let expected: GroupWord = demand_words[demand_index];
+            let pos: u64 = find_state_reg_loop(placed_regs, placed_count, reg, 0u64);
+            match pos < placed_count && pos < placed_words.length {
                 false -> GROUP_STATUS_MISSING_INPUT,
                 true ->
-                    match word_equal(ws.placed_words[pos], expected) {
+                    match word_equal(placed_words[pos], expected) {
                         false -> GROUP_STATUS_CHANGED_OUTPUT,
-                        true -> verify_demands_match_placed_loop(ws, demand_index + 1u64)
+                        true ->
+                            verify_demands_match_placed_loop(
+                                demand_regs,
+                                demand_words,
+                                demand_count,
+                                placed_regs,
+                                placed_words,
+                                placed_count,
+                                demand_index + 1u64
+                            )
                     }
             }
         }
@@ -1267,26 +1269,42 @@ machine verify_demands_match_placed_loop(
 }
 
 machine collect_group_outputs_loop(
-    ws: @mutable GroupWorkspace,
+    demand_regs: @[u32],
+    demand_words: @[GroupWord],
+    demand_count: u64,
     group_word: GroupWord,
-    demand_index: u64
-)
-    requires demand_index <= ws.demand_count
-    terminates by ws.demand_count - demand_index
+    demand_index: u64,
+    group_outputs: @mutable [u32],
+    group_output_count: @mutable u64
+) -> u8
+    requires demand_index <= demand_count
+    terminates by demand_count - demand_index
 {
-    transition demand_index < ws.demand_count && demand_index < GROUP_MAX_ITEMS {
-        true -> {
-            match word_equal(ws.demand_words[demand_index], group_word) && ws.group_output_count < GROUP_MAX_ITEMS {
+    match demand_index < demand_count && demand_index < demand_regs.length && demand_index < demand_words.length {
+        false -> GROUP_STATUS_OK,
+        true ->
+            match word_equal(demand_words[demand_index], group_word) {
+                false -> collect_group_outputs_loop(demand_regs, demand_words, demand_count, group_word, demand_index + 1u64, group_outputs, group_output_count),
                 true -> {
-                    let pos: u64 = ws.group_output_count;
-                    ws.group_outputs[pos] = ws.demand_regs[demand_index];
-                    ws.group_output_count = pos + 1u64;
-                },
-                _ -> {}
-            };
-            collect_group_outputs_loop(ws, group_word, demand_index + 1u64)
-        },
-        _ -> {}
+                    let pos: u64 = $group_output_count;
+                    match pos < group_outputs.length {
+                        false -> GROUP_STATUS_CAPACITY_EXCEEDED,
+                        true -> {
+                            group_outputs[pos] = demand_regs[demand_index];
+                            $group_output_count = pos + 1u64;
+                            collect_group_outputs_loop(
+                                demand_regs,
+                                demand_words,
+                                demand_count,
+                                group_word,
+                                demand_index + 1u64,
+                                group_outputs,
+                                group_output_count
+                            )
+                        }
+                    }
+                }
+            }
     }
 }
 
@@ -1326,7 +1344,7 @@ machine count_demands_before_loop(
         false -> acc,
         true -> {
             let is_dem: bool = find_state_reg_loop(demand_regs, demand_count, original[inst_index].destination, 0u64) < demand_count;
-            let next_acc: u64 = match is_dem && acc < GROUP_MAX_ITEMS {
+            let next_acc: u64 = match is_dem && acc < 18446744073709551615u64 {
                 true -> acc + 1u64,
                 false -> acc
             };
@@ -1444,7 +1462,11 @@ machine check_retained_row_reads(
     first_orig: GroupInstRow,
     row: GroupInstRow,
     group_word: GroupWord,
-    ws: @mutable GroupWorkspace,
+    placed_regs: @[u32],
+    placed_words: @[GroupWord],
+    placed_count: u64,
+    members: @[u32],
+    member_count: u64,
     has_source: bool,
     source_reg: u32,
     select_pending: @mutable bool
@@ -1452,16 +1474,16 @@ machine check_retained_row_reads(
     let s0: u8 = match row.read_count >= 1u8 {
         false -> GROUP_STATUS_OK,
         true -> {
-            let pos0: u64 = find_state_reg_loop(@ws.placed_regs[..], ws.placed_count, row.read0, 0u64);
-            match pos0 < ws.placed_count && pos0 < GROUP_MAX_ITEMS {
+            let pos0: u64 = find_state_reg_loop(placed_regs, placed_count, row.read0, 0u64);
+            match pos0 < placed_count && pos0 < placed_words.length {
                 false -> GROUP_STATUS_MISSING_INPUT,
                 true ->
-                    match !word_equal(ws.placed_words[pos0], group_word) {
+                    match !word_equal(placed_words[pos0], group_word) {
                         true -> GROUP_STATUS_OK,
                         false -> {
                             let sel_ok: bool = $select_pending && row.inst_kind == first_orig.inst_kind && row.op_param == first_orig.op_param
-                                && first_orig.read_count >= 1u8 && member_contains_loop(@ws.members[..], ws.member_count, first_orig.read0, 0u64)
-                                && has_source && row.read0 == source_reg;
+                                && first_orig.read_count >= 1u8 && member_contains_loop(members, member_count, first_orig.read0, 0u64) && has_source
+                                && row.read0 == source_reg;
                             match sel_ok {
                                 false -> GROUP_STATUS_UNJUSTIFIED_SUBSTITUTION,
                                 true -> {
@@ -1480,15 +1502,15 @@ machine check_retained_row_reads(
             match row.read_count >= 2u8 {
                 false -> GROUP_STATUS_OK,
                 true -> {
-                    let pos1: u64 = find_state_reg_loop(@ws.placed_regs[..], ws.placed_count, row.read1, 0u64);
-                    match pos1 < ws.placed_count && pos1 < GROUP_MAX_ITEMS {
+                    let pos1: u64 = find_state_reg_loop(placed_regs, placed_count, row.read1, 0u64);
+                    match pos1 < placed_count && pos1 < placed_words.length {
                         false -> GROUP_STATUS_MISSING_INPUT,
                         true ->
-                            match !word_equal(ws.placed_words[pos1], group_word) {
+                            match !word_equal(placed_words[pos1], group_word) {
                                 true -> GROUP_STATUS_OK,
                                 false -> {
                                     let sel_ok: bool = $select_pending && row.inst_kind == first_orig.inst_kind && row.op_param == first_orig.op_param
-                                        && first_orig.read_count >= 2u8 && member_contains_loop(@ws.members[..], ws.member_count, first_orig.read1, 0u64)
+                                        && first_orig.read_count >= 2u8 && member_contains_loop(members, member_count, first_orig.read1, 0u64)
                                         && has_source && row.read1 == source_reg;
                                     match sel_ok {
                                         false -> GROUP_STATUS_UNJUSTIFIED_SUBSTITUTION,
@@ -1519,7 +1541,13 @@ machine check_retained_rows_loop(
     source_reg: @mutable u32,
     select_pending: @mutable bool,
     inst_index: u64,
-    ws: @mutable GroupWorkspace
+    placed_regs: @[u32],
+    placed_words: @[GroupWord],
+    placed_count: u64,
+    members: @[u32],
+    member_count: u64,
+    group_outputs: @[u32],
+    group_output_count: u64
 ) -> u8
     requires inst_index <= retained.length
     terminates by retained.length - inst_index
@@ -1535,11 +1563,11 @@ machine check_retained_rows_loop(
             match is_exact_inst(row.inst_kind) && !exact_row_present_in_original_loop(original, row, 0u64) {
                 true -> GROUP_STATUS_CHANGED_EXACT_OPERANDS,
                 false -> {
-                    let w_pos: u64 = find_state_reg_loop(@ws.placed_regs[..], ws.placed_count, row.destination, 0u64);
-                    match w_pos < ws.placed_count && w_pos < GROUP_MAX_ITEMS {
+                    let w_pos: u64 = find_state_reg_loop(placed_regs, placed_count, row.destination, 0u64);
+                    match w_pos < placed_count && w_pos < placed_words.length {
                         false -> GROUP_STATUS_MISSING_INPUT,
                         true ->
-                            match word_equal(ws.placed_words[w_pos], group_word) {
+                            match word_equal(placed_words[w_pos], group_word) {
                                 true ->
                                     match has_primary && row.destination == primary_reg {
                                         true -> {
@@ -1566,13 +1594,19 @@ machine check_retained_rows_loop(
                                                         source_reg,
                                                         select_pending,
                                                         inst_index + 1u64,
-                                                        ws
+                                                        placed_regs,
+                                                        placed_words,
+                                                        placed_count,
+                                                        members,
+                                                        member_count,
+                                                        group_outputs,
+                                                        group_output_count
                                                     )
                                                 }
                                             }
                                         },
                                         false -> {
-                                            let is_group_out: bool = member_contains_loop(@ws.group_outputs[..], ws.group_output_count, row.destination, 0u64);
+                                            let is_group_out: bool = member_contains_loop(group_outputs, group_output_count, row.destination, 0u64);
                                             let copy_ok: bool = is_group_out && row.inst_kind == GINST_COPY_I64 && row.read_count == 1u8 && has_primary
                                                 && row.read0 == primary_reg;
                                             match copy_ok {
@@ -1592,13 +1626,31 @@ machine check_retained_rows_loop(
                                                         source_reg,
                                                         select_pending,
                                                         inst_index + 1u64,
-                                                        ws
+                                                        placed_regs,
+                                                        placed_words,
+                                                        placed_count,
+                                                        members,
+                                                        member_count,
+                                                        group_outputs,
+                                                        group_output_count
                                                     )
                                             }
                                         }
                                     },
                                 false -> {
-                                    let read_status: u8 = check_retained_row_reads(first_orig, row, group_word, ws, $has_source, $source_reg, select_pending);
+                                    let read_status: u8 = check_retained_row_reads(
+                                        first_orig,
+                                        row,
+                                        group_word,
+                                        placed_regs,
+                                        placed_words,
+                                        placed_count,
+                                        members,
+                                        member_count,
+                                        $has_source,
+                                        $source_reg,
+                                        select_pending
+                                    );
                                     match read_status != GROUP_STATUS_OK {
                                         true -> read_status,
                                         false ->
@@ -1616,7 +1668,13 @@ machine check_retained_rows_loop(
                                                 source_reg,
                                                 select_pending,
                                                 inst_index + 1u64,
-                                                ws
+                                                placed_regs,
+                                                placed_words,
+                                                placed_count,
+                                                members,
+                                                member_count,
+                                                group_outputs,
+                                                group_output_count
                                             )
                                     }
                                 }
@@ -1633,100 +1691,122 @@ machine check_group_placement(
     original: @[GroupInstRow],
     retained: @[GroupInstRow],
     bits: u64,
-    ws: @mutable GroupWorkspace
+    placed_regs: @[u32],
+    placed_words: @[GroupWord],
+    placed_count: u64,
+    demand_regs: @[u32],
+    demand_words: @[GroupWord],
+    demand_count: u64,
+    members: @[u32],
+    member_count: u64,
+    group_outputs: @mutable [u32],
+    group_output_count: @mutable u64
 ) -> u8 {
     match original.length == 0u64 {
         true -> GROUP_STATUS_WRONG_SPAN,
         false -> {
             let group_word: GroupWord = GroupWord { kind: WORD_KIND_BITS, value: bits };
-            ws.group_output_count = 0u64;
-            collect_group_outputs_loop(ws, group_word, 0u64);
-            let has_primary: bool = ws.group_output_count > 0u64;
-            let primary_reg: u32 = match has_primary {
-                true -> ws.group_outputs[0u64],
-                false -> 0u32
-            };
-            mutable winner_reg: u32 = 0u32;
-            let has_winner: bool = find_unique_latest_winner_loop(
-                original,
-                @ws.demand_regs[..],
-                ws.demand_count,
-                @ws.members[..],
-                ws.member_count,
-                0u64,
-                false,
-                0u64,
-                0u32,
-                false,
-                @mutable winner_reg
-            );
-            mutable has_source: bool = has_winner;
-            mutable source_reg: u32 = winner_reg;
-            mutable select_pending: bool = ws.group_output_count <= 1u64;
-            let first_orig: GroupInstRow = original[0u64];
-            let init_status: u8 = match select_pending {
-                true ->
-                    match first_orig.inst_kind != GINST_SELECT_I64 || first_orig.op_param > COND_U64_GE || count_row_member_reads(
-                            first_orig,
-                            @ws.members[..],
-                            ws.member_count
-                        ) != 1u64 {
-                        true -> GROUP_STATUS_MISSING_SELECT_ARM,
-                        false ->
-                            match !has_winner {
-                                false -> GROUP_STATUS_OK,
-                                true ->
-                                    match ws.member_count != 2u64 || !row_reads_reg(first_orig, ws.members[0u64]) {
-                                        true -> GROUP_STATUS_AMBIGUOUS_SELECT_LEAVES,
-                                        false -> {
-                                            match !has_primary {
-                                                true -> {
-                                                    has_source = true;
-                                                    source_reg = ws.members[0u64];
-                                                },
-                                                false ->
-                                                    match original.length >= 2u64 && original[1u64].inst_kind == GINST_ZERO_EXTEND_U8 && original[1u64].read_count == 1u8
-                                                            && original[1u64].read0 == ws.members[1u64] && bits <= 255u64 {
+            $group_output_count = 0u64;
+            let out_status: u8 = collect_group_outputs_loop(demand_regs, demand_words, demand_count, group_word, 0u64, group_outputs, group_output_count);
+            match out_status != GROUP_STATUS_OK {
+                true -> out_status,
+                false -> {
+                    let cur_out_count: u64 = $group_output_count;
+                    let has_primary: bool = cur_out_count > 0u64 && 0u64 < group_outputs.length;
+                    let primary_reg: u32 = match has_primary {
+                        true -> group_outputs[0u64],
+                        false -> 0u32
+                    };
+                    mutable winner_reg: u32 = 0u32;
+                    let has_winner: bool = find_unique_latest_winner_loop(
+                        original,
+                        demand_regs,
+                        demand_count,
+                        members,
+                        member_count,
+                        0u64,
+                        false,
+                        0u64,
+                        0u32,
+                        false,
+                        @mutable winner_reg
+                    );
+                    mutable has_source: bool = has_winner;
+                    mutable source_reg: u32 = winner_reg;
+                    mutable select_pending: bool = cur_out_count <= 1u64;
+                    let first_orig: GroupInstRow = original[0u64];
+                    let init_status: u8 = match select_pending {
+                        true ->
+                            match first_orig.inst_kind != GINST_SELECT_I64 || first_orig.op_param > COND_U64_GE || count_row_member_reads(
+                                    first_orig,
+                                    members,
+                                    member_count
+                                ) != 1u64 {
+                                true -> GROUP_STATUS_MISSING_SELECT_ARM,
+                                false ->
+                                    match !has_winner {
+                                        false -> GROUP_STATUS_OK,
+                                        true ->
+                                            match member_count != 2u64 || 1u64 >= members.length || !row_reads_reg(first_orig, members[0u64]) {
+                                                true -> GROUP_STATUS_AMBIGUOUS_SELECT_LEAVES,
+                                                false -> {
+                                                    match !has_primary {
                                                         true -> {
                                                             has_source = true;
-                                                            source_reg = ws.members[1u64];
+                                                            source_reg = members[0u64];
                                                         },
-                                                        false -> {
-                                                            has_source = false;
-                                                            source_reg = 0u32;
-                                                        }
-                                                    }
-                                            };
-                                            GROUP_STATUS_OK
-                                        }
+                                                        false ->
+                                                            match original.length >= 2u64 && original[1u64].inst_kind == GINST_ZERO_EXTEND_U8
+                                                                    && original[1u64].read_count == 1u8 && original[1u64].read0 == members[1u64]
+                                                                    && bits <= 255u64 {
+                                                                true -> {
+                                                                    has_source = true;
+                                                                    source_reg = members[1u64];
+                                                                },
+                                                                false -> {
+                                                                    has_source = false;
+                                                                    source_reg = 0u32;
+                                                                }
+                                                            }
+                                                    };
+                                                    GROUP_STATUS_OK
+                                                }
+                                            }
                                     }
+                            },
+                        false ->
+                            match !has_winner {
+                                true -> GROUP_STATUS_AMBIGUOUS_SURVIVING_COPY,
+                                false -> GROUP_STATUS_OK
                             }
-                    },
-                false ->
-                    match !has_winner {
-                        true -> GROUP_STATUS_AMBIGUOUS_SURVIVING_COPY,
-                        false -> GROUP_STATUS_OK
+                    };
+                    match init_status != GROUP_STATUS_OK {
+                        true -> init_status,
+                        false ->
+                            check_retained_rows_loop(
+                                original,
+                                first_orig,
+                                retained,
+                                group_word,
+                                bits,
+                                has_primary,
+                                primary_reg,
+                                has_winner,
+                                winner_reg,
+                                @mutable has_source,
+                                @mutable source_reg,
+                                @mutable select_pending,
+                                0u64,
+                                placed_regs,
+                                placed_words,
+                                placed_count,
+                                members,
+                                member_count,
+                                @group_outputs[..],
+                                cur_out_count
+                            )
                     }
-            };
-            match init_status != GROUP_STATUS_OK {
-                true -> init_status,
-                false ->
-                    check_retained_rows_loop(
-                        original,
-                        first_orig,
-                        retained,
-                        group_word,
-                        bits,
-                        has_primary,
-                        primary_reg,
-                        has_winner,
-                        winner_reg,
-                        @mutable has_source,
-                        @mutable source_reg,
-                        @mutable select_pending,
-                        0u64,
-                        ws
-                    )
+                }
             }
         }
     }
@@ -1770,6 +1850,349 @@ machine any_retained_nonzero_uses_loop(
     }
 }
 
+machine prove_shared_literal_group_core(
+    target_is_x86: bool,
+    original: @[GroupInstRow],
+    premises: @[GroupPremiseLiteral],
+    is_rewrite: bool,
+    before_bytes: u32,
+    after_bytes: u32,
+    retained: @[GroupInstRow],
+    nodes: @mutable [GroupTermNode],
+    input_regs: @mutable [u32],
+    input_words: @mutable [GroupWord],
+    orig_regs: @mutable [u32],
+    orig_words: @mutable [GroupWord],
+    placed_regs: @mutable [u32],
+    placed_words: @mutable [GroupWord],
+    demand_regs: @mutable [u32],
+    demand_words: @mutable [GroupWord],
+    members: @mutable [u32],
+    group_outputs: @mutable [u32],
+    counts: @mutable GroupSliceCounts
+) -> GroupProveResult {
+    counts.node_count = 0u64;
+    counts.input_count = 0u64;
+    counts.orig_count = 0u64;
+    counts.placed_count = 0u64;
+    counts.demand_count = 0u64;
+    counts.member_count = 0u64;
+    counts.group_output_count = 0u64;
+    match original.length < 2u64 || !any_applicable_anchor_loop(original, 0u64) {
+        true -> GroupProveResult {
+                status: GROUP_STATUS_NOT_APPLICABLE,
+                shared_bits: 0u64,
+                member_count: 0u64,
+                demand_count: 0u64
+            },
+        false -> {
+            mutable input_count: u64 = 0u64;
+            let inp_status: u8 = discover_inputs_loop(original, premises, 0u64, input_regs, input_words, @mutable input_count);
+            counts.input_count = input_count;
+            match inp_status != GROUP_STATUS_OK {
+                true -> GroupProveResult {
+                        status: inp_status,
+                        shared_bits: 0u64,
+                        member_count: 0u64,
+                        demand_count: 0u64
+                    },
+                false -> {
+                    mutable shared_bits: u64 = 0u64;
+                    let grp_status: u8 = find_unique_shared_group_loop(@input_words[..], input_count, 0u64, false, 0u64, @mutable shared_bits);
+                    match grp_status != GROUP_STATUS_OK {
+                        true -> GroupProveResult {
+                                status: grp_status,
+                                shared_bits: 0u64,
+                                member_count: 0u64,
+                                demand_count: 0u64
+                            },
+                        false -> {
+                            mutable member_count: u64 = 0u64;
+                            let mem_status: u8 = collect_group_members_loop(
+                                @input_regs[..],
+                                @input_words[..],
+                                input_count,
+                                GroupWord { kind: WORD_KIND_BITS, value: shared_bits },
+                                0u64,
+                                members,
+                                @mutable member_count
+                            );
+                            counts.member_count = member_count;
+                            match mem_status != GROUP_STATUS_OK {
+                                true -> GroupProveResult {
+                                        status: mem_status,
+                                        shared_bits: shared_bits,
+                                        member_count: member_count,
+                                        demand_count: 0u64
+                                    },
+                                false -> {
+                                    match member_count > 0u64 && 0u64 < members.length {
+                                        true -> {
+                                            let seeded: bool = is_seeded_before_first_member_loop(original, members[0u64], shared_bits, 0u64);
+                                            let part_start: u64 = match seeded {
+                                                true -> 0u64,
+                                                false -> 1u64
+                                            };
+                                            match part_start < member_count {
+                                                true -> {
+                                                    stable_partition_direct_loop(premises, shared_bits, members, part_start, member_count, part_start);
+                                                },
+                                                _ -> {}
+                                            };
+                                        },
+                                        _ -> {}
+                                    };
+                                    match !group_proof_applies(original, @members[..], member_count, shared_bits) {
+                                        true ->
+                                            GroupProveResult {
+                                                status: GROUP_STATUS_NOT_APPLICABLE,
+                                                shared_bits: shared_bits,
+                                                member_count: member_count,
+                                                demand_count: 0u64
+                                            },
+                                        false ->
+                                            match input_count > orig_regs.length || input_count > orig_words.length {
+                                                true ->
+                                                    GroupProveResult {
+                                                        status: GROUP_STATUS_CAPACITY_EXCEEDED,
+                                                        shared_bits: shared_bits,
+                                                        member_count: member_count,
+                                                        demand_count: 0u64
+                                                    },
+                                                false -> {
+                                                    copy_state_loop(@input_regs[..], @input_words[..], orig_regs, orig_words, input_count, 0u64);
+                                                    mutable node_count: u64 = 0u64;
+                                                    mutable orig_count: u64 = input_count;
+                                                    let orig_status: u8 = evaluate_into_state_loop(
+                                                        nodes,
+                                                        @mutable node_count,
+                                                        orig_regs,
+                                                        orig_words,
+                                                        @mutable orig_count,
+                                                        target_is_x86,
+                                                        original,
+                                                        0u64
+                                                    );
+                                                    counts.node_count = node_count;
+                                                    counts.orig_count = orig_count;
+                                                    match orig_status != GROUP_STATUS_OK {
+                                                        true ->
+                                                            GroupProveResult {
+                                                                status: orig_status,
+                                                                shared_bits: shared_bits,
+                                                                member_count: member_count,
+                                                                demand_count: 0u64
+                                                            },
+                                                        false -> {
+                                                            mutable demand_count: u64 = 0u64;
+                                                            let dem_status: u8 = collect_demands_loop(
+                                                                original,
+                                                                0u64,
+                                                                @orig_regs[..],
+                                                                @orig_words[..],
+                                                                orig_count,
+                                                                demand_regs,
+                                                                demand_words,
+                                                                @mutable demand_count
+                                                            );
+                                                            counts.demand_count = demand_count;
+                                                            match dem_status != GROUP_STATUS_OK {
+                                                                true ->
+                                                                    GroupProveResult {
+                                                                        status: dem_status,
+                                                                        shared_bits: shared_bits,
+                                                                        member_count: member_count,
+                                                                        demand_count: demand_count
+                                                                    },
+                                                                false ->
+                                                                    match !is_rewrite {
+                                                                        true ->
+                                                                            match before_bytes != after_bytes {
+                                                                                true ->
+                                                                                    GroupProveResult {
+                                                                                        status: GROUP_STATUS_WRONG_SPAN,
+                                                                                        shared_bits: shared_bits,
+                                                                                        member_count: member_count,
+                                                                                        demand_count: demand_count
+                                                                                    },
+                                                                                false ->
+                                                                                    GroupProveResult {
+                                                                                        status: GROUP_STATUS_OK,
+                                                                                        shared_bits: shared_bits,
+                                                                                        member_count: member_count,
+                                                                                        demand_count: demand_count
+                                                                                    }
+                                                                            },
+                                                                        false ->
+                                                                            match before_bytes <= after_bytes || retained.length > original.length
+                                                                                    || any_retained_nonzero_uses_loop(retained, 0u64) {
+                                                                                true ->
+                                                                                    GroupProveResult {
+                                                                                        status: GROUP_STATUS_WRONG_SPAN,
+                                                                                        shared_bits: shared_bits,
+                                                                                        member_count: member_count,
+                                                                                        demand_count: demand_count
+                                                                                    },
+                                                                                false ->
+                                                                                    match input_count > placed_regs.length || input_count > placed_words.length {
+                                                                                        true ->
+                                                                                            GroupProveResult {
+                                                                                                status: GROUP_STATUS_CAPACITY_EXCEEDED,
+                                                                                                shared_bits: shared_bits,
+                                                                                                member_count: member_count,
+                                                                                                demand_count: demand_count
+                                                                                            },
+                                                                                        false -> {
+                                                                                            copy_state_loop(
+                                                                                                @input_regs[..],
+                                                                                                @input_words[..],
+                                                                                                placed_regs,
+                                                                                                placed_words,
+                                                                                                input_count,
+                                                                                                0u64
+                                                                                            );
+                                                                                            mutable placed_count: u64 = input_count;
+                                                                                            let placed_status: u8 = evaluate_into_state_loop(
+                                                                                                nodes,
+                                                                                                @mutable node_count,
+                                                                                                placed_regs,
+                                                                                                placed_words,
+                                                                                                @mutable placed_count,
+                                                                                                target_is_x86,
+                                                                                                retained,
+                                                                                                0u64
+                                                                                            );
+                                                                                            counts.node_count = node_count;
+                                                                                            counts.placed_count = placed_count;
+                                                                                            match placed_status != GROUP_STATUS_OK {
+                                                                                                true ->
+                                                                                                    GroupProveResult {
+                                                                                                        status: placed_status,
+                                                                                                        shared_bits: shared_bits,
+                                                                                                        member_count: member_count,
+                                                                                                        demand_count: demand_count
+                                                                                                    },
+                                                                                                false -> {
+                                                                                                    let eq_status: u8 = verify_demands_match_placed_loop(
+                                                                                                        @demand_regs[..],
+                                                                                                        @demand_words[..],
+                                                                                                        demand_count,
+                                                                                                        @placed_regs[..],
+                                                                                                        @placed_words[..],
+                                                                                                        placed_count,
+                                                                                                        0u64
+                                                                                                    );
+                                                                                                    match eq_status != GROUP_STATUS_OK {
+                                                                                                        true ->
+                                                                                                            GroupProveResult {
+                                                                                                                status: eq_status,
+                                                                                                                shared_bits: shared_bits,
+                                                                                                                member_count: member_count,
+                                                                                                                demand_count: demand_count
+                                                                                                            },
+                                                                                                        false -> {
+                                                                                                            mutable group_output_count: u64 = 0u64;
+                                                                                                            let place_status: u8 = check_group_placement(
+                                                                                                                original,
+                                                                                                                retained,
+                                                                                                                shared_bits,
+                                                                                                                @placed_regs[..],
+                                                                                                                @placed_words[..],
+                                                                                                                placed_count,
+                                                                                                                @demand_regs[..],
+                                                                                                                @demand_words[..],
+                                                                                                                demand_count,
+                                                                                                                @members[..],
+                                                                                                                member_count,
+                                                                                                                group_outputs,
+                                                                                                                @mutable group_output_count
+                                                                                                            );
+                                                                                                            counts.group_output_count = group_output_count;
+                                                                                                            GroupProveResult {
+                                                                                                                status: place_status,
+                                                                                                                shared_bits: shared_bits,
+                                                                                                                member_count: member_count,
+                                                                                                                demand_count: demand_count
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded slice-backed port of `groups.rs::prove`. Returns
+// `GROUP_STATUS_CAPACITY_EXCEEDED` fail-closed when any caller scratch slice
+// is too small.
+public machine prove_shared_literal_group_slice(
+    target_is_x86: bool,
+    original: @[GroupInstRow],
+    premises: @[GroupPremiseLiteral],
+    is_rewrite: bool,
+    before_bytes: u32,
+    after_bytes: u32,
+    retained: @[GroupInstRow],
+    nodes: @mutable [GroupTermNode],
+    input_regs: @mutable [u32],
+    input_words: @mutable [GroupWord],
+    orig_regs: @mutable [u32],
+    orig_words: @mutable [GroupWord],
+    placed_regs: @mutable [u32],
+    placed_words: @mutable [GroupWord],
+    demand_regs: @mutable [u32],
+    demand_words: @mutable [GroupWord],
+    members: @mutable [u32],
+    group_outputs: @mutable [u32]
+) -> GroupProveResult {
+    mutable counts: GroupSliceCounts = GroupSliceCounts {
+        node_count: 0u64,
+        input_count: 0u64,
+        orig_count: 0u64,
+        placed_count: 0u64,
+        demand_count: 0u64,
+        member_count: 0u64,
+        group_output_count: 0u64
+    };
+    prove_shared_literal_group_core(
+        target_is_x86,
+        original,
+        premises,
+        is_rewrite,
+        before_bytes,
+        after_bytes,
+        retained,
+        nodes,
+        input_regs,
+        input_words,
+        orig_regs,
+        orig_words,
+        placed_regs,
+        placed_words,
+        demand_regs,
+        demand_words,
+        members,
+        group_outputs,
+        @mutable counts
+    )
+}
+
 // 1:1 port of `groups.rs::prove` (structured core: original evaluation,
 // shared-literal group discovery, `applies` filter, and optional rewrite
 // verification via `evaluate` + `check_group_placement`).
@@ -1790,7 +2213,7 @@ public machine prove_shared_literal_group(
     ws.demand_count = 0u64;
     ws.member_count = 0u64;
     ws.group_output_count = 0u64;
-    match original.length < 2u64 || original.length > GROUP_MAX_ITEMS || !any_applicable_anchor_loop(original, 0u64) {
+    match original.length > GROUP_MAX_ITEMS {
         true -> GroupProveResult {
                 status: GROUP_STATUS_NOT_APPLICABLE,
                 shared_bits: 0u64,
@@ -1798,178 +2221,44 @@ public machine prove_shared_literal_group(
                 demand_count: 0u64
             },
         false -> {
-            let inp_status: u8 = discover_inputs_loop(original, premises, 0u64, ws);
-            match inp_status != GROUP_STATUS_OK {
-                true -> GroupProveResult {
-                        status: inp_status,
-                        shared_bits: 0u64,
-                        member_count: 0u64,
-                        demand_count: 0u64
-                    },
-                false -> {
-                    mutable shared_bits: u64 = 0u64;
-                    let grp_status: u8 = find_unique_shared_group_loop(ws, 0u64, false, 0u64, @mutable shared_bits);
-                    match grp_status != GROUP_STATUS_OK {
-                        true -> GroupProveResult {
-                                status: grp_status,
-                                shared_bits: 0u64,
-                                member_count: 0u64,
-                                demand_count: 0u64
-                            },
-                        false -> {
-                            mutable member_count: u64 = 0u64;
-                            collect_group_members_loop(
-                                @ws.input_regs[..],
-                                @ws.input_words[..],
-                                ws.input_count,
-                                GroupWord { kind: WORD_KIND_BITS, value: shared_bits },
-                                0u64,
-                                @mutable ws.members[..],
-                                @mutable member_count
-                            );
-                            ws.member_count = member_count;
-                            match member_count > 0u64 {
-                                true -> {
-                                    let seeded: bool = is_seeded_before_first_member_loop(original, ws.members[0u64], shared_bits, 0u64);
-                                    let part_start: u64 = match seeded {
-                                        true -> 0u64,
-                                        false -> 1u64
-                                    };
-                                    match part_start < member_count {
-                                        true -> {
-                                            stable_partition_direct_loop(premises, shared_bits, @mutable ws.members[..], part_start, member_count, part_start);
-                                        },
-                                        _ -> {}
-                                    };
-                                },
-                                _ -> {}
-                            };
-                            match !group_proof_applies(original, @ws.members[..], member_count, shared_bits) {
-                                true ->
-                                    GroupProveResult {
-                                        status: GROUP_STATUS_NOT_APPLICABLE,
-                                        shared_bits: shared_bits,
-                                        member_count: member_count,
-                                        demand_count: 0u64
-                                    },
-                                false -> {
-                                    copy_state_loop(
-                                        @ws.input_regs[..],
-                                        @ws.input_words[..],
-                                        @mutable ws.orig_regs[..],
-                                        @mutable ws.orig_words[..],
-                                        ws.input_count,
-                                        0u64
-                                    );
-                                    ws.orig_count = ws.input_count;
-                                    let orig_status: u8 = evaluate_into_orig_loop(ws, target_is_x86, original, 0u64);
-                                    match orig_status != GROUP_STATUS_OK {
-                                        true ->
-                                            GroupProveResult {
-                                                status: orig_status,
-                                                shared_bits: shared_bits,
-                                                member_count: member_count,
-                                                demand_count: 0u64
-                                            },
-                                        false -> {
-                                            let dem_status: u8 = collect_demands_loop(original, 0u64, ws);
-                                            match dem_status != GROUP_STATUS_OK {
-                                                true ->
-                                                    GroupProveResult {
-                                                        status: dem_status,
-                                                        shared_bits: shared_bits,
-                                                        member_count: member_count,
-                                                        demand_count: ws.demand_count
-                                                    },
-                                                false ->
-                                                    match !is_rewrite {
-                                                        true ->
-                                                            match before_bytes != after_bytes {
-                                                                true ->
-                                                                    GroupProveResult {
-                                                                        status: GROUP_STATUS_WRONG_SPAN,
-                                                                        shared_bits: shared_bits,
-                                                                        member_count: member_count,
-                                                                        demand_count: ws.demand_count
-                                                                    },
-                                                                false ->
-                                                                    GroupProveResult {
-                                                                        status: GROUP_STATUS_OK,
-                                                                        shared_bits: shared_bits,
-                                                                        member_count: member_count,
-                                                                        demand_count: ws.demand_count
-                                                                    }
-                                                            },
-                                                        false ->
-                                                            match before_bytes <= after_bytes || retained.length > original.length || any_retained_nonzero_uses_loop(
-                                                                    retained,
-                                                                    0u64
-                                                                ) {
-                                                                true ->
-                                                                    GroupProveResult {
-                                                                        status: GROUP_STATUS_WRONG_SPAN,
-                                                                        shared_bits: shared_bits,
-                                                                        member_count: member_count,
-                                                                        demand_count: ws.demand_count
-                                                                    },
-                                                                false -> {
-                                                                    copy_state_loop(
-                                                                        @ws.input_regs[..],
-                                                                        @ws.input_words[..],
-                                                                        @mutable ws.placed_regs[..],
-                                                                        @mutable ws.placed_words[..],
-                                                                        ws.input_count,
-                                                                        0u64
-                                                                    );
-                                                                    ws.placed_count = ws.input_count;
-                                                                    let placed_status: u8 = evaluate_into_placed_loop(ws, target_is_x86, retained, 0u64);
-                                                                    match placed_status != GROUP_STATUS_OK {
-                                                                        true ->
-                                                                            GroupProveResult {
-                                                                                status: placed_status,
-                                                                                shared_bits: shared_bits,
-                                                                                member_count: member_count,
-                                                                                demand_count: ws.demand_count
-                                                                            },
-                                                                        false -> {
-                                                                            let eq_status: u8 = verify_demands_match_placed_loop(ws, 0u64);
-                                                                            match eq_status != GROUP_STATUS_OK {
-                                                                                true ->
-                                                                                    GroupProveResult {
-                                                                                        status: eq_status,
-                                                                                        shared_bits: shared_bits,
-                                                                                        member_count: member_count,
-                                                                                        demand_count: ws.demand_count
-                                                                                    },
-                                                                                false -> {
-                                                                                    let place_status: u8 = check_group_placement(
-                                                                                        original,
-                                                                                        retained,
-                                                                                        shared_bits,
-                                                                                        ws
-                                                                                    );
-                                                                                    GroupProveResult {
-                                                                                        status: place_status,
-                                                                                        shared_bits: shared_bits,
-                                                                                        member_count: member_count,
-                                                                                        demand_count: ws.demand_count
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            mutable counts: GroupSliceCounts = GroupSliceCounts {
+                node_count: 0u64,
+                input_count: 0u64,
+                orig_count: 0u64,
+                placed_count: 0u64,
+                demand_count: 0u64,
+                member_count: 0u64,
+                group_output_count: 0u64
+            };
+            let result: GroupProveResult = prove_shared_literal_group_core(
+                target_is_x86,
+                original,
+                premises,
+                is_rewrite,
+                before_bytes,
+                after_bytes,
+                retained,
+                @mutable ws.nodes[..],
+                @mutable ws.input_regs[..],
+                @mutable ws.input_words[..],
+                @mutable ws.orig_regs[..],
+                @mutable ws.orig_words[..],
+                @mutable ws.placed_regs[..],
+                @mutable ws.placed_words[..],
+                @mutable ws.demand_regs[..],
+                @mutable ws.demand_words[..],
+                @mutable ws.members[..],
+                @mutable ws.group_outputs[..],
+                @mutable counts
+            );
+            ws.node_count = counts.node_count;
+            ws.input_count = counts.input_count;
+            ws.orig_count = counts.orig_count;
+            ws.placed_count = counts.placed_count;
+            ws.demand_count = counts.demand_count;
+            ws.member_count = counts.member_count;
+            ws.group_output_count = counts.group_output_count;
+            result
         }
     }
 }
