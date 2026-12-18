@@ -1829,3 +1829,114 @@ public machine test_domain_access_plans_entrypoints_wiring()
     let row: |returned_plan|::ObservationRow = |entry|::empty_observation_row();
     assert_true(!|entry|::observation_row_has_active_operation(row));
 }
+
+machine fill_80_array_elements(
+    elems: @mutable [u32],
+    index: u64,
+    value_node: u32
+)
+    requires elems.length == 80u64 && index <= 80u64
+    terminates by 80u64 - index
+{
+    transition index < 80u64 {
+        true -> {
+            elems[index] = value_node;
+            fill_80_array_elements(elems, index + 1u64, value_node)
+        },
+        false -> {}
+    }
+}
+
+public machine test_values_equal_with_scratch_above_64_elements()
+    satisfies DomainAccessPlansTests::run
+    crashes? Trap
+{
+    let empty_span: |reflection|::ByteSpan = |reflection|::make_byte_span(0u64, 0u64);
+    mutable nodes: [|reflection|::ValueNode; 4];
+    nodes[0u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_ARRAY,
+        tag: empty_span,
+        payload_start: 0u64,
+        payload_length: 80u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    nodes[1u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_ARRAY,
+        tag: empty_span,
+        payload_start: 80u64,
+        payload_length: 80u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    nodes[2u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_INT,
+        tag: empty_span,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 42u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    nodes[3u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_INT,
+        tag: empty_span,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 99u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    mutable elems: [u32; 160];
+    fill_80_array_elements(@mutable elems[0u64..80u64], 0u64, 2u32);
+    fill_80_array_elements(@mutable elems[80u64..160u64], 0u64, 2u32);
+    let empty_fields: [|reflection|::NamedFieldSlot; 0] = [];
+    let empty_bytes: [u8; 0] = [];
+
+    // Legacy 64-entry wrapper fails closed on 80-element arrays.
+    assert_true(!|reflection|::values_equal(@nodes[..], @empty_fields[..], @elems[..], @empty_bytes[..], 0u32, 1u32, 256u64));
+
+    // Caller-supplied 80-entry stacks verify equality across all 80 elements.
+    mutable left_stack: [u32; 80];
+    mutable right_stack: [u32; 80];
+    assert_true(|reflection|::values_equal_with_scratch(
+        @nodes[..],
+        @empty_fields[..],
+        @elems[..],
+        @empty_bytes[..],
+        0u32,
+        1u32,
+        @mutable left_stack[..],
+        @mutable right_stack[..],
+        256u64
+    ));
+
+    // Empty stack fails closed.
+    assert_true(!|reflection|::values_equal_with_scratch(
+        @nodes[..],
+        @empty_fields[..],
+        @elems[..],
+        @empty_bytes[..],
+        0u32,
+        1u32,
+        @mutable left_stack[0u64..0u64],
+        @mutable right_stack[..],
+        256u64
+    ));
+
+    // Mismatched 80th element is detected.
+    elems[159u64] = 3u32;
+    assert_true(!|reflection|::values_equal_with_scratch(
+        @nodes[..],
+        @empty_fields[..],
+        @elems[..],
+        @empty_bytes[..],
+        0u32,
+        1u32,
+        @mutable left_stack[..],
+        @mutable right_stack[..],
+        256u64
+    ));
+}

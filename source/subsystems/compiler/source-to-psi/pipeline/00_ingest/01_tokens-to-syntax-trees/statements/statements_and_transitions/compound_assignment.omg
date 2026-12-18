@@ -9,7 +9,7 @@ public data CopyResult [copy] {
     case Full;
 }
 
-data Frame [copy] {
+public data Frame [copy] {
     original: |rel|::PageHandle;
     collection: |rel|::PageHandle;
 }
@@ -24,13 +24,21 @@ public machine copy_target(
     table: @mutable |values|::ExpressionTable,
     target: |rel|::PageHandle
 ) -> CopyResult {
-    let frontier: u64 = table.count;
     mutable stack: [Frame; 128];
+    copy_target_with_scratch(table, target, @mutable stack[..])
+}
+
+public machine copy_target_with_scratch(
+    table: @mutable |values|::ExpressionTable,
+    target: |rel|::PageHandle,
+    stack: @mutable [Frame]
+) -> CopyResult {
+    let frontier: u64 = table.count;
     let first: Step = Step::Descend { current: target, indexing: false, depth: 0 };
     // Every descent or ascent either copies one node, pushes a frame,
     // or resumes a pending index. The original tree and the copies must fit.
     let budget: u64 = 4 * table.nodes.length + 2;
-    let result: CopyResult = run(table, target.generation, frontier, @mutable stack[..], first, budget);
+    let result: CopyResult = run(table, target.generation, frontier, stack, first, budget);
     match result {
         CopyResult::Copied { .. } -> {},
         _ -> {
