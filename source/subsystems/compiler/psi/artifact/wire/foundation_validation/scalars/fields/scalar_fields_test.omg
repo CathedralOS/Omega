@@ -199,3 +199,106 @@ public machine test_contains_membership_dense_bitset_and_sparse_cycle()
     let bad_shape_nodes: [|sf|::TypeGraphNode; 1] = [|sf|::TypeGraphNode { type_id: 10u64, shape_kind: 99u32, array_is_zero_len: false, elem_type_id: 0u64, field_start: 0u64, field_count: 0u64 }];
     require_true(|sf|::contains_membership(@bad_shape_nodes[..], @edges[..], @rows[..], 10u64).code == |sf|::ERR_INVALID_TAG);
 }
+
+public machine test_contains_membership_and_storage_interpretation_into_unbounded()
+    satisfies ScalarFieldsTests::run
+    crashes? Trap
+{
+    // Build an 80-node cyclic composite graph (> 64 nodes) with sparse type IDs 10000..10079.
+    mutable nodes: [|sf|::TypeGraphNode; 80];
+    mutable edges: [|sf|::TypeFieldEdge; 80];
+    fill_type_cycle_80(@mutable nodes[..], @mutable edges[..], 0u64);
+
+    let empty_rows: [|sf|::FieldQualRow; 0] = [];
+    let deep_qual_rows: [|sf|::FieldQualRow; 1] = [|sf|::FieldQualRow { field_id: 579u64, scalar_type: 64u64, qual_set_id: 1u64, dom_start: 0u64, dom_count: 1u64, qual_set_present: true }];
+
+    // Legacy 64-entry wrappers refuse the 80-node graph fail-closed with ERR_CAPACITY.
+    require_true(|sf|::contains_membership(@nodes[..], @edges[..], @empty_rows[..], 10000u64).code == |sf|::ERR_CAPACITY);
+    require_true(|sf|::validate_storage_interpretation(true, 10000u64, 10000u64, |sf|::ACCESS_MUTABLE_BORROW, false, @nodes[..], @edges[..], @empty_rows[..]) == |sf|::ERR_CAPACITY);
+
+    // Caller-owned 80-slot scratch buffers traverse the full 80-node cycle cleanly.
+    mutable pending_ok: [u64; 80];
+    mutable visited_ok: [bool; 80];
+    let plain: |sf|::MembershipCheck = |sf|::contains_membership_into(
+        @nodes[..],
+        @edges[..],
+        @empty_rows[..],
+        10000u64,
+        @mutable pending_ok[..],
+        @mutable visited_ok[..]
+    );
+    require_true(plain.code == |sf|::ERR_OK && !plain.found);
+    require_true(|sf|::validate_storage_interpretation_into(
+        true,
+        10000u64,
+        10000u64,
+        |sf|::ACCESS_MUTABLE_BORROW,
+        false,
+        @nodes[..],
+        @edges[..],
+        @empty_rows[..],
+        @mutable pending_ok[..],
+        @mutable visited_ok[..]
+    ) == |sf|::ERR_OK);
+
+    // Negative twin 1: qualified field on the 80th node (field_id=579) is detected and refused.
+    let qual: |sf|::MembershipCheck = |sf|::contains_membership_into(
+        @nodes[..],
+        @edges[..],
+        @deep_qual_rows[..],
+        10000u64,
+        @mutable pending_ok[..],
+        @mutable visited_ok[..]
+    );
+    require_true(qual.code == |sf|::ERR_OK && qual.found);
+    require_true(|sf|::validate_storage_interpretation_into(
+        true,
+        10000u64,
+        10000u64,
+        |sf|::ACCESS_MUTABLE_BORROW,
+        false,
+        @nodes[..],
+        @edges[..],
+        @deep_qual_rows[..],
+        @mutable pending_ok[..],
+        @mutable visited_ok[..]
+    ) == |sf|::ERR_INTERP_NO_CORRESPONDENCE);
+
+    // Negative twin 2: undersized visited scratch (64 < 80) refuses with ERR_CAPACITY.
+    mutable visited_small: [bool; 64];
+    require_true(|sf|::contains_membership_into(@nodes[..], @edges[..], @empty_rows[..], 10000u64, @mutable pending_ok[..], @mutable visited_small[..]).code == |sf|::ERR_CAPACITY);
+
+    machine fill_type_cycle_80(
+        nodes_out: @mutable [|sf|::TypeGraphNode],
+        edges_out: @mutable [|sf|::TypeFieldEdge],
+        idx: u64
+    )
+        requires nodes_out.length == 80u64 && edges_out.length == 80u64 && idx <= 80u64
+        terminates by 80u64 - idx
+    {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                let next_id: u64 = match idx < 79u64 {
+                    true -> 10000u64 + idx + 1u64,
+                    false -> 10000u64
+                };
+                nodes_out[idx] = |sf|::TypeGraphNode {
+                    type_id: 10000u64 + idx,
+                    shape_kind: |sf|::TYPE_SHAPE_COMPOSITE,
+                    array_is_zero_len: false,
+                    elem_type_id: 0u64,
+                    field_start: idx,
+                    field_count: 1u64
+                };
+                edges_out[idx] = |sf|::TypeFieldEdge {
+                    field_id: 500u64 + idx,
+                    is_erased: false,
+                    is_structural: true,
+                    child_type_id: next_id
+                };
+                fill_type_cycle_80(nodes_out, edges_out, idx + 1u64)
+            }
+        }
+    }
+}
