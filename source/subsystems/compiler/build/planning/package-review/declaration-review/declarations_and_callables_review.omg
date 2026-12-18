@@ -79,6 +79,7 @@ public const DC_ERR_CRASH_GUARD_MISMATCH: u8 = 19u8;
 public const DC_ERR_CAPACITY: u8 = 20u8;
 public const DC_ERR_MISSING_SERVICE_DECL: u8 = 21u8;
 public const DC_ERR_INVALID_INPUT: u8 = 22u8;
+public const DC_ERR_UNAUTHORED_CONTRACT: u8 = 23u8;
 
 // ---------------------------------------------------------------------------
 // 1. Toolchain source lookup & declaration dependency custody (`declarations.rs`)
@@ -305,6 +306,119 @@ public machine validate_contract_domain_visibility(
     match !domain_is_public && (!same_owner_as_declaring || declaring_exposes_contract) {
         true -> DC_ERR_PRIVATE_CONTRACT_DOMAIN,
         _ -> DC_OK
+    }
+}
+
+// Mirrors `callables.rs::declared_type` public-owner constrained-domain guard (`#21125`):
+// private non-toolchain domains may never leak into a public signature.
+public machine validate_public_signature_constrained_domain(
+    owner_is_public: bool,
+    has_unique_domain_owner: bool,
+    owner_is_domain_item: bool,
+    source_is_selected: bool,
+    domain_is_public: bool,
+    domain_is_toolchain: bool
+) -> u8 {
+    match !owner_is_public {
+        true -> DC_OK,
+        false ->
+            match !has_unique_domain_owner || !owner_is_domain_item || !source_is_selected {
+                true -> DC_ERR_STALE_SYMBOL,
+                false ->
+                    match !domain_is_public && !domain_is_toolchain {
+                        true -> DC_ERR_PRIVATE_CONTRACT_DOMAIN,
+                        false -> DC_OK
+                    }
+            }
+    }
+}
+
+public data UnauthoredContractVerdict [copy] {
+    status: u8;
+    synthesizes_boolean_ensures: bool;
+    synthesized_boolean_literal: bool;
+}
+
+// Mirrors `callables.rs::Inventory` unauthored header check & `synthesized_boolean_result` (`#21184`):
+// accepts unauthored requires/ensures only when carried by a domain-constrained
+// signature parameter/result (non-Build), or when a `PrivateChecked` helper has
+// a single synthesized `ensures result == <bool literal>` clause.
+public machine validate_unauthored_callable_header_contracts(
+    role: u8,
+    has_authored_contracts: bool,
+    has_header_requires: bool,
+    has_source_checked_requires: bool,
+    has_header_ensures: bool,
+    has_outcome_specific_ensures: bool,
+    any_param_domain_constrained: bool,
+    return_domain_constrained: bool,
+    result_is_bool_scalar: bool,
+    ensures_clause_count: u64,
+    single_ensures_eq_result_literal: bool,
+    ensures_literal_value: bool
+) -> UnauthoredContractVerdict {
+    match has_outcome_specific_ensures {
+        true -> UnauthoredContractVerdict {
+                status: DC_ERR_UNAUTHORED_CONTRACT,
+                synthesizes_boolean_ensures: false,
+                synthesized_boolean_literal: false
+            },
+        false ->
+            match role != CALL_ROLE_BUILD && has_authored_contracts {
+                true -> UnauthoredContractVerdict {
+                        status: DC_OK,
+                        synthesizes_boolean_ensures: false,
+                        synthesized_boolean_literal: false
+                    },
+                false -> {
+                    let signature_requires: bool = role != CALL_ROLE_BUILD && any_param_domain_constrained;
+                    match (has_header_requires || has_source_checked_requires) && !signature_requires {
+                        true ->
+                            UnauthoredContractVerdict {
+                                status: DC_ERR_UNAUTHORED_CONTRACT,
+                                synthesizes_boolean_ensures: false,
+                                synthesized_boolean_literal: false
+                            },
+                        false ->
+                            match !has_header_ensures {
+                                true -> UnauthoredContractVerdict {
+                                        status: DC_OK,
+                                        synthesizes_boolean_ensures: false,
+                                        synthesized_boolean_literal: false
+                                    },
+                                false -> {
+                                    let signature_ensures: bool = role != CALL_ROLE_BUILD && return_domain_constrained;
+                                    match signature_ensures {
+                                        true ->
+                                            UnauthoredContractVerdict {
+                                                status: DC_OK,
+                                                synthesizes_boolean_ensures: false,
+                                                synthesized_boolean_literal: false
+                                            },
+                                        false -> {
+                                            let synth_ok: bool = role == CALL_ROLE_PRIVATE_CHECKED && result_is_bool_scalar && ensures_clause_count == 1u64
+                                                && single_ensures_eq_result_literal;
+                                            match synth_ok {
+                                                true ->
+                                                    UnauthoredContractVerdict {
+                                                        status: DC_OK,
+                                                        synthesizes_boolean_ensures: true,
+                                                        synthesized_boolean_literal: ensures_literal_value
+                                                    },
+                                                false ->
+                                                    UnauthoredContractVerdict {
+                                                        status: DC_ERR_UNAUTHORED_CONTRACT,
+                                                        synthesizes_boolean_ensures: false,
+                                                        synthesized_boolean_literal: false
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
     }
 }
 

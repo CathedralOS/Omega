@@ -6,6 +6,7 @@ use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
 use {compiler_foundation}/language-core/source_semantics.omg as ss;
 use {compiler_build_providers}/acceptance.omg as acc;
 use {build_planning_package_review_provider_review}/native_bindings_and_projection.omg as nbp;
+use {build_planning_package_review_provider_review}/inventory_and_calling.omg as prv_ic;
 use authority-review/authority_review.omg as ar;
 use package_review_entrypoints.omg as pre;
 use declaration-review/contracts_review.omg as cr;
@@ -2848,4 +2849,533 @@ public machine test_contract_math_integer_with_scratch_above_caps(
         1024u64
     );
     require_true(empty_math_ast.status == |dcc|::CLOSURE_ERR_MATH_INT_REQUIRED && !empty_math_ast.root_is_math_integer);
+}
+
+public machine test_contract_bitwise_membership_machine_premise_and_domain_receiver(
+    _bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // 1. Bitwise, shift, div/mod, and unary contract operators (`#21125`).
+    let bit_ok: |cr|::ContractCarrierVerdict = |cr|::validate_contract_arithmetic_binary_operator(
+        |cr|::CONTRACT_BINOP_BIT_AND,
+        |cr|::CONTRACT_CARRIER_FIXED_INT,
+        |cr|::CONTRACT_CARRIER_FIXED_INT,
+        true
+    );
+    require_true(bit_ok.status == |cr|::CONTRACT_OK && bit_ok.result_carrier == |cr|::CONTRACT_CARRIER_FIXED_INT);
+    let shl_ok: |cr|::ContractCarrierVerdict = |cr|::validate_contract_arithmetic_binary_operator(
+        |cr|::CONTRACT_BINOP_SHL,
+        |cr|::CONTRACT_CARRIER_FIXED_INT,
+        |cr|::CONTRACT_CARRIER_FIXED_INT,
+        true
+    );
+    require_true(shl_ok.status == |cr|::CONTRACT_OK && shl_ok.result_carrier == |cr|::CONTRACT_CARRIER_FIXED_INT);
+    let div_math: |cr|::ContractCarrierVerdict = |cr|::validate_contract_arithmetic_binary_operator(
+        |cr|::CONTRACT_BINOP_DIV,
+        |cr|::CONTRACT_CARRIER_FIXED_INT,
+        |cr|::CONTRACT_CARRIER_MATH_INT,
+        false
+    );
+    require_true(div_math.status == |cr|::CONTRACT_OK && div_math.result_carrier == |cr|::CONTRACT_CARRIER_MATH_INT);
+    // Negative twins: bitwise/shift on math int, mismatched fixed widths, unknown operator fail closed.
+    let bit_math_bad: |cr|::ContractCarrierVerdict = |cr|::validate_contract_arithmetic_binary_operator(
+        |cr|::CONTRACT_BINOP_BIT_XOR,
+        |cr|::CONTRACT_CARRIER_FIXED_INT,
+        |cr|::CONTRACT_CARRIER_MATH_INT,
+        false
+    );
+    require_true(bit_math_bad.status == |cr|::CONTRACT_ERR_OPERATOR_UNRESOLVED);
+    let shl_mismatch: |cr|::ContractCarrierVerdict = |cr|::validate_contract_arithmetic_binary_operator(
+        |cr|::CONTRACT_BINOP_SHR,
+        |cr|::CONTRACT_CARRIER_FIXED_INT,
+        |cr|::CONTRACT_CARRIER_FIXED_INT,
+        false
+    );
+    require_true(shl_mismatch.status == |cr|::CONTRACT_ERR_OPERATOR_UNRESOLVED);
+    require_true(|cr|::validate_contract_arithmetic_binary_operator(99u8, |cr|::CONTRACT_CARRIER_FIXED_INT, |cr|::CONTRACT_CARRIER_FIXED_INT, true).status == |cr|::CONTRACT_ERR_OPERATOR_FAMILY);
+
+    require_true(|cr|::validate_contract_unary_operator(|cr|::CONTRACT_UNOP_LOGICAL_NOT, |cr|::CONTRACT_CARRIER_BOOL).status == |cr|::CONTRACT_OK);
+    require_true(|cr|::validate_contract_unary_operator(|cr|::CONTRACT_UNOP_BITWISE_NOT, |cr|::CONTRACT_CARRIER_FIXED_INT).status == |cr|::CONTRACT_OK);
+    require_true(|cr|::validate_contract_unary_operator(|cr|::CONTRACT_UNOP_LOGICAL_NOT, |cr|::CONTRACT_CARRIER_FIXED_INT).status == |cr|::CONTRACT_ERR_OPERATOR_UNRESOLVED);
+    require_true(|cr|::validate_contract_unary_operator(|cr|::CONTRACT_UNOP_BITWISE_NOT, |cr|::CONTRACT_CARRIER_MATH_INT).status == |cr|::CONTRACT_ERR_OPERATOR_UNRESOLVED);
+    require_true(|cr|::validate_contract_unary_operator(99u8, |cr|::CONTRACT_CARRIER_BOOL).status == |cr|::CONTRACT_ERR_OPERATOR_FAMILY);
+
+    // 2. Callable domain membership clauses (`requires x in Domain`, `#21125`).
+    require_true(|cr|::validate_callable_domain_membership_clause(true, 0u32, true, true, true, 0u32, 0u32, false, true, true, true, false, true) == |cr|::CONTRACT_OK);
+    require_true(|cr|::validate_callable_domain_membership_clause(true, 0u32, true, true, true, 0u32, 0u32, false, true, false, false, false, true) == |cr|::CONTRACT_OK);
+    require_true(|cr|::validate_callable_domain_membership_clause(true, 0u32, true, true, true, 0u32, 0u32, false, true, true, false, true, true) == |cr|::CONTRACT_OK);
+    // Negative twins: private non-toolchain domain on public callable, alias domain, mismatched target type.
+    require_true(|cr|::validate_callable_domain_membership_clause(true, 0u32, true, true, true, 0u32, 0u32, false, true, true, false, false, true) == |cr|::CONTRACT_ERR_PRIVATE_DOMAIN_LEAK);
+    require_true(|cr|::validate_callable_domain_membership_clause(true, 0u32, true, true, true, 0u32, 0u32, true, true, false, true, false, true) == |cr|::CONTRACT_ERR_INVALID_MEMBERSHIP);
+    require_true(|cr|::validate_callable_domain_membership_clause(true, 0u32, true, true, true, 0u32, 0u32, false, true, false, true, false, false) == |cr|::CONTRACT_ERR_INVALID_MEMBERSHIP);
+
+    // 3. Same-package checked Boolean machine premises (`#21184`).
+    require_true(|cr|::validate_callable_machine_predicate_call(
+        true,
+        false,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        false,
+        false,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        true,
+        true,
+        false,
+        true,
+        true,
+        1u64,
+        1u64,
+        true
+    ) == |cr|::CONTRACT_OK);
+    require_true(|cr|::validate_callable_machine_predicate_call(
+        true,
+        false,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        false,
+        false,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        false,
+        false,
+        true,
+        false,
+        true,
+        true,
+        1u64,
+        1u64,
+        true
+    ) == |cr|::CONTRACT_OK);
+    // Negative twins: public contract naming private machine, non-bool return, toolchain or generic callee.
+    require_true(|cr|::validate_callable_machine_predicate_call(
+        true,
+        false,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        false,
+        false,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        false,
+        true,
+        false,
+        true,
+        true,
+        1u64,
+        1u64,
+        true
+    ) == |cr|::CONTRACT_ERR_PRIVATE_CALLEE_LEAK);
+    require_true(|cr|::validate_callable_machine_predicate_call(
+        true,
+        false,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        false,
+        false,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        false,
+        false,
+        true,
+        false,
+        true,
+        false,
+        1u64,
+        1u64,
+        true
+    ) == |cr|::CONTRACT_ERR_NON_BOOL_PREDICATE);
+    require_true(|cr|::validate_callable_machine_predicate_call(
+        true,
+        false,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        false,
+        false,
+        1u32,
+        0u32,
+        0u32,
+        0u32,
+        false,
+        true,
+        true,
+        false,
+        true,
+        true,
+        1u64,
+        1u64,
+        true
+    ) == |cr|::CONTRACT_ERR_INVALID_MACHINE_PREMISE);
+
+    // 4. Domain predicate receiver (`self` / `self.field`, `#21229`).
+    require_true(|cr|::validate_domain_predicate_receiver(true, false, false, true) == |cr|::CONTRACT_OK);
+    require_true(|cr|::validate_domain_predicate_receiver(true, true, true, true) == |cr|::CONTRACT_OK);
+    require_true(|cr|::validate_domain_predicate_receiver(false, false, false, true) == |cr|::CONTRACT_ERR_INVALID_DOMAIN_RECEIVER);
+    require_true(|cr|::validate_domain_predicate_receiver(true, true, false, true) == |cr|::CONTRACT_ERR_INVALID_DOMAIN_RECEIVER);
+    require_true(|cr|::validate_domain_predicate_receiver(true, false, false, false) == |cr|::CONTRACT_ERR_INVALID_DOMAIN_RECEIVER);
+
+    // 5. Public signature constrained-domain visibility & unauthored callable contracts (`#21125`, `#21184`).
+    require_true(|dc|::validate_public_signature_constrained_domain(true, true, true, true, true, false) == |dc|::DC_OK);
+    require_true(|dc|::validate_public_signature_constrained_domain(true, true, true, true, false, true) == |dc|::DC_OK);
+    require_true(|dc|::validate_public_signature_constrained_domain(false, false, false, false, false, false) == |dc|::DC_OK);
+    require_true(|dc|::validate_public_signature_constrained_domain(true, true, true, true, false, false) == |dc|::DC_ERR_PRIVATE_CONTRACT_DOMAIN);
+    require_true(|dc|::validate_public_signature_constrained_domain(true, false, true, true, true, false) == |dc|::DC_ERR_STALE_SYMBOL);
+
+    let sig_req_ok: |dc|::UnauthoredContractVerdict = |dc|::validate_unauthored_callable_header_contracts(
+        |dc|::CALL_ROLE_PUBLIC,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        0u64,
+        false,
+        false
+    );
+    require_true(sig_req_ok.status == |dc|::DC_OK && !sig_req_ok.synthesizes_boolean_ensures);
+    let synth_bool_ok: |dc|::UnauthoredContractVerdict = |dc|::validate_unauthored_callable_header_contracts(
+        |dc|::CALL_ROLE_PRIVATE_CHECKED,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+        1u64,
+        true,
+        true
+    );
+    require_true(synth_bool_ok.status == |dc|::DC_OK && synth_bool_ok.synthesizes_boolean_ensures && synth_bool_ok.synthesized_boolean_literal);
+    // Negative twins: Build callable with unauthored requires, public callable with synthesized bool ensures, outcome-specific ensures.
+    require_true(|dc|::validate_unauthored_callable_header_contracts(
+        |dc|::CALL_ROLE_BUILD,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        0u64,
+        false,
+        false
+    ).status == |dc|::DC_ERR_UNAUTHORED_CONTRACT);
+    require_true(|dc|::validate_unauthored_callable_header_contracts(
+        |dc|::CALL_ROLE_PUBLIC,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+        1u64,
+        true,
+        false
+    ).status == |dc|::DC_ERR_UNAUTHORED_CONTRACT);
+    require_true(|dc|::validate_unauthored_callable_header_contracts(
+        |dc|::CALL_ROLE_PUBLIC,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        0u64,
+        false,
+        false
+    ).status == |dc|::DC_ERR_UNAUTHORED_CONTRACT);
+}
+
+public machine test_public_domain_trait_conformance_reaches_and_provider_plan_retention(
+    _bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // 1. Public domain retention (`PackagePolicyDomainShape`, `#21229`).
+    let dom_bodyless: |dom|::PublicDomainShapeVerdict = |pre|::review_validate_public_domain_shape(
+        true,
+        0u32,
+        0u32,
+        false,
+        false,
+        false,
+        true,
+        false,
+        true,
+        |dom|::DOMAIN_PRED_ABSENT,
+        0u64,
+        1u8
+    );
+    require_true(dom_bodyless.status == |dom|::DOMAIN_OK && dom_bodyless.predicate_presence == |dom|::DOMAIN_PRED_ABSENT);
+    let dom_pred: |dom|::PublicDomainShapeVerdict = |pre|::review_validate_public_domain_shape(
+        true,
+        0u32,
+        0u32,
+        false,
+        false,
+        false,
+        true,
+        false,
+        true,
+        |dom|::DOMAIN_PRED_PRESENT,
+        2u64,
+        2u8
+    );
+    require_true(dom_pred.status == |dom|::DOMAIN_OK && dom_pred.predicate_presence == |dom|::DOMAIN_PRED_PRESENT);
+    // Negative twins: private target type, constrained target type, alias, absent predicate with facts.
+    require_true(|pre|::review_validate_public_domain_shape(true, 0u32, 0u32, false, false, false, true, false, false, |dom|::DOMAIN_PRED_ABSENT, 0u64, 1u8).status == |dom|::DOMAIN_ERR_PRIVATE_TARGET_TYPE);
+    require_true(|pre|::review_validate_public_domain_shape(true, 0u32, 0u32, false, false, false, true, true, true, |dom|::DOMAIN_PRED_ABSENT, 0u64, 1u8).status == |dom|::DOMAIN_ERR_UNSUPPORTED_PUBLIC_SHAPE);
+    require_true(|pre|::review_validate_public_domain_shape(true, 0u32, 0u32, true, false, false, true, false, true, |dom|::DOMAIN_PRED_ABSENT, 0u64, 1u8).status == |dom|::DOMAIN_ERR_UNSUPPORTED_PUBLIC_SHAPE);
+    require_true(|pre|::review_validate_public_domain_shape(true, 0u32, 0u32, false, false, false, true, false, true, |dom|::DOMAIN_PRED_ABSENT, 1u64, 1u8).status == |dom|::DOMAIN_ERR_UNSUPPORTED_PUBLIC_SHAPE);
+
+    // 2. Public trait, boundary `reaches`, and non-opaque conformance retention (`#21229`, `#21400`).
+    require_true(|pre|::review_validate_public_trait_policy_shape(true, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, false, 0u32, true, true) == |tt|::TT_OK);
+    require_true(|pre|::review_validate_public_trait_policy_shape(true, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, false, 0u32, true, false) == |tt|::TT_ERR_DUPLICATE_REQUIREMENT);
+    require_true(|pre|::review_validate_public_trait_policy_shape(true, 1u32, 0u32, 0u32, 0u32, 0u32, 0u32, false, 0u32, true, true) == |tt|::TT_ERR_UNSUPPORTED_TRAIT_POLICY);
+
+    require_true(|tt|::validate_public_trait_policy_requirement(true, false, 0u32, 0u32, 0u32, 0u32, 0u32, false, false, false, false, 0u32, 64u64, false, 1u32) == |tt|::TT_OK);
+    require_true(|tt|::validate_public_trait_policy_requirement(
+        false,
+        false,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        false,
+        false,
+        false,
+        false,
+        0u32,
+        64u64,
+        false,
+        0u32
+    ) == |tt|::TT_ERR_REQUIREMENT_CONTRACT);
+    require_true(|tt|::validate_public_trait_policy_requirement(true, false, 0u32, 0u32, 0u32, 0u32, 0u32, false, false, false, false, 0u32, 0u64, true, 1u32) == |tt|::TT_ERR_REQUIREMENT_CONTRACT);
+
+    require_true(|pre|::review_validate_public_service_reach_target(true, true, true, 0u32, 0u32, true, true, false) == |tt|::TT_OK);
+    require_true(|pre|::review_validate_public_service_reach_target(true, true, true, 0u32, 0u32, true, false, true) == |tt|::TT_OK);
+    require_true(|pre|::review_validate_public_service_reach_target(true, true, true, 0u32, 0u32, true, false, false) == |tt|::TT_ERR_PRIVATE_SERVICE_REACH);
+    require_true(|pre|::review_validate_public_service_reach_target(true, true, false, 0u32, 0u32, true, true, false) == |tt|::TT_ERR_REQUIREMENT_CONTRACT);
+
+    require_true(|pre|::review_validate_public_conformance_policy_shape(
+        true,
+        true,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        true,
+        true,
+        true,
+        false,
+        1u64,
+        true,
+        true,
+        true,
+        1u64,
+        1u64
+    ) == |tt|::TT_OK);
+    require_true(|pre|::review_validate_public_conformance_policy_shape(
+        true,
+        true,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        true,
+        true,
+        false,
+        true,
+        0u64,
+        true,
+        false,
+        false,
+        2u64,
+        2u64
+    ) == |tt|::TT_OK);
+    require_true(|pre|::review_validate_public_conformance_policy_shape(
+        true,
+        true,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        true,
+        true,
+        false,
+        false,
+        0u64,
+        true,
+        false,
+        false,
+        0u64,
+        0u64
+    ) == |tt|::TT_ERR_PRIVATE_CONFORMANCE_TRAIT);
+    require_true(|pre|::review_validate_public_conformance_policy_shape(
+        true,
+        true,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        true,
+        true,
+        true,
+        false,
+        1u64,
+        true,
+        true,
+        false,
+        1u64,
+        1u64
+    ) == |tt|::TT_ERR_UNSUPPORTED_CONFORMANCE_POLICY);
+
+    // 3. Policy external reach, numeric intrinsics, internal helper effects, item classification, and provider plans (`#21184`, `#21400`).
+    require_true(|pp|::is_effect_free_numeric_intrinsic(true, true, true, 0u64, 0u64, false, false, 0u64, 0u64, 0u64, false, false));
+    require_true(!|pp|::is_effect_free_numeric_intrinsic(true, true, true, 1u64, 0u64, false, false, 0u64, 0u64, 0u64, false, false));
+    require_true(!|pp|::is_effect_free_numeric_intrinsic(true, true, false, 0u64, 0u64, false, false, 0u64, 0u64, 0u64, false, false));
+
+    let provided_bounds: [u64; 3] = [10u64, 20u64, 30u64];
+    let unsorted_bounds: [u64; 2] = [30u64, 10u64];
+    require_true(|pre|::review_is_admitted_external_reach(|pp|::EXTERNAL_REACH_NONE, 0u64, false, false, @provided_bounds[..]));
+    require_true(|pre|::review_is_admitted_external_reach(|pp|::EXTERNAL_REACH_BOUNDARY, 99u64, true, false, @provided_bounds[..]));
+    require_true(|pre|::review_is_admitted_external_reach(|pp|::EXTERNAL_REACH_BOUNDARY, 99u64, false, true, @provided_bounds[..]));
+    require_true(|pre|::review_is_admitted_external_reach(|pp|::EXTERNAL_REACH_BOUNDARY, 20u64, false, false, @provided_bounds[..]));
+    require_true(!|pre|::review_is_admitted_external_reach(|pp|::EXTERNAL_REACH_BOUNDARY, 25u64, false, false, @provided_bounds[..]));
+    require_true(!|pre|::review_is_admitted_external_reach(|pp|::EXTERNAL_REACH_BOUNDARY, 10u64, false, false, @unsorted_bounds[..]));
+    require_true(!|pre|::review_is_admitted_external_reach(|pp|::EXTERNAL_REACH_COMPUTED_CALL, 10u64, true, true, @provided_bounds[..]));
+    require_true(!|pre|::review_is_admitted_external_reach(99u8, 10u64, true, true, @provided_bounds[..]));
+
+    let reviewed_svcs: [u64; 2] = [5u64, 15u64];
+    let ok_reach: [u64; 1] = [15u64];
+    let bad_reach: [u64; 1] = [99u64];
+    let empty_svcs: [u64; 0] = [];
+    require_true(|pp|::validate_internal_helper_effects(
+        true,
+        0u64,
+        @ok_reach[..],
+        @empty_svcs[..],
+        @ok_reach[..],
+        @empty_svcs[..],
+        @reviewed_svcs[..],
+        false,
+        false,
+        false,
+        false,
+        0u64,
+        true
+    ));
+    require_true(!|pp|::validate_internal_helper_effects(
+        true,
+        0u64,
+        @bad_reach[..],
+        @empty_svcs[..],
+        @empty_svcs[..],
+        @empty_svcs[..],
+        @reviewed_svcs[..],
+        false,
+        false,
+        false,
+        false,
+        0u64,
+        true
+    ));
+    require_true(!|pp|::validate_internal_helper_effects(
+        true,
+        1u64,
+        @empty_svcs[..],
+        @empty_svcs[..],
+        @empty_svcs[..],
+        @empty_svcs[..],
+        @reviewed_svcs[..],
+        false,
+        false,
+        false,
+        false,
+        0u64,
+        true
+    ));
+
+    require_true(|pp|::classify_package_policy_item(|pp|::POLICY_ITEM_KIND_DOMAIN, false, false) == |pp|::POLICY_ITEM_ACTION_IGNORE_PRIVATE);
+    require_true(|pp|::classify_package_policy_item(|pp|::POLICY_ITEM_KIND_DOMAIN, true, false) == |pp|::POLICY_ITEM_ACTION_RECORD_PUBLIC_DOMAIN);
+    require_true(|pp|::classify_package_policy_item(|pp|::POLICY_ITEM_KIND_TRAIT, true, false) == |pp|::POLICY_ITEM_ACTION_RECORD_PUBLIC_TRAIT);
+    require_true(|pp|::classify_package_policy_item(|pp|::POLICY_ITEM_KIND_CONFORMANCE, false, false) == |pp|::POLICY_ITEM_ACTION_CHECK_PRIVATE_CONFORMANCE);
+    require_true(|pp|::classify_package_policy_item(|pp|::POLICY_ITEM_KIND_CONFORMANCE, true, true) == |pp|::POLICY_ITEM_ACTION_RECORD_OPAQUE_CONFORMANCE);
+    require_true(|pp|::classify_package_policy_item(|pp|::POLICY_ITEM_KIND_CONFORMANCE, true, false) == |pp|::POLICY_ITEM_ACTION_RECORD_PUBLIC_CONFORMANCE);
+    require_true(|pp|::classify_package_policy_item(99u8, true, false) == |pp|::POLICY_ITEM_ACTION_REFUSE);
+    require_true(|pp|::validate_provider_selection_coverage(false, false));
+    require_true(|pp|::validate_provider_selection_coverage(true, true));
+    require_true(!|pp|::validate_provider_selection_coverage(true, false));
+
+    // 4. Reviewed service & CheckedAdapter provider row facades (`#21400`).
+    require_true(|pre|::review_validate_reviewed_service_declaration(0u32, true, true, true, 0u32, true, 0u32, true) == |prv_ic|::PROVIDER_PLAN_OK);
+    require_true(|pre|::review_validate_reviewed_service_declaration(1u32, true, true, true, 0u32, true, 0u32, true) == |prv_ic|::PROVIDER_PLAN_ERR_SERVICE_INHERITANCE);
+    require_true(|pre|::review_validate_checked_adapter_provider_row(
+        |prv_ic|::PROVIDER_BINDING_CHECKED_ADAPTER,
+        true,
+        true,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        true,
+        2u64,
+        2u64,
+        true,
+        true,
+        true
+    ) == |prv_ic|::PROVIDER_PLAN_OK);
+    require_true(|pre|::review_validate_checked_adapter_provider_row(
+        |prv_ic|::PROVIDER_BINDING_IMPORT,
+        true,
+        true,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        true,
+        2u64,
+        2u64,
+        true,
+        true,
+        true
+    ) == |prv_ic|::PROVIDER_PLAN_ERR_NON_ADAPTER_BINDING);
 }

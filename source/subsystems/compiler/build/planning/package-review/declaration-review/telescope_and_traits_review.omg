@@ -47,6 +47,11 @@ public const TT_ERR_REQUIREMENT_CONTRACT: u8 = 12u8;
 public const TT_ERR_REQUIREMENT_FORMAL_COUNT: u8 = 13u8;
 public const TT_ERR_CAPACITY: u8 = 14u8;
 public const TT_ERR_INVALID_NAMESPACE: u8 = 15u8;
+public const TT_ERR_UNSUPPORTED_TRAIT_POLICY: u8 = 16u8;
+public const TT_ERR_DUPLICATE_REQUIREMENT: u8 = 17u8;
+public const TT_ERR_PRIVATE_SERVICE_REACH: u8 = 18u8;
+public const TT_ERR_UNSUPPORTED_CONFORMANCE_POLICY: u8 = 19u8;
+public const TT_ERR_PRIVATE_CONFORMANCE_TRAIT: u8 = 20u8;
 
 public const SCOPE_MAX_BINDERS: u64 = 64u64;
 public const SCOPE_MAX_LIFETIMES: u64 = 64u64;
@@ -813,5 +818,133 @@ public machine project_parameter_qualifications(
                 ProjectQualificationsOutcome { status: TT_OK, count: unique }
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Public trait, boundary `reaches`, and non-opaque conformance policy
+//    retention (`traits.rs`, `#21229`, `#21400`)
+// ---------------------------------------------------------------------------
+
+// Mirrors `traits.rs::trait_shape` (`PackagePolicyTraitShape`, `#21229`):
+// retains public traits with `Type`-kind generic parameters and unique
+// requirements; fails closed on lifetimes, bounds, parents, fields, refines,
+// or duplicate requirement identities.
+public machine validate_public_trait_policy_shape(
+    is_public: bool,
+    lifetime_param_count: u32,
+    conformance_bound_count: u32,
+    parent_count: u32,
+    requires_count: u32,
+    field_count: u32,
+    requires_fact_count: u32,
+    has_refines: bool,
+    refinement_clause_count: u32,
+    all_type_params_are_type_kind: bool,
+    requirement_identities_unique: bool
+) -> u8 {
+    let invalid_shape: bool = !is_public || lifetime_param_count != 0u32 || conformance_bound_count != 0u32 || parent_count != 0u32 || requires_count != 0u32
+        || field_count != 0u32 || requires_fact_count != 0u32 || has_refines || refinement_clause_count != 0u32 || !all_type_params_are_type_kind;
+    match invalid_shape {
+        true -> TT_ERR_UNSUPPORTED_TRAIT_POLICY,
+        false ->
+            match !requirement_identities_unique {
+                true -> TT_ERR_DUPLICATE_REQUIREMENT,
+                false -> TT_OK
+            }
+    }
+}
+
+// Mirrors `traits.rs::trait_requirement` (`#21229`, `#21400`):
+// retains pure and boundary-reaches requirement signatures, failing closed on
+// open reaches with explicit service_reaches, non-boundary same-stack budgets,
+// or unsupported modifiers.
+public machine validate_public_trait_policy_requirement(
+    is_boundary: bool,
+    has_spelling: bool,
+    lifetime_param_count: u32,
+    type_param_count: u32,
+    conformance_bound_count: u32,
+    native_callback_count: u32,
+    invokes_count: u32,
+    service_reach_is_installation_bound: bool,
+    suspends: bool,
+    blocks: bool,
+    has_default_body: bool,
+    contract_count: u32,
+    admitted_same_stack_bytes: u64,
+    reaches_is_open: bool,
+    service_reach_count: u32
+) -> u8 {
+    let invalid_req: bool = has_spelling || lifetime_param_count != 0u32 || type_param_count != 0u32 || conformance_bound_count != 0u32 || native_callback_count != 0u32
+        || invokes_count != 0u32 || service_reach_is_installation_bound || suspends || blocks || has_default_body || contract_count != 0u32 || (admitted_same_stack_bytes != 0u64
+        && !is_boundary) || (reaches_is_open && service_reach_count != 0u32);
+    match invalid_req {
+        true -> TT_ERR_REQUIREMENT_CONTRACT,
+        false -> TT_OK
+    }
+}
+
+// Mirrors `traits.rs::resolved_public_service_reach` (`#21400`):
+// admits only uniquely resolved, non-parameterized, non-lifetime boundary trait
+// targets from selected sources, rejecting private non-toolchain services in
+// public reaches.
+public machine validate_public_service_reach_target(
+    is_named_type_ref: bool,
+    unique_trait_match: bool,
+    target_is_boundary: bool,
+    target_lifetime_param_count: u32,
+    target_type_param_count: u32,
+    target_source_selected: bool,
+    target_is_public: bool,
+    target_is_toolchain: bool
+) -> u8 {
+    let invalid_target: bool = !is_named_type_ref || !unique_trait_match || !target_is_boundary || target_lifetime_param_count != 0u32 || target_type_param_count != 0u32
+        || !target_source_selected;
+    match invalid_target {
+        true -> TT_ERR_REQUIREMENT_CONTRACT,
+        false ->
+            match !target_is_public && !target_is_toolchain {
+                true -> TT_ERR_PRIVATE_SERVICE_REACH,
+                false -> TT_OK
+            }
+    }
+}
+
+// Mirrors `traits.rs::public_conformance_shape` (`#21229`, `#21400`):
+// retains public non-opaque conformances (including public boundary trait
+// conformances as of `#21400`), verifying checked machine helper instances and
+// rejecting private non-toolchain traits or arity mismatches.
+public machine validate_public_conformance_policy_shape(
+    is_public: bool,
+    has_alias: bool,
+    lifetime_param_count: u32,
+    type_param_count: u32,
+    trait_lifetime_arg_count: u32,
+    witness_symbol_matches: bool,
+    unique_trait_match: bool,
+    trait_source_selected: bool,
+    trait_is_public: bool,
+    trait_is_toolchain: bool,
+    member_count: u64,
+    all_members_are_machines: bool,
+    has_indexed_helper_instances: bool,
+    all_helper_instances_checked_ok: bool,
+    trait_arg_count: u64,
+    trait_type_param_count: u64
+) -> u8 {
+    let header_invalid: bool = !is_public || !has_alias || lifetime_param_count != 0u32 || type_param_count != 0u32 || trait_lifetime_arg_count != 0u32
+        || !witness_symbol_matches || !unique_trait_match || !trait_source_selected || trait_arg_count != trait_type_param_count;
+    match header_invalid {
+        true -> TT_ERR_UNSUPPORTED_CONFORMANCE_POLICY,
+        false ->
+            match !trait_is_public && !trait_is_toolchain {
+                true -> TT_ERR_PRIVATE_CONFORMANCE_TRAIT,
+                false ->
+                    match member_count != 0u64 && (!all_members_are_machines || !has_indexed_helper_instances || !all_helper_instances_checked_ok) {
+                        true -> TT_ERR_UNSUPPORTED_CONFORMANCE_POLICY,
+                        false -> TT_OK
+                    }
+            }
     }
 }

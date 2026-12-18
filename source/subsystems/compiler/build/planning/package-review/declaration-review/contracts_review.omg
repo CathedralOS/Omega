@@ -48,6 +48,34 @@ public const CONTRACT_ERR_INVALID_CAPTURE: u8 = 9u8;
 public const CONTRACT_ERR_CAPTURE_OUT_OF_SCOPE: u8 = 10u8;
 public const CONTRACT_ERR_CASE_WITHOUT_HEAD: u8 = 11u8;
 public const CONTRACT_ERR_INDEX_OVERFLOW: u8 = 12u8;
+public const CONTRACT_ERR_INVALID_MEMBERSHIP: u8 = 13u8;
+public const CONTRACT_ERR_PRIVATE_DOMAIN_LEAK: u8 = 14u8;
+public const CONTRACT_ERR_INVALID_MACHINE_PREMISE: u8 = 15u8;
+public const CONTRACT_ERR_PRIVATE_CALLEE_LEAK: u8 = 16u8;
+public const CONTRACT_ERR_NON_BOOL_PREDICATE: u8 = 17u8;
+public const CONTRACT_ERR_INVALID_DOMAIN_RECEIVER: u8 = 18u8;
+
+// Contract operand carrier tags (`contracts.rs::OperandType`, `#21125`).
+public const CONTRACT_CARRIER_UNKNOWN: u8 = 0u8;
+public const CONTRACT_CARRIER_FIXED_INT: u8 = 1u8;
+public const CONTRACT_CARRIER_MATH_INT: u8 = 2u8;
+public const CONTRACT_CARRIER_BOOL: u8 = 3u8;
+
+// Checked arithmetic & bitwise binary operators (`contracts.rs::arithmetic_operand`, `#21125`).
+public const CONTRACT_BINOP_ADD: u8 = 1u8;
+public const CONTRACT_BINOP_SUB: u8 = 2u8;
+public const CONTRACT_BINOP_MUL: u8 = 3u8;
+public const CONTRACT_BINOP_DIV: u8 = 4u8;
+public const CONTRACT_BINOP_MOD: u8 = 5u8;
+public const CONTRACT_BINOP_BIT_AND: u8 = 6u8;
+public const CONTRACT_BINOP_BIT_OR: u8 = 7u8;
+public const CONTRACT_BINOP_BIT_XOR: u8 = 8u8;
+public const CONTRACT_BINOP_SHL: u8 = 9u8;
+public const CONTRACT_BINOP_SHR: u8 = 10u8;
+
+// Checked unary predicate/bitwise operators (`contracts.rs::{predicate, arithmetic_operand}`, `#21125`).
+public const CONTRACT_UNOP_LOGICAL_NOT: u8 = 1u8;
+public const CONTRACT_UNOP_BITWISE_NOT: u8 = 2u8;
 
 // ---------------------------------------------------------------------------
 // 1. Contract depth guard & lexical scope resolution (`contracts.rs`)
@@ -456,5 +484,182 @@ public machine expr_is_mathematical_integer_with_scratch(
                     }
                 }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Bitwise/shift operators, domain membership, machine premises, and
+//    domain predicate receivers (`contracts.rs`, `#21125`, `#21184`, `#21229`)
+// ---------------------------------------------------------------------------
+
+public data ContractCarrierVerdict [copy] {
+    status: u8;
+    result_carrier: u8;
+}
+
+// Mirrors `contracts.rs::arithmetic_operand` binary operator & carrier checks (`#21125`):
+// bitwise and shift operators require a fixed-width integer carrier; division,
+// modulo, addition, subtraction, and multiplication allow fixed-width or
+// mathematical integers; all other combinations fail closed.
+public machine validate_contract_arithmetic_binary_operator(
+    operator_kind: u8,
+    left_carrier: u8,
+    right_carrier: u8,
+    fixed_int_widths_match: bool
+) -> ContractCarrierVerdict {
+    let is_arith: bool = operator_kind == CONTRACT_BINOP_ADD || operator_kind == CONTRACT_BINOP_SUB || operator_kind == CONTRACT_BINOP_MUL || operator_kind == CONTRACT_BINOP_DIV
+        || operator_kind == CONTRACT_BINOP_MOD;
+    let is_bitwise: bool = operator_kind == CONTRACT_BINOP_BIT_AND || operator_kind == CONTRACT_BINOP_BIT_OR || operator_kind == CONTRACT_BINOP_BIT_XOR
+        || operator_kind == CONTRACT_BINOP_SHL || operator_kind == CONTRACT_BINOP_SHR;
+    match !is_arith && !is_bitwise {
+        true -> ContractCarrierVerdict {
+                status: CONTRACT_ERR_OPERATOR_FAMILY,
+                result_carrier: CONTRACT_CARRIER_UNKNOWN
+            },
+        false -> {
+            let carrier: u8 = match left_carrier == CONTRACT_CARRIER_FIXED_INT && right_carrier == CONTRACT_CARRIER_FIXED_INT {
+                true ->
+                    match fixed_int_widths_match {
+                        true -> CONTRACT_CARRIER_FIXED_INT,
+                        false -> CONTRACT_CARRIER_UNKNOWN
+                    },
+                false ->
+                    match (left_carrier == CONTRACT_CARRIER_FIXED_INT || left_carrier == CONTRACT_CARRIER_MATH_INT) && (right_carrier == CONTRACT_CARRIER_FIXED_INT
+                            || right_carrier == CONTRACT_CARRIER_MATH_INT) {
+                        true -> CONTRACT_CARRIER_MATH_INT,
+                        false -> CONTRACT_CARRIER_UNKNOWN
+                    }
+            };
+            match carrier == CONTRACT_CARRIER_UNKNOWN || (is_bitwise && carrier != CONTRACT_CARRIER_FIXED_INT) {
+                true -> ContractCarrierVerdict {
+                        status: CONTRACT_ERR_OPERATOR_UNRESOLVED,
+                        result_carrier: CONTRACT_CARRIER_UNKNOWN
+                    },
+                false -> ContractCarrierVerdict { status: CONTRACT_OK, result_carrier: carrier }
+            }
+        }
+    }
+}
+
+// Mirrors `contracts.rs::{predicate, arithmetic_operand}` unary `!` and `~` (`#21125`).
+public machine validate_contract_unary_operator(
+    operator_kind: u8,
+    operand_carrier: u8
+) -> ContractCarrierVerdict {
+    match operator_kind {
+        1u8 ->
+            match operand_carrier == CONTRACT_CARRIER_BOOL {
+                true -> ContractCarrierVerdict { status: CONTRACT_OK, result_carrier: CONTRACT_CARRIER_BOOL },
+                false -> ContractCarrierVerdict {
+                        status: CONTRACT_ERR_OPERATOR_UNRESOLVED,
+                        result_carrier: CONTRACT_CARRIER_UNKNOWN
+                    }
+            },
+        2u8 ->
+            match operand_carrier == CONTRACT_CARRIER_FIXED_INT {
+                true -> ContractCarrierVerdict {
+                        status: CONTRACT_OK,
+                        result_carrier: CONTRACT_CARRIER_FIXED_INT
+                    },
+                false -> ContractCarrierVerdict {
+                        status: CONTRACT_ERR_OPERATOR_UNRESOLVED,
+                        result_carrier: CONTRACT_CARRIER_UNKNOWN
+                    }
+            },
+        _ -> ContractCarrierVerdict {
+                status: CONTRACT_ERR_OPERATOR_FAMILY,
+                result_carrier: CONTRACT_CARRIER_UNKNOWN
+            }
+    }
+}
+
+// Mirrors `contracts.rs::Scope::fact` (`ProofFact::Membership`, `#21125`):
+// retains `requires/ensures x in Domain` only for closed, non-alias, uniquely
+// resolved domains matching the subject base type, rejecting private non-toolchain
+// domains on public callables.
+public machine validate_callable_domain_membership_clause(
+    is_callable_scope: bool,
+    domain_arg_count: u32,
+    value_is_simple_name: bool,
+    unique_domain_match: bool,
+    target_is_domain_item: bool,
+    domain_type_param_count: u32,
+    domain_index_arg_count: u32,
+    domain_is_alias: bool,
+    domain_source_selected: bool,
+    callable_is_public: bool,
+    domain_is_public: bool,
+    domain_is_toolchain: bool,
+    target_type_matches_subject: bool
+) -> u8 {
+    let basic_invalid: bool = !is_callable_scope || domain_arg_count != 0u32 || !value_is_simple_name || !unique_domain_match || !target_is_domain_item
+        || domain_type_param_count != 0u32 || domain_index_arg_count != 0u32 || domain_is_alias || !domain_source_selected || !target_type_matches_subject;
+    match basic_invalid {
+        true -> CONTRACT_ERR_INVALID_MEMBERSHIP,
+        false ->
+            match callable_is_public && !domain_is_public && !domain_is_toolchain {
+                true -> CONTRACT_ERR_PRIVATE_DOMAIN_LEAK,
+                false -> CONTRACT_OK
+            }
+    }
+}
+
+// Mirrors `contracts.rs::machine_predicate_call` (`#21184`):
+// retains calls to same-package checked Boolean root machines in callable
+// contracts, rejecting private callees named from public contracts.
+public machine validate_callable_machine_predicate_call(
+    is_callable_scope: bool,
+    has_receiver: bool,
+    lifetime_arg_count: u32,
+    machine_arg_count: u32,
+    evidence_arg_count: u32,
+    unique_machine_match: bool,
+    callee_bodyless: bool,
+    callee_boundary: bool,
+    callee_type_param_count: u32,
+    callee_lifetime_param_count: u32,
+    callee_satisfies_count: u32,
+    callee_conformance_bound_count: u32,
+    public_contract: bool,
+    callee_is_public: bool,
+    callee_source_selected: bool,
+    callee_is_toolchain: bool,
+    callee_has_package_identity: bool,
+    return_is_bool: bool,
+    actual_arg_count: u64,
+    formal_param_count: u64,
+    all_params_non_const_non_mutable_compatible: bool
+) -> u8 {
+    let shape_invalid: bool = !is_callable_scope || has_receiver || lifetime_arg_count != 0u32 || machine_arg_count != 0u32 || evidence_arg_count != 0u32
+        || !unique_machine_match || callee_bodyless || callee_boundary || callee_type_param_count != 0u32 || callee_lifetime_param_count != 0u32
+        || callee_satisfies_count != 0u32 || callee_conformance_bound_count != 0u32 || !callee_source_selected || callee_is_toolchain || !callee_has_package_identity
+        || actual_arg_count != formal_param_count || !all_params_non_const_non_mutable_compatible;
+    match shape_invalid {
+        true -> CONTRACT_ERR_INVALID_MACHINE_PREMISE,
+        false ->
+            match public_contract && !callee_is_public {
+                true -> CONTRACT_ERR_PRIVATE_CALLEE_LEAK,
+                false ->
+                    match !return_is_bool {
+                        true -> CONTRACT_ERR_NON_BOOL_PREDICATE,
+                        false -> CONTRACT_OK
+                    }
+            }
+    }
+}
+
+// Mirrors `contracts.rs::Scope::Domain` (`#21229`):
+// admits scalar `self` and record `self.field` predicate receivers; all other
+// receivers fail closed.
+public machine validate_domain_predicate_receiver(
+    is_self: bool,
+    has_field: bool,
+    field_exists_on_target: bool,
+    operand_is_scalar: bool
+) -> u8 {
+    let valid_receiver: bool = is_self && operand_is_scalar && (!has_field || field_exists_on_target);
+    match valid_receiver {
+        true -> CONTRACT_OK,
+        false -> CONTRACT_ERR_INVALID_DOMAIN_RECEIVER
     }
 }

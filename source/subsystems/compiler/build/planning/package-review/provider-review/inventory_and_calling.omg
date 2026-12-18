@@ -5,6 +5,22 @@ public const SHAPE_CLASS_LEAF: u8 = 0u8;
 public const SHAPE_CLASS_FIXED_ARRAY: u8 = 1u8;
 public const SHAPE_CLASS_RECORD: u8 = 2u8;
 
+// Reviewed service & pure-Omega `CheckedAdapter` provider plan statuses (`providers.rs`, `#21400`).
+public const PROVIDER_PLAN_OK: u8 = 0u8;
+public const PROVIDER_PLAN_ERR_SERVICE_INHERITANCE: u8 = 1u8;
+public const PROVIDER_PLAN_ERR_INVALID_SERVICE: u8 = 2u8;
+public const PROVIDER_PLAN_ERR_INVALID_PLAN_HEADER: u8 = 3u8;
+public const PROVIDER_PLAN_ERR_NON_ADAPTER_BINDING: u8 = 4u8;
+public const PROVIDER_PLAN_ERR_METHOD_CLAIMS: u8 = 5u8;
+public const PROVIDER_PLAN_ERR_INVALID_ROW: u8 = 6u8;
+
+// `ProviderBinding` tags (`providers.rs::selected_provider_plans`, `#21400`).
+public const PROVIDER_BINDING_CHECKED_ADAPTER: u8 = 1u8;
+public const PROVIDER_BINDING_IMPORT: u8 = 2u8;
+public const PROVIDER_BINDING_SYSCALL: u8 = 3u8;
+public const PROVIDER_BINDING_FUNCTION_FIELD: u8 = 4u8;
+public const PROVIDER_BINDING_COMPILER_INTRINSIC: u8 = 5u8;
+
 public data ServiceApplicationEntry [copy] {
     identity_hash: u64;
     service_identity: u64;
@@ -424,4 +440,103 @@ public machine count_opaque_shape_occurrences(
 {
     work_stack[0u64] = root_shape;
     count_opaque_occurrences_step(shapes, shape_count, record_field_shapes, record_field_count, target_shape, work_stack, 1u64, maximum_steps, 0u64)
+}
+
+// Mirrors `providers.rs::reviewed_services` (`#21400`):
+// joins each published service to its exact checked boundary trait declaration,
+// failing closed on service inheritance, non-boundary traits, lifetimes,
+// unapplied public generic services, or unselected sources.
+public machine validate_reviewed_service_declaration(
+    parent_count: u32,
+    has_owner_symbol: bool,
+    unique_trait_match: bool,
+    is_boundary: bool,
+    lifetime_param_count: u32,
+    is_public: bool,
+    type_param_count: u32,
+    source_is_selected: bool
+) -> u8 {
+    match parent_count != 0u32 {
+        true -> PROVIDER_PLAN_ERR_SERVICE_INHERITANCE,
+        false -> {
+            let invalid_service: bool = !has_owner_symbol || !unique_trait_match || !is_boundary || lifetime_param_count != 0u32 || (is_public
+                && type_param_count != 0u32) || !source_is_selected;
+            match invalid_service {
+                true -> PROVIDER_PLAN_ERR_INVALID_SERVICE,
+                false -> PROVIDER_PLAN_OK
+            }
+        }
+    }
+}
+
+// Mirrors `providers.rs::selected_provider_plans` plan-level join (`#21400`):
+// verifies target match, non-empty rows, unique active selection, unique boundary
+// trait & conformance items, no lifetimes/parents/generic conformances, matching
+// static conformance target, and selected sources.
+public machine validate_checked_adapter_provider_plan_header(
+    target_matches: bool,
+    row_count: u64,
+    unique_active_selection: bool,
+    unique_trait_match: bool,
+    unique_conformance_match: bool,
+    trait_is_boundary: bool,
+    trait_lifetime_param_count: u32,
+    trait_parent_count: u32,
+    conf_lifetime_param_count: u32,
+    conf_type_param_count: u32,
+    conf_trait_lifetime_arg_count: u32,
+    static_conformance_matches_selection: bool,
+    trait_source_selected: bool,
+    conf_has_alias: bool,
+    conf_source_selected: bool
+) -> u8 {
+    let invalid_header: bool = !target_matches || row_count == 0u64 || !unique_active_selection || !unique_trait_match || !unique_conformance_match
+        || !trait_is_boundary || trait_lifetime_param_count != 0u32 || trait_parent_count != 0u32 || conf_lifetime_param_count != 0u32 || conf_type_param_count != 0u32
+        || conf_trait_lifetime_arg_count != 0u32 || !static_conformance_matches_selection || !trait_source_selected || !conf_has_alias || !conf_source_selected;
+    match invalid_header {
+        true -> PROVIDER_PLAN_ERR_INVALID_PLAN_HEADER,
+        false -> PROVIDER_PLAN_OK
+    }
+}
+
+// Mirrors `providers.rs::selected_provider_plans` row-level admission (`#21400`):
+// admits only pure-Omega `CheckedAdapter` bindings with non-empty machine
+// identity, matching surface method, zero method claims/invocations/premises,
+// valid Type/Const static parameters, matching parameter count, valid result
+// type, and fully reviewed authority service reaches.
+public machine validate_checked_adapter_provider_row(
+    binding_kind: u8,
+    has_nonempty_machine_identity: bool,
+    has_surface_method: bool,
+    sync_invocation_count: u32,
+    termination_premise_count: u32,
+    entry_claim_count: u32,
+    result_claim_count: u32,
+    domain_membership_count: u32,
+    unique_trait_signature: bool,
+    all_static_params_type_or_const: bool,
+    source_param_count: u64,
+    surface_param_count: u64,
+    has_result: bool,
+    result_type_valid: bool,
+    all_reach_services_reviewed: bool
+) -> u8 {
+    match binding_kind != PROVIDER_BINDING_CHECKED_ADAPTER {
+        true -> PROVIDER_PLAN_ERR_NON_ADAPTER_BINDING,
+        false -> {
+            let has_claims: bool = sync_invocation_count != 0u32 || termination_premise_count != 0u32 || entry_claim_count != 0u32 || result_claim_count != 0u32
+                || domain_membership_count != 0u32;
+            match has_claims {
+                true -> PROVIDER_PLAN_ERR_METHOD_CLAIMS,
+                false -> {
+                    let invalid_row: bool = !has_nonempty_machine_identity || !has_surface_method || !unique_trait_signature || !all_static_params_type_or_const
+                        || source_param_count != surface_param_count || (has_result && !result_type_valid) || !all_reach_services_reviewed;
+                    match invalid_row {
+                        true -> PROVIDER_PLAN_ERR_INVALID_ROW,
+                        false -> PROVIDER_PLAN_OK
+                    }
+                }
+            }
+        }
+    }
 }
