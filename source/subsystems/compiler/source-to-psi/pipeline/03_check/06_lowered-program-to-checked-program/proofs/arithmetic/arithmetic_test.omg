@@ -335,14 +335,43 @@ public machine test_unbounded_widths_and_exact_pow2_and_deep_offset_dag()
     mutable visited: [bool; 150];
     dirty_bool_loop(@mutable visited[..], 0u64);
 
-    assert_true(|wd|::mentions_parameter_width_with_scratch(@wide_nodes[..], 150u64, 149u64, @binders[..], @mutable u64_stack[..], @mutable visited[..]));
-    assert_true(|wd|::width_goal_covered_with_scratch(@wide_nodes[..], 150u64, 0u64, 149u64, @binders[..], @mutable u64_stack[..], @mutable visited[..]));
+    assert_true(|entry|::arithmetic_mentions_parameter_width_with_scratch(
+        @wide_nodes[..],
+        150u64,
+        149u64,
+        @binders[..],
+        @mutable u64_stack[..],
+        @mutable visited[..]
+    ));
+    assert_true(|entry|::arithmetic_width_goal_covered_with_scratch(
+        @wide_nodes[..],
+        150u64,
+        0u64,
+        149u64,
+        @binders[..],
+        @mutable u64_stack[..],
+        @mutable visited[..]
+    ));
 
     // Negative twin: undersized visited scratch fails closed.
-    assert_true(!|wd|::mentions_parameter_width_with_scratch(@wide_nodes[..], 150u64, 149u64, @binders[..], @mutable u64_stack[..], @mutable visited[0u64..149u64]));
+    assert_true(!|entry|::arithmetic_mentions_parameter_width_with_scratch(
+        @wide_nodes[..],
+        150u64,
+        149u64,
+        @binders[..],
+        @mutable u64_stack[..],
+        @mutable visited[0u64..149u64]
+    ));
     // Negative twin: removing the param-width leaf yields false.
     wide_nodes[1u64] = mk_param_val(20u64, false, false, 64u64);
-    assert_true(!|wd|::mentions_parameter_width_with_scratch(@wide_nodes[..], 150u64, 149u64, @binders[..], @mutable u64_stack[..], @mutable visited[..]));
+    assert_true(!|entry|::arithmetic_mentions_parameter_width_with_scratch(
+        @wide_nodes[..],
+        150u64,
+        149u64,
+        @binders[..],
+        @mutable u64_stack[..],
+        @mutable visited[..]
+    ));
 
     // 3. 50-depth Add chain (> old 32-depth cap) isolated via isolate_offset_from_with_scratch.
     mutable chain_nodes: [|wd|::WidthTermNode; 128];
@@ -354,7 +383,7 @@ public machine test_unbounded_widths_and_exact_pow2_and_deep_offset_dag()
     mutable off_visited: [bool; 128];
     dirty_bool_loop(@mutable off_visited[..], 0u64);
 
-    let iso_deep: |wd|::OffsetIsolationResult = |wd|::isolate_offset_from_with_scratch(
+    let iso_deep: |wd|::OffsetIsolationResult = |entry|::arithmetic_isolate_offset_from_with_scratch(
         @mutable chain_nodes[..],
         52u64,
         51u64,
@@ -375,7 +404,7 @@ public machine test_unbounded_widths_and_exact_pow2_and_deep_offset_dag()
     dag_nodes[0u64] = mk_lit(7i64);
     fill_diamond_dag_loop(@mutable dag_nodes[..], 1u64, 41u64);
     dag_nodes[41u64] = mk_param_val(99u64, false, false, 64u64);
-    let iso_dag: |wd|::OffsetIsolationResult = |wd|::isolate_offset_from_with_scratch(
+    let iso_dag: |wd|::OffsetIsolationResult = |entry|::arithmetic_isolate_offset_from_with_scratch(
         @mutable dag_nodes[..],
         42u64,
         40u64,
@@ -386,4 +415,3 @@ public machine test_unbounded_widths_and_exact_pow2_and_deep_offset_dag()
     );
     assert_true(!iso_dag.found);
 }
-
