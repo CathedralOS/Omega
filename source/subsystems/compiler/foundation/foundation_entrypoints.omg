@@ -1112,3 +1112,451 @@ public machine fe_lineage_queue_pop_front_slice(
 ) -> |wbud|::PopLineageTaskResult {
     |wbud|::lineage_queue_pop_front_slice(state, entries)
 }
+
+// 70. Unbounded semantic-records/proofs & dependency_reach slice/into entrypoints
+public machine fe_fm_validate_slice(
+    values: @[|fmc|::FloatMeaningValue],
+    left: u32,
+    right: u32,
+    reached: @mutable [bool],
+    pending: @mutable [u32]
+) -> u8
+    reaches none
+{
+    |fmc|::fm_validate_slice(values, left, right, reached, pending)
+}
+
+public machine fe_fm_intern_substituted_slice(
+    src_values: @[|fmc|::FloatMeaningValue],
+    src_left: u32,
+    src_right: u32,
+    dst_values: @mutable [|fmc|::FloatMeaningValue],
+    reached: @mutable [bool],
+    pending: @mutable [u32],
+    slots: @mutable [u32],
+    remap_from: u32,
+    remap_to: u32
+) -> |fmc|::FloatMeaningInternResult
+    reaches none
+{
+    |fmc|::fm_intern_substituted_slice(src_values, src_left, src_right, dst_values, reached, pending, slots, remap_from, remap_to)
+}
+
+public machine fe_proof_arena_intern_bytes_into(
+    bytes: @mutable [u8],
+    byte_len: @mutable u64,
+    input: @[u8]
+) -> |pto|::ByteSliceSpan {
+    |pto|::proof_arena_intern_bytes_into(bytes, byte_len, input)
+}
+
+public machine fe_proof_arena_push_entry_into(
+    entries: @mutable [|pto|::ProofTermEntry],
+    entry_len: @mutable u64,
+    entry: |pto|::ProofTermEntry
+) -> |pto|::ProofBuildResult {
+    |pto|::proof_arena_push_entry_into(entries, entry_len, entry)
+}
+
+public machine fe_proof_arena_push_array_into(
+    entries: @mutable [|pto|::ProofTermEntry],
+    entry_len: @mutable u64,
+    out_elements: @mutable [u16],
+    element_len: @mutable u64,
+    type_id: |pto|::ByteSliceSpan,
+    elements: @[u16]
+) -> |pto|::ProofBuildResult {
+    |pto|::proof_arena_push_array_into(entries, entry_len, out_elements, element_len, type_id, elements)
+}
+
+public machine fe_proof_arena_push_construction_into(
+    entries: @mutable [|pto|::ProofTermEntry],
+    entry_len: @mutable u64,
+    out_fields: @mutable [|pto|::ProofTermFieldEntry],
+    field_len: @mutable u64,
+    type_id: |pto|::ByteSliceSpan,
+    has_case_id: bool,
+    case_id: |pto|::ByteSliceSpan,
+    fields: @[|pto|::ProofTermFieldEntry]
+) -> |pto|::ProofBuildResult {
+    |pto|::proof_arena_push_construction_into(entries, entry_len, out_fields, field_len, type_id, has_case_id, case_id, fields)
+}
+
+public machine fe_proof_arena_push_math_app_into(
+    entries: @mutable [|pto|::ProofTermEntry],
+    entry_len: @mutable u64,
+    out_arguments: @mutable [|pto|::MathArgumentEntry],
+    argument_len: @mutable u64,
+    type_id: |pto|::ByteSliceSpan,
+    evidence: |pto|::ByteSliceSpan,
+    formal_scope: u8,
+    arguments: @[|pto|::MathArgumentEntry]
+) -> |pto|::ProofBuildResult {
+    |pto|::proof_arena_push_math_app_into(entries, entry_len, out_arguments, argument_len, type_id, evidence, formal_scope, arguments)
+}
+
+public machine fe_proof_arena_push_projection_into(
+    entries: @mutable [|pto|::ProofTermEntry],
+    entry_len: @mutable u64,
+    out_proj_fields: @mutable [|pto|::ByteSliceSpan],
+    proj_field_len: @mutable u64,
+    type_id: |pto|::ByteSliceSpan,
+    formal_position: u32,
+    field_spans: @[|pto|::ByteSliceSpan]
+) -> |pto|::ProofBuildResult {
+    |pto|::proof_arena_push_projection_into(entries, entry_len, out_proj_fields, proj_field_len, type_id, formal_position, field_spans)
+}
+
+public machine fe_proof_term_validate_entry_slice(
+    entries: @[|pto|::ProofTermEntry],
+    elements: @[u16],
+    fields: @[|pto|::ProofTermFieldEntry],
+    arguments: @[|pto|::MathArgumentEntry],
+    proj_fields: @[|pto|::ByteSliceSpan],
+    scalars: @|sterms|::FullScalarArena,
+    entry_index: u64
+) -> u8
+    requires entry_index < entries.length
+{
+    |pto|::proof_term_validate_entry_slice(entries, elements, fields, arguments, proj_fields, scalars, entry_index)
+}
+
+public machine fe_proof_term_validate_slice(
+    entries: @[|pto|::ProofTermEntry],
+    elements: @[u16],
+    fields: @[|pto|::ProofTermFieldEntry],
+    arguments: @[|pto|::MathArgumentEntry],
+    proj_fields: @[|pto|::ByteSliceSpan],
+    scalars: @|sterms|::FullScalarArena,
+    limit: u64
+) -> u8 {
+    |pto|::proof_term_validate_slice(entries, elements, fields, arguments, proj_fields, scalars, limit)
+}
+
+public machine fe_proof_term_visit_value_ids_into(
+    entries: @[|pto|::ProofTermEntry],
+    elements: @[u16],
+    fields: @[|pto|::ProofTermFieldEntry],
+    arguments: @[|pto|::MathArgumentEntry],
+    scalar_nodes: @[|sterms|::FullScalarNode],
+    scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    scalar_arguments: @[u16],
+    root_term: u16,
+    step_budget: u64,
+    index_stack: @mutable [u16],
+    visited_values: @mutable [u64],
+    visited_value_len: @mutable u64,
+    walk_pending: @mutable [|vids|::WalkPendingItem],
+    walk_values: @mutable [u64],
+    walk_scalars: @mutable [u16],
+    walk_maths: @mutable [u16],
+    overflowed: @mutable bool
+) -> u64 {
+    |pto|::proof_term_visit_value_ids_into(
+        entries,
+        elements,
+        fields,
+        arguments,
+        scalar_nodes,
+        scalar_projections,
+        scalar_arguments,
+        root_term,
+        step_budget,
+        index_stack,
+        visited_values,
+        visited_value_len,
+        walk_pending,
+        walk_values,
+        walk_scalars,
+        walk_maths,
+        overflowed
+    )
+}
+
+public machine fe_proof_term_cmp_into(
+    left_entries: @[|pto|::ProofTermEntry],
+    left_elements: @[u16],
+    left_fields: @[|pto|::ProofTermFieldEntry],
+    left_arguments: @[|pto|::MathArgumentEntry],
+    left_proj_fields: @[|pto|::ByteSliceSpan],
+    left_bytes: @[u8],
+    left_scalars: @|sterms|::FullScalarArena,
+    left_root: u16,
+    right_entries: @[|pto|::ProofTermEntry],
+    right_elements: @[u16],
+    right_fields: @[|pto|::ProofTermFieldEntry],
+    right_arguments: @[|pto|::MathArgumentEntry],
+    right_proj_fields: @[|pto|::ByteSliceSpan],
+    right_bytes: @[u8],
+    right_scalars: @|sterms|::FullScalarArena,
+    right_root: u16,
+    step_budget: u64,
+    steps: @mutable [|pto|::ProofWorkStep],
+    expr_scratch: @mutable |eops|::ExprWorkScratch,
+    overflowed: @mutable bool
+) -> u8 {
+    |pto|::proof_term_cmp_into(
+        left_entries,
+        left_elements,
+        left_fields,
+        left_arguments,
+        left_proj_fields,
+        left_bytes,
+        left_scalars,
+        left_root,
+        right_entries,
+        right_elements,
+        right_fields,
+        right_arguments,
+        right_proj_fields,
+        right_bytes,
+        right_scalars,
+        right_root,
+        step_budget,
+        steps,
+        expr_scratch,
+        overflowed
+    )
+}
+
+public machine fe_proof_term_eq_into(
+    left_entries: @[|pto|::ProofTermEntry],
+    left_elements: @[u16],
+    left_fields: @[|pto|::ProofTermFieldEntry],
+    left_arguments: @[|pto|::MathArgumentEntry],
+    left_proj_fields: @[|pto|::ByteSliceSpan],
+    left_bytes: @[u8],
+    left_scalars: @|sterms|::FullScalarArena,
+    left_root: u16,
+    right_entries: @[|pto|::ProofTermEntry],
+    right_elements: @[u16],
+    right_fields: @[|pto|::ProofTermFieldEntry],
+    right_arguments: @[|pto|::MathArgumentEntry],
+    right_proj_fields: @[|pto|::ByteSliceSpan],
+    right_bytes: @[u8],
+    right_scalars: @|sterms|::FullScalarArena,
+    right_root: u16,
+    step_budget: u64,
+    steps: @mutable [|pto|::ProofWorkStep],
+    expr_scratch: @mutable |eops|::ExprWorkScratch,
+    overflowed: @mutable bool
+) -> bool {
+    |pto|::proof_term_eq_into(
+        left_entries,
+        left_elements,
+        left_fields,
+        left_arguments,
+        left_proj_fields,
+        left_bytes,
+        left_scalars,
+        left_root,
+        right_entries,
+        right_elements,
+        right_fields,
+        right_arguments,
+        right_proj_fields,
+        right_bytes,
+        right_scalars,
+        right_root,
+        step_budget,
+        steps,
+        expr_scratch,
+        overflowed
+    )
+}
+
+public machine fe_proof_term_hash_into(
+    entries: @[|pto|::ProofTermEntry],
+    elements: @[u16],
+    fields: @[|pto|::ProofTermFieldEntry],
+    arguments: @[|pto|::MathArgumentEntry],
+    proj_fields: @[|pto|::ByteSliceSpan],
+    bytes: @[u8],
+    scalars: @|sterms|::FullScalarArena,
+    root: u16,
+    step_budget: u64,
+    index_stack: @mutable [u16],
+    expr_scratch: @mutable |eops|::ExprWorkScratch,
+    overflowed: @mutable bool
+) -> u64 {
+    |pto|::proof_term_hash_into(entries, elements, fields, arguments, proj_fields, bytes, scalars, root, step_budget, index_stack, expr_scratch, overflowed)
+}
+
+public machine fe_proof_term_clone_into(
+    src_entries: @[|pto|::ProofTermEntry],
+    src_elements: @[u16],
+    src_fields: @[|pto|::ProofTermFieldEntry],
+    src_arguments: @[|pto|::MathArgumentEntry],
+    src_proj_fields: @[|pto|::ByteSliceSpan],
+    src_bytes: @[u8],
+    dst_entries: @mutable [|pto|::ProofTermEntry],
+    dst_entry_len: @mutable u64,
+    dst_elements: @mutable [u16],
+    dst_element_len: @mutable u64,
+    dst_fields: @mutable [|pto|::ProofTermFieldEntry],
+    dst_field_len: @mutable u64,
+    dst_arguments: @mutable [|pto|::MathArgumentEntry],
+    dst_argument_len: @mutable u64,
+    dst_proj_fields: @mutable [|pto|::ByteSliceSpan],
+    dst_proj_field_len: @mutable u64,
+    dst_bytes: @mutable [u8],
+    dst_byte_len: @mutable u64
+) -> u8 {
+    |pto|::proof_term_clone_into(
+        src_entries,
+        src_elements,
+        src_fields,
+        src_arguments,
+        src_proj_fields,
+        src_bytes,
+        dst_entries,
+        dst_entry_len,
+        dst_elements,
+        dst_element_len,
+        dst_fields,
+        dst_field_len,
+        dst_arguments,
+        dst_argument_len,
+        dst_proj_fields,
+        dst_proj_field_len,
+        dst_bytes,
+        dst_byte_len
+    )
+}
+
+public machine fe_scalar_node_validate_slice(
+    nodes: @[|props|::ScalarNode],
+    idx: u64
+) -> u8 {
+    |props|::scalar_node_validate_slice(nodes, idx)
+}
+
+public machine fe_scalar_arena_validate_slice(
+    nodes: @[|props|::ScalarNode],
+    limit: u64
+) -> u8 {
+    |props|::scalar_arena_validate_slice(nodes, limit)
+}
+
+public machine fe_scalar_arena_eval_all_into(
+    nodes: @[|props|::ScalarNode],
+    out_ints: @mutable [|props|::OptTypedInt],
+    out_bools: @mutable [|props|::OptBool]
+) -> bool {
+    |props|::scalar_arena_eval_all_into(nodes, out_ints, out_bools)
+}
+
+public machine fe_prop_node_validate_slice(
+    prop_nodes: @[|props|::PropNode],
+    prop_children: @[u16],
+    scalar_nodes: @[|props|::ScalarNode],
+    idx: u64
+) -> u8 {
+    |props|::prop_node_validate_slice(prop_nodes, prop_children, scalar_nodes, idx)
+}
+
+public machine fe_prop_context_insert_value_into(
+    values: @mutable [|props|::CtxValueEntry],
+    value_len: @mutable u64,
+    id: u64,
+    scalar_type: |sc|::ScalarTypeDesc
+) -> u8 {
+    |props|::prop_context_insert_value_into(values, value_len, id, scalar_type)
+}
+
+public machine fe_prop_context_insert_place_into(
+    places: @mutable [|props|::CtxPlaceEntry],
+    place_len: @mutable u64,
+    id: u64,
+    kind: u8
+) -> u8 {
+    |props|::prop_context_insert_place_into(places, place_len, id, kind)
+}
+
+public machine fe_prop_context_check_scalar_slice(
+    values: @[|props|::CtxValueEntry],
+    places: @[|props|::CtxPlaceEntry],
+    scalar_nodes: @[|props|::ScalarNode],
+    idx: u64
+) -> u8 {
+    |props|::prop_context_check_scalar_slice(values, places, scalar_nodes, idx)
+}
+
+public machine fe_prop_same_structural_into(
+    prop_nodes: @[|props|::PropNode],
+    prop_children: @[u16],
+    root_a: u64,
+    root_b: u64,
+    left_stack: @mutable [u16],
+    right_stack: @mutable [u16],
+    step_budget: u64
+) -> bool {
+    |props|::prop_same_structural_into(prop_nodes, prop_children, root_a, root_b, left_stack, right_stack, step_budget)
+}
+
+public machine fe_prop_same_commutative_into(
+    prop_nodes: @[|props|::PropNode],
+    prop_children: @[u16],
+    a: u64,
+    b: u64,
+    frames: @mutable [|props|::CommFrame],
+    left_stack: @mutable [u16],
+    right_stack: @mutable [u16],
+    step_budget: u64
+) -> bool {
+    |props|::prop_same_commutative_into(prop_nodes, prop_children, a, b, frames, left_stack, right_stack, step_budget)
+}
+
+public machine fe_dependency_reach_from_checked_into(
+    pool: @[u8],
+    raw_spans: @[|dreach|::ServiceByteSpan],
+    out_entries: @mutable [|dreach|::ServiceByteSpan],
+    out_count: @mutable u64
+) -> u8
+    reaches none
+{
+    |dreach|::dependency_reach_from_checked_into(pool, raw_spans, out_entries, out_count)
+}
+
+public machine fe_dependency_reach_admits_slice(
+    entries: @[|dreach|::ServiceByteSpan],
+    pool: @[u8],
+    service: @[u8]
+) -> bool
+    reaches none
+{
+    |dreach|::dependency_reach_admits_slice(entries, pool, service)
+}
+
+public machine fe_dependency_reach_is_subset_of_slice(
+    candidate: @[|dreach|::ServiceByteSpan],
+    candidate_pool: @[u8],
+    limit: @[|dreach|::ServiceByteSpan],
+    limit_pool: @[u8]
+) -> bool
+    reaches none
+{
+    |dreach|::dependency_reach_is_subset_of_slice(candidate, candidate_pool, limit, limit_pool)
+}
+
+public machine fe_dependency_reach_has_deferred_slice(
+    entries: @[|dreach|::ServiceByteSpan],
+    pool: @[u8]
+) -> bool
+    reaches none
+{
+    |dreach|::dependency_reach_has_deferred_slice(entries, pool)
+}
+
+public machine fe_dependency_reach_resolve_deferred_into(
+    input_entries: @[|dreach|::ServiceByteSpan],
+    pool: @[u8],
+    mappings: @[|dreach|::DeferredServiceMapping],
+    resolved_spans: @[|dreach|::ServiceByteSpan],
+    out_entries: @mutable [|dreach|::ServiceByteSpan],
+    out_count: @mutable u64
+) -> u8
+    reaches none
+{
+    |dreach|::dependency_reach_resolve_deferred_into(input_entries, pool, mappings, resolved_spans, out_entries, out_count)
+}
