@@ -25,6 +25,58 @@ public machine write_system_register(
     |proc|::write_system_register(state, reg, val)
 }
 
+public machine empty_processor_core_state(
+) -> |proc|::ProcessorCoreState {
+    |proc|::empty_processor_core_state()
+}
+
+public machine read_msr_slice(
+    msrs: @[|proc|::MsrEntry],
+    msr_count: u64,
+    msr_index: u64
+) -> |proc|::ProcessorReadResult {
+    |proc|::read_msr_slice(msrs, msr_count, msr_index)
+}
+
+public machine write_msr_slice(
+    msrs: @mutable [|proc|::MsrEntry],
+    msr_count: u64,
+    msr_index: u64,
+    value: u64
+) -> |proc|::MsrWriteOutcome {
+    |proc|::write_msr_slice(msrs, msr_count, msr_index, value)
+}
+
+public machine read_port_input_slice(
+    ports: @[|proc|::PortEntry],
+    port_count: u64,
+    port_number: u64
+) -> |proc|::ProcessorReadResult {
+    |proc|::read_port_input_slice(ports, port_count, port_number)
+}
+
+public machine execute_reload_segment_descriptors_slice(
+    state: |proc|::ProcessorCoreState,
+    gdt_entries: @[u64],
+    gdt_entry_count: u64,
+    gdt_base_address: u64,
+    reload_kind: u64,
+    selector: u64
+) -> |proc|::ProcessorSliceUpdateResult {
+    |proc|::execute_reload_segment_descriptors_slice(state, gdt_entries, gdt_entry_count, gdt_base_address, reload_kind, selector)
+}
+
+public machine execute_activate_task_register_slice(
+    state: |proc|::ProcessorCoreState,
+    gdt_entries: @mutable [u64],
+    gdt_entry_count: u64,
+    gdt_base_address: u64,
+    tss_base: u64,
+    selector: u64
+) -> |proc|::ProcessorSliceUpdateResult {
+    |proc|::execute_activate_task_register_slice(state, gdt_entries, gdt_entry_count, gdt_base_address, tss_base, selector)
+}
+
 public machine empty_machine_table(
 ) -> |vm|::MachineIndexTable {
     |vm|::empty_machine_table()

@@ -798,3 +798,160 @@ public machine test_vm_dispatch_unbounded_slices()
     );
     assert_true(hit_v2.found && hit_v2.value == 1234u64);
 }
+
+machine populate_msrs_range(
+    msrs: @mutable [|proc|::MsrEntry],
+    entry_index: u64,
+    total_entries: u64
+)
+    requires entry_index <= total_entries
+    requires total_entries <= msrs.length
+    requires total_entries <= 64u64
+    terminates by total_entries - entry_index
+{
+    transition entry_index < total_entries {
+        false -> {},
+        true -> {
+            msrs[entry_index] = |proc|::MsrEntry {
+                present: true,
+                msr_index: 0xc0000080u64 + entry_index,
+                value: 0x1000u64 + entry_index
+            };
+            populate_msrs_range(msrs, entry_index + 1u64, total_entries)
+        }
+    }
+}
+
+machine populate_ports_range(
+    ports: @mutable [|proc|::PortEntry],
+    entry_index: u64,
+    total_entries: u64
+)
+    requires entry_index <= total_entries
+    requires total_entries <= ports.length
+    requires total_entries <= 64u64
+    terminates by total_entries - entry_index
+{
+    transition entry_index < total_entries {
+        false -> {},
+        true -> {
+            ports[entry_index] = |proc|::PortEntry {
+                present: true,
+                port: 0x3f0u64 + entry_index,
+                byte_value: 0x1a0u64 + entry_index
+            };
+            populate_ports_range(ports, entry_index + 1u64, total_entries)
+        }
+    }
+}
+
+public machine test_processor_state_unbounded_slices()
+    satisfies VmAndProcessorTests::run
+    crashes? Trap
+{
+    // 1. 12 modeled MSRs (> legacy MAX_MSRS = 4): read, write-update, and unmodeled fail-closed.
+    mutable msrs_12: [|proc|::MsrEntry; 12];
+    populate_msrs_range(@mutable msrs_12[..], 0u64, 12u64);
+    let msr_read_11: |proc|::ProcessorReadResult = |entry|::read_msr_slice(@msrs_12[..], 12u64, 0xc000008bu64);
+    assert_true(msr_read_11.status == |proc|::PROC_OK && msr_read_11.value == 0x100bu64);
+    let msr_write_11: |proc|::MsrWriteOutcome = |entry|::write_msr_slice(@mutable msrs_12[..], 12u64, 0xc000008bu64, 0xfacefeedcafeu64);
+    assert_true(msr_write_11.status == |proc|::PROC_OK && msr_write_11.updated);
+    let msr_reread_11: |proc|::ProcessorReadResult = |entry|::read_msr_slice(@msrs_12[..], 12u64, 0xc000008bu64);
+    assert_true(msr_reread_11.status == |proc|::PROC_OK && msr_reread_11.value == 0xfacefeedcafeu64);
+    let msr_missing_write: |proc|::MsrWriteOutcome = |entry|::write_msr_slice(@mutable msrs_12[..], 12u64, 0x9999u64, 1u64);
+    assert_true(msr_missing_write.status == |proc|::PROC_UNSUPPORTED && !msr_missing_write.updated);
+
+    // 2. 10 modeled I/O ports (> legacy MAX_PORTS = 4): read with 8-bit masking + unmodeled fail-closed.
+    mutable ports_10: [|proc|::PortEntry; 10];
+    populate_ports_range(@mutable ports_10[..], 0u64, 10u64);
+    let port_read_9: |proc|::ProcessorReadResult = |entry|::read_port_input_slice(@ports_10[..], 10u64, 0x3f9u64);
+    assert_true(port_read_9.status == |proc|::PROC_OK && port_read_9.value == 0xa9u64);
+    let port_missing: |proc|::ProcessorReadResult = |entry|::read_port_input_slice(@ports_10[..], 10u64, 0x400u64);
+    assert_true(port_missing.status == |proc|::PROC_UNSUPPORTED);
+
+    // 3. 16-entry GDT (> legacy MAX_GDT_ENTRIES = 8, 128 bytes): code reload at slot 10, data reload at slot 11,
+    //    and 64-bit TSS activation across slots 13..14.
+    let gdt_base: u64 = 0xffff800000010000u64;
+    let tss_base: u64 = 0xffff800000023456u64;
+    mutable gdt_16: [u64; 16];
+    // Slot 10 (selector 0x50): 64-bit kernel code descriptor (access 0x9a, flags 0x20).
+    gdt_16[10u64] = (0x9au64 << 40u64) | (0x20u64 << 48u64);
+    // Slot 11 (selector 0x58): kernel data descriptor (access 0x92, flags 0x00).
+    gdt_16[11u64] = 0x92u64 << 40u64;
+    // Slots 13..14 (selector 0x68): 64-bit available TSS descriptor (limit 103, access 0x89, base = tss_base).
+    let tss_low: u64 = 103u64 | ((tss_base & 255u64) << 16u64) | (((tss_base >> 8u64) & 255u64) << 24u64) | (((tss_base >> 16u64) & 255u64) << 32u64) | (0x89u64 << 40u64) | (((tss_base >> 24u64) & 255u64) << 56u64);
+    let tss_high: u64 = (tss_base >> 32u64) & 4294967295u64;
+    gdt_16[13u64] = tss_low;
+    gdt_16[14u64] = tss_high;
+
+    let base_core: |proc|::ProcessorCoreState = |entry|::empty_processor_core_state();
+    let cr4_core: |proc|::ProcessorCoreState = |proc|::write_core_system_register(base_core, |proc|::SYSREG_CR4, 0u64);
+    let initial_tables: |proc|::DescriptorTables = |proc|::DescriptorTables {
+        gdtr_limit: 127u64,
+        gdtr_base: gdt_base,
+        code_segment: 0x08u64,
+        data_segment: 0x10u64,
+        extra_segment: 0x10u64,
+        stack_segment: 0x10u64,
+        fs_segment: 0x20u64,
+        gs_segment: 0x28u64,
+        task_register: 0u64
+    };
+    let ready_core: |proc|::ProcessorCoreState = |proc|::ProcessorCoreState {
+        sysreg_present: cr4_core.sysreg_present,
+        sysreg_values: cr4_core.sysreg_values,
+        supports_interrupt_control: true,
+        interrupts_enabled: false,
+        has_descriptor_tables: true,
+        tables: initial_tables
+    };
+
+    let code_reload: |proc|::ProcessorSliceUpdateResult = |entry|::execute_reload_segment_descriptors_slice(
+        ready_core,
+        @gdt_16[..],
+        16u64,
+        gdt_base,
+        |proc|::RELOAD_CODE,
+        0x50u64
+    );
+    assert_true(code_reload.status == |proc|::PROC_OK && code_reload.accepted);
+    assert_true(code_reload.state.tables.code_segment == 0x50u64);
+    assert_true(code_reload.scratch[0u64] == 127u64 && code_reload.scratch[1u64] == 0u64);
+
+    let data_reload: |proc|::ProcessorSliceUpdateResult = |entry|::execute_reload_segment_descriptors_slice(
+        code_reload.state,
+        @gdt_16[..],
+        16u64,
+        gdt_base,
+        |proc|::RELOAD_DATA,
+        0x58u64
+    );
+    assert_true(data_reload.status == |proc|::PROC_OK && data_reload.accepted);
+    assert_true(data_reload.state.tables.data_segment == 0x58u64);
+    assert_true(data_reload.state.tables.extra_segment == 0x58u64);
+    assert_true(data_reload.state.tables.stack_segment == 0x58u64);
+    assert_true(data_reload.state.tables.fs_segment == 0u64 && data_reload.state.tables.gs_segment == 0u64);
+
+    let tss_activate: |proc|::ProcessorSliceUpdateResult = |entry|::execute_activate_task_register_slice(
+        data_reload.state,
+        @mutable gdt_16[..],
+        16u64,
+        gdt_base,
+        tss_base,
+        0x68u64
+    );
+    assert_true(tss_activate.status == |proc|::PROC_OK && tss_activate.accepted);
+    assert_true(tss_activate.state.tables.task_register == 0x68u64);
+    assert_true((gdt_16[13u64] & (2u64 << 40u64)) != 0u64);
+
+    // Negative twin: re-activating an already-busy TSS descriptor is rejected without corrupting state.
+    let tss_retry: |proc|::ProcessorSliceUpdateResult = |entry|::execute_activate_task_register_slice(
+        tss_activate.state,
+        @mutable gdt_16[..],
+        16u64,
+        gdt_base,
+        tss_base,
+        0x68u64
+    );
+    assert_true(tss_retry.status == |proc|::PROC_OK && !tss_retry.accepted);
+}
