@@ -323,3 +323,70 @@ public machine test_wired_all_post_allocation_manifest_entrypoints()
     let lookup_res: |pm|::SlotLookupOutcome = |entrypoints|::post_allocation_resolve_structural_use_reload(@entries[..], 0u64, @loads[..]);
     require_ok(!lookup_res.found);
 }
+
+machine verify_manifest_popcount_loop(
+    bit: u64
+)
+    requires bit <= 64u64
+    terminates by 64u64 - bit
+    crashes? Trap
+{
+    match bit < 64u64 {
+        true -> {
+            require_ok(|pm|::popcount_u64(1u64 << bit) == 1u64);
+            let suffix: u64 = 18446744073709551615u64 <<% bit;
+            require_ok(|pm|::popcount_u64(suffix) == 64u64 - bit);
+            verify_manifest_popcount_loop(bit + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine fill_seq_views_loop(
+    out: @mutable [u16],
+    idx: u64
+)
+    requires idx <= out.length && out.length <= 200u64
+    terminates by out.length - idx
+{
+    match idx < out.length {
+        true -> {
+            out[idx] = idx as u16;
+            fill_seq_views_loop(out, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_post_allocation_manifest_swar_popcount_and_128_distinct_views()
+    satisfies PostAllocationManifestTests::run
+    crashes? Trap
+{
+    require_ok(|pm|::popcount_u64(0u64) == 0u64);
+    require_ok(|pm|::popcount_u64(18446744073709551615u64) == 64u64);
+    require_ok(|pm|::popcount_u64(0x5555555555555555u64) == 32u64);
+    require_ok(|pm|::popcount_u64(0x8000000000000001u64) == 2u64);
+    verify_manifest_popcount_loop(0u64);
+
+    // End-to-end manifest count covering all 128 fast-path bits (lo_mask & hi_mask full) + 2 overflow views.
+    let roots: |pm|::ManifestRoots = |pm|::ManifestRoots {
+        legality_selected_id: 1u64,
+        ranges_selected_id: 1u64,
+        homes_selected_id: 1u64,
+        homes_env_id: 2u64,
+        legality_env_id: 2u64,
+        homes_avail_id: 3u64,
+        legality_avail_id: 3u64,
+        homes_func_count: 1u64,
+        ranges_func_count: 1u64,
+        legality_func_count: 1u64,
+        entry_transition_count: 0u64,
+        interference_count: 0u64
+    };
+    mutable all_views: [u16; 130];
+    fill_seq_views_loop(@mutable all_views[..], 0u64);
+    let trans: [u8; 0] = [];
+    mutable scratch: [u16; 4];
+    let stats: |pm|::ManifestStatistics = |pm|::reconstruct_manifest_statistics(roots, @trans[..], @all_views[..], @mutable scratch[..]);
+    require_ok(stats.verdict == |pm|::MANIFEST_OK && stats.distinct_physical_views == 130u64);
+}

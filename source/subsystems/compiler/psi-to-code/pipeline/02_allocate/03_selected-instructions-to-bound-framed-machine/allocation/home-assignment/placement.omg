@@ -319,33 +319,19 @@ public machine matching_cross_class_view(
     matching_cross_class_view_loop(views, source, candidate_mask, 0u64)
 }
 
-machine popcount_u64_loop(
-    x: u64,
-    bit: u64,
-    acc: u8
-) -> u8
-    requires bit <= 64u64 && acc <= 64u8
-    ensures result <= 64u8
-    terminates by 64u64 - bit
-{
-    transition bit < 64u64 {
-        true -> {
-            let set: bool = (x & (1u64 << bit)) != 0u64;
-            match set && acc < 64u8 {
-                true -> popcount_u64_loop(x, bit + 1u64, acc + 1u8),
-                _ -> popcount_u64_loop(x, bit + 1u64, acc)
-            }
-        },
-        _ -> acc
-    }
-}
-
 public machine popcount_u64(
     x: u64
 ) -> u8
     ensures result <= 64u8
 {
-    popcount_u64_loop(x, 0u64, 0u8)
+    let x1: u64 = (x & 0x5555555555555555u64) +% ((x >> 1u64) & 0x5555555555555555u64);
+    let x2: u64 = (x1 & 0x3333333333333333u64) +% ((x1 >> 2u64) & 0x3333333333333333u64);
+    let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0f0f0f0f0f0f0fu64;
+    let sum: u64 = (x3 *% 0x0101010101010101u64) >> 56u64;
+    match sum <= 64u64 {
+        true -> sum as u8,
+        false -> 64u8
+    }
 }
 
 machine strands_any_neighbor_loop(

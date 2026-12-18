@@ -90,56 +90,125 @@ public machine neutral_preservation_model(
 }
 
 // =========================================================================
-// Bit-scan helpers (lowest set bit & highest set bit)
+// Bit-scan helpers (O(1) 6-step binary-search lowest & highest set bit)
 // =========================================================================
-
-machine ctz64_loop(
-    mask: u64,
-    bit: u64
-) -> u16
-    requires bit <= 64u64
-    terminates by 64u64 - bit
-{
-    transition bit < 64u64 {
-        true -> {
-            match (mask & BIT64[bit]) != 0u64 {
-                true -> bit as u16,
-                _ -> ctz64_loop(mask, bit + 1u64)
-            }
-        },
-        _ -> VIEW_INVALID
-    }
-}
 
 public machine lowest_set_bit(
     mask: u64
 ) -> u16 {
-    ctz64_loop(mask, 0u64)
-}
-
-machine msb64_loop(
-    mask: u64,
-    remaining: u64
-) -> u16
-    requires remaining <= 64u64
-    terminates by remaining
-{
-    transition remaining > 0u64 {
-        true -> {
-            let bit: u64 = remaining - 1u64;
-            match (mask & BIT64[bit]) != 0u64 {
-                true -> bit as u16,
-                _ -> msb64_loop(mask, bit)
+    match mask == 0u64 {
+        true -> VIEW_INVALID,
+        false -> {
+            let z32: bool = (mask & 0xffffffffu64) == 0u64;
+            let m1: u64 = match z32 {
+                true -> mask >> 32u64,
+                false -> mask
+            };
+            let b1: u16 = match z32 {
+                true -> 32u16,
+                false -> 0u16
+            };
+            let z16: bool = (m1 & 0xffffu64) == 0u64;
+            let m2: u64 = match z16 {
+                true -> m1 >> 16u64,
+                false -> m1
+            };
+            let b2: u16 = match z16 {
+                true -> b1 + 16u16,
+                false -> b1
+            };
+            let z8: bool = (m2 & 0xffu64) == 0u64;
+            let m3: u64 = match z8 {
+                true -> m2 >> 8u64,
+                false -> m2
+            };
+            let b3: u16 = match z8 {
+                true -> b2 + 8u16,
+                false -> b2
+            };
+            let z4: bool = (m3 & 0xfu64) == 0u64;
+            let m4: u64 = match z4 {
+                true -> m3 >> 4u64,
+                false -> m3
+            };
+            let b4: u16 = match z4 {
+                true -> b3 + 4u16,
+                false -> b3
+            };
+            let z2: bool = (m4 & 0x3u64) == 0u64;
+            let m5: u64 = match z2 {
+                true -> m4 >> 2u64,
+                false -> m4
+            };
+            let b5: u16 = match z2 {
+                true -> b4 + 2u16,
+                false -> b4
+            };
+            match (m5 & 0x1u64) == 0u64 {
+                true -> b5 + 1u16,
+                false -> b5
             }
-        },
-        _ -> VIEW_INVALID
+        }
     }
 }
 
 public machine highest_set_bit(
     mask: u64
 ) -> u16 {
-    msb64_loop(mask, 64u64)
+    match mask == 0u64 {
+        true -> VIEW_INVALID,
+        false -> {
+            let hi32: bool = (mask & 0xffffffff00000000u64) != 0u64;
+            let m1: u64 = match hi32 {
+                true -> mask >> 32u64,
+                false -> mask
+            };
+            let b1: u16 = match hi32 {
+                true -> 32u16,
+                false -> 0u16
+            };
+            let hi16: bool = (m1 & 0xffff0000u64) != 0u64;
+            let m2: u64 = match hi16 {
+                true -> m1 >> 16u64,
+                false -> m1
+            };
+            let b2: u16 = match hi16 {
+                true -> b1 + 16u16,
+                false -> b1
+            };
+            let hi8: bool = (m2 & 0xff00u64) != 0u64;
+            let m3: u64 = match hi8 {
+                true -> m2 >> 8u64,
+                false -> m2
+            };
+            let b3: u16 = match hi8 {
+                true -> b2 + 8u16,
+                false -> b2
+            };
+            let hi4: bool = (m3 & 0xf0u64) != 0u64;
+            let m4: u64 = match hi4 {
+                true -> m3 >> 4u64,
+                false -> m3
+            };
+            let b4: u16 = match hi4 {
+                true -> b3 + 4u16,
+                false -> b3
+            };
+            let hi2: bool = (m4 & 0xcu64) != 0u64;
+            let m5: u64 = match hi2 {
+                true -> m4 >> 2u64,
+                false -> m4
+            };
+            let b5: u16 = match hi2 {
+                true -> b4 + 2u16,
+                false -> b4
+            };
+            match (m5 & 0x2u64) != 0u64 {
+                true -> b5 + 1u16,
+                false -> b5
+            }
+        }
+    }
 }
 
 // =========================================================================
