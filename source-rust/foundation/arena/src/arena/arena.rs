@@ -1,4 +1,30 @@
-//! Dense row storage, typed handles and spans, and the hierarchy and ordered-root wrappers.
+// Dense 1-based row storage backed by a single `Vec<T>`. A handle's
+// `arena_index` addresses `items[arena_index - 1]`; index `0` is reserved for
+// absence and reads from `dummy`. While an arena stays unretired (`fresh` and
+// `implicit_slot_metadata`), every slot implicitly shares `fresh_generation`
+// and is occupied, so we allocate no per-slot generation, occupancy, or free
+// tables and lookups skip metadata checks. On the first `free` or `clear`, we
+// materialize `Box<SlotMetadata>`, bump the slot's generation (skipping `0`),
+// and push its 1-based index onto `free_indices` for LIFO reuse by `insert`.
+//
+// Freshness is tracked lazily through `RevisionStamp`: mutations clear it to
+// `0` with a plain store through `&mut`, and the next `revision()` call draws
+// a unique stamp from a process-wide atomic counter (`NEXT_REVISION_STAMP`).
+// Clones copy the stamp (drawing one first if unstamped) so snapshots keep
+// their epoch without invalidating derived indexes until either side mutates.
+
+// `Arena<T>` owns one flat `Vec<T>` with no copy-on-write sharing across
+// forks. When callers need cheap checkpoint forks, switch to `PagedArenaSet`
+// (generation-routed shared pages), `RetainedArena` (shared published pages
+// with absolute slot numbers), or `RootedArena` (shared immutable record
+// batches with per-record copy-on-write). Generation checks catch stale slots
+// within one arena, but two independent arenas initialized with the same
+// generation cannot tell their handles apart; that ownership stays with the
+// caller.
+
+// Handle and span types live in `handles.rs`, parent-child trees in
+// `hierarchy.rs`, root-ordered storage in `ordered_roots.rs`, and unit tests
+// in `tests.rs` (plus `tests/handle_spans.rs`).
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -95,9 +121,9 @@ pub use ordered_roots::{OrderedRootArena, OrderedRootArenaIter};
 
 #[derive(Default, record_storage::Record)]
 pub struct ArenaSlotStorage {
-    pub generations: Vec<u32>,
-    pub occupied: Vec<bool>,
-    pub free_indices: Vec<u32>,
+    pub generations: Vec<u32>, // Parallel to `items`; nonzero generation per physical slot.
+    pub occupied: Vec<bool>,   // Parallel to `items`; true while the slot holds a live row.
+    pub free_indices: Vec<u32>, // LIFO stack of vacant 1-based `arena_index` values.
 }
 
 type SlotMetadata = ArenaSlotStorage;
@@ -132,12 +158,12 @@ impl Clone for SlotMetadata {
 }
 
 pub struct Arena<T> {
-    dummy: T,
-    items: Vec<T>,
-    slot_metadata: Option<Box<SlotMetadata>>,
-    active_count: usize,
-    fresh_generation: u32, // Generation assigned to every newly appended row.
-    fresh: bool, // True while no slot has been freed or cleared since the arena was last empty.
+    dummy: T,      // Shared default returned by `get(Handle::invalid())`.
+    items: Vec<T>, // 0-based payload storage; `arena_index` is `index + 1`.
+    slot_metadata: Option<Box<SlotMetadata>>, // Lazily allocated on first retirement or clear.
+    active_count: usize, // Number of currently occupied slots.
+    fresh_generation: u32, // Nonzero generation assigned to every newly appended row.
+    fresh: bool,   // True while no slot has been freed or cleared since last empty.
     implicit_slot_metadata: bool, // Physical storage mode separate from logical `fresh`.
     revision: RevisionStamp, // Process-unique stamp of this storage's current contents.
     rewrite_revision: u64, // Monotonic counter bumped on non-append rewrites and frees.
@@ -201,6 +227,8 @@ impl<T> Arena<T> {
                     all_fresh_generation = false;
                 }
             }
+            // Special-case 0 and 1 vacant slots so common deserializations avoid
+            // allocating the duplicate-checking bitset.
             match slots.free_indices.as_slice() {
                 [] => {
                     if slots.occupied.contains(&false) {
@@ -429,6 +457,9 @@ impl<T: Clone> Clone for Arena<T> {
         self.fresh = source.fresh;
         self.implicit_slot_metadata = source.implicit_slot_metadata;
 
+        // If `items.clone_from` panics mid-way, `items.len()` may have shrunk or
+        // only partially grown; truncate slot metadata and recompute `active_count`
+        // on unwind so the arena stays structurally valid.
         struct PayloadCloneGuard<'arena, T> {
             arena: &'arena mut Arena<T>,
             complete: bool,
@@ -917,6 +948,7 @@ impl<T: Default> Arena<T> {
     #[inline]
     pub fn handle_of(&self, item: &T) -> Option<Handle<T>> {
         let size = std::mem::size_of::<T>();
+        // Zero-sized rows have no distinct addresses and would divide by zero.
         if size == 0 {
             return None;
         }
@@ -925,6 +957,7 @@ impl<T: Default> Arena<T> {
         let offset_bytes = addr.checked_sub(base)?;
         let index = offset_bytes / size;
         let candidate = self.items.get(index)?;
+        // Reject unaligned pointers that landed inside a slot's byte range.
         if !std::ptr::eq(candidate, item) {
             return None;
         }
@@ -1081,6 +1114,8 @@ impl<T: Default> Arena<T> {
 
     /// Reuse dense storage without allowing a retired handle to name a new row.
     pub fn retire_all_retain_capacity(&mut self) {
+        // Advance past the highest generation ever issued by any slot in this
+        // arena so no prior handle can accidentally match a newly appended row.
         let latest_generation = if self.implicit_slot_metadata {
             self.fresh_generation
         } else {
@@ -1412,6 +1447,7 @@ fn storage_index_from_arena_index(arena_index: u32) -> usize {
         .unwrap_or_else(invalid_index)
 }
 
+// Skip 0 on wraparound because generation 0 is reserved for `Handle::invalid()`.
 #[inline]
 fn next_generation(generation: u32) -> u32 {
     let next = generation.wrapping_add(1);

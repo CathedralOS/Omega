@@ -1,3 +1,5 @@
+// Decodes bounded compiler records, restoring shared `Arc` identities and remapped storage generations.
+
 use crate::{Record, RecordError, RecordLimits};
 use std::any::{Any, TypeId};
 use std::borrow::Cow;
@@ -24,6 +26,8 @@ pub fn decode_beside<T: Record, External: Send + Sync + 'static>(
     limits: RecordLimits,
 ) -> Result<T, RecordError> {
     let mut reader = RecordReader::<()>::new(bytes, limits)?;
+    // Pre-populate shared identity 1 with the caller-supplied external Arc so
+    // back-references resolve without an inline definition in the byte stream.
     reader.shared_values.push(Some(Box::new(external)));
     let value = T::read(&mut reader)?;
     reader.finish()?;
@@ -37,17 +41,17 @@ struct RemappedGeneration {
 
 struct GenerationRemappingDomain {
     value_type: TypeId,
-    generations: Vec<(u32, RemappedGeneration)>,
+    generations: Vec<(u32, RemappedGeneration)>, // Kept sorted by stored generation for binary search without hashing.
 }
 
 pub struct RecordReader<'bytes, Context = ()> {
     bytes: &'bytes [u8],
-    position: usize,
-    remaining_allocation: usize,
-    remaining_elements: usize,
-    remaining_depth: usize,
-    pub context: Context,
-    shared_values: Vec<Option<Box<dyn Any>>>,
+    position: usize, // Next unread byte offset; also reported in `RecordError`.
+    remaining_allocation: usize, // Remaining decoded heap byte budget.
+    remaining_elements: usize, // Remaining count across sequences, shared objects, and remapped generations.
+    remaining_depth: usize,    // Decremented on entering `record(...)` and restored on exit.
+    pub context: Context,      // Caller-supplied decode context (defaults to `()`).
+    shared_values: Vec<Option<Box<dyn Any>>>, // 1-based identity maps to index `identity - 1`; `None` while decoding payload to reject cycles.
     generation_remappings: Vec<GenerationRemappingDomain>, // Registered per remapped domain so ordinary handles skip TypeId hashing.
 }
 
@@ -108,6 +112,8 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         Ok(())
     }
 
+    // Unsigned LEB128: 1- and 2-byte values decode inline, while longer values
+    // spill to the cold loop where the 10th byte may carry only bit 63.
     #[inline]
     pub fn read_var_u64(&mut self) -> Result<u64, RecordError> {
         let first_byte = self.take_byte()?;
@@ -366,6 +372,8 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
     }
 }
 
+// Check the first and last entries before binary searching the interior, since
+// small domains often hold 1-2 entries or look up the most recently added one.
 #[inline]
 fn lookup_generation(
     generations: &[(u32, RemappedGeneration)],

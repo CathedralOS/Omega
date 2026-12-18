@@ -1,17 +1,5 @@
-// Staging, ordered installation, and exact-byte replay of output files.
-//
-// Callers stage all members of a related output set (such as an artifact and
-// its proof companion) beside their destinations and replay each staged file's
-// bytes before installing any member. If installation or post-install replay
-// fails partway through, `install_staged_files` unlinks the members already
-// installed by this attempt so new artifact bytes never sit beside an older
-// companion; untouched destinations remain intact, and overwritten destinations
-// are not restored.
-//
-// `StagedFile` owns `bytes: Vec<u8>` so a staged set can outlive the scopes
-// that produced each member's byte slice. The staging filename
-// (`.<name>.<pid>.tmp`) is process-scoped, so callers must serialize
-// publication to any shared destination path.
+// Staging, ordered multi-file installation, and exact-byte replay of
+// replaceable output files for `filesystem`.
 
 use std::io::Read;
 
@@ -41,9 +29,9 @@ pub fn publish_exact_file_bytes(
 }
 
 pub struct StagedFile {
-    staged: std::path::PathBuf,
-    destination: std::path::PathBuf,
-    bytes: Vec<u8>, // Owned for post-install replay after producer buffers drop.
+    staged: std::path::PathBuf, // Sibling `.<name>.<pid>.tmp` path; process-scoped, so callers must serialize shared destinations.
+    destination: std::path::PathBuf, // Final target path installed by rename.
+    bytes: Vec<u8>,             // Owned for post-install replay after producer buffers drop.
 }
 
 fn format_pid_tmp_suffix(process_id: u32, buffer: &mut [u8; 20]) -> &str {
@@ -67,6 +55,9 @@ fn format_pid_tmp_suffix(process_id: u32, buffer: &mut [u8; 20]) -> &str {
     std::str::from_utf8(&buffer[..suffix_start + 4]).expect("ASCII decimal suffix is valid UTF-8")
 }
 
+// Build the staging name directly in `OsString` so non-UTF-8 native filenames
+// (invalid bytes on Unix or lone UTF-16 surrogates on Windows) never collide
+// through lossy U+FFFD conversion.
 fn stage_path_for(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
     let parent = path
         .parent()
@@ -112,6 +103,8 @@ fn verify_exact_file_contents(
             return Err(mismatch_message.to_owned());
         }
     }
+    // Confirm EOF after the last expected chunk so concurrent appends after
+    // `metadata()` are caught.
     if file
         .read(&mut replay_buffer[..1])
         .map_err(|error| format!("failed to replay {}: {error}", path.display()))?
@@ -167,6 +160,10 @@ fn replay_installed_product(product: &StagedFile) -> Result<(), String> {
     )
 }
 
+// Install every staged member in order and replay each installed file. If any
+// step fails, we unlink only the members already installed by this attempt so
+// new bytes never sit beside an older companion; untouched later destinations
+// stay intact, and overwritten destinations are not restored.
 pub fn install_staged_files(products: &[StagedFile]) -> Result<(), String> {
     let mut installed_count = 0;
     for product in products {
@@ -197,6 +194,8 @@ fn install_staged(staged: &std::path::Path, path: &std::path::Path) -> Result<()
         .map_err(|error| format!("failed to publish {}: {error}", path.display()))
 }
 
+// Windows `std::fs::rename` does not replace an existing file atomically, so we
+// remove any prior destination first.
 #[cfg(not(unix))]
 fn install_staged(staged: &std::path::Path, path: &std::path::Path) -> Result<(), String> {
     if path.exists() {

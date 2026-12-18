@@ -1,5 +1,5 @@
-//! Guest paths resolve against the directory handles granted for this invocation.
-//! A more specific mount owns its subtree, including missing files.
+// Sorted guest-path mount table (`DirectoryMappings`) for `filesystem`, where
+// the most specific mount owns its entire subtree including missing files.
 
 use crate::bound_directory::BoundDirectory;
 use std::io;
@@ -12,7 +12,9 @@ pub enum DirectoryAccess {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DirectoryMappings<B = BoundDirectory>(Vec<(String, DirectoryMapping<B>)>);
+pub struct DirectoryMappings<B = BoundDirectory>(
+    Vec<(String, DirectoryMapping<B>)>, // Always sorted lexicographically by canonical guest path (`/`-prefixed, no trailing `/` except `/`).
+);
 
 impl<B> Default for DirectoryMappings<B> {
     fn default() -> Self {
@@ -103,6 +105,9 @@ impl<B> DirectoryMappings<B> {
             } else {
                 child.access
             };
+            // `descendants` yields entries in sorted guest-path order and
+            // prepending a fixed `target_prefix` preserves that order, so we
+            // can push directly without re-sorting.
             debug_assert!(
                 result
                     .0
@@ -175,6 +180,10 @@ impl<B> DirectoryMappings<B> {
         if !relative_guest_path.is_empty() && !valid_components(relative_guest_path) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
+        // Fast path: check the lexicographic predecessor of `guest_path_text`.
+        // When it is a sibling prefix like `/sdk-next` (because ASCII `'-'`
+        // 0x2D sorts before `'/'` 0x2F, placing `/sdk-next` between `/sdk` and
+        // `/sdk/headers`), fall back to walking ancestor `/` boundaries.
         let mut upper_bound = first_sorted_index_by(&self.0, |(existing, _)| {
             existing.as_str() <= guest_path_text
         });
@@ -225,6 +234,8 @@ impl<B> DirectoryMappings<B> {
     }
 }
 
+// Check endpoints before binary search because mount tables are typically
+// small and lookups frequently hit the root mount or the last entry.
 #[inline]
 fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
     let Some(first) = slice.first() else {
@@ -332,6 +343,8 @@ impl DirectoryMapping {
     }
 }
 
+// Rejects empty segments, `.`, `..`, NUL, `\`, and (on Windows) `:` so neither
+// drive prefixes nor NTFS alternate data streams can sneak into relative paths.
 pub(super) fn valid_components(spelling: &str) -> bool {
     let bytes = spelling.as_bytes();
     let mut segment_start = 0usize;

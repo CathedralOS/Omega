@@ -1,3 +1,6 @@
+// Unit tests for `BigInt`, `BigRational`, and `ExactFloat` arithmetic, IEEE rounding,
+// canonical encoding, and inline-to-heap limb boundary transitions.
+
 use super::{BigInt, BigRational, ExactFloat, div_rem_magnitudes};
 
 fn big(value: i128) -> BigInt {

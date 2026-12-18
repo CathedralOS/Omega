@@ -1,11 +1,5 @@
-// Windows Job Object creation, extended resource limit configuration, and
-// completion port association.
-//
-// We configure every child job with `KILL_ON_JOB_CLOSE`,
-// `DIE_ON_UNHANDLED_EXCEPTION`, active-process caps, per-process and per-job
-// commit caps, and aggregate user-mode CPU time limits, then associate an I/O
-// completion port keyed by the job handle so `lifecycle.rs` can observe both
-// limit notifications and `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO`.
+// Windows Job Object creation, limit configuration, and I/O completion port
+// association for `WindowsJobChild`.
 
 use std::ffi::c_void;
 use std::io;
@@ -30,6 +24,8 @@ pub(super) fn create_job() -> io::Result<KernelHandle> {
 }
 
 pub(super) fn create_completion_port() -> io::Result<KernelHandle> {
+    // Passing `INVALID_HANDLE_VALUE` creates an unbound port; concurrency `1`
+    // matches our single poller (`WindowsJobChild::drain_job_notifications`).
     KernelHandle::from_nullable(unsafe {
         CreateIoCompletionPort(INVALID_HANDLE_VALUE, null_mut(), 0, 1)
     })
@@ -73,6 +69,8 @@ pub(super) fn configure_job_limits(
     })?;
 
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    // `DIE_ON_UNHANDLED_EXCEPTION` suppresses Windows Error Reporting crash
+    // dialogs so unhandled faults terminate immediately in headless runs.
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION
         | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
@@ -95,6 +93,7 @@ pub(super) fn associate_completion_port(
     job: &KernelHandle,
     completion_port: &KernelHandle,
 ) -> io::Result<()> {
+    // :CompletionKeyIsJobHandle
     let association = JOBOBJECT_ASSOCIATE_COMPLETION_PORT {
         CompletionKey: job.raw(),
         CompletionPort: completion_port.raw(),

@@ -1,8 +1,6 @@
-//! FIPS 180-4 SHA-256 streaming hasher (zero `unsafe`).
-//!
-//! Retained for externally mandated SHA-256 commitments: Mach-O ad-hoc
-//! `LC_CODE_SIGNATURE` page hashes, Git SHA-256 object identities, and
-//! bundled store keys.
+// Pure-safe FIPS 180-4 SHA-256 streaming hasher for externally mandated
+// commitments (Mach-O `LC_CODE_SIGNATURE`, Git SHA-256 objects, bundled store
+// keys).
 
 const INITIAL_CHAINING_STATE: [u32; 8] = [
     0x6a09_e667,
@@ -85,10 +83,10 @@ const ROUND_CONSTANTS: [u32; 64] = [
 /// Streaming FIPS 180-4 SHA-256 hasher.
 #[derive(Clone, Debug)]
 pub struct Sha256 {
-    state: [u32; 8],
-    buffer: [u8; 64],
-    buffer_len: usize,
-    total_bytes: u64,
+    state: [u32; 8],   // Running big-endian FIPS 180-4 chaining state (H0..H7).
+    buffer: [u8; 64],  // Staging buffer for an incomplete 64-byte block.
+    buffer_len: usize, // Valid byte count in `buffer` (always < 64 between calls).
+    total_bytes: u64,  // Wrapping total byte count; converted to bit length on finalize.
 }
 
 impl Default for Sha256 {
@@ -155,6 +153,8 @@ impl Sha256 {
         self.buffer[self.buffer_len] = 0x80;
         self.buffer_len += 1;
 
+        // The 8-byte big-endian bit length occupies bytes 56..64; if the `0x80`
+        // terminator pushed `buffer_len` past 56, flush this block and pad a new one.
         if self.buffer_len > 56 {
             self.buffer[self.buffer_len..64].fill(0);
             compress_block(&mut self.state, &self.buffer);

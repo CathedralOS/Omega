@@ -1,6 +1,5 @@
-//! POSIX handle-anchored capability filesystem implementation using `*at`
-//! syscalls (`openat`, `mkdirat`, `unlinkat`, `renameat`, `linkat`,
-//! `readlinkat`, `fstatat`, `fstat`, `fchmod`, `fchmodat`, `fdopendir`).
+// POSIX `*at`-syscall backend for `capability::fs`, walking components via
+// `openat(..., O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)` and running leaf `*at` calls.
 
 use super::fs::{DirBuilder, FollowSymlinks, OpenOptions, ValidatedPath, validate_relative_path};
 use std::ffi::{CStr, CString, OsStr, OsString};
@@ -228,9 +227,9 @@ pub(super) fn set_file_permissions(file: &std::fs::File, perm: PermissionsInner)
 }
 
 pub(super) struct DirEntryInner {
-    parent: Arc<OwnedFd>,
+    parent: Arc<OwnedFd>, // Shared handle to the enumerated directory so entry operations stay capability-relative.
     name: OsString,
-    d_type: u8,
+    d_type: u8, // `DT_UNKNOWN` on filesystems that omit dirent types; `file_type()` falls back to `fstatat`.
 }
 
 impl DirEntryInner {
@@ -349,6 +348,8 @@ fn set_errno(value: libc::c_int) {
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
+        // @Incomplete: non-Linux/macOS Unix targets do not clear errno before `readdir`,
+        // so a stale non-zero errno could be misread as a directory read error at EOF.
         let _ = value;
     }
 }
@@ -541,6 +542,8 @@ impl DirInner {
     }
 
     pub(super) fn entries(&self) -> io::Result<ReadDirInner> {
+        // Open a fresh descriptor for `fdopendir` so the directory stream has
+        // its own seek offset independent of `self.fd` and concurrent scans.
         let scan_descriptor = openat_dir(self.fd.as_raw_fd(), c".", FollowSymlinks::No)?;
         let parent = Arc::new(dup_fd(self.fd.as_raw_fd())?);
         let raw_scan_descriptor = std::os::fd::IntoRawFd::into_raw_fd(scan_descriptor);
@@ -662,6 +665,7 @@ impl DirInner {
     }
 
     fn remove_children(&self) -> io::Result<()> {
+        // Best-effort `0o700` so read-only subdirectories can be emptied when owned by us.
         // SAFETY: `self.fd` is a live directory descriptor; ignore chmod failures on read-only mounts.
         let _ = unsafe { libc::fchmod(self.fd.as_raw_fd(), 0o700) };
         for entry in self.entries()? {
@@ -692,6 +696,8 @@ impl DirInner {
         Ok(())
     }
 
+    // POSIX has no `unlink_fd` for an open directory, so after emptying it we
+    // open `..` and match `(dev, ino)` to unlink our own entry from the parent.
     pub(super) fn remove_open_dir_all(self) -> io::Result<()> {
         self.remove_children()?;
         let self_meta = self.dir_metadata()?;
@@ -804,6 +810,8 @@ impl DirInner {
                 return Err(io::Error::last_os_error());
             }
             let target_byte_count = readlink_result as usize;
+            // `readlinkat` silently truncates to the buffer length, so only a
+            // strictly shorter return proves the entire target fit.
             if target_byte_count < link_target_buffer.len() {
                 link_target_buffer.truncate(target_byte_count);
                 return Ok(PathBuf::from(OsString::from_vec(link_target_buffer)));

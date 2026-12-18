@@ -1,15 +1,5 @@
-// Windows `DEBUG_ONLY_THIS_PROCESS` observer distinguishing normal `ExitProcess`
-// completion from unhandled exceptions (hardware faults, `RaiseException`,
-// `__fastfail`) without attaching to descendant processes.
-//
-// Win32 binds debug event delivery to the thread that calls `CreateProcess`, so
-// a dedicated supervisor thread spawns the suspended child, assigns it to the
-// caller's Job Object, resumes its initial threads, hands ownership of `Child`
-// and `job` back to the caller, and pumps `WaitForDebugEvent` until the child
-// exits. First-chance exceptions other than the OS loader's initial breakpoint
-// are continued with `DBG_EXCEPTION_NOT_HANDLED` so the child's own SEH/VEH or
-// unwinding handlers run normally; any second-chance exception sets
-// `abnormal_termination`.
+// Dedicated `DEBUG_ONLY_THIS_PROCESS` observer thread that distinguishes normal
+// `ExitProcess` completion from unhandled exceptions in the primary child.
 
 use std::io;
 use std::os::windows::io::{AsHandle, AsRawHandle, OwnedHandle};
@@ -40,8 +30,8 @@ const DEBUG_WAIT_MILLIS: u32 = 50;
 
 #[derive(Debug)]
 pub(super) struct WindowsDebugObserver {
-    abnormal_termination: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
+    abnormal_termination: Arc<AtomicBool>, // Set with `Release` on a second-chance exception in `child_pid`.
+    thread: Option<JoinHandle<()>>, // Observer thread pumping `WaitForDebugEvent`; `None` once joined.
 }
 
 impl WindowsDebugObserver {
@@ -53,6 +43,9 @@ impl WindowsDebugObserver {
     }
 }
 
+// Win32 delivers debug events only to the thread that called `CreateProcess`,
+// so we spawn and resume the child on a dedicated thread, hand `(Child, job)`
+// back over a 1-slot channel, and stay on that thread to pump debug events.
 pub(super) fn spawn_observed(
     mut command: Command,
     job: KernelHandle,
@@ -64,6 +57,8 @@ pub(super) fn spawn_observed(
     let thread = thread::Builder::new()
         .name("omega-windows-debug-observer".to_owned())
         .spawn(move || {
+            // :SuspendedAssignResume — keep `DEBUG_ONLY_THIS_PROCESS` scoped to
+            // the primary child so descendants are not debugged.
             command.creation_flags(CREATE_SUSPENDED | DEBUG_ONLY_THIS_PROCESS);
             let mut child = match command.spawn() {
                 Ok(child) => child,
@@ -76,6 +71,8 @@ pub(super) fn spawn_observed(
             // thread cannot leave a suspended debuggee behind.
             let _ = unsafe { DebugSetProcessKillOnExit(TRUE) };
 
+            // Clone the process handle before sending `Child` back to the
+            // caller so `pump_debug_events` can poll process exit directly.
             let process_handle = match child.as_handle().try_clone_to_owned() {
                 Ok(handle) => handle,
                 Err(error) => {
@@ -161,6 +158,8 @@ fn pump_debug_events(
         let mut exited = false;
         match event.dwDebugEventCode {
             CREATE_PROCESS_DEBUG_EVENT => {
+                // Win32 opens an image file handle for the debugger on process
+                // and DLL load events; closing it avoids locking the binary on disk.
                 // SAFETY: `dwDebugEventCode` selects the `CreateProcessInfo` union arm.
                 let file = unsafe { event.u.CreateProcessInfo.hFile };
                 if !file.is_null() && file != INVALID_HANDLE_VALUE {
@@ -179,6 +178,11 @@ fn pump_debug_events(
                 let info = unsafe { event.u.Exception };
                 let code = info.ExceptionRecord.ExceptionCode;
                 if info.dwFirstChance != 0 {
+                    // The Windows loader (and WOW64 for 32-bit targets) injects
+                    // one initial breakpoint when a debugger is attached. We
+                    // swallow only that first breakpoint and pass all other
+                    // first-chance exceptions back unhandled so the child's own
+                    // SEH/VEH and unwinding handlers run normally.
                     if !seen_initial_breakpoint && code == STATUS_BREAKPOINT {
                         seen_initial_breakpoint = true;
                         continue_status = DBG_CONTINUE;
@@ -189,6 +193,8 @@ fn pump_debug_events(
                         continue_status = DBG_EXCEPTION_NOT_HANDLED;
                     }
                 } else {
+                    // A second-chance exception means the child did not handle
+                    // the fault and the OS is about to terminate it.
                     if event.dwProcessId == child_pid {
                         abnormal_termination.store(true, Ordering::Release);
                     }

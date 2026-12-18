@@ -1,9 +1,10 @@
-// Adapted from sha1-checked (RustCrypto Developers, MIT OR Apache-2.0) and
-// sha1collisiondetection (Marc Stevens / CWI, MIT).
-//! Direct translation of the C code found at
-//! [sha1.c](https://github.com/cr-marcstevens/sha1collisiondetection/blob/master/lib/sha1.c).
-//!
-//! For the original license and source details see the comments in `src/checked.rs`.
+// SHA-1 block compression, round-58/65 state capture, and cold
+// disturbance-vector recompression for `sha1_checked`.
+//
+// Direct translation of `sha1collisiondetection`'s `lib/sha1.c`
+// (https://github.com/cr-marcstevens/sha1collisiondetection/blob/master/lib/sha1.c)
+// via RustCrypto's `sha1-checked` (MIT OR Apache-2.0); see `sha1_checked.rs`
+// for module overview and license attribution.
 
 use super::BLOCK_SIZE;
 use super::ubc_check::Testt;
@@ -477,6 +478,9 @@ fn compression_w(ihv: &mut [u32; 5], w: &[u32; 80]) {
     add_assign(ihv, [a, b, c, d, e]);
 }
 
+// Runs standard 80-round SHA-1 compression while expanding `w` in place and
+// returning the intermediate states at rounds 58 and 65, which are the two
+// pivot steps used by all 32 disturbance vectors in `ubc_check::SHA1_DVS`.
 fn compression_states(ihv: &mut [u32; 5], w: &mut [u32; 80]) -> ([u32; 5], [u32; 5]) {
     let [mut a, mut b, mut c, mut d, mut e] = *ihv;
 
@@ -525,6 +529,9 @@ fn compression_states(ihv: &mut [u32; 5], w: &mut [u32; 80]) -> ([u32; 5], [u32;
     (state_58, state_65)
 }
 
+// Steps backward from the saved round-58 state to recover the implied input
+// chaining value `ihvin`, then forward to round 80 to produce `ihvout` under
+// the perturbed message schedule `me2`.
 fn recompress_fast_58(
     ihvin: &mut [u32; 5],
     ihvout: &mut [u32; 5],
@@ -572,6 +579,8 @@ fn recompress_fast_58(
     ihvout[4] = ihvin[4].wrapping_add(e);
 }
 
+// Same backward/forward recompression pivot as `recompress_fast_58`, starting
+// from round 65 for disturbance vectors with `Testt::T65`.
 fn recompress_fast_65(
     ihvin: &mut [u32; 5],
     ihvout: &mut [u32; 5],
@@ -641,6 +650,9 @@ fn xor(a: &[u32; 5], b: &[u32; 5]) -> u32 {
     a[0] ^ b[0] | a[1] ^ b[1] | a[2] ^ b[2] | a[3] ^ b[3] | a[4] ^ b[4]
 }
 
+// Kept out-of-line because `ubc_check` filters out almost all benign blocks.
+// When a perturbed schedule reproduces `state`, we re-compress `m1` twice more
+// so the mitigated digest diverges from the colliding pair.
 #[cold]
 #[inline(never)]
 fn verify_disturbance_vectors(

@@ -1,8 +1,27 @@
-/*
-The generation in a PagedArenaSet handle selects its dense Arena page.
-Checkpoint forks share completed pages through Arc and copy a page on its
-first edit. The interners below assign durable keys to values and text.
-*/
+// Generation-addressed paged arena storage (`PagedArenaSet<T>`). We partition
+// rows across dense `Arena<T>` pages keyed by handle generation: `first_page`
+// lives inline for the common single-page case, and later pages live in
+// `additional_pages` sorted by generation. A direct lookup table
+// `page_positions` indexed by `generation - page_base` (`0` = absent,
+// `entry - 1` = index in `additional_pages`) resolves handles in O(1) without
+// allocating an empty prefix when generations start high.
+//
+// Calling `share_pages` wraps non-empty pages in `Arc<Arena<T>>`
+// (`ArenaPage::Shared`). Checkpoint forks clone those `Arc`s without copying
+// rows and detach a page on its first mutable access via `DerefMut`
+// (unwrapping in place when uniquely owned, cloning only when `strong_count > 1`).
+// `PagedArenaFrontier<T>` captures `(generation, next_arena_index)` so callers
+// can slice or rewind rows appended since a checkpoint on the active page.
+
+// `PagedArenaSet` routes handles by generation, so every page carries its own
+// generation and `rewind_appended` cannot cross a published page boundary.
+// When callers need stable absolute slot numbers across continuations without
+// changing generations, use `RetainedArena`; when callers need per-record
+// copy-on-write without detaching an entire page on one write, use
+// `RootedArena`.
+
+// Value and text interners live in `interners.rs`, and unit tests live in
+// `tests.rs`.
 
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
@@ -15,6 +34,8 @@ enum ArenaPage<T> {
     Owned(Arena<T>),
     Shared {
         arena: Arc<Arena<T>>,
+        // Stored as a function pointer so `DerefMut` can detach a shared page
+        // without requiring `T: Clone` on every method that never calls `share_pages`.
         copy: fn(&Arena<T>) -> Arena<T>,
     },
 }
@@ -160,8 +181,8 @@ impl<T: Default + Clone + record_storage::Record + 'static> record_storage::Reco
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct PagedArenaFrontier<T> {
-    generation: u32,
-    next_arena_index: u32,
+    generation: u32,       // Active page generation when the frontier was recorded.
+    next_arena_index: u32, // Next 1-based slot index to be appended on `generation`.
     marker: PhantomData<fn() -> T>,
 }
 
@@ -197,14 +218,14 @@ pub struct PagedArenaSet<T: Default> {
     // Adding child epochs cannot distinguish these independent inputs, and scanning
     // every page for each query would make a retained index depend on page count.
     revision: RevisionStamp,
-    first_generation: u32,
-    first_page: ArenaPage<T>,
-    additional_pages: Vec<(u32, ArenaPage<T>)>,
-    page_positions: Vec<u32>, // One-based index in `additional_pages` at `generation - page_base`.
-    page_base: u32,           // Generation of the first additional page, or zero when empty.
-    current_generation: u32,
-    active_count: usize,
-    dummy: T,
+    first_generation: u32,    // Nonzero generation owned by `first_page`.
+    first_page: ArenaPage<T>, // Inline initial page; avoids `additional_pages` traffic on single-page sets.
+    additional_pages: Vec<(u32, ArenaPage<T>)>, // Strictly ascending by generation (`> first_generation`).
+    page_positions: Vec<u32>, // One-based index in `additional_pages` at `generation - page_base` (`0` = absent).
+    page_base: u32, // Generation of `additional_pages[0]`, or `0` when `additional_pages` is empty.
+    current_generation: u32, // Active generation receiving new appends (`>= first_generation`).
+    active_count: usize, // Sum of live rows across `first_page` and `additional_pages`.
+    dummy: T,       // Shared default returned by `get(Handle::invalid())`.
 }
 
 impl<T: Default + Clone> Clone for PagedArenaSet<T> {
@@ -267,6 +288,8 @@ impl<T: Default> PagedArenaSet<T> {
         }
     }
 
+    // Compare two paged sets whose rows satisfy `Eq`, short-circuiting shared
+    // `Arc` pages via pointer identity instead of comparing every row.
     pub fn eq_shared(&self, other: &Self) -> bool
     where
         T: Eq,
@@ -842,6 +865,8 @@ impl<T: Default> PagedArenaSet<T> {
     }
 }
 
+// Check the first and last pages before binary-searching the interior so
+// boundary lookups avoid binary search overhead on small page lists.
 #[inline]
 #[cfg(test)]
 fn first_page_at_or_after<P>(pages: &[(u32, P)], generation: u32) -> usize {
@@ -1001,13 +1026,13 @@ impl<T: Default + Clone + record_storage::Record + 'static> record_storage::Reco
 }
 
 struct PagedArenaIter<'a, T: Default> {
-    first_page: Option<&'a Arena<T>>,
-    additional_pages: std::slice::Iter<'a, (u32, ArenaPage<T>)>,
-    front: Option<ArenaIter<'a, T>>,
-    front_remaining: usize,
-    back: Option<ArenaIter<'a, T>>,
-    back_remaining: usize,
-    remaining: usize,
+    first_page: Option<&'a Arena<T>>, // Taken once when the front or back reaches page 0.
+    additional_pages: std::slice::Iter<'a, (u32, ArenaPage<T>)>, // Unopened middle pages.
+    front: Option<ArenaIter<'a, T>>,  // Active front page iterator.
+    front_remaining: usize, // Live rows left in `front`; lets `nth` skip whole pages in O(1).
+    back: Option<ArenaIter<'a, T>>, // Active back page iterator.
+    back_remaining: usize,  // Live rows left in `back`; lets `nth_back` skip whole pages in O(1).
+    remaining: usize,       // Exact live rows remaining across all pages.
 }
 
 impl<'a, T: Default> Iterator for PagedArenaIter<'a, T> {

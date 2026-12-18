@@ -1,9 +1,6 @@
-//! Pure safe in-tree BLAKE3 256-bit cryptographic hash (`#![forbid(unsafe_code)]`)
-//! with single-block/single-chunk fast paths and 8-way lane-parallel chunk
-//! compression that auto-vectorizes cleanly under `opt-level = 3`.
-//!
-//! Mirrors `source/library/core/cryptography/blake3.omg` and implements the full
-//! BLAKE3 specification (up to 2^64 bytes via the 54-level binary Merkle tree).
+// Pure-safe BLAKE3 256-bit hasher mirroring `source/library/core/cryptography/blake3.omg`,
+// with single-block/single-chunk fast paths and 4/8-way lane-parallel chunk
+// compression across the full 54-level binary Merkle tree (up to 2^64 bytes).
 
 use core::fmt;
 use core::ops::Deref;
@@ -215,9 +212,9 @@ pub fn hash(input: &[u8]) -> Hash {
 /// Streaming BLAKE3 256-bit hasher.
 #[derive(Clone)]
 pub struct Hasher {
-    chunk_state: ChunkState,
-    cv_stack: [[u32; 8]; 54],
-    cv_stack_len: u8,
+    chunk_state: ChunkState, // Active 1024-byte chunk; only flushed once a later byte arrives so `finalize` knows whether it is the root.
+    cv_stack: [[u32; 8]; 54], // Pending left-subtree chaining values; 54 levels cover up to 2^54 chunks (2^64 bytes).
+    cv_stack_len: u8,         // Active depth in `cv_stack` (<= 54).
 }
 
 impl Default for Hasher {
@@ -281,6 +278,8 @@ impl Hasher {
         }
 
         if input.len() > CHUNK_LEN {
+            // Leave at least one byte for `self.chunk_state` so we never emit
+            // the final chunk before knowing whether it is also the tree root.
             let full_chunk_count = (input.len() - 1) / CHUNK_LEN;
             let mut processed_chunk_count = 0usize;
             let mut chaining_values = [[0u32; 8]; 8];
@@ -340,6 +339,8 @@ impl Hasher {
         self.cv_stack[self.cv_stack_len as usize]
     }
 
+    // Each trailing zero bit in `total_chunks` marks a completed power-of-two
+    // subtree whose left and right halves can now merge into one parent CV.
     fn add_chunk_chaining_value(&mut self, mut new_cv: [u32; 8], mut total_chunks: u64) {
         while total_chunks & 1 == 0 {
             new_cv = parent_cv(self.pop_stack(), new_cv);
@@ -351,11 +352,11 @@ impl Hasher {
 
 #[derive(Clone)]
 struct ChunkState {
-    cv: [u32; 8],
-    chunk_counter: u64,
-    block: [u8; BLOCK_LEN],
-    block_len: u8,
-    blocks_compressed: u8,
+    cv: [u32; 8],       // Running chaining value across full 64-byte blocks in this chunk.
+    chunk_counter: u64, // 0-based index of this 1024-byte chunk in the message.
+    block: [u8; BLOCK_LEN], // Staging buffer for the current 64-byte block.
+    block_len: u8, // Valid bytes in `block` (0..=64; stays 64 until more bytes arrive so `output()` can set `CHUNK_END`).
+    blocks_compressed: u8, // Full blocks already compressed in this chunk (0..=15).
 }
 
 impl ChunkState {
@@ -460,12 +461,14 @@ impl ChunkState {
     }
 }
 
+// Deferred final compression for a chunk or parent node so `finalize` can OR
+// in `ROOT` at the top of the tree without re-hashing the leaf or parent.
 struct Output {
-    input_cv: [u32; 8],
-    block_words: [u32; 16],
-    counter: u64,
-    block_len: u32,
-    flags: u32,
+    input_cv: [u32; 8],     // Chaining value entering the final block compression.
+    block_words: [u32; 16], // 16 little-endian message words (or two child CVs for a parent node).
+    counter: u64,           // Chunk index for leaves; 0 for parent nodes and root finalization.
+    block_len: u32,         // Valid byte count in `block_words` (0..=64).
+    flags: u32, // Domain flags (`CHUNK_START`, `CHUNK_END`, `PARENT`) before optional `ROOT`.
 }
 
 impl Output {
@@ -789,6 +792,9 @@ fn round_lanes<const LANES: usize>(
     );
 }
 
+// Transpose `LANES` independent 1024-byte chunks into SoA `[[u32; LANES]; 16]`
+// so LLVM can auto-vectorize `g_lanes` across chunks under `opt-level = 3`
+// without `unsafe` SIMD intrinsics.
 fn hash_lanes_chunks<const LANES: usize>(
     chunks: &[[u8; CHUNK_LEN]; LANES],
     base_counter: u64,

@@ -1,5 +1,8 @@
-//! BLAKE3 input framing and lowercase hexadecimal output.
+// Domain-separated BLAKE3 input framing and lowercase hex formatting for
+// `wire`.
 
+// The domain prefix is fed raw at construction without a length prefix, so
+// callers must choose prefix-free or NUL-terminated domain tags (e.g. `b"record\0"`).
 #[derive(Clone)]
 pub struct DomainDigestEncoder(crate::crypto::blake3::Hasher);
 

@@ -1,9 +1,23 @@
-//! Collision-checked SHA-1 (SHA-1DC) based on Marc Stevens'
-//! `sha1collisiondetection` (MIT) and RustCrypto's `sha1-checked`
-//! (MIT OR Apache-2.0), with zero external dependencies and zero `unsafe`.
-//!
-//! Retained strictly for Git SHA-1 object verification so known SHA-1
-//! collision attacks (SHAttered, SHA-MBLES, freestart) are rejected.
+// We wrap standard FIPS 180-4 SHA-1 with Marc Stevens' counter-cryptanalysis
+// (SHA-1DC) under `#![forbid(unsafe_code)]`. On every 64-byte block,
+// `compress::compress` runs the 80-round compression while capturing the
+// intermediate states at rounds 58 and 65, then runs `ubc_check::ubc_check`
+// over the 80-word expanded schedule. Only when a disturbance vector's
+// unavoidable bit-conditions all hold do we enter the cold recompression path
+// (`verify_disturbance_vectors`), which steps backward and forward from the
+// saved round-58/65 state with the perturbed message schedule. If the
+// recompressed state matches the block output, we latch `found_collision` and
+// re-compress the block twice more so `CollisionResult::Mitigated` produces a
+// distinct safe digest.
+
+// We retain this module strictly for Git SHA-1 object verification so known
+// SHA-1 collision attacks (SHAttered, SHA-MBLES, freestart) are rejected. New
+// commitments use `crypto::blake3` or `crypto::sha256`.
+
+// Adapted from Marc Stevens' `sha1collisiondetection` (CWI, MIT) and
+// RustCrypto's `sha1-checked` (MIT OR Apache-2.0) with zero external
+// dependencies. Known-answer vectors and the SHA-MBLES collision test live in
+// `crypto/tests.rs`.
 
 mod compress;
 mod ubc_check;
@@ -21,11 +35,11 @@ const INITIAL_CHAINING_STATE: [u32; STATE_LEN] = [
 /// SHA-1 streaming hasher with Marc Stevens collision detection enabled.
 #[derive(Clone)]
 pub struct Sha1 {
-    chaining_state: [u32; STATE_LEN],
-    compressed_block_count: u64,
-    buffer: [u8; BLOCK_SIZE],
-    buffered_byte_count: usize,
-    found_collision: bool,
+    chaining_state: [u32; STATE_LEN], // Running big-endian SHA-1 chaining state (H0..H4).
+    compressed_block_count: u64, // Full 64-byte blocks compressed so far; multiplied by 64 on finalize.
+    buffer: [u8; BLOCK_SIZE],    // Staging buffer for an incomplete 64-byte block.
+    buffered_byte_count: usize,  // Valid byte count in `buffer` (always < 64 between calls).
+    found_collision: bool, // Latched true once any block triggers a verified disturbance vector.
 }
 
 impl Default for Sha1 {

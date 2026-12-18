@@ -1,9 +1,9 @@
-// Build script for `bounded-process`.
+// Compiles the standalone Linux spawn trampoline (`src/linux_trampoline/main.rs`)
+// into `OUT_DIR/bounded-process-trampoline` so `linux_spawn` can embed and
+// `posix_spawn` it from a sealed `memfd`.
 //
-// On Linux targets, compiles the tiny standalone spawn trampoline binary
-// (`src/linux_trampoline/main.rs`) into `OUT_DIR/bounded-process-trampoline`
-// using `$RUSTC` so `BoundedProcessPrepared` spawns never `fork()` directly
-// from a high-RSS parent process.
+// @Volatile: the output filename `bounded-process-trampoline` must stay in sync
+// with the `include_bytes!` path in `src/process_child/linux_spawn.rs`.
 
 use std::env;
 use std::path::PathBuf;
@@ -31,6 +31,9 @@ fn main() {
     );
     println!("cargo:rerun-if-env-changed={linker_env}");
 
+    // Optimize for minimum binary size with no unwind tables or debuginfo so
+    // the embedded ELF adds minimal weight to the parent and keeps the
+    // trampoline's own resident set around ~2 MiB when measuring child RSS.
     let mut command = Command::new(rustc);
     command
         .arg("--edition")

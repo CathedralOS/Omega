@@ -1,7 +1,25 @@
-//! Retained tables keep their published rows while a continuation appends new
-//! rows in its own page. Handles keep their absolute slot and generation;
-//! retaining a page never renumbers a stored reference. A span issued by this
-//! table belongs to one page, including when an old span is extended.
+// Absolute-slot append-paged arena (`RetainedArena<T>`). We present one
+// 1-based slot space across a sequence of closed `RetainedPage<T>`s in
+// `directory` plus one active `appended: Arc<Arena<T>>` starting at `start`.
+// On `clone()`, both forks share `directory` and `appended` through `Arc`. The
+// first append on a shared fork calls `prepare_append()`, sealing the non-empty
+// `appended` page into `directory` and opening a fresh private append page at
+// the new `start`, so continuations never copy retained rows or renumber
+// existing handles.
+//
+// `RetainedDirectory::page_by_slot` maps each closed 0-based slot to its page
+// index in O(1); closed slots keep their page association even after retirement
+// while each page's `Arena` stays authoritative for occupancy and generation.
+// Editing or retiring a row detaches only its owning page via `Arc::make_mut`.
+// Every issued `HandleSpan` lives inside one page; `append_to_span` relocates
+// a closed-page span into `appended` rather than spanning a page boundary.
+
+// Retired slots are never reused (`insert` always delegates to `append`) so
+// absolute slot coordinates stay monotonic across forks. If a caller needs
+// slot reuse or per-record copy-on-write without detaching an entire page on
+// a single write, use `RootedArena`.
+
+// Unit tests live in `retained/tests.rs`.
 
 use std::sync::Arc;
 
@@ -10,8 +28,8 @@ use crate::{Arena, Handle, HandleSpan};
 
 #[derive(Debug, PartialEq, Eq)]
 struct RetainedPage<T> {
-    start: usize,
-    rows: Arc<Arena<T>>,
+    start: usize,        // 0-based absolute slot offset of `rows[0]`.
+    rows: Arc<Arena<T>>, // Non-empty closed page shared across forks until detached on write.
 }
 
 impl<T> Clone for RetainedPage<T> {
@@ -27,8 +45,8 @@ impl<T> Clone for RetainedPage<T> {
 /// The page still checks occupancy and generation; this directory only finds it.
 #[derive(Debug, Default)]
 struct RetainedDirectory<T> {
-    pages: Vec<RetainedPage<T>>,
-    page_by_slot: Vec<u32>,
+    pages: Vec<RetainedPage<T>>, // Non-empty closed pages in strictly contiguous slot order.
+    page_by_slot: Vec<u32>,      // Maps each closed 0-based slot `< start` to its index in `pages`.
 }
 
 impl<T> Clone for RetainedDirectory<T> {
@@ -48,13 +66,13 @@ impl<T> Clone for RetainedDirectory<T> {
 /// `append_to_span`, not manufacture a span across retained and appended rows.
 #[derive(Debug, Clone)]
 pub struct RetainedArena<T> {
-    directory: Arc<RetainedDirectory<T>>,
-    appended: Arc<Arena<T>>,
-    start: usize,
-    revision: RevisionStamp,
-    rewrite_revision: u64,
-    append_only: bool,
-    retired: usize,
+    directory: Arc<RetainedDirectory<T>>, // Shared closed pages and their 0-based slot lookup table.
+    appended: Arc<Arena<T>>, // Active tail page starting at `start`; sealed into `directory` if shared on append.
+    start: usize, // Total physical slots across `directory.pages`; equals `directory.page_by_slot.len()`.
+    revision: RevisionStamp, // Process-unique stamp of logical contents (unaffected by `finish_append_page`).
+    rewrite_revision: u64,   // Monotonic counter bumped on in-place edits, frees, and resets.
+    append_only: bool,       // True while no row has been retired; gates `append_epoch()`.
+    retired: usize,          // Total retired slots across `directory.pages` and `appended`.
 }
 
 impl<T: Default> Default for RetainedArena<T> {
@@ -105,6 +123,9 @@ fn write_option_ref<T: record_storage::Record>(
 }
 
 impl<T: Default + record_storage::Record> RetainedArena<T> {
+    // Split serialization separates page metadata (`write_split_header`) from
+    // row ranges (`write_split_range`) so callers can stream or chunk large
+    // tables and reconstruct them in one pass via `from_split_parts`.
     pub fn split_item_count(&self) -> usize {
         self.start + self.appended.storage_slice().len()
     }
@@ -592,6 +613,8 @@ impl<T: Default> RetainedArena<T> {
             })
     }
 
+    // Walk shared `Arc` page prefixes across two forks, including the case where
+    // one fork has sealed `appended` into `directory.pages` and the other has not.
     fn shared_prefix_end(&self, other: &Self) -> usize {
         let mut shared_end = 0usize;
         for (left, right) in self.directory.pages.iter().zip(&other.directory.pages) {

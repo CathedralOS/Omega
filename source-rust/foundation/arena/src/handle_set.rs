@@ -1,18 +1,15 @@
-//! Insertion-ordered set of typed arena handles.
-//!
-//! Sets of up to 16 handles stay in a fixed inline array on the stack with no
-//! heap allocation. Larger sets spill to a contiguous vector paired with a
-//! power-of-two open-addressed index table (`buckets: Vec<u32>`, `0` = empty,
-//! `entry - 1` = position in `items`) whose size scales with the number of
-//! inserted handles rather than the highest arena slot index. This preserves
-//! exact `(arena_index, generation)` equality and deterministic insertion order
-//! while retaining spilled capacity across `clear()`.
+// Insertion-ordered set of typed arena handles: up to 16 handles stay inline on
+// the stack, and larger sets spill to a contiguous `Vec` paired with a
+// power-of-two open-addressed index table sized to inserted count rather than
+// arena index.
 
 use crate::Handle;
 use std::fmt;
 
 const INLINE_LIMIT: usize = 16;
 
+// Mix both 32-bit handle coordinates with a 64-bit Fibonacci multiplier so nearby
+// arena indices and adjacent generations spread across power-of-two buckets.
 #[inline]
 const fn hash_handle<T>(handle: Handle<T>) -> usize {
     let key = (handle.arena_index() as u64) | ((handle.generation() as u64) << 32);
@@ -22,13 +19,12 @@ const fn hash_handle<T>(handle: Handle<T>) -> usize {
 
 enum Storage<T> {
     Inline {
-        items: [Handle<T>; INLINE_LIMIT],
-        len: u8,
+        items: [Handle<T>; INLINE_LIMIT], // Live handles occupy `items[..len]`.
+        len: u8,                          // Always `<= INLINE_LIMIT`.
     },
     Spilled {
-        items: Vec<Handle<T>>,
-        /// Power-of-two open-addressed table storing `item_index + 1`, or `0` for empty.
-        buckets: Vec<u32>,
+        items: Vec<Handle<T>>, // Insertion-ordered unique handles; capacity is retained across `clear()`.
+        buckets: Vec<u32>, // Power-of-two open-addressed table: `0` = empty, `entry - 1` = index in `items`.
     },
 }
 
@@ -76,6 +72,8 @@ impl<T> PartialEq for HandleSet<T> {
         if left == right {
             return true;
         }
+        // When one side is spilled and the other is inline, probe the spilled
+        // hash table from the inline slice so equality stays O(n) rather than O(n^2).
         if matches!(self.storage, Storage::Spilled { .. })
             && matches!(other.storage, Storage::Inline { .. })
         {
@@ -339,8 +337,8 @@ impl<T> HandleSet<T> {
 pub enum HandleSetIntoIter<T> {
     Inline {
         items: [Handle<T>; INLINE_LIMIT],
-        front: u8,
-        back: u8,
+        front: u8, // Inclusive front cursor within `0..=back`.
+        back: u8,  // Exclusive back cursor within `front..=INLINE_LIMIT`.
     },
     Spilled(std::vec::IntoIter<Handle<T>>),
 }
@@ -510,6 +508,8 @@ where
             ((handle.arena_index() as u64) << 32) | (handle.generation() as u64)
         }
 
+        // Emit handles in canonical `(arena_index, generation)` order so wire
+        // bytes do not depend on insertion order; sort on the stack when small.
         let handles = self.as_slice();
         if handles.is_sorted_by_key(canonical_order_key) {
             return writer.record(|writer| {

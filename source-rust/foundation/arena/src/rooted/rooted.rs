@@ -1,6 +1,26 @@
-//! Declaration roots and child spans name logical rows, not record allocations.
-//! Projection appends row associations and keeps the records immutable. A write
-//! copies one shared record into private output; it never detaches its cohort.
+// Indirected versioned arena (`RootedArena<T>`) that separates logical row
+// identity from record storage. Logical slots live in fixed 128-slot
+// association pages (`associations: Vec<Arc<Arena<RecordAddress<T>>>>`), while
+// record payloads live in append-only `batches: Vec<Arc<Vec<T>>>`. Each
+// `RecordAddress` holds a 1-based `batch` index, a 0-based `row` offset, and
+// an `exclusive` flag. Cloning a `RootedArena` or projecting a filtered roster
+// (`project`) shares both association pages and record batches via `Arc`
+// without copying payloads; `project` clears `exclusive` on aliased addresses
+// so a later write to either alias copies only that single record into a
+// private batch instead of detaching its cohort.
+//
+// `free_slots` mirrors the exact LIFO slot-reuse order of a flat `Arena<T>`
+// across association pages, and `Record` reads and writes the same wire layout
+// as `Arena<T>` so callers can interchange the two without changing encoded
+// artifacts.
+
+// Because records can live across multiple batches or be aliased by `project`,
+// `span` returns a borrowed logical view (`RootRows<'_, T>`) rather than a
+// contiguous `&[T]` slice. Callers that require `&[T]` slices should use
+// `Arena`, `PagedArenaSet`, or `RetainedArena`.
+
+// Logical row views and iterators live in `rows.rs`, and unit tests live in
+// `tests.rs`.
 
 use std::alloc::Layout;
 use std::fmt;
@@ -30,9 +50,9 @@ fn decoded_association_allocation<T>(length: usize) -> Option<usize> {
 }
 
 struct RecordAddress<T> {
-    batch: u32,
-    row: u32,
-    exclusive: bool,
+    batch: u32,      // 1-based index into `RootedArena::batches`; `0` is only for `Default`.
+    row: u32,        // 0-based element index inside `batches[batch - 1]`.
+    exclusive: bool, // False once aliased by `project` or `extend_shared`; forces copy-on-write even on a unique batch `Arc`.
     marker: std::marker::PhantomData<fn() -> T>,
 }
 
@@ -57,20 +77,20 @@ impl<T> Clone for RecordAddress<T> {
 /// roster gets distinct handles while retaining its predecessors' record values.
 /// Reads expose a borrowed view rather than manufacturing a contiguous slice.
 pub struct RootedArena<T> {
-    associations: Vec<Arc<Arena<RecordAddress<T>>>>,
-    batches: Vec<Arc<Vec<T>>>,
+    associations: Vec<Arc<Arena<RecordAddress<T>>>>, // Fixed-width 128-slot pages mapping logical slots to `RecordAddress`.
+    batches: Vec<Arc<Vec<T>>>, // Append-only record batches shared across forks and projections.
     // Invalid handles keep the exact sentinel supplied by the owning arena.
     dummy: Arc<T>,
     // This is the Arena free order across association pages. Each page remains
     // the authority for the selected slot's generation and occupancy.
     free_slots: Vec<u32>,
-    length: usize,
-    active_count: usize,
-    fresh_generation: u32,
-    fresh: bool,
-    explicit_slots: bool,
-    revision: RevisionStamp,
-    rewrite_revision: u64,
+    length: usize, // Total logical slots allocated across `associations` (live + retired).
+    active_count: usize, // Number of currently live logical slots.
+    fresh_generation: u32, // Nonzero generation assigned to newly appended slots.
+    fresh: bool,   // True while no slot has been retired; enables O(1) span and handle checks.
+    explicit_slots: bool, // Mirrors whether wire encoding must emit explicit slot metadata.
+    revision: RevisionStamp, // Process-unique stamp of logical contents.
+    rewrite_revision: u64, // Monotonic counter bumped on non-append mutations and frees.
 }
 
 impl<T> Clone for RootedArena<T> {
@@ -597,6 +617,8 @@ impl<T> RootedArena<T> {
             count -= fill;
         }
 
+        // Reuse one `Arc<Arena<RecordAddress<T>>>` across every full 128-slot
+        // page so bulk uniform fills allocate O(1) pages until a slot is mutated.
         let full_pages = count / ASSOCIATIONS_PER_PAGE;
         if full_pages > 0 {
             let full_page = Arc::new(
@@ -879,6 +901,8 @@ impl<T: Clone> RootedArena<T> {
         let Some(mut address) = self.address(handle) else {
             refuse_unresolved("get_mut", handle.arena_index(), handle.generation());
         };
+        // Detach only this single record when aliased or when its owning batch
+        // is shared with a fork; sibling records in the batch stay shared.
         if !address.exclusive
             || address.batch == 0
             || Arc::strong_count(&self.batches[address.batch as usize - 1]) != 1

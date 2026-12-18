@@ -1,17 +1,12 @@
-// Lock-free atomic output byte budget (`BoundedCaptureBudget`) shared across
-// stdout and stderr capture workers.
-//
-// `charge` uses a CAS loop (`compare_exchange_weak`) so an attempted read that
-// would push `observed` past `ceiling` fails closed without incrementing the
-// shared counter.
+// Lock-free atomic output byte budget shared across stdout and stderr capture workers.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Clone)]
 pub struct BoundedCaptureBudget {
-    ceiling: u64,
-    observed: Arc<AtomicU64>,
+    ceiling: u64, // Maximum aggregate bytes permitted across all streams sharing this budget.
+    observed: Arc<AtomicU64>, // Total bytes already charged; never incremented past `ceiling`.
 }
 
 impl BoundedCaptureBudget {
@@ -31,6 +26,8 @@ impl BoundedCaptureBudget {
         self.observed.load(Ordering::Acquire)
     }
 
+    // CAS loop rather than `fetch_add` so a charge that would exceed `ceiling`
+    // fails closed without transiently pushing `observed` above the limit.
     #[inline]
     pub(crate) fn charge(&self, count: usize) -> Result<(), BoundedCaptureBudgetExceeded> {
         if count == 0 {

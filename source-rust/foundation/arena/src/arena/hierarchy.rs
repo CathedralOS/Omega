@@ -1,4 +1,5 @@
-//! Parent-child hierarchy wrapper over contiguous arena handle spans.
+// Parent-child hierarchy wrapper storing each parent's children as a contiguous
+// `HandleSpan` in the `arena` module.
 
 use std::marker::PhantomData;
 
@@ -67,7 +68,7 @@ impl<T: HierarchyNode> HierarchyStorage<T> for Arena<T> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HierarchyArena<T: HierarchyNode, Storage = Arena<T>> {
-    nodes: Storage,
+    nodes: Storage, // Backing row store owning handle and span validity.
     marker: PhantomData<fn() -> T>,
 }
 
@@ -89,6 +90,8 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T>> HierarchyArena<T, Storage> 
         self.nodes.append(node)
     }
 
+    // Publishes a parent's child set once as a single contiguous span so sibling
+    // walks stay flat slices; refuses overwriting an existing child span.
     pub fn insert_children(
         &mut self,
         parent: Handle<T>,
@@ -116,6 +119,8 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T>> HierarchyArena<T, Storage> 
         child_span
     }
 
+    // Appends a late child whose `parent()` points to `parent` without relocating
+    // or invalidating `parent`'s existing contiguous child span.
     pub fn insert_supplemental_child(&mut self, parent: Handle<T>, mut node: T) -> Handle<T> {
         node.set_parent(parent);
         node.set_children(HandleSpan::empty());

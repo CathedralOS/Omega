@@ -1,16 +1,15 @@
-// Platform-neutral exit status (`BoundedProcessExitStatus`) and completion
-// record (`BoundedProcessCompletion`) returned after a bounded process
-// container is closed and reaped.
+// Platform-neutral exit status and completion records returned after a bounded
+// process container is closed and reaped.
 
 use super::ProcessResourceUsage;
 use std::process::ExitStatus;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoundedProcessExitStatus {
-    success: bool,
+    success: bool, // False whenever `abnormal_termination` is true, even if `code` is 0.
     code: Option<i32>,
     unix_signal: Option<i32>,
-    abnormal_termination: bool,
+    abnormal_termination: bool, // True on Unix signal termination or Windows unhandled-exception observation.
 }
 
 impl BoundedProcessExitStatus {

@@ -1,7 +1,5 @@
-// Unix unit tests for `BoundedProcessChild`: `Rlimit` intersection, stream
-// disposition validation, mandatory container termination before `finish`,
-// descendant cleanup on drop, and macOS zombie-primary `EPERM` handling in
-// `terminate`.
+// Unix unit tests for `process_child`: `Rlimit` intersection, stream validation,
+// container termination/reaping invariants, drop cleanup, and `ToolCommandChild`.
 
 use super::BoundedProcessChild;
 use crate::{BoundedProcessLimits, BoundedProcessPrepared};

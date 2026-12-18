@@ -1,15 +1,17 @@
 // Structured command preparation (`BoundedProcessPrepared`,
-// `BoundedProcessLimits`).
+// `BoundedProcessLimits`) that seals `std::process::Command` before spawn.
 //
-// Callers cannot extract or replace the underlying `std::process::Command`.
-// Before spawning, `into_command` verifies that:
-// - all three standard streams (`stdin`, `stdout`, `stderr`) were explicitly
-//   set to `Null` or `Piped`;
-// - argument count (`<= 4,096`), environment entry count (`<= 1,024`), and
-//   aggregate configuration bytes (`<= 4 MiB`) stay within fixed ceilings;
-// - any Unix private descriptors passed to `retain_descriptor` are `>= 3` and
-//   kept alive inside a `pre_exec` closure across fork/exec while all other
-//   ambient descriptors above stderr are marked `CLOEXEC`.
+// Callers build a `BoundedProcessPrepared` from a `Command` and limits, and
+// cannot extract or replace the inner `Command` afterward. Before spawn we
+// validate that all three standard streams (`stdin`, `stdout`, `stderr`) were
+// explicitly set to `Null` or `Piped`, that argument count (`<= 4,096`),
+// environment entry count (`<= 1,024`), and aggregate configuration bytes
+// (`<= 4 MiB`) stay within fixed ceilings, and that every limit in
+// `BoundedProcessLimits` is non-zero and internally consistent. On Linux we
+// lower the prepared command into a `LinuxLaunchSpec` for the sealed `memfd`
+// trampoline; on other Unix targets we register `pre_exec` hooks for
+// `setrlimit`, ambient `CLOEXEC` closure, and explicit descriptor retention
+// (`>= 3`).
 
 #[cfg(not(target_os = "linux"))]
 use crate::process_child::limits;
@@ -24,21 +26,24 @@ const MAXIMUM_COMMAND_CONFIGURATION_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug)]
 pub struct BoundedProcessPrepared {
+    // Caller-configured command and policy.
     command: Command,
     limits: BoundedProcessLimits,
-    boundary: &'static str,
+    boundary: &'static str, // Diagnostic label naming the caller boundary in validation errors.
     observe_resources: bool,
     observe_abnormal_exit: bool,
     #[cfg(target_os = "linux")]
     create_private_files: bool,
     #[cfg(target_os = "linux")]
-    env_cleared: bool,
+    env_cleared: bool, // Snapshot of `Command::env_clear()` captured at construction time.
     private_root: Option<crate::private_root::Setup>,
+
+    // Explicit stream dispositions and retained descriptors validated before spawn.
     stdin: Option<BoundedStandardStreamDisposition>,
     stdout: Option<BoundedStandardStreamDisposition>,
     stderr: Option<BoundedStandardStreamDisposition>,
     #[cfg(target_os = "linux")]
-    retained_descriptors: Vec<(std::os::fd::RawFd, std::os::fd::OwnedFd)>,
+    retained_descriptors: Vec<(std::os::fd::RawFd, std::os::fd::OwnedFd)>, // `(target_fd, owned_fd)` with `target_fd >= 3`.
     #[cfg(all(unix, not(target_os = "linux")))]
     retained_descriptors: Vec<std::os::fd::RawFd>, // Parent descriptors (>= 3) kept open across exec.
 }
@@ -51,13 +56,13 @@ enum BoundedStandardStreamDisposition {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoundedProcessLimits {
-    pub cpu_seconds: u64,
-    pub address_space_bytes: u64,
-    pub file_size_bytes: u64,
-    pub open_files: u64,
-    pub active_processes: u64,
-    pub process_memory_bytes: u64,
-    pub aggregate_memory_bytes: u64,
+    pub cpu_seconds: u64,            // Must be > 0.
+    pub address_space_bytes: u64,    // Must be > 0; enforced via `RLIMIT_AS` on Linux.
+    pub file_size_bytes: u64,        // Must be > 0; enforced via `RLIMIT_FSIZE` on Unix.
+    pub open_files: u64,             // Must be >= 3 so stdin, stdout, and stderr can remain open.
+    pub active_processes: u64, // Must be > 0; enforced via Windows Job Object active-process limit.
+    pub process_memory_bytes: u64, // Must be > 0.
+    pub aggregate_memory_bytes: u64, // Must be >= `process_memory_bytes`.
 }
 
 impl BoundedProcessLimits {
@@ -412,6 +417,12 @@ impl BoundedProcessPrepared {
     }
 }
 
+// @Hack @Volatile: `std::process::Command` exposes `get_envs()` but has no
+// getter for whether `env_clear()` was called. Because the Linux trampoline
+// constructs `envp` directly instead of calling `Command::spawn()`, we probe
+// `Command`'s `Debug` prefix (`"env -i "` or `"cd ... && env -i "`) with a
+// short-circuiting `fmt::Write` matcher that aborts on the first mismatch or
+// full prefix match without formatting the rest of the command.
 #[cfg(target_os = "linux")]
 fn is_env_cleared(command: &Command) -> bool {
     use std::fmt::{self, Write as _};

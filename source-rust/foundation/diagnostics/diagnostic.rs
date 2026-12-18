@@ -1,5 +1,33 @@
-//! Errors, warnings and notes returned by Omega subsystems.
 #![forbid(unsafe_code)]
+
+// We define `Diagnostic`, the uniform error, warning, and note carrier returned
+// across every Omega subsystem (frontend stages, lowered-form checker, native
+// compiler, Build, Psi codec, package manager, and CLI).
+//
+// Each diagnostic carries a `DiagnosticSeverity` (`Error` fails the build;
+// `Warning` surfaces without failing; `Note` attaches a companion location to
+// the preceding diagnostic) and a human-readable `message`. Optional metadata
+// layers on as the diagnostic travels up the pipeline: `refusal_kind` gives
+// negative tests and tools a stable machine-readable ID without altering rendered
+// text; `stage` pins the first source stage that emitted it (`DiagnosticStage::attribute`
+// uses `get_or_insert` so outer stages never overwrite the origin); `build_context`
+// records the innermost Build operation; `exceeded_provision` marks an `Incomplete`
+// outcome stopped at a named budget; and `source_span` / `resolved_location` carry
+// raw byte spans and resolved `(package, path, line, column)` coordinates. All
+// core types implement `record_storage::Record` so diagnostics cross process and
+// artifact boundaries intact.
+
+// Scope boundary: this crate owns diagnostic records, refusal catalogs, provision
+// records, byte-offset line/column resolution, and plain/bounded text rendering.
+// It does not own source-file storage, terminal ANSI styling, or multi-line
+// source-snippet rendering; callers resolve `SourceSpan` against their retained
+// source map while alive and attach `ResolvedSourceLocation`.
+
+// Submodules: `refusal_kind.rs` (per-subsystem refusal enums and stable IDs),
+// `provision.rs` (`CoverageForm` and `ExceededProvision`), `line_cursor.rs`
+// (incremental byte-offset to `(line, column)` resolution), `text.rs` (plain and
+// bounded/escaped rendering plus Windows verbatim path stripping), and `message.rs`
+// (`Display` helper macros and list/message joiners).
 
 use source_text::SourceSpan;
 use std::fmt;
@@ -27,11 +55,11 @@ pub use text::{
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct Diagnostic {
-    pub severity: DiagnosticSeverity,
-    pub message: String,
-    pub refusal_kind: Option<RefusalKind>,
-    pub stage: Option<DiagnosticStage>,
-    pub build_context: Option<BuildDiagnosticContext>,
+    pub severity: DiagnosticSeverity, // `Error` fails the build; `Warning` and `Note` do not.
+    pub message: String, // Human-readable text; escaped and length-capped on bounded renders.
+    pub refusal_kind: Option<RefusalKind>, // Stable machine-readable ID for tests/tooling; does not alter rendered text.
+    pub stage: Option<DiagnosticStage>, // First source stage that emitted this diagnostic; preserved via `get_or_insert`.
+    pub build_context: Option<BuildDiagnosticContext>, // Innermost Build operation active when raised.
     pub exceeded_provision: Option<ExceededProvision>, // Present when refusal stopped at a named private provision (`Incomplete` outcome).
     pub source_span: Option<SourceSpan>, // Optional authored source location attached when declaration spans survive.
     pub resolved_location: Option<ResolvedSourceLocation>, // Span resolved against the compilation's retained source map while alive.
@@ -94,8 +122,8 @@ impl BuildDiagnosticContext {
 pub struct ResolvedSourceLocation {
     pub package: Option<String>,
     pub path: PathBuf,
-    pub line: u32,
-    pub column: u32,
+    pub line: u32,   // One-based line number.
+    pub column: u32, // One-based byte column within the line.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]

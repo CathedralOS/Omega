@@ -1,7 +1,5 @@
-//! Structured refusal kinds attached to compiler diagnostics.
-//!
-//! Stages are migrated one refusal family at a time so negative tests can pin
-//! the refusal kind and source span rather than matching prose wording.
+// Structured per-stage and per-subsystem refusal kinds attached to diagnostics so
+// negative tests and tools can pin a stable identity rather than matching prose wording.
 
 /// Structured reason a compiler stage refused a program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]

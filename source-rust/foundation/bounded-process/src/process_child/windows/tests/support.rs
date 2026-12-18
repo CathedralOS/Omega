@@ -12,6 +12,8 @@ pub(super) const WORKER_MODE: &str = "OMEGA_BOUNDED_PROCESS_WINDOWS_JOB_WORKER";
 pub(super) const WORKER_VALUE: &str = "OMEGA_BOUNDED_PROCESS_WINDOWS_JOB_WORKER_VALUE";
 pub(super) const WORKER_TEST: &str = "process_child::windows::tests::worker::job_limit_worker";
 pub(super) const MIB: u64 = 1024 * 1024;
+// Serializes heavy memory/CPU limit tests in `resource_limits.rs` so parallel
+// test threads do not contend on host RAM or CPU time.
 pub(super) static JOB_LIMIT_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 pub(super) fn wait_bounded(
@@ -47,6 +49,9 @@ pub(super) fn test_limits(
     }
 }
 
+// Re-invokes the current test binary scoped to `job_limit_worker` on a single
+// thread so child jobs run only the requested workload without extra harness
+// threads or sibling tests.
 pub(super) fn worker_command(mode: &str, value: &str) -> Command {
     let mut command = Command::new(std::env::current_exe().expect("resolve test executable"));
     command

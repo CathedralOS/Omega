@@ -1,4 +1,5 @@
-//! Bounded byte reads and error adapters for wire decoders.
+// Bounded little-endian slice reader and `From` error adapters for `wire`
+// decoders.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Truncated;
@@ -10,8 +11,8 @@ pub enum TakeError {
 }
 
 pub struct Cursor<'a> {
-    encoded: &'a [u8], // Underlying wire payload slice.
-    pub offset: usize, // Current byte read offset into `encoded`.
+    encoded: &'a [u8], // Borrowed wire payload slice.
+    pub offset: usize, // Current byte read offset; always <= `encoded.len()`, advances only after a full fixed-width read succeeds.
 }
 
 impl<'a> Cursor<'a> {
@@ -90,12 +91,16 @@ impl<'a> Cursor<'a> {
     #[inline]
     pub fn counted(&mut self, minimum_element_byte_count: usize) -> Result<usize, Truncated> {
         let element_count = self.u32()? as usize;
+        // Divide remaining bytes instead of multiplying `element_count` so an
+        // untrusted count cannot overflow before the bounds check.
         if element_count > self.remaining() / minimum_element_byte_count {
             return Err(Truncated);
         }
         Ok(element_count)
     }
 
+    // Reads a 64-bit wire length and narrows to `usize`, reporting
+    // `LengthOverflow` on 32-bit targets rather than truncating.
     #[inline]
     pub fn length(&mut self) -> Result<usize, TakeError> {
         let encoded_length = self.u64().map_err(|_| TakeError::Truncated)?;

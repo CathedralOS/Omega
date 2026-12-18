@@ -1,12 +1,5 @@
 // Exclusive capability-relative staging (`PendingCapabilityRecord`) and atomic
-// replacement publication for `RecordFileRoot`.
-//
-// `create_exclusive_capability_stage` clones the directory handle before
-// creating `.omega-record-stage-<pid>-<seq>` so a failed clone cannot leak an
-// unguarded stage file. `prepare` writes all bytes, applies any captured
-// permissions after writing (since writing can clear mode bits), calls
-// `sync_all`, replays the written bytes from offset 0, and verifies regular-file
-// identity before returning the stage.
+// replacement publication for `record_file`.
 
 use super::{
     CapabilityDirectory, CapabilityFile, CapabilityOpenOptions, FollowSymlinks, OsStr, OsString,
@@ -26,7 +19,7 @@ pub(super) struct PendingCapabilityRecord {
     pub(super) file_name: OsString,
     pub(super) display_path: PathBuf,
     pub(super) file: CapabilityFile,
-    removed: bool,
+    removed: bool, // Set once renamed into place or explicitly unlinked so `Drop` only cleans up abandoned stages.
 }
 
 impl PendingCapabilityRecord {
@@ -59,6 +52,8 @@ pub(super) fn prepare(
         staged_record.file.write_all(bytes),
         &staged_record.display_path,
     )?;
+    // Apply preserved permissions after `write_all` because writing can clear
+    // mode bits (e.g., setuid/setgid) on some platforms.
     if let Some(permissions) = permissions {
         io_at(
             staged_record.file.set_permissions(permissions),
@@ -137,6 +132,8 @@ fn create_exclusive_capability_stage(
     directory: &CapabilityDirectory,
     display_directory: &Path,
 ) -> Result<PendingCapabilityRecord, RecordFileError> {
+    // Clone the directory handle before creating the stage file so a failed
+    // clone cannot leak an unguarded `.omega-record-stage-*` file on disk.
     let directory = io_at(directory.try_clone(), display_directory)?;
     let mut options = CapabilityOpenOptions::new();
     options

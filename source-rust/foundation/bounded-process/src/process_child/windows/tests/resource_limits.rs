@@ -1,10 +1,5 @@
-// Tests verifying Windows Job Object active-process, per-process memory,
-// aggregate job memory, and aggregate CPU limits.
-//
-// In `job_aggregate_cpu_limit_terminates_the_job`, the over-limit worker uses
-// `spin-until-terminated` so only the OS job CPU limit can end the worker; a
-// fixed wall-clock loop could otherwise exit cleanly before accruing enough
-// user time on a heavily loaded host.
+// Resource-limit tests verifying active-process, per-process memory, aggregate
+// job memory, and aggregate CPU enforcement on Windows Job Objects.
 
 use std::time::Duration;
 
@@ -101,6 +96,9 @@ fn job_aggregate_cpu_limit_terminates_the_job() {
     assert!(status.success(), "below-limit aggregate CPU should succeed");
     assert!(!events.contains(&ProcessLimit::AggregateCpu));
 
+    // Use `spin-until-terminated` so only the OS job CPU limit can end the
+    // worker; a fixed wall-clock loop could exit cleanly before accruing enough
+    // user time on a heavily loaded host.
     let limited = test_limits(2, 256, 512, Duration::from_millis(100));
     let (status, events) = run_worker(
         "spin-until-terminated",

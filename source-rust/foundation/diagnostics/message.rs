@@ -1,3 +1,5 @@
+// Display-delegating macros and list/message formatting helpers shared by diagnostic callers.
+
 use crate::Diagnostic;
 
 #[macro_export]

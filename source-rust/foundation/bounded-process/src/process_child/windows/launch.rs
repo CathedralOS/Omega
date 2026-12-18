@@ -1,11 +1,5 @@
-// Windows suspended-child job assignment and thread resumption.
-//
-// Because `std::process::Command` does not return the primary thread handle
-// when spawning with `CREATE_SUSPENDED`, we assign the suspended child process
-// to its Job Object first and then enumerate its initial threads via
-// `CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD)` (retrying `ERROR_BAD_LENGTH`
-// up to `SNAPSHOT_ATTEMPT_LIMIT`) to open and resume every thread owned by the
-// new process ID.
+// Suspended-child Job Object assignment and initial thread resumption for
+// `WindowsJobChild`.
 
 use std::io;
 use std::mem::size_of;
@@ -25,6 +19,9 @@ use super::native::{KernelHandle, bool_result, raw_os_error_is};
 
 const SNAPSHOT_ATTEMPT_LIMIT: usize = 8;
 
+// :SuspendedAssignResume — `std::process::Command::spawn` does not return the
+// primary thread handle from `CreateProcessW`, so after assigning the suspended
+// process to the job we locate its thread(s) via a Toolhelp thread snapshot.
 pub(super) fn assign_and_resume(child: &mut Child, job: &KernelHandle) -> io::Result<()> {
     let process_handle = child.as_raw_handle();
     bool_result(unsafe { AssignProcessToJobObject(job.raw(), process_handle) })?;
@@ -89,6 +86,8 @@ fn create_thread_snapshot() -> io::Result<KernelHandle> {
         match KernelHandle::from_snapshot(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) })
         {
             Ok(snapshot) => return Ok(snapshot),
+            // `CreateToolhelp32Snapshot` can fail transiently with
+            // `ERROR_BAD_LENGTH` while the kernel's thread list resizes.
             Err(error) if raw_os_error_is(&error, ERROR_BAD_LENGTH) => {
                 last_error = Some(error);
             }
@@ -101,6 +100,10 @@ fn create_thread_snapshot() -> io::Result<KernelHandle> {
 
 fn resume_thread_fully(thread: &KernelHandle) -> io::Result<()> {
     loop {
+        // `ResumeThread` returns the suspend count *before* decrementing: `1`
+        // means this call just dropped it to `0` (runnable), `0` means the
+        // thread was already running despite `CREATE_SUSPENDED`, and `u32::MAX`
+        // signals an OS error.
         let previous_suspend_count = unsafe { ResumeThread(thread.raw()) };
         if previous_suspend_count == u32::MAX {
             return Err(io::Error::last_os_error());

@@ -1,15 +1,28 @@
-//! Handle-anchored, symlink-safe capability filesystem operations replacing
-//! `cap-std`, `cap-fs-ext`, and `cap-primitives` across `source-rust/`.
-//!
-//! - On Unix (`unix.rs`), every operation walks components via `openat` with
-//!   `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` and executes leaf operations via
-//!   `*at` syscalls (`openat`, `mkdirat`, `unlinkat`, `renameat`, `linkat`,
-//!   `readlinkat`, `fstatat`, `fchmodat`, `fdopendir`).
-//! - On Windows (`windows.rs`), every operation walks components via native
-//!   NT handle-relative `NtCreateFile(RootDirectory = parent, FILE_OPEN_REPARSE_POINT)`
-//!   and executes leaf operations via `SetFileInformationByHandle`,
-//!   `GetFileInformationByHandle`, `NtQueryDirectoryFile`, and
-//!   `DeviceIoControl(FSCTL_GET_REPARSE_POINT)`.
+// Handle-anchored, symlink-safe capability filesystem operations replacing
+// `cap-std`, `cap-fs-ext`, and `cap-primitives` across `source-rust/`.
+//
+// Every relative path passes through `validate_relative_path`, which strips `.`
+// components and rejects `..`, root, and Windows prefix components before any
+// OS call. Backends therefore only ever receive single-component names:
+// - On Unix (`unix.rs`), we walk intermediate parent directories one component
+//   at a time via `openat` with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` and run
+//   leaf operations via `*at` syscalls (`openat`, `mkdirat`, `unlinkat`,
+//   `renameat`, `linkat`, `readlinkat`, `fstatat`, `fchmodat`, `fdopendir`).
+// - On Windows (`windows.rs`), we walk intermediate parents via native NT
+//   handle-relative `NtCreateFile(RootDirectory = parent, FILE_OPEN_REPARSE_POINT)`
+//   and run leaf operations via `SetFileInformationByHandle`,
+//   `GetFileInformationByHandle`, `NtQueryDirectoryFile`, and
+//   `DeviceIoControl(FSCTL_GET_REPARSE_POINT)`.
+// - `Dir::canonicalize` expands relative symbolic links strictly inside the
+//   capability root with a 40-hop loop cap, refusing any `..` or link target
+//   that would climb above the root.
+
+// Scope boundary: opening a capability root requires an explicit
+// `AmbientAuthority` token via `Dir::open_ambient_dir`. Once open, operations
+// never resolve host pathnames, with one Windows-only exception:
+// `windows.rs::symlink_file` queries `GetFinalPathNameByHandleW` on the
+// already-walked parent handle because Win32 has no handle-relative symlink
+// creation API.
 
 #[cfg(unix)]
 mod unix;
@@ -131,11 +144,11 @@ pub mod fs {
         pub(super) truncate: bool,
         pub(super) create: bool,
         pub(super) create_new: bool,
-        pub(super) follow: FollowSymlinks,
+        pub(super) follow: FollowSymlinks, // Applies to the final leaf only; intermediate parents never follow symlinks.
         pub(super) nonblock: bool,
         pub(super) sync: bool,
         #[cfg(unix)]
-        pub(super) mode: u32,
+        pub(super) mode: u32, // Defaults to `0o666` (subject to process umask).
         #[cfg(unix)]
         pub(super) custom_flags: i32,
     }
@@ -455,6 +468,8 @@ pub mod fs {
             }
             #[cfg(windows)]
             {
+                // Fail closed when either metadata came from `from_just_metadata`
+                // and therefore lacks handle-derived volume serial / file index.
                 matches!(
                     (
                         self.volume_serial_number(),
@@ -797,6 +812,7 @@ pub mod fs {
                 let meta = self.symlink_metadata(&candidate)?;
                 if meta.is_symlink() {
                     symlinks_followed += 1;
+                    // Match POSIX `SYMLOOP_MAX` (40) to bound symlink cycles.
                     if symlinks_followed > 40 {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidInput,

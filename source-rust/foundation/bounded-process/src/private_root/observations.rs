@@ -1,5 +1,5 @@
-//! Retain the guest's private mount until the sponsor has read the declared files.
-//! The child sends its root before exec. The executable receives neither socket.
+// Flat-packed output path validation, root-descriptor handoff, and bounded
+// regular-file collection for `private_root`.
 use super::PrivateFilesystemPurpose;
 use std::{io, sync::Arc};
 
@@ -101,6 +101,9 @@ impl PrivateFilesystemOutputs {
             let mut remaining = byte_limit;
             let mut files = Vec::with_capacity(self.paths.len());
             for path in self.paths.iter() {
+                // `IN_ROOT | NO_MAGICLINKS` confines symlink resolution to the
+                // guest tmpfs and blocks `/proc`-style magic links from
+                // escaping back into the host filesystem.
                 let file = match openat2(
                     &root,
                     path,
@@ -416,6 +419,9 @@ pub(super) mod linux {
         root.ok_or_else(|| io::ErrorKind::InvalidData.into())
     }
 
+    // Check first and last elements before binary-searching the interior;
+    // `files` is already sorted, so parent prefixes frequently hit the bounds
+    // or fall outside the range without touching the middle.
     fn lookup_initial_file<V>(slice: &[(Vec<u8>, V)], target: &[u8]) -> Option<usize> {
         let first = slice.first()?;
         match first.0.as_slice().cmp(target) {

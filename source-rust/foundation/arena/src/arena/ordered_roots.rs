@@ -1,4 +1,5 @@
-//! Root-ordered arena wrapper retaining explicit root order over backing storage.
+// Root-ordered arena wrapper maintaining an explicit root roster over retained
+// backing storage in the `arena` module.
 
 use std::marker::PhantomData;
 use std::ops::{Index, IndexMut};
@@ -8,9 +9,9 @@ use crate::RetainedArena;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderedRootArena<T: Default> {
-    handles: RetainedArena<Handle<T>>,
-    roots: HandleSpan<Handle<T>>,
-    pub(super) storage: RetainedArena<T>,
+    handles: RetainedArena<Handle<T>>, // Stores root handle rosters so forks share unchanged order spans.
+    roots: HandleSpan<Handle<T>>,      // Active slice within `handles` defining logical root order.
+    pub(super) storage: RetainedArena<T>, // Retains all pushed rows even after `retain` removes them from `roots`.
     revision: RevisionStamp, // Covers both the retained values and the selected root roster.
 }
 
@@ -86,6 +87,8 @@ impl<T: Default> OrderedRootArena<T> {
         else {
             return;
         };
+        // If every dropped root sits at the tail, shrink `self.roots` in place
+        // without allocating a new handle span or disturbing cloned forks.
         let tail = &handles[first_drop + 1..];
         let Some(next_keep_offset) = tail
             .iter()

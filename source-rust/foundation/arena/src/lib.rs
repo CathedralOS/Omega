@@ -1,24 +1,38 @@
-//! We link compiler rows with typed handles. The two 32-bit coordinates name a
-//! slot and its generation in the issuing arena, so the backing buffer can grow
-//! without invalidating those links. A dense `Arena` starts with one generation
-//! for all its rows. When we retire a row, we track its occupancy and advance
-//! its generation. Reusing the slot then gives the new row a different handle.
+//! We link compiler rows with typed handles (`Handle<T>`). Two 32-bit
+//! coordinates name a 1-based slot and its nonzero generation in the issuing
+//! arena, so backing buffers can grow without invalidating stored references. A
+//! dense `Arena` starts with one generation for all its rows and allocates no
+//! per-slot metadata until a row is retired; retiring a row materializes
+//! occupancy and generation tables and advances the slot's generation so
+//! reusing the slot issues a distinct handle.
 //!
 //! Slot zero names absence. `Arena::get` reads the shared default at zero and
-//! rejects an unresolved nonzero handle. Use `Arena::try_get` when a handle may
-//! be stale.
+//! panics on an unresolved nonzero handle; `Arena::get_mut` refuses handle zero
+//! too so the shared default can never be mutated. Use `Arena::try_get` when a
+//! handle may be stale. Generation checks catch stale slots within one arena
+//! and across distinct starting generations, but two separate arenas minted
+//! with the same generation remain the caller's responsibility to keep apart.
 //!
-//! `HierarchyArena` stores a parent's children as a contiguous handle span.
-//! `OrderedRootArena` maintains a root order over its backing arena.
-//! `RetainedArena` lets a continuation append rows while sharing published
-//! pages. `RootedArena` lets different declaration rosters share record
-//! batches, which `RetainedRows` can expose in logical order.
+//! Beyond the dense `Arena`, this crate provides specialized storage for
+//! different sharing and ordering shapes:
+//! - `HierarchyArena` stores a parent's children as a contiguous handle span.
+//! - `OrderedRootArena` keeps an explicit root order over retained storage.
+//! - `PagedArenaSet` routes handles to per-generation pages shared via `Arc`,
+//!   alongside `OwnedInterner` and `OwnedTextInterner`.
+//! - `RetainedArena` lets continuations append rows in private pages while
+//!   sharing published pages under stable absolute slot numbers.
+//! - `RootedArena` shares immutable record batches across forks and projected
+//!   rosters, exposed through `RootRows` and `RetainedRows`.
+//! - `HandleSet`, `HandleKeyMap`, `IdTable`, `IdSet`, and
+//!   `NormalizedIdentitySet` provide compact sets and maps over handles and
+//!   dense numeric IDs.
 //!
-//! The unit tests in `arena.rs` and `paged.rs` cover handle reuse, stale
-//! lookups, and revision tracking.
+//! Unit tests live alongside each module (`arena/tests.rs`, `paged/tests.rs`,
+//! `retained/tests.rs`, `rooted/tests.rs`), and contiguous span integration
+//! tests live in `tests/handle_spans.rs`.
 //!
-//! Insert a row, edit it, retire it, and verify that reusing the slot gives a
-//! new handle whose generation rejects the retired handle.
+//! Insert a row, edit it, retire it, and verify that reusing the slot issues a
+//! new generation that rejects the retired handle:
 //!
 //! ```
 //! use arena::Arena;

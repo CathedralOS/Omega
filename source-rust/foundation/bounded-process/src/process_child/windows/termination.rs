@@ -15,6 +15,8 @@ pub(super) fn terminate_job(job: &KernelHandle) -> io::Result<()> {
 
 pub(super) fn terminate_and_reap_child(child: &mut Child, job: &KernelHandle) {
     let _ = terminate_job(job);
+    // Fallback kill for startup failures where the suspended child was never
+    // assigned to `job` before teardown.
     let _ = child.kill();
     let _ = child.wait();
 }

@@ -1,11 +1,10 @@
-// Conversion from `BoundedProcessLimits` to `WindowsJobLimits` (`100ns` ticks
-// for `PerJobUserTimeLimit`, plus active-process and per-process/per-job memory
-// limits).
+// Translation from `BoundedProcessLimits` into Windows Job Object units.
 
 use std::io;
 
 use crate::BoundedProcessLimits;
 
+// `JOBOBJECT_BASIC_LIMIT_INFORMATION::PerJobUserTimeLimit` counts 100ns ticks.
 const WINDOWS_TIME_TICKS_PER_SECOND: u64 = 10_000_000;
 
 #[derive(Debug, Clone, Copy)]

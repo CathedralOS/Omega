@@ -1,13 +1,5 @@
-// Ambient Unix descriptor closure (`mark_ambient_close_on_exec`) and explicit
-// descriptor retention (`retain_descriptors`) for bounded children.
-//
-// On Linux we mark descriptors `3..=u32::MAX` `CLOEXEC` in one
-// `SYS_close_range` syscall inside `pre_exec`. On macOS/BSD we enumerate
-// `/dev/fd` in the parent before fork and set `FD_CLOEXEC` on each descriptor
-// `>= 3` inside `pre_exec`. `retain_descriptors` is registered after
-// `mark_ambient_close_on_exec` so its `pre_exec` closure runs second and clears
-// `FD_CLOEXEC` on the explicitly retained descriptor numbers without
-// renumbering them.
+// Ambient Unix descriptor closure (`CLOEXEC` on fds >= 3) and explicit
+// descriptor retention for bounded children.
 
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -43,6 +35,8 @@ pub fn mark_ambient_close_on_exec(command: &mut Command) -> io::Result<()> {
                     let flags = libc::fcntl(*descriptor, libc::F_GETFD);
                     if flags == -1 {
                         let error = io::Error::last_os_error();
+                        // Ignore `EBADF` because the `/dev/fd` directory handle
+                        // itself (and any transient parent fds) closed before `pre_exec`.
                         if error.raw_os_error() == Some(libc::EBADF) {
                             continue;
                         }
@@ -62,6 +56,9 @@ pub fn mark_ambient_close_on_exec(command: &mut Command) -> io::Result<()> {
     Ok(())
 }
 
+// Must be registered after `mark_ambient_close_on_exec` so this `pre_exec`
+// hook runs second and clears `FD_CLOEXEC` on retained descriptors without
+// renumbering them.
 #[cfg(all(unix, not(target_os = "linux")))]
 pub(crate) fn retain_descriptors(
     command: &mut Command,

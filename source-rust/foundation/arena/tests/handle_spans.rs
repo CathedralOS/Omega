@@ -1,3 +1,5 @@
+// Integration tests for contiguous `HandleSpan` extension and overflow checks.
+
 use arena::{Handle, HandleSpan};
 
 #[test]

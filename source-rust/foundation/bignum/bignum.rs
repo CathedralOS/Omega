@@ -1,12 +1,38 @@
 #![forbid(unsafe_code)]
 
-/*
-We implement exact unbounded signed integers (`BigInt`), gcd-reduced rationals
-(`BigRational`), and format-independent exact floats (`ExactFloat`) over
-little-endian `u64` limbs. Proof engines and constant evaluation share this
-substrate so neither integer bounds nor decimal constants lose precision before
-landing in a concrete carrier format.
-*/
+// We implement exact unbounded signed integers (`BigInt`), gcd-reduced rationals
+// (`BigRational`), and format-independent exact floats (`ExactFloat`) over
+// little-endian `u64` limbs. Proof engines and constant evaluation share this
+// substrate so neither integer bounds nor decimal constants lose precision before
+// landing in a concrete carrier format.
+//
+// `BigInt` stores a sign flag (`negative`, always `false` for zero) and a canonical
+// little-endian `Magnitude` with no trailing zero limbs. Up to 16 limbs (1024 bits)
+// stay inline on the stack; wider values spill transparently to a heap `Vec<u64>`
+// and demote back to inline when normalization shrinks them.
+//
+// `BigRational` stores a coprime `(numerator, denominator)` pair with a strictly
+// positive denominator, plus a `negative_zero` bit so IEEE `-0.0` survives exact
+// arithmetic even though `BigInt` zero is signless. Addition and subtraction factor
+// `g = gcd(d1, d2)` before cross-multiplying (Knuth TAOCP Vol. 2 §4.5.1), and
+// multiplication/division cross-cancel before multiplying so intermediate products
+// stay smaller than `d1 * d2`.
+//
+// `ExactFloat` wraps `Finite(BigRational)`, `Infinity`, and `NaN`, keeping decimal
+// and IEEE binary32/binary64 inputs exact until `to_f32_with_rounding` or
+// `to_f64_with_rounding` performs a single exact rounding step via
+// `rounded_scaled_quotient` (avoiding double rounding).
+
+// Scope boundary: this crate is an exact arithmetic substrate for compiler proofs,
+// constant evaluation, and literal landing. It intentionally does not provide
+// constant-time cryptographic arithmetic, sub-quadratic (Karatsuba/FFT)
+// multiplication, or transcendental functions. Fixed-width wrapping, saturating,
+// and shift-count checks belong to the calling carrier layer.
+
+// Unsigned limb storage and multi-limb kernels (including Knuth Algorithm D) live
+// in `magnitudes.rs`; IEEE binary32-in-binary64 NaN payload transport lives in
+// `float_bits.rs`. Unit tests live in `tests.rs`, and the zero-allocation inline
+// fast-path test plus ignored throughput harness live in `tests/inline_fast_path.rs`.
 
 pub mod float_bits;
 mod magnitudes;
@@ -32,8 +58,8 @@ pub enum IeeeRounding {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct BigInt {
-    negative: bool,
-    magnitude: Magnitude, // Little-endian limbs, no trailing zeros; empty is zero.
+    negative: bool,       // Always false when magnitude is empty (zero is signless).
+    magnitude: Magnitude, // Little-endian u64 limbs, no trailing zeros; empty is zero.
 }
 
 impl Record for BigInt {
@@ -248,6 +274,8 @@ impl BigInt {
             magnitude,
         }
         .normalized();
+        // Sign-magnitude right shift truncates toward zero, whereas arithmetic two's-complement
+        // right shift floors toward -infinity, so negative values with any discarded 1-bit decrement.
         if self.negative && discarded {
             value.sub(&Self::from_u64(1))
         } else {
@@ -272,6 +300,8 @@ impl BigInt {
                 IntegerBitwiseOperation::Xor => left_word ^ right_word,
             });
         }
+        // One extra top word guarantees an unambiguous sign-extension bit (bit 63) after
+        // two's-complement word logic so negative results are detected directly.
         let word_count = self.magnitude.len().max(other.magnitude.len()) + 1;
         let mut left_carry = self.negative;
         let mut right_carry = other.negative;
@@ -765,9 +795,9 @@ impl fmt::Display for BigInt {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BigRational {
-    numerator: BigInt,
-    denominator: BigInt,
-    negative_zero: bool,
+    numerator: BigInt,   // Always coprime with denominator; zero has denominator == 1.
+    denominator: BigInt, // Strictly positive; always 1 when numerator is zero.
+    negative_zero: bool, // Only true when numerator is zero; preserves IEEE -0.0 across exact ops.
 }
 
 // Parsing a retained spelling must not construct a power of ten just to validate its syntax.
@@ -775,8 +805,8 @@ struct DecimalParts<'a> {
     negative: bool,
     whole: &'a str,
     fraction: &'a str,
-    fractional_scale: bool,
-    places: usize,
+    fractional_scale: bool, // True when net exponent - fraction.len() is negative (divide by 10^places).
+    places: usize,          // Absolute value of the net base-10 scale shift.
 }
 
 impl<'a> DecimalParts<'a> {
@@ -1113,6 +1143,8 @@ impl BigRational {
                         .numerator
                         .bit_length()
                         .saturating_add(self.denominator.bit_length());
+                    // A product of operands with bit lengths a and b has bit length a + b - 1 or a + b,
+                    // so only a gap of >= 2 bits decides the ordering without multiplying.
                     if left_bits.saturating_add(1) < right_bits {
                         Ordering::Less
                     } else if right_bits.saturating_add(1) < left_bits {
@@ -1292,6 +1324,8 @@ impl BigRational {
         let maximum_exponent = bias;
         let precision = fraction_bits + 1;
 
+        // Since 2^(b-1) <= x < 2^b, num/den lies in (2^(num_bits - den_bits - 1), 2^(num_bits - den_bits + 1)),
+        // so one shifted comparison pins down floor(log2(num/den)) without dividing.
         let mut exponent =
             self.numerator.bit_length() as i32 - self.denominator.bit_length() as i32;
         if exponent >= 0 {
@@ -1783,6 +1817,7 @@ pub(crate) fn rounded_scaled_quotient(
             if remainder_limbs.is_empty() {
                 false
             } else {
+                // Compare d against 2*r (shifted by 1 bit) to decide ties-to-even without allocating 2*r.
                 match cmp_shifted_magnitudes(scaled_denominator, &remainder_limbs, 1) {
                     Ordering::Less => true,
                     Ordering::Equal => quotient & 1 == 1,
@@ -1844,6 +1879,8 @@ impl Iterator for DecimalChunks<'_> {
         if self.digits.is_empty() {
             return None;
         }
+        // 10^19 is the largest power of 10 fitting in u64; taking the ragged leading chunk
+        // first aligns every subsequent chunk to 19 digits.
         let chunk_digit_count = self.digits.len() % 19;
         let chunk_digit_count = if chunk_digit_count == 0 {
             19
