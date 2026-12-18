@@ -173,7 +173,7 @@ pub(super) fn declare(
         owner: symbol_resolved_trees::SymbolId::new(symbol),
         field_names: Vec::new(),
         case_names: Vec::new(),
-        case_field_names: Vec::new(),
+        case_field_names: Default::default(),
     };
     let mut next_field = 1;
     for member in members {
@@ -249,7 +249,7 @@ pub(super) fn declare(
             }
         }
         metadata.case_names.push(case_name.clone());
-        metadata.case_field_names.push(names);
+        metadata.case_field_names.push_case(names);
         shape.push(CaseType {
             id: case,
             identity: case_name.clone(),

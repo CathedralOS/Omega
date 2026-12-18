@@ -61,13 +61,74 @@ pub(crate) struct SideTableRootBinding {
     pub span: source_text::SourceSpan,
 }
 
+/// Flat CSR storage of sum-case payload field names indexed by case ordinal.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CaseFieldNames {
+    names: Vec<String>,
+    offsets: Vec<u32>,
+}
+
+impl CaseFieldNames {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn push_field(&mut self, name: String) {
+        if self.offsets.is_empty() {
+            self.offsets.push(0);
+        }
+        self.names.push(name);
+    }
+
+    pub(crate) fn finish_case(&mut self) {
+        if self.offsets.is_empty() {
+            self.offsets.push(0);
+        }
+        let end = u32::try_from(self.names.len()).expect("case field name pool fits in u32");
+        self.offsets.push(end);
+    }
+
+    pub(crate) fn push_case(&mut self, fields: impl IntoIterator<Item = String>) {
+        if self.offsets.is_empty() {
+            self.offsets.push(0);
+        }
+        self.names.extend(fields);
+        let end = u32::try_from(self.names.len()).expect("case field name pool fits in u32");
+        self.offsets.push(end);
+    }
+
+    pub(crate) fn get(&self, case_index: usize) -> Option<&[String]> {
+        let start = *self.offsets.get(case_index)? as usize;
+        let end = *self.offsets.get(case_index + 1)? as usize;
+        Some(&self.names[start..end])
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &[String]> {
+        let case_count = self.offsets.len().saturating_sub(1);
+        (0..case_count).map(|case_index| {
+            let start = self.offsets[case_index] as usize;
+            let end = self.offsets[case_index + 1] as usize;
+            &self.names[start..end]
+        })
+    }
+}
+
+impl std::ops::Index<usize> for CaseFieldNames {
+    type Output = [String];
+
+    fn index(&self, case_index: usize) -> &Self::Output {
+        self.get(case_index)
+            .expect("case field index out of bounds")
+    }
+}
+
 /// Metadata for a lowered record or sum declaration, keyed by `StructuralTypeId`.
 #[derive(Debug, Clone)]
 pub(crate) struct LoweredRecordMetadata {
     pub owner: Option<SymbolId>,
     pub field_names: Vec<String>,
     pub case_names: Vec<String>,
-    pub case_field_names: Vec<Vec<String>>,
+    pub case_field_names: CaseFieldNames,
 }
 
 /// Where a machine declaration lives in frozen `SyntaxTrees`.
@@ -2295,7 +2356,7 @@ impl<'a> SideTableContext<'a> {
                 owner: None,
                 field_names: Vec::new(),
                 case_names: Vec::new(),
-                case_field_names: Vec::new(),
+                case_field_names: CaseFieldNames::new(),
             });
             self.shared_byte_view_record = Some(id);
             return id;
@@ -2335,7 +2396,7 @@ impl<'a> SideTableContext<'a> {
             owner: None,
             field_names: Vec::new(),
             case_names: Vec::new(),
-            case_field_names: Vec::new(),
+            case_field_names: CaseFieldNames::new(),
         });
         record_id
     }
@@ -2378,7 +2439,7 @@ impl<'a> SideTableContext<'a> {
             owner: None,
             field_names: Vec::new(),
             case_names: Vec::new(),
-            case_field_names: Vec::new(),
+            case_field_names: CaseFieldNames::new(),
         });
         record_id
     }
@@ -2406,7 +2467,7 @@ impl<'a> SideTableContext<'a> {
             owner: None,
             field_names: Vec::new(),
             case_names: Vec::new(),
-            case_field_names: Vec::new(),
+            case_field_names: CaseFieldNames::new(),
         });
         record_id
     }
@@ -2463,7 +2524,7 @@ impl<'a> SideTableContext<'a> {
             owner: None,
             field_names: Vec::new(),
             case_names: Vec::new(),
-            case_field_names: Vec::new(),
+            case_field_names: CaseFieldNames::new(),
         });
         Ok(record_id)
     }
@@ -3504,7 +3565,7 @@ impl<'a> SideTableContext<'a> {
             owner: None,
             field_names: Vec::new(),
             case_names: Vec::new(),
-            case_field_names: Vec::new(),
+            case_field_names: CaseFieldNames::new(),
         });
         if qualification.is_none() {
             self.scalar_element_records.push((scalar_type, record_id));
@@ -4105,7 +4166,7 @@ impl<'a> SideTableContext<'a> {
                 owner: None,
                 field_names: Vec::new(),
                 case_names: Vec::new(),
-                case_field_names: Vec::new(),
+                case_field_names: CaseFieldNames::new(),
             });
         self.record_metadata.push(meta);
         Ok(id)
@@ -4144,7 +4205,7 @@ impl<'a> SideTableContext<'a> {
                 owner: None,
                 field_names: Vec::new(),
                 case_names: Vec::new(),
-                case_field_names: Vec::new(),
+                case_field_names: CaseFieldNames::new(),
             });
             id
         };
@@ -4650,7 +4711,7 @@ impl<'a> SideTableContext<'a> {
                     owner: None,
                     field_names: Vec::new(),
                     case_names: Vec::new(),
-                    case_field_names: Vec::new(),
+                    case_field_names: CaseFieldNames::new(),
                 });
                 return Ok(Some(ValueType::record(record_id)));
             }
@@ -5369,7 +5430,7 @@ impl<'a> SideTableContext<'a> {
                         owner: None,
                         field_names: Vec::new(),
                         case_names: Vec::new(),
-                        case_field_names: Vec::new(),
+                        case_field_names: CaseFieldNames::new(),
                     });
                     self.shared_byte_view_record = Some(id);
                     id
@@ -5438,7 +5499,7 @@ impl<'a> SideTableContext<'a> {
                     owner: None,
                     field_names,
                     case_names: Vec::new(),
-                    case_field_names: Vec::new(),
+                    case_field_names: CaseFieldNames::new(),
                 });
                 self.bind_type_record(type_id, record_id);
                 Ok(Some(ValueType::record(record_id)))
@@ -5514,7 +5575,7 @@ impl<'a> SideTableContext<'a> {
                         owner: None,
                         field_names,
                         case_names: Vec::new(),
-                        case_field_names: Vec::new(),
+                        case_field_names: CaseFieldNames::new(),
                     });
                     self.finite_contracts.push((record_id, contracts));
                     self.bind_type_record(type_id, record_id);
@@ -5797,7 +5858,7 @@ impl<'a> SideTableContext<'a> {
                     owner: None,
                     field_names: Vec::new(),
                     case_names: Vec::new(),
-                    case_field_names: Vec::new(),
+                    case_field_names: CaseFieldNames::new(),
                 });
                 self.shared_byte_view_record = Some(id);
                 id
@@ -5848,7 +5909,7 @@ impl<'a> SideTableContext<'a> {
             owner: None,
             field_names: Vec::new(),
             case_names: Vec::new(),
-            case_field_names: Vec::new(),
+            case_field_names: CaseFieldNames::new(),
         });
         self.bind_type_record(cache_type_id, record_id);
         Ok(Some(ValueType::record(record_id)))
@@ -6058,7 +6119,7 @@ impl<'a> SideTableContext<'a> {
                     owner: None,
                     field_names: Vec::new(),
                     case_names: Vec::new(),
-                    case_field_names: Vec::new(),
+                    case_field_names: CaseFieldNames::new(),
                 });
                 self.active_some_witnesses.push((param_index, witness_id));
                 self.some_witnesses_by_owner
@@ -6095,7 +6156,7 @@ impl<'a> SideTableContext<'a> {
                 }),
                 Vec::new(),
                 Vec::new(),
-                Vec::new(),
+                CaseFieldNames::new(),
             ))
         } else if definition.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
             self.lower_opaque_data_shape(
@@ -6499,7 +6560,7 @@ impl<'a> SideTableContext<'a> {
             owner: None,
             field_names,
             case_names: Vec::new(),
-            case_field_names: Vec::new(),
+            case_field_names: CaseFieldNames::new(),
         });
         self.trait_records.push((record_id, trait_name));
         if let Some(type_id) = cache_type_id {
@@ -6671,7 +6732,7 @@ impl<'a> SideTableContext<'a> {
             StructuralTypeId,
             application_identity::opaque_representations::SelectedOpaqueApplication,
         )>,
-    ) -> Checked<(StorageShape, Vec<String>, Vec<String>, Vec<Vec<String>>)> {
+    ) -> Checked<(StorageShape, Vec<String>, Vec<String>, CaseFieldNames)> {
         let Some(selection) = type_args
             .is_empty()
             .then(|| {
@@ -6683,7 +6744,12 @@ impl<'a> SideTableContext<'a> {
             .flatten()
             .cloned()
         else {
-            return Ok((StorageShape::Opaque, Vec::new(), Vec::new(), Vec::new()));
+            return Ok((
+                StorageShape::Opaque,
+                Vec::new(),
+                Vec::new(),
+                CaseFieldNames::new(),
+            ));
         };
         let carrier_id = if let Some(carrier_reference) = selection.carrier_type_reference {
             let carrier_type_id = self.type_reference_type(carrier_reference).ok_or_else(|| {
@@ -6742,7 +6808,12 @@ impl<'a> SideTableContext<'a> {
         // never project or split into carrier fields. The physical carrier shape
         // is attached to `TerminalModule` after `lower_side_table_program`.
         *selected_carrier = Some((carrier_id, selection.application));
-        Ok((StorageShape::Opaque, Vec::new(), Vec::new(), Vec::new()))
+        Ok((
+            StorageShape::Opaque,
+            Vec::new(),
+            Vec::new(),
+            CaseFieldNames::new(),
+        ))
     }
 
     fn lower_data_shape(
@@ -6751,7 +6822,7 @@ impl<'a> SideTableContext<'a> {
         definition: &DataDefinition,
         type_args: &[u32],
         erased: &mut Vec<crate::body::ErasedField>,
-    ) -> Checked<(StorageShape, Vec<String>, Vec<String>, Vec<Vec<String>>)> {
+    ) -> Checked<(StorageShape, Vec<String>, Vec<String>, CaseFieldNames)> {
         let members = self.syntax.items.data_members(definition.members);
         let has_variants = members
             .iter()
@@ -6760,7 +6831,7 @@ impl<'a> SideTableContext<'a> {
         if has_variants {
             let mut cases = Vec::new();
             let mut case_names = Vec::new();
-            let mut case_field_names = Vec::new();
+            let mut case_field_names = CaseFieldNames::new();
 
             for member in members {
                 let DataMember::Variant(variant) = member else {
@@ -6769,7 +6840,6 @@ impl<'a> SideTableContext<'a> {
                 let case_id = self.allocate_case_id();
                 let case_name = variant.name.as_str(self.syntax).to_owned();
                 let mut payload_fields = Vec::new();
-                let mut payload_names = Vec::new();
 
                 for (position, field) in self
                     .syntax
@@ -6822,7 +6892,7 @@ impl<'a> SideTableContext<'a> {
                     )?;
                     let field_id = self.allocate_field_id();
                     let field_name = field.name.as_str(self.syntax).to_owned();
-                    payload_names.push(field_name.clone());
+                    case_field_names.push_field(field_name.clone());
                     payload_fields.push(RecordField {
                         id: field_id,
                         identity: field_name,
@@ -6832,7 +6902,7 @@ impl<'a> SideTableContext<'a> {
                 }
 
                 case_names.push(case_name.clone());
-                case_field_names.push(payload_names);
+                case_field_names.finish_case();
                 cases.push(CaseType {
                     id: case_id,
                     identity: case_name,
@@ -6909,7 +6979,7 @@ impl<'a> SideTableContext<'a> {
                 StorageShape::Record(fields),
                 field_names,
                 Vec::new(),
-                Vec::new(),
+                CaseFieldNames::new(),
             ))
         }
     }

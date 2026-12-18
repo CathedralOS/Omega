@@ -57,7 +57,7 @@ fn record(
         owner: None,
         field_names,
         case_names: Vec::new(),
-        case_field_names: Vec::new(),
+        case_field_names: Default::default(),
     });
     context.records.push(RecordType {
         identity,

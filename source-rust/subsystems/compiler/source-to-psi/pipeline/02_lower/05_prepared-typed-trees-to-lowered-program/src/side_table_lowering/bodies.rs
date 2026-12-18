@@ -269,29 +269,39 @@ pub(crate) fn lower_machine_bodies(
             positions.sort_unstable();
             positions.dedup();
 
-            // Collect every distinct argument-type vector observed across calls
-            // to `target` at the affected bare generic parameter positions.
-            let mut observed: Vec<Vec<ValueType>> = Vec::new();
+            // Collect every distinct argument-type tuple observed across calls
+            // to `target` at the affected bare generic parameter positions in a
+            // flat stride-indexed buffer (avoiding nested `Vec<Vec<ValueType>>`).
+            let stride = positions.len();
+            if stride == 0 {
+                continue;
+            }
+            let mut observed_values: Vec<ValueType> = Vec::new();
+            let mut tuple_scratch: Vec<ValueType> = Vec::with_capacity(stride);
             for (_, body) in bodies.iter_mut() {
                 visit_body_calls_mut(body, &mut |callee, arguments| {
                     if *callee != CallTarget::Machine(target) {
                         return;
                     }
-                    let mut tuple = Vec::with_capacity(positions.len());
+                    tuple_scratch.clear();
                     for &position in &positions {
                         let Some(actual) = arguments.get(position).and_then(|arg| arg.result)
                         else {
                             return;
                         };
-                        tuple.push(actual);
+                        tuple_scratch.push(actual);
                     }
-                    if !observed.contains(&tuple) {
-                        observed.push(tuple);
+                    if !observed_values
+                        .chunks_exact(stride)
+                        .any(|existing| existing == tuple_scratch.as_slice())
+                    {
+                        observed_values.extend_from_slice(&tuple_scratch);
                     }
                 });
             }
 
-            if observed.len() <= 1 {
+            let observed_count = observed_values.len() / stride;
+            if observed_count <= 1 {
                 // Single consistent qualification across all calls: update in place.
                 for &(candidate, position, actual) in &context.qualified_arguments {
                     if candidate != target {
@@ -351,9 +361,9 @@ pub(crate) fn lower_machine_bodies(
                     .filter_map(|&position| base_sig.parameters.get(position).copied())
                     .collect();
 
-                let mut clones: Vec<(Vec<ValueType>, MachineId)> = Vec::new();
-                for tuple in &observed {
-                    if *tuple == base_tuple {
+                let mut clones: Vec<(usize, MachineId)> = Vec::new();
+                for (tuple_index, tuple) in observed_values.chunks_exact(stride).enumerate() {
+                    if tuple == base_tuple.as_slice() {
                         continue;
                     }
                     let mut cloned_sig = base_sig.clone();
@@ -389,7 +399,7 @@ pub(crate) fn lower_machine_bodies(
                         plan.machine_id = cloned_id;
                         context.machine_plans.push(plan);
                     }
-                    clones.push((tuple.clone(), cloned_id));
+                    clones.push((tuple_index, cloned_id));
                 }
 
                 // Retarget matching calls to their cloned specialization.
@@ -398,17 +408,18 @@ pub(crate) fn lower_machine_bodies(
                         if *callee != CallTarget::Machine(target) {
                             return;
                         }
-                        let mut tuple = Vec::with_capacity(positions.len());
+                        tuple_scratch.clear();
                         for &position in &positions {
                             let Some(actual) = arguments.get(position).and_then(|arg| arg.result)
                             else {
                                 return;
                             };
-                            tuple.push(actual);
+                            tuple_scratch.push(actual);
                         }
-                        if let Some(&(_, cloned_id)) =
-                            clones.iter().find(|(candidate, _)| *candidate == tuple)
-                        {
+                        if let Some(&(_, cloned_id)) = clones.iter().find(|&&(tuple_index, _)| {
+                            let start = tuple_index * stride;
+                            &observed_values[start..start + stride] == tuple_scratch.as_slice()
+                        }) {
                             *callee = CallTarget::Machine(cloned_id);
                         }
                     });
@@ -8271,7 +8282,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .context
             .record_metadata_for(record_id)
             .and_then(|meta| meta.case_field_names.get(case_index))
-            .cloned()
+            .map(<[String]>::to_vec)
             .unwrap_or_default();
         let payload_types: Vec<ValueType> = self
             .context
