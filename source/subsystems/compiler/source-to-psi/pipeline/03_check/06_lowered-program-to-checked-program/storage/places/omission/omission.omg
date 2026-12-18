@@ -617,48 +617,116 @@ machine process_omitted_field_inits(
     }
 }
 
-machine insert_transfer_sorted(
-    transfers: @mutable [TransferRow],
-    pos: u64,
-    val: TransferRow
-)
-    requires pos < transfers.length
-    terminates by pos
+machine transfers_is_sorted_loop(
+    transfers: @[TransferRow],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= count && count <= transfers.length
+    terminates by count - idx
 {
-    match pos == 0u64 {
-        true -> {
-            transfers[0u64] = val;
-        },
-        false -> {
-            let prev: TransferRow = transfers[pos - 1u64];
-            match val.operand < prev.operand {
-                true -> {
-                    transfers[pos] = prev;
-                    insert_transfer_sorted(transfers, pos - 1u64, val)
-                },
-                false -> {
-                    transfers[pos] = val;
-                }
+    transition idx >= count {
+        true -> true,
+        false ->
+            match idx > 0u64 && transfers[idx].operand < transfers[idx - 1u64].operand {
+                true -> false,
+                false -> transfers_is_sorted_loop(transfers, count, idx + 1u64)
             }
-        }
+    }
+}
+
+machine transfers_sift_down(
+    transfers: @mutable [TransferRow],
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= transfers.length && root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match transfers[root].operand < transfers[left].operand {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match transfers[best_left].operand < transfers[right].operand {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
+                true -> {
+                    let tmp: TransferRow = transfers[root];
+                    transfers[root] = transfers[best];
+                    transfers[best] = tmp;
+                    transfers_sift_down(transfers, best, heap_len, steps_remaining - 1u64)
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine transfers_heapify_loop(
+    transfers: @mutable [TransferRow],
+    idx: u64,
+    count: u64
+)
+    requires count <= transfers.length && idx <= count
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            transfers_sift_down(transfers, parent, count, 64u64);
+            transfers_heapify_loop(transfers, parent, count)
+        },
+        false -> {}
+    }
+}
+
+machine transfers_extract_loop(
+    transfers: @mutable [TransferRow],
+    end: u64
+)
+    requires end <= transfers.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: TransferRow = transfers[0u64];
+            transfers[0u64] = transfers[last];
+            transfers[last] = tmp;
+            transfers_sift_down(transfers, 0u64, last, 64u64);
+            transfers_extract_loop(transfers, last)
+        },
+        false -> {}
     }
 }
 
 machine sort_transfers_step(
     transfers: @mutable [TransferRow],
-    idx: u64,
+    _idx: u64,
     count: u64
 )
-    requires idx <= count && count <= transfers.length
-    terminates by count - idx
+    requires _idx <= count && count <= transfers.length
 {
-    match idx < count {
-        false -> {},
+    match count > 1u64 && !transfers_is_sorted_loop(transfers, count, 1u64) {
         true -> {
-            let val: TransferRow = transfers[idx];
-            insert_transfer_sorted(transfers, idx, val);
-            sort_transfers_step(transfers, idx + 1u64, count)
-        }
+            transfers_heapify_loop(transfers, count / 2u64, count);
+            transfers_extract_loop(transfers, count);
+        },
+        false -> {}
     }
 }
 

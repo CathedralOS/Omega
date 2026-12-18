@@ -43,48 +43,126 @@ public data WitnessedRow [copy] {
     witness_idx: u64;
 }
 
-machine insert_desc_blocks(
-    arr: @mutable [WitnessItem],
-    pos: u64,
-    val: WitnessItem
-)
-    requires pos < arr.length
-    terminates by pos
+machine witness_before(
+    a: WitnessItem,
+    b: WitnessItem
+) -> bool {
+    match a.blocks != b.blocks {
+        true -> a.blocks > b.blocks,
+        false -> a.orig_index < b.orig_index
+    }
+}
+
+machine witnesses_is_sorted_loop(
+    arr: @[WitnessItem],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= count && count <= arr.length
+    terminates by count - idx
 {
-    match pos == 0u64 {
-        true -> {
-            arr[0u64] = val;
-        },
-        false -> {
-            let prev: WitnessItem = arr[pos - 1u64];
-            match val.blocks > prev.blocks {
-                true -> {
-                    arr[pos] = prev;
-                    insert_desc_blocks(arr, pos - 1u64, val)
-                },
-                false -> {
-                    arr[pos] = val;
-                }
+    transition idx >= count {
+        true -> true,
+        false ->
+            match idx > 0u64 && witness_before(arr[idx], arr[idx - 1u64]) {
+                true -> false,
+                false -> witnesses_is_sorted_loop(arr, count, idx + 1u64)
             }
-        }
+    }
+}
+
+machine witnesses_sift_down(
+    arr: @mutable [WitnessItem],
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= arr.length && root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match witness_before(arr[root], arr[left]) {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match witness_before(arr[best_left], arr[right]) {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
+                true -> {
+                    let tmp: WitnessItem = arr[root];
+                    arr[root] = arr[best];
+                    arr[best] = tmp;
+                    witnesses_sift_down(arr, best, heap_len, steps_remaining - 1u64)
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine witnesses_heapify_loop(
+    arr: @mutable [WitnessItem],
+    idx: u64,
+    count: u64
+)
+    requires count <= arr.length && idx <= count
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            witnesses_sift_down(arr, parent, count, 64u64);
+            witnesses_heapify_loop(arr, parent, count)
+        },
+        false -> {}
+    }
+}
+
+machine witnesses_extract_loop(
+    arr: @mutable [WitnessItem],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: WitnessItem = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            witnesses_sift_down(arr, 0u64, last, 64u64);
+            witnesses_extract_loop(arr, last)
+        },
+        false -> {}
     }
 }
 
 machine sort_desc_blocks(
     arr: @mutable [WitnessItem],
-    idx: u64,
+    _idx: u64,
     count: u64
 )
-    requires idx <= count && count <= arr.length
-    terminates by count - idx
+    requires _idx <= count && count <= arr.length
 {
-    match idx < count {
-        false -> {},
+    match count > 1u64 && !witnesses_is_sorted_loop(arr, count, 1u64) {
         true -> {
-            let val: WitnessItem = arr[idx];
-            insert_desc_blocks(arr, idx, val);
-            sort_desc_blocks(arr, idx + 1u64, count)
-        }
+            witnesses_heapify_loop(arr, count / 2u64, count);
+            witnesses_extract_loop(arr, count);
+        },
+        false -> {}
     }
 }
 
