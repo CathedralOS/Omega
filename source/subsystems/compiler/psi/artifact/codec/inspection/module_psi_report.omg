@@ -5941,7 +5941,7 @@ public machine matches_sync_obligation_count(
     tables: @|catalog|::ModuleCatalogTables,
     expected_calls: u64
 ) -> bool {
-    matches_calls(semantic, summary, tables, expected_calls, false)
+    classify_calls(semantic, summary, tables, expected_calls, false) in ExecutionCalls::Ready
 }
 
 // A saved program can also discharge a catalog call when every possible
@@ -5953,22 +5953,39 @@ public machine matches_execution_calls(
     tables: @|catalog|::ModuleCatalogTables,
     expected_calls: u64
 ) -> bool {
-    matches_calls(semantic, summary, tables, expected_calls, expected_calls == 0)
+    execution_calls(semantic, summary, tables, expected_calls) in ExecutionCalls::Ready
 }
 
-machine matches_calls(
+// Only the execution receiver can discharge ordinary boundary calls.
+// Host requests, boundary exits and all other sync rows stay distinct.
+public data ExecutionCalls [copy] {
+    case Ready;
+    case NeedsProviders;
+    case Refused;
+}
+
+public machine execution_calls(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    expected_calls: u64
+) -> ExecutionCalls {
+    classify_calls(semantic, summary, tables, expected_calls, expected_calls == 0)
+}
+
+machine classify_calls(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     expected_calls: u64,
     allow_catalog: bool
-) -> bool {
+) -> ExecutionCalls {
     let count: u64 = summary.counts.machine_count;
     let descriptors: u64 = summary.counts.callable_descriptor_count;
     transition {
-        count == 0u64 || count > tables.machines.length -> false,
-        descriptors > tables.callable_descriptors.length -> false,
-        semantic.length != summary.sections.semantic_len || summary.matched_seal_count != summary.seal_count -> false,
+        count == 0u64 || count > tables.machines.length -> ExecutionCalls::Refused,
+        descriptors > tables.callable_descriptors.length -> ExecutionCalls::Refused,
+        semantic.length != summary.sections.semantic_len || summary.matched_seal_count != summary.seal_count -> ExecutionCalls::Refused,
         _ -> {
             let machines: @[|catalog|::MachineEntryRow] = @tables.machines[..count];
             mutable stats: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
@@ -5976,8 +5993,14 @@ machine matches_calls(
             observe_global_sync_rows(summary, machines, @mutable stats, @mutable unused[..0u64], |machine_body|::SYNC_SCAN_STATS);
             let local: bool = allow_catalog && descriptors != 0 && sync_all_descriptors_local(@tables.callable_descriptors[..descriptors], machines, 0);
             scan_machines_sync(semantic, machines, local, |machine_body|::SYNC_SCAN_STATS, @mutable stats, @mutable unused[..0u64], 0u64);
-            stats.out_ok && stats.rows > 0 && stats.catalog_calls <= stats.obligations && stats.obligations - stats.catalog_calls == expected_calls
-                && stats.has_slots == (expected_calls != 0)
+            let outstanding: u64 = stats.obligations -| stats.catalog_calls;
+            match {
+                !stats.out_ok || stats.rows == 0 || stats.catalog_calls > stats.obligations -> ExecutionCalls::Refused,
+                outstanding == expected_calls && stats.has_slots == (expected_calls != 0) -> ExecutionCalls::Ready,
+                allow_catalog && expected_calls == 0 && stats.has_slots && stats.boundary_calls != 0 && outstanding == stats.boundary_calls ->
+                    ExecutionCalls::NeedsProviders,
+                _ -> ExecutionCalls::Refused
+            }
         }
     }
 }

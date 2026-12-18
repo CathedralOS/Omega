@@ -1,6 +1,7 @@
 // Single-page Product tests. Use the same parse and symbol tables for
 // admission, specialization, checking and executable publication.
 use admission.omg;
+use {backend_target}/target_profile.omg as targets;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -233,6 +234,7 @@ public machine interpret_pools(
                 @output[..artifact.written],
                 artifact.fingerprint,
                 artifact.entry_machine_id,
+                |targets|::profile_target_name(target),
                 work_budget,
                 identities,
                 declarations,
@@ -633,6 +635,7 @@ machine run_group_entries(
                         @output[..artifact.written],
                         artifact.fingerprint,
                         artifact.entry_machine_id,
+                        |targets|::profile_target_name(target),
                         work_budget,
                         identities,
                         declarations,

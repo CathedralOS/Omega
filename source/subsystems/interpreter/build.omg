@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use engine_test.omg as etest;
+use installed_providers_test.omg as installed;
 use callable_dispatch_test.omg as computed;
 use record_requests_test.omg as request_tests;
 use memory/initial_contents_test.omg as contents;
@@ -13,6 +14,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "omega_interpreter" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/wire/codecs/providers/service_schema_wire" }));
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/foundation" }));
     // Register the Psi packages used by execution directly. The aggregate package also schedules unrelated analyses.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/semantics/work" }));
@@ -68,6 +70,7 @@ machine build(
     _ = builder.tests.group::<|vtest|::ValueTests::run>();
     // Storage-only fixtures do not reach the numeric host operations used by
     // engine execution. Give them a separate test product and binding set.
+    _ = builder.tests.group::<|installed|::InstalledProviderTests::run, |etest|::with_engine_bufs>();
     let opaque_tests: TestGroup = builder.tests.group::<|opaque|::OpaqueIdentityTests::run, |etest|::with_engine_bufs>();
     TestGroup::tag(opaque_tests, "storage");
     _ = builder.tests.group::<|aggregates|::AggregateResultTests::run, |etest|::with_engine_bufs>();
