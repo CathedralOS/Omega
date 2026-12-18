@@ -1,8 +1,8 @@
 // Unit & parity tests for `indices.omg`.
 
-use indices.omg as idx;
-use owner_rows.omg as osr;
-use symbol_table_entrypoints.omg as entry;
+use tables/indices.omg as idx;
+use tables/owner_rows.omg as osr;
+use symbol_table.omg as entry;
 
 public data IndicesModulesBufs {
     pairs: [|idx|::ModuleMemberPair; 80];

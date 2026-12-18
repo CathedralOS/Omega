@@ -1,13 +1,13 @@
 // Unit & parity tests for `owner_rows.omg` and `source_tables.omg`.
 
 use resolved_syntax_side_table.omg as side;
-use owner_rows.omg as osr;
-use source_tables.omg as st;
-use indices.omg as idx;
-use module_path_and_scope_index.omg as mpsi;
+use tables/owner_rows.omg as osr;
+use tables/source_tables.omg as st;
+use tables/indices.omg as idx;
+use tables/module_path_and_scope_index.omg as mpsi;
 use source_selection.omg as ssel;
 use storage.omg as stor;
-use symbol_table_entrypoints.omg as ste;
+use symbol_table.omg as ste;
 
 public data SymbolTableBufs {
     rows: |osr|::OwnerSortedRows;

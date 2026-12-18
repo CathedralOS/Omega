@@ -1,14 +1,20 @@
-// Unified entrypoints for all 7 `symbol_table` modules:
-// `indices`, `module_path_and_scope_index`, `owner_rows`,
-// `resolved_syntax_side_table`, `source_selection`, `source_tables`, and `storage`.
+// Package entry point for `symbol_table` (`source-to-psi/representations/symbol-resolved-trees/symbol-table`).
+//
+// Directory map:
+// - `resolved_syntax_side_table.omg` — frozen syntax-tree side-table for resolved symbols and declarations
+// - `source_selection.omg`           — source root and package selection records
+// - `imported_interfaces.omg`        — imported package interface records
+// - `storage.omg`                    — symbol storage arena and table carriers
+// - `tables/`                        — internal indexing and row storage (`indices`, `module_path_and_scope_index`, `owner_rows`, `source_tables`)
+// - `tests/`                         — package test groups
 
 use {compiler_foundation}/language-core/build_ops.omg;
-use indices.omg as idx;
-use module_path_and_scope_index.omg as mpsi;
-use owner_rows.omg as osr;
+use tables/indices.omg as idx;
+use tables/module_path_and_scope_index.omg as mpsi;
+use tables/owner_rows.omg as osr;
 use resolved_syntax_side_table.omg as side;
 use source_selection.omg as ssel;
-use source_tables.omg as st;
+use tables/source_tables.omg as st;
 use storage.omg as stor;
 
 // 1. indices.omg
