@@ -1,9 +1,9 @@
 // Scalar application closure, scope completion, debt verification, and inherited scope restoration.
 // Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/completion.rs` 1:1.
 
-use conditions.omg as cond;
-use observations.omg as obs;
-use scalar_applications.omg as sa;
+use model/conditions.omg as cond;
+use checks/observations.omg as obs;
+use model/application_model.omg as sa;
 
 public const MAX_CLOSURE_SCOPES: u64 = 8u64;
 public const MAX_CATALOG_CONDITIONS: u64 = 32u64;
