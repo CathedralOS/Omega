@@ -1,5 +1,6 @@
-//! Optional explanation for a nested scan that the work algebra cannot close.
-//! Nothing here constructs a Bound or contributes to a budget comparison.
+// Best-effort prose estimator for nested triangular scans that the work algebra
+// cannot close; never constructs a `Bound` or participates in budget comparisons.
+
 use super::{Analysis, Failure, Frame};
 use semantic_vocabulary::{IntegerValue, ValueId};
 use terminal_psi::{Block, OperationKind, Terminator};
@@ -18,9 +19,10 @@ fn constant(block: &Block, id: ValueId) -> Option<u64> {
 
 impl Analysis<'_> {
     pub(super) fn estimate_nested(&mut self, frame: &Frame<'_>) -> Result<(), Failure> {
-        // Look for a transfer (index, index + 1) to a candidate loop.
-        // A common literal guard on both indices gives a useful scale even
-        // when there are other tests and exits in the same component.
+        // We scan the cycle for a jump transferring `(index, index + 1)` into a
+        // candidate inner loop. If both indices share the same literal `< N`
+        // guard anywhere in the component, we can report the `N * (N - 1) / 2`
+        // pair scale even when other tests and exits prevent a closed bound.
         for id in &frame.cycle {
             let Some(block) = frame.machine.block(id) else {
                 continue;

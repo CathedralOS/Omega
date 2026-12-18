@@ -1,3 +1,5 @@
+// Unit tests for the rewrite rule registry, span planner, and crash-recovery transaction journal.
+
 use super::{
     FileRewriteCommit, RewriteCandidate, RewriteRule, RewriteTarget, apply_edits,
     commit_file_edits, pending_recovery_journal, plan_file_edits, rollback_recovery_journal,

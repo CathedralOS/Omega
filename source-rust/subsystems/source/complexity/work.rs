@@ -1,9 +1,11 @@
-//! Schedule arithmetic and the possible endpoints of one acyclic pass.
+// Symbolic work-bound algebra (`Bound`, `Expr`) and three-channel acyclic path
+// accumulator (`Paths`) for schedule arithmetic.
+
 use super::Failure;
 use semantic_vocabulary::{MachineId, OperationId, ValueId};
 use std::fmt;
 
-const MAX_EXPRESSION_NODES: u16 = 256;
+const MAX_EXPRESSION_NODES: u16 = 256; // Hard AST node cap per `Bound`; prevents exponential tree blowup.
 
 /// Canonical origin of a symbolic scalar or length input participating in a bound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -121,11 +123,11 @@ impl fmt::Display for Factor<'_> {
 /// a long block generates a parenthesized "+ 1" per subsequent operation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Bound {
-    expr: Option<Expr>,
-    offset: u64,
-    nodes: u16,
-    pub maximum: Option<u64>,
-    pub resolved: bool,
+    expr: Option<Expr>, // Symbolic tree, or `None` for a pure constant (`offset` only).
+    offset: u64,        // Constant units accumulated outside `expr`.
+    nodes: u16, // Node count in `expr` (`0` when `None`); bounded by `MAX_EXPRESSION_NODES`.
+    pub maximum: Option<u64>, // Numeric ceiling when every participating input has a maximum; never saturates.
+    pub resolved: bool, // True only when every input origin traces back to the selected entry.
 }
 
 impl fmt::Display for Bound {
@@ -201,7 +203,8 @@ impl Bound {
     }
 
     // Input transfers can build expressions without composing two costs.
-    // Account for retained structure on those paths and when cloning scalar facts.
+    // Charge fuel proportional to retained tree size (`div_ceil(4)`) on those
+    // paths and when cloning scalar facts.
     pub fn storage_steps(&self) -> Result<usize, Failure> {
         if self.nodes > MAX_EXPRESSION_NODES {
             return Err(Failure::Limit);
@@ -270,6 +273,8 @@ impl Bound {
     }
 
     pub fn times(&self, other: &Self) -> Result<Self, Failure> {
+        // A proven zero factor collapses the product to 0 even when the other
+        // side is symbolic.
         if self.maximum == Some(0) || other.maximum == Some(0) {
             return Ok(Self::units(0));
         }
@@ -327,11 +332,13 @@ fn alternative(left: Option<Bound>, right: Option<Bound>) -> Result<Option<Bound
     }
 }
 
+// Three disjoint exit channels for a walked CFG segment. Keeping `stopped`
+// separate ensures a crash or no-normal call never pays the caller's tail.
 #[derive(Clone, Default)]
 pub(super) struct Paths {
-    pub normal: Option<Bound>,
-    pub stopped: Option<Bound>,
-    pub back: Option<Bound>,
+    pub normal: Option<Bound>, // Worst-case cost of paths that continue sequentially or return normally.
+    pub stopped: Option<Bound>, // Worst-case cost of paths that halt (`Crash`, `EliminateEmpty`, `PrivilegeExit`, `InvokeNoNormal`).
+    pub back: Option<Bound>, // Worst-case cost of paths returning to the active loop header; closed by `finish`.
 }
 
 impl Paths {

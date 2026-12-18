@@ -1,4 +1,6 @@
-//! A deliberately small abstract domain for unsigned scalar transfers.
+// Small abstract domain tracking unsigned scalar bounds, single-step header
+// transfers, and loop traversal recognition for `paths.rs`.
+
 use super::{
     Failure,
     views::Length,
@@ -14,8 +16,8 @@ pub(super) fn unsigned(value: &ValueDeclaration) -> bool {
     matches!(value.scalar_type, ScalarType::Integer(integer) if integer.sign() == IntegerSign::Unsigned)
 }
 
-// Read only unconditional conjuncts. An implication or one disjunct is
-// never evidence for a maximum.
+// We read only unconditional conjuncts; an implication or one disjunct is
+// never sound evidence for a parameter maximum.
 pub(super) fn maximum(
     clauses: &[Proposition],
     id: ValueId,
@@ -27,11 +29,9 @@ pub(super) fn maximum(
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Number {
     pub bound: Bound,
-    literal: Option<u64>,
-    // A header argument, optionally after exactly one unit step.
-    pub transfer: Option<(ValueId, i8)>,
-    // Identity of the enclosing countdown whose successor this is.
-    pub successor_of: Option<usize>,
+    literal: Option<u64>, // Exact constant; cleared on header entry and arithmetic steps so loop counters never match `0` or `1`.
+    pub transfer: Option<(ValueId, i8)>, // `(header_param, delta)` with `delta` in {-1, 0, +1} after at most one unit step.
+    pub successor_of: Option<usize>, // Enclosing countdown `Traversal::serial` when this value is `counter - 1`.
 }
 
 impl Number {
@@ -51,8 +51,8 @@ impl Number {
 
 #[derive(Clone, Default)]
 pub(super) struct Facts {
-    numbers: Vec<Option<Number>>,
-    pub lengths: super::views::Lengths,
+    numbers: Vec<Option<Number>>, // Dense table indexed by `ValueId`; resized lazily and paid out of `Fuel`.
+    pub lengths: super::views::Lengths, // Sparse sorted view/byte-sequence lengths live on the current path.
 }
 
 impl Facts {
@@ -125,6 +125,7 @@ impl Facts {
                     let declaration =
                         module.structural_type(machine.structural_place_type(source.place)?)?;
                     match declaration.shape {
+                        // Bounded sequences give an upper capacity, not an exact runtime length.
                         StructuralTypeShape::ByteSequence(
                             ByteSequenceCarrier::BoundedOwned { capacity }
                             | ByteSequenceCarrier::BoundedView { capacity, .. },
@@ -182,12 +183,12 @@ impl Facts {
 }
 
 pub(super) struct Traversal {
-    pub serial: usize,
-    pub counter: ValueId,
-    pub step: i8,
-    pub count: Bound,
-    pub parent: Option<usize>,
-    pub repeat_on_true: bool,
+    pub serial: usize, // Unique ID from `Analysis::serial`, matched against `Number::successor_of` for triangular loops.
+    pub counter: ValueId, // Header block parameter acting as the loop induction variable.
+    pub step: i8, // Required per-iteration delta: `-1` for countdown to `0`, `+1` for count-up to `count`.
+    pub count: Bound, // Iteration ceiling derived from the guard's extent value.
+    pub parent: Option<usize>, // Enclosing countdown serial when `count` came from `outer_counter - 1`.
+    pub repeat_on_true: bool, // True when `when_true` is the continuing branch; false when `when_false` continues.
 }
 
 impl Traversal {
@@ -207,6 +208,8 @@ impl Traversal {
                 .iter()
                 .any(|value| value.id == id && unsigned(value))
         };
+        // Recognize only four guard forms: countdown (`0 < c`, `c == 0`, `0 == c`)
+        // and strict count-up (`c < extent` with distinct values).
         let (counter, extent, step, repeat_on_true) = match guard.kind {
             OperationKind::IntegerLessThan { left, right }
                 if facts.is_literal(left, 0) && parameter(right) =>

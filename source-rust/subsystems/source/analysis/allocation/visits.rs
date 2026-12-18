@@ -1,5 +1,11 @@
-//! A site cannot recur without completing a cycle. The checked rank never
-//! increases and falls strictly on every complete cycle (Psi control_flow.md).
+// Computes a sound upper bound on visits to a ranked cyclic component per machine invocation.
+//
+// A site inside `cycle` cannot execute again without completing a cycle, and
+// a checked natural-number SCC rank never increases and falls strictly on
+// every complete cycle (see Psi `control_flow.md`). Therefore, if every rank
+// in the component is unsigned and every external entry edge supplies an
+// initial rank at most `maximum`, the cycle can be visited at most
+// `maximum + 1` times.
 use semantic_vocabulary::{BlockId, IntegerSign, ValueId};
 use std::cell::OnceCell;
 use terminal_psi::{TerminalMachine, TerminalRankedScc};
@@ -10,6 +16,8 @@ pub(super) fn upper_bound<'machine>(
     scalar_index: &OnceCell<MachineScalarIndex<'machine>>,
     cycle: &[BlockId],
 ) -> Option<u64> {
+    // If the machine entry block is inside the cycle, there is no external
+    // entry edge from which to bound the initial rank.
     if cycle.binary_search(&machine.entry).is_ok() {
         return None;
     }

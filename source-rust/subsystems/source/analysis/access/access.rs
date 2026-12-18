@@ -1,4 +1,23 @@
-//! Direct, indexed field observations over a published Psi control cycle.
+// Sparse-field access analysis (`access.sparse_fields`) over a single Psi control cycle.
+// For each cyclic component in a machine, we first run `direct_accesses` to
+// collect every direct indexed field read or write on a record collection
+// (`FixedArray` or `ElementView`). If any operation in the cycle could hide
+// unmodelled storage traffic, we decline the entire cycle. Otherwise we group
+// the collected accesses by element `StructuralTypeId` — merging across
+// distinct collections or block parameters because they can alias — and require
+// at least one access whose runtime index participates in a unit-step
+// recurrence (`induction::Transfers::steps`). For each qualifying element type,
+// `summarize` sums the native byte sizes of the touched live fields and emits a
+// finding when the element meets `min_element_size`, at least one live field is
+// untouched, and the touched share stays at or below `max_access_percent`.
+
+// Scope boundary: we deliberately fail closed on anything we cannot see
+// directly. `BorrowAt`, `CallMachine`, `BoundaryCall`, whole-element reads,
+// second-level indirections, non-Jump/Conditional terminators, and projected
+// successor storage transfers all abort the cycle rather than risk a false
+// sparse-access report. A nested field access charges the entire enclosing
+// top-level field.
+
 mod induction;
 
 use super::{Confidence, Config, Evidence, Finding, Origins, Sparse, layout::Layouts};
@@ -13,7 +32,7 @@ use terminal_psi::{
 struct Access {
     element: StructuralTypeId,
     field: StructuralFieldId,
-    index: Option<ValueId>,
+    index: Option<ValueId>, // `None` for fixed-index accesses; they still count toward touched bytes.
     operation: OperationId,
     block: BlockId,
 }
@@ -97,6 +116,8 @@ fn summarize(
     if !skipped
         || accessed_bytes == 0
         || accessed_bytes >= element_size
+        // Cross-multiply in u64 to compare `accessed_bytes / element_size`
+        // against `max_access_percent / 100` without integer division rounding.
         || u64::from(accessed_bytes) * 100
             > u64::from(element_size) * u64::from(config.max_access_percent)
     {
@@ -105,7 +126,7 @@ fn summarize(
     Some(Sparse {
         element: element.get(),
         name: super::record_name(module, record, origins),
-        cycle: cycle.get(),
+        cycle: cycle.get(), // :CycleKey
         element_size,
         accessed_bytes,
         fields,

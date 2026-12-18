@@ -1,4 +1,4 @@
-//! Lossless code-token stream with anchored comments and blank-line metadata.
+// Packs a parser token stream into flat code-token and comment tables with anchored trivia and blank-line metadata.
 
 use source_syntax::tokens::{CommentKind, TokenKind, TokenStream};
 
@@ -9,24 +9,22 @@ pub(crate) const FLAG_MODULE_ALIAS_PART: u8 = 1 << 2;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Comment<'a> {
     pub kind: CommentKind,
-    pub text: &'a str,
-    pub blank_line_before: bool,
+    pub text: &'a str, // Raw slice into the original source, including `//` or `/* */`.
+    pub blank_line_before: bool, // True when at least one blank line preceded this standalone comment.
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CodeToken<'a> {
     pub kind: TokenKind,
-    pub text: &'a str,
-    /// Bitflags: `FLAG_TOUCHES_PREVIOUS_TOKEN`, `FLAG_BLANK_BEFORE`, `FLAG_MODULE_ALIAS_PART`.
-    pub flags: u8,
-    /// Slice range in `FormatterTokenStream::comments` for standalone comments on lines before this token.
+    pub text: &'a str, // Raw slice into the original source.
+    pub flags: u8, // Bitmask of `FLAG_TOUCHES_PREVIOUS_TOKEN`, `FLAG_BLANK_BEFORE`, `FLAG_MODULE_ALIAS_PART`.
+    // Contiguous slice in `FormatterTokenStream::comments` for standalone comments on earlier lines.
     pub leading_comment_start_index: u32,
     pub leading_comment_count: u32,
-    /// Slice range in `FormatterTokenStream::comments` for inline block comments on the same line before this token.
+    // Contiguous slice in `FormatterTokenStream::comments` for same-line block comments before this token.
     pub inline_comment_start_index: u32,
     pub inline_comment_count: u32,
-    /// 1-based index into `FormatterTokenStream::comments` for a trailing same-line comment (`0` = none).
-    pub one_based_trailing_comment_index: u32,
+    pub one_based_trailing_comment_index: u32, // 1-based index into `comments` for a same-line `//` comment (`0` = none).
 }
 
 impl<'a> CodeToken<'a> {
@@ -64,12 +62,13 @@ impl<'a> CodeToken<'a> {
 #[derive(Debug, Clone)]
 pub(crate) struct FormatterTokenStream<'a> {
     pub code_tokens: Vec<CodeToken<'a>>,
-    pub comments: Vec<Comment<'a>>,
+    pub comments: Vec<Comment<'a>>, // Flat arena preserving exact source order for post-format verification.
+    // Comments appearing after the last code token (flushed at end of file).
     pub end_of_file_leading_comment_start_index: u32,
     pub end_of_file_leading_comment_count: u32,
     pub end_of_file_inline_comment_start_index: u32,
     pub end_of_file_inline_comment_count: u32,
-    pub source_byte_length: usize,
+    pub source_byte_length: usize, // Seeds the printer's initial `String` capacity.
 }
 
 impl<'a> FormatterTokenStream<'a> {
@@ -206,6 +205,8 @@ impl<'a> FormatterTokenStream<'a> {
                         inline_comment_count: pending_inline_comment_count,
                         one_based_trailing_comment_index: 0,
                     });
+                    // Tag the `|alias|` tokens retroactively when `::` arrives so the spacing
+                    // pass keeps `|alias|::Item` glued together without treating `|` as bitwise-OR.
                     if code_token_kind
                         == TokenKind::Punctuation(
                             source_syntax::tokens::PunctuationKind::ColonColon,

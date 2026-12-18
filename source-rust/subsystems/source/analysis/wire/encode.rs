@@ -1,9 +1,10 @@
+// Canonical binary encoder for versioned analysis reports (`OMANALY\0` v1).
 use super::*;
 use ::wire::codec_bytes::{encode_header, encode_option_u64, patch_encoded, write_u32, write_u64};
 
 struct Tables<'a> {
-    strings: Vec<&'a str>,
-    identities: Vec<Identity<'a>>,
+    strings: Vec<&'a str>,         // Sorted, deduplicated UTF-8 table.
+    identities: Vec<Identity<'a>>, // Sorted, deduplicated `(kind, id, name)` table.
 }
 
 fn index(value: usize) -> Result<u32, WireError> {
@@ -49,12 +50,15 @@ impl<'a> Tables<'a> {
                 Evidence::Allocation(allocation) => strings.extend(allocation.via.as_deref()),
             }
         }
+        // Check :WireTextLimit BEFORE deduplicating so we sum the exact owned
+        // string bytes the decoder will allocate when rebuilding `Report`.
         strings
             .iter()
             .try_fold(TEXT_LIMIT, |remaining, text| {
                 remaining.checked_sub(text.len())
             })
             .ok_or(WireError::LengthOverflow)?;
+        // Canonical sorted, deduplicated tables match `decode::table`'s strict ordering check.
         strings.sort_unstable();
         strings.dedup();
         identities.sort_unstable();
@@ -174,6 +178,8 @@ pub fn encode(report: &Report) -> Result<Vec<u8>, WireError> {
     encode_option_u64(&mut out, report.source_lines);
     write_u32(&mut out, index(report.findings.len())?);
     for finding in &report.findings {
+        // Reserve a 4-byte length prefix and back-patch it in place after
+        // encoding the finding body, avoiding a per-finding temporary buffer.
         let offset = out.len();
         write_u32(&mut out, 0);
         tables.finding(&mut out, finding)?;

@@ -1,5 +1,7 @@
-//! Candidate permutations keep each field intact. See layout.md for the
-//! lower bound, divisibility condition and a counterexample with u24 fields.
+// Finds a compact field permutation for a packed record, falling back to exact subset DP for small records when alignment sorting misses the lower bound.
+//
+// Candidate permutations keep each field intact; see `layout.md` for the lower
+// bound, divisibility condition, and the `u24` counterexample.
 
 use super::super::timings::bytes;
 use super::{Placement, checked_align_up_u32};
@@ -13,6 +15,10 @@ pub(super) fn candidate(
 ) -> Option<(u32, Vec<u32>)> {
     let mut order: Vec<_> = (0..u32::try_from(fields.len()).ok()?).collect();
     *peak = (*peak).max(bytes(&order));
+    // Descending alignment is optimal whenever every field's size is a multiple
+    // of its alignment. If it misses `lower_bound` (for instance, `u24` fields
+    // of size 3 / alignment 4 leave 1-byte gaps that smaller fields can fill),
+    // fall back to exact subset DP up to 12 fields (`1 << 12 = 4096` states).
     order.sort_unstable_by_key(|&index| (Reverse(fields[index as usize].alignment), index));
     let end = order
         .iter()

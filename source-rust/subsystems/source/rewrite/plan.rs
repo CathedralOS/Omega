@@ -1,4 +1,4 @@
-//! Token-exact, comment-preserving source span planner for `omega source rewrite`.
+// Token-exact, comment-preserving byte-span planner and O(N) edit applier for `omega source rewrite`.
 
 use super::rules::RewriteRule;
 use source_syntax::Span;
@@ -38,12 +38,12 @@ pub struct RewriteCandidate {
 /// One concrete, validated byte-span edit in a source file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedEdit {
-    pub span: Span,
-    pub replacement: String,
+    pub span: Span,          // Exact byte range in the original source to replace.
+    pub replacement: String, // Replacement text (empty for pure deletions).
     pub rule: RewriteRule,
     pub description: String,
-    pub line: usize,
-    pub column: usize,
+    pub line: usize, // 1-based line of the authored construct before line-expansion.
+    pub column: usize, // 1-based byte column of the authored construct before line-expansion.
 }
 
 #[derive(Clone, Copy)]
@@ -200,7 +200,8 @@ pub fn plan_file_edits(
     Ok(edits)
 }
 
-/// Apply validated sorted non-overlapping edits to `source` in a single O(N) forward pass.
+// Pre-validates bounds, strict non-overlap, and UTF-8 char boundaries while computing the
+// exact output byte length so we allocate the destination `String` once.
 pub fn apply_edits(source: &str, edits: &[PlannedEdit]) -> Result<String, String> {
     if edits.is_empty() {
         return Ok(source.to_owned());
@@ -243,9 +244,11 @@ pub fn apply_edits(source: &str, edits: &[PlannedEdit]) -> Result<String, String
     Ok(rewritten_source)
 }
 
+// Tracks a monotonic forward cursor so candidates arriving in source order pay O(N) total
+// scan with zero allocation; lazily builds `starts` only when a lookup moves backward.
 struct LineLookup<'a> {
     source: &'a str,
-    starts: Option<Vec<usize>>,
+    starts: Option<Vec<usize>>, // Populated on first backward lookup; `starts[i]` is byte offset of line `i + 1`.
     cursor_offset: usize,
     cursor_line: usize,
     cursor_line_start: usize,
@@ -530,7 +533,8 @@ fn resolve_terminates_opt_out(tokens: &[CodeTok<'_>], machine_span: Span) -> Res
     })
 }
 
-/// Resolve `<keyword>?` anchored at `keyword_span` (rejecting bare guaranteed `<keyword>`).
+// Bare `blocks`/`suspends` without `?` declares a guaranteed effect contract, not an opt-out,
+// so we refuse to strip it rather than silently changing machine semantics.
 fn resolve_keyword_question(
     tokens: &[CodeTok<'_>],
     keyword_span: Span,

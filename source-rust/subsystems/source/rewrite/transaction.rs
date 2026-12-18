@@ -1,5 +1,4 @@
-//! Durable transactional file commit with concurrent-edit detection and
-//! rollback recovery for `omega source rewrite`.
+// Durable multi-file rewrite commit journal with concurrent-edit detection and rollback recovery.
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -9,6 +8,8 @@ const RECOVERY_DIR_NAME: &str = ".omega-rewrite-recovery";
 const MANIFEST_NAME: &str = "manifest.txt";
 const MAX_STACK_BACKUP_INDEX: usize = 999_999;
 
+// Format `backup_000000.orig`..`backup_999999.orig` on the stack to avoid per-file heap
+// formatting in the common case; callers fall back to a reusable `String` above 999,999.
 fn format_backup_name_stack(backup_index: usize) -> Option<[u8; 18]> {
     if backup_index > MAX_STACK_BACKUP_INDEX {
         return None;
@@ -33,8 +34,8 @@ fn read_file_into(path: &Path, buffer: &mut Vec<u8>) -> std::io::Result<()> {
 #[derive(Debug, Clone)]
 pub struct FileRewriteCommit {
     pub path: PathBuf,
-    pub original_bytes: Vec<u8>,
-    pub updated_text: String,
+    pub original_bytes: Vec<u8>, // Exact bytes observed at planning time; re-checked before writing to reject concurrent edits.
+    pub updated_text: String,    // Full replacement text written and synced on commit.
 }
 
 /// Check whether an unfinished rewrite recovery journal exists under `root_dir`.
@@ -46,6 +47,8 @@ pub fn pending_recovery_journal(root_dir: &Path) -> Option<PathBuf> {
     dir.exists().then_some(dir)
 }
 
+// Manifest lines are tab-delimited (`<backup_name>\t<target_path>\n`), so target paths
+// cannot contain delimiters, control bytes, or non-UTF-8 sequences.
 fn validate_manifest_target_path(path: &Path) -> Result<&str, String> {
     let Some(path_text) = path.to_str() else {
         return Err(format!(
@@ -66,6 +69,8 @@ fn validate_manifest_target_path(path: &Path) -> Result<&str, String> {
     Ok(path_text)
 }
 
+// Reject path separators, `.`, and `..` so a corrupted manifest can never direct rollback
+// to read a backup file outside `.omega-rewrite-recovery/`.
 fn validate_backup_name(backup_name: &str) -> bool {
     let bytes = backup_name.as_bytes();
     if bytes.is_empty() || bytes == b"." {

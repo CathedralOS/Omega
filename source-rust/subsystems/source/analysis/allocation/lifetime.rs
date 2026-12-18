@@ -1,3 +1,4 @@
+// Straight-line escape check that classifies a library allocation as `Lifetime::Carried` when its owned result leaves the cycle.
 use super::super::Lifetime;
 use semantic_vocabulary::BlockId;
 use terminal_psi::{
@@ -5,8 +6,11 @@ use terminal_psi::{
     StructuralStoreDisposition, TerminalMachine, Terminator,
 };
 
-/// Follow whole owned results through straight-line initialization of locals.
-/// A fallible call may transfer a failure variant, so this is a possible escape.
+// Follow a whole owned result through straight-line jumps and vacant-local
+// initializations until an edge exits `cycle` carrying that place. Because a
+// fallible library call can return a failure variant on that same edge,
+// `Lifetime::Carried` means a possible escape rather than a guaranteed live
+// allocation.
 pub(super) fn library<'machine>(
     machine: &'machine TerminalMachine,
     cycle: &[BlockId],

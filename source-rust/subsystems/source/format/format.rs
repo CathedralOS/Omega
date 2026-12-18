@@ -1,4 +1,27 @@
-//! Formatting entry points for `omega source format`.
+// Entry points for `omega source format` across in-memory text, single files, and directories.
+//
+// Formatting runs as a four-step pipeline:
+// 1. Parse the input with `source_syntax::parse_text` so syntactically invalid files fail
+//    immediately with a line:column diagnostic instead of being mangled.
+// 2. Pack the raw token stream into `FormatterTokenStream` (`stream.rs`), separating code
+//    tokens from comments and anchoring every comment and blank-line gap to a code token.
+// 3. Render the stream through the width-aware printer (`printer.rs`) under `FormatRules`
+//    (`rules.rs`).
+// 4. Whenever the output differs from the input, re-parse and verify (`verify.rs`) that
+//    every comment and code token survived verbatim (modulo permitted trailing-comma and
+//    redundant default import-alias removals). If output equals input, we skip verification
+//    because the input already parsed identically.
+//
+// Directory traversal (`format_paths`) skips `.git`, `target`, `build`, and `.agents`, then
+// sorts and deduplicates paths so `--check` reports stay deterministic across filesystems.
+
+// Scope boundary: this module only rewrites layout, trailing commas, and redundant default
+// `as <stem>` import aliases. Semantic rewrites belong in `rewrite/`. `FormatRules` stays
+// crate-private so the canonical style can evolve without committing to a public config
+// schema.
+
+// End-to-end idempotence tests over the bundled library and Omega compiler sources live in
+// `format/tests.rs`.
 
 mod printer;
 mod rules;
@@ -19,8 +42,8 @@ pub enum FormatOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormatReport {
-    pub checked_files: usize,
-    pub changed_files: Vec<PathBuf>,
+    pub checked_files: usize, // Total unique `.omg` files inspected after directory expansion.
+    pub changed_files: Vec<PathBuf>, // Subset whose formatted text differed from disk (sorted).
 }
 
 /// Format one in-memory Omega source string using the default internal ruleset.
@@ -138,7 +161,7 @@ fn collect_omg_files(path: &Path, source_files: &mut Vec<PathBuf>) -> Result<(),
 enum ChildEntryKind {
     Directory,
     File,
-    NeedsMetadata,
+    NeedsMetadata, // Symlink or filesystem where `DirEntry::file_type` requires a `stat` fallback.
 }
 
 fn collect_omg_files_in_dir(dir: &Path, source_files: &mut Vec<PathBuf>) -> Result<(), String> {
