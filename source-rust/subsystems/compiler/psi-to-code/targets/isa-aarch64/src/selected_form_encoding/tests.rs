@@ -2608,6 +2608,39 @@ fn packed_to_gpr64_encodes_fmov_x_from_d_and_rejects_bad_operands() {
 }
 
 #[test]
+fn packed_f32_preserves_source_order_and_reads_fpcr() {
+    let physical = phys();
+    let registers = vs(physical, &["q3", "q17", "q5"]);
+    // Apple Clang integrated assembler, op.4s v5, v3, v17.
+    for (kind, family, word) in [
+        (
+            Kind::PackedAddF32x4Reg,
+            Fam::PackedAddF32x4Reg,
+            0x4e31_d465u32,
+        ),
+        (Kind::PackedSubF32x4Reg, Fam::PackedSubF32x4Reg, 0x4eb1_d465),
+        (Kind::PackedMulF32x4Reg, Fam::PackedMulF32x4Reg, 0x6e31_dc65),
+    ] {
+        let expected = word.to_le_bytes();
+        let alternative = key(family);
+        let encoded =
+            encode_aarch64_selected_form(physical, kind, alternative, &registers).unwrap();
+        assert_eq!(encoded.bytes(), expected);
+        assert_eq!(
+            encoded.footprint().encoded.implicit_unit_uses,
+            physical.model().view_named("fpcr").unwrap().units
+        );
+        let validate = |bytes: &[u8]| {
+            validate_aarch64_selected_form_encoding(physical, kind, alternative, &registers, bytes)
+        };
+        assert_eq!(validate(&expected).unwrap(), encoded);
+        reject_every_bit_flip(&expected, "packed f32", |changed| {
+            validate(changed).is_err()
+        });
+    }
+}
+
+#[test]
 fn packed_broadcast_gpr_encodes_dup_for_all_lane_widths_and_rejects_bad_inputs() {
     let p = phys();
     for (lane_bytes, half_width, names, word) in [

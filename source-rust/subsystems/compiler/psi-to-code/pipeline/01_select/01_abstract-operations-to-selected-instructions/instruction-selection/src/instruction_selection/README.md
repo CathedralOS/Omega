@@ -6,7 +6,7 @@ This stage chooses target machine instructions for Stage 04's execution plan. St
 
 When multiple cleanups run on one edge, each call records the claims transferred by its own argument and the return records its own ownership events. Object verification compares transferred claims against the source cleanup at the same edge and action ordinal.
 
-## Counted integer maps on AArch64
+## Counted elementwise maps on AArch64
 
 With `AutoVectorize` enabled, the [loop matcher](../../../../../../representations/selected-instructions/analyses/src/auto_vectorize.rs)
 first proves the input and output ranges disjoint and checks the loop body.
@@ -23,6 +23,16 @@ Halfword loops use `(end - 7) * 2` and recover the element index on exit.
 The [M4 measurements](../../../../../../../../../../wiki/benchmarks/simd_narrow_integer_m4.md)
 show the selected groups and the build options for recursive array loops,
 including `InvariantBlockParameterElimination` to keep the bases in registers.
+
+An `f32` map keeps each nearest-even add, subtract and multiply in order.
+Each lane of `a[index] * scale + b[index]` rounds twice, once at `fmul.4s`
+and once at `fadd.4s`. Keeping the original left and right operands also
+preserves the scalar choice of NaN payload on the same target. The size
+of a group changes how many independent lanes execute together. An
+invariant scalar contributes its raw low 32 bits to one `dup.4s`.
+If the value lives in an FP register, `fmov` first copies those bits to
+a general-purpose register. Both the grouped body and indexed cleanup
+reuse the same vector. See the [M4 measurements](../../../../../../../../../../wiki/benchmarks/simd_f32_m4.md).
 
 For four-lane words, the first invalid one-vector start is
 `(end - 3) * 4` bytes. A four-vector group needs another 48 bytes.

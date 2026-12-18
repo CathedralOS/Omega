@@ -6679,7 +6679,9 @@ public machine main() crashes? Trap {
 "#;
     assert_silent_return_under_each_selection(source);
 
-    let scratch = selected_project_source(source, SELECTIONS[1]);
+    // The execution checks above include inlining. Keep these helpers
+    // separate so each store and its own stack frame can be inspected.
+    let scratch = selected_project_source(source, &["SelectedPackedVectorPromotion"]);
     let build = scratch.path().join("build.omg");
     let base = fs::read_to_string(&build).unwrap();
     for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
@@ -8574,6 +8576,65 @@ fn x86_crypto_deployments_select_only_the_declared_instructions() {
             assert!(output.status.success(), "{report}");
             assert!(report.contains("native/Psi comparison agrees"), "{report}");
         }
+    }
+}
+
+#[test]
+fn counted_f32_keeps_separate_rounding_and_nan_order_through_cleanup() {
+    let project = observations::project::stage(
+        "auto-vectorize-f32",
+        &[
+            (
+                "build.omg",
+                include_str!("../../fixtures/simd/positive/auto_vectorize_f32/build.omg"),
+            ),
+            (
+                "main.omg",
+                include_str!("../../fixtures/simd/positive/auto_vectorize_f32/main.omg"),
+            ),
+        ],
+    );
+    let (output, report) = observations::run(
+        &project,
+        &["build", "--every-validator", "--compare-tests"],
+        &["build.omg"],
+    );
+    assert!(output.status.success(), "{report}");
+    for name in ["separate_rounding", "ordered_nan"] {
+        let prefix = format!("test `{name}`");
+        assert!(
+            report
+                .lines()
+                .any(|line| line.starts_with(&prefix)
+                    && line.contains("native/Psi comparison agrees")),
+            "{report}"
+        );
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        // A scalar fallback would also pass the bit comparisons.
+        let disassembly = std::process::Command::new("otool")
+            .arg("-tvV")
+            .arg(project.path().join("build/omega-program"))
+            .output()
+            .unwrap();
+        assert!(disassembly.status.success(), "{disassembly:?}");
+        let assembly = String::from_utf8_lossy(&disassembly.stdout);
+        // Array initialization elsewhere in the binary also emits paired stores.
+        let scale_add = assembly
+            .split(":\n")
+            .find(|body| body.contains("fmul.4s"))
+            .unwrap_or_else(|| panic!("missing packed scale-add in {assembly}"));
+        for instruction in ["dup.4s", "fadd.4s", "ldp\tq", "stp\tq", "fmul\t", "fadd\t"] {
+            assert!(
+                scale_add.contains(instruction),
+                "missing {instruction} in {scale_add}"
+            );
+        }
+        assert!(
+            !assembly.contains("fmla.4s") && !assembly.contains("fmadd\t"),
+            "{assembly}"
+        );
     }
 }
 

@@ -16,7 +16,7 @@ fn compare_equal_work_before_charging_spills_and_breaking_ties() {
         arithmetic: 2,
         arithmetic_q4: u32::from(SimdProfile::APPLE_M4.mul_i32.recip_throughput_q4)
             + u32::from(SimdProfile::APPLE_M4.int_alu.recip_throughput_q4),
-        broadcasts: 1,
+        invariant_vectors: 1,
         peak_vectors: 2,
         live_gprs: 6,
         register_cutoff: false,
@@ -79,7 +79,7 @@ fn reductions_price_independent_chains_at_equal_work() {
             arithmetic: 1,
             arithmetic_q4: u32::from(operation.recip_throughput_q4),
             reduction: Some(operation),
-            broadcasts,
+            invariant_vectors: broadcasts,
             peak_vectors: loads as u16,
             live_gprs: 7,
             register_cutoff: true,
@@ -133,7 +133,7 @@ fn neoverse_dot_products_forward_only_the_accumulator() {
             arithmetic: 1,
             arithmetic_q4: u32::from(operation.recip_throughput_q4),
             reduction: Some(operation),
-            broadcasts: 0,
+            invariant_vectors: 0,
             peak_vectors: 2,
             live_gprs: 7,
             register_cutoff: true,
@@ -270,6 +270,9 @@ fn fixed_group_tests_the_first_invalid_start_in_bytes() {
         (TestLoopKind::I32Mul, 11, 32, 16),
         (TestLoopKind::I32Mul, 19, 64, 16),
         (TestLoopKind::I32Mul, 256, 64, 964),
+        (TestLoopKind::F32Add, 11, 32, 16),
+        (TestLoopKind::F32Add, 19, 64, 16),
+        (TestLoopKind::F32Add, 256, 64, 964),
     ] {
         let (mut function, structural, constraints, catalog) =
             build_loop_fixture(NativeTarget::macos_arm64(), fixture);
@@ -363,13 +366,13 @@ fn each_profile_backs_off_at_the_first_vector_spill() {
             loads: 1,
             arithmetic: 1,
             arithmetic_q4: u32::from(profile.int_alu.recip_throughput_q4),
-            broadcasts: budget - 12,
+            invariant_vectors: budget - 12,
             peak_vectors: 3,
             live_gprs: 5,
             register_cutoff: false,
         };
         let extra = Demand {
-            broadcasts: demand.broadcasts + 1,
+            invariant_vectors: demand.invariant_vectors + 1,
             ..demand
         };
         let full = select(demand, 4, false);
