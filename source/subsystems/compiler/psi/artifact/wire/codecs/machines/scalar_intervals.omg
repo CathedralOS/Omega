@@ -1,0 +1,421 @@
+// Scalar comparisons and operation ranges used by both publication and
+// inspection. Each side supplies the operands visible at its own call site.
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/structural/structural_operation_encode.omg as sop_enc;
+use codecs/proofs/proposition_table.omg as proposition;
+use {psi_declaration_encoding}/declarations/places.omg;
+
+public data ScalarInterval [copy] {
+    valid: bool;
+    lo: i128;
+    hi: i128;
+    ty: |scalar|::ScalarType;
+}
+
+const SAFE_ADD_BOUND: i128 = 20000000000000000000i128;
+const SAFE_MUL_BOUND: i128 = 1000000000000000000i128;
+
+machine interval_min(
+    first: i128,
+    second: i128
+) -> i128 {
+    match first <= second {
+        true -> first,
+        false -> second
+    }
+}
+
+machine interval_max(
+    first: i128,
+    second: i128
+) -> i128 {
+    match first >= second {
+        true -> first,
+        false -> second
+    }
+}
+
+public machine full_range(
+    ty: |scalar|::ScalarType
+) -> ScalarInterval {
+    // Decoded scalar integers occupy one wire word. Use the widened
+    // endpoint type so u64::MAX remains positive.
+    transition {
+        ty.tag != |places|::SCALAR_INTEGER || ty.is_address || ty.width == 0 || ty.width > 64 -> ScalarInterval { .. },
+        _ -> {
+            let mask: u64 = 18446744073709551615u64 >>(64u64 - (ty.width as u64));
+            let highest: i128 = (mask >> 1) as i128;
+            match ty.signed {
+                true -> ScalarInterval { valid: true, lo: -1i128 -% highest, hi: highest, ty: ty },
+                false -> ScalarInterval { valid: true, lo: 0, hi: mask as i128, ty: ty }
+            }
+        }
+    }
+}
+
+public machine constrain(
+    current: ScalarInterval,
+    relation: u8,
+    upper: bool,
+    literal: i128
+) -> ScalarInterval {
+    transition {
+        !current.valid || (relation == |proposition|::LESS && (literal < -SAFE_ADD_BOUND || literal > SAFE_ADD_BOUND)) -> current,
+        relation == |proposition|::EQUAL ->
+            ScalarInterval {
+                valid: true,
+                lo: interval_max(current.lo, literal),
+                hi: interval_min(current.hi, literal),
+                ty: current.ty
+            },
+        relation != |proposition|::LESS && relation != |proposition|::LESS_OR_EQUAL -> current,
+        _ -> {
+            let delta: i128 = match relation == |
+            proposition|::LESS {
+                true -> 1i128, false -> 0i128
+            }
+            ;
+            match upper {
+                true -> ScalarInterval {
+                        valid: true,
+                        lo: current.lo,
+                        hi: interval_min(current.hi, literal - delta),
+                        ty: current.ty
+                    },
+                false -> ScalarInterval {
+                        valid: true,
+                        lo: interval_max(current.lo, literal + delta),
+                        hi: current.hi,
+                        ty: current.ty
+                    }
+            }
+        }
+    }
+}
+
+public machine satisfy(
+    left: ScalarInterval,
+    right: ScalarInterval,
+    same_value: bool,
+    relation_tag: u8
+) -> bool {
+    transition {
+        !left.valid || !right.valid || left.lo > left.hi || right.lo > right.hi || !|scalar|::same_type(left.ty, right.ty) -> false,
+        relation_tag == |proposition|::EQUAL -> same_value || (left.lo == left.hi && right.lo == right.hi && left.lo == right.lo),
+        relation_tag == |proposition|::LESS_OR_EQUAL -> same_value || left.hi <= right.lo,
+        relation_tag == |proposition|::LESS -> !same_value && left.hi < right.lo,
+        _ -> false
+    }
+}
+
+public machine leaf(
+    op: |scalar|::ScalarOperation,
+    left_iv: ScalarInterval,
+    right_iv: ScalarInterval
+) -> ScalarInterval {
+    let res_ty: |scalar|::ScalarType = op.result.scalar_type;
+    let full: ScalarInterval = full_range(res_ty);
+    transition {
+        !full.valid -> full,
+        op.kind == |scalar|::INTEGER_CONSTANT -> decode_int_constant_interval(op),
+        op.kind == |scalar|::WRAPPING_INTEGER_ADD -> eval_add_interval(left_iv, right_iv, res_ty, false),
+        op.kind == |scalar|::SATURATING_INTEGER_ADD -> eval_add_interval(left_iv, right_iv, res_ty, true),
+        op.kind == |scalar|::WRAPPING_INTEGER_SUBTRACT -> eval_sub_interval(left_iv, right_iv, res_ty, false),
+        op.kind == |scalar|::SATURATING_INTEGER_SUBTRACT -> eval_sub_interval(left_iv, right_iv, res_ty, true),
+        op.kind == |scalar|::WRAPPING_INTEGER_MULTIPLY -> eval_mul_interval(left_iv, right_iv, res_ty, false),
+        op.kind == |scalar|::SATURATING_INTEGER_MULTIPLY -> eval_mul_interval(left_iv, right_iv, res_ty, true),
+        op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_LEFT -> eval_shift_left_interval(left_iv, right_iv, res_ty),
+        op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_RIGHT -> eval_shift_right_interval(left_iv, right_iv, res_ty),
+        op.kind == |scalar|::INTEGER_BITWISE_AND && !res_ty.signed && left_iv.valid && right_iv.valid ->
+            ScalarInterval {
+                valid: true,
+                lo: 0i128,
+                hi: interval_min(left_iv.hi, right_iv.hi),
+                ty: res_ty
+            },
+        op.kind == |scalar|::INTEGER_WIDEN && left_iv.valid && left_iv.lo >= full.lo && left_iv.hi <= full.hi ->
+            ScalarInterval { valid: true, lo: left_iv.lo, hi: left_iv.hi, ty: res_ty },
+        _ -> full
+    }
+}
+
+public machine structural(
+    kind: u8,
+    sub_tag: u8,
+    a_iv: ScalarInterval,
+    b_iv: ScalarInterval,
+    res_ty: |scalar|::ScalarType
+) -> ScalarInterval {
+    let full: ScalarInterval = full_range(res_ty);
+    transition {
+        !full.valid -> full,
+        kind == |sop_enc|::OP_EXACT_INTEGER_ADD -> eval_add_interval(a_iv, b_iv, res_ty, false),
+        kind == |sop_enc|::OP_EXACT_INTEGER_SUBTRACT -> eval_sub_interval(a_iv, b_iv, res_ty, false),
+        kind == |sop_enc|::OP_EXACT_INTEGER_MULTIPLY -> eval_mul_interval(a_iv, b_iv, res_ty, false),
+        kind == |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT -> eval_shift_left_interval(a_iv, b_iv, res_ty),
+        kind == |sop_enc|::OP_EXACT_INTEGER_SHIFT_RIGHT -> eval_shift_right_interval(a_iv, b_iv, res_ty),
+        kind == |sop_enc|::OP_EXACT_INTEGER_DIVIDE || kind == |sop_enc|::OP_WRAPPING_INTEGER_DIVIDE || kind == |sop_enc|::OP_SATURATING_INTEGER_DIVIDE ->
+            eval_div_interval(a_iv, b_iv, res_ty),
+        kind == |sop_enc|::OP_EXACT_INTEGER_REMAINDER || kind == |sop_enc|::OP_WRAPPING_INTEGER_REMAINDER || kind == |sop_enc|::OP_SATURATING_INTEGER_REMAINDER ->
+            eval_rem_interval(a_iv, b_iv, res_ty),
+        kind == |sop_enc|::OP_TRAPPING_INTEGER -> eval_trapping_interval(sub_tag, a_iv, b_iv, res_ty),
+        kind == |sop_enc|::OP_INTEGER_EXACT_CAST && a_iv.valid && a_iv.lo >= full.lo && a_iv.hi <= full.hi ->
+            ScalarInterval { valid: true, lo: a_iv.lo, hi: a_iv.hi, ty: res_ty },
+        _ -> full
+    }
+}
+
+machine decode_int_constant_interval(
+    op: |scalar|::ScalarOperation
+) -> ScalarInterval {
+    let ty: |scalar|::ScalarType = op.result.scalar_type;
+    let range: ScalarInterval = full_range(ty);
+    let invalid: ScalarInterval = ScalarInterval { .. };
+    transition {
+        !range.valid || op.obligation != 0u64 -> invalid,
+        !ty.signed -> {
+            transition op.constant_high == 0u64 && (ty.width == 64u16 || (op.constant >>((ty.width as u64) & 63u64)) == 0u64) {
+                true -> {
+                    let val: i128 = op.constant as i128;
+                    ScalarInterval { valid: true, lo: val, hi: val, ty: ty }
+                },
+                false -> invalid
+            }
+        },
+        _ -> {
+            let pos_ok: bool = op.constant_high == 0u64 && (op.constant as i128) <= range.hi;
+            let neg_val: i128 = (op.constant as i128) - 18446744073709551616i128;
+            let neg_ok: bool = op.constant_high == 18446744073709551615u64 && neg_val >= range.lo && neg_val < 0i128;
+            transition {
+                pos_ok -> ScalarInterval {
+                        valid: true,
+                        lo: op.constant as i128,
+                        hi: op.constant as i128,
+                        ty: ty
+                    },
+                neg_ok -> ScalarInterval { valid: true, lo: neg_val, hi: neg_val, ty: ty },
+                _ -> invalid
+            }
+        }
+    }
+}
+
+machine eval_add_interval(
+    left: ScalarInterval,
+    right: ScalarInterval,
+    ty: |scalar|::ScalarType,
+    saturating: bool
+) -> ScalarInterval {
+    let range: ScalarInterval = full_range(ty);
+    transition {
+        !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> range,
+        left.lo < -SAFE_ADD_BOUND || left.lo > SAFE_ADD_BOUND || left.hi < -SAFE_ADD_BOUND || left.hi > SAFE_ADD_BOUND || right.lo < -SAFE_ADD_BOUND || right.lo > SAFE_ADD_BOUND || right.hi < -SAFE_ADD_BOUND || right.hi > SAFE_ADD_BOUND ->
+            range,
+        _ -> {
+            let lo: i128 = left.lo + right.lo;
+            let hi: i128 = left.hi + right.hi;
+            transition {
+                saturating ->
+                    ScalarInterval {
+                        valid: true,
+                        lo: interval_min(range.hi, interval_max(range.lo, lo)),
+                        hi: interval_min(range.hi, interval_max(range.lo, hi)),
+                        ty: ty
+                    },
+                lo >= range.lo && hi <= range.hi -> ScalarInterval { valid: true, lo: lo, hi: hi, ty: ty },
+                _ -> range
+            }
+        }
+    }
+}
+
+machine eval_sub_interval(
+    left: ScalarInterval,
+    right: ScalarInterval,
+    ty: |scalar|::ScalarType,
+    saturating: bool
+) -> ScalarInterval {
+    let range: ScalarInterval = full_range(ty);
+    transition {
+        !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> range,
+        left.lo < -SAFE_ADD_BOUND || left.lo > SAFE_ADD_BOUND || left.hi < -SAFE_ADD_BOUND || left.hi > SAFE_ADD_BOUND || right.lo < -SAFE_ADD_BOUND || right.lo > SAFE_ADD_BOUND || right.hi < -SAFE_ADD_BOUND || right.hi > SAFE_ADD_BOUND ->
+            range,
+        _ -> {
+            let lo: i128 = left.lo - right.hi;
+            let hi: i128 = left.hi - right.lo;
+            transition {
+                saturating ->
+                    ScalarInterval {
+                        valid: true,
+                        lo: interval_min(range.hi, interval_max(range.lo, lo)),
+                        hi: interval_min(range.hi, interval_max(range.lo, hi)),
+                        ty: ty
+                    },
+                lo >= range.lo && hi <= range.hi -> ScalarInterval { valid: true, lo: lo, hi: hi, ty: ty },
+                _ -> range
+            }
+        }
+    }
+}
+
+machine eval_mul_interval(
+    left: ScalarInterval,
+    right: ScalarInterval,
+    ty: |scalar|::ScalarType,
+    saturating: bool
+) -> ScalarInterval {
+    let range: ScalarInterval = full_range(ty);
+    transition {
+        !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> range,
+        left.lo < -SAFE_MUL_BOUND || left.lo > SAFE_MUL_BOUND || left.hi < -SAFE_MUL_BOUND || left.hi > SAFE_MUL_BOUND || right.lo < -SAFE_MUL_BOUND || right.lo > SAFE_MUL_BOUND || right.hi < -SAFE_MUL_BOUND || right.hi > SAFE_MUL_BOUND ->
+            range,
+        _ -> {
+            let p0: i128 = left.lo * right.lo;
+            let p1: i128 = left.lo * right.hi;
+            let p2: i128 = left.hi * right.lo;
+            let p3: i128 = left.hi * right.hi;
+            let lo: i128 = interval_min(interval_min(p0, p1), interval_min(p2, p3));
+            let hi: i128 = interval_max(interval_max(p0, p1), interval_max(p2, p3));
+            transition {
+                saturating ->
+                    ScalarInterval {
+                        valid: true,
+                        lo: interval_min(range.hi, interval_max(range.lo, lo)),
+                        hi: interval_min(range.hi, interval_max(range.lo, hi)),
+                        ty: ty
+                    },
+                lo >= range.lo && hi <= range.hi -> ScalarInterval { valid: true, lo: lo, hi: hi, ty: ty },
+                _ -> range
+            }
+        }
+    }
+}
+
+machine eval_shift_left_interval(
+    left: ScalarInterval,
+    right: ScalarInterval,
+    ty: |scalar|::ScalarType
+) -> ScalarInterval {
+    let range: ScalarInterval = full_range(ty);
+    transition {
+        !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) -> range,
+        ty.signed || ty.width == 0u16 || ty.width > 64u16 -> range,
+        left.lo < 0i128 || left.hi < left.lo || left.hi > range.hi || range.hi < 0i128 || range.hi > 18446744073709551615i128 || left.hi > 18446744073709551615i128 ->
+            range,
+        right.lo < 0i128 || right.hi < right.lo || right.hi >= (ty.width as i128) -> range,
+        _ -> {
+            let max_u: u64 = range.hi as u64;
+            let lo_u: u64 = left.lo as u64;
+            let hi_u: u64 = left.hi as u64;
+            let s_lo: u64 = (right.lo as u64) & 63u64;
+            let s_hi: u64 = (right.hi as u64) & 63u64;
+            transition hi_u <= (max_u >> s_hi) {
+                true -> ScalarInterval {
+                        valid: true,
+                        lo: (lo_u <<% s_lo) as i128,
+                        hi: (hi_u <<% s_hi) as i128,
+                        ty: ty
+                    },
+                false -> range
+            }
+        }
+    }
+}
+
+machine eval_shift_right_interval(
+    left: ScalarInterval,
+    right: ScalarInterval,
+    ty: |scalar|::ScalarType
+) -> ScalarInterval {
+    let range: ScalarInterval = full_range(ty);
+    transition {
+        !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) -> range,
+        ty.width == 0u16 || ty.width > 64u16 -> range,
+        left.lo < 0i128 || left.hi < left.lo || left.hi > range.hi || left.hi > 18446744073709551615i128 -> range,
+        right.lo < 0i128 || right.hi < right.lo || right.hi >= (ty.width as i128) -> range,
+        _ -> {
+            let lo_u: u64 = left.lo as u64;
+            let hi_u: u64 = left.hi as u64;
+            let s_lo: u64 = (right.lo as u64) & 63u64;
+            let s_hi: u64 = (right.hi as u64) & 63u64;
+            ScalarInterval {
+                valid: true,
+                lo: (lo_u >> s_hi) as i128,
+                hi: (hi_u >> s_lo) as i128,
+                ty: ty
+            }
+        }
+    }
+}
+
+machine eval_div_interval(
+    left: ScalarInterval,
+    right: ScalarInterval,
+    ty: |scalar|::ScalarType
+) -> ScalarInterval {
+    let range: ScalarInterval = full_range(ty);
+    transition {
+        !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> range,
+        left.lo < 0i128 || left.hi < left.lo || left.hi > range.hi || left.hi > 18446744073709551615i128 -> range,
+        right.lo <= 0i128 || right.hi < right.lo || right.hi > range.hi || right.hi > 18446744073709551615i128 -> range,
+        _ -> {
+            let lo_u: u64 = left.lo as u64;
+            let hi_u: u64 = left.hi as u64;
+            let d_lo: u64 = right.lo as u64;
+            let d_hi: u64 = right.hi as u64;
+            ScalarInterval {
+                valid: true,
+                lo: (lo_u / d_hi) as i128,
+                hi: (hi_u / d_lo) as i128,
+                ty: ty
+            }
+        }
+    }
+}
+
+machine eval_rem_interval(
+    left: ScalarInterval,
+    right: ScalarInterval,
+    ty: |scalar|::ScalarType
+) -> ScalarInterval {
+    let range: ScalarInterval = full_range(ty);
+    transition {
+        !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> range,
+        left.lo < 0i128 || left.hi < left.lo || left.hi > range.hi -> range,
+        right.lo <= 0i128 || right.hi < right.lo || right.hi > range.hi || right.hi > SAFE_ADD_BOUND -> range,
+        _ -> ScalarInterval {
+                valid: true,
+                lo: 0i128,
+                hi: interval_min(left.hi, right.hi - 1i128),
+                ty: ty
+            }
+    }
+}
+
+machine eval_trapping_interval(
+    sub_tag: u8,
+    left: ScalarInterval,
+    right: ScalarInterval,
+    ty: |scalar|::ScalarType
+) -> ScalarInterval {
+    let range: ScalarInterval = full_range(ty);
+    transition {
+        !range.valid -> range,
+        sub_tag == |sop_enc|::TRAPPING_ADD -> eval_add_interval(left, right, ty, true),
+        sub_tag == |sop_enc|::TRAPPING_SUBTRACT -> eval_sub_interval(left, right, ty, true),
+        sub_tag == |sop_enc|::TRAPPING_MULTIPLY -> eval_mul_interval(left, right, ty, true),
+        sub_tag == |sop_enc|::TRAPPING_DIVIDE -> eval_div_interval(left, right, ty),
+        sub_tag == |sop_enc|::TRAPPING_REMAINDER -> eval_rem_interval(left, right, ty),
+        sub_tag == |sop_enc|::TRAPPING_SHIFT_LEFT -> eval_shift_left_interval(left, right, ty),
+        sub_tag == |sop_enc|::TRAPPING_SHIFT_RIGHT -> eval_shift_right_interval(left, right, ty),
+        sub_tag == |sop_enc|::TRAPPING_CONVERT && left.valid -> {
+            let lo: i128 = interval_max(left.lo, range.lo);
+            let hi: i128 = interval_min(left.hi, range.hi);
+            transition lo <= hi {
+                true -> ScalarInterval { valid: true, lo: lo, hi: hi, ty: ty },
+                false -> range
+            }
+        },
+        _ -> range
+    }
+}

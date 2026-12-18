@@ -2121,6 +2121,19 @@ public machine test_unit_call_sites(
     bufs.input.ops[2].constant = 10;
     check_calls(bufs, false);
     bufs.input.ops[2].constant = 9;
+    // Reuse the same checked call sites but derive the second argument.
+    // The first actual still fits when the second changes from 8 to 10.
+    let literal: |scalar|::ScalarOperation = bufs.input.ops[2];
+    bufs.input.ops[2].kind = |scalar|::WRAPPING_INTEGER_ADD;
+    bufs.input.ops[2].constant = 0;
+    bufs.input.ops[2].left = 1;
+    bufs.input.ops[2].right = 1;
+    bufs.input.ops[0].constant = 4;
+    check_calls(bufs, true);
+    bufs.input.ops[0].constant = 5;
+    check_calls(bufs, false);
+    bufs.input.ops[0].constant = 7;
+    bufs.input.ops[2] = literal;
     bufs.input.ops[3].requirements.first = 1;
     check_calls(bufs, false);
     bufs.input.ops[3].requirements.first = 2;

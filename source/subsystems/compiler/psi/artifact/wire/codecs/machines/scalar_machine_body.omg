@@ -5,6 +5,7 @@ use codecs/layout/record_inputs.omg as inputs;
 // Canonical Terminal Machine, BlockRow, OperationRow and Contract for an
 // unranked scalar control-flow graph.
 use codecs/machines/scalar_requirements.omg as conditions;
+use codecs/machines/scalar_intervals.omg as ranges;
 use codecs/structural/structural_operation_encode.omg as structural;
 use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as checked;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
@@ -259,6 +260,8 @@ public data RuntimeIndex [copy] {
 }
 
 public data ScalarOperation [copy] {
+    // Derived only after checking operand visibility. Never read from the wire.
+    result_interval: |ranges|::ScalarInterval;
     runtime_index: RuntimeIndex;
     id: u64;
     result: ScalarValue;
@@ -4809,7 +4812,7 @@ public machine read_with_records(
         locals.ordered && !ordered_homes(table, body.first_block, body.entry_block, body.block_count) -> body,
         !signature(bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @locals, records, @mutable body) -> body,
         !prepare_flow(table, @mutable body) || (locals.count != 0 && body.cyclic) -> body,
-        body.operation_count > operations.length -> body,
+        body.operation_count > operations.length || body.parameter_count > parameters.length -> body,
         locals.count != 0 && !check_array_reads(parameters, table, @body, @mutable operations[..body.operation_count], @mutable arrays, 0) -> body,
         !check_values(bytes, @locals, table, @body, parameters, operations, arguments, native_admission, 0) -> body,
         tails.count != 0 && body.layout.parameters.span.count != 0 -> body,
@@ -4817,6 +4820,10 @@ public machine read_with_records(
         body.result_bound.present && (locals.count != 0 || !proves_normal_bound(@body, table, parameters, operations)) -> body,
         !validate_tails(table, @body, parameters, @tails, machine_id, heads) -> body,
         _ -> {
+            match body.call_obligation_count != 0 {
+                true -> derive_call_ranges(bytes, body.requirements, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], 0),
+                false -> {}
+            };
             body.layout.array_storage = arrays.storage;
             body.tail_count = tails.count;
             body.ok = true;
@@ -5110,6 +5117,7 @@ public machine call_at(
             ) && proves_call(
                 bytes,
                 caller.requirements,
+                @params[..caller.parameter_count],
                 callee.requirements,
                 @expected[..callee.parameter_count],
                 @arguments[ops[op_index].argument_start..],
@@ -5173,12 +5181,133 @@ machine argument_types(
     }
 }
 
-// Direct arguments have passed the same visibility and carrier checks as
-// every other call. A constant supplies its bits, a forwarded value keeps
-// its SSA identity so only the matching caller premise can discharge it.
+// The reader has checked SSA identity and dominance. Propagate only
+// unconditional facts. A block argument or an opaque call result cannot
+// inherit the interval of any one predecessor or possible target.
+machine derive_call_ranges(
+    bytes: @[u8],
+    caller: |conditions|::Conditions,
+    params: @[ScalarValue],
+    ops: @mutable [ScalarOperation],
+    index: u64
+)
+    requires index <= ops.length
+    terminates by ops.length - index
+{
+    transition index < ops.length {
+        false -> {},
+        true -> {
+            let op: ScalarOperation = ops[index];
+            let left: |ranges|::ScalarInterval = operand_range(bytes, caller, params, @ops[..index], op.left);
+            let right: |ranges|::ScalarInterval = operand_range(bytes, caller, params, @ops[..index], op.right);
+            let ty: ScalarType = op.result.scalar_type;
+            ops[index].result_interval = match {
+                op.kind == INTEGER_CONSTANT -> literal_range(op.constant, ty),
+                native_checked_integer(op.kind) -> |ranges|::structural(op.kind, 0, left, right, ty),
+                op.kind == |structural|::OP_TRAPPING_INTEGER && op.constant <= 255 -> |ranges|::structural(op.kind, op.constant as u8, left, right, ty),
+                _ -> |ranges|::leaf(op, left, right)
+            };
+            derive_call_ranges(bytes, caller, params, ops, index + 1)
+        }
+    }
+}
+
+machine integer_literal(
+    bits: u64,
+    signed: bool
+) -> i128 {
+    match signed && bits > 9223372036854775807u64 {
+        true -> (bits as i128) - 18446744073709551616i128,
+        false -> bits as i128
+    }
+}
+
+machine literal_range(
+    bits: u64,
+    ty: ScalarType
+) -> |ranges|::ScalarInterval {
+    let value: i128 = integer_literal(bits, ty.signed);
+    let range: |ranges|::ScalarInterval = |ranges|::full_range(ty);
+    |ranges|::ScalarInterval {
+        valid: range.valid && value >= range.lo && value <= range.hi,
+        lo: value,
+        hi: value,
+        ty: ty
+    }
+}
+
+machine operand_range(
+    bytes: @[u8],
+    caller: |conditions|::Conditions,
+    params: @[ScalarValue],
+    prior: @[ScalarOperation],
+    id: u64
+) -> |ranges|::ScalarInterval {
+    let source: u64 = match id == 0 {
+        true -> prior.length,
+        false -> producer(prior, prior.length, id)
+    };
+    transition {
+        id == 0 -> |ranges|::ScalarInterval { .. },
+        source < prior.length -> prior[source].result_interval,
+        _ -> {
+            let ty: ScalarType = parameter_type(params, params.length, id);
+            narrow(bytes, caller, id, |ranges|::full_range(ty))
+        }
+    }
+
+    machine narrow(
+        bytes: @[u8],
+        facts: |conditions|::Conditions,
+        id: u64,
+        range: |ranges|::ScalarInterval
+    ) -> |ranges|::ScalarInterval
+        terminates by facts.count
+    {
+        transition !range.valid || facts.count == 0 {
+            true -> range,
+            false -> {
+                mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: facts.offset };
+                let fact: |conditions|::Comparison = |conditions|::read(bytes, @mutable pos);
+                let next: |ranges|::ScalarInterval = match {
+                    fact.width != range.ty.width || fact.signed != range.ty.signed -> range,
+                    fact.left.id == id && fact.right.id == 0 -> |ranges|::constrain(range, fact.relation, true, integer_literal(fact.right.bits, fact.signed)),
+                    fact.right.id == id && fact.left.id == 0 -> |ranges|::constrain(range, fact.relation, false, integer_literal(fact.left.bits, fact.signed)),
+                    _ -> range
+                };
+                narrow(bytes, |conditions|::Conditions { offset: pos.offset, count: facts.count - 1 }, id, next)
+            }
+        }
+    }
+}
+
+machine satisfies_range(
+    bytes: @[u8],
+    caller: |conditions|::Conditions,
+    params: @[ScalarValue],
+    prior: @[ScalarOperation],
+    goal: |conditions|::Comparison
+) -> bool {
+    let ty: ScalarType = match goal.signed {
+        true -> signed_type(goal.width),
+        false -> unsigned_type(goal.width)
+    };
+    let left: |ranges|::ScalarInterval = match goal.left.id == 0 {
+        true -> literal_range(goal.left.bits, ty),
+        false -> operand_range(bytes, caller, params, prior, goal.left.id)
+    };
+    let right: |ranges|::ScalarInterval = match goal.right.id == 0 {
+        true -> literal_range(goal.right.bits, ty),
+        false -> operand_range(bytes, caller, params, prior, goal.right.id)
+    };
+    goal.left.ok && goal.right.ok && same_type(left.ty, ty) && |ranges|::satisfy(left, right, goal.left.id != 0 && goal.left.id == goal.right.id, goal.relation)
+}
+
+// Substitute at this invocation before proving each requirement.
 machine proves_call(
     bytes: @[u8],
     caller: |conditions|::Conditions,
+    caller_params: @[ScalarValue],
     callee: |conditions|::Conditions,
     params: @[ScalarValue],
     args: @[u64],
@@ -5194,9 +5323,10 @@ machine proves_call(
             mutable goal: |conditions|::Comparison = |conditions|::read(bytes, @mutable pos);
             goal.left = actual(goal.left, params, args, ops, at, params.length);
             goal.right = actual(goal.right, params, args, ops, at, params.length);
-            transition |conditions|::proved(bytes, caller, goal) {
+            transition |conditions|::proved(bytes, caller, goal) || (at <= ops.length && satisfies_range(bytes, caller, caller_params, @ops[..at], goal)) {
                 false -> false,
-                true -> proves_call(bytes, caller, |conditions|::Conditions { offset: pos.offset, count: callee.count - 1 }, params, args, ops, at)
+                true ->
+                    proves_call(bytes, caller, caller_params, |conditions|::Conditions { offset: pos.offset, count: callee.count - 1 }, params, args, ops, at)
             }
         }
     }
