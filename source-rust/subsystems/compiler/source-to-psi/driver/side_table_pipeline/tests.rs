@@ -6841,3 +6841,39 @@ public machine main() -> u64 {
         "expected postcondition refusal for irrefutable subject binding negative twin"
     );
 }
+
+#[test]
+fn mixed_sum_case_and_guarded_wildcard_match_twins() {
+    let positive = r#"
+data Mode [copy] {
+    case Fast(level: u64);
+    case Safe;
+    case Off;
+}
+
+machine score(mode: Mode, boost: bool) -> u64 ensures result > 0u64 {
+    match mode {
+        Mode::Fast { level } -> match level > 0u64 { true -> level, false -> 1u64 },
+        _ if boost -> 10u64,
+        _ -> 2u64
+    }
+}
+
+public machine main() -> u64 {
+    score(Mode::Safe, true)
+}
+"#;
+    check_additive_pipeline(positive).unwrap_or_else(|errors| {
+        panic!("sum match mixing case arms and guarded wildcard must pass: {errors:?}")
+    });
+
+    // Negative twin: returning 0 in the guarded wildcard arm must still fail the postcondition.
+    let negative = positive.replace("_ if boost -> 10u64,", "_ if boost -> 0u64,");
+    let errors = check_additive_pipeline(&negative)
+        .err()
+        .expect("violated postcondition in guarded wildcard arm must be rejected");
+    assert!(
+        !errors.is_empty(),
+        "expected postcondition refusal for mixed sum match negative twin"
+    );
+}
