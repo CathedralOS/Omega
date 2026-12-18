@@ -12,6 +12,18 @@ public machine reach_from(
     |cg|::reach_from(adj_masks, count, start_mask)
 }
 
+public machine csr_validate_control_graph(
+    sorted_block_ids: @[u64],
+    entry_id: u64,
+    target_offsets: @[u64],
+    target_slots: @[u64],
+    block_count: u64,
+    reached: @mutable [bool],
+    pending_stack: @mutable [u64]
+) -> u32 {
+    |cg|::csr_validate_control_graph(sorted_block_ids, entry_id, target_offsets, target_slots, block_count, reached, pending_stack)
+}
+
 public machine classify_invocation_on_return(
     summary: |cg|::BeforeInvocation
 ) -> u32 {
