@@ -5,6 +5,14 @@ public trait AdmitCallingPolicySelectionTests {
         crashes? Trap;
 }
 
+public data AdmitCallingPolicySelectionTestFn = machine() crashes? Trap;
+
+public machine run_admit_calling_policy_selection_test<const Test: AdmitCallingPolicySelectionTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     condition: bool
 )

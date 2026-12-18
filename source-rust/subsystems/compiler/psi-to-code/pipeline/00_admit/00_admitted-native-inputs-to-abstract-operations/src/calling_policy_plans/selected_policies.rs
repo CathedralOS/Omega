@@ -493,8 +493,19 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
             retained,
         )?;
         for application in &settled.applications {
-            if !calling_applications.contains(application) {
+            let first = calling_application_by_abi.partition_point(|&existing_index| {
+                calling_applications[existing_index].abi < application.abi
+            });
+            let exists = calling_application_by_abi[first..]
+                .iter()
+                .take_while(|&&existing_index| {
+                    calling_applications[existing_index].abi == application.abi
+                })
+                .any(|&existing_index| &calling_applications[existing_index] == application);
+            if !exists {
+                let next_index = calling_applications.len();
                 calling_applications.push(application.clone());
+                calling_application_by_abi.insert(first, next_index);
             }
         }
         Ok::<_, Vec<Diagnostic>>((calling_applications, settled))

@@ -22,7 +22,9 @@ fn selected_intrinsic_provenance<'a>(
         .enumerate()
         .map(|(position, plan)| (plan.name.as_str(), position))
         .collect::<Vec<_>>();
-    original_order.sort_unstable_by_key(|(name, _)| *name);
+    if !original_order.is_sorted_by_key(|(name, _)| *name) {
+        original_order.sort_unstable_by_key(|(name, _)| *name);
+    }
     let direct_leaves = &proposal.providers().direct_boundary_leaves;
     let mut direct_leaf_order: Option<Vec<(&str, usize)>> = None;
     selection
@@ -60,7 +62,9 @@ fn selected_intrinsic_provenance<'a>(
                     .enumerate()
                     .map(|(position, leaf)| (leaf.plan.name.as_str(), position))
                     .collect::<Vec<_>>();
-                order.sort_unstable_by_key(|(name, _)| *name);
+                if !order.is_sorted_by_key(|(name, _)| *name) {
+                    order.sort_unstable_by_key(|(name, _)| *name);
+                }
                 order
             });
             let leaf_first = leaf_order.partition_point(|(name, _)| *name < plan.name.as_str());
@@ -148,11 +152,19 @@ pub(super) fn bind(
         }
         direct_demands.push(name);
     }
-    demand_names.sort_unstable();
-    demand_names.dedup();
+    if demand_names.len() > 1 {
+        if !demand_names.is_sorted() {
+            demand_names.sort_unstable();
+        }
+        demand_names.dedup();
+    }
     let mut demands: Vec<String> = demand_names.into_iter().map(str::to_owned).collect();
-    direct_demands.sort_unstable();
-    direct_demands.dedup();
+    if direct_demands.len() > 1 {
+        if !direct_demands.is_sorted() {
+            direct_demands.sort_unstable();
+        }
+        direct_demands.dedup();
+    }
     let mut direct = Vec::new();
     let mut external_bindings = proposal.providers().external_bindings.clone();
     if !direct_demands.is_empty() {
@@ -223,6 +235,7 @@ pub(super) fn bind(
         artifact.view(),
         &proposal.providers().direct_boundary_leaves,
     )?;
+    let mut demands_changed = false;
     for identity in &mut demands {
         let replacement = {
             let selected = selection.selected_requirement_identity(identity);
@@ -230,10 +243,15 @@ pub(super) fn bind(
         };
         if let Some(replacement) = replacement {
             *identity = replacement;
+            demands_changed = true;
         }
     }
-    demands.sort_unstable();
-    demands.dedup();
+    if demands_changed && demands.len() > 1 {
+        if !demands.is_sorted() {
+            demands.sort_unstable();
+        }
+        demands.dedup();
+    }
     if std::env::var_os("OMEGA_TRACE_NATIVE_BOUNDARY").is_some() {
         // A missing settlement can originate before native admission. Show
         // the retained choices without changing which boundaries are used.

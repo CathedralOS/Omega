@@ -37,7 +37,9 @@ pub fn prepare_program(
         .filter(|(index, _)| program.scope().reach().contains_candidate_position(*index))
         .map(|(_, row)| (row.boundary, row.candidate))
         .collect::<Vec<_>>();
-    candidates.sort_unstable_by_key(|(slot, _)| *slot);
+    if !candidates.is_sorted_by_key(|(slot, _)| *slot) {
+        candidates.sort_unstable_by_key(|(slot, _)| *slot);
+    }
     if let Some(failure) = psi_provider_selections::invocation_progress_failure(
         artifact.view(),
         root.semantic_entry(),
@@ -84,7 +86,9 @@ pub fn prepare_callable<'a>(
             .filter(|(index, _)| scope.reach().contains_candidate_position(*index))
             .map(|(_, row)| (row.boundary, row.candidate))
             .collect::<Vec<_>>();
-        candidates.sort_unstable_by_key(|(slot, _)| *slot);
+        if !candidates.is_sorted_by_key(|(slot, _)| *slot) {
+            candidates.sort_unstable_by_key(|(slot, _)| *slot);
+        }
         if let Some(failure) = psi_provider_selections::invocation_progress_failure(
             artifact.view(),
             entry_machine,

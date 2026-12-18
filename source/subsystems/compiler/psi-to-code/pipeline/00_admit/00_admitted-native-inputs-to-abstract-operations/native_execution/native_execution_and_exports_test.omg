@@ -5,6 +5,14 @@ public trait AdmitNativeExecutionAndExportsTests {
         crashes? Trap;
 }
 
+public data AdmitNativeExecutionAndExportsTestFn = machine() crashes? Trap;
+
+public machine run_admit_native_execution_and_exports_test<const Test: AdmitNativeExecutionAndExportsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     condition: bool
 )
