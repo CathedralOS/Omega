@@ -1,3 +1,5 @@
+use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as hr_wire;
+use {build_host_requests}/dependency_options.omg as hr_options;
 use file_result.omg;
 use filesystem_and_bindings_dispatch.omg;
 use network_and_files.omg;
@@ -582,4 +584,319 @@ public machine test_wired_all_host_results_entrypoints()
         timeout_case: 40u64
     };
     require_true(|hr_ep|::hr_select_run_status_case(shape, 0u8) == 10u64);
+}
+
+machine poison_u64_slice(
+    dst: @mutable [u64],
+    val: u64,
+    idx: u64
+)
+    requires idx <= dst.length
+    terminates by dst.length - idx
+{
+    transition idx == dst.length {
+        true -> {},
+        false -> {
+            dst[idx] = val;
+            poison_u64_slice(dst, val, idx + 1u64)
+        }
+    }
+}
+
+machine fill_large_service_catalog_inputs(
+    rows: @mutable [|hr_wire|::ServiceDeclarationRow],
+    parents: @mutable [u64],
+    idx: u64
+)
+    requires rows.length == 160u64 && parents.length == 300u64
+    requires idx <= 160u64
+    terminates by 160u64 - idx
+{
+    transition idx == 160u64 {
+        true -> {},
+        false -> {
+            let sid: u64 = 1000u64 + idx * 7u64;
+            let ident: u32 = ((160u64 - idx) * 3u64) as u32;
+            match idx < 140u64 {
+                true -> {
+                    let pstart: u64 = idx * 2u64;
+                    rows[idx] = |hr_wire|::ServiceDeclarationRow {
+                        start: 0u64,
+                        end: 0u64,
+                        service_id: sid,
+                        identity: ident,
+                        parents_start: pstart,
+                        parents_count: 2u64
+                    };
+                    parents[pstart] = 1000u64 + ((idx * 37u64 + 13u64) % 160u64) * 7u64;
+                    parents[pstart + 1u64] = 1000u64 + ((idx * 53u64 + 7u64) % 160u64) * 7u64;
+                },
+                false -> {
+                    let pstart: u64 = 280u64 + (idx - 140u64);
+                    rows[idx] = |hr_wire|::ServiceDeclarationRow {
+                        start: 0u64,
+                        end: 0u64,
+                        service_id: sid,
+                        identity: ident,
+                        parents_start: pstart,
+                        parents_count: 1u64
+                    };
+                    parents[pstart] = 1000u64 + ((idx * 29u64 + 5u64) % 160u64) * 7u64;
+                }
+            };
+            fill_large_service_catalog_inputs(rows, parents, idx + 1u64)
+        }
+    }
+}
+
+machine verify_large_service_catalog_entries(
+    dst_ids: @[u64],
+    dst_services: @[|hr_options|::ServiceNode],
+    index_prime: @[u64],
+    index_exact: @[u64],
+    idx: u64
+)
+    requires dst_ids.length == 160u64 && dst_services.length == 160u64
+    requires idx <= 160u64
+    crashes? Trap
+    terminates by 160u64 - idx
+{
+    transition idx == 160u64 {
+        true -> {},
+        false -> {
+            let expected_ident: u32 = ((idx + 1u64) * 3u64) as u32;
+            let expected_sid: u64 = 1000u64 + (159u64 - idx) * 7u64;
+            require_true(dst_services[idx].identity_index == expected_ident);
+            require_true(dst_ids[idx] == expected_sid);
+            require_true(|hr_ep|::hr_service_catalog_identity_slices(dst_ids, dst_services, expected_sid) == expected_ident);
+            require_true(|hr_ep|::hr_service_catalog_lookup_slot_indexed(dst_ids, index_prime, expected_sid) == idx);
+            require_true(|hr_ep|::hr_service_catalog_identity_indexed(dst_ids, dst_services, index_prime, expected_sid) == expected_ident);
+            require_true(|hr_ep|::hr_service_catalog_lookup_slot_indexed(dst_ids, index_exact, expected_sid) == idx);
+            require_true(|hr_ep|::hr_service_catalog_identity_indexed(dst_ids, dst_services, index_exact, expected_sid) == expected_ident);
+            verify_large_service_catalog_entries(dst_ids, dst_services, index_prime, index_exact, idx + 1u64)
+        }
+    }
+}
+
+machine verify_resolved_parents_loop(
+    dst_ids: @[u64],
+    raw_parents: @[u64],
+    dst_parents: @[u64],
+    idx: u64
+)
+    requires raw_parents.length == dst_parents.length
+    requires idx <= raw_parents.length
+    crashes? Trap
+    terminates by raw_parents.length - idx
+{
+    transition idx == raw_parents.length {
+        true -> {},
+        false -> {
+            let slot_idx: u64 = dst_parents[idx];
+            match slot_idx < dst_ids.length {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    require_true(dst_ids[slot_idx] == raw_parents[idx]);
+                }
+            };
+            verify_resolved_parents_loop(dst_ids, raw_parents, dst_parents, idx + 1u64)
+        }
+    }
+}
+
+public machine test_service_catalog_unbounded_slices_and_id_index()
+    satisfies BuildEvaluationHostResultsTests::run
+    crashes? Trap
+{
+    // 1. Scale beyond legacy Catalog fixed caps (160 services > 128, 300 parents > 256)
+    //    with reverse-ordered identities exercising O(N log N) heapsort and O(P log N) resolution.
+    mutable rows: [|hr_wire|::ServiceDeclarationRow; 160];
+    mutable raw_parents: [u64; 300];
+    fill_large_service_catalog_inputs(@mutable rows[..], @mutable raw_parents[..], 0u64);
+
+    mutable dst_ids: [u64; 160];
+    mutable dst_services: [|hr_options|::ServiceNode; 160];
+    mutable dst_parents: [u64; 300];
+    require_true(|hr_ep|::hr_service_catalog_load_into(
+        @rows[..],
+        @raw_parents[..],
+        1000u64,
+        @mutable dst_ids[..],
+        @mutable dst_services[..],
+        @mutable dst_parents[..]
+    ));
+
+    // 2. Build open-addressed ID indexes on dirty prime (199) and exact 100%-load (160) scratch.
+    mutable index_prime: [u64; 199];
+    poison_u64_slice(@mutable index_prime[..], 999999u64, 0u64);
+    require_true(|hr_ep|::hr_service_catalog_build_id_index(@dst_ids[..], @mutable index_prime[..]));
+
+    mutable index_exact: [u64; 160];
+    poison_u64_slice(@mutable index_exact[..], 777777u64, 0u64);
+    require_true(|hr_ep|::hr_service_catalog_build_id_index(@dst_ids[..], @mutable index_exact[..]));
+
+    verify_large_service_catalog_entries(@dst_ids[..], @dst_services[..], @index_prime[..], @index_exact[..], 0u64);
+    verify_resolved_parents_loop(@dst_ids[..], @raw_parents[..], @dst_parents[..], 0u64);
+
+    // Absent & zero service IDs return sentinel / 0 on both prime and 100%-load tables.
+    require_true(|hr_ep|::hr_service_catalog_lookup_slot_indexed(@dst_ids[..], @index_prime[..], 0u64) == 160u64);
+    require_true(|hr_ep|::hr_service_catalog_lookup_slot_indexed(@dst_ids[..], @index_prime[..], 999999u64) == 160u64);
+    require_true(|hr_ep|::hr_service_catalog_identity_indexed(@dst_ids[..], @dst_services[..], @index_prime[..], 999999u64) == 0u32);
+    require_true(|hr_ep|::hr_service_catalog_lookup_slot_indexed(@dst_ids[..], @index_exact[..], 999999u64) == 160u64);
+    require_true(|hr_ep|::hr_service_catalog_identity_indexed(@dst_ids[..], @dst_services[..], @index_exact[..], 999999u64) == 0u32);
+
+    // 3. Exact parity with legacy Catalog::load and Catalog::identity.
+    let small_rows: [|hr_wire|::ServiceDeclarationRow; 3] = [
+        |hr_wire|::ServiceDeclarationRow {
+            start: 0u64,
+            end: 0u64,
+            service_id: 10u64,
+            identity: 30u32,
+            parents_start: 0u64,
+            parents_count: 1u64
+        },
+        |hr_wire|::ServiceDeclarationRow {
+            start: 0u64,
+            end: 0u64,
+            service_id: 20u64,
+            identity: 10u32,
+            parents_start: 1u64,
+            parents_count: 0u64
+        },
+        |hr_wire|::ServiceDeclarationRow {
+            start: 0u64,
+            end: 0u64,
+            service_id: 30u64,
+            identity: 20u32,
+            parents_start: 1u64,
+            parents_count: 1u64
+        }
+    ];
+    let small_parents: [u64; 2] = [20u64, 10u64];
+    mutable legacy_cat: |hr_sc|::Catalog;
+    legacy_cat.count = 0u64;
+    legacy_cat.parent_count = 0u64;
+    require_true(|hr_sc|::load(@mutable legacy_cat, @small_rows[..], @small_parents[..], 64u64));
+
+    mutable small_ids: [u64; 3];
+    mutable small_svcs: [|hr_options|::ServiceNode; 3];
+    mutable small_out_parents: [u64; 2];
+    require_true(|hr_ep|::hr_service_catalog_load_into(
+        @small_rows[..],
+        @small_parents[..],
+        64u64,
+        @mutable small_ids[..],
+        @mutable small_svcs[..],
+        @mutable small_out_parents[..]
+    ));
+    require_true(legacy_cat.count == 3u64 && legacy_cat.parent_count == 2u64);
+    require_true(legacy_cat.ids[0u64] == small_ids[0u64] && small_ids[0u64] == 20u64);
+    require_true(legacy_cat.ids[1u64] == small_ids[1u64] && small_ids[1u64] == 30u64);
+    require_true(legacy_cat.ids[2u64] == small_ids[2u64] && small_ids[2u64] == 10u64);
+    require_true(legacy_cat.parents[0u64] == small_out_parents[0u64] && small_out_parents[0u64] == 0u64);
+    require_true(legacy_cat.parents[1u64] == small_out_parents[1u64] && small_out_parents[1u64] == 2u64);
+    require_true(|hr_ep|::hr_service_catalog_identity(@legacy_cat, 10u64) == 30u32);
+    require_true(|hr_ep|::hr_service_catalog_identity_slices(@small_ids[..], @small_svcs[..], 10u64) == 30u32);
+
+    // 4. Fail-closed negative twins.
+    // 4a. Duplicate identity across distinct service IDs refused.
+    let dup_ident_rows: [|hr_wire|::ServiceDeclarationRow; 2] = [
+        |hr_wire|::ServiceDeclarationRow {
+            start: 0u64,
+            end: 0u64,
+            service_id: 10u64,
+            identity: 7u32,
+            parents_start: 0u64,
+            parents_count: 0u64
+        },
+        |hr_wire|::ServiceDeclarationRow {
+            start: 0u64,
+            end: 0u64,
+            service_id: 20u64,
+            identity: 7u32,
+            parents_start: 0u64,
+            parents_count: 0u64
+        }
+    ];
+    require_true(!|hr_ep|::hr_service_catalog_load_into(
+        @dup_ident_rows[..],
+        @small_parents[0u64..0u64],
+        64u64,
+        @mutable small_ids[..],
+        @mutable small_svcs[..],
+        @mutable small_out_parents[..]
+    ));
+
+    // 4b. Non-increasing service_id refused.
+    let unsorted_sid_rows: [|hr_wire|::ServiceDeclarationRow; 2] = [
+        |hr_wire|::ServiceDeclarationRow {
+            start: 0u64,
+            end: 0u64,
+            service_id: 20u64,
+            identity: 5u32,
+            parents_start: 0u64,
+            parents_count: 0u64
+        },
+        |hr_wire|::ServiceDeclarationRow {
+            start: 0u64,
+            end: 0u64,
+            service_id: 10u64,
+            identity: 6u32,
+            parents_start: 0u64,
+            parents_count: 0u64
+        }
+    ];
+    require_true(!|hr_ep|::hr_service_catalog_load_into(
+        @unsorted_sid_rows[..],
+        @small_parents[0u64..0u64],
+        64u64,
+        @mutable small_ids[..],
+        @mutable small_svcs[..],
+        @mutable small_out_parents[..]
+    ));
+
+    // 4c. Unknown parent service_id refused.
+    let bad_parents: [u64; 2] = [20u64, 999u64];
+    require_true(!|hr_ep|::hr_service_catalog_load_into(
+        @small_rows[..],
+        @bad_parents[..],
+        64u64,
+        @mutable small_ids[..],
+        @mutable small_svcs[..],
+        @mutable small_out_parents[..]
+    ));
+
+    // 4d. Undersized destination slices refused.
+    require_true(!|hr_ep|::hr_service_catalog_load_into(
+        @small_rows[..],
+        @small_parents[..],
+        64u64,
+        @mutable small_ids[0u64..2u64],
+        @mutable small_svcs[..],
+        @mutable small_out_parents[..]
+    ));
+    require_true(!|hr_ep|::hr_service_catalog_load_into(
+        @small_rows[..],
+        @small_parents[..],
+        64u64,
+        @mutable small_ids[..],
+        @mutable small_svcs[..],
+        @mutable small_out_parents[0u64..1u64]
+    ));
+
+    // 4e. Index build rejects undersized scratch, zero ID, and duplicate IDs.
+    mutable tiny_slots: [u64; 2];
+    require_true(!|hr_ep|::hr_service_catalog_build_id_index(@small_ids[..], @mutable tiny_slots[..]));
+    let dup_ids: [u64; 3] = [10u64, 20u64, 10u64];
+    mutable three_slots: [u64; 5];
+    require_true(!|hr_ep|::hr_service_catalog_build_id_index(@dup_ids[..], @mutable three_slots[..]));
+    let zero_ids: [u64; 2] = [10u64, 0u64];
+    require_true(!|hr_ep|::hr_service_catalog_build_id_index(@zero_ids[..], @mutable three_slots[..]));
+
+    // 4f. Corrupt index entry fails closed.
+    poison_u64_slice(@mutable three_slots[..], 99u64, 0u64);
+    require_true(|hr_ep|::hr_service_catalog_lookup_slot_indexed(@small_ids[..], @three_slots[..], 10u64) == 3u64);
+    require_true(|hr_ep|::hr_service_catalog_identity_indexed(@small_ids[..], @small_svcs[..], @three_slots[..], 10u64) == 0u32);
 }

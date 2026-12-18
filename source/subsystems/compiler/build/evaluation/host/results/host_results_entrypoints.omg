@@ -3,6 +3,8 @@
 // `filesystem_and_bindings_dispatch`, `network_and_files`,
 // `program_installation`, `program_result`, and `service_catalog`).
 
+use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as hr_wire;
+use {build_host_requests}/dependency_options.omg as hr_options;
 use binding_tickets.omg as hr_bt;
 use file_result.omg as hr_fr;
 use filesystem_and_bindings_dispatch.omg as hr_fs;
@@ -58,4 +60,47 @@ public machine hr_service_catalog_identity(
     service: u64
 ) -> u32 {
     |hr_sc|::identity(catalog, service)
+}
+
+public machine hr_service_catalog_load_into(
+    rows: @[|hr_wire|::ServiceDeclarationRow],
+    parents: @[u64],
+    identity_count: u64,
+    dst_ids: @mutable [u64],
+    dst_services: @mutable [|hr_options|::ServiceNode],
+    dst_parents: @mutable [u64]
+) -> bool {
+    |hr_sc|::load_into(rows, parents, identity_count, dst_ids, dst_services, dst_parents)
+}
+
+public machine hr_service_catalog_identity_slices(
+    ids: @[u64],
+    services: @[|hr_options|::ServiceNode],
+    service: u64
+) -> u32 {
+    |hr_sc|::identity_slices(ids, services, service)
+}
+
+public machine hr_service_catalog_build_id_index(
+    ids: @[u64],
+    index_slots: @mutable [u64]
+) -> bool {
+    |hr_sc|::build_id_index(ids, index_slots)
+}
+
+public machine hr_service_catalog_lookup_slot_indexed(
+    ids: @[u64],
+    index_slots: @[u64],
+    service: u64
+) -> u64 {
+    |hr_sc|::lookup_slot_indexed(ids, index_slots, service)
+}
+
+public machine hr_service_catalog_identity_indexed(
+    ids: @[u64],
+    services: @[|hr_options|::ServiceNode],
+    index_slots: @[u64],
+    service: u64
+) -> u32 {
+    |hr_sc|::identity_indexed(ids, services, index_slots, service)
 }
