@@ -1,0 +1,1136 @@
+// 1:1 port of `targets/isa-riscv64/selection/vector.rs`: RVV 1.0 VLA loop
+// element width mapping, place-alias resolution, map `vmacc.vv` fusion,
+// expression liveness, and strip-mined RVV 1.0 loop emission.
+
+use encoding.omg as enc;
+use binding.omg as bnd;
+use program.omg as prog;
+use selection/float.omg as fsel;
+use selection/integer.omg as isel;
+use selection/block.omg as bsel;
+
+// Maximum base-pointer GPRs (a0..a7) and RVV vector registers (v0..v31).
+public const MAX_RVV_PLACES: u64 = 8u64;
+public const MAX_RVV_VREGS: u64 = 32u64;
+
+// Additional selected operand kind for fixed RVV vector registers (`v0..v31`).
+public const REG_FIXED_VECTOR: u8 = 4u8;
+
+// RVV 1.0 selected operation tags extending `selection/integer.omg`.
+public const OP_VEC_SET_LENGTH: u8 = 35u8;
+public const OP_VEC_LOAD: u8 = 36u8;
+public const OP_VEC_STORE: u8 = 37u8;
+public const OP_VEC_BROADCAST_INT: u8 = 38u8;
+public const OP_VEC_BROADCAST_FLOAT: u8 = 39u8;
+public const OP_VEC_MOVE_FROM_SCALAR: u8 = 40u8;
+public const OP_VEC_MOVE_TO_SCALAR: u8 = 41u8;
+public const OP_VEC_BINARY: u8 = 42u8;
+
+// Place access kinds matching `PlaceAccessKind`.
+public const PLACE_ELEMENT_VIEW: u8 = 0u8;
+public const PLACE_BYTE_SEQUENCE: u8 = 1u8;
+public const PLACE_FIXED_ARRAY: u8 = 2u8;
+
+// Broadcast source kinds matching `BroadcastSource`.
+public const BCAST_INT_VALUE: u8 = 0u8;
+public const BCAST_INT_CONST: u8 = 1u8;
+public const BCAST_FLOAT_VALUE: u8 = 2u8;
+public const BCAST_FLOAT_CONST: u8 = 3u8;
+
+// Vector expression node kinds matching `VecExpr`.
+public const EXPR_LOAD: u8 = 0u8;
+public const EXPR_BROADCAST: u8 = 1u8;
+public const EXPR_BINARY: u8 = 2u8;
+public const EXPR_MACC: u8 = 3u8;
+
+// Vector loop output kinds matching `LoopOutput`.
+public const OUT_MAP: u8 = 0u8;
+public const OUT_REDUCE_ADD: u8 = 1u8;
+public const OUT_REDUCE_MACC: u8 = 2u8;
+
+public data RvVecElementWidthResult [copy] {
+    width: u8;
+    is_float: bool;
+    valid: bool;
+}
+
+public data RvPlaceAlias [copy] {
+    from_place: u64;
+    to_place: u64;
+}
+
+public data RvLoopPlace [copy] {
+    place_slot: u64;
+    access_kind: u8;
+    deref_view: bool;
+}
+
+public data RvBroadcastSource [copy] {
+    bits: i64;
+    value_id: u64;
+    kind: u8;
+}
+
+public data RvVecExpr [copy] {
+    index0: u64;
+    index1: u64;
+    index2: u64;
+    kind: u8;
+    op: u8;
+}
+
+public data RvLoopPlanHeader [copy] {
+    iv_id: u64;
+    limit_id: u64;
+    acc_id: u64;
+    loop_label_id: u64;
+    exit_label_id: u64;
+    dst_place_index: u64;
+    root_or_addend_expr: u64;
+    macc_left: u64;
+    macc_right: u64;
+    width: u8;
+    output_kind: u8;
+    acc_bits: u8;
+    iv_signed: bool;
+    acc_signed: bool;
+}
+
+machine fixed_int_reg(
+    reg: u8
+) -> |bnd|::RvRegSpec {
+    |bnd|::RvRegSpec { value_id: 0u64, kind: |bnd|::REG_FIXED_INT, reg_num: reg }
+}
+
+machine fixed_float_reg(
+    reg: u8
+) -> |bnd|::RvRegSpec {
+    |bnd|::RvRegSpec { value_id: 0u64, kind: |bnd|::REG_FIXED_FLOAT, reg_num: reg }
+}
+
+machine fixed_vec_reg(
+    reg: u8
+) -> |bnd|::RvRegSpec {
+    |bnd|::RvRegSpec { value_id: 0u64, kind: REG_FIXED_VECTOR, reg_num: reg }
+}
+
+machine value_reg(
+    value_id: u64
+) -> |bnd|::RvRegSpec {
+    |bnd|::RvRegSpec { value_id: value_id, kind: |bnd|::REG_VALUE, reg_num: 0u8 }
+}
+
+machine param_reg(
+    value_id: u64
+) -> |bnd|::RvRegSpec {
+    |bnd|::RvRegSpec {
+        value_id: value_id,
+        kind: |bsel|::REG_PARAMETER,
+        reg_num: 0u8
+    }
+}
+
+machine push_selected(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    inst: |bnd|::RvSelectedInst
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    transition count < out.length {
+        true -> {
+            out[count] = inst;
+            count + 1u64
+        },
+        _ -> count
+    }
+}
+
+machine make_selected(
+    op: u8,
+    dest: |bnd|::RvRegSpec,
+    left: |bnd|::RvRegSpec,
+    right: |bnd|::RvRegSpec,
+    imm: i64,
+    slot_index: u64,
+    aux0: u8,
+    aux1: u8
+) -> |bnd|::RvSelectedInst {
+    |bnd|::RvSelectedInst {
+        imm: imm,
+        slot_index: slot_index,
+        dest: dest,
+        left: left,
+        right: right,
+        third: fixed_int_reg(|enc|::RV_ZERO),
+        op: op,
+        aux0: aux0,
+        aux1: aux1,
+        aux2: 0u8
+    }
+}
+
+// 1:1 port of `selection/vector.rs::element_width_for_type`.
+public machine rv_vec_element_width_for_scalar(
+    is_float: bool,
+    bits: u16
+) -> RvVecElementWidthResult {
+    transition is_float {
+        true -> {
+            transition bits == 32u16 {
+                true -> RvVecElementWidthResult { width: |enc|::VEC_WIDTH_E32, is_float: true, valid: true },
+                _ -> RvVecElementWidthResult { width: 0u8, is_float: true, valid: false }
+            }
+        },
+        _ -> {
+            match bits {
+                8u16 -> RvVecElementWidthResult { width: |enc|::VEC_WIDTH_E8, is_float: false, valid: true },
+                16u16 -> RvVecElementWidthResult { width: |enc|::VEC_WIDTH_E16, is_float: false, valid: true },
+                32u16 -> RvVecElementWidthResult { width: |enc|::VEC_WIDTH_E32, is_float: false, valid: true },
+                64u16 -> RvVecElementWidthResult { width: |enc|::VEC_WIDTH_E64, is_float: false, valid: true },
+                _ -> RvVecElementWidthResult { width: 0u8, is_float: false, valid: false }
+            }
+        }
+    }
+}
+
+machine find_alias_target(
+    aliases: @[RvPlaceAlias],
+    alias_count: u64,
+    place: u64,
+    idx: u64
+) -> u64
+    requires alias_count <= aliases.length && idx <= alias_count
+    terminates by alias_count - idx
+{
+    transition idx >= alias_count {
+        true -> place,
+        _ -> {
+            let entry: RvPlaceAlias = aliases[idx];
+            transition entry.from_place == place {
+                true -> entry.to_place,
+                _ -> find_alias_target(aliases, alias_count, place, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine resolve_alias_hops(
+    aliases: @[RvPlaceAlias],
+    alias_count: u64,
+    place: u64,
+    remaining_hops: u8
+) -> u64
+    requires alias_count <= aliases.length
+    terminates by remaining_hops
+{
+    transition remaining_hops == 0u8 {
+        true -> place,
+        _ -> {
+            let next_place: u64 = find_alias_target(aliases, alias_count, place, 0u64);
+            transition next_place == place {
+                true -> place,
+                _ -> resolve_alias_hops(aliases, alias_count, next_place, remaining_hops - 1u8)
+            }
+        }
+    }
+}
+
+// 1:1 port of `selection/vector.rs::resolve_place_alias`.
+public machine rv_resolve_place_alias(
+    aliases: @[RvPlaceAlias],
+    alias_count: u64,
+    place: u64
+) -> u64
+    requires alias_count <= aliases.length
+{
+    resolve_alias_hops(aliases, alias_count, place, 8u8)
+}
+
+machine bump_use(
+    use_counts: @mutable [u64],
+    expr_count: u64,
+    target: u64
+)
+    requires expr_count <= use_counts.length
+{
+    transition target < expr_count {
+        true -> {
+            let cur: u64 = use_counts[target];
+            transition cur < 18446744073709551615u64 {
+                true -> {
+                    use_counts[target] = cur + 1u64;
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine count_node_uses(
+    node: RvVecExpr,
+    use_counts: @mutable [u64],
+    expr_count: u64
+)
+    requires expr_count <= use_counts.length
+{
+    transition node.kind == EXPR_BINARY {
+        true -> {
+            bump_use(use_counts, expr_count, node.index0);
+            bump_use(use_counts, expr_count, node.index1);
+        },
+        _ -> {
+            transition node.kind == EXPR_MACC {
+                true -> {
+                    bump_use(use_counts, expr_count, node.index0);
+                    bump_use(use_counts, expr_count, node.index1);
+                    bump_use(use_counts, expr_count, node.index2);
+                },
+                _ -> {}
+            }
+        }
+    }
+}
+
+machine count_uses_loop(
+    exprs: @[RvVecExpr],
+    expr_count: u64,
+    use_counts: @mutable [u64],
+    idx: u64
+)
+    requires expr_count <= exprs.length && expr_count <= use_counts.length && idx <= expr_count
+    terminates by expr_count - idx
+{
+    transition idx >= expr_count {
+        true -> {},
+        _ -> {
+            count_node_uses(exprs[idx], use_counts, expr_count);
+            count_uses_loop(exprs, expr_count, use_counts, idx + 1u64)
+        }
+    }
+}
+
+data FuseTryResult [copy] {
+    expr: RvVecExpr;
+    fused: bool;
+}
+
+machine try_fuse_pair(
+    exprs: @[RvVecExpr],
+    use_counts: @[u64],
+    expr_count: u64,
+    mul_idx: u64,
+    acc_idx: u64
+) -> FuseTryResult
+    requires expr_count <= exprs.length && expr_count <= use_counts.length
+{
+    let empty: RvVecExpr = RvVecExpr {
+        index0: 0u64,
+        index1: 0u64,
+        index2: 0u64,
+        kind: EXPR_LOAD,
+        op: 0u8
+    };
+    transition mul_idx < expr_count && acc_idx < expr_count {
+        true -> {
+            transition use_counts[mul_idx] == 1u64 && use_counts[acc_idx] == 1u64 {
+                true -> {
+                    let acc_node: RvVecExpr = exprs[acc_idx];
+                    let mul_node: RvVecExpr = exprs[mul_idx];
+                    transition acc_node.kind != EXPR_BROADCAST && mul_node.kind == EXPR_BINARY && mul_node.op == |enc|::VEC_BIN_MUL {
+                        true ->
+                            FuseTryResult {
+                                expr: RvVecExpr {
+                                    index0: acc_idx,
+                                    index1: mul_node.index0,
+                                    index2: mul_node.index1,
+                                    kind: EXPR_MACC,
+                                    op: |enc|::VEC_BIN_MACC
+                                },
+                                fused: true
+                            },
+                        _ -> FuseTryResult { expr: empty, fused: false }
+                    }
+                },
+                _ -> FuseTryResult { expr: empty, fused: false }
+            }
+        },
+        _ -> FuseTryResult { expr: empty, fused: false }
+    }
+}
+
+machine fuse_vmacc_loop(
+    exprs: @mutable [RvVecExpr],
+    use_counts: @[u64],
+    expr_count: u64,
+    idx: u64,
+    fused_count: u64
+) -> u64
+    requires expr_count <= exprs.length && expr_count <= use_counts.length && idx <= expr_count && fused_count <= idx
+    ensures result <= expr_count
+    terminates by expr_count - idx
+{
+    transition idx >= expr_count {
+        true -> fused_count,
+        _ -> {
+            let node: RvVecExpr = exprs[idx];
+            transition node.kind == EXPR_BINARY && node.op == |enc|::VEC_BIN_ADD {
+                true -> {
+                    let left_try: FuseTryResult = try_fuse_pair(exprs, use_counts, expr_count, node.index0, node.index1);
+                    transition left_try.fused {
+                        true -> {
+                            exprs[idx] = left_try.expr;
+                            fuse_vmacc_loop(exprs, use_counts, expr_count, idx + 1u64, fused_count + 1u64)
+                        },
+                        _ -> {
+                            let right_try: FuseTryResult = try_fuse_pair(exprs, use_counts, expr_count, node.index1, node.index0);
+                            transition right_try.fused {
+                                true -> {
+                                    exprs[idx] = right_try.expr;
+                                    fuse_vmacc_loop(exprs, use_counts, expr_count, idx + 1u64, fused_count + 1u64)
+                                },
+                                _ -> fuse_vmacc_loop(exprs, use_counts, expr_count, idx + 1u64, fused_count)
+                            }
+                        }
+                    }
+                },
+                _ -> fuse_vmacc_loop(exprs, use_counts, expr_count, idx + 1u64, fused_count)
+            }
+        }
+    }
+}
+
+// 1:1 port of `selection/vector.rs::fuse_map_vmacc`. Returns number of fused nodes.
+public machine rv_fuse_map_vmacc(
+    exprs: @mutable [RvVecExpr],
+    expr_count: u64
+) -> u64
+    requires expr_count <= exprs.length && expr_count <= MAX_RVV_VREGS
+    ensures result <= expr_count
+{
+    mutable use_counts: [u64; 32] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    count_uses_loop(exprs, expr_count, @mutable use_counts[..], 0u64);
+    fuse_vmacc_loop(exprs, @use_counts[..], expr_count, 0u64, 0u64)
+}
+
+machine mark_index_live(
+    live: @mutable [bool],
+    expr_count: u64,
+    idx: u64
+)
+    requires expr_count <= live.length
+{
+    transition idx < expr_count {
+        true -> {
+            live[idx] = true;
+        },
+        _ -> {}
+    }
+}
+
+machine clear_live_loop(
+    live: @mutable [bool],
+    expr_count: u64,
+    idx: u64
+)
+    requires expr_count <= live.length && idx <= expr_count
+    terminates by expr_count - idx
+{
+    transition idx >= expr_count {
+        true -> {},
+        _ -> {
+            live[idx] = false;
+            clear_live_loop(live, expr_count, idx + 1u64)
+        }
+    }
+}
+
+machine propagate_node_live(
+    exprs: @[RvVecExpr],
+    expr_count: u64,
+    live: @mutable [bool],
+    idx: u64
+)
+    requires expr_count <= exprs.length && expr_count <= live.length && idx < expr_count
+{
+    transition live[idx] {
+        true -> {
+            let node: RvVecExpr = exprs[idx];
+            transition node.kind == EXPR_BINARY {
+                true -> {
+                    mark_index_live(live, expr_count, node.index0);
+                    mark_index_live(live, expr_count, node.index1);
+                },
+                _ -> {
+                    transition node.kind == EXPR_MACC {
+                        true -> {
+                            mark_index_live(live, expr_count, node.index0);
+                            mark_index_live(live, expr_count, node.index1);
+                            mark_index_live(live, expr_count, node.index2);
+                        },
+                        _ -> {}
+                    }
+                }
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine propagate_live_reverse(
+    exprs: @[RvVecExpr],
+    expr_count: u64,
+    live: @mutable [bool],
+    rem: u64
+)
+    requires expr_count <= exprs.length && expr_count <= live.length && rem <= expr_count
+    terminates by rem
+{
+    transition rem == 0u64 {
+        true -> {},
+        _ -> {
+            let idx: u64 = rem - 1u64;
+            propagate_node_live(exprs, expr_count, live, idx);
+            propagate_live_reverse(exprs, expr_count, live, idx)
+        }
+    }
+}
+
+machine mark_root_live(
+    expr_count: u64,
+    output_kind: u8,
+    root_or_addend: u64,
+    macc_left: u64,
+    macc_right: u64,
+    live: @mutable [bool]
+)
+    requires expr_count <= live.length
+{
+    transition output_kind == OUT_REDUCE_MACC {
+        true -> {
+            mark_index_live(live, expr_count, macc_left);
+            mark_index_live(live, expr_count, macc_right);
+        },
+        _ -> {
+            mark_index_live(live, expr_count, root_or_addend);
+        }
+    }
+}
+
+// Reverse-topological O(N) liveness marking matching `emit_rvv_loop::mark_live`.
+public machine rv_mark_live_exprs(
+    exprs: @[RvVecExpr],
+    expr_count: u64,
+    output_kind: u8,
+    root_or_addend: u64,
+    macc_left: u64,
+    macc_right: u64,
+    live: @mutable [bool]
+)
+    requires expr_count <= exprs.length && expr_count <= live.length
+{
+    clear_live_loop(live, expr_count, 0u64);
+    mark_root_live(expr_count, output_kind, root_or_addend, macc_left, macc_right, live);
+    propagate_live_reverse(exprs, expr_count, live, expr_count);
+}
+
+machine ptr_reg_for_index(
+    place_index: u64
+) -> u8 {
+    match place_index {
+        0u64 -> 10u8,
+        1u64 -> 11u8,
+        2u64 -> 12u8,
+        3u64 -> 13u8,
+        4u64 -> 14u8,
+        5u64 -> 15u8,
+        6u64 -> 16u8,
+        _ -> 17u8
+    }
+}
+
+machine emit_place_setup_step(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    place: RvLoopPlace,
+    place_index: u64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    let ptr: |bnd|::RvRegSpec = fixed_int_reg(ptr_reg_for_index(place_index));
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let vl_bytes: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_T2);
+    let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_ADDRESS_LOCAL, ptr, zero, zero, 0i64, place.place_slot, 0u8, 0u8));
+    let needs_deref: bool = (place.access_kind == PLACE_ELEMENT_VIEW && place.deref_view) || place.access_kind == PLACE_BYTE_SEQUENCE;
+    let c2: u64 = match needs_deref {
+        true -> push_selected(out, c1, make_selected(|bnd|::OP_LOAD, ptr, ptr, zero, 0i64, 0u64, |enc|::ACCESS_DOUBLE, 0u8)),
+        false -> c1
+    };
+    push_selected(out, c2, make_selected(|isel|::OP_BINARY, ptr, ptr, vl_bytes, 0i64, 0u64, |enc|::ALU_ADD, 0u8))
+}
+
+machine emit_places_setup_loop(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    places: @[RvLoopPlace],
+    place_count: u64,
+    idx: u64
+) -> u64
+    requires count <= out.length && place_count <= places.length && idx <= place_count
+    ensures result <= out.length
+    terminates by place_count - idx
+{
+    transition idx >= place_count {
+        true -> count,
+        _ -> {
+            let next_count: u64 = emit_place_setup_step(out, count, places[idx], idx);
+            emit_places_setup_loop(out, next_count, places, place_count, idx + 1u64)
+        }
+    }
+}
+
+machine emit_broadcast_step(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    src: RvBroadcastSource,
+    vreg: u8
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    let vdst: |bnd|::RvRegSpec = fixed_vec_reg(vreg);
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let vl_bytes: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_T2);
+    let ftemp0: |bnd|::RvRegSpec = fixed_float_reg(|enc|::RV_FT0);
+    transition src.kind == BCAST_INT_VALUE {
+        true -> push_selected(out, count, make_selected(OP_VEC_BROADCAST_INT, vdst, value_reg(src.value_id), zero, 0i64, 0u64, 0u8, 0u8)),
+        _ -> {
+            transition src.kind == BCAST_INT_CONST {
+                true -> {
+                    // Optimization: broadcast 0 directly from x0 without `addi t2, x0, 0`.
+                    transition src.bits == 0i64 {
+                        true -> push_selected(out, count, make_selected(OP_VEC_BROADCAST_INT, vdst, zero, zero, 0i64, 0u64, 0u8, 0u8)),
+                        _ -> {
+                            let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_CONSTANT, vl_bytes, zero, zero, src.bits, 0u64, 0u8, 0u8));
+                            push_selected(out, c1, make_selected(OP_VEC_BROADCAST_INT, vdst, vl_bytes, zero, 0i64, 0u64, 0u8, 0u8))
+                        }
+                    }
+                },
+                _ -> {
+                    transition src.kind == BCAST_FLOAT_VALUE {
+                        true -> push_selected(out, count, make_selected(OP_VEC_BROADCAST_FLOAT, vdst, value_reg(src.value_id), zero, 0i64, 0u64, 0u8, 0u8)),
+                        _ -> {
+                            // Optimization: +0.0f32 (bits == 0) moves directly from x0 to ft0.
+                            transition src.bits == 0i64 {
+                                true -> {
+                                    let c1: u64 = push_selected(
+                                        out,
+                                        count,
+                                        make_selected(|prog|::OP_FLOAT_MOVE, ftemp0, zero, zero, 0i64, 0u64, |enc|::FP_MV_W_X, 0u8)
+                                    );
+                                    push_selected(out, c1, make_selected(OP_VEC_BROADCAST_FLOAT, vdst, ftemp0, zero, 0i64, 0u64, 0u8, 0u8))
+                                },
+                                _ -> {
+                                    let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_CONSTANT, vl_bytes, zero, zero, src.bits, 0u64, 0u8, 0u8));
+                                    let c2: u64 = push_selected(
+                                        out,
+                                        c1,
+                                        make_selected(|prog|::OP_FLOAT_MOVE, ftemp0, vl_bytes, zero, 0i64, 0u64, |enc|::FP_MV_W_X, 0u8)
+                                    );
+                                    push_selected(out, c2, make_selected(OP_VEC_BROADCAST_FLOAT, vdst, ftemp0, zero, 0i64, 0u64, 0u8, 0u8))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_broadcasts_loop(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    broadcasts: @[RvBroadcastSource],
+    broadcast_count: u64,
+    broadcast_vbase: u8,
+    idx: u64
+) -> u64
+    requires count <= out.length && broadcast_count <= broadcasts.length && broadcast_count <= 31u64 && broadcast_vbase <= 1u8 && idx <= broadcast_count
+    ensures result <= out.length
+    terminates by broadcast_count - idx
+{
+    transition idx >= broadcast_count {
+        true -> count,
+        _ -> {
+            let vreg: u8 = broadcast_vbase + (idx as u8);
+            let next_count: u64 = emit_broadcast_step(out, count, broadcasts[idx], vreg);
+            emit_broadcasts_loop(out, next_count, broadcasts, broadcast_count, broadcast_vbase, idx + 1u64)
+        }
+    }
+}
+
+data ExprEmitState [copy] {
+    count: u64;
+    next_temp: u8;
+}
+
+machine lookup_vreg(
+    expr_vregs: @[u8],
+    expr_count: u64,
+    idx: u64
+) -> u8
+    requires expr_count <= expr_vregs.length
+{
+    transition idx < expr_count {
+        true -> expr_vregs[idx],
+        _ -> 0u8
+    }
+}
+
+machine emit_expr_step(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    width: u8,
+    broadcast_vbase: u8,
+    expr: RvVecExpr,
+    expr_vregs: @mutable [u8],
+    expr_count: u64,
+    idx: u64,
+    next_temp: u8
+) -> ExprEmitState
+    requires count <= out.length && expr_count <= expr_vregs.length && idx < expr_count && broadcast_vbase <= 1u8 && next_temp <= 32u8
+    ensures result.count <= out.length && result.next_temp <= 32u8
+{
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    transition expr.kind == EXPR_BROADCAST {
+        true -> {
+            let b_idx: u8 = match expr.index0 < 31u64 {
+                true -> expr.index0 as u8,
+                false -> 0u8
+            };
+            expr_vregs[idx] = broadcast_vbase + b_idx;
+            ExprEmitState { count: count, next_temp: next_temp }
+        },
+        _ -> {
+            transition expr.kind == EXPR_LOAD {
+                true -> {
+                    transition next_temp < 32u8 {
+                        true -> {
+                            expr_vregs[idx] = next_temp;
+                            let ptr: |bnd|::RvRegSpec = fixed_int_reg(ptr_reg_for_index(expr.index0));
+                            let next_count: u64 = push_selected(
+                                out,
+                                count,
+                                make_selected(OP_VEC_LOAD, fixed_vec_reg(next_temp), ptr, zero, 0i64, 0u64, width, 0u8)
+                            );
+                            ExprEmitState { count: next_count, next_temp: next_temp + 1u8 }
+                        },
+                        _ -> ExprEmitState { count: count, next_temp: next_temp }
+                    }
+                },
+                _ -> {
+                    transition expr.kind == EXPR_BINARY {
+                        true -> {
+                            transition next_temp < 32u8 {
+                                true -> {
+                                    expr_vregs[idx] = next_temp;
+                                    let lv: u8 = lookup_vreg(expr_vregs, expr_count, expr.index0);
+                                    let rv: u8 = lookup_vreg(expr_vregs, expr_count, expr.index1);
+                                    let next_count: u64 = push_selected(
+                                        out,
+                                        count,
+                                        make_selected(OP_VEC_BINARY, fixed_vec_reg(next_temp), fixed_vec_reg(lv), fixed_vec_reg(rv), 0i64, 0u64, expr.op, 0u8)
+                                    );
+                                    ExprEmitState { count: next_count, next_temp: next_temp + 1u8 }
+                                },
+                                _ -> ExprEmitState { count: count, next_temp: next_temp }
+                            }
+                        },
+                        _ -> {
+                            let acc_v: u8 = lookup_vreg(expr_vregs, expr_count, expr.index0);
+                            let ml_v: u8 = lookup_vreg(expr_vregs, expr_count, expr.index1);
+                            let mr_v: u8 = lookup_vreg(expr_vregs, expr_count, expr.index2);
+                            expr_vregs[idx] = acc_v;
+                            let next_count: u64 = push_selected(
+                                out,
+                                count,
+                                make_selected(
+                                    OP_VEC_BINARY,
+                                    fixed_vec_reg(acc_v),
+                                    fixed_vec_reg(ml_v),
+                                    fixed_vec_reg(mr_v),
+                                    0i64,
+                                    0u64,
+                                    |enc|::VEC_BIN_MACC,
+                                    0u8
+                                )
+                            );
+                            ExprEmitState { count: next_count, next_temp: next_temp }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_exprs_loop(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    width: u8,
+    broadcast_vbase: u8,
+    skip_root_mul: bool,
+    skip_idx: u64,
+    exprs: @[RvVecExpr],
+    live: @[bool],
+    expr_vregs: @mutable [u8],
+    expr_count: u64,
+    idx: u64,
+    next_temp: u8
+) -> u64
+    requires count <= out.length
+        && expr_count <= exprs.length
+        && expr_count <= live.length
+        && expr_count <= expr_vregs.length
+        && idx <= expr_count
+        && broadcast_vbase <= 1u8
+        && next_temp <= 32u8
+    ensures result <= out.length
+    terminates by expr_count - idx
+{
+    transition idx >= expr_count {
+        true -> count,
+        _ -> {
+            let should_skip: bool = !live[idx] || (skip_root_mul && idx == skip_idx);
+            transition should_skip {
+                true -> emit_exprs_loop(out, count, width, broadcast_vbase, skip_root_mul, skip_idx, exprs, live, expr_vregs, expr_count, idx + 1u64, next_temp),
+                _ -> {
+                    let st: ExprEmitState = emit_expr_step(out, count, width, broadcast_vbase, exprs[idx], expr_vregs, expr_count, idx, next_temp);
+                    emit_exprs_loop(
+                        out,
+                        st.count,
+                        width,
+                        broadcast_vbase,
+                        skip_root_mul,
+                        skip_idx,
+                        exprs,
+                        live,
+                        expr_vregs,
+                        expr_count,
+                        idx + 1u64,
+                        st.next_temp
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine emit_ptr_advance_loop(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    place_count: u64,
+    step_reg: |bnd|::RvRegSpec,
+    idx: u64
+) -> u64
+    requires count <= out.length && place_count <= MAX_RVV_PLACES && idx <= place_count
+    ensures result <= out.length
+    terminates by place_count - idx
+{
+    transition idx >= place_count {
+        true -> count,
+        _ -> {
+            let ptr: |bnd|::RvRegSpec = fixed_int_reg(ptr_reg_for_index(idx));
+            let next_count: u64 = push_selected(out, count, make_selected(|isel|::OP_BINARY, ptr, ptr, step_reg, 0i64, 0u64, |enc|::ALU_ADD, 0u8));
+            emit_ptr_advance_loop(out, next_count, place_count, step_reg, idx + 1u64)
+        }
+    }
+}
+
+machine emit_reduce_normalize(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    acc_id: u64,
+    acc_bits: u8,
+    acc_signed: bool
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let dst: |bnd|::RvRegSpec = param_reg(acc_id);
+    let src: |bnd|::RvRegSpec = value_reg(acc_id);
+    transition acc_bits >= 64u8 || acc_bits == 0u8 {
+        true -> count,
+        _ -> {
+            let shift: u8 = 64u8 - acc_bits;
+            let c1: u64 = push_selected(out, count, make_selected(|prog|::OP_SHIFT_LEFT, dst, src, zero, 0i64, 0u64, shift, 0u8));
+            let signed_flag: u8 = match acc_signed {
+                true -> 1u8,
+                false -> 0u8
+            };
+            push_selected(out, c1, make_selected(|prog|::OP_SHIFT_RIGHT, dst, dst, zero, 0i64, 0u64, shift, signed_flag))
+        }
+    }
+}
+
+// 1:1 port of `selection/vector.rs::emit_rvv_loop` (with `shift == 0` direct
+// `VL_REG` pointer advance and `0` constant broadcast `x0` elision).
+public machine rv_select_rvv_loop_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    plan: RvLoopPlanHeader,
+    places: @[RvLoopPlace],
+    place_count: u64,
+    broadcasts: @[RvBroadcastSource],
+    broadcast_count: u64,
+    exprs: @[RvVecExpr],
+    expr_count: u64
+) -> u64
+    requires count <= out.length
+        && place_count <= places.length
+        && place_count <= MAX_RVV_PLACES
+        && broadcast_count <= broadcasts.length
+        && broadcast_count <= 31u64
+        && expr_count <= exprs.length
+        && expr_count <= MAX_RVV_VREGS
+    ensures result <= out.length
+{
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let rem_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_T0);
+    let vl_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_T1);
+    let vl_bytes: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_T2);
+    let iv_val: |bnd|::RvRegSpec = value_reg(plan.iv_id);
+    let limit_val: |bnd|::RvRegSpec = value_reg(plan.limit_id);
+    let is_reduction: bool = plan.output_kind != OUT_MAP;
+
+    // 1. Entry guard: branch to exit if `iv >= limit` (signed or unsigned).
+    let exit_cond: u8 = match plan.iv_signed {
+        true -> |enc|::COND_GE,
+        false -> |enc|::COND_GEU
+    };
+    let c1: u64 = push_selected(out, count, make_selected(|fsel|::OP_BRANCH, zero, iv_val, limit_val, 0i64, plan.exit_label_id, exit_cond, |prog|::LABEL_LOCAL));
+
+    // 2. Remaining count `t0 = limit - iv` and initial byte offset `t2 = iv << shift`.
+    let c2: u64 = push_selected(out, c1, make_selected(|isel|::OP_BINARY, rem_reg, limit_val, iv_val, 0i64, 0u64, |enc|::ALU_SUB, 0u8));
+    let shift: u8 = |enc|::rv_vec_byte_shift(plan.width);
+    let c3: u64 = match shift == 0u8 {
+        true -> push_selected(out, c2, make_selected(|bnd|::OP_ADD_IMM, vl_bytes, iv_val, zero, 0i64, 0u64, 0u8, 0u8)),
+        false -> push_selected(out, c2, make_selected(|prog|::OP_SHIFT_LEFT, vl_bytes, iv_val, zero, 0i64, 0u64, shift, 0u8))
+    };
+
+    // 3. Base pointer setup (`a0..a{n-1}`).
+    let c4: u64 = emit_places_setup_loop(out, c3, places, place_count, 0u64);
+
+    // 4. Hoisted `VLMAX` setup + zeroed reduction accumulator (`v0`) + broadcasts.
+    let broadcast_vbase: u8 = match is_reduction {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let temp_vbase: u8 = broadcast_vbase + (broadcast_count as u8);
+    let tail_policy: u8 = match is_reduction {
+        true -> |enc|::VEC_TAIL_UNDISTURBED,
+        false -> |enc|::VEC_TAIL_AGNOSTIC
+    };
+    let c5: u64 = match is_reduction || broadcast_count > 0u64 {
+        true -> {
+            let ca: u64 = push_selected(out, c4, make_selected(OP_VEC_SET_LENGTH, vl_reg, zero, zero, 0i64, 0u64, plan.width, tail_policy));
+            let cb: u64 = match is_reduction {
+                true -> push_selected(out, ca, make_selected(OP_VEC_BROADCAST_INT, fixed_vec_reg(0u8), zero, zero, 0i64, 0u64, 0u8, 0u8)),
+                false -> ca
+            };
+            emit_broadcasts_loop(out, cb, broadcasts, broadcast_count, broadcast_vbase, 0u64)
+        },
+        false -> c4
+    };
+
+    // 5. Loop label and strip-mined `vsetvli t1, t0, ...`.
+    let c6: u64 = push_selected(out, c5, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, plan.loop_label_id, |prog|::LABEL_LOCAL, 0u8));
+    let c7: u64 = push_selected(out, c6, make_selected(OP_VEC_SET_LENGTH, vl_reg, rem_reg, zero, 0i64, 0u64, plan.width, tail_policy));
+
+    // 6. Liveness & live expression DAG emission.
+    mutable live: [bool; 32] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable expr_vregs: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    rv_mark_live_exprs(exprs, expr_count, plan.output_kind, plan.root_or_addend_expr, plan.macc_left, plan.macc_right, @mutable live[..]);
+    let skip_root_mul: bool = plan.output_kind == OUT_REDUCE_MACC;
+    let c8: u64 = emit_exprs_loop(
+        out,
+        c7,
+        plan.width,
+        broadcast_vbase,
+        skip_root_mul,
+        plan.root_or_addend_expr,
+        exprs,
+        @live[..],
+        @mutable expr_vregs[..],
+        expr_count,
+        0u64,
+        temp_vbase
+    );
+
+    // 7. Loop output (unit-stride vector store, `vmacc.vv` reduction, or `vadd.vv` reduction).
+    let c9: u64 = match plan.output_kind {
+        0u8 -> {
+            let root_v: u8 = lookup_vreg(@expr_vregs[..], expr_count, plan.root_or_addend_expr);
+            let dst_ptr: |bnd|::RvRegSpec = fixed_int_reg(ptr_reg_for_index(plan.dst_place_index));
+            push_selected(out, c8, make_selected(OP_VEC_STORE, zero, dst_ptr, fixed_vec_reg(root_v), 0i64, 0u64, plan.width, 0u8))
+        },
+        2u8 -> {
+            let ml_v: u8 = lookup_vreg(@expr_vregs[..], expr_count, plan.macc_left);
+            let mr_v: u8 = lookup_vreg(@expr_vregs[..], expr_count, plan.macc_right);
+            push_selected(
+                out,
+                c8,
+                make_selected(OP_VEC_BINARY, fixed_vec_reg(0u8), fixed_vec_reg(ml_v), fixed_vec_reg(mr_v), 0i64, 0u64, |enc|::VEC_BIN_MACC, 0u8)
+            )
+        },
+        _ -> {
+            let add_v: u8 = lookup_vreg(@expr_vregs[..], expr_count, plan.root_or_addend_expr);
+            push_selected(
+                out,
+                c8,
+                make_selected(OP_VEC_BINARY, fixed_vec_reg(0u8), fixed_vec_reg(0u8), fixed_vec_reg(add_v), 0i64, 0u64, |enc|::VEC_BIN_ADD, 0u8)
+            )
+        }
+    };
+
+    // 8. Pointer advance (optimization: for `E8` / `shift == 0`, add `VL_REG` directly without copying to `t2`).
+    let c10: u64 = match shift == 0u8 {
+        true -> emit_ptr_advance_loop(out, c9, place_count, vl_reg, 0u64),
+        false -> {
+            let cs: u64 = push_selected(out, c9, make_selected(|prog|::OP_SHIFT_LEFT, vl_bytes, vl_reg, zero, 0i64, 0u64, shift, 0u8));
+            emit_ptr_advance_loop(out, cs, place_count, vl_bytes, 0u64)
+        }
+    };
+
+    // 9. Decrement `t0` and branch back while `t0 != 0`.
+    let c11: u64 = push_selected(out, c10, make_selected(|isel|::OP_BINARY, rem_reg, rem_reg, vl_reg, 0i64, 0u64, |enc|::ALU_SUB, 0u8));
+    let c12: u64 = push_selected(out, c11, make_selected(|fsel|::OP_BRANCH, zero, rem_reg, zero, 0i64, plan.loop_label_id, |enc|::COND_NE, |prog|::LABEL_LOCAL));
+
+    // 10. Post-loop horizontal reduction epilogue when reducing.
+    let c13: u64 = match is_reduction {
+        true -> {
+            let cr1: u64 = push_selected(out, c12, make_selected(OP_VEC_SET_LENGTH, vl_reg, zero, zero, 0i64, 0u64, plan.width, |enc|::VEC_TAIL_AGNOSTIC));
+            let cr2: u64 = push_selected(
+                out,
+                cr1,
+                make_selected(OP_VEC_MOVE_FROM_SCALAR, fixed_vec_reg(1u8), value_reg(plan.acc_id), zero, 0i64, 0u64, 0u8, 0u8)
+            );
+            let cr3: u64 = push_selected(
+                out,
+                cr2,
+                make_selected(OP_VEC_BINARY, fixed_vec_reg(1u8), fixed_vec_reg(0u8), fixed_vec_reg(1u8), 0i64, 0u64, |enc|::VEC_BIN_REDSUM, 0u8)
+            );
+            let cr4: u64 = push_selected(out, cr3, make_selected(OP_VEC_MOVE_TO_SCALAR, param_reg(plan.acc_id), fixed_vec_reg(1u8), zero, 0i64, 0u64, 0u8, 0u8));
+            emit_reduce_normalize(out, cr4, plan.acc_id, plan.acc_bits, plan.acc_signed)
+        },
+        false -> c12
+    };
+
+    // 11. Final `iv = limit` and exit label.
+    let c14: u64 = push_selected(out, c13, make_selected(|bnd|::OP_ADD_IMM, param_reg(plan.iv_id), limit_val, zero, 0i64, 0u64, 0u8, 0u8));
+    push_selected(out, c14, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, plan.exit_label_id, |prog|::LABEL_LOCAL, 0u8))
+}

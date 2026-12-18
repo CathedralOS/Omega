@@ -170,26 +170,63 @@ fn block_has_value_parameter(
     block.id == function.entry_block && function.parameters.iter().any(|p| p.value == value)
 }
 
+fn any_outside_block_matches(
+    function: &LegalizedScalarFunction,
+    header_id: BlockId,
+    body_blocks: &[BlockId],
+    mut matches_inst: impl FnMut(&LegalizedScalarInstruction) -> bool,
+    mut matches_term: impl FnMut(&Terminator) -> bool,
+) -> bool {
+    for block in &function.blocks {
+        if block.id == header_id || body_blocks.contains(&block.id) {
+            continue;
+        }
+        if block.instructions.iter().any(&mut matches_inst) || matches_term(&block.terminator) {
+            return true;
+        }
+    }
+    false
+}
+
 fn value_used_outside(
     function: &LegalizedScalarFunction,
     header_id: BlockId,
     body_blocks: &[BlockId],
     target: ValueId,
 ) -> bool {
-    for block in &function.blocks {
-        if block.id == header_id || body_blocks.contains(&block.id) {
-            continue;
-        }
-        for inst in &block.instructions {
-            if inst.references_value(target) {
-                return true;
-            }
-        }
-        if block.terminator.references_value(target) {
-            return true;
-        }
+    any_outside_block_matches(
+        function,
+        header_id,
+        body_blocks,
+        |inst| inst.references_value(target),
+        |term| term.references_value(target),
+    )
+}
+
+fn any_body_def_used_outside(
+    function: &LegalizedScalarFunction,
+    header_id: BlockId,
+    body_blocks: &[BlockId],
+    body_defs: &[(ValueId, usize)],
+) -> bool {
+    if body_defs.is_empty() {
+        return false;
     }
-    false
+    any_outside_block_matches(
+        function,
+        header_id,
+        body_blocks,
+        |inst| {
+            body_defs
+                .iter()
+                .any(|&(target, _)| inst.references_value(target))
+        },
+        |term| {
+            body_defs
+                .iter()
+                .any(|&(target, _)| term.references_value(target))
+        },
+    )
 }
 
 /// Pure instructions that may appear unreferenced inside a vectorized loop body
@@ -1038,10 +1075,8 @@ fn try_analyze_header(
             return None;
         }
     }
-    for &(def_val, _) in &body_defs {
-        if value_used_outside(function, header.id, &body_blocks, def_val) {
-            return None;
-        }
+    if any_body_def_used_outside(function, header.id, &body_blocks, &body_defs) {
+        return None;
     }
     let reserved_vregs =
         usize::from(matches!(output, LoopOutput::Reduce { .. })) + broadcasts.len();
@@ -1139,7 +1174,14 @@ impl Selector<'_> {
             }
             self.operation(inst)?;
         }
+        self.emit_rvv_loop_body(when_false, plan)
+    }
 
+    fn emit_rvv_loop_body(
+        &mut self,
+        when_false: &LegalizedScalarSuccessor,
+        plan: &RvvLoopPlan,
+    ) -> Result<(), String> {
         let rvv_loop_label = self.label();
         let rvv_exit_label = self.label();
         let exit_cond = if plan.iv_signed {
@@ -1212,6 +1254,9 @@ impl Selector<'_> {
                     BroadcastSource::IntValue(val) => {
                         self.unary(Operation::VectorBroadcastInt, vdst, Value(val));
                     }
+                    BroadcastSource::IntConstant(0) => {
+                        self.unary(Operation::VectorBroadcastInt, vdst, Fixed(ZERO));
+                    }
                     BroadcastSource::IntConstant(bits) => {
                         self.constant(VL_BYTES_REG, bits);
                         self.unary(Operation::VectorBroadcastInt, vdst, VL_BYTES_REG);
@@ -1220,11 +1265,16 @@ impl Selector<'_> {
                         self.unary(Operation::VectorBroadcastFloat, vdst, Value(val));
                     }
                     BroadcastSource::FloatConstant(bits) => {
-                        self.constant(VL_BYTES_REG, bits);
+                        let src_gpr = if bits == 0 {
+                            Fixed(ZERO)
+                        } else {
+                            self.constant(VL_BYTES_REG, bits);
+                            VL_BYTES_REG
+                        };
                         self.unary(
                             Operation::FloatMove(FloatMoveOp::SingleFromInt),
                             F_TEMP0,
-                            VL_BYTES_REG,
+                            src_gpr,
                         );
                         self.unary(Operation::VectorBroadcastFloat, vdst, F_TEMP0);
                     }
@@ -1254,42 +1304,7 @@ impl Selector<'_> {
             } => Some(addend_expr),
             _ => None,
         };
-        let mut live = vec![false; plan.exprs.len()];
-        fn mark_live(idx: usize, exprs: &[VecExpr], live: &mut [bool]) {
-            if live[idx] {
-                return;
-            }
-            live[idx] = true;
-            match exprs[idx] {
-                VecExpr::Binary { left, right, .. } => {
-                    mark_live(left, exprs, live);
-                    mark_live(right, exprs, live);
-                }
-                VecExpr::MultiplyAccumulate {
-                    acc,
-                    mul_left,
-                    mul_right,
-                } => {
-                    mark_live(acc, exprs, live);
-                    mark_live(mul_left, exprs, live);
-                    mark_live(mul_right, exprs, live);
-                }
-                VecExpr::Load { .. } | VecExpr::Broadcast { .. } => {}
-            }
-        }
-        match plan.output {
-            LoopOutput::Map { root_expr, .. } => mark_live(root_expr, &plan.exprs, &mut live),
-            LoopOutput::Reduce {
-                macc_operands: Some((ml, mr)),
-                ..
-            } => {
-                mark_live(ml, &plan.exprs, &mut live);
-                mark_live(mr, &plan.exprs, &mut live);
-            }
-            LoopOutput::Reduce { addend_expr, .. } => {
-                mark_live(addend_expr, &plan.exprs, &mut live);
-            }
-        }
+        let live = mark_live_exprs(&plan.exprs, &plan.output);
 
         for (idx, expr) in plan.exprs.iter().enumerate() {
             if !live[idx] || skip_root_mul == Some(idx) {
@@ -1370,14 +1385,15 @@ impl Selector<'_> {
             }
         }
 
-        if shift == 0 {
-            self.copy(VL_BYTES_REG, VL_REG);
+        let step_reg = if shift == 0 {
+            VL_REG
         } else {
             self.unary(Operation::ShiftLeft(shift), VL_BYTES_REG, VL_REG);
-        }
+            VL_BYTES_REG
+        };
         for &ptr in PTR_REGS.iter().take(plan.places.len()) {
             let ptr_reg = Fixed(ptr);
-            self.emit(Operation::Binary(Alu::Add), ptr_reg, ptr_reg, VL_BYTES_REG);
+            self.emit(Operation::Binary(Alu::Add), ptr_reg, ptr_reg, step_reg);
         }
         self.emit(Operation::Binary(Alu::Sub), REM_REG, REM_REG, VL_REG);
         self.emit(
@@ -1422,5 +1438,242 @@ impl Selector<'_> {
         self.simple(Operation::Label(rvv_exit_label));
         self.successor(when_false)?;
         Ok(())
+    }
+}
+
+/// Reverse-topological O(N) liveness sweep over `exprs` (children always precede parents).
+fn mark_live_exprs(exprs: &[VecExpr], output: &LoopOutput) -> Vec<bool> {
+    let mut live = vec![false; exprs.len()];
+    match *output {
+        LoopOutput::Map { root_expr, .. } => {
+            if let Some(slot) = live.get_mut(root_expr) {
+                *slot = true;
+            }
+        }
+        LoopOutput::Reduce {
+            macc_operands: Some((ml, mr)),
+            ..
+        } => {
+            if let Some(slot) = live.get_mut(ml) {
+                *slot = true;
+            }
+            if let Some(slot) = live.get_mut(mr) {
+                *slot = true;
+            }
+        }
+        LoopOutput::Reduce { addend_expr, .. } => {
+            if let Some(slot) = live.get_mut(addend_expr) {
+                *slot = true;
+            }
+        }
+    }
+    for idx in (0..exprs.len()).rev() {
+        if !live[idx] {
+            continue;
+        }
+        match exprs[idx] {
+            VecExpr::Binary { left, right, .. } => {
+                live[left] = true;
+                live[right] = true;
+            }
+            VecExpr::MultiplyAccumulate {
+                acc,
+                mul_left,
+                mul_right,
+            } => {
+                live[acc] = true;
+                live[mul_left] = true;
+                live[mul_right] = true;
+            }
+            VecExpr::Load { .. } | VecExpr::Broadcast { .. } => {}
+        }
+    }
+    live
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::isa_riscv64::MachineId;
+    use semantic_vocabulary::{ClosedIntegerType, EdgeId, IntegerSign};
+
+    #[test]
+    fn fuse_map_vmacc_respects_single_use_and_preserves_hoisted_broadcasts() {
+        // `load(0) + (load(1) * bcast(0))` -> fused into `MultiplyAccumulate`.
+        let mut exprs = vec![
+            VecExpr::Load { place_index: 0 },
+            VecExpr::Load { place_index: 1 },
+            VecExpr::Broadcast { broadcast_index: 0 },
+            VecExpr::Binary {
+                op: VectorBinaryOp::Mul,
+                left: 1,
+                right: 2,
+            },
+            VecExpr::Binary {
+                op: VectorBinaryOp::Add,
+                left: 0,
+                right: 3,
+            },
+        ];
+        fuse_map_vmacc(&mut exprs);
+        assert!(matches!(
+            exprs[4],
+            VecExpr::MultiplyAccumulate {
+                acc: 0,
+                mul_left: 1,
+                mul_right: 2,
+            }
+        ));
+        let live = mark_live_exprs(
+            &exprs,
+            &LoopOutput::Map {
+                dst_place_index: 0,
+                root_expr: 4,
+            },
+        );
+        // Fused multiply node 3 is dead; loads 0, 1, broadcast 2, and macc 4 are live.
+        assert_eq!(live, vec![true, true, true, false, true]);
+
+        // Broadcast accumulator must NOT be overwritten by `vmacc.vv`.
+        let mut bcast_acc = vec![
+            VecExpr::Load { place_index: 0 },
+            VecExpr::Broadcast { broadcast_index: 0 },
+            VecExpr::Binary {
+                op: VectorBinaryOp::Mul,
+                left: 0,
+                right: 0,
+            },
+            VecExpr::Binary {
+                op: VectorBinaryOp::Add,
+                left: 1,
+                right: 2,
+            },
+        ];
+        fuse_map_vmacc(&mut bcast_acc);
+        assert!(matches!(
+            bcast_acc[3],
+            VecExpr::Binary {
+                op: VectorBinaryOp::Add,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn emit_rvv_loop_elides_e8_step_copy_and_zero_constant_broadcast_materialization() {
+        let machine = MachineId::new(1).unwrap();
+        let entry = BlockId::new(1).unwrap();
+        let exit = BlockId::new(2).unwrap();
+        let iv = ValueId::new(1).unwrap();
+        let limit = ValueId::new(2).unwrap();
+        let p0 = PlaceId::new(1).unwrap();
+        let p1 = PlaceId::new(2).unwrap();
+        let u64_ty =
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let exit_edge = LegalizedScalarSuccessor {
+            edge: EdgeId::new(2).unwrap(),
+            target: exit,
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            work: Vec::new(),
+            cleanup_calls: Vec::new(),
+        };
+        let mut data = Vec::new();
+        let mut selector = Selector {
+            machine,
+            code: Vec::new(),
+            locals: vec![
+                LocalSlot {
+                    place: p0,
+                    slot_index: 0,
+                    byte_size: 16,
+                    alignment: 8,
+                    kind: PlaceKind::Owned,
+                    structural_type: None,
+                },
+                LocalSlot {
+                    place: p1,
+                    slot_index: 1,
+                    byte_size: 16,
+                    alignment: 8,
+                    kind: PlaceKind::Owned,
+                    structural_type: None,
+                },
+            ],
+            local_layouts: vec![(16, 8), (16, 8)],
+            sret_slot: None,
+            parallel_scalar_slots: Vec::new(),
+            parallel_structural_slots: Vec::new(),
+            float_values: Vec::new(),
+            value_types: vec![(iv, u64_ty), (limit, u64_ty)],
+            resolver: None,
+            layouts: None,
+            data: &mut data,
+            label_count: 0,
+        };
+        let plan = RvvLoopPlan {
+            header_block: entry,
+            body_blocks: Vec::new(),
+            compare_inst_index: usize::MAX,
+            iv,
+            limit,
+            iv_signed: false,
+            width: VectorElementWidth::E8,
+            places: vec![
+                LoopPlace {
+                    place: p0,
+                    kind: PlaceAccessKind::FixedArray,
+                },
+                LoopPlace {
+                    place: p1,
+                    kind: PlaceAccessKind::FixedArray,
+                },
+            ],
+            broadcasts: vec![
+                BroadcastSource::IntConstant(0),
+                BroadcastSource::FloatConstant(0),
+            ],
+            exprs: vec![
+                VecExpr::Load { place_index: 0 },
+                VecExpr::Broadcast { broadcast_index: 0 },
+                VecExpr::Binary {
+                    op: VectorBinaryOp::Add,
+                    left: 0,
+                    right: 1,
+                },
+            ],
+            output: LoopOutput::Map {
+                dst_place_index: 1,
+                root_expr: 2,
+            },
+        };
+        selector.emit_rvv_loop_body(&exit_edge, &plan).unwrap();
+        let code = &selector.code;
+        // Zero-constant broadcasts must NOT emit `Constant(0)` into `VL_BYTES_REG`.
+        assert!(
+            !code
+                .iter()
+                .any(|i| matches!(i.operation, Operation::Constant(0)))
+        );
+        assert!(code.iter().any(|i| {
+            matches!(i.operation, Operation::VectorBroadcastInt) && i.left == Fixed(ZERO)
+        }));
+        assert!(code.iter().any(|i| {
+            matches!(
+                i.operation,
+                Operation::FloatMove(FloatMoveOp::SingleFromInt)
+            ) && i.left == Fixed(ZERO)
+        }));
+        // Inner E8 pointer advance must add `VL_REG` directly without copying to `VL_BYTES_REG`.
+        assert!(code.iter().any(|i| {
+            matches!(i.operation, Operation::Binary(Alu::Add))
+                && i.destination == Fixed(PTR_REGS[0])
+                && i.right == VL_REG
+        }));
+        assert!(!code.iter().any(|i| {
+            matches!(i.operation, Operation::AddImmediate(0))
+                && i.destination == VL_BYTES_REG
+                && i.left == VL_REG
+        }));
     }
 }
