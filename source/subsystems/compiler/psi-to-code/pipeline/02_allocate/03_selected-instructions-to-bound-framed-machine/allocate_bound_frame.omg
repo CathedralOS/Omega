@@ -18,7 +18,7 @@ use {bound_framed_machine}/bound_framed_machine.omg as bound_machine;
 use {bound_framed_machine}/entries.omg as bound_entries;
 use {bound_framed_machine}/issuer.omg as bound_issuer;
 use {home_assignment}/production.omg;
-use {home_assignment}/exact_home_solver.omg as home_solver;
+use {home_assignment}/solver/exact_home_solver.omg as home_solver;
 use {native03_call_plans}/descriptor_input.omg as call_plan_guard;
 use {native03_call_plans}/internal_calls.omg;
 use {native_entry_planning}/activation_and_imports.omg as entry_planning;

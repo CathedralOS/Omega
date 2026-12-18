@@ -1,7 +1,7 @@
 // Production placement works on dense slices. The exponential oracle keeps
 // its own smaller workspace. Both paths share view and relation semantics.
-use exact_home_solver.omg as exact;
-use recolor.omg;
+use solver/exact_home_solver.omg as exact;
+use solver/recolor.omg;
 
 public const DOMAIN_LIMIT: u64 = 1024u64;
 public const CONFLICT_LIMIT: u64 = 4096u64;

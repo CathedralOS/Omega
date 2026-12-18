@@ -1,16 +1,16 @@
-use production.omg;
-use placement.omg as pl;
-use same_home.omg as sh;
-use prepared_affinities.omg as pa;
-use preservation_preference.omg as pp;
-use prepared_conflicts.omg as pc;
+use constraints/consecutive_tuples.omg as ct;
+use constraints/physical_requirement_and_two_address.omg as pt;
+use constraints/prepared_affinities.omg as pa;
+use constraints/prepared_conflicts.omg as pc;
+use constraints/preservation_preference.omg as pp;
+use constraints/same_home.omg as sh;
 use domain.omg as dm;
-use physical_requirement_and_two_address.omg as pt;
-use recolor.omg as rc;
-use consecutive_tuples.omg as ct;
-use chordal_structure.omg as cs;
-use exact_home_solver.omg as es;
-use home_assignment_entrypoints.omg as hae;
+use home_assignment.omg as hae;
+use placement.omg as pl;
+use production.omg;
+use solver/chordal_structure.omg as cs;
+use solver/exact_home_solver.omg as es;
+use solver/recolor.omg as rc;
 
 public trait HomeAssignmentTests {
     machine run()
