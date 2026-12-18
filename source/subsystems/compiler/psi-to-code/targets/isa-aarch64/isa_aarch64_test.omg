@@ -2164,5 +2164,50 @@ public machine test_wired_all_isa_aarch64_entrypoints(
     // 15. packed/packed_neon_register_ops (positive + negative twin for vec=32)
     let tbl_ok: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_table_lookup_raw_u8x16_reg(0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
     let tbl_bad: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_table_lookup_raw_u8x16_reg(32u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
-    assert_true(tbl_ok.ok && tbl_ok.next_len > 0u64 && !tbl_bad.ok);
+    assert_true(tbl_ok.ok && tbl_ok.next_len == 12u64 && !tbl_bad.ok);
+
+    // 16. Fused compare-i64-zero-branch-nonzero -> CBNZ (positive + negative twins)
+    let fused_ok: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_fused_cbnz(@mutable bufs.buf_a[..], 0u64, 3u8, 16i64);
+    assert_true(fused_ok.ok && fused_ok.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |sfe|::word_cbnz(3u8, 4i64));
+    assert_true(!|aarch64_entry|::aarch64_encode_fused_cbnz(@mutable bufs.buf_a[..], 0u64, 31u8, 16i64).ok);
+    assert_true(!|aarch64_entry|::aarch64_encode_fused_cbnz(@mutable bufs.buf_a[..], 0u64, 3u8, 6i64).ok);
+    assert_true(!|aarch64_entry|::aarch64_encode_fused_cbnz(@mutable bufs.buf_a[..], 0u64, 3u8, 1048576i64).ok);
+
+    // 17. PrefetchRead (`prfm pldl1keep` / `prfm pldl1strm`) & CPU_PAUSE_YIELD
+    assert_true(|sfe|::CPU_PAUSE_YIELD == 0xd503203fu32);
+    let prfm_keep: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_prefetch_read(1u8, false, @mutable bufs.buf_a[..]);
+    assert_true(prfm_keep.ok && prfm_keep.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0xf9800020u32);
+    let prfm_strm: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_prefetch_read(2u8, true, @mutable bufs.buf_a[..]);
+    assert_true(prfm_strm.ok && prfm_strm.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0xf9800041u32);
+    assert_true(!|aarch64_entry|::aarch64_encode_prefetch_read(31u8, false, @mutable bufs.buf_a[..]).ok);
+
+    // 18. MaterializeScalarFloatImmediate (`movi d, #0`, `fmov d, #1.0`, `fmov s, #-2.0`, and invalid rejection)
+    let fz: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_materialize_scalar_float_immediate(true, 0u64, 4u8, @mutable bufs.buf_a[..]);
+    assert_true(fz.ok && fz.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x2f00e404u32);
+    // f64 1.0 = 0x3ff0_0000_0000_0000 -> exp=0x3ff (<0x400 => b=1, cd=3, a=0, efgh=0 => imm8=0x70)
+    let f64_one: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_materialize_scalar_float_immediate(
+        true,
+        0x3ff0000000000000u64,
+        2u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(f64_one.ok && f64_one.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == (0x1e601000u32 | (0x70u32 << 13u32) | 2u32));
+    // f32 -2.0 = 0xc000_0000 -> exp=0x80 (>=0x80 => b=0, cd=0, a=1, efgh=0 => imm8=0x80)
+    let f32_neg2: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_materialize_scalar_float_immediate(
+        false,
+        0xc0000000u64,
+        5u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(f32_neg2.ok && f32_neg2.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == (0x1e201000u32 | (0x80u32 << 13u32) | 5u32));
+    assert_true(!|aarch64_entry|::aarch64_encode_materialize_scalar_float_immediate(true, 0x3ff0000000000001u64, 2u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|aarch64_entry|::aarch64_encode_materialize_scalar_float_immediate(false, 0x100000000u64, 2u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|aarch64_entry|::aarch64_encode_materialize_scalar_float_immediate(true, 0u64, 32u8, @mutable bufs.buf_a[..]).ok);
+
+    // 19. PackedFromGpr64Pair (`fmov d(d), x(lo); ins v(d).d[1], x(hi)` + x31 rejection)
+    let gpr_pair: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_packed_from_gpr64_pair(1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(gpr_pair.ok && gpr_pair.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 0u64) == (0x9e670000u32 | (1u32 << 5u32) | 3u32)
+        && word_at(@bufs.buf_a[0u64..8u64], 4u64) == (0x4e181c00u32 | (2u32 << 5u32) | 3u32));
+    assert_true(!|aarch64_entry|::aarch64_encode_packed_from_gpr64_pair(31u8, 2u8, 3u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|aarch64_entry|::aarch64_encode_packed_from_gpr64_pair(1u8, 2u8, 32u8, @mutable bufs.buf_a[..]).ok);
 }

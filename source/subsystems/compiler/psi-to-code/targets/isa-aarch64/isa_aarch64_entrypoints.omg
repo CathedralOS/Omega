@@ -167,3 +167,47 @@ public machine aarch64_encode_table_lookup_raw_u8x16_reg(
 {
     |pnro|::encode_table_lookup_raw_u8x16_reg(table_vec, indices_vec, destination_vec, output)
 }
+
+public machine aarch64_encode_fused_cbnz(
+    output: @mutable [u8],
+    position: u64,
+    register: u8,
+    byte_displacement: i64
+) -> |io|::AppendBytesResult
+    requires position <= output.length
+    ensures result.next_len <= output.length
+{
+    |sfe|::encode_fused_compare_i64_zero_branch_nonzero_to_cbnz(output, position, register, byte_displacement)
+}
+
+public machine aarch64_encode_prefetch_read(
+    base_register: u8,
+    streaming: bool,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    |sfs|::encode_prefetch_read(base_register, streaming, output)
+}
+
+public machine aarch64_encode_materialize_scalar_float_immediate(
+    is_binary64: bool,
+    bits: u64,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    |pnro|::encode_materialize_scalar_float_immediate(is_binary64, bits, destination_vec, output)
+}
+
+public machine aarch64_encode_packed_from_gpr64_pair(
+    low_gpr: u8,
+    high_gpr: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    |pnro|::encode_packed_from_gpr64_pair(low_gpr, high_gpr, destination_vec, output)
+}

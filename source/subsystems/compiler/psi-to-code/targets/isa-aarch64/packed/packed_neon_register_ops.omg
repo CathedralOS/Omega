@@ -1113,3 +1113,87 @@ public machine encode_interleave_regs_to_mem(
         }
     }
 }
+
+// Mirrors `selected_instructions::instructions::aarch64_scalar_float_immediate_encoding`
+// and `selected_form_encoding/packed_neon/register_ops.rs` (`MaterializeScalarFloatImmediate`).
+public machine encode_materialize_scalar_float_immediate(
+    is_binary64: bool,
+    bits: u64,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    transition destination_vec < 32u8 {
+        false -> fail_at(0u64),
+        true -> {
+            transition bits == 0u64 {
+                true -> append_word(output, 0u64, 788587520u32 | (destination_vec as u32)), // 0x2f00_e400 movi d(d), #0
+                false -> {
+                    transition is_binary64 {
+                        true -> {
+                            let low_clear: bool = (bits & 281474976710655u64) == 0u64; // 0x0000_ffff_ffff_ffff
+                            let exponent: u64 = (bits >> 52u64) & 2047u64;
+                            transition low_clear && exponent >= 1020u64 && exponent <= 1027u64 {
+                                false -> fail_at(0u64),
+                                true -> {
+                                    let sign_bit: u32 = ((bits >> 63u64) & 1u64) as u32;
+                                    let exp_not_msb: u32 = match exponent < 1024u64 {
+                                        true -> 1u32,
+                                        false -> 0u32
+                                    };
+                                    let exp_low2: u32 = (exponent & 3u64) as u32;
+                                    let mantissa_top4: u32 = ((bits >> 48u64) & 15u64) as u32;
+                                    let imm8: u32 = ((sign_bit << 7u32) | (exp_not_msb << 6u32) | (exp_low2 << 4u32) | mantissa_top4) & 255u32;
+                                    let word: u32 = 509612032u32 | (imm8 << 13u32) | (destination_vec as u32); // 0x1e60_1000
+                                    append_word(output, 0u64, word)
+                                }
+                            }
+                        },
+                        false -> {
+                            let upper_and_low_clear: bool = (bits >> 32u64) == 0u64 && (bits & 524287u64) == 0u64; // 0x0007_ffff
+                            let exponent: u64 = (bits >> 23u64) & 255u64;
+                            transition upper_and_low_clear && exponent >= 124u64 && exponent <= 131u64 {
+                                false -> fail_at(0u64),
+                                true -> {
+                                    let sign_bit: u32 = ((bits >> 31u64) & 1u64) as u32;
+                                    let exp_not_msb: u32 = match exponent < 128u64 {
+                                        true -> 1u32,
+                                        false -> 0u32
+                                    };
+                                    let exp_low2: u32 = (exponent & 3u64) as u32;
+                                    let mantissa_top4: u32 = ((bits >> 19u64) & 15u64) as u32;
+                                    let imm8: u32 = ((sign_bit << 7u32) | (exp_not_msb << 6u32) | (exp_low2 << 4u32) | mantissa_top4) & 255u32;
+                                    let word: u32 = 505417728u32 | (imm8 << 13u32) | (destination_vec as u32); // 0x1e20_1000
+                                    append_word(output, 0u64, word)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `selected_form_encoding/packed_neon/register_ops.rs` (`PackedFromGpr64Pair`):
+// `fmov d(d), x(lo); ins v(d).d[1], x(hi)`.
+public machine encode_packed_from_gpr64_pair(
+    low_gpr: u8,
+    high_gpr: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    transition low_gpr <= 30u8 && high_gpr <= 30u8 && destination_vec < 32u8 {
+        false -> fail_at(0u64),
+        true -> {
+            let words: [u32; 2] = [
+                |pn|::word_neon_rr(2657550336u32, destination_vec, low_gpr), // 0x9e67_0000 fmov d(d), x(lo)
+                |pn|::word_neon_rr(1310202880u32, destination_vec, high_gpr) // 0x4e18_1c00 ins v(d).d[1], x(hi)
+            ];
+            append_words(output, 0u64, @words[..], 0u64, 2u64)
+        }
+    }
+}

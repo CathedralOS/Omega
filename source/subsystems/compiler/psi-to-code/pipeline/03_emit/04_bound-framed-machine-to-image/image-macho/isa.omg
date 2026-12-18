@@ -100,6 +100,18 @@ public machine macho_isa_entry_alignment(
     }
 }
 
+public machine macho_isa_import_thunk_size(
+    isa: u8
+) -> u64
+    reaches none
+{
+    match isa {
+        1u8 -> 12u64,
+        2u8 -> 6u64,
+        _ -> 0u64
+    }
+}
+
 public machine macho_isa_format_name(
     isa: u8
 ) -> @[u8]
