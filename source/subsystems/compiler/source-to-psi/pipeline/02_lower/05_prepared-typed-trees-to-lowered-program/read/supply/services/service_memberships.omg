@@ -77,45 +77,179 @@ public machine membership_eq(
         && left.domain_identity == right.domain_identity
 }
 
-machine find_membership_insert_pos(
+machine memberships_strictly_sorted(
     rows: @[ServiceDomainMembershipRow],
-    count: u64,
-    candidate: ServiceDomainMembershipRow,
-    scan_index: u64
-) -> u64
-    requires count <= rows.length
-    requires scan_index <= count
-    ensures result <= count
-    terminates by count - scan_index
+    idx: u64,
+    count: u64
+) -> bool
+    requires count <= rows.length && idx >= 1u64 && idx <= count
+    terminates by count - idx
 {
-    transition scan_index < count {
-        false -> count,
+    transition idx < count {
+        false -> true,
         true ->
-            match membership_lt(rows[scan_index], candidate) {
-                true -> find_membership_insert_pos(rows, count, candidate, scan_index + 1u64),
-                false -> scan_index
+            match membership_lt(rows[idx - 1u64], rows[idx]) {
+                false -> false,
+                true -> memberships_strictly_sorted(rows, idx + 1u64, count)
             }
     }
 }
 
-machine shift_memberships_right(
+machine memberships_sift_down(
     rows: @mutable [ServiceDomainMembershipRow],
-    insert_position: u64,
-    cursor: u64
+    root: u64,
+    heap_len: u64,
+    fuel: u64
 )
-    requires insert_position <= cursor && cursor < rows.length
-    terminates by cursor - insert_position
+    requires heap_len <= rows.length && root < heap_len
+    terminates by fuel
 {
-    transition cursor > insert_position {
+    transition fuel > 0u64 {
         false -> {},
         true -> {
-            rows[cursor] = rows[cursor - 1u64];
-            shift_memberships_right(rows, insert_position, cursor - 1u64)
+            let rem_m1: u64 = (heap_len - root) - 1u64;
+            match root < rem_m1 {
+                false -> {},
+                true -> {
+                    let tail: u64 = rem_m1 - root;
+                    let left: u64 = heap_len - tail;
+                    let best: u64 = match tail > 1u64 {
+                        true -> {
+                            let right: u64 = heap_len - (tail - 1u64);
+                            match membership_lt(rows[left], rows[right]) {
+                                true -> right,
+                                false -> left
+                            }
+                        },
+                        false -> left
+                    };
+                    match membership_lt(rows[root], rows[best]) {
+                        true -> {
+                            let tmp: ServiceDomainMembershipRow = rows[root];
+                            rows[root] = rows[best];
+                            rows[best] = tmp;
+                            memberships_sift_down(rows, best, heap_len, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
         }
     }
 }
 
-machine insert_sorted_unique_membership(
+machine memberships_build_heap(
+    rows: @mutable [ServiceDomainMembershipRow],
+    count: u64,
+    next_root: u64
+)
+    requires count <= rows.length && next_root <= count
+    terminates by next_root
+{
+    transition next_root > 0u64 {
+        false -> {},
+        true -> {
+            let root: u64 = next_root - 1u64;
+            memberships_sift_down(rows, root, count, 64u64);
+            memberships_build_heap(rows, count, root)
+        }
+    }
+}
+
+machine memberships_drain_heap(
+    rows: @mutable [ServiceDomainMembershipRow],
+    end: u64
+)
+    requires end <= rows.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: ServiceDomainMembershipRow = rows[0u64];
+            rows[0u64] = rows[last];
+            rows[last] = tmp;
+            memberships_sift_down(rows, 0u64, last, 64u64);
+            memberships_drain_heap(rows, last)
+        }
+    }
+}
+
+machine memberships_dedup_sorted(
+    rows: @mutable [ServiceDomainMembershipRow],
+    read_idx: u64,
+    write_idx: u64,
+    count: u64
+) -> u64
+    requires count <= rows.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
+    ensures result <= count
+    terminates by count - read_idx
+{
+    transition read_idx < count {
+        false -> write_idx,
+        true -> {
+            let cur: ServiceDomainMembershipRow = rows[read_idx];
+            match membership_eq(cur, rows[write_idx - 1u64]) {
+                true -> memberships_dedup_sorted(rows, read_idx + 1u64, write_idx, count),
+                false -> {
+                    rows[write_idx] = cur;
+                    memberships_dedup_sorted(rows, read_idx + 1u64, write_idx + 1u64, count)
+                }
+            }
+        }
+    }
+}
+
+machine compact_memberships(
+    rows: @mutable [ServiceDomainMembershipRow],
+    count: u64
+) -> u64
+    requires count <= rows.length
+    ensures result <= count && result <= rows.length
+{
+    transition count <= 1u64 {
+        true -> count,
+        false ->
+            match memberships_strictly_sorted(@rows[..], 1u64, count) {
+                true -> count,
+                false -> {
+                    memberships_build_heap(rows, count, count / 2u64);
+                    memberships_drain_heap(rows, count);
+                    memberships_dedup_sorted(rows, 1u64, 1u64, count)
+                }
+            }
+    }
+}
+
+machine memberships_contains_sorted(
+    rows: @[ServiceDomainMembershipRow],
+    low_index: u64,
+    high_index: u64,
+    target: ServiceDomainMembershipRow,
+    steps_remaining: u64
+) -> bool
+    requires low_index <= high_index && high_index <= rows.length
+    terminates by steps_remaining
+{
+    transition low_index < high_index && steps_remaining > 0u64 {
+        true -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            let mid_row: ServiceDomainMembershipRow = rows[mid_index];
+            match membership_eq(mid_row, target) {
+                true -> true,
+                false ->
+                    match membership_lt(mid_row, target) {
+                        true -> memberships_contains_sorted(rows, mid_index + 1u64, high_index, target, steps_remaining - 1u64),
+                        false -> memberships_contains_sorted(rows, low_index, mid_index, target, steps_remaining - 1u64)
+                    }
+            }
+        },
+        false -> false
+    }
+}
+
+machine push_membership_row(
     rows: @mutable [ServiceDomainMembershipRow],
     count: u64,
     candidate: ServiceDomainMembershipRow
@@ -123,15 +257,29 @@ machine insert_sorted_unique_membership(
     requires count <= rows.length
     ensures result.count <= rows.length
 {
-    let position: u64 = find_membership_insert_pos(@rows[..], count, candidate, 0u64);
-    transition {
-        position < count && membership_eq(rows[position], candidate) -> CollectMembershipsResult { status: MEMBERSHIP_OK, count: count },
-        count == rows.length -> CollectMembershipsResult { status: MEMBERSHIP_ERR_CAPACITY, count: count },
-        _ -> {
-            shift_memberships_right(rows, position, count);
-            rows[position] = candidate;
-            CollectMembershipsResult { status: MEMBERSHIP_OK, count: count + 1u64 }
-        }
+    match count > 0u64 && membership_eq(rows[count - 1u64], candidate) {
+        true -> CollectMembershipsResult { status: MEMBERSHIP_OK, count: count },
+        false ->
+            match count < rows.length {
+                true -> {
+                    rows[count] = candidate;
+                    CollectMembershipsResult { status: MEMBERSHIP_OK, count: count + 1u64 }
+                },
+                false -> {
+                    let compacted: u64 = compact_memberships(rows, count);
+                    match compacted < rows.length {
+                        true -> {
+                            rows[compacted] = candidate;
+                            CollectMembershipsResult { status: MEMBERSHIP_OK, count: compacted + 1u64 }
+                        },
+                        false ->
+                            match memberships_contains_sorted(@rows[..], 0u64, compacted, candidate, 64u64) {
+                                true -> CollectMembershipsResult { status: MEMBERSHIP_OK, count: compacted },
+                                false -> CollectMembershipsResult { status: MEMBERSHIP_ERR_CAPACITY, count: compacted }
+                            }
+                    }
+                }
+            }
     }
 }
 
@@ -147,7 +295,10 @@ machine collect_clauses_loop(
     terminates by clauses.length - clause_index
 {
     transition clause_index < clauses.length {
-        false -> CollectMembershipsResult { status: MEMBERSHIP_OK, count: written_count },
+        false -> {
+            let final_count: u64 = compact_memberships(out_memberships, written_count);
+            CollectMembershipsResult { status: MEMBERSHIP_OK, count: final_count }
+        },
         true -> {
             let clause: AuthoredMembershipClauseRow = clauses[clause_index];
             let governed: bool = clause.has_access_policy || clause.has_content_projection;
@@ -181,7 +332,7 @@ machine collect_clauses_loop(
                                 projection_path_hash: clause.projection_path_hash,
                                 domain_identity: clause.domain_identity
                             };
-                            let inserted: CollectMembershipsResult = insert_sorted_unique_membership(out_memberships, written_count, row);
+                            let inserted: CollectMembershipsResult = push_membership_row(out_memberships, written_count, row);
                             match inserted.status != MEMBERSHIP_OK {
                                 true -> inserted,
                                 false -> collect_clauses_loop(clauses, clause_index + 1u64, out_memberships, inserted.count)

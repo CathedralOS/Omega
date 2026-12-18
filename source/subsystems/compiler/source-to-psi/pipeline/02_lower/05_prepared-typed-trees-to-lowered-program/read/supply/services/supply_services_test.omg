@@ -724,3 +724,80 @@ public machine test_boundary_service_fact_authored_domain_memberships_twins()
     let bad_res: |mem|::CollectMembershipsResult = |ep|::collect_authored_service_memberships(@bad_clauses[..], @mutable out_rows[..]);
     expect_true(bad_res.status == |mem|::MEMBERSHIP_ERR_UNMATCHED_SUBJECT);
 }
+
+public machine test_service_memberships_heapsort_compaction_and_capacity()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    // 160 reverse-ordered governed clauses (two interleaved waves of 80 distinct rows)
+    // into an exact-capacity 80-slot buffer exercises mid-stream heapsort compaction + dedup at capacity.
+    mutable clauses: [|mem|::AuthoredMembershipClauseRow; 161];
+    fill_membership_waves(@mutable clauses[..], 0u64, 80u32);
+    mutable out_rows: [|mem|::ServiceDomainMembershipRow; 80];
+
+    let ok_res: |mem|::CollectMembershipsResult = |ep|::collect_authored_service_memberships(@clauses[..160u64], @mutable out_rows[..]);
+    expect_true(ok_res.status == |mem|::MEMBERSHIP_OK && ok_res.count == 80u64);
+    verify_sorted_memberships(@out_rows[..], 0u64, 1u32);
+
+    // Fail-closed negative twin: an 81st distinct membership row overflows cleanly with MEMBERSHIP_ERR_CAPACITY.
+    clauses[160u64] = |mem|::AuthoredMembershipClauseRow {
+        is_ensures: false,
+        has_access_policy: true,
+        has_content_projection: false,
+        is_progress_profile: false,
+        matches_result: false,
+        has_formal_match: true,
+        formal_position: 99u32,
+        projection_path_hash: 0u64,
+        domain_identity: 999u64
+    };
+    let oom_res: |mem|::CollectMembershipsResult = |ep|::collect_authored_service_memberships(@clauses[..], @mutable out_rows[..]);
+    expect_true(oom_res.status == |mem|::MEMBERSHIP_ERR_CAPACITY);
+
+    machine fill_membership_waves(
+        buf: @mutable [|mem|::AuthoredMembershipClauseRow],
+        idx: u64,
+        pos_desc: u32
+    )
+        requires buf.length >= 160u64 && idx <= 80u64 && pos_desc <= 80u32
+        terminates by 80u64 - idx
+    {
+        transition idx < 80u64 && pos_desc > 0u32 {
+            false -> {},
+            true -> {
+                let row: |mem|::AuthoredMembershipClauseRow = |mem|::AuthoredMembershipClauseRow {
+                    is_ensures: false,
+                    has_access_policy: true,
+                    has_content_projection: false,
+                    is_progress_profile: false,
+                    matches_result: false,
+                    has_formal_match: true,
+                    formal_position: pos_desc,
+                    projection_path_hash: 10u64,
+                    domain_identity: 500u64 + (pos_desc as u64)
+                };
+                buf[idx] = row;
+                buf[80u64 + idx] = row;
+                fill_membership_waves(buf, idx + 1u64, pos_desc - 1u32)
+            }
+        }
+    }
+
+    machine verify_sorted_memberships(
+        rows: @[|mem|::ServiceDomainMembershipRow],
+        idx: u64,
+        expected_pos: u32
+    )
+        requires rows.length >= 80u64 && idx <= 80u64 && expected_pos <= 81u32
+        terminates by 80u64 - idx
+        crashes? Trap
+    {
+        transition idx < 80u64 && expected_pos <= 80u32 {
+            false -> {},
+            true -> {
+                expect_true(rows[idx].subject_kind == |mem|::MEMBERSHIP_SUBJECT_INPUT && rows[idx].formal_position == expected_pos && rows[idx].domain_identity == 500u64 + (expected_pos as u64));
+                verify_sorted_memberships(rows, idx + 1u64, expected_pos + 1u32)
+            }
+        }
+    }
+}
