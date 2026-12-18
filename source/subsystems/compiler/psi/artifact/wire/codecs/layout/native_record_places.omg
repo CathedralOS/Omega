@@ -1757,6 +1757,19 @@ public machine bind_copy(
             transition {
                 !value.live || selected != home.storage || value.multiplicity != home.multiplicity || value.count != home.count || value.case_count != home.case_count ->
                     false,
+                value.byte_view != home.byte_view -> false,
+                // Copy the descriptor, never its backing. The caller releases
+                // the new reference independently of the borrowed parameter.
+                home.byte_view -> {
+                    transition home.count == 2 && locals.open_reference == 0 && is_shared(locals, source) {
+                        false -> false,
+                        true -> {
+                            locals.open_reference = destination;
+                            locals.slots[destination - 1].origin = source;
+                            true
+                        }
+                    }
+                },
                 home.case_count == 0 -> true,
                 !live_sum(locals, source) -> false,
                 value.selected_case != 0 -> bind_case(locals, destination, value.selected_case),

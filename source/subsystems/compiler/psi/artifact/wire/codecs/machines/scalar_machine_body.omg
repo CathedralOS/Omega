@@ -379,6 +379,7 @@ public data FieldLayout [copy] {
     array_elements: [ScalarType; |sets|::CAPACITY];
     // Materialize at construction so the frame dominates every indexed load.
     array_storage: [bool; |sets|::CAPACITY];
+    byte_views: |sets|::PlaceSet;
     fields: [ScalarType; 64];
     field_ids: [u64; 64];
     // A record element occupies at least one field. Its checked source
@@ -410,6 +411,7 @@ machine field_layout(
                         false -> out.fields.length as u8
                     };
                     out.array_elements[index] = admitted_type(locals.slots[index].element);
+                    out.byte_views = |sets|::set(out.byte_views, index + 1, locals.slots[index].byte_view);
                 },
                 false -> {}
             };
@@ -1616,7 +1618,9 @@ public machine read_scalar_projection(
         locals.slots[place - 1].byte_view || |local_records|::is_write_only(locals, place) -> false,
         locals.slots[place - 1].element.tag != 0 && !|local_records|::live_array(locals, place) -> false,
         |places|::decode_structural_path(@mutable reader, bytes, @mutable projection) != |err|::CODEC_OK -> false,
-        store || locals.open_reference != 0 || locals.slots[place - 1].referent != 0 -> {
+        // Evaluating a later scalar argument can read another home
+        // while a shared byte descriptor is waiting for the call.
+        store || (locals.open_reference != 0 && (locals.open_reference > locals.slots.length || !locals.slots[locals.open_reference - 1].byte_view)) || locals.slots[place - 1].referent != 0 -> {
             let home: |local_records|::Place = locals.slots[place - 1];
             transition {
                 observe || place != locals.open_reference || home.referent == 0 || projection.len != 1 || projection.segments[0].tag != |places|::SEG_REFERENT ->
@@ -2090,7 +2094,8 @@ machine read_operands(
         locals.open_reference != 0 && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && (local_record_operation(op.kind) || op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ) ->
             false,
         op.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW -> establish_byte_view(bytes, pos, op, locals, produced),
-        produced.prefix.slot_id > 0 && produced.prefix.slot_id <= locals.slots.length && locals.slots[produced.prefix.slot_id - 1].byte_view -> false,
+        produced.prefix.slot_id > 0 && produced.prefix.slot_id <= locals.slots.length && locals.slots[produced.prefix.slot_id - 1].byte_view && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY ->
+            false,
         op.kind == |storage_ops|::OP_ESTABLISH_REFERENCE -> establish_reference(bytes, pos, op, locals, produced, layout, records),
         produced.prefix.slot_id > 0 && produced.prefix.slot_id <= locals.slots.length && locals.slots[produced.prefix.slot_id - 1].referent != 0 && !returns_record(op.kind) ->
             false,
@@ -2212,6 +2217,7 @@ machine read_operands(
                     op.right = source_id;
                     let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
                     transition {
+                        home.byte_view && path.len != 0 -> false,
                         path.len == 0 && home.element.tag != 0 -> {
                             op.constant = home.extent;
                             source_id > 0 && source_id <= locals.slots.length && |local_records|::pass_array(locals, source_id, |tags|::ACCESS_SHARED_BORROW)
@@ -3670,8 +3676,8 @@ machine requirements(
                 let right: u64 = |conditions|::formal_id(c.right);
                 transition {
                     c.relation == 0 || (previous != start && !|conditions|::before(bytes, previous, start, pos.offset)) -> false,
-                    left != 0 && !same_type(parameter_type(params, n, left), ty) -> false,
-                    right != 0 && !same_type(parameter_type(params, n, right), ty) -> false,
+                    left != 0 && !same_type(parameter_type(params, n, left), |conditions|::input_type(c.left, ty)) -> false,
+                    right != 0 && !same_type(parameter_type(params, n, right), |conditions|::input_type(c.right, ty)) -> false,
                     _ -> {
                         rows[index] = c;
                         clauses(bytes, pos, params, n, locals, formals, rows, index + 1, remaining - 1, start)
@@ -6504,6 +6510,16 @@ public machine term_range(
 ) -> |ranges|::ScalarInterval {
     transition term {
         |conditions|::Term::Invalid -> |ranges|::ScalarInterval { .. },
+        |conditions|::Term::Widened { id, width } -> {
+            mutable range: |ranges|::ScalarInterval = |operand_ranges|::of_value(caller, table, arguments, params, prior, id);
+            transition range.valid && same_type(range.ty, unsigned_type(width)) && same_type(ty, unsigned_type(64)) {
+                false -> |ranges|::ScalarInterval { .. },
+                true -> {
+                    range.ty = ty;
+                    range
+                }
+            }
+        },
         |conditions|::Term::Remainder { id, divisor } -> {
             let dividend: |ranges|::ScalarInterval = |operand_ranges|::of_value(caller, table, arguments, params, prior, id);
             let modulus: |ranges|::ScalarInterval = literal_range(divisor, ty);
@@ -6618,6 +6634,7 @@ machine proves_call(
                         let value: u64 = args[index];
                         let source: u64 = producer(prior, prior.length, value);
                         transition term {
+                            |conditions|::Term::Widened { width,.. } -> |conditions|::Term::Widened { id: value, width: width },
                             |conditions|::Term::Remainder { divisor,.. } -> |conditions|::Term::Remainder { id: value, divisor: divisor },
                             _ ->
                                 match source < prior.length && (prior[source].kind == INTEGER_CONSTANT || prior[source].kind == BOOLEAN_CONSTANT) {

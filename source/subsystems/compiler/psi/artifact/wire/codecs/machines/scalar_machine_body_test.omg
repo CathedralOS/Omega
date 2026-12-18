@@ -5124,3 +5124,132 @@ public machine test_view_extent_uses_the_length_of_the_established_view()
         |conditions|::read(bytes, locals, 1, @mutable pos)
     }
 }
+
+// Rust runtime_count_index compares a u32 formal with a u64 view length.
+public machine test_mathematical_order_preserves_the_index_carrier()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable wire: [u8; 46] = [
+        1,
+        0,
+        0,
+        0,
+        15,
+        1,
+        0,
+        0,
+        0,
+        2,
+        2,
+        32,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        7,
+        1,
+        0,
+        0,
+        0,
+        36,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        64,
+        0
+    ];
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.slots[0] = |homes|::Place { count: 2, byte_view: true, .. };
+    let goal: |conditions|::Comparison = read(@wire[..], @locals);
+    require_true(goal.relation == 5 && |body|::same_type(goal.ty, |body|::unsigned_type(64)));
+    require_true(|conditions|::same(goal.left, |conditions|::Term::Widened { id: 1, width: 32 }));
+    require_true(!|conditions|::same(goal.left, |conditions|::Term::Value { id: 1 }));
+    require_true(|body|::same_type(|conditions|::input_type(goal.left, goal.ty), |body|::unsigned_type(32)));
+    require_true(|conditions|::same(goal.right, |conditions|::Term::Field { place: 1, slot: 1 }));
+    wire[10] = 1;
+    require_true(read(@wire[..], @locals).relation == 0);
+    wire[10] = 2;
+    wire[11] = 128;
+    require_true(read(@wire[..], @locals).relation == 0);
+    wire[11] = 32;
+    wire[44] = 32;
+    require_true(read(@wire[..], @locals).relation == 0);
+    machine read(
+        bytes: @[u8],
+        locals: @|homes|::Locals
+    ) -> |conditions|::Comparison {
+        mutable pos: |cursor|::Cursor;
+        |conditions|::read(bytes, locals, 1, @mutable pos)
+    }
+}
+
+public machine test_release_of_view_copy_keeps_original_borrow_live()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    let view: |homes|::Place = |homes|::Place {
+        count: 2,
+        byte_view: true,
+        storage: 41,
+        live: true,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[0] = view;
+    locals.slots[1] = view;
+    require_true(!|homes|::bind_copy(@mutable locals, 1, 2, view));
+    locals.readable_parameters = |sets|::set(locals.readable_parameters, 1, true);
+    locals.slots[0].byte_view = false;
+    require_true(!|homes|::bind_copy(@mutable locals, 1, 2, view));
+    locals.slots[0].byte_view = true;
+    require_true(|homes|::bind_copy(@mutable locals, 1, 2, view));
+    require_true(locals.open_reference == 2 && locals.slots[1].origin == 1);
+    require_true(!|homes|::finish_reference(@mutable locals, 1, false));
+    require_true(|homes|::finish_reference(@mutable locals, 2, false));
+    require_true(!|homes|::finish_reference(@mutable locals, 2, false));
+    require_true(locals.slots[0].live && !locals.slots[1].live && locals.open_reference == 0);
+}
+
+public machine test_only_shared_view_lengths_survive_unrelated_operations()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable table: |body|::ScalarBlocks;
+    mutable caller: |body|::ScalarBodyResult;
+    mutable args: [u64; 0];
+    mutable ops: [|body|::ScalarOperation; 1];
+    ops[0].kind = |body|::UNIT_CALL;
+    table.records.count = 1;
+    table.records.rows[0] = |inputs|::Input { place: 1, count: 2, access: |tags|::ACCESS_SHARED_BORROW, .. };
+    caller.layout.parameters.span.count = 1;
+    require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0) in |conditions|::Term::Invalid);
+    caller.layout.byte_views = |sets|::single(1);
+    let length: |conditions|::Term = |sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0);
+    require_true(|conditions|::same(length, |conditions|::Term::Field { place: 1, slot: 1 }));
+    require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 0, 0) in |conditions|::Term::Invalid);
+    table.records.rows[0].access = |tags|::ACCESS_MUTABLE_BORROW;
+    require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0) in |conditions|::Term::Invalid);
+}
