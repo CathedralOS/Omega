@@ -97,3 +97,216 @@ public machine carry_rankings(
 ) -> u64 {
     |rank|::carry_rankings(graph, signatures, arena)
 }
+
+public machine sig_param_slice(
+    params: @[|rank|::RankParam],
+    sig: @|rank|::RankSignatureSpan,
+    slot: u64
+) -> u64 {
+    |rank|::sig_param_slice(params, sig, slot)
+}
+
+public machine sig_is_borrowed_slice_param(
+    params: @[|rank|::RankParam],
+    sig: @|rank|::RankSignatureSpan,
+    slot: u64
+) -> bool {
+    |rank|::sig_is_borrowed_slice_param(params, sig, slot)
+}
+
+public machine same_rank_input_slice(
+    params: @[|rank|::RankParam],
+    from: @|rank|::RankSignatureSpan,
+    slot: u64,
+    to: @|rank|::RankSignatureSpan,
+    position: u64
+) -> bool {
+    |rank|::same_rank_input_slice(params, from, slot, to, position)
+}
+
+public machine sig_is_borrowed_slice(
+    sig: @|rank|::RankSignature,
+    slot: u64
+) -> bool {
+    |rank|::sig_is_borrowed_slice(sig, slot)
+}
+
+public machine arena_push_slice(
+    nodes: @mutable [|rank|::RankExpr],
+    count: @mutable u64,
+    expr: |rank|::RankExpr
+) -> u64 {
+    |rank|::arena_push_slice(nodes, count, expr)
+}
+
+public machine arena_get_slice(
+    nodes: @[|rank|::RankExpr],
+    count: u64,
+    id: u64
+) -> |rank|::RankExpr {
+    |rank|::arena_get_slice(nodes, count, id)
+}
+
+public machine forwarded_lookup_slice(
+    entries: @[|rank|::ForwardedEntry],
+    count: u64,
+    slot: u64
+) -> u64 {
+    |rank|::forwarded_lookup_slice(entries, count, slot)
+}
+
+public machine forwarded_inputs_slice(
+    params: @[|rank|::RankParam],
+    source: @|rank|::RankSignatureSpan,
+    target: @|rank|::RankSignatureSpan,
+    args: @[u64],
+    arg_count: u64,
+    arena_nodes: @mutable [|rank|::RankExpr],
+    arena_count: @mutable u64,
+    out_entries: @mutable [|rank|::ForwardedEntry]
+) -> |rank|::ForwardedInputsResult {
+    |rank|::forwarded_inputs_slice(params, source, target, args, arg_count, arena_nodes, arena_count, out_entries)
+}
+
+public machine formal_place_slice(
+    arena_nodes: @[|rank|::RankExpr],
+    arena_count: u64,
+    expr_id: u64,
+    params: @[|rank|::RankParam],
+    caller: @|rank|::RankSignatureSpan,
+    max_depth: u64
+) -> bool {
+    |rank|::formal_place_slice(arena_nodes, arena_count, expr_id, params, caller, max_depth)
+}
+
+public machine integer_input_slice(
+    arena_nodes: @[|rank|::RankExpr],
+    arena_count: u64,
+    expr_id: u64,
+    params: @[|rank|::RankParam],
+    caller: @|rank|::RankSignatureSpan,
+    stack: @mutable [u64],
+    max_steps: u64
+) -> bool {
+    |rank|::integer_input_slice(arena_nodes, arena_count, expr_id, params, caller, stack, max_steps)
+}
+
+public machine substitute_place_slice(
+    arena_nodes: @mutable [|rank|::RankExpr],
+    arena_count: @mutable u64,
+    place_id: u64,
+    params: @[|rank|::RankParam],
+    owner: @|rank|::RankSignatureSpan,
+    caller: @|rank|::RankSignatureSpan,
+    use_table: bool,
+    table_entries: @[|rank|::ForwardedEntry],
+    table_count: u64,
+    direct_args: @[u64],
+    direct_count: u64,
+    field_ids: @mutable [u64],
+    field_types: @mutable [u64]
+) -> u64 {
+    |rank|::substitute_place_slice(
+        arena_nodes,
+        arena_count,
+        place_id,
+        params,
+        owner,
+        caller,
+        use_table,
+        table_entries,
+        table_count,
+        direct_args,
+        direct_count,
+        field_ids,
+        field_types
+    )
+}
+
+public machine substitute_slice(
+    arena_nodes: @mutable [|rank|::RankExpr],
+    arena_count: @mutable u64,
+    rank_id: u64,
+    params: @[|rank|::RankParam],
+    owner: @|rank|::RankSignatureSpan,
+    caller: @|rank|::RankSignatureSpan,
+    use_table: bool,
+    table_entries: @[|rank|::ForwardedEntry],
+    table_count: u64,
+    direct_args: @[u64],
+    direct_count: u64,
+    work_node: @mutable [u64],
+    work_phase: @mutable [u64],
+    val_stack: @mutable [u64],
+    field_ids: @mutable [u64],
+    field_types: @mutable [u64],
+    int_stack: @mutable [u64],
+    max_steps: u64
+) -> u64 {
+    |rank|::substitute_slice(
+        arena_nodes,
+        arena_count,
+        rank_id,
+        params,
+        owner,
+        caller,
+        use_table,
+        table_entries,
+        table_count,
+        direct_args,
+        direct_count,
+        work_node,
+        work_phase,
+        val_stack,
+        field_ids,
+        field_types,
+        int_stack,
+        max_steps
+    )
+}
+
+public machine carry_rankings_slice(
+    machine_count: u64,
+    component_ids: @[u64],
+    in_cycle: @[bool],
+    sites: @[|rank|::RankCallSiteSpan],
+    site_count: u64,
+    site_args: @[u64],
+    params: @[|rank|::RankParam],
+    signatures: @mutable [|rank|::RankSignatureSpan],
+    arena_nodes: @mutable [|rank|::RankExpr],
+    arena_count: @mutable u64,
+    pending: @mutable [u64],
+    forwarded_scratch: @mutable [|rank|::ForwardedEntry],
+    work_node: @mutable [u64],
+    work_phase: @mutable [u64],
+    val_stack: @mutable [u64],
+    field_ids: @mutable [u64],
+    field_types: @mutable [u64],
+    int_stack: @mutable [u64],
+    max_sub_steps: u64,
+    max_outer_steps: u64
+) -> |rank|::CarryRankingsResult {
+    |rank|::carry_rankings_slice(
+        machine_count,
+        component_ids,
+        in_cycle,
+        sites,
+        site_count,
+        site_args,
+        params,
+        signatures,
+        arena_nodes,
+        arena_count,
+        pending,
+        forwarded_scratch,
+        work_node,
+        work_phase,
+        val_stack,
+        field_ids,
+        field_types,
+        int_stack,
+        max_sub_steps,
+        max_outer_steps
+    )
+}
