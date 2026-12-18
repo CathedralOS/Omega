@@ -623,6 +623,50 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
             authority_reach.sort();
             authority_reach.dedup();
 
+            let mut authority_synchronous_invocations =
+                Vec::with_capacity(surface_method.synchronous_invocations.len());
+            for invocation in &surface_method.synchronous_invocations {
+                match invocation {
+                    service_surface::ServiceSynchronousInvocation::Parameter(position) => {
+                        authority_synchronous_invocations
+                            .push(PackageReviewSynchronousInvocation::Parameter(*position));
+                    }
+                    service_surface::ServiceSynchronousInvocation::ProjectedParameter {
+                        parameter,
+                        path,
+                    } => {
+                        authority_synchronous_invocations.push(
+                            PackageReviewSynchronousInvocation::ProjectedParameter {
+                                parameter: *parameter,
+                                path: path.clone(),
+                            },
+                        );
+                    }
+                    service_surface::ServiceSynchronousInvocation::Service(name) => {
+                        let Some(service) = module
+                            .interfaces
+                            .services
+                            .iter()
+                            .find(|service| {
+                                module.identities.text(service.identity) == Some(name.as_str())
+                            })
+                            .and_then(|service| {
+                                reviewed_services
+                                    .iter()
+                                    .find(|reviewed| reviewed.id == service.id)
+                            })
+                        else {
+                            return Err(incomplete());
+                        };
+                        authority_synchronous_invocations.push(
+                            PackageReviewSynchronousInvocation::Service(service.identity.clone()),
+                        );
+                    }
+                }
+            }
+            authority_synchronous_invocations.sort();
+            authority_synchronous_invocations.dedup();
+
             let parameter_type_identities: Vec<String> = surface_method
                 .parameter_type_identities
                 .iter()
@@ -655,7 +699,7 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                 },
                 authority: PackagePolicyServiceAuthority {
                     service_reach: authority_reach,
-                    synchronous_invocations: Vec::new(),
+                    synchronous_invocations: authority_synchronous_invocations,
                     progress_premises: Vec::new(),
                 },
                 parameter_count: surface_method.parameter_count,

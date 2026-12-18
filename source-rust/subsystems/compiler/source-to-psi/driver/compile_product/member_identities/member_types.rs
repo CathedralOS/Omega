@@ -916,6 +916,9 @@ impl Encoder<'_> {
             Item::Data(data) if !index && data.generic_instance.is_none() => {
                 (&data.name, data.type_parameters)
             }
+            Item::Trait(definition) if !index && definition.lifetime_parameters.is_empty() => {
+                (&definition.name, definition.type_parameters)
+            }
             Item::Conformance(implementation)
                 if index
                     && implementation.lifetime_parameters.is_empty()
