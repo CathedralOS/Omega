@@ -2628,3 +2628,299 @@ public machine test_resident_fields_unbounded_slices_over_legacy_caps()
     assert_true(!|life|::domain_slice_contains(@extent_domains[..], 19u64, 180u64));
     assert_true(|life|::domain_slice_contains(@extent_domains[..], 19u64, 250u64));
 }
+
+machine fill_empty_resident_run_slots(
+    residents: @mutable [|run_ops|::ResidentRunSlot],
+    slot_index: u64,
+    total_count: u64
+)
+    requires total_count <= residents.length
+    requires slot_index <= total_count
+    terminates by total_count - slot_index
+{
+    transition (slot_index == total_count) {
+        true -> {},
+        false -> {
+            residents[slot_index] = |run_ops|::empty_resident_run_slot();
+            fill_empty_resident_run_slots(residents, slot_index + 1u64, total_count)
+        }
+    }
+}
+
+machine fill_occupied_resident_run_slots(
+    residents: @mutable [|run_ops|::ResidentRunSlot],
+    slot_index: u64,
+    total_count: u64
+)
+    requires total_count <= residents.length
+    requires slot_index <= total_count
+    terminates by total_count - slot_index
+{
+    transition (slot_index == total_count) {
+        true -> {},
+        false -> {
+            residents[slot_index] = |run_ops|::ResidentRunSlot {
+                kind: |run_ops|::RUN_RESIDENT_PLAIN_ELEMENTS,
+                window_alloc_slot: 0u64,
+                window_offset: 0u64,
+                window_length: 4u64,
+                element_count: 1u64,
+                has_vacancies: false,
+                has_claims: false,
+                has_affine: false,
+                initialized_by: 0u64,
+                compatibility_tag: 0u64
+            };
+            fill_occupied_resident_run_slots(residents, slot_index + 1u64, total_count)
+        }
+    }
+}
+
+machine fill_bytes_pattern(
+    buffer: @mutable [u8],
+    byte_index: u64,
+    total_count: u64,
+    fill_value: u8
+)
+    requires total_count <= buffer.length
+    requires byte_index <= total_count
+    terminates by total_count - byte_index
+{
+    transition (byte_index == total_count) {
+        true -> {},
+        false -> {
+            buffer[byte_index] = fill_value;
+            fill_bytes_pattern(buffer, byte_index + 1u64, total_count, fill_value)
+        }
+    }
+}
+
+public machine test_runs_unbounded_slices_over_legacy_caps()
+    satisfies InterpreterMemoryProvidersExtraTests::run
+    crashes? Trap
+{
+    // 1. 20 domains (> legacy MAX_DOMAINS = 16) for release_empty_run_plan_slice.
+    mutable backing_domains: [u64; 18];
+    mutable result_domains: [u64; 20];
+    let back_fill: |life|::SliceCountOutcome = insert_descending_domains(@mutable backing_domains[..], 0u64, 18u64, 0u64);
+    let res_fill: |life|::SliceCountOutcome = insert_descending_domains(@mutable result_domains[..], 0u64, 20u64, 0u64);
+    assert_true(back_fill.status == |life|::LIFECYCLE_OK && res_fill.status == |life|::LIFECYCLE_OK);
+
+    let release_request: |run_ops|::EmptyRunReleaseRequest = |run_ops|::EmptyRunReleaseRequest {
+        has_live_loan: false,
+        requirements_satisfied: true,
+        descriptor: |run_ops|::empty_run_descriptor(),
+        claim_count: 1u64,
+        claims_match_storage_field: true,
+        receipt_count: 1u64,
+        result_has_single_root_claim: true,
+        backing_domains: |life|::empty_domain_set(),
+        result_domains: |life|::empty_domain_set()
+    };
+    assert_true(|mpe|::mprov_release_empty_run_plan_slice(release_request, @backing_domains[..], 18u64, @result_domains[..], 20u64) == |run_ops|::RUN_OK);
+    assert_true(|mpe|::mprov_release_empty_run_plan_slice(release_request, @result_domains[..], 20u64, @backing_domains[..], 18u64) == |run_ops|::RUN_ERR_CLAIM_TRANSFER);
+
+    // 2. 14 allocation/resident slots (> legacy MAX_SLOTS = 8) & 32-byte backing (> legacy MAX_BACKING_BYTES = 16).
+    mutable allocations: [|storage|::AllocationSlotMeta; 14];
+    mutable residents: [|run_ops|::ResidentRunSlot; 14];
+    fill_empty_alloc_slots(@mutable allocations[..], 0u64, 14u64);
+    fill_occupied_resident_run_slots(@mutable residents[..], 0u64, 10u64);
+    fill_empty_resident_run_slots(@mutable residents[..], 10u64, 14u64);
+
+    allocations[11u64] = |storage|::AllocationSlotMeta { live: true, extent_base: 8192u64, extent_length: 64u64 };
+    allocations[12u64] = |storage|::AllocationSlotMeta { live: true, extent_base: 16384u64, extent_length: 64u64 };
+
+    mutable source_backing_bytes: [u8; 32];
+    mutable destination_backing_bytes: [u8; 32];
+    fill_bytes_pattern(@mutable source_backing_bytes[..], 0u64, 32u64, 77u8);
+    fill_bytes_pattern(@mutable destination_backing_bytes[..], 0u64, 32u64, 0u8);
+    let source_header: |backing|::BackingHeader = |backing|::new_backing_header(11u64, 32u64);
+    let destination_header: |backing|::BackingHeader = |backing|::new_backing_header(12u64, 32u64);
+
+    // 3. Zeroed run init of 24-byte plain element (> 16 bytes) allocates resident slot 10 (> 8).
+    let vacant_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+        allocation_slot: 11u64,
+        offset: 4u64,
+        length: 24u64,
+        has_resident: false,
+        resident_slot: 0u64
+    };
+    let zero_request: |run_ops|::ZeroedRunInitRequest = |run_ops|::ZeroedRunInitRequest {
+        has_live_loan: false,
+        requirements_satisfied: true,
+        base: 8196u64,
+        length: 24u64,
+        element_size: 24u64,
+        element_alignment: 4u64,
+        is_u8_element: false,
+        has_binding: true,
+        binding: vacant_binding,
+        claim_count: 1u64,
+        receipt_count: 1u64
+    };
+    let zero_outcome: |run_ops|::ZeroedRunInitSliceResult = |mpe|::mprov_initialize_zeroed_run_plan_slice(
+        @allocations[..],
+        @mutable residents[..],
+        source_header,
+        @mutable source_backing_bytes[..],
+        zero_request
+    );
+    assert_true(zero_outcome.status == |run_ops|::RUN_OK && zero_outcome.descriptor.binding.has_resident && zero_outcome.descriptor.binding.resident_slot == 10u64
+        && source_backing_bytes[3u64] == 77u8 && source_backing_bytes[4u64] == 0u8 && source_backing_bytes[27u64] == 0u8 && source_backing_bytes[28u64] == 77u8);
+
+    // 4. Byte run init over 24 zero bytes (> 16 bytes) succeeds, and fails when byte 23 is nonzero.
+    let byte_init_request: |run_ops|::ByteRunInitRequest = |run_ops|::ByteRunInitRequest {
+        has_live_loan: false,
+        requirements_satisfied: true,
+        base: 8196u64,
+        length: 24u64,
+        has_binding: true,
+        binding: vacant_binding,
+        claim_count: 1u64,
+        receipt_count: 1u64
+    };
+    let byte_ok: |run_ops|::ByteRunInitResult = |mpe|::mprov_initialize_byte_run_plan_slice(
+        @allocations[..],
+        @residents[..],
+        source_header,
+        @source_backing_bytes[..],
+        byte_init_request
+    );
+    assert_true(byte_ok.status == |run_ops|::RUN_OK && byte_ok.descriptor.count == 24u64);
+
+    source_backing_bytes[27u64] = 9u8;
+    let byte_dirty: |run_ops|::ByteRunInitResult = |mpe|::mprov_initialize_byte_run_plan_slice(
+        @allocations[..],
+        @residents[..],
+        source_header,
+        @source_backing_bytes[..],
+        byte_init_request
+    );
+    assert_true(byte_dirty.status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+
+    // 5. Split & merge resident run in high slots (10 -> 10 & 11 -> 10), then validate slice view.
+    residents[10u64].element_count = 4u64;
+    let four_elem_desc: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
+        base: 8196u64,
+        length: 24u64,
+        count: 4u64,
+        has_binding: true,
+        binding: zero_outcome.descriptor.binding
+    };
+    let split_outcome: |run_ops|::SplitRunSliceResult = |mpe|::mprov_split_run_plan_slice(
+        @allocations[..],
+        @mutable residents[..],
+        |run_ops|::SplitRunRequest {
+            has_live_loan: false,
+            requirements_satisfied: true,
+            descriptor: four_elem_desc,
+            cut: 1u64,
+            claim_count: 1u64,
+            claims_match_storage_field: true,
+            receipt_count: 1u64
+        }
+    );
+    assert_true(split_outcome.status == |run_ops|::RUN_OK && split_outcome.left.binding.resident_slot == 10u64 && split_outcome.right.binding.resident_slot == 11u64
+        && split_outcome.left.length == 6u64 && split_outcome.right.length == 18u64);
+
+    let merge_outcome: |run_ops|::MergeRunSliceResult = |mpe|::mprov_merge_run_plan_slice(
+        @allocations[..],
+        @mutable residents[..],
+        |run_ops|::MergeRunRequest {
+            left_has_live_loan: false,
+            right_has_live_loan: false,
+            requirements_satisfied: true,
+            left: split_outcome.left,
+            right: split_outcome.right,
+            left_claim_count: 1u64,
+            left_claims_match_storage_field: true,
+            right_claim_count: 1u64,
+            right_claims_match_storage_field: true,
+            receipt_count: 2u64
+        }
+    );
+    assert_true(merge_outcome.status == |run_ops|::RUN_OK && merge_outcome.merged.binding.resident_slot == 10u64 && merge_outcome.merged.count == 4u64
+        && residents[11u64].kind == |run_ops|::RUN_RESIDENT_EMPTY);
+
+    let slice_outcome: |run_ops|::RunSliceResult = |mpe|::mprov_validate_run_slice_plan_slices(
+        @allocations[..],
+        @residents[..],
+        |run_ops|::RunSliceRequest {
+            slice_op: |run_ops|::SLICE_OP_SHARED,
+            view_access: |run_ops|::VIEW_ACCESS_SHARED,
+            element_layout_representable: true,
+            element_size: 6u64,
+            descriptor: merge_outcome.merged,
+            all_regions_stable: true,
+            loan_completion_count: 0u64
+        }
+    );
+    assert_true(slice_outcome.status == |run_ops|::RUN_OK && slice_outcome.byte_offset == 4u64 && slice_outcome.byte_length == 24u64);
+
+    // 6. Relocate 24 bytes (> 16 bytes) from alloc 11 to alloc 12 with 20 owner domains (> 16).
+    source_backing_bytes[4u64] = 42u8;
+    let destination_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+        allocation_slot: 12u64,
+        offset: 6u64,
+        length: 24u64,
+        has_resident: false,
+        resident_slot: 0u64
+    };
+    let relocate_outcome: |run_ops|::RelocateRunSliceResult = |mpe|::mprov_relocate_access_run_plan_slice(
+        @allocations[..],
+        @mutable residents[..],
+        @result_domains[..],
+        20u64,
+        source_header,
+        @source_backing_bytes[..],
+        destination_header,
+        @mutable destination_backing_bytes[..],
+        |run_ops|::RelocateRunRequest {
+            live_domain: 190u64,
+            owner_domains: |life|::empty_domain_set(),
+            count: 4u64,
+            source_binding: merge_outcome.merged.binding,
+            destination_binding: destination_binding,
+            plan_matches: true,
+            selected_resources_valid: true,
+            admitted_resources_valid: true,
+            new_compatibility_tag: 777u64,
+            source_claim_count: 1u64,
+            source_claims_match_expected: true,
+            destination_claim_count: 1u64,
+            destination_claims_match_expected: true,
+            receipt_count: 2u64
+        }
+    );
+    assert_true(relocate_outcome.status == |run_ops|::RUN_OK && destination_backing_bytes[6u64] == 42u8 && destination_backing_bytes[29u64] == 9u8
+        && residents[10u64].window_alloc_slot == 12u64 && residents[10u64].compatibility_tag == 777u64);
+
+    // 7. Retire plain run from slot 10 with 18/20 domains (> 16), clearing slot 10.
+    let relocated_desc: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
+        base: 16390u64,
+        length: 24u64,
+        count: 4u64,
+        has_binding: true,
+        binding: relocate_outcome.relocated_destination_binding
+    };
+    let retire_outcome: |run_ops|::RetireByteRunSliceResult = |mpe|::mprov_retire_byte_run_plan_slice(
+        @allocations[..],
+        @mutable residents[..],
+        @backing_domains[..],
+        18u64,
+        @result_domains[..],
+        20u64,
+        |run_ops|::RetireByteRunRequest {
+            retire_op: |run_ops|::RETIRE_PLAIN_RUN,
+            has_live_loan: false,
+            requirements_satisfied: true,
+            descriptor: relocated_desc,
+            claim_count: 1u64,
+            claims_match_storage_field: true,
+            receipt_count: 1u64,
+            backing_domains: |life|::empty_domain_set(),
+            result_domains: |life|::empty_domain_set()
+        }
+    );
+    assert_true(retire_outcome.status == |run_ops|::RUN_OK && !retire_outcome.cleaned_binding.has_resident && residents[10u64].kind == |run_ops|::RUN_RESIDENT_EMPTY);
+}
