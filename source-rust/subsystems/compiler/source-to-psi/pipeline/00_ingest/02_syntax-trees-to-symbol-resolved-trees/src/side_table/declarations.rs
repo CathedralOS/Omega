@@ -655,6 +655,24 @@ pub(crate) fn index_all_declarations(
             | Item::Use(_) => {}
         }
         index_item(ast, sink, symbols, module_scope, item_handle, false);
+        // Keep the prelude signatures for ordinary argument typing. Only the
+        // installed Build namespace can issue an evaluated enum exclusion.
+        if let Item::Machine(machine) = item
+            && machine.is_public
+            && symbols
+                .names
+                .lookup("Build")
+                .and_then(|name| symbols.build_namespace_source(name))
+                == Some(source_id)
+            && let Some(symbol) = sink.item_symbol(item_handle)
+            && let Some(
+                operation @ (symbol_resolved_trees::side_table::BuildCall::ExcludeCrash
+                | symbol_resolved_trees::side_table::BuildCall::ExcludePhysicalAuthority),
+            ) =
+                symbol_resolved_trees::side_table::BuildCall::from_member(machine.name.as_str(ast))
+        {
+            symbols.build_members.push((symbol, operation));
+        }
         if let Item::Machine(machine) = item
             && (machine.bodyless || machine.boundary)
             && let Some(files) = sources

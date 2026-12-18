@@ -18,6 +18,7 @@ mod build_entry_preconditions;
 mod build_prelude_operation_calls;
 mod build_static_arguments;
 mod cpu_features;
+mod foreign_boundaries;
 mod named_build_entry;
 mod product_boundaries;
 mod profiles;
