@@ -51,8 +51,7 @@ public machine receipt_new(
                 out.source_machine_name[byte_index] = source_bytes[byte_index];
                 copy_name(out, source_bytes, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -216,8 +215,7 @@ public machine receipt_read(
                 out.source_signature_identity[byte_index] = source_bytes[byte_index];
                 copy_sig(out, source_bytes, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -234,8 +232,7 @@ public machine receipt_read(
                 out.program_fingerprint[byte_index] = source_bytes[byte_index];
                 copy_fp(out, source_bytes, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -254,8 +251,7 @@ public machine receipt_read(
                 out.source_machine_name[byte_index] = bytes[start + byte_index];
                 copy_name_in(out, bytes, start, byte_length, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

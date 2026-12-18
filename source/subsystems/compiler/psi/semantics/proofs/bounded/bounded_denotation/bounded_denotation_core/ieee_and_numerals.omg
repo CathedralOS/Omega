@@ -158,8 +158,7 @@ machine adopt_step(
     terminates by decls.length - index
 {
     match index == decls.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             let d: NumeralDecl = decls[index];
             let entry: AdoptedNumeral = match d.ctor {

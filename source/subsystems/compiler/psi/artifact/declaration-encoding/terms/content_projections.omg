@@ -103,8 +103,7 @@ public machine cp_table_push_string(
                 dst[base + i] = src[i];
                 copy_bytes(dst, base, src, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

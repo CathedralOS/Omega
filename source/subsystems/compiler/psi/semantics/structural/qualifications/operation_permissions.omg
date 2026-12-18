@@ -825,20 +825,10 @@ machine collect_exposed_loop(
                                         true -> {
                                             let next_wl: u64 = $work_len;
                                             let next_rem: u64 = rem_slots - 1u64;
-                                            match next_wl <= worklist.length
-                                                    && OP_PERM_TRAVERSAL_STRIDE * next_rem + next_wl < OP_PERM_TRAVERSAL_STRIDE * rem_slots + wl {
+                                            match next_wl <= worklist.length && OP_PERM_TRAVERSAL_STRIDE * next_rem + next_wl < OP_PERM_TRAVERSAL_STRIDE * rem_slots + wl {
                                                 false -> false,
                                                 true ->
-                                                    collect_exposed_loop(
-                                                        edges,
-                                                        edges_are_sorted,
-                                                        exposed,
-                                                        exposed_count,
-                                                        worklist,
-                                                        work_len,
-                                                        next_wl,
-                                                        next_rem
-                                                    )
+                                                    collect_exposed_loop(edges, edges_are_sorted, exposed, exposed_count, worklist, work_len, next_wl, next_rem)
                                             }
                                         }
                                     }

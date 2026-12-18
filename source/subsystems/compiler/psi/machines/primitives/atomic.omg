@@ -217,8 +217,7 @@ public machine atomic_map_operands_add(
     requires ev.op1 <= 1000000u64
 {
     transition ev.kind == ATOMIC_LOAD {
-        true -> {
-        },
+        true -> {},
         false -> {
             transition ev.kind == ATOMIC_STORE || ev.kind == ATOMIC_SWAP || ev.kind == ATOMIC_RMW {
                 true -> {

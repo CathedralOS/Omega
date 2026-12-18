@@ -16,19 +16,8 @@ public data IntCrashTestBufs {
 }
 
 public trait IntCrashTests {
-    machine run(
-        bufs: @mutable IntCrashTestBufs
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data IntCrashTestFn = machine(bufs: @mutable IntCrashTestBufs) crashes? Trap;
-
-public machine with_int_crash_bufs<const Test: IntCrashTestFn>()
-    crashes? Trap
-{
-    mutable bufs: IntCrashTestBufs;
-    Test(@mutable bufs);
 }
 
 machine assert_ok(
@@ -45,12 +34,11 @@ machine assert_ok(
     };
 }
 
-public machine test_encoded_integer_types_record_merge_and_refusals(
-    bufs: @mutable IntCrashTestBufs
-)
+public machine test_encoded_integer_types_record_merge_and_refusals()
     satisfies IntCrashTests::run
     crashes? Trap
 {
+    mutable bufs: IntCrashTestBufs;
     bufs.ints_a = |it|::encoded_integer_types_new();
     bufs.ints_b = |it|::encoded_integer_types_new();
 
@@ -125,12 +113,11 @@ public machine test_encoded_integer_types_record_merge_and_refusals(
     assert_ok(r_i128.status == |err|::CODEC_OK && r_i128.closed.bits == 128u16 && r_i128.closed.sign == |it|::INT_SIGN_SIGNED);
 }
 
-public machine test_closed_widths_and_address_identity(
-    bufs: @mutable IntCrashTestBufs
-)
+public machine test_closed_widths_and_address_identity()
     satisfies IntCrashTests::run
     crashes? Trap
 {
+    mutable bufs: IntCrashTestBufs;
     bufs.ints_a = |it|::encoded_integer_types_new();
     let fixed: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
         sign: |it|::INT_SIGN_UNSIGNED,
@@ -162,12 +149,11 @@ public machine test_closed_widths_and_address_identity(
     assert_ok(bufs.ints_a.len == 2);
 }
 
-public machine test_crash_routes_canonical_and_wire_roundtrip(
-    bufs: @mutable IntCrashTestBufs
-)
+public machine test_crash_routes_canonical_and_wire_roundtrip()
     satisfies IntCrashTests::run
     crashes? Trap
 {
+    mutable bufs: IntCrashTestBufs;
     // Positive: Trap -> [Predicate(10), Predicate(20)], Abort -> [Truth].
     bufs.routes.guards[0] = |cr|::CrashGuardSpec { tag: |cr|::GUARD_PREDICATE, predicate_key: 10u64 };
     bufs.routes.guards[1] = |cr|::CrashGuardSpec { tag: |cr|::GUARD_PREDICATE, predicate_key: 20u64 };
@@ -212,9 +198,7 @@ public machine test_crash_routes_canonical_and_wire_roundtrip(
     assert_ok(!|cr|::crash_routes_are_canonical(@bufs.routes));
 }
 
-public machine test_integer_values_admits_and_valid_endpoints(
-    bufs: @mutable IntCrashTestBufs
-)
+public machine test_integer_values_admits_and_valid_endpoints()
     satisfies IntCrashTests::run
     crashes? Trap
 {

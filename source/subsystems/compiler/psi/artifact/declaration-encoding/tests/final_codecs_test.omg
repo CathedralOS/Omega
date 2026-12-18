@@ -21,19 +21,8 @@ public data FinalCodecsTestBufs {
 }
 
 public trait FinalCodecsTests {
-    machine run(
-        bufs: @mutable FinalCodecsTestBufs
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data FinalCodecsTestFn = machine(bufs: @mutable FinalCodecsTestBufs) crashes? Trap;
-
-public machine with_final_codecs_bufs<const Test: FinalCodecsTestFn>()
-    crashes? Trap
-{
-    mutable bufs: FinalCodecsTestBufs;
-    Test(@mutable bufs);
 }
 
 machine assert_check(
@@ -51,12 +40,11 @@ machine assert_check(
 }
 
 // Adjacent operands of a Rust-encoded structural LessOrEqual clause.
-public machine test_integer_leaf_operands(
-    bufs: @mutable FinalCodecsTestBufs
-)
+public machine test_integer_leaf_operands()
     satisfies FinalCodecsTests::run
     crashes? Trap
 {
+    mutable bufs: FinalCodecsTestBufs;
     let bytes: @[u8] = "\x01\0\0\0\x03\x02\x40\0\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x03\x0b\0\0\0\0\0\0\0\x01\x1c\0\0\0\0\0\0\0\x02\x40\0";
     mutable reader: |w|::WireReader = |w|::reader_new();
     mutable term: |leaf|::IntegerLeaf;
@@ -70,33 +58,32 @@ public machine test_integer_leaf_operands(
     assert_check(bufs.field_out.segments[1].tag == |sf|::SEG_FIELD && bufs.field_out.segments[1].value == 28);
 }
 
-public machine test_compact_literal_ranges(
-    bufs: @mutable FinalCodecsTestBufs
-)
+public machine test_compact_literal_ranges()
     satisfies FinalCodecsTests::run
     crashes? Trap
 {
+    mutable bufs: FinalCodecsTestBufs;
     let all: u64 = 18446744073709551615u64;
     let top: u64 = 9223372036854775808u64;
     let bad: u8 = |err|::CODEC_ERR_MALFORMED_PROPOSITION;
     let ok: u8 = |err|::CODEC_OK;
-    check(bufs, 1, 1, 1, all, all, ok);
-    check(bufs, 1, 1, 1, 1, 0, bad);
-    check(bufs, 1, 64, 1, top, all, ok);
-    check(bufs, 1, 64, 1, top, 0, bad);
-    check(bufs, 1, 65, 1, 0, all, ok);
-    check(bufs, 1, 65, 1, all, all - 1, bad);
-    check(bufs, 2, 65, 2, all, 1, ok);
-    check(bufs, 2, 65, 2, 0, 2, bad);
-    check(bufs, 2, 127, 2, 0, top, bad);
-    check(bufs, 2, 128, 2, all, all, ok);
-    check(bufs, 1, 256, 1, 0, top, ok);
-    check(bufs, 3, 64, 2, all, 0, ok);
-    check(bufs, 3, 64, 2, 0, 1, bad);
-    check(bufs, 4, 0, 1, 0, top, ok);
-    check(bufs, 5, 0, 1, 0, 0, bad);
-    check(bufs, 2, 128, 1, 0, 0, bad);
-    check(bufs, 2, 128, 3, 0, 0, |err|::CODEC_ERR_INVALID_TAG);
+    check(@mutable bufs, 1, 1, 1, all, all, ok);
+    check(@mutable bufs, 1, 1, 1, 1, 0, bad);
+    check(@mutable bufs, 1, 64, 1, top, all, ok);
+    check(@mutable bufs, 1, 64, 1, top, 0, bad);
+    check(@mutable bufs, 1, 65, 1, 0, all, ok);
+    check(@mutable bufs, 1, 65, 1, all, all - 1, bad);
+    check(@mutable bufs, 2, 65, 2, all, 1, ok);
+    check(@mutable bufs, 2, 65, 2, 0, 2, bad);
+    check(@mutable bufs, 2, 127, 2, 0, top, bad);
+    check(@mutable bufs, 2, 128, 2, all, all, ok);
+    check(@mutable bufs, 1, 256, 1, 0, top, ok);
+    check(@mutable bufs, 3, 64, 2, all, 0, ok);
+    check(@mutable bufs, 3, 64, 2, 0, 1, bad);
+    check(@mutable bufs, 4, 0, 1, 0, top, ok);
+    check(@mutable bufs, 5, 0, 1, 0, 0, bad);
+    check(@mutable bufs, 2, 128, 1, 0, 0, bad);
+    check(@mutable bufs, 2, 128, 3, 0, 0, |err|::CODEC_ERR_INVALID_TAG);
 
     machine check(
         scratch: @mutable FinalCodecsTestBufs,
@@ -130,12 +117,11 @@ public machine test_compact_literal_ranges(
     }
 }
 
-public machine test_integer_leaf_paths_and_refusals(
-    bufs: @mutable FinalCodecsTestBufs
-)
+public machine test_integer_leaf_paths_and_refusals()
     satisfies FinalCodecsTests::run
     crashes? Trap
 {
+    mutable bufs: FinalCodecsTestBufs;
     let entry: @[u8] = "\x01\0\0\0\x2b\x09\0\0\0\0\0\0\0\x01\0\0\0\x04\x04";
     let extent: @[u8] = "\x01\0\0\0\x24\x09\0\0\0\0\0\0\0\0\0\0\0\x02\x40\0";
     mutable reader: |w|::WireReader = |w|::reader_new();
@@ -149,13 +135,13 @@ public machine test_integer_leaf_paths_and_refusals(
     reader = |w|::reader_new();
     assert_check(|leaf|::decode_integer_leaf(@mutable reader, entry, @mutable bufs.field_out.segments[0..0], @mutable term) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
     assert_check(term.tag == |leaf|::VIEW_EXTENT);
-    reject(bufs, "\0\0\0\0", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
-    reject(bufs, "\x02\0\0\0\x03\x03", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
-    reject(bufs, "\x01\0\0\0\xff", |err|::CODEC_ERR_INVALID_TAG);
-    reject(bufs, "\x01\0\0\0\x03\x02\x08\0\x02\0", |err|::CODEC_ERR_UNEXPECTED_END);
-    reject(bufs, "\x01\0\0\0\x23\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_ZERO_IDENTITY);
-    reject(bufs, "\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\xff", |err|::CODEC_ERR_INVALID_TAG);
-    reject(bufs, "\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\0\0\0\0\x03\x81\0", |err|::CODEC_ERR_MALFORMED_PROPOSITION);
+    reject(@mutable bufs, "\0\0\0\0", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+    reject(@mutable bufs, "\x02\0\0\0\x03\x03", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+    reject(@mutable bufs, "\x01\0\0\0\xff", |err|::CODEC_ERR_INVALID_TAG);
+    reject(@mutable bufs, "\x01\0\0\0\x03\x02\x08\0\x02\0", |err|::CODEC_ERR_UNEXPECTED_END);
+    reject(@mutable bufs, "\x01\0\0\0\x23\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_ZERO_IDENTITY);
+    reject(@mutable bufs, "\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\xff", |err|::CODEC_ERR_INVALID_TAG);
+    reject(@mutable bufs, "\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\0\0\0\0\x03\x81\0", |err|::CODEC_ERR_MALFORMED_PROPOSITION);
 
     machine reject(
         scratch: @mutable FinalCodecsTestBufs,
@@ -170,12 +156,11 @@ public machine test_integer_leaf_paths_and_refusals(
     }
 }
 
-public machine test_structural_requirements_preserve_order_and_extent(
-    bufs: @mutable FinalCodecsTestBufs
-)
+public machine test_structural_requirements_preserve_order_and_extent()
     satisfies FinalCodecsTests::run
     crashes? Trap
 {
+    mutable bufs: FinalCodecsTestBufs;
     // Truth and Falsehood are distinct tables in the Rust record fixture.
     let bytes: @[u8] = "\xff\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\x02\xaa";
     mutable reader: |w|::WireReader = |w|::reader_new();
@@ -186,26 +171,25 @@ public machine test_structural_requirements_preserve_order_and_extent(
     assert_check(|w|::read_u8(@mutable reader, bytes).value == 170);
 }
 
-public machine test_requirement_connectives_and_membership(
-    bufs: @mutable FinalCodecsTestBufs
-)
+public machine test_requirement_connectives_and_membership()
     satisfies FinalCodecsTests::run
     crashes? Trap
 {
+    mutable bufs: FinalCodecsTestBufs;
     // Rows 1 and 2 form a conjunction. The disjunction consumes rows 0 and 3.
     let nested: @[u8] = "\x01\0\0\0\x05\0\0\0\x02\x01\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\x0b\0\0\0\0\0\0\0\x07\x02\0\0\0\x01\0\0\0\x02\0\0\0\x0a\x02\0\0\0\0\0\0\0\x03\0\0\0";
     // Atom implies truth. Wrap it with IsMere, Squash, Boxed and Universal.
     let unary: @[u8] = "\x01\0\0\0\x07\0\0\0\x03\x01\0\0\0\0\0\0\0\x01\x08\0\0\0\0\x01\0\0\0\x18\x02\0\0\0\x1a\x03\0\0\0\x1b\x04\0\0\0\x19\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x05\0\0\0";
-    check_list(bufs, nested);
-    check_list(bufs, unary);
+    check_list(@mutable bufs, nested);
+    check_list(@mutable bufs, unary);
     // One LessOrEqual with a projected current field and a compact integer.
     check_list(
-        bufs,
+        @mutable bufs,
         "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x48\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     // One Equal with a 1-row IntegerField on the left and a 3-row ExactIntegerMultiply (field * 4) on the right.
     check_list(
-        bufs,
+        @mutable bufs,
         "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x40\0\x03\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x40\0\x03\x02\x40\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x1b\x02\x40\0\0\0\0\0\x01\0\0\0"
     );
 
@@ -221,21 +205,20 @@ public machine test_requirement_connectives_and_membership(
     }
 }
 
-public machine test_domain_guards(
-    bufs: @mutable FinalCodecsTestBufs
-)
+public machine test_domain_guards()
     satisfies FinalCodecsTests::run
     crashes? Trap
 {
+    mutable bufs: FinalCodecsTestBufs;
     // Rust floor domain propositions. ValidUtf8(subject) == true, then
     // Extent::Granted's two projected integers summed and compared to 2^64.
-    check_guard(bufs, "\x01\0\0\0\x04\x01\0\0\0\x27\x01\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\x01");
+    check_guard(@mutable bufs, "\x01\0\0\0\x04\x01\0\0\0\x27\x01\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\x01");
     check_guard(
-        bufs,
+        @mutable bufs,
         "\x01\0\0\0\x10\x03\0\0\0\x07\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x03\x40\0\x07\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x40\0\x03\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
     );
     // IntegerMathLessThan with a negative literal and an unsigned MathValue.
-    check_guard(bufs, "\x01\0\0\0\x0f\x01\0\0\0\x01\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0");
+    check_guard(@mutable bufs, "\x01\0\0\0\x0f\x01\0\0\0\x01\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0");
 
     machine check_guard(
         scratch: @mutable FinalCodecsTestBufs,
@@ -271,60 +254,62 @@ public machine test_domain_guards(
     }
 }
 
-public machine test_domain_guard_refusals(
-    bufs: @mutable FinalCodecsTestBufs
-)
+public machine test_domain_guard_refusals()
     satisfies FinalCodecsTests::run
     crashes? Trap
 {
+    mutable bufs: FinalCodecsTestBufs;
     // Byte predicates are required single bits. Reject absent and combined masks.
-    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x27\0", |err|::CODEC_ERR_INVALID_TAG);
-    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x27\x03", |err|::CODEC_ERR_INVALID_TAG);
-    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x27\x01\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\x02", |err|::CODEC_ERR_INVALID_BOOLEAN);
+    reject(@mutable bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x27\0", |err|::CODEC_ERR_INVALID_TAG);
+    reject(@mutable bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x27\x03", |err|::CODEC_ERR_INVALID_TAG);
+    reject(@mutable bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x27\x01\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\x02", |err|::CODEC_ERR_INVALID_BOOLEAN);
     // Mathematical sign and magnitude reject a bad sign and negative zero.
-    reject(bufs, "\x01\0\0\0\x01\0\0\0\x0e\x01\0\0\0\x01\x02", |err|::CODEC_ERR_INVALID_TAG);
-    reject(bufs, "\x01\0\0\0\x01\0\0\0\x0e\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_MALFORMED_PROPOSITION);
+    reject(@mutable bufs, "\x01\0\0\0\x01\0\0\0\x0e\x01\0\0\0\x01\x02", |err|::CODEC_ERR_INVALID_TAG);
+    reject(@mutable bufs, "\x01\0\0\0\x01\0\0\0\x0e\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_MALFORMED_PROPOSITION);
     // An embedding cannot borrow the surrounding table's handles.
-    reject(bufs, "\x01\0\0\0\x01\0\0\0\x10\x02\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x07\x01\0\0\0\x0a\0\0\0\0", |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
+    reject(
+        @mutable bufs,
+        "\x01\0\0\0\x01\0\0\0\x10\x02\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x07\x01\0\0\0\x0a\0\0\0\0",
+        |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF
+    );
     // Multi-row scalar tables reject leftover roots, swapped child handles, and non-canonical WideInteger payloads.
-    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x02\0\0\0\x02\x01\x02\x00", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
-    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x03\0\0\0\x02\x01\x02\x00\x0b\x01\0\0\0\0\0\0\0", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
-    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x2d\x02\x40\0\x01", |err|::CODEC_ERR_MALFORMED_PROPOSITION);
-    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x2d\x01\x40\0\x00\x01\0\0\0\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    reject(@mutable bufs, "\x01\0\0\0\x01\0\0\0\x04\x02\0\0\0\x02\x01\x02\x00", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+    reject(@mutable bufs, "\x01\0\0\0\x01\0\0\0\x04\x03\0\0\0\x02\x01\x02\x00\x0b\x01\0\0\0\0\0\0\0", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+    reject(@mutable bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x2d\x02\x40\0\x01", |err|::CODEC_ERR_MALFORMED_PROPOSITION);
+    reject(@mutable bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x2d\x01\x40\0\x00\x01\0\0\0\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_MALFORMED_STRUCTURAL);
     // Reversed arguments to Add, a forward handle and two leftover math roots.
     reject(
-        bufs,
+        @mutable bufs,
         "\x01\0\0\0\x01\0\0\0\x10\x03\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0",
         |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE
     );
-    reject(bufs, "\x01\0\0\0\x01\0\0\0\x10\x01\0\0\0\x09\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
+    reject(@mutable bufs, "\x01\0\0\0\x01\0\0\0\x10\x01\0\0\0\x09\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
     reject(
-        bufs,
+        @mutable bufs,
         "\x01\0\0\0\x01\0\0\0\x10\x02\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0",
         |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE
     );
 }
 
-public machine test_requirement_table_refusals(
-    bufs: @mutable FinalCodecsTestBufs
-)
+public machine test_requirement_table_refusals()
     satisfies FinalCodecsTests::run
     crashes? Trap
 {
+    mutable bufs: FinalCodecsTestBufs;
     let noncanonical: u8 = |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE;
-    reject(bufs, "\0\0\0\0", |err|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    reject(bufs, "\x01\0\0\0\0\0\0\0", noncanonical);
-    reject(bufs, "\x01\0\0\0\x02\0\0\0\x01\x02", noncanonical);
+    reject(@mutable bufs, "\0\0\0\0", |err|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    reject(@mutable bufs, "\x01\0\0\0\0\0\0\0", noncanonical);
+    reject(@mutable bufs, "\x01\0\0\0\x02\0\0\0\x01\x02", noncanonical);
     // The second clause cannot consume the first clause's root.
-    reject(bufs, "\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\x18\0\0\0\0", |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
+    reject(@mutable bufs, "\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\x18\0\0\0\0", |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
     // Swapped, reused and forward child handles.
-    reject(bufs, "\x01\0\0\0\x03\0\0\0\x01\x02\x08\x01\0\0\0\0\0\0\0", noncanonical);
-    reject(bufs, "\x01\0\0\0\x03\0\0\0\x01\x02\x07\x02\0\0\0\0\0\0\0\0\0\0\0", noncanonical);
-    reject(bufs, "\x01\0\0\0\x02\0\0\0\x01\x0a\x01\0\0\0\x01\0\0\0", |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
-    reject(bufs, "\x01\0\0\0\x01\0\0\0\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_ZERO_IDENTITY);
-    reject(bufs, "\x01\0\0\0\x01\0\0\0\x06\0\0\0\0", noncanonical);
-    reject(bufs, "\x01\0\0\0\x01\0\0\0\x07\x01\0\0\0", |err|::CODEC_ERR_UNEXPECTED_END);
-    reject(bufs, "\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\xff", |err|::CODEC_ERR_INVALID_TAG);
+    reject(@mutable bufs, "\x01\0\0\0\x03\0\0\0\x01\x02\x08\x01\0\0\0\0\0\0\0", noncanonical);
+    reject(@mutable bufs, "\x01\0\0\0\x03\0\0\0\x01\x02\x07\x02\0\0\0\0\0\0\0\0\0\0\0", noncanonical);
+    reject(@mutable bufs, "\x01\0\0\0\x02\0\0\0\x01\x0a\x01\0\0\0\x01\0\0\0", |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
+    reject(@mutable bufs, "\x01\0\0\0\x01\0\0\0\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_ZERO_IDENTITY);
+    reject(@mutable bufs, "\x01\0\0\0\x01\0\0\0\x06\0\0\0\0", noncanonical);
+    reject(@mutable bufs, "\x01\0\0\0\x01\0\0\0\x07\x01\0\0\0", |err|::CODEC_ERR_UNEXPECTED_END);
+    reject(@mutable bufs, "\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\xff", |err|::CODEC_ERR_INVALID_TAG);
 }
 
 machine reject(
@@ -367,12 +352,11 @@ machine slices_equal(
     }
 }
 
-public machine test_structural_fields_round_trip_and_refusals(
-    bufs: @mutable FinalCodecsTestBufs
-)
+public machine test_structural_fields_round_trip_and_refusals()
     satisfies FinalCodecsTests::run
     crashes? Trap
 {
+    mutable bufs: FinalCodecsTestBufs;
     mutable wr: |w|::WireWriter = |w|::writer_new();
     assert_check(|sf|::encode_ieee_float_format(@mutable wr, @mutable bufs.wire_a[..], |sf|::IEEE_FORMAT_BINARY32) == |err|::CODEC_OK);
     assert_check(|sf|::encode_ieee_float_format(@mutable wr, @mutable bufs.wire_a[..], |sf|::IEEE_FORMAT_BINARY64) == |err|::CODEC_OK);
@@ -422,12 +406,11 @@ public machine test_structural_fields_round_trip_and_refusals(
     assert_check(|sf|::decode_ieee_float_format(@mutable bad_rd, @bufs.wire_b[..1u64]).status == |err|::CODEC_ERR_INVALID_TAG);
 }
 
-public machine test_quotient_catalog_round_trip_and_refusals(
-    bufs: @mutable FinalCodecsTestBufs
-)
+public machine test_quotient_catalog_round_trip_and_refusals()
     satisfies FinalCodecsTests::run
     crashes? Trap
 {
+    mutable bufs: FinalCodecsTestBufs;
     |qt|::quotient_catalog_reset(@mutable bufs.cat_in);
     let t_decl: [u8; 4] = [100u8, 101u8, 99u8, 108u8];
     let t_qt: [u8; 2] = [81u8, 84u8];
@@ -530,12 +513,11 @@ public machine test_quotient_catalog_round_trip_and_refusals(
     };
 }
 
-public machine test_content_projection_postorder_round_trip_and_refusals(
-    bufs: @mutable FinalCodecsTestBufs
-)
+public machine test_content_projection_postorder_round_trip_and_refusals()
     satisfies FinalCodecsTests::run
     crashes? Trap
 {
+    mutable bufs: FinalCodecsTestBufs;
     // Build CountedQuantity: Add(Successor(SubjectField(["len"])), Natural("4"))
     // Postorder rows:
     //   0: SubjectField(["len"])

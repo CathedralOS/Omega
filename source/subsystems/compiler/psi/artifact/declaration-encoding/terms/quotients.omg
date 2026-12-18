@@ -124,8 +124,7 @@ public machine quotient_append_text(
                 dst[base + i] = src[i];
                 copy_loop(dst, base, src, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
