@@ -30,6 +30,22 @@ public data FactLookup [copy] {
     case_mask: u64;
 }
 
+public data FactInsertSliceResult [copy] {
+    ok: bool;
+    next_len: u64;
+}
+
+public data FactJoinSliceResult [copy] {
+    ok: bool;
+    root_type: u64;
+    len: u64;
+}
+
+data FactJoinLoopResult [copy] {
+    ok: bool;
+    written: u64;
+}
+
 machine path_seg_cmp(
     a: |cr|::PathSeg,
     b: |cr|::PathSeg
@@ -171,19 +187,19 @@ machine fact_lower_bound(
     }
 }
 
-machine fact_shift_right(
-    cases: @mutable FlatResultCases,
+machine fact_shift_right_slice(
+    facts: @mutable [ResultFactEntry],
     position: u64,
     cursor: u64
 )
-    requires position <= cursor && cursor < RC_MAX_FACTS
+    requires position <= cursor && cursor < facts.length
     reaches none
     terminates by cursor - position
 {
     transition cursor > position {
         true -> {
-            cases.facts[cursor] = cases.facts[cursor - 1u64];
-            fact_shift_right(cases, position, cursor - 1u64)
+            facts[cursor] = facts[cursor - 1u64];
+            fact_shift_right_slice(facts, position, cursor - 1u64)
         },
         _ -> {}
     }
@@ -199,20 +215,21 @@ public machine flat_result_cases_init(
     cases.len = 0u64;
 }
 
-public machine flat_result_cases_get_fact(
-    cases: @FlatResultCases,
+public machine flat_result_cases_get_fact_slices(
+    root_type: u64,
+    facts: @[ResultFactEntry],
+    len: u64,
     path: |cr|::CompactPath
 ) -> FactLookup
     reaches none
 {
     let missing: FactLookup = FactLookup { found: false, case_mask: 0u64 };
-    let count: u64 = cases.len;
-    transition path.len <= 4u64 && cases.root_type != 0u64 && count <= RC_MAX_FACTS {
+    transition path.len <= 4u64 && root_type != 0u64 && len <= facts.length {
         true -> {
-            let position: u64 = fact_lower_bound(@cases.facts[0u64..count], 0u64, count, path);
-            transition position < count {
+            let position: u64 = fact_lower_bound(@facts[0u64..len], 0u64, len, path);
+            transition position < len {
                 true -> {
-                    let entry: ResultFactEntry = cases.facts[position];
+                    let entry: ResultFactEntry = facts[position];
                     match compact_path_cmp(entry.path, path) == 0i8 {
                         true -> FactLookup { found: true, case_mask: entry.case_mask },
                         false -> missing
@@ -225,6 +242,52 @@ public machine flat_result_cases_get_fact(
     }
 }
 
+public machine flat_result_cases_get_fact(
+    cases: @FlatResultCases,
+    path: |cr|::CompactPath
+) -> FactLookup
+    reaches none
+{
+    flat_result_cases_get_fact_slices(cases.root_type, @cases.facts[..], cases.len, path)
+}
+
+public machine flat_result_cases_insert_fact_slices(
+    root_type: u64,
+    facts: @mutable [ResultFactEntry],
+    len: u64,
+    path: |cr|::CompactPath,
+    case_mask: u64
+) -> FactInsertSliceResult
+    reaches none
+{
+    transition path.len <= 4u64 && root_type != 0u64 && len <= facts.length {
+        true -> {
+            let position: u64 = fact_lower_bound(@facts[0u64..len], 0u64, len, path);
+            let hit: bool = match position < len {
+                true -> compact_path_cmp(facts[position].path, path) == 0i8,
+                _ -> false
+            };
+            transition hit {
+                true -> {
+                    facts[position].case_mask = case_mask;
+                    FactInsertSliceResult { ok: true, next_len: len }
+                },
+                _ -> {
+                    transition len < facts.length && position <= len {
+                        true -> {
+                            fact_shift_right_slice(facts, position, len);
+                            facts[position] = ResultFactEntry { path: path, case_mask: case_mask };
+                            FactInsertSliceResult { ok: true, next_len: len + 1u64 }
+                        },
+                        _ -> FactInsertSliceResult { ok: false, next_len: len }
+                    }
+                }
+            }
+        },
+        _ -> FactInsertSliceResult { ok: false, next_len: len }
+    }
+}
+
 public machine flat_result_cases_insert_fact(
     cases: @mutable FlatResultCases,
     path: |cr|::CompactPath,
@@ -232,230 +295,25 @@ public machine flat_result_cases_insert_fact(
 ) -> bool
     reaches none
 {
-    let count: u64 = cases.len;
-    transition path.len <= 4u64 && cases.root_type != 0u64 && count <= RC_MAX_FACTS {
+    let res: FactInsertSliceResult = flat_result_cases_insert_fact_slices(cases.root_type, @mutable cases.facts[..], cases.len, path, case_mask);
+    match res.ok {
         true -> {
-            let position: u64 = fact_lower_bound(@cases.facts[0u64..count], 0u64, count, path);
-            let hit: bool = match position < count {
-                true -> compact_path_cmp(cases.facts[position].path, path) == 0i8,
-                _ -> false
-            };
-            transition hit {
-                true -> {
-                    cases.facts[position].case_mask = case_mask;
-                    true
-                },
-                _ -> {
-                    transition count < RC_MAX_FACTS && position <= count {
-                        true -> {
-                            fact_shift_right(cases, position, count);
-                            cases.facts[position] = ResultFactEntry { path: path, case_mask: case_mask };
-                            cases.len = count + 1u64;
-                            true
-                        },
-                        _ -> false
-                    }
-                }
-            }
+            cases.len = res.next_len;
+            true
         },
-        _ -> false
+        false -> false
     }
 }
 
-// Both inputs are sorted by path. Preserve a fact present on only one exit when
-// the other exit proves an ancestor payload is inactive (#16930); otherwise
-// union matching paths and drop unsupported facts in a single sorted merge.
-machine join_facts_loop(
-    left_cases: @FlatResultCases,
-    right_cases: @FlatResultCases,
-    root_type: u64,
-    left_count: u64,
-    right_count: u64,
-    joined: @mutable [ResultFactEntry],
-    left_index: u64,
-    right_index: u64,
-    written: u64
-) -> u64
-    requires left_count <= RC_MAX_FACTS && right_count <= RC_MAX_FACTS
-    requires left_index <= left_count && right_index <= right_count
-    requires written <= joined.length
-    ensures result <= joined.length
-    reaches none
-    terminates by RC_MAX_FACTS * 2u64 - left_index - right_index
-{
-    transition left_index < left_count && right_index < right_count {
-        true -> {
-            let first: ResultFactEntry = left_cases.facts[left_index];
-            let second: ResultFactEntry = right_cases.facts[right_index];
-            let ordering: i8 = compact_path_cmp(first.path, second.path);
-            transition ordering < 0i8 {
-                true ->
-                    match flat_result_cases_excludes_payload(right_cases, root_type, first.path) && written < joined.length {
-                        true -> {
-                            joined[written] = first;
-                            join_facts_loop(left_cases, right_cases, root_type, left_count, right_count, joined, left_index + 1u64, right_index, written + 1u64)
-                        },
-                        false -> join_facts_loop(left_cases, right_cases, root_type, left_count, right_count, joined, left_index + 1u64, right_index, written)
-                    },
-                false ->
-                    match ordering > 0i8 {
-                        true ->
-                            match flat_result_cases_excludes_payload(left_cases, root_type, second.path) && written < joined.length {
-                                true -> {
-                                    joined[written] = second;
-                                    join_facts_loop(
-                                        left_cases,
-                                        right_cases,
-                                        root_type,
-                                        left_count,
-                                        right_count,
-                                        joined,
-                                        left_index,
-                                        right_index + 1u64,
-                                        written + 1u64
-                                    )
-                                },
-                                false ->
-                                    join_facts_loop(
-                                        left_cases,
-                                        right_cases,
-                                        root_type,
-                                        left_count,
-                                        right_count,
-                                        joined,
-                                        left_index,
-                                        right_index + 1u64,
-                                        written
-                                    )
-                            },
-                        false ->
-                            match written < joined.length {
-                                true -> {
-                                    joined[written] = ResultFactEntry {
-                                        path: first.path,
-                                        case_mask: first.case_mask | second.case_mask
-                                    };
-                                    join_facts_loop(
-                                        left_cases,
-                                        right_cases,
-                                        root_type,
-                                        left_count,
-                                        right_count,
-                                        joined,
-                                        left_index + 1u64,
-                                        right_index + 1u64,
-                                        written + 1u64
-                                    )
-                                },
-                                false ->
-                                    join_facts_loop(
-                                        left_cases,
-                                        right_cases,
-                                        root_type,
-                                        left_count,
-                                        right_count,
-                                        joined,
-                                        left_index + 1u64,
-                                        right_index + 1u64,
-                                        written
-                                    )
-                            }
-                    }
-            }
-        },
-        false ->
-            match left_index < left_count {
-                true -> {
-                    let first: ResultFactEntry = left_cases.facts[left_index];
-                    match flat_result_cases_excludes_payload(right_cases, root_type, first.path) && written < joined.length {
-                        true -> {
-                            joined[written] = first;
-                            join_facts_loop(left_cases, right_cases, root_type, left_count, right_count, joined, left_index + 1u64, right_index, written + 1u64)
-                        },
-                        false -> join_facts_loop(left_cases, right_cases, root_type, left_count, right_count, joined, left_index + 1u64, right_index, written)
-                    }
-                },
-                false ->
-                    match right_index < right_count {
-                        true -> {
-                            let second: ResultFactEntry = right_cases.facts[right_index];
-                            match flat_result_cases_excludes_payload(left_cases, root_type, second.path) && written < joined.length {
-                                true -> {
-                                    joined[written] = second;
-                                    join_facts_loop(
-                                        left_cases,
-                                        right_cases,
-                                        root_type,
-                                        left_count,
-                                        right_count,
-                                        joined,
-                                        left_index,
-                                        right_index + 1u64,
-                                        written + 1u64
-                                    )
-                                },
-                                false ->
-                                    join_facts_loop(
-                                        left_cases,
-                                        right_cases,
-                                        root_type,
-                                        left_count,
-                                        right_count,
-                                        joined,
-                                        left_index,
-                                        right_index + 1u64,
-                                        written
-                                    )
-                            }
-                        },
-                        false -> written
-                    }
-            }
-    }
-}
-
-public machine flat_result_cases_join(
-    left: @FlatResultCases,
-    right: @FlatResultCases,
-    joined: @mutable FlatResultCases
-)
-    reaches none
-{
-    joined.len = 0u64;
-    transition left.root_type != 0u64 && left.root_type == right.root_type {
-        false -> {
-            joined.root_type = 0u64;
-        },
-        true -> {
-            let left_count: u64 = left.len;
-            let right_count: u64 = right.len;
-            transition left_count <= RC_MAX_FACTS && right_count <= RC_MAX_FACTS && facts_paths_valid(@left.facts[..left_count], 0u64) && facts_paths_valid(
-                    @right.facts[..right_count],
-                    0u64
-                ) {
-                true -> {
-                    joined.root_type = left.root_type;
-                    let count: u64 = match left_count == 0u64 || right_count == 0u64 {
-                        true -> 0u64,
-                        false -> join_facts_loop(left, right, left.root_type, left_count, right_count, @mutable joined.facts[..], 0u64, 0u64, 0u64)
-                    };
-                    joined.len = count;
-                },
-                false -> {
-                    joined.root_type = 0u64;
-                }
-            }
-        }
-    }
-}
-
-machine excludes_payload_loop(
-    cases: @FlatResultCases,
+machine excludes_payload_slice_loop(
+    cases_root_type: u64,
+    facts: @[ResultFactEntry],
+    len: u64,
     path: |cr|::CompactPath,
     position: u64,
     limit: u64
 ) -> bool
-    requires position <= limit && limit <= 4u64
+    requires len <= facts.length && position <= limit && limit <= 4u64
     reaches none
     terminates by limit - position
 {
@@ -466,7 +324,7 @@ machine excludes_payload_loop(
             let excluded_here: bool = match segment.kind == 1u64 && segment.id < 64u64 {
                 true -> {
                     let prefix: |cr|::CompactPath = compact_path_prefix(path, position);
-                    let active: FactLookup = flat_result_cases_get_fact(cases, prefix);
+                    let active: FactLookup = flat_result_cases_get_fact_slices(cases_root_type, facts, len, prefix);
                     let case_bit: u64 = 1u64 << segment.id;
                     active.found && active.case_mask != 0u64 && (active.case_mask & case_bit) == 0u64
                 },
@@ -474,9 +332,24 @@ machine excludes_payload_loop(
             };
             match excluded_here {
                 true -> true,
-                false -> excludes_payload_loop(cases, path, position + 1u64, limit)
+                false -> excludes_payload_slice_loop(cases_root_type, facts, len, path, position + 1u64, limit)
             }
         }
+    }
+}
+
+public machine flat_result_cases_excludes_payload_slices(
+    cases_root_type: u64,
+    facts: @[ResultFactEntry],
+    len: u64,
+    root_type: u64,
+    path: |cr|::CompactPath
+) -> bool
+    reaches none
+{
+    match cases_root_type == 0u64 || cases_root_type != root_type || len == 0u64 || len > facts.length || path.len > 4u64 {
+        true -> false,
+        false -> excludes_payload_slice_loop(cases_root_type, facts, len, path, 0u64, path.len)
     }
 }
 
@@ -487,10 +360,289 @@ public machine flat_result_cases_excludes_payload(
 ) -> bool
     reaches none
 {
-    match cases.root_type == 0u64 || cases.root_type != root_type || cases.len == 0u64 || path.len > 4u64 {
-        true -> false,
-        false -> excludes_payload_loop(cases, path, 0u64, path.len)
+    flat_result_cases_excludes_payload_slices(cases.root_type, @cases.facts[..], cases.len, root_type, path)
+}
+
+// Both inputs are sorted by path. Preserve a fact present on only one exit when
+// the other exit proves an ancestor payload is inactive (#16930); otherwise
+// union matching paths and drop unsupported facts in a single sorted merge.
+machine join_facts_slice_loop(
+    left_facts: @[ResultFactEntry],
+    left_count: u64,
+    right_facts: @[ResultFactEntry],
+    right_count: u64,
+    root_type: u64,
+    joined: @mutable [ResultFactEntry],
+    left_index: u64,
+    right_index: u64,
+    written: u64,
+    steps_left: u64
+) -> FactJoinLoopResult
+    requires left_index <= left_count && left_count <= left_facts.length
+    requires right_index <= right_count && right_count <= right_facts.length
+    requires written <= joined.length
+    ensures result.written <= joined.length
+    reaches none
+    terminates by steps_left
+{
+    transition steps_left == 0u64 {
+        true -> FactJoinLoopResult {
+                ok: left_index == left_count && right_index == right_count,
+                written: written
+            },
+        false -> {
+            transition left_index < left_count && right_index < right_count {
+                true -> {
+                    let first: ResultFactEntry = left_facts[left_index];
+                    let second: ResultFactEntry = right_facts[right_index];
+                    let ordering: i8 = compact_path_cmp(first.path, second.path);
+                    transition ordering < 0i8 {
+                        true ->
+                            match flat_result_cases_excludes_payload_slices(root_type, right_facts, right_count, root_type, first.path) {
+                                true ->
+                                    match written < joined.length {
+                                        true -> {
+                                            joined[written] = first;
+                                            join_facts_slice_loop(
+                                                left_facts,
+                                                left_count,
+                                                right_facts,
+                                                right_count,
+                                                root_type,
+                                                joined,
+                                                left_index + 1u64,
+                                                right_index,
+                                                written + 1u64,
+                                                steps_left - 1u64
+                                            )
+                                        },
+                                        false -> FactJoinLoopResult { ok: false, written: written }
+                                    },
+                                false ->
+                                    join_facts_slice_loop(
+                                        left_facts,
+                                        left_count,
+                                        right_facts,
+                                        right_count,
+                                        root_type,
+                                        joined,
+                                        left_index + 1u64,
+                                        right_index,
+                                        written,
+                                        steps_left - 1u64
+                                    )
+                            },
+                        false ->
+                            match ordering > 0i8 {
+                                true ->
+                                    match flat_result_cases_excludes_payload_slices(root_type, left_facts, left_count, root_type, second.path) {
+                                        true ->
+                                            match written < joined.length {
+                                                true -> {
+                                                    joined[written] = second;
+                                                    join_facts_slice_loop(
+                                                        left_facts,
+                                                        left_count,
+                                                        right_facts,
+                                                        right_count,
+                                                        root_type,
+                                                        joined,
+                                                        left_index,
+                                                        right_index + 1u64,
+                                                        written + 1u64,
+                                                        steps_left - 1u64
+                                                    )
+                                                },
+                                                false -> FactJoinLoopResult { ok: false, written: written }
+                                            },
+                                        false ->
+                                            join_facts_slice_loop(
+                                                left_facts,
+                                                left_count,
+                                                right_facts,
+                                                right_count,
+                                                root_type,
+                                                joined,
+                                                left_index,
+                                                right_index + 1u64,
+                                                written,
+                                                steps_left - 1u64
+                                            )
+                                    },
+                                false ->
+                                    match written < joined.length {
+                                        true -> {
+                                            joined[written] = ResultFactEntry {
+                                                path: first.path,
+                                                case_mask: first.case_mask | second.case_mask
+                                            };
+                                            join_facts_slice_loop(
+                                                left_facts,
+                                                left_count,
+                                                right_facts,
+                                                right_count,
+                                                root_type,
+                                                joined,
+                                                left_index + 1u64,
+                                                right_index + 1u64,
+                                                written + 1u64,
+                                                steps_left - 1u64
+                                            )
+                                        },
+                                        false -> FactJoinLoopResult { ok: false, written: written }
+                                    }
+                            }
+                    }
+                },
+                false ->
+                    match left_index < left_count {
+                        true -> {
+                            let first: ResultFactEntry = left_facts[left_index];
+                            match flat_result_cases_excludes_payload_slices(root_type, right_facts, right_count, root_type, first.path) {
+                                true ->
+                                    match written < joined.length {
+                                        true -> {
+                                            joined[written] = first;
+                                            join_facts_slice_loop(
+                                                left_facts,
+                                                left_count,
+                                                right_facts,
+                                                right_count,
+                                                root_type,
+                                                joined,
+                                                left_index + 1u64,
+                                                right_index,
+                                                written + 1u64,
+                                                steps_left - 1u64
+                                            )
+                                        },
+                                        false -> FactJoinLoopResult { ok: false, written: written }
+                                    },
+                                false ->
+                                    join_facts_slice_loop(
+                                        left_facts,
+                                        left_count,
+                                        right_facts,
+                                        right_count,
+                                        root_type,
+                                        joined,
+                                        left_index + 1u64,
+                                        right_index,
+                                        written,
+                                        steps_left - 1u64
+                                    )
+                            }
+                        },
+                        false ->
+                            match right_index < right_count {
+                                true -> {
+                                    let second: ResultFactEntry = right_facts[right_index];
+                                    match flat_result_cases_excludes_payload_slices(root_type, left_facts, left_count, root_type, second.path) {
+                                        true ->
+                                            match written < joined.length {
+                                                true -> {
+                                                    joined[written] = second;
+                                                    join_facts_slice_loop(
+                                                        left_facts,
+                                                        left_count,
+                                                        right_facts,
+                                                        right_count,
+                                                        root_type,
+                                                        joined,
+                                                        left_index,
+                                                        right_index + 1u64,
+                                                        written + 1u64,
+                                                        steps_left - 1u64
+                                                    )
+                                                },
+                                                false -> FactJoinLoopResult { ok: false, written: written }
+                                            },
+                                        false ->
+                                            join_facts_slice_loop(
+                                                left_facts,
+                                                left_count,
+                                                right_facts,
+                                                right_count,
+                                                root_type,
+                                                joined,
+                                                left_index,
+                                                right_index + 1u64,
+                                                written,
+                                                steps_left - 1u64
+                                            )
+                                    }
+                                },
+                                false -> FactJoinLoopResult { ok: true, written: written }
+                            }
+                    }
+            }
+        }
     }
+}
+
+public machine flat_result_cases_join_slices(
+    left_root_type: u64,
+    left_facts: @[ResultFactEntry],
+    left_len: u64,
+    right_root_type: u64,
+    right_facts: @[ResultFactEntry],
+    right_len: u64,
+    joined_facts: @mutable [ResultFactEntry]
+) -> FactJoinSliceResult
+    reaches none
+{
+    let invalid: FactJoinSliceResult = FactJoinSliceResult { ok: false, root_type: 0u64, len: 0u64 };
+    transition left_root_type != 0u64 && left_root_type == right_root_type && left_len <= left_facts.length && right_len <= right_facts.length
+            && left_len <= 9223372036854775807u64 && right_len <= 9223372036854775807u64 {
+        false -> invalid,
+        true -> {
+            transition facts_paths_valid(@left_facts[0u64..left_len], 0u64) && facts_paths_valid(@right_facts[0u64..right_len], 0u64) {
+                false -> invalid,
+                true ->
+                    match left_len == 0u64 || right_len == 0u64 {
+                        true -> FactJoinSliceResult { ok: true, root_type: left_root_type, len: 0u64 },
+                        false -> {
+                            let res: FactJoinLoopResult = join_facts_slice_loop(
+                                left_facts,
+                                left_len,
+                                right_facts,
+                                right_len,
+                                left_root_type,
+                                joined_facts,
+                                0u64,
+                                0u64,
+                                0u64,
+                                left_len + right_len
+                            );
+                            match res.ok {
+                                true -> FactJoinSliceResult { ok: true, root_type: left_root_type, len: res.written },
+                                false -> invalid
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine flat_result_cases_join(
+    left: @FlatResultCases,
+    right: @FlatResultCases,
+    joined: @mutable FlatResultCases
+)
+    reaches none
+{
+    let res: FactJoinSliceResult = flat_result_cases_join_slices(
+        left.root_type,
+        @left.facts[..],
+        left.len,
+        right.root_type,
+        @right.facts[..],
+        right.len,
+        @mutable joined.facts[..]
+    );
+    joined.root_type = res.root_type;
+    joined.len = res.len;
 }
 
 public const GRAPH_INVALID: u8 = 0u8;

@@ -963,3 +963,181 @@ public machine test_unbounded_copies_normalize_equal_and_meet_beyond_64_members(
         }
     }
 }
+
+public machine test_unbounded_flat_result_cases_past_16()
+    satisfies DescriptorDataflowCaseFlowTests::run
+    crashes? Trap
+{
+    // Scale past RC_MAX_FACTS=16:
+    // - left has root sum at field(0) with case_mask = 0b01 (case 0 active) + 12 payload facts under field(0).case(0).field(1..12)
+    //   + 8 common sibling facts at field(1..8) => 21 facts total!
+    // - right has root sum at field(0) with case_mask = 0b10 (case 1 active) + 12 payload facts under field(0).case(1).field(1..12)
+    //   + 8 common sibling facts at field(1..8) => 21 facts total!
+    // Join preserves:
+    //   1 root sum (mask 0b11) + 12 left-only payload facts (excluded by right) + 12 right-only payload facts (excluded by left)
+    //   + 8 common siblings = 33 joined facts (> 2x RC_MAX_FACTS)!
+    let z: |cr|::PathSeg = |cr|::seg_field(0u64);
+    let root_path: |cr|::CompactPath = |cr|::CompactPath { len: 1u64, segs: [|cr|::seg_field(0u64), z, z, z] };
+
+    mutable left_facts: [|frc|::ResultFactEntry; 21];
+    mutable right_facts: [|frc|::ResultFactEntry; 21];
+    let l1: |frc|::FactInsertSliceResult = |entry|::case_flow_flat_result_cases_insert_fact_slices(12u64, @mutable left_facts[..], 0u64, root_path, 1u64);
+    let r1: |frc|::FactInsertSliceResult = |entry|::case_flow_flat_result_cases_insert_fact_slices(12u64, @mutable right_facts[..], 0u64, root_path, 2u64);
+    assert_true(l1.ok && l1.next_len == 1u64 && r1.ok && r1.next_len == 1u64);
+
+    // Insert 12 payload facts in descending order (exercises shift + binary search) and 8 common siblings.
+    let l2: u64 = insert_payload_facts_desc(12u64, @mutable left_facts[..], 1u64, 0u64, 0u64, 12u64);
+    let l3: u64 = insert_common_facts_desc(12u64, @mutable left_facts[..], 13u64, 1u64, 0u64, 8u64);
+    assert_true(l2 == 13u64 && l3 == 21u64);
+    let r2: u64 = insert_payload_facts_desc(12u64, @mutable right_facts[..], 1u64, 1u64, 0u64, 12u64);
+    let r3: u64 = insert_common_facts_desc(12u64, @mutable right_facts[..], 13u64, 4u64, 0u64, 8u64);
+    assert_true(r2 == 13u64 && r3 == 21u64);
+
+    // Negative twin: inserting 22nd distinct fact into 21-slot slice fails closed without mutating len.
+    let extra_path: |cr|::CompactPath = |cr|::CompactPath { len: 1u64, segs: [|cr|::seg_field(99u64), z, z, z] };
+    let ins_ovf: |frc|::FactInsertSliceResult = |entry|::case_flow_flat_result_cases_insert_fact_slices(12u64, @mutable left_facts[..], l3, extra_path, 1u64);
+    assert_true(!ins_ovf.ok && ins_ovf.next_len == 21u64);
+
+    // Negative twin: joining 33 facts into an undersized 20-slot buffer fails closed (ok=false, root_type=0, len=0).
+    mutable small_joined: [|frc|::ResultFactEntry; 20];
+    let bad_join: |frc|::FactJoinSliceResult = |entry|::case_flow_flat_result_cases_join_slices(
+        12u64,
+        @left_facts[..],
+        l3,
+        12u64,
+        @right_facts[..],
+        r3,
+        @mutable small_joined[..]
+    );
+    assert_true(!bad_join.ok && bad_join.root_type == 0u64 && bad_join.len == 0u64);
+
+    // Negative twin: mismatched root_type fails closed.
+    mutable joined: [|frc|::ResultFactEntry; 33];
+    let mismatch_join: |frc|::FactJoinSliceResult = |entry|::case_flow_flat_result_cases_join_slices(
+        12u64,
+        @left_facts[..],
+        l3,
+        99u64,
+        @right_facts[..],
+        r3,
+        @mutable joined[..]
+    );
+    assert_true(!mismatch_join.ok && mismatch_join.root_type == 0u64 && mismatch_join.len == 0u64);
+
+    // Full join produces all 33 facts with unioned masks on common paths and preserved excluded payloads.
+    let ok_join: |frc|::FactJoinSliceResult = |entry|::case_flow_flat_result_cases_join_slices(
+        12u64,
+        @left_facts[..],
+        l3,
+        12u64,
+        @right_facts[..],
+        r3,
+        @mutable joined[..]
+    );
+    assert_true(ok_join.ok && ok_join.root_type == 12u64 && ok_join.len == 33u64);
+
+    let root_lk: |frc|::FactLookup = |entry|::case_flow_flat_result_cases_get_fact_slices(12u64, @joined[..], ok_join.len, root_path);
+    assert_true(root_lk.found && root_lk.case_mask == 3u64);
+    let left_payload_12: |cr|::CompactPath = |cr|::CompactPath {
+        len: 3u64,
+        segs: [
+            |cr|::seg_field(0u64),
+            |cr|::seg_case(0u64),
+            |cr|::seg_field(12u64),
+            z
+        ]
+    };
+    let right_payload_12: |cr|::CompactPath = |cr|::CompactPath {
+        len: 3u64,
+        segs: [
+            |cr|::seg_field(0u64),
+            |cr|::seg_case(1u64),
+            |cr|::seg_field(12u64),
+            z
+        ]
+    };
+    let common_8: |cr|::CompactPath = |cr|::CompactPath { len: 1u64, segs: [|cr|::seg_field(8u64), z, z, z] };
+    assert_true(|entry|::case_flow_flat_result_cases_get_fact_slices(12u64, @joined[..], ok_join.len, left_payload_12).found);
+    assert_true(|entry|::case_flow_flat_result_cases_get_fact_slices(12u64, @joined[..], ok_join.len, right_payload_12).found);
+    let c8_lk: |frc|::FactLookup = |entry|::case_flow_flat_result_cases_get_fact_slices(12u64, @joined[..], ok_join.len, common_8);
+    assert_true(c8_lk.found && c8_lk.case_mask == 5u64);
+
+    // Exclusion check on joined slices: case 0 and case 1 active, case 2 excluded.
+    let case2_path: |cr|::CompactPath = |cr|::CompactPath {
+        len: 3u64,
+        segs: [
+            |cr|::seg_field(0u64),
+            |cr|::seg_case(2u64),
+            |cr|::seg_field(1u64),
+            z
+        ]
+    };
+    assert_true(!|entry|::case_flow_flat_result_cases_excludes_payload_slices(12u64, @joined[..], ok_join.len, 12u64, left_payload_12));
+    assert_true(|entry|::case_flow_flat_result_cases_excludes_payload_slices(12u64, @joined[..], ok_join.len, 12u64, case2_path));
+
+    // Facade wiring check for graph_keys_enter.
+    let g_keys: [u64; 3] = [10u64, 20u64, 30u64];
+    mutable g_vis: [u64; 1] = [0u64];
+    assert_true(|entry|::case_flow_graph_keys_enter(@g_keys[..], @mutable g_vis[..], 20u64) == |frc|::GRAPH_ENTERED);
+    assert_true(|entry|::case_flow_graph_keys_enter(@g_keys[..], @mutable g_vis[..], 20u64) == |frc|::GRAPH_REVISITED);
+
+    machine insert_payload_facts_desc(
+        root_type: u64,
+        facts: @mutable [|frc|::ResultFactEntry],
+        base_len: u64,
+        case_id: u64,
+        step: u64,
+        total: u64
+    ) -> u64
+        requires step <= total && total <= 12u64 && base_len <= 100u64
+        terminates by total - step
+        crashes? Trap
+    {
+        transition step == total {
+            true -> base_len + step,
+            false -> {
+                let cur_len: u64 = base_len + step;
+                let field_id: u64 = total - step;
+                let z0: |cr|::PathSeg = |cr|::seg_field(0u64);
+                let p: |cr|::CompactPath = |cr|::CompactPath {
+                    len: 3u64,
+                    segs: [
+                        |cr|::seg_field(0u64),
+                        |cr|::seg_case(case_id),
+                        |cr|::seg_field(field_id),
+                        z0
+                    ]
+                };
+                let res: |frc|::FactInsertSliceResult = |entry|::case_flow_flat_result_cases_insert_fact_slices(root_type, facts, cur_len, p, 1u64);
+                assert_true(res.ok && res.next_len == cur_len + 1u64);
+                insert_payload_facts_desc(root_type, facts, base_len, case_id, step + 1u64, total)
+            }
+        }
+    }
+
+    machine insert_common_facts_desc(
+        root_type: u64,
+        facts: @mutable [|frc|::ResultFactEntry],
+        base_len: u64,
+        mask: u64,
+        step: u64,
+        total: u64
+    ) -> u64
+        requires step <= total && total <= 8u64 && base_len <= 100u64
+        terminates by total - step
+        crashes? Trap
+    {
+        transition step == total {
+            true -> base_len + step,
+            false -> {
+                let cur_len: u64 = base_len + step;
+                let field_id: u64 = total - step;
+                let z0: |cr|::PathSeg = |cr|::seg_field(0u64);
+                let p: |cr|::CompactPath = |cr|::CompactPath { len: 1u64, segs: [|cr|::seg_field(field_id), z0, z0, z0] };
+                let res: |frc|::FactInsertSliceResult = |entry|::case_flow_flat_result_cases_insert_fact_slices(root_type, facts, cur_len, p, mask);
+                assert_true(res.ok && res.next_len == cur_len + 1u64);
+                insert_common_facts_desc(root_type, facts, base_len, mask, step + 1u64, total)
+            }
+        }
+    }
+}
