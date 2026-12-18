@@ -288,9 +288,7 @@ public machine fe_mul_shared(
     f: @[i64; 10],
     g: @[i64; 10],
     out: @mutable [i64; 10]
-)
-    terminates?
-{
+) {
     step(f, g, out, 1u64);
 
     machine step(
@@ -299,7 +297,7 @@ public machine fe_mul_shared(
         out: @mutable [i64; 10],
         k: u64
     )
-        terminates?
+        terminates by k
     {
         transition (k > 0u64) {
             true -> {
@@ -404,9 +402,7 @@ public machine fe_sq(
 machine fe_sq_n(
     x: @mutable [i64; 10],
     n: u64
-)
-    terminates?
-{
+) {
     mutable tmp: [i64; 10];
     sq_pair(x, @mutable tmp, n);
 
@@ -415,7 +411,7 @@ machine fe_sq_n(
         tmp: @mutable [i64; 10],
         rem: u64
     )
-        terminates?
+        terminates by rem
     {
         transition {
             rem >= 2u64 -> {
@@ -436,9 +432,7 @@ machine fe_sq_n(
 public machine fe_inv(
     z: @[i64; 10],
     out: @mutable [i64; 10]
-)
-    terminates?
-{
+) {
     mutable t0: [i64; 10];
     mutable t1: [i64; 10];
     mutable t2: [i64; 10];
