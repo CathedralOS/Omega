@@ -458,3 +458,125 @@ public machine test_completion_entrypoints_wiring()
     };
     require_true(!|entry|::parameter_accepts_stored_references(|rc|::ACCESS_OWNED, shape));
 }
+
+public machine test_flat_occurrence_index_heapsort_48()
+    satisfies ReferenceCompletionTests::run
+    crashes? Trap
+{
+    mutable occs: [|rc|::OccurrenceRow; 48];
+    mutable idx_buf: [|fci|::OccurrenceIndexRow; 48];
+    mutable parents: [u64; 48];
+    mutable closing: [bool; 48];
+
+    // Fill 48 unsorted occurrences using a bijection on 0..48 (29 is coprime to 48).
+    // Each occurrence i has identity = 100 + ((i * 29 + 7) % 48) * 10.
+    // Occurrence 0 is live and has parent = identity of occurrence 17.
+    fill_unsorted(@mutable occs[..], @mutable parents[..], @mutable closing[..], 0u64);
+    let built: |fci|::IndexBuildResult = |fci|::build_occurrence_index(@occs[..], @mutable idx_buf[..]);
+    require_true(built.ok && !built.fast_path);
+
+    // Verify sorted order and exact lookup back to original positions.
+    verify_sorted_and_lookup(@idx_buf[..], @occs[..], 0u64);
+    let miss_low: |fci|::IndexLookupResult = |fci|::lookup_occurrence_indexed(@idx_buf[..], 48u64, 95u64);
+    let miss_mid: |fci|::IndexLookupResult = |fci|::lookup_occurrence_indexed(@idx_buf[..], 48u64, 255u64);
+    let miss_high: |fci|::IndexLookupResult = |fci|::lookup_occurrence_indexed(@idx_buf[..], 48u64, 999u64);
+    require_true(!miss_low.found && !miss_mid.found && !miss_high.found);
+
+    // Surviving child check over the 48-entry heapsorted index.
+    require_true(!|fci|::has_surviving_child_indexed(@occs[..], @parents[..], @idx_buf[..], @closing[..]));
+    closing[17u64] = true;
+    require_true(|fci|::has_surviving_child_indexed(@occs[..], @parents[..], @idx_buf[..], @closing[..]));
+
+    // Fail-closed duplicate twin: duplicating one identity in the 48-element input fails closed.
+    occs[35u64].identity = occs[12u64].identity;
+    let dup_res: |fci|::IndexBuildResult = |fci|::build_occurrence_index(@occs[..], @mutable idx_buf[..]);
+    require_true(!dup_res.ok && !dup_res.fast_path);
+
+    // Sorted fast path on 48 ascending occurrences.
+    fill_sorted(@mutable occs[..], 0u64);
+    let fast_res: |fci|::IndexBuildResult = |fci|::build_occurrence_index(@occs[..], @mutable idx_buf[..]);
+    require_true(fast_res.ok && fast_res.fast_path);
+
+    machine fill_unsorted(
+        occs: @mutable [|rc|::OccurrenceRow],
+        parents: @mutable [u64],
+        closing: @mutable [bool],
+        i: u64
+    )
+        requires occs.length == 48u64 && parents.length == 48u64 && closing.length == 48u64 && i <= 48u64
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            false -> {},
+            true -> {
+                let perm: u64 = (i * 29u64 + 7u64) % 48u64;
+                let id: u64 = 100u64 + perm * 10u64;
+                let parent17_perm: u64 = (17u64 * 29u64 + 7u64) % 48u64;
+                parents[i] = 100u64 + parent17_perm * 10u64;
+                closing[i] = false;
+                let is_child0: bool = i == 0u64;
+                occs[i] = |rc|::OccurrenceRow {
+                    identity: id,
+                    parent_start: 0u64,
+                    parent_len: match is_child0 {
+                        true -> 1u64,
+                        false -> 0u64
+                    },
+                    returned: false,
+                    in_caller_storage: !is_child0,
+                    disposed: false
+                };
+                fill_unsorted(occs, parents, closing, i + 1u64)
+            }
+        }
+    }
+
+    machine verify_sorted_and_lookup(
+        idx: @[|fci|::OccurrenceIndexRow],
+        occs: @[|rc|::OccurrenceRow],
+        i: u64
+    )
+        requires idx.length == 48u64 && occs.length == 48u64 && i <= 48u64
+        crashes? Trap
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            false -> {},
+            true -> {
+                let expected_id: u64 = 100u64 + i * 10u64;
+                let row: |fci|::OccurrenceIndexRow = idx[i];
+                require_true(row.identity == expected_id);
+                match row.position < 48u64 {
+                    true -> require_true(occs[row.position].identity == expected_id),
+                    false -> require_true(false)
+                };
+                let hit: |fci|::IndexLookupResult = |fci|::lookup_occurrence_indexed(idx, 48u64, expected_id);
+                require_true(hit.found && hit.position == row.position);
+                verify_sorted_and_lookup(idx, occs, i + 1u64)
+            }
+        }
+    }
+
+    machine fill_sorted(
+        occs: @mutable [|rc|::OccurrenceRow],
+        i: u64
+    )
+        requires occs.length == 48u64 && i <= 48u64
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            false -> {},
+            true -> {
+                occs[i] = |rc|::OccurrenceRow {
+                    identity: 100u64 + i * 10u64,
+                    parent_start: 0u64,
+                    parent_len: 0u64,
+                    returned: false,
+                    in_caller_storage: true,
+                    disposed: false
+                };
+                fill_sorted(occs, i + 1u64)
+            }
+        }
+    }
+}
