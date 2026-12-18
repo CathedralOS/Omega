@@ -132,6 +132,23 @@ public data CycleDiagnosticNote [copy] {
     span: |demand_types|::SourceSpan;
 }
 
+public data SettlementLogHeader [copy] {
+    status: u8;
+    rounds_executed: u64;
+    programs_prepared: u64;
+    used_first_program: bool;
+    shared_call_rounds: u64;
+    kind_chunk_count: u64;
+    judgment_cache_hits: u64;
+    judgment_cache_misses: u64;
+    refresh_count: u64;
+    failed_position: u32;
+    failed_error_code: u64;
+    evaluated_count: u64;
+    recorded_reach_count: u64;
+    cycle_header: CycleDiagnosticHeader;
+}
+
 public data SettlementExecutionLog {
     status: u8;
     rounds_executed: u64;
@@ -151,6 +168,38 @@ public data SettlementExecutionLog {
     recorded_reaches: [RecordedReachEntry; 256];
     cycle_header: CycleDiagnosticHeader;
     cycle_notes: [CycleDiagnosticNote; 64];
+}
+
+public machine settlement_log_header_empty(
+) -> SettlementLogHeader
+    reaches none
+{
+    SettlementLogHeader {
+        status: SETTLE_STATUS_OK,
+        rounds_executed: 0u64,
+        programs_prepared: 0u64,
+        used_first_program: false,
+        shared_call_rounds: 0u64,
+        kind_chunk_count: 0u64,
+        judgment_cache_hits: 0u64,
+        judgment_cache_misses: 0u64,
+        refresh_count: 0u64,
+        failed_position: 0u32,
+        failed_error_code: 0u64,
+        evaluated_count: 0u64,
+        recorded_reach_count: 0u64,
+        cycle_header: CycleDiagnosticHeader {
+            shape: CYCLE_DIAGNOSTIC_EMPTY,
+            refusal_kind: 0u8,
+            primary_position: 0u32,
+            primary_kind: 0u8,
+            primary_local_index: 0u32,
+            primary_description_id: 0u64,
+            primary_has_span: false,
+            primary_span: |demand_types|::EMPTY_SOURCE_SPAN,
+            note_count: 0u64
+        }
+    }
 }
 
 public machine settlement_log_empty(
@@ -446,10 +495,10 @@ data ReachWorklistScratch {
     described_stack: [|demand_types|::SymbolKey; 256];
 }
 
-// 1:1 port of `demanded_values::computation_reach`.
-// Drains `pending_stack` (executable edges) completely before ever popping `described_stack`
-// (reflected-only edges). A declaration reached both ways enters both `source` and `executed`.
-public machine compute_computation_reach(
+// Unbounded slice-backed 1:1 port of `demanded_values::computation_reach`.
+// Drains `pending_stack_scratch` (executable edges) completely before popping
+// `described_stack_scratch` (reflected-only edges).
+public machine compute_computation_reach_with_scratch(
     dependency_slots: @[|demand_types|::DependencySlotRow],
     dependency_edges: @[|demand_types|::SymbolKey],
     only_described_edges: @[|demand_types|::SymbolKey],
@@ -457,6 +506,8 @@ public machine compute_computation_reach(
     start_roots: @[|demand_types|::SymbolKey],
     start_root_start: u64,
     start_root_count: u64,
+    pending_stack_scratch: @mutable [|demand_types|::SymbolKey],
+    described_stack_scratch: @mutable [|demand_types|::SymbolKey],
     source_output: @mutable [|demand_types|::SymbolKey],
     executed_output: @mutable [|demand_types|::SymbolKey]
 ) -> ComputationReachResult
@@ -466,8 +517,7 @@ public machine compute_computation_reach(
     ensures result.source_count <= source_output.length
     ensures result.executed_count <= executed_output.length
 {
-    mutable worklists: ReachWorklistScratch = ReachWorklistScratch { .. };
-    let seeded_pending: EdgeExpandOutcome = copy_start_roots(start_roots, start_root_start, start_root_count, 0u64, @mutable worklists.pending_stack[..], 0u64);
+    let seeded_pending: EdgeExpandOutcome = copy_start_roots(start_roots, start_root_start, start_root_count, 0u64, pending_stack_scratch, 0u64);
     match seeded_pending.overflowed {
         true -> ComputationReachResult { source_count: 0u64, executed_count: 0u64, overflowed: true },
         false -> {
@@ -477,9 +527,9 @@ public machine compute_computation_reach(
                 dependency_edges,
                 only_described_edges,
                 refusal_owners,
-                @mutable worklists.pending_stack[..],
+                pending_stack_scratch,
                 seeded_pending.pending_count,
-                @mutable worklists.described_stack[..],
+                described_stack_scratch,
                 0u64,
                 source_output,
                 0u64,
@@ -921,6 +971,40 @@ public machine compute_computation_reach(
     }
 }
 
+// 1:1 port of `demanded_values::computation_reach` over fixed 256-entry worklist stacks.
+public machine compute_computation_reach(
+    dependency_slots: @[|demand_types|::DependencySlotRow],
+    dependency_edges: @[|demand_types|::SymbolKey],
+    only_described_edges: @[|demand_types|::SymbolKey],
+    refusal_owners: @[|demand_types|::RefusalOwnerRow],
+    start_roots: @[|demand_types|::SymbolKey],
+    start_root_start: u64,
+    start_root_count: u64,
+    source_output: @mutable [|demand_types|::SymbolKey],
+    executed_output: @mutable [|demand_types|::SymbolKey]
+) -> ComputationReachResult
+    reaches none
+    requires start_root_start <= start_roots.length
+    requires start_root_count <= start_roots.length - start_root_start
+    ensures result.source_count <= source_output.length
+    ensures result.executed_count <= executed_output.length
+{
+    mutable worklists: ReachWorklistScratch = ReachWorklistScratch { .. };
+    compute_computation_reach_with_scratch(
+        dependency_slots,
+        dependency_edges,
+        only_described_edges,
+        refusal_owners,
+        start_roots,
+        start_root_start,
+        start_root_count,
+        @mutable worklists.pending_stack[..],
+        @mutable worklists.described_stack[..],
+        source_output,
+        executed_output
+    )
+}
+
 // 1:1 port of `demanded_values::no_first_step`.
 public machine build_no_first_step_diagnostic(
     descriptors: @[DemandedValueDescriptor],
@@ -1077,8 +1161,18 @@ data RoundWorkScratch {
     round_demands: [RoundDemandRow; 64];
 }
 
-// 1:1 port of `demanded_values::settle_in_demand_order`.
-public machine settle_in_demand_order(
+data LegacySettleOrderScratch {
+    held_bindings: [|order_engine|::HolderBinding; 256];
+    reader_counts: [u32; 64];
+    next_reader_cursors: [u32; 64];
+    visit_steps: [u32; 64];
+    walk_path: [u32; 64];
+}
+
+// Unbounded slice-backed 1:1 port of `demanded_values::settle_in_demand_order`.
+// Composes `compute_computation_reach_with_scratch` and `demand_order_*_slices`
+// with zero fixed 64/128/256/512 ceilings.
+public machine settle_in_demand_order_slices(
     descriptors: @[DemandedValueDescriptor],
     holder_symbols: @[|demand_types|::SymbolKey],
     root_symbols: @[|demand_types|::SymbolKey],
@@ -1094,7 +1188,35 @@ public machine settle_in_demand_order(
     worker_count: u64,
     fail_refresh_on_round: bool,
     fail_refresh_round_number: u64,
-    log: @mutable SettlementExecutionLog
+    log: @mutable SettlementLogHeader,
+    evaluated_positions: @mutable [u32],
+    evaluated_round_numbers: @mutable [u64],
+    recorded_reaches: @mutable [RecordedReachEntry],
+    cycle_notes: @mutable [CycleDiagnosticNote],
+    holder_starts_scratch: @mutable [u32],
+    flat_holders_scratch: @mutable [|demand_types|::SymbolKey],
+    read_starts_scratch: @mutable [u32],
+    flat_reads_scratch: @mutable [|demand_types|::SymbolKey],
+    waits_for_itself_scratch: @mutable [bool],
+    reach_source_scratch: @mutable [|demand_types|::SymbolKey],
+    reach_executed_scratch: @mutable [|demand_types|::SymbolKey],
+    pending_stack_scratch: @mutable [|demand_types|::SymbolKey],
+    described_stack_scratch: @mutable [|demand_types|::SymbolKey],
+    waiting_for_scratch: @mutable [u32],
+    need_starts_scratch: @mutable [u32],
+    needs_scratch: @mutable [u32],
+    reader_starts_scratch: @mutable [u32],
+    readers_scratch: @mutable [u32],
+    settled_scratch: @mutable [bool],
+    ready_scratch: @mutable [u32],
+    held_bindings_scratch: @mutable [|order_engine|::HolderBinding],
+    reader_counts_scratch: @mutable [u32],
+    next_reader_cursors_scratch: @mutable [u32],
+    visit_steps_scratch: @mutable [u32],
+    walk_path_scratch: @mutable [u32],
+    round_positions_scratch: @mutable [u32],
+    round_demands_scratch: @mutable [RoundDemandRow],
+    batch_judgments_scratch: @mutable [JudgedCallRecord]
 ) -> u8
     reaches none
 {
@@ -1114,14 +1236,19 @@ public machine settle_in_demand_order(
     let value_count: u64 = descriptors.length;
     match value_count == 0u64 {
         true -> SETTLE_STATUS_OK,
-        false ->
-            match value_count > SETTLE_MAX_VALUES || behaviors.length < value_count {
+        false -> {
+            let caps_ok: bool = value_count <= 4294967294u64 && behaviors.length >= value_count && holder_starts_scratch.length > value_count
+                && read_starts_scratch.length > value_count && waits_for_itself_scratch.length >= value_count && waiting_for_scratch.length >= value_count
+                && need_starts_scratch.length > value_count && reader_starts_scratch.length > value_count && settled_scratch.length >= value_count
+                && ready_scratch.length >= value_count && reader_counts_scratch.length >= value_count && next_reader_cursors_scratch.length >= value_count
+                && visit_steps_scratch.length >= value_count && walk_path_scratch.length >= value_count && round_positions_scratch.length >= value_count
+                && round_demands_scratch.length >= value_count && batch_judgments_scratch.length >= 1u64;
+            match !caps_ok {
                 true -> {
                     log.status = SETTLE_STATUS_CAPACITY_EXCEEDED;
                     SETTLE_STATUS_CAPACITY_EXCEEDED
                 },
                 false -> {
-                    mutable inputs_scratch: SettleInputsScratch = SettleInputsScratch { .. };
                     let prepared_inputs: BuildInputsOutcome = build_order_inputs(
                         descriptors,
                         0u64,
@@ -1132,14 +1259,19 @@ public machine settle_in_demand_order(
                         dependency_edges,
                         only_described_edges,
                         refusal_owners,
-                        @mutable inputs_scratch.holder_starts[..],
-                        @mutable inputs_scratch.flat_holders[..],
+                        holder_starts_scratch,
+                        flat_holders_scratch,
                         0u64,
-                        @mutable inputs_scratch.read_starts[..],
-                        @mutable inputs_scratch.flat_reads[..],
+                        read_starts_scratch,
+                        flat_reads_scratch,
                         0u64,
-                        @mutable inputs_scratch.waits_for_itself[..],
-                        log
+                        waits_for_itself_scratch,
+                        reach_source_scratch,
+                        reach_executed_scratch,
+                        pending_stack_scratch,
+                        described_stack_scratch,
+                        log,
+                        recorded_reaches
                     );
                     match prepared_inputs.status != SETTLE_STATUS_OK {
                         true -> {
@@ -1147,15 +1279,25 @@ public machine settle_in_demand_order(
                             prepared_inputs.status
                         },
                         false -> {
-                            mutable order: |order_engine|::DemandOrderState = |order_engine|::demand_order_empty();
+                            mutable order_header: |order_engine|::DemandOrderHeader = |order_engine|::demand_order_header_empty();
                             let empty_suppressed: [|order_engine|::EdgePolicyPair; 0] = [];
-                            let build_status: u8 = |order_engine|::demand_order_build(
-                                @mutable order,
-                                @inputs_scratch.holder_starts[0u64..value_count + 1u64],
-                                @inputs_scratch.flat_holders[..],
-                                @inputs_scratch.read_starts[0u64..value_count + 1u64],
-                                @inputs_scratch.flat_reads[0u64..prepared_inputs.read_count],
-                                @inputs_scratch.waits_for_itself[0u64..value_count],
+                            let build_status: u8 = |order_engine|::demand_order_build_slices(
+                                @mutable order_header,
+                                waiting_for_scratch,
+                                need_starts_scratch,
+                                needs_scratch,
+                                reader_starts_scratch,
+                                readers_scratch,
+                                settled_scratch,
+                                ready_scratch,
+                                held_bindings_scratch,
+                                reader_counts_scratch,
+                                next_reader_cursors_scratch,
+                                @holder_starts_scratch[0u64..value_count + 1u64],
+                                @flat_holders_scratch[..],
+                                @read_starts_scratch[0u64..value_count + 1u64],
+                                @flat_reads_scratch[0u64..prepared_inputs.read_count],
+                                @waits_for_itself_scratch[0u64..value_count],
                                 @empty_suppressed[..]
                             );
                             match build_status != |order_engine|::ORDER_STATUS_OK {
@@ -1173,7 +1315,19 @@ public machine settle_in_demand_order(
                                         false -> |demand_types|::bounded_add_u64(first_program_generation, 10u64)
                                     };
                                     let final_status: u8 = run_rounds(
-                                        @mutable order,
+                                        @mutable order_header,
+                                        waiting_for_scratch,
+                                        @need_starts_scratch[..],
+                                        @needs_scratch[..],
+                                        @reader_starts_scratch[..],
+                                        @readers_scratch[..],
+                                        settled_scratch,
+                                        ready_scratch,
+                                        visit_steps_scratch,
+                                        walk_path_scratch,
+                                        round_positions_scratch,
+                                        round_demands_scratch,
+                                        batch_judgments_scratch,
                                         descriptors,
                                         behaviors,
                                         has_first_program,
@@ -1185,7 +1339,10 @@ public machine settle_in_demand_order(
                                         fail_refresh_round_number,
                                         0u64,
                                         value_count + 1u64,
-                                        log
+                                        log,
+                                        evaluated_positions,
+                                        evaluated_round_numbers,
+                                        cycle_notes
                                     );
                                     log.status = final_status;
                                     final_status
@@ -1195,6 +1352,7 @@ public machine settle_in_demand_order(
                     }
                 }
             }
+        }
     }
 
     machine append_holder_slice(
@@ -1264,7 +1422,8 @@ public machine settle_in_demand_order(
         source_count: u64,
         source_index: u64,
         const_symbols: @[|demand_types|::SymbolKey],
-        log: @mutable SettlementExecutionLog
+        log: @mutable SettlementLogHeader,
+        recorded_reaches: @mutable [RecordedReachEntry]
     )
         reaches none
         requires source_count <= source_symbols.length
@@ -1272,8 +1431,7 @@ public machine settle_in_demand_order(
         terminates by source_count - source_index
     {
         transition source_index < source_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let reached: |demand_types|::SymbolKey = source_symbols[source_index];
                 let should_record: bool = match kind == VALUE_KIND_INITIALIZER {
@@ -1284,19 +1442,18 @@ public machine settle_in_demand_order(
                             false -> false
                         }
                 };
-                match should_record && log.recorded_reach_count < SETTLE_MAX_REACH_RECORDS {
+                match should_record && log.recorded_reach_count < recorded_reaches.length {
                     true -> {
-                        log.recorded_reaches[log.recorded_reach_count] = RecordedReachEntry {
+                        recorded_reaches[log.recorded_reach_count] = RecordedReachEntry {
                             descriptor_position: descriptor_position,
                             kind: kind,
                             reached_symbol: reached
                         };
                         log.recorded_reach_count = log.recorded_reach_count + 1u64;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
-                record_kind_reaches(descriptor_position, kind, source_symbols, source_count, source_index + 1u64, const_symbols, log)
+                record_kind_reaches(descriptor_position, kind, source_symbols, source_count, source_index + 1u64, const_symbols, log, recorded_reaches)
             }
         }
     }
@@ -1318,102 +1475,133 @@ public machine settle_in_demand_order(
         flat_reads: @mutable [|demand_types|::SymbolKey],
         read_count: u64,
         waits_for_itself: @mutable [bool],
-        log: @mutable SettlementExecutionLog
+        reach_source: @mutable [|demand_types|::SymbolKey],
+        reach_executed: @mutable [|demand_types|::SymbolKey],
+        pending_stack: @mutable [|demand_types|::SymbolKey],
+        described_stack: @mutable [|demand_types|::SymbolKey],
+        log: @mutable SettlementLogHeader,
+        recorded_reaches: @mutable [RecordedReachEntry]
     ) -> BuildInputsOutcome
         reaches none
-        requires descriptors.length <= SETTLE_MAX_VALUES
+        requires descriptors.length <= 4294967294u64
         requires value_index <= descriptors.length
-        requires holder_starts.length == 65u64
-        requires read_starts.length == 65u64
-        requires waits_for_itself.length == 64u64
-        requires flat_holders.length <= 256u64
-        requires flat_reads.length <= 512u64
+        requires descriptors.length < holder_starts.length
+        requires descriptors.length < read_starts.length
+        requires descriptors.length <= waits_for_itself.length
         requires holder_count <= flat_holders.length
         requires read_count <= flat_reads.length
         ensures result.read_count <= flat_reads.length
         terminates by descriptors.length - value_index
     {
         transition value_index < descriptors.length {
-            false -> {
-                holder_starts[value_index] = holder_count as u32;
-                read_starts[value_index] = read_count as u32;
-                BuildInputsOutcome { status: SETTLE_STATUS_OK, read_count: read_count }
-            },
-            true -> {
-                let descriptor: DemandedValueDescriptor = descriptors[value_index];
-                holder_starts[value_index] = holder_count as u32;
-                read_starts[value_index] = read_count as u32;
-                waits_for_itself[value_index] = value_kind_waits_for_itself(descriptor.kind);
-                let holder_start: u64 = descriptor.holder_start as u64;
-                let holder_end: u64 = descriptor.holder_end as u64;
-                let root_start: u64 = descriptor.root_start as u64;
-                let root_end: u64 = descriptor.root_end as u64;
-                match holder_start <= holder_end && holder_end <= holder_symbols.length && root_start <= root_end && root_end <= root_symbols.length {
-                    false -> BuildInputsOutcome {
+            false ->
+                match holder_count > 4294967295u64 || read_count > 4294967295u64 {
+                    true -> BuildInputsOutcome {
                             status: SETTLE_STATUS_CAPACITY_EXCEEDED,
                             read_count: read_count
                         },
-                    true -> {
-                        let copied_holders: BuildInputsOutcome = append_holder_slice(holder_symbols, holder_start, holder_end, flat_holders, holder_count);
-                        match copied_holders.status != SETTLE_STATUS_OK {
-                            true -> BuildInputsOutcome { status: copied_holders.status, read_count: read_count },
-                            false -> {
-                                mutable reach_scratch: ReachOutputScratch = ReachOutputScratch { .. };
-                                let reach: ComputationReachResult = compute_computation_reach(
-                                    dependency_slots,
-                                    dependency_edges,
-                                    only_described_edges,
-                                    refusal_owners,
-                                    root_symbols,
-                                    root_start,
-                                    root_end - root_start,
-                                    @mutable reach_scratch.source_symbols[..],
-                                    @mutable reach_scratch.executed_symbols[..]
+                    false -> {
+                        holder_starts[value_index] = holder_count as u32;
+                        read_starts[value_index] = read_count as u32;
+                        BuildInputsOutcome { status: SETTLE_STATUS_OK, read_count: read_count }
+                    }
+                },
+            true ->
+                match holder_count > 4294967295u64 || read_count > 4294967295u64 {
+                    true -> BuildInputsOutcome {
+                            status: SETTLE_STATUS_CAPACITY_EXCEEDED,
+                            read_count: read_count
+                        },
+                    false -> {
+                        let descriptor: DemandedValueDescriptor = descriptors[value_index];
+                        holder_starts[value_index] = holder_count as u32;
+                        read_starts[value_index] = read_count as u32;
+                        waits_for_itself[value_index] = value_kind_waits_for_itself(descriptor.kind);
+                        let holder_start: u64 = descriptor.holder_start as u64;
+                        let holder_end: u64 = descriptor.holder_end as u64;
+                        let root_start: u64 = descriptor.root_start as u64;
+                        let root_end: u64 = descriptor.root_end as u64;
+                        match holder_start <= holder_end && holder_end <= holder_symbols.length && root_start <= root_end && root_end <= root_symbols.length {
+                            false -> BuildInputsOutcome {
+                                    status: SETTLE_STATUS_CAPACITY_EXCEEDED,
+                                    read_count: read_count
+                                },
+                            true -> {
+                                let copied_holders: BuildInputsOutcome = append_holder_slice(
+                                    holder_symbols,
+                                    holder_start,
+                                    holder_end,
+                                    flat_holders,
+                                    holder_count
                                 );
-                                match reach.overflowed {
-                                    true -> BuildInputsOutcome {
-                                            status: SETTLE_STATUS_CAPACITY_EXCEEDED,
-                                            read_count: read_count
-                                        },
+                                match copied_holders.status != SETTLE_STATUS_OK {
+                                    true -> BuildInputsOutcome { status: copied_holders.status, read_count: read_count },
                                     false -> {
-                                        record_kind_reaches(
-                                            value_index as u32,
-                                            descriptor.kind,
-                                            @reach_scratch.source_symbols[..],
-                                            reach.source_count,
-                                            0u64,
-                                            const_symbols,
-                                            log
+                                        let reach: ComputationReachResult = compute_computation_reach_with_scratch(
+                                            dependency_slots,
+                                            dependency_edges,
+                                            only_described_edges,
+                                            refusal_owners,
+                                            root_symbols,
+                                            root_start,
+                                            root_end - root_start,
+                                            pending_stack,
+                                            described_stack,
+                                            reach_source,
+                                            reach_executed
                                         );
-                                        let copied_reads: BuildInputsOutcome = append_executed_reads(
-                                            @reach_scratch.executed_symbols[..],
-                                            reach.executed_count,
-                                            0u64,
-                                            flat_reads,
-                                            read_count
-                                        );
-                                        match copied_reads.status != SETTLE_STATUS_OK {
-                                            true -> copied_reads,
-                                            false ->
-                                                build_order_inputs(
-                                                    descriptors,
-                                                    value_index + 1u64,
-                                                    holder_symbols,
-                                                    root_symbols,
+                                        match reach.overflowed {
+                                            true -> BuildInputsOutcome {
+                                                    status: SETTLE_STATUS_CAPACITY_EXCEEDED,
+                                                    read_count: read_count
+                                                },
+                                            false -> {
+                                                record_kind_reaches(
+                                                    value_index as u32,
+                                                    descriptor.kind,
+                                                    @reach_source[..],
+                                                    reach.source_count,
+                                                    0u64,
                                                     const_symbols,
-                                                    dependency_slots,
-                                                    dependency_edges,
-                                                    only_described_edges,
-                                                    refusal_owners,
-                                                    holder_starts,
-                                                    flat_holders,
-                                                    copied_holders.read_count,
-                                                    read_starts,
+                                                    log,
+                                                    recorded_reaches
+                                                );
+                                                let copied_reads: BuildInputsOutcome = append_executed_reads(
+                                                    @reach_executed[..],
+                                                    reach.executed_count,
+                                                    0u64,
                                                     flat_reads,
-                                                    copied_reads.read_count,
-                                                    waits_for_itself,
-                                                    log
-                                                )
+                                                    read_count
+                                                );
+                                                match copied_reads.status != SETTLE_STATUS_OK {
+                                                    true -> copied_reads,
+                                                    false ->
+                                                        build_order_inputs(
+                                                            descriptors,
+                                                            value_index + 1u64,
+                                                            holder_symbols,
+                                                            root_symbols,
+                                                            const_symbols,
+                                                            dependency_slots,
+                                                            dependency_edges,
+                                                            only_described_edges,
+                                                            refusal_owners,
+                                                            holder_starts,
+                                                            flat_holders,
+                                                            copied_holders.read_count,
+                                                            read_starts,
+                                                            flat_reads,
+                                                            copied_reads.read_count,
+                                                            waits_for_itself,
+                                                            reach_source,
+                                                            reach_executed,
+                                                            pending_stack,
+                                                            described_stack,
+                                                            log,
+                                                            recorded_reaches
+                                                        )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1421,7 +1609,6 @@ public machine settle_in_demand_order(
                         }
                     }
                 }
-            }
         }
     }
 
@@ -1514,7 +1701,12 @@ public machine settle_in_demand_order(
     }
 
     machine evaluate_batch_items(
-        order: @mutable |order_engine|::DemandOrderState,
+        order_header: @mutable |order_engine|::DemandOrderHeader,
+        waiting_for: @mutable [u32],
+        reader_starts: @[u32],
+        readers: @[u32],
+        settled: @mutable [bool],
+        ready: @mutable [u32],
         round_program: @RoundProgramState,
         round_demands: @[RoundDemandRow],
         batch_start: u64,
@@ -1523,7 +1715,9 @@ public machine settle_in_demand_order(
         behaviors: @[ValueEvaluationBehavior],
         batch_judgments: @[JudgedCallRecord],
         served_so_far: bool,
-        log: @mutable SettlementExecutionLog
+        log: @mutable SettlementLogHeader,
+        evaluated_positions: @mutable [u32],
+        evaluated_round_numbers: @mutable [u64]
     ) -> BatchEvalOutcome
         reaches none
         requires batch_start <= round_demands.length
@@ -1570,21 +1764,33 @@ public machine settle_in_demand_order(
                                 }
                             },
                             true -> {
-                                match log.evaluated_count < SETTLE_MAX_VALUES {
+                                match log.evaluated_count < evaluated_positions.length && log.evaluated_count < evaluated_round_numbers.length {
                                     true -> {
-                                        log.evaluated_positions[log.evaluated_count] = demand_row.position;
-                                        log.evaluated_round_numbers[log.evaluated_count] = round_program.round_number;
+                                        evaluated_positions[log.evaluated_count] = demand_row.position;
+                                        evaluated_round_numbers[log.evaluated_count] = round_program.round_number;
                                         log.evaluated_count = log.evaluated_count + 1u64;
                                     },
-                                    false -> {
-                                    }
+                                    false -> {}
                                 };
-                                let settle_status: u8 = |order_engine|::demand_order_settle(order, position_index);
+                                let settle_status: u8 = |order_engine|::demand_order_settle_slices(
+                                    order_header,
+                                    waiting_for,
+                                    reader_starts,
+                                    readers,
+                                    settled,
+                                    ready,
+                                    position_index
+                                );
                                 match settle_status != |order_engine|::ORDER_STATUS_OK {
                                     true -> BatchEvalOutcome { status: SETTLE_STATUS_ORDER_FAILED, served: served_so_far },
                                     false ->
                                         evaluate_batch_items(
-                                            order,
+                                            order_header,
+                                            waiting_for,
+                                            reader_starts,
+                                            readers,
+                                            settled,
+                                            ready,
                                             round_program,
                                             round_demands,
                                             batch_start,
@@ -1593,7 +1799,9 @@ public machine settle_in_demand_order(
                                             behaviors,
                                             batch_judgments,
                                             served_so_far || value_kind_serves_recorded_requests(demand_row.kind),
-                                            log
+                                            log,
+                                            evaluated_positions,
+                                            evaluated_round_numbers
                                         )
                                 }
                             }
@@ -1605,20 +1813,28 @@ public machine settle_in_demand_order(
     }
 
     machine execute_round_batches(
-        order: @mutable |order_engine|::DemandOrderState,
+        order_header: @mutable |order_engine|::DemandOrderHeader,
+        waiting_for: @mutable [u32],
+        reader_starts: @[u32],
+        readers: @[u32],
+        settled: @mutable [bool],
+        ready: @mutable [u32],
         round_program: @RoundProgramState,
         round_demands: @[RoundDemandRow],
+        batch_judgments: @mutable [JudgedCallRecord],
         round_length: u64,
         batch_start: u64,
         effective_workers: u64,
         behaviors: @[ValueEvaluationBehavior],
         served_so_far: bool,
         remaining_batches: u64,
-        log: @mutable SettlementExecutionLog
+        log: @mutable SettlementLogHeader,
+        evaluated_positions: @mutable [u32],
+        evaluated_round_numbers: @mutable [u64]
     ) -> BatchEvalOutcome
         reaches none
         requires round_length <= round_demands.length
-        requires round_length <= SETTLE_MAX_VALUES
+        requires batch_judgments.length >= 1u64
         requires batch_start <= round_length
         requires effective_workers >= 1u64
         terminates by remaining_batches
@@ -1627,42 +1843,60 @@ public machine settle_in_demand_order(
             false -> BatchEvalOutcome { status: SETTLE_STATUS_OK, served: served_so_far },
             true -> {
                 let remaining_in_round: u64 = round_length - batch_start;
-                let step_count: u64 = match remaining_in_round <= effective_workers {
-                    true -> remaining_in_round,
-                    false -> effective_workers
+                let worker_cap: u64 = match effective_workers <= batch_judgments.length {
+                    true -> effective_workers,
+                    false -> batch_judgments.length
                 };
-                match step_count >= 1u64 && step_count <= remaining_in_round && step_count <= round_demands.length - batch_start && step_count <= SETTLE_MAX_VALUES {
+                let step_count: u64 = match remaining_in_round <= worker_cap {
+                    true -> remaining_in_round,
+                    false -> worker_cap
+                };
+                match step_count >= 1u64 && step_count <= remaining_in_round && step_count <= round_demands.length - batch_start && step_count <= batch_judgments.length {
                     false -> BatchEvalOutcome { status: SETTLE_STATUS_ORDER_FAILED, served: served_so_far },
                     true -> {
                         let next_batch_start: u64 = batch_start + step_count;
-                        mutable judgment_scratch: BatchJudgmentsScratch = BatchJudgmentsScratch { .. };
-                        _ = judge_round_batch(round_program, round_demands, batch_start, step_count, behaviors, @mutable judgment_scratch.judgments[..]);
+                        _ = judge_round_batch(round_program, round_demands, batch_start, step_count, behaviors, batch_judgments);
                         let batch_outcome: BatchEvalOutcome = evaluate_batch_items(
-                            order,
+                            order_header,
+                            waiting_for,
+                            reader_starts,
+                            readers,
+                            settled,
+                            ready,
                             round_program,
                             round_demands,
                             batch_start,
                             step_count,
                             0u64,
                             behaviors,
-                            @judgment_scratch.judgments[..],
+                            @batch_judgments[..],
                             served_so_far,
-                            log
+                            log,
+                            evaluated_positions,
+                            evaluated_round_numbers
                         );
                         match batch_outcome.status != SETTLE_STATUS_OK || next_batch_start > round_length {
                             true -> batch_outcome,
                             false ->
                                 execute_round_batches(
-                                    order,
+                                    order_header,
+                                    waiting_for,
+                                    reader_starts,
+                                    readers,
+                                    settled,
+                                    ready,
                                     round_program,
                                     round_demands,
+                                    batch_judgments,
                                     round_length,
                                     next_batch_start,
                                     effective_workers,
                                     behaviors,
                                     batch_outcome.served,
                                     remaining_batches - 1u64,
-                                    log
+                                    log,
+                                    evaluated_positions,
+                                    evaluated_round_numbers
                                 )
                         }
                     }
@@ -1672,7 +1906,19 @@ public machine settle_in_demand_order(
     }
 
     machine run_rounds(
-        order: @mutable |order_engine|::DemandOrderState,
+        order_header: @mutable |order_engine|::DemandOrderHeader,
+        waiting_for: @mutable [u32],
+        need_starts: @[u32],
+        needs: @[u32],
+        reader_starts: @[u32],
+        readers: @[u32],
+        settled: @mutable [bool],
+        ready: @mutable [u32],
+        visit_steps_scratch: @mutable [u32],
+        walk_path_scratch: @mutable [u32],
+        round_positions: @mutable [u32],
+        round_demands: @mutable [RoundDemandRow],
+        batch_judgments: @mutable [JudgedCallRecord],
         descriptors: @[DemandedValueDescriptor],
         behaviors: @[ValueEvaluationBehavior],
         first_program_available: bool,
@@ -1684,38 +1930,39 @@ public machine settle_in_demand_order(
         fail_refresh_round_number: u64,
         round_number: u64,
         remaining_rounds: u64,
-        log: @mutable SettlementExecutionLog
+        log: @mutable SettlementLogHeader,
+        evaluated_positions: @mutable [u32],
+        evaluated_round_numbers: @mutable [u64],
+        cycle_notes: @mutable [CycleDiagnosticNote]
     ) -> u8
         reaches none
         requires effective_workers >= 1u64
+        requires batch_judgments.length >= 1u64
         terminates by remaining_rounds
     {
         transition remaining_rounds > 0u64 {
             false -> SETTLE_STATUS_ORDER_FAILED,
             true -> {
-                mutable round_scratch: RoundWorkScratch = RoundWorkScratch { .. };
-                let round_outcome: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(order, @mutable round_scratch.round_positions[..]);
+                let round_outcome: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round_slices(
+                    order_header,
+                    need_starts,
+                    needs,
+                    @settled[..],
+                    @ready[..],
+                    visit_steps_scratch,
+                    walk_path_scratch,
+                    round_positions
+                );
                 match round_outcome.kind == |order_engine|::ROUND_KIND_FINISHED {
                     true -> SETTLE_STATUS_OK,
                     false ->
                         match round_outcome.kind == |order_engine|::ROUND_KIND_NO_FIRST_STEP {
                             true -> {
-                                let capped_cycle_length: u64 = match round_outcome.item_count <= SETTLE_MAX_VALUES {
+                                let capped_cycle_length: u64 = match round_outcome.item_count <= round_positions.length {
                                     true -> round_outcome.item_count,
-                                    false -> SETTLE_MAX_VALUES
+                                    false -> round_positions.length
                                 };
-                                match capped_cycle_length <= SETTLE_MAX_VALUES {
-                                    true -> {
-                                        log.cycle_header = build_no_first_step_diagnostic(
-                                            descriptors,
-                                            @round_scratch.round_positions[..],
-                                            capped_cycle_length,
-                                            @mutable log.cycle_notes[..]
-                                        );
-                                    },
-                                    false -> {
-                                    }
-                                };
+                                log.cycle_header = build_no_first_step_diagnostic(descriptors, @round_positions[..], capped_cycle_length, cycle_notes);
                                 SETTLE_STATUS_CYCLE
                             },
                             false -> {
@@ -1734,75 +1981,77 @@ public machine settle_in_demand_order(
                                     false -> |demand_types|::bounded_add_u64(next_generation, 10u64)
                                 };
                                 mutable round_program: RoundProgramState = round_program_create(round_number, calls_generation, shared_layouts_enabled);
-                                let round_length: u64 = match round_outcome.item_count <= SETTLE_MAX_VALUES {
-                                    true -> round_outcome.item_count,
-                                    false -> SETTLE_MAX_VALUES
+                                let round_cap: u64 = match round_positions.length <= round_demands.length {
+                                    true -> round_positions.length,
+                                    false -> round_demands.length
                                 };
-                                match round_length <= SETTLE_MAX_VALUES {
-                                    false -> SETTLE_STATUS_ORDER_FAILED,
+                                let round_length: u64 = match round_outcome.item_count <= round_cap {
+                                    true -> round_outcome.item_count,
+                                    false -> round_cap
+                                };
+                                let planned_count: u64 = build_round_demands(
+                                    @round_positions[..],
+                                    round_length,
+                                    0u64,
+                                    descriptors,
+                                    behaviors,
+                                    round_demands,
+                                    0u64
+                                );
+                                let chunks_in_round: u64 = count_kind_chunks(@round_demands[..], round_length, 0u64, false, 0u8, 0u64);
+                                log.kind_chunk_count = |demand_types|::bounded_add_u64(log.kind_chunk_count, chunks_in_round);
+                                let did_share: bool = round_program_share_calls(@mutable round_program, planned_count);
+                                match did_share {
                                     true -> {
-                                        let planned_count: u64 = build_round_demands(
-                                            @round_scratch.round_positions[..],
-                                            round_length,
-                                            0u64,
-                                            descriptors,
-                                            behaviors,
-                                            @mutable round_scratch.round_demands[..],
-                                            0u64
-                                        );
-                                        let chunks_in_round: u64 = count_kind_chunks(@round_scratch.round_demands[..], round_length, 0u64, false, 0u8, 0u64);
-                                        log.kind_chunk_count = |demand_types|::bounded_add_u64(log.kind_chunk_count, chunks_in_round);
-                                        let did_share: bool = round_program_share_calls(@mutable round_program, planned_count);
-                                        match did_share {
+                                        log.shared_call_rounds = |demand_types|::bounded_add_u64(log.shared_call_rounds, 1u64);
+                                    },
+                                    false -> {}
+                                };
+                                let round_eval: BatchEvalOutcome = execute_round_batches(
+                                    order_header,
+                                    waiting_for,
+                                    reader_starts,
+                                    readers,
+                                    settled,
+                                    ready,
+                                    @round_program,
+                                    @round_demands[..],
+                                    batch_judgments,
+                                    round_length,
+                                    0u64,
+                                    effective_workers,
+                                    behaviors,
+                                    false,
+                                    round_length,
+                                    log,
+                                    evaluated_positions,
+                                    evaluated_round_numbers
+                                );
+                                match round_eval.status != SETTLE_STATUS_OK {
+                                    true -> round_eval.status,
+                                    false -> {
+                                        log.rounds_executed = |demand_types|::bounded_add_u64(log.rounds_executed, 1u64);
+                                        let next_round_number: u64 = |demand_types|::bounded_add_u64(round_number, 1u64);
+                                        match round_eval.served {
                                             true -> {
-                                                log.shared_call_rounds = |demand_types|::bounded_add_u64(log.shared_call_rounds, 1u64);
-                                            },
-                                            false -> {
-                                            }
-                                        };
-                                        let round_eval: BatchEvalOutcome = execute_round_batches(
-                                            order,
-                                            @round_program,
-                                            @round_scratch.round_demands[..],
-                                            round_length,
-                                            0u64,
-                                            effective_workers,
-                                            behaviors,
-                                            false,
-                                            round_length,
-                                            log
-                                        );
-                                        match round_eval.status != SETTLE_STATUS_OK {
-                                            true -> round_eval.status,
-                                            false -> {
-                                                log.rounds_executed = |demand_types|::bounded_add_u64(log.rounds_executed, 1u64);
-                                                let next_round_number: u64 = |demand_types|::bounded_add_u64(round_number, 1u64);
-                                                match round_eval.served {
-                                                    true -> {
-                                                        log.refresh_count = |demand_types|::bounded_add_u64(log.refresh_count, 1u64);
-                                                        match fail_refresh_on_round && round_number == fail_refresh_round_number {
-                                                            true -> SETTLE_STATUS_REFRESH_FAILED,
-                                                            false ->
-                                                                run_rounds(
-                                                                    order,
-                                                                    descriptors,
-                                                                    behaviors,
-                                                                    false,
-                                                                    first_program_generation,
-                                                                    shared_layouts_enabled,
-                                                                    advanced_generation,
-                                                                    effective_workers,
-                                                                    fail_refresh_on_round,
-                                                                    fail_refresh_round_number,
-                                                                    next_round_number,
-                                                                    remaining_rounds - 1u64,
-                                                                    log
-                                                                )
-                                                        }
-                                                    },
+                                                log.refresh_count = |demand_types|::bounded_add_u64(log.refresh_count, 1u64);
+                                                match fail_refresh_on_round && round_number == fail_refresh_round_number {
+                                                    true -> SETTLE_STATUS_REFRESH_FAILED,
                                                     false ->
                                                         run_rounds(
-                                                            order,
+                                                            order_header,
+                                                            waiting_for,
+                                                            need_starts,
+                                                            needs,
+                                                            reader_starts,
+                                                            readers,
+                                                            settled,
+                                                            ready,
+                                                            visit_steps_scratch,
+                                                            walk_path_scratch,
+                                                            round_positions,
+                                                            round_demands,
+                                                            batch_judgments,
                                                             descriptors,
                                                             behaviors,
                                                             false,
@@ -1814,10 +2063,44 @@ public machine settle_in_demand_order(
                                                             fail_refresh_round_number,
                                                             next_round_number,
                                                             remaining_rounds - 1u64,
-                                                            log
+                                                            log,
+                                                            evaluated_positions,
+                                                            evaluated_round_numbers,
+                                                            cycle_notes
                                                         )
                                                 }
-                                            }
+                                            },
+                                            false ->
+                                                run_rounds(
+                                                    order_header,
+                                                    waiting_for,
+                                                    need_starts,
+                                                    needs,
+                                                    reader_starts,
+                                                    readers,
+                                                    settled,
+                                                    ready,
+                                                    visit_steps_scratch,
+                                                    walk_path_scratch,
+                                                    round_positions,
+                                                    round_demands,
+                                                    batch_judgments,
+                                                    descriptors,
+                                                    behaviors,
+                                                    false,
+                                                    first_program_generation,
+                                                    shared_layouts_enabled,
+                                                    advanced_generation,
+                                                    effective_workers,
+                                                    fail_refresh_on_round,
+                                                    fail_refresh_round_number,
+                                                    next_round_number,
+                                                    remaining_rounds - 1u64,
+                                                    log,
+                                                    evaluated_positions,
+                                                    evaluated_round_numbers,
+                                                    cycle_notes
+                                                )
                                         }
                                     }
                                 }
@@ -1827,4 +2110,96 @@ public machine settle_in_demand_order(
             }
         }
     }
+}
+
+// 1:1 port of `demanded_values::settle_in_demand_order` over fixed-capacity `SettlementExecutionLog`.
+public machine settle_in_demand_order(
+    descriptors: @[DemandedValueDescriptor],
+    holder_symbols: @[|demand_types|::SymbolKey],
+    root_symbols: @[|demand_types|::SymbolKey],
+    const_symbols: @[|demand_types|::SymbolKey],
+    dependency_slots: @[|demand_types|::DependencySlotRow],
+    dependency_edges: @[|demand_types|::SymbolKey],
+    only_described_edges: @[|demand_types|::SymbolKey],
+    refusal_owners: @[|demand_types|::RefusalOwnerRow],
+    behaviors: @[ValueEvaluationBehavior],
+    has_first_program: bool,
+    first_program_generation: u64,
+    first_program_shared_layouts: bool,
+    worker_count: u64,
+    fail_refresh_on_round: bool,
+    fail_refresh_round_number: u64,
+    log: @mutable SettlementExecutionLog
+) -> u8
+    reaches none
+{
+    mutable log_hdr: SettlementLogHeader = settlement_log_header_empty();
+    mutable inputs_scratch: SettleInputsScratch = SettleInputsScratch { .. };
+    mutable reach_scratch: ReachOutputScratch = ReachOutputScratch { .. };
+    mutable worklists: ReachWorklistScratch = ReachWorklistScratch { .. };
+    mutable order_state: |order_engine|::DemandOrderState = |order_engine|::demand_order_empty();
+    mutable order_scratch: LegacySettleOrderScratch = LegacySettleOrderScratch { .. };
+    mutable round_scratch: RoundWorkScratch = RoundWorkScratch { .. };
+    mutable judgment_scratch: BatchJudgmentsScratch = BatchJudgmentsScratch { .. };
+    let status: u8 = settle_in_demand_order_slices(
+        descriptors,
+        holder_symbols,
+        root_symbols,
+        const_symbols,
+        dependency_slots,
+        dependency_edges,
+        only_described_edges,
+        refusal_owners,
+        behaviors,
+        has_first_program,
+        first_program_generation,
+        first_program_shared_layouts,
+        worker_count,
+        fail_refresh_on_round,
+        fail_refresh_round_number,
+        @mutable log_hdr,
+        @mutable log.evaluated_positions[..],
+        @mutable log.evaluated_round_numbers[..],
+        @mutable log.recorded_reaches[..],
+        @mutable log.cycle_notes[..],
+        @mutable inputs_scratch.holder_starts[..],
+        @mutable inputs_scratch.flat_holders[..],
+        @mutable inputs_scratch.read_starts[..],
+        @mutable inputs_scratch.flat_reads[..],
+        @mutable inputs_scratch.waits_for_itself[..],
+        @mutable reach_scratch.source_symbols[..],
+        @mutable reach_scratch.executed_symbols[..],
+        @mutable worklists.pending_stack[..],
+        @mutable worklists.described_stack[..],
+        @mutable order_state.waiting_for[..],
+        @mutable order_state.need_starts[..],
+        @mutable order_state.needs[..],
+        @mutable order_state.reader_starts[..],
+        @mutable order_state.readers[..],
+        @mutable order_state.settled[..],
+        @mutable order_state.ready[..],
+        @mutable order_scratch.held_bindings[..],
+        @mutable order_scratch.reader_counts[..],
+        @mutable order_scratch.next_reader_cursors[..],
+        @mutable order_scratch.visit_steps[..],
+        @mutable order_scratch.walk_path[..],
+        @mutable round_scratch.round_positions[..],
+        @mutable round_scratch.round_demands[..],
+        @mutable judgment_scratch.judgments[..]
+    );
+    log.status = log_hdr.status;
+    log.rounds_executed = log_hdr.rounds_executed;
+    log.programs_prepared = log_hdr.programs_prepared;
+    log.used_first_program = log_hdr.used_first_program;
+    log.shared_call_rounds = log_hdr.shared_call_rounds;
+    log.kind_chunk_count = log_hdr.kind_chunk_count;
+    log.judgment_cache_hits = log_hdr.judgment_cache_hits;
+    log.judgment_cache_misses = log_hdr.judgment_cache_misses;
+    log.refresh_count = log_hdr.refresh_count;
+    log.failed_position = log_hdr.failed_position;
+    log.failed_error_code = log_hdr.failed_error_code;
+    log.evaluated_count = log_hdr.evaluated_count;
+    log.recorded_reach_count = log_hdr.recorded_reach_count;
+    log.cycle_header = log_hdr.cycle_header;
+    status
 }
