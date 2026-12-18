@@ -3978,3 +3978,428 @@ public machine test_levels_unbounded_slices()
         }
     }
 }
+
+public machine test_unbounded_typing_and_conversion_slices()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+{
+    mutable arena: [|tw|::TermNode; 320];
+    mutable levels: [|lv|::LevelNode; 16];
+    let lv0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable levels[..], 0u32, 0u32);
+    require_true(lv0.status == |lv|::LEVEL_OK);
+    mutable level_len: u32 = lv0.next_len;
+
+    // Seed handles: 0=Two, 1=TwoZero, 2=TwoOne, 3=Type0, 4=Const(0)->Const(1), 5=Const(1)
+    arena[0u64] = |tw|::TermNode {
+        tag: |tw|::TERM_TWO,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    arena[1u64] = |tw|::TermNode {
+        tag: |tw|::TERM_TWO_ZERO,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    arena[2u64] = |tw|::TermNode {
+        tag: |tw|::TERM_TWO_ONE,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    arena[3u64] = |tw|::TermNode {
+        tag: |tw|::TERM_SORT,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    arena[4u64] = |tw|::TermNode {
+        tag: |tw|::TERM_CONSTANT,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    arena[5u64] = |tw|::TermNode {
+        tag: |tw|::TERM_CONSTANT,
+        payload: 1u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    mutable term_len: u32 = 6u32;
+
+    let decls: [|tw|::Declaration; 2] = [
+        |tw|::Declaration {
+            level_arity: 0u32,
+            ty: 0u32,
+            has_body: true,
+            body: 5u32,
+            kind: |tw|::DECL_ORDINARY
+        },
+        |tw|::Declaration {
+            level_arity: 0u32,
+            ty: 0u32,
+            has_body: false,
+            body: 0u32,
+            kind: |tw|::DECL_ORDINARY
+        }
+    ];
+
+    // Build 3 isomorphic / near-isomorphic 72-deep Apply chains (> 64 legacy stack limit):
+    // chain_a: 72 applies of head=5 with arg=1
+    // chain_b: 72 distinct applies of head=5 with arg=1
+    // chain_bad: 1 apply with arg=2 followed by 71 applies with arg=1
+    // chain_delta: 72 applies of head=4 (unfolds to 5) with arg=1
+    let ra: |tw|::TermOpResult = build_apply_chain(@mutable arena[..], term_len, 5u32, 1u32, 72u64);
+    require_true(ra.status == |tw|::KERNEL_OK);
+    term_len = ra.next_len;
+    let rb: |tw|::TermOpResult = build_apply_chain(@mutable arena[..], term_len, 5u32, 1u32, 72u64);
+    require_true(rb.status == |tw|::KERNEL_OK);
+    term_len = rb.next_len;
+    let rbad0: |tw|::TermOpResult = build_apply_chain(@mutable arena[..], term_len, 5u32, 2u32, 1u64);
+    require_true(rbad0.status == |tw|::KERNEL_OK);
+    term_len = rbad0.next_len;
+    let rbad: |tw|::TermOpResult = build_apply_chain(@mutable arena[..], term_len, rbad0.handle, 1u32, 71u64);
+    require_true(rbad.status == |tw|::KERNEL_OK);
+    term_len = rbad.next_len;
+    let rdelta: |tw|::TermOpResult = build_apply_chain(@mutable arena[..], term_len, 4u32, 1u32, 72u64);
+    require_true(rdelta.status == |tw|::KERNEL_OK);
+    term_len = rdelta.next_len;
+
+    // 1. `terms_structurally_equal_slice`: legacy 64-frame cap fails, dirty 96-slot slices succeed.
+    require_true(!|tc|::terms_structurally_equal(@arena[..], term_len, @levels[..], level_len, ra.handle, rb.handle));
+
+    mutable sl: [u32; 96];
+    mutable sr: [u32; 96];
+    mutable seen_l: [u32; 96];
+    mutable seen_r: [u32; 96];
+    fill_dirty_u32(@mutable sl[..], 7777u32, 0u64);
+    fill_dirty_u32(@mutable sr[..], 8888u32, 0u64);
+    fill_dirty_u32(@mutable seen_l[..], 9999u32, 0u64);
+    fill_dirty_u32(@mutable seen_r[..], 6666u32, 0u64);
+
+    require_true(|tc|::terms_structurally_equal_slice(
+        @arena[..],
+        term_len,
+        @levels[..],
+        level_len,
+        ra.handle,
+        rb.handle,
+        @mutable sl[..],
+        @mutable sr[..],
+        @mutable seen_l[..],
+        @mutable seen_r[..]
+    ));
+    require_true(!|tc|::terms_structurally_equal_slice(
+        @arena[..],
+        term_len,
+        @levels[..],
+        level_len,
+        ra.handle,
+        rbad.handle,
+        @mutable sl[..],
+        @mutable sr[..],
+        @mutable seen_l[..],
+        @mutable seen_r[..]
+    ));
+    // Fail-closed twins for undersized stack and seen slices.
+    require_true(!|tc|::terms_structurally_equal_slice(
+        @arena[..],
+        term_len,
+        @levels[..],
+        level_len,
+        ra.handle,
+        rb.handle,
+        @mutable sl[0u64..64u64],
+        @mutable sr[0u64..64u64],
+        @mutable seen_l[..],
+        @mutable seen_r[..]
+    ));
+    require_true(!|tc|::terms_structurally_equal_slice(
+        @arena[..],
+        term_len,
+        @levels[..],
+        level_len,
+        ra.handle,
+        rb.handle,
+        @mutable sl[..],
+        @mutable sr[..],
+        @mutable seen_l[0u64..40u64],
+        @mutable seen_r[0u64..40u64]
+    ));
+
+    // 2. `try_delta_congruent_slice`: legacy 64-frame cap overflows, dirty 96-slot slices succeed.
+    let dc_legacy: |tc|::JudgmentResult = |tc|::try_delta_congruent(
+        @arena[..],
+        term_len,
+        @levels[..],
+        level_len,
+        @decls[..],
+        rdelta.handle,
+        ra.handle,
+        |tw|::Budget { remaining_steps: 256u32 }
+    );
+    require_true(dc_legacy.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
+
+    mutable eq_sl: [u32; 96];
+    mutable eq_sr: [u32; 96];
+    mutable eq_seen_l: [u32; 96];
+    mutable eq_seen_r: [u32; 96];
+    fill_dirty_u32(@mutable eq_sl[..], 5555u32, 0u64);
+    fill_dirty_u32(@mutable eq_sr[..], 4444u32, 0u64);
+    fill_dirty_u32(@mutable eq_seen_l[..], 3333u32, 0u64);
+    fill_dirty_u32(@mutable eq_seen_r[..], 2222u32, 0u64);
+
+    let dc_slice: |tc|::JudgmentResult = |tc|::try_delta_congruent_slice(
+        @arena[..],
+        term_len,
+        @levels[..],
+        level_len,
+        @decls[..],
+        rdelta.handle,
+        ra.handle,
+        |tw|::Budget { remaining_steps: 256u32 },
+        @mutable sl[..],
+        @mutable sr[..],
+        @mutable seen_l[..],
+        @mutable seen_r[..],
+        @mutable eq_sl[..],
+        @mutable eq_sr[..],
+        @mutable eq_seen_l[..],
+        @mutable eq_seen_r[..]
+    );
+    require_true(dc_slice.status == |tc|::TYPE_OK && dc_slice.converted);
+
+    let dc_short: |tc|::JudgmentResult = |tc|::try_delta_congruent_slice(
+        @arena[..],
+        term_len,
+        @levels[..],
+        level_len,
+        @decls[..],
+        rdelta.handle,
+        ra.handle,
+        |tw|::Budget { remaining_steps: 256u32 },
+        @mutable sl[0u64..64u64],
+        @mutable sr[0u64..64u64],
+        @mutable seen_l[..],
+        @mutable seen_r[..],
+        @mutable eq_sl[..],
+        @mutable eq_sr[..],
+        @mutable eq_seen_l[..],
+        @mutable eq_seen_r[..]
+    );
+    require_true(dc_short.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
+
+    // 3. `drive_judgment_slice`: 72 nested Pi binders exceed both 32-ctx and 64-frame legacy limits.
+    mutable pi_terms: [|tw|::TermNode; 512];
+    mutable pi_levels: [|lv|::LevelNode; 512];
+    let pi_lv0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable pi_levels[..], 0u32, 0u32);
+    require_true(pi_lv0.status == |lv|::LEVEL_OK);
+    pi_terms[0u64] = |tw|::TermNode {
+        tag: |tw|::TERM_SORT,
+        payload: 0u32,
+        c0: pi_lv0.handle,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    let rpi: |tw|::TermOpResult = build_pi_chain(@mutable pi_terms[..], 1u32, 0u32, 0u32, 72u64);
+    require_true(rpi.status == |tw|::KERNEL_OK);
+
+    let empty_ctx: [u32; 0] = [];
+    let legacy_pi: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable pi_terms[..],
+        rpi.next_len,
+        @mutable pi_levels[..],
+        pi_lv0.next_len,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_INFER,
+        rpi.handle,
+        0u32,
+        0u32,
+        |tw|::Budget { remaining_steps: 4096u32 }
+    );
+    require_true(legacy_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
+
+    mutable big_ctx: [u32; 96];
+    mutable big_frames: [|tc|::JudgmentFrame; 96];
+    fill_dirty_u32(@mutable big_ctx[..], 1234u32, 0u64);
+    let slice_pi: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
+        @mutable pi_terms[..],
+        rpi.next_len,
+        @mutable pi_levels[..],
+        pi_lv0.next_len,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_INFER,
+        rpi.handle,
+        0u32,
+        0u32,
+        |tw|::Budget { remaining_steps: 4096u32 },
+        @mutable big_ctx[..],
+        @mutable big_frames[..]
+    );
+    require_true(slice_pi.status == |tc|::TYPE_OK);
+    let res_idx: u64 = slice_pi.term as u64;
+    require_true(res_idx < (slice_pi.next_term_len as u64) && res_idx < pi_terms.length && pi_terms[res_idx].tag == |tw|::TERM_SORT);
+
+    // Fail-closed twins for undersized ctx, undersized frames, and init_ctx > ctx.length.
+    let short_ctx_pi: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
+        @mutable pi_terms[..],
+        rpi.next_len,
+        @mutable pi_levels[..],
+        pi_lv0.next_len,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_INFER,
+        rpi.handle,
+        0u32,
+        0u32,
+        |tw|::Budget { remaining_steps: 4096u32 },
+        @mutable big_ctx[0u64..32u64],
+        @mutable big_frames[..]
+    );
+    require_true(short_ctx_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
+    let short_frames_pi: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
+        @mutable pi_terms[..],
+        rpi.next_len,
+        @mutable pi_levels[..],
+        pi_lv0.next_len,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_INFER,
+        rpi.handle,
+        0u32,
+        0u32,
+        |tw|::Budget { remaining_steps: 4096u32 },
+        @mutable big_ctx[..],
+        @mutable big_frames[0u64..32u64]
+    );
+    require_true(short_frames_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
+    let two_init_ctx: [u32; 2] = [0u32, 0u32];
+    let init_overflow_pi: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
+        @mutable pi_terms[..],
+        rpi.next_len,
+        @mutable pi_levels[..],
+        1u32,
+        @decls[..],
+        @two_init_ctx[..],
+        0u32,
+        |tc|::OP_INFER,
+        0u32,
+        0u32,
+        0u32,
+        |tw|::Budget { remaining_steps: 64u32 },
+        @mutable big_ctx[0u64..1u64],
+        @mutable big_frames[..]
+    );
+    require_true(init_overflow_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
+
+    machine fill_dirty_u32(
+        buf: @mutable [u32],
+        val: u32,
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            true -> {
+                buf[idx] = val;
+                fill_dirty_u32(buf, val, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine build_apply_chain(
+        terms: @mutable [|tw|::TermNode],
+        len: u32,
+        cur: u32,
+        arg: u32,
+        rem: u64
+    ) -> |tw|::TermOpResult
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            false -> |tw|::TermOpResult {
+                    status: |tw|::KERNEL_OK,
+                    handle: cur,
+                    next_len: len,
+                    budget: |tw|::budget_default()
+                },
+            true -> {
+                let r: |tw|::TermOpResult = |tw|::term_push(
+                    terms,
+                    len,
+                    |tw|::TermNode {
+                        tag: |tw|::TERM_APPLY,
+                        payload: 0u32,
+                        c0: cur,
+                        c1: arg,
+                        c2: 0u32,
+                        c3: 0u32
+                    }
+                );
+                match r.status == |tw|::KERNEL_OK {
+                    true -> build_apply_chain(terms, r.next_len, r.handle, arg, rem - 1u64),
+                    _ -> r
+                }
+            }
+        }
+    }
+
+    machine build_pi_chain(
+        terms: @mutable [|tw|::TermNode],
+        len: u32,
+        dom: u32,
+        body: u32,
+        rem: u64
+    ) -> |tw|::TermOpResult
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            false -> |tw|::TermOpResult {
+                    status: |tw|::KERNEL_OK,
+                    handle: body,
+                    next_len: len,
+                    budget: |tw|::budget_default()
+                },
+            true -> {
+                let r: |tw|::TermOpResult = |tw|::term_push(
+                    terms,
+                    len,
+                    |tw|::TermNode {
+                        tag: |tw|::TERM_PI,
+                        payload: 0u32,
+                        c0: dom,
+                        c1: body,
+                        c2: 0u32,
+                        c3: 0u32
+                    }
+                );
+                match r.status == |tw|::KERNEL_OK {
+                    true -> build_pi_chain(terms, r.next_len, dom, r.handle, rem - 1u64),
+                    _ -> r
+                }
+            }
+        }
+    }
+}

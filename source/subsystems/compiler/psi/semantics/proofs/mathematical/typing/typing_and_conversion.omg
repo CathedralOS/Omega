@@ -88,7 +88,7 @@ public data SortCheckResult [copy] {
     budget: |tw|::Budget;
 }
 
-data JudgmentFrame [copy] {
+public data JudgmentFrame [copy] {
     kind: u8;
     flag: u8;
     a: u32;
@@ -129,19 +129,6 @@ data PushTermOutcome [copy] {
     next_len: u32;
 }
 
-machine empty_frame(
-) -> JudgmentFrame {
-    JudgmentFrame {
-        kind: 0u8,
-        flag: 0u8,
-        a: 0u32,
-        b: 0u32,
-        c: 0u32,
-        d: 0u32,
-        e: 0u32
-    }
-}
-
 machine empty_op(
 ) -> OperationState {
     OperationState { kind: 0u8, a: 0u32, b: 0u32, c: 0u32 }
@@ -160,8 +147,7 @@ machine step_err(
     top: u64,
     budget: |tw|::Budget
 ) -> DriverStep
-    requires ctx_len <= 32u64 && top <= 64u64
-    ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
+    ensures result.next_ctx_len == ctx_len && result.next_top == top
 {
     DriverStep {
         kind: STEP_ERR,
@@ -184,8 +170,7 @@ machine step_val(
     top: u64,
     budget: |tw|::Budget
 ) -> DriverStep
-    requires ctx_len <= 32u64 && top <= 64u64
-    ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
+    ensures result.next_ctx_len == ctx_len && result.next_top == top
 {
     DriverStep {
         kind: STEP_VALUE,
@@ -208,8 +193,7 @@ machine step_op_next(
     top: u64,
     budget: |tw|::Budget
 ) -> DriverStep
-    requires ctx_len <= 32u64 && top <= 64u64
-    ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
+    ensures result.next_ctx_len == ctx_len && result.next_top == top
 {
     DriverStep {
         kind: STEP_NEXT_OP,
@@ -234,47 +218,15 @@ machine push_frame_and_next(
     ctx_len: u64,
     budget: |tw|::Budget
 ) -> DriverStep
-    requires frames.length == 64u64 && top <= 64u64 && ctx_len <= 32u64
-    ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
+    requires top <= frames.length
+    ensures result.next_ctx_len == ctx_len && result.next_top <= frames.length
 {
-    match top < 64u64 {
+    match top < frames.length {
         true -> {
             frames[top] = frame;
             step_op_next(op, term_len, level_len, ctx_len, top + 1u64, budget)
         },
         _ -> step_err(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, ctx_len, top, budget)
-    }
-}
-
-machine zero_frames(
-    buf: @mutable [JudgmentFrame],
-    slot_index: u64
-)
-    requires slot_index <= buf.length
-    terminates by buf.length - slot_index
-{
-    transition slot_index < buf.length {
-        true -> {
-            buf[slot_index] = empty_frame();
-            zero_frames(buf, slot_index + 1u64)
-        },
-        _ -> {}
-    }
-}
-
-machine zero_u32_buf(
-    buf: @mutable [u32],
-    slot_index: u64
-)
-    requires slot_index <= buf.length
-    terminates by buf.length - slot_index
-{
-    transition slot_index < buf.length {
-        true -> {
-            buf[slot_index] = 0u32;
-            zero_u32_buf(buf, slot_index + 1u64)
-        },
-        _ -> {}
     }
 }
 
@@ -348,15 +300,20 @@ machine pair_seen(
     }
 }
 
-// Structural DAG equality over flat `TermNode` and `LevelNode` arenas.
-// Mirrors `TermArena::structurally_equal_dag` 1:1 with zero heap allocation.
-public machine terms_structurally_equal(
+// Unbounded slice entry for structural DAG equality over flat `TermNode` and
+// `LevelNode` arenas (dirty-scratch safe; lifts the 64-frame stack and 256-entry
+// visited-pair ceilings).
+public machine terms_structurally_equal_slice(
     terms: @[|tw|::TermNode],
     term_len: u32,
     levels: @[|lv|::LevelNode],
     level_len: u32,
     left: u32,
-    right: u32
+    right: u32,
+    stack_l: @mutable [u32],
+    stack_r: @mutable [u32],
+    seen_l: @mutable [u32],
+    seen_r: @mutable [u32]
 ) -> bool {
     let eff: u64 = match (term_len as u64) <= terms.length {
         true -> term_len as u64,
@@ -373,29 +330,18 @@ public machine terms_structurally_equal(
                     n.tag != |tw|::TERM_DUMMY && n.tag <= |tw|::TERM_CONSTANT && (n.tag != |tw|::TERM_SORT || n.payload <= 1u32)
                 },
                 _ -> {
-                    mutable stack_l: [u32; 64];
-                    mutable stack_r: [u32; 64];
-                    mutable seen_l: [u32; 256];
-                    mutable seen_r: [u32; 256];
-                    zero_u32_buf(@mutable stack_l[..], 0u64);
-                    zero_u32_buf(@mutable stack_r[..], 0u64);
-                    zero_u32_buf(@mutable seen_l[..], 0u64);
-                    zero_u32_buf(@mutable seen_r[..], 0u64);
-                    walk(
-                        terms,
-                        eff,
-                        levels,
-                        level_len,
-                        left,
-                        right,
-                        @mutable stack_l[..],
-                        @mutable stack_r[..],
-                        0u64,
-                        @mutable seen_l[..],
-                        @mutable seen_r[..],
-                        0u64,
-                        256u64
-                    )
+                    let stack_cap: u64 = match stack_l.length <= stack_r.length {
+                        true -> stack_l.length,
+                        _ -> stack_r.length
+                    };
+                    let seen_cap: u64 = match seen_l.length <= seen_r.length {
+                        true -> seen_l.length,
+                        _ -> seen_r.length
+                    };
+                    match stack_cap > 1073741824u64 || seen_cap > 1073741824u64 {
+                        true -> false,
+                        _ -> walk(terms, eff, levels, level_len, left, right, stack_l, stack_r, stack_cap, 0u64, seen_l, seen_r, seen_cap, 0u64, seen_cap)
+                    }
                 }
             }
     }
@@ -407,10 +353,17 @@ public machine terms_structurally_equal(
         cc: u64,
         stack_l: @mutable [u32],
         stack_r: @mutable [u32],
+        stack_cap: u64,
         top: u64
     ) -> u64
-        requires stack_l.length == 64u64 && stack_r.length == 64u64 && idx <= cc && cc <= 4u64 && top <= 64u64 && top + (cc - idx) <= 64u64
-        ensures result <= 64u64
+        requires stack_cap <= stack_l.length
+            && stack_cap <= stack_r.length
+            && stack_cap <= 1073741824u64
+            && idx <= cc
+            && cc <= 4u64
+            && top <= stack_cap
+            && top + (cc - idx) <= stack_cap
+        ensures result <= stack_cap && result <= 1073741824u64
         terminates by cc - idx
     {
         match idx >= cc {
@@ -426,7 +379,7 @@ public machine terms_structurally_equal(
                     2u64 -> rn.c2,
                     _ -> rn.c3
                 };
-                push_rest(ln, rn, idx + 1u64, cc, stack_l, stack_r, top + 1u64)
+                push_rest(ln, rn, idx + 1u64, cc, stack_l, stack_r, stack_cap, top + 1u64)
             }
         }
     }
@@ -440,21 +393,27 @@ public machine terms_structurally_equal(
         cur_r: u32,
         stack_l: @mutable [u32],
         stack_r: @mutable [u32],
+        stack_cap: u64,
         top: u64,
         seen_l: @mutable [u32],
         seen_r: @mutable [u32],
+        seen_cap: u64,
         seen_len: u64,
         rem_seen: u64
     ) -> bool
         requires eff <= terms.length
-            && stack_l.length == 64u64
-            && stack_r.length == 64u64
-            && top <= 64u64
-            && seen_l.length == 256u64
-            && seen_r.length == 256u64
-            && seen_len <= 256u64
-            && rem_seen <= 256u64
-        terminates by 65u64 * rem_seen + top
+            && stack_cap <= stack_l.length
+            && stack_cap <= stack_r.length
+            && stack_cap <= 1073741824u64
+            && top <= stack_cap
+            && top <= 1073741824u64
+            && seen_cap <= seen_l.length
+            && seen_cap <= seen_r.length
+            && seen_cap <= 1073741824u64
+            && seen_len <= seen_cap
+            && rem_seen <= seen_cap
+            && rem_seen <= 1073741824u64
+        terminates by 1073741825u64 * rem_seen + top
     {
         let li: u64 = cur_l as u64;
         let ri: u64 = cur_r as u64;
@@ -474,7 +433,23 @@ public machine terms_structurally_equal(
                             true -> true,
                             _ -> {
                                 let nt: u64 = top - 1u64;
-                                walk(terms, eff, levels, level_len, stack_l[nt], stack_r[nt], stack_l, stack_r, nt, seen_l, seen_r, seen_len, rem_seen)
+                                walk(
+                                    terms,
+                                    eff,
+                                    levels,
+                                    level_len,
+                                    stack_l[nt],
+                                    stack_r[nt],
+                                    stack_l,
+                                    stack_r,
+                                    stack_cap,
+                                    nt,
+                                    seen_l,
+                                    seen_r,
+                                    seen_cap,
+                                    seen_len,
+                                    rem_seen
+                                )
                             }
                         },
                     _ -> {
@@ -518,9 +493,11 @@ public machine terms_structurally_equal(
                                                                     stack_r[nt],
                                                                     stack_l,
                                                                     stack_r,
+                                                                    stack_cap,
                                                                     nt,
                                                                     seen_l,
                                                                     seen_r,
+                                                                    seen_cap,
                                                                     seen_len,
                                                                     rem_seen
                                                                 )
@@ -553,23 +530,25 @@ public machine terms_structurally_equal(
                                                                     stack_r[nt],
                                                                     stack_l,
                                                                     stack_r,
+                                                                    stack_cap,
                                                                     nt,
                                                                     seen_l,
                                                                     seen_r,
+                                                                    seen_cap,
                                                                     seen_len,
                                                                     rem_seen
                                                                 )
                                                             }
                                                         },
                                                     _ ->
-                                                        match seen_len >= 256u64 || rem_seen == 0u64 || cc > 4u64 || top + (cc - 1u64) > 64u64 {
+                                                        match seen_len >= seen_cap || rem_seen == 0u64 || cc > 4u64 || top + (cc - 1u64) > stack_cap {
                                                             true -> false,
                                                             _ -> {
                                                                 seen_l[seen_len] = cur_l;
                                                                 seen_r[seen_len] = cur_r;
-                                                                let new_top: u64 = push_rest(ln, rn, 1u64, cc, stack_l, stack_r, top);
+                                                                let new_top: u64 = push_rest(ln, rn, 1u64, cc, stack_l, stack_r, stack_cap, top);
                                                                 let next_rem: u64 = rem_seen - 1u64;
-                                                                match 65u64 * next_rem + new_top < 65u64 * rem_seen + top {
+                                                                match 1073741825u64 * next_rem + new_top < 1073741825u64 * rem_seen + top {
                                                                     true ->
                                                                         walk(
                                                                             terms,
@@ -580,9 +559,11 @@ public machine terms_structurally_equal(
                                                                             rn.c0,
                                                                             stack_l,
                                                                             stack_r,
+                                                                            stack_cap,
                                                                             new_top,
                                                                             seen_l,
                                                                             seen_r,
+                                                                            seen_cap,
                                                                             seen_len + 1u64,
                                                                             next_rem
                                                                         ),
@@ -603,9 +584,37 @@ public machine terms_structurally_equal(
     }
 }
 
-// Fast-path congruence under single-step unfolding of value-shaped definitions
-// (`Apply` or `Constant` bodies). Mirrors `comparison.rs::try_delta_congruent` 1:1.
-public machine try_delta_congruent(
+// Structural DAG equality over flat `TermNode` and `LevelNode` arenas.
+// Mirrors `TermArena::structurally_equal_dag` 1:1 with zero heap allocation.
+public machine terms_structurally_equal(
+    terms: @[|tw|::TermNode],
+    term_len: u32,
+    levels: @[|lv|::LevelNode],
+    level_len: u32,
+    left: u32,
+    right: u32
+) -> bool {
+    mutable stack_l: [u32; 64];
+    mutable stack_r: [u32; 64];
+    mutable seen_l: [u32; 256];
+    mutable seen_r: [u32; 256];
+    terms_structurally_equal_slice(
+        terms,
+        term_len,
+        levels,
+        level_len,
+        left,
+        right,
+        @mutable stack_l[..],
+        @mutable stack_r[..],
+        @mutable seen_l[..],
+        @mutable seen_r[..]
+    )
+}
+
+// Unbounded slice entry for fast-path delta congruence over caller-owned
+// delta and structural-equality scratch slices (dirty-scratch safe).
+public machine try_delta_congruent_slice(
     terms: @[|tw|::TermNode],
     term_len: u32,
     levels: @[|lv|::LevelNode],
@@ -613,38 +622,56 @@ public machine try_delta_congruent(
     decls: @[|tw|::Declaration],
     left: u32,
     right: u32,
-    budget: |tw|::Budget
+    budget: |tw|::Budget,
+    stack_l: @mutable [u32],
+    stack_r: @mutable [u32],
+    seen_l: @mutable [u32],
+    seen_r: @mutable [u32],
+    eq_stack_l: @mutable [u32],
+    eq_stack_r: @mutable [u32],
+    eq_seen_l: @mutable [u32],
+    eq_seen_r: @mutable [u32]
 ) -> JudgmentResult {
     let eff: u64 = match (term_len as u64) <= terms.length {
         true -> term_len as u64,
         _ -> terms.length
     };
-    mutable stack_l: [u32; 64];
-    mutable stack_r: [u32; 64];
-    mutable seen_l: [u32; 256];
-    mutable seen_r: [u32; 256];
-    zero_u32_buf(@mutable stack_l[..], 0u64);
-    zero_u32_buf(@mutable stack_r[..], 0u64);
-    zero_u32_buf(@mutable seen_l[..], 0u64);
-    zero_u32_buf(@mutable seen_r[..], 0u64);
-    step(
-        terms,
-        eff,
-        term_len,
-        levels,
-        level_len,
-        decls,
-        left,
-        right,
-        @mutable stack_l[..],
-        @mutable stack_r[..],
-        0u64,
-        @mutable seen_l[..],
-        @mutable seen_r[..],
-        0u64,
-        256u64,
-        budget.remaining_steps as u64
-    )
+    let stack_cap: u64 = match stack_l.length <= stack_r.length {
+        true -> stack_l.length,
+        _ -> stack_r.length
+    };
+    let seen_cap: u64 = match seen_l.length <= seen_r.length {
+        true -> seen_l.length,
+        _ -> seen_r.length
+    };
+    match stack_cap > 1073741824u64 || seen_cap > 1073741824u64 {
+        true -> err_result(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget),
+        _ ->
+            step(
+                terms,
+                eff,
+                term_len,
+                levels,
+                level_len,
+                decls,
+                left,
+                right,
+                stack_l,
+                stack_r,
+                stack_cap,
+                0u64,
+                seen_l,
+                seen_r,
+                seen_cap,
+                0u64,
+                seen_cap,
+                budget.remaining_steps as u64,
+                eq_stack_l,
+                eq_stack_r,
+                eq_seen_l,
+                eq_seen_r
+            )
+    }
 
     machine is_value_body(
         terms: @[|tw|::TermNode],
@@ -667,11 +694,15 @@ public machine try_delta_congruent(
         levels: @[|lv|::LevelNode],
         level_len: u32,
         unfolded: u32,
-        other: u32
+        other: u32,
+        eq_stack_l: @mutable [u32],
+        eq_stack_r: @mutable [u32],
+        eq_seen_l: @mutable [u32],
+        eq_seen_r: @mutable [u32]
     ) -> bool
         requires eff <= terms.length
     {
-        match terms_structurally_equal(terms, term_len, levels, level_len, unfolded, other) {
+        match terms_structurally_equal_slice(terms, term_len, levels, level_len, unfolded, other, eq_stack_l, eq_stack_r, eq_seen_l, eq_seen_r) {
             true -> true,
             _ -> {
                 let ui: u64 = unfolded as u64;
@@ -699,26 +730,43 @@ public machine try_delta_congruent(
         cur_r: u32,
         stack_l: @mutable [u32],
         stack_r: @mutable [u32],
+        stack_cap: u64,
         top: u64,
         seen_l: @mutable [u32],
         seen_r: @mutable [u32],
+        seen_cap: u64,
         seen_len: u64,
         rem_seen: u64,
-        rem_steps: u64
+        rem_steps: u64,
+        eq_stack_l: @mutable [u32],
+        eq_stack_r: @mutable [u32],
+        eq_seen_l: @mutable [u32],
+        eq_seen_r: @mutable [u32]
     ) -> JudgmentResult
         requires eff <= terms.length
-            && stack_l.length == 64u64
-            && stack_r.length == 64u64
-            && top <= 64u64
-            && seen_l.length == 256u64
-            && seen_r.length == 256u64
-            && seen_len <= 256u64
-            && rem_seen <= 256u64
+            && stack_cap <= stack_l.length
+            && stack_cap <= stack_r.length
+            && stack_cap <= 1073741824u64
+            && top <= stack_cap
+            && top <= 1073741824u64
+            && seen_cap <= seen_l.length
+            && seen_cap <= seen_r.length
+            && seen_cap <= 1073741824u64
+            && seen_len <= seen_cap
+            && rem_seen <= seen_cap
+            && rem_seen <= 1073741824u64
             && rem_steps <= 4294967295u64
-        terminates by 16705u64 * rem_steps + 65u64 * rem_seen + top
+        terminates by rem_steps + 1073741825u64 * rem_seen + top
     {
         let cur_budget: |tw|::Budget = |tw|::Budget { remaining_steps: rem_steps as u32 };
-        match terms_structurally_equal(terms, term_len, levels, level_len, cur_l, cur_r) || pair_seen(@seen_l[..], @seen_r[..], seen_len, cur_l, cur_r, 0u64) {
+        match terms_structurally_equal_slice(terms, term_len, levels, level_len, cur_l, cur_r, eq_stack_l, eq_stack_r, eq_seen_l, eq_seen_r) || pair_seen(
+                @seen_l[..],
+                @seen_r[..],
+                seen_len,
+                cur_l,
+                cur_r,
+                0u64
+            ) {
             true ->
                 match top == 0u64 {
                     true ->
@@ -743,12 +791,18 @@ public machine try_delta_congruent(
                             stack_r[nt],
                             stack_l,
                             stack_r,
+                            stack_cap,
                             nt,
                             seen_l,
                             seen_r,
+                            seen_cap,
                             seen_len,
                             rem_seen,
-                            rem_steps
+                            rem_steps,
+                            eq_stack_l,
+                            eq_stack_r,
+                            eq_seen_l,
+                            eq_seen_r
                         )
                     }
                 },
@@ -770,7 +824,7 @@ public machine try_delta_congruent(
                         let rn: |tw|::TermNode = terms[ri];
                         match ln.tag == |tw|::TERM_APPLY && rn.tag == |tw|::TERM_APPLY {
                             true ->
-                                match top >= 64u64 || seen_len >= 256u64 || rem_seen == 0u64 {
+                                match top >= stack_cap || seen_len >= seen_cap || rem_seen == 0u64 {
                                     true -> err_result(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, cur_budget),
                                     _ -> {
                                         seen_l[seen_len] = cur_l;
@@ -790,12 +844,18 @@ public machine try_delta_congruent(
                                             rn.c0,
                                             stack_l,
                                             stack_r,
+                                            stack_cap,
                                             next_top,
                                             seen_l,
                                             seen_r,
+                                            seen_cap,
                                             seen_len + 1u64,
                                             next_rem_seen,
-                                            rem_steps
+                                            rem_steps,
+                                            eq_stack_l,
+                                            eq_stack_r,
+                                            eq_seen_l,
+                                            eq_seen_r
                                         )
                                     }
                                 },
@@ -844,19 +904,37 @@ public machine try_delta_congruent(
                                                     next_r,
                                                     stack_l,
                                                     stack_r,
+                                                    stack_cap,
                                                     top,
                                                     seen_l,
                                                     seen_r,
+                                                    seen_cap,
                                                     seen_len,
                                                     rem_seen,
-                                                    rem_steps - 1u64
+                                                    rem_steps - 1u64,
+                                                    eq_stack_l,
+                                                    eq_stack_r,
+                                                    eq_seen_l,
+                                                    eq_seen_r
                                                 )
                                             }
                                         },
                                     _ ->
                                         match l_has {
                                             true ->
-                                                match can_align(terms, eff, term_len, levels, level_len, l_body, cur_r) {
+                                                match can_align(
+                                                        terms,
+                                                        eff,
+                                                        term_len,
+                                                        levels,
+                                                        level_len,
+                                                        l_body,
+                                                        cur_r,
+                                                        eq_stack_l,
+                                                        eq_stack_r,
+                                                        eq_seen_l,
+                                                        eq_seen_r
+                                                    ) {
                                                     true ->
                                                         match rem_steps == 0u64 {
                                                             true -> err_result(TYPE_ERR_STEP_CEILING, term_len, level_len, cur_budget),
@@ -872,12 +950,18 @@ public machine try_delta_congruent(
                                                                     cur_r,
                                                                     stack_l,
                                                                     stack_r,
+                                                                    stack_cap,
                                                                     top,
                                                                     seen_l,
                                                                     seen_r,
+                                                                    seen_cap,
                                                                     seen_len,
                                                                     rem_seen,
-                                                                    rem_steps - 1u64
+                                                                    rem_steps - 1u64,
+                                                                    eq_stack_l,
+                                                                    eq_stack_r,
+                                                                    eq_seen_l,
+                                                                    eq_seen_r
                                                                 )
                                                         },
                                                     _ ->
@@ -893,7 +977,19 @@ public machine try_delta_congruent(
                                             _ ->
                                                 match r_has {
                                                     true ->
-                                                        match can_align(terms, eff, term_len, levels, level_len, r_body, cur_l) {
+                                                        match can_align(
+                                                                terms,
+                                                                eff,
+                                                                term_len,
+                                                                levels,
+                                                                level_len,
+                                                                r_body,
+                                                                cur_l,
+                                                                eq_stack_l,
+                                                                eq_stack_r,
+                                                                eq_seen_l,
+                                                                eq_seen_r
+                                                            ) {
                                                             true ->
                                                                 match rem_steps == 0u64 {
                                                                     true -> err_result(TYPE_ERR_STEP_CEILING, term_len, level_len, cur_budget),
@@ -909,12 +1005,18 @@ public machine try_delta_congruent(
                                                                             r_body,
                                                                             stack_l,
                                                                             stack_r,
+                                                                            stack_cap,
                                                                             top,
                                                                             seen_l,
                                                                             seen_r,
+                                                                            seen_cap,
                                                                             seen_len,
                                                                             rem_seen,
-                                                                            rem_steps - 1u64
+                                                                            rem_steps - 1u64,
+                                                                            eq_stack_l,
+                                                                            eq_stack_r,
+                                                                            eq_seen_l,
+                                                                            eq_seen_r
                                                                         )
                                                                 },
                                                             _ ->
@@ -946,6 +1048,46 @@ public machine try_delta_congruent(
             }
         }
     }
+}
+
+// Fast-path congruence under single-step unfolding of value-shaped definitions
+// (`Apply` or `Constant` bodies). Mirrors `comparison.rs::try_delta_congruent` 1:1.
+public machine try_delta_congruent(
+    terms: @[|tw|::TermNode],
+    term_len: u32,
+    levels: @[|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    left: u32,
+    right: u32,
+    budget: |tw|::Budget
+) -> JudgmentResult {
+    mutable stack_l: [u32; 64];
+    mutable stack_r: [u32; 64];
+    mutable seen_l: [u32; 256];
+    mutable seen_r: [u32; 256];
+    mutable eq_stack_l: [u32; 64];
+    mutable eq_stack_r: [u32; 64];
+    mutable eq_seen_l: [u32; 256];
+    mutable eq_seen_r: [u32; 256];
+    try_delta_congruent_slice(
+        terms,
+        term_len,
+        levels,
+        level_len,
+        decls,
+        left,
+        right,
+        budget,
+        @mutable stack_l[..],
+        @mutable stack_r[..],
+        @mutable seen_l[..],
+        @mutable seen_r[..],
+        @mutable eq_stack_l[..],
+        @mutable eq_stack_r[..],
+        @mutable eq_seen_l[..],
+        @mutable eq_seen_r[..]
+    )
 }
 
 // Weak-head normalizes `inferred` and extracts its universe sort (`Type` or `Strict`).
@@ -1233,8 +1375,8 @@ machine enter_heads_once(
     shared_type: u32,
     budget: |tw|::Budget
 ) -> DriverStep
-    requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && top <= 64u64
-    ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
+    requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && top <= frames.length
+    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length
 {
     match terms_structurally_equal(@terms[..], term_len, levels, level_len, left, right) {
         true -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, top, budget),
@@ -1355,7 +1497,7 @@ machine enter_heads_once(
                                         true -> step_err(map_kernel_err(wt.status), wt.next_len, level_len, ctx_len, top, wt.budget),
                                         _ -> {
                                             let hi: u64 = wt.handle as u64;
-                                            match hi < (wt.next_len as u64) && hi < terms.length && terms[hi].tag == |tw|::TERM_PI && ctx_len < 32u64 {
+                                            match hi < (wt.next_len as u64) && hi < terms.length && terms[hi].tag == |tw|::TERM_PI && ctx_len < ctx.length {
                                                 true -> {
                                                     let dom: u32 = terms[hi].c0;
                                                     let cod: u32 = terms[hi].c1;
@@ -1600,7 +1742,7 @@ machine enter_heads_once(
                                         true -> step_err(map_kernel_err(wt.status), wt.next_len, level_len, ctx_len, top, wt.budget),
                                         _ -> {
                                             let hi: u64 = wt.handle as u64;
-                                            match hi < (wt.next_len as u64) && hi < terms.length && terms[hi].tag == |tw|::TERM_PI && ctx_len < 32u64 {
+                                            match hi < (wt.next_len as u64) && hi < terms.length && terms[hi].tag == |tw|::TERM_PI && ctx_len < ctx.length {
                                                 true -> {
                                                     let dom: u32 = terms[hi].c0;
                                                     let cod: u32 = terms[hi].c1;
@@ -1800,8 +1942,8 @@ machine start_non_strict_once(
     shared_type: u32,
     budget: |tw|::Budget
 ) -> DriverStep
-    requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && top <= 64u64
-    ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
+    requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && top <= frames.length
+    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length
 {
     let dc: JudgmentResult = try_delta_congruent(@terms[..], term_len, levels, level_len, decls, left, right, budget);
     match dc.status != TYPE_OK {
@@ -1857,8 +1999,8 @@ machine step_op_once(
     op: OperationState,
     budget: |tw|::Budget
 ) -> DriverStep
-    requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && top <= 64u64
-    ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
+    requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && top <= frames.length
+    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length
 {
     match op.kind {
         0u8 -> {
@@ -2221,7 +2363,7 @@ machine step_op_once(
                                         _ -> {
                                             let hi: u64 = wh.handle as u64;
                                             match hi < (wh.next_len as u64) && hi < terms.length && terms[hi].tag == |tw|::TERM_PI && terms[hi].c0 == node.c0
-                                                    && ctx_len < 32u64 {
+                                                    && ctx_len < ctx.length {
                                                 true -> {
                                                     let cod: u32 = terms[hi].c1;
                                                     ctx[ctx_len] = node.c0;
@@ -2340,8 +2482,8 @@ machine resume_inferred_once(
     val: ValueState,
     budget: |tw|::Budget
 ) -> DriverStep
-    requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && nt <= 64u64
-    ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
+    requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && nt <= frames.length
+    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length
 {
     match fr.kind {
         1u8 -> {
@@ -2349,7 +2491,7 @@ machine resume_inferred_once(
             match ds.status != TYPE_OK {
                 true -> step_err(ds.status, ds.next_term_len, level_len, ctx_len, nt, ds.budget),
                 _ ->
-                    match ctx_len < 32u64 {
+                    match ctx_len < ctx.length {
                         true -> {
                             ctx[ctx_len] = fr.a;
                             push_frame_and_next(
@@ -2380,7 +2522,7 @@ machine resume_inferred_once(
             match cs.status != TYPE_OK {
                 true -> step_err(cs.status, cs.next_term_len, level_len, ctx_len, nt, cs.budget),
                 _ -> {
-                    let prev_ctx: u64 = match (fr.c as u64) <= 32u64 {
+                    let prev_ctx: u64 = match (fr.c as u64) <= ctx.length {
                         true -> fr.c as u64,
                         _ -> 0u64
                     };
@@ -2459,7 +2601,7 @@ machine resume_inferred_once(
             match ds.status != TYPE_OK {
                 true -> step_err(ds.status, ds.next_term_len, level_len, ctx_len, nt, ds.budget),
                 _ ->
-                    match ctx_len < 32u64 {
+                    match ctx_len < ctx.length {
                         true -> {
                             ctx[ctx_len] = fr.a;
                             push_frame_and_next(
@@ -2486,7 +2628,7 @@ machine resume_inferred_once(
             }
         },
         5u8 -> {
-            let prev_ctx: u64 = match (fr.b as u64) <= 32u64 {
+            let prev_ctx: u64 = match (fr.b as u64) <= ctx.length {
                 true -> fr.b as u64,
                 _ -> 0u64
             };
@@ -2868,8 +3010,8 @@ machine resume_conv_once(
     val: ValueState,
     budget: |tw|::Budget
 ) -> DriverStep
-    requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && nt <= 64u64
-    ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
+    requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && nt <= frames.length
+    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length
 {
     match fr.kind {
         20u8 ->
@@ -2878,7 +3020,7 @@ machine resume_conv_once(
                 _ -> step_err(TYPE_ERR_TYPE_MISMATCH, term_len, level_len, ctx_len, nt, budget)
             },
         21u8 -> {
-            let prev_ctx: u64 = match (fr.a as u64) <= 32u64 {
+            let prev_ctx: u64 = match (fr.a as u64) <= ctx.length {
                 true -> fr.a as u64,
                 _ -> 0u64
             };
@@ -2908,7 +3050,7 @@ machine resume_conv_once(
                 _ -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, nt, budget)
             },
         25u8 -> {
-            let prev_ctx: u64 = match (fr.a as u64) <= 32u64 {
+            let prev_ctx: u64 = match (fr.a as u64) <= ctx.length {
                 true -> fr.a as u64,
                 _ -> 0u64
             };
@@ -2918,7 +3060,7 @@ machine resume_conv_once(
             match !val.flag {
                 true -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, nt, budget),
                 _ ->
-                    match ctx_len < 32u64 {
+                    match ctx_len < ctx.length {
                         true -> {
                             ctx[ctx_len] = fr.a;
                             push_frame_and_next(
@@ -3029,13 +3171,10 @@ machine resume_conv_once(
     }
 }
 
-// Iterative dependent typing and typed conversion driver over the flat arenas.
-// Supports `OP_INFER`, `OP_CHECK`, and `OP_CONVERT` with explicit continuation
-// frames, `Pi`/`Sigma`/`Lambda`/`Pair`/`Apply`/`Fst`/`Snd`/`Id`/`Refl`/
-// `Squash`/`Box`/`EmptyElim`, strict-proposition proof irrelevance, delta
-// congruence, and eta expansion for `Lambda` and `Pair`.
-// Mirrors `judgments/{driver.rs, operations.rs, inferred_frames.rs, compared.rs, comparison.rs}`.
-public machine drive_judgment(
+// Unbounded slice entry for the iterative dependent typing and typed conversion
+// driver over caller-owned `ctx` and `frames` slices (dirty-scratch safe; lifts
+// the 32-binding context and 64-frame continuation ceilings).
+public machine drive_judgment_slice(
     terms: @mutable [|tw|::TermNode],
     term_len: u32,
     levels: @mutable [|lv|::LevelNode],
@@ -3047,32 +3186,33 @@ public machine drive_judgment(
     arg_a: u32,
     arg_b: u32,
     arg_c: u32,
-    budget: |tw|::Budget
-) -> JudgmentResult
-    requires init_ctx.length <= 32u64
-{
-    mutable frames: [JudgmentFrame; 64];
-    zero_frames(@mutable frames[..], 0u64);
-    mutable ctx: [u32; 32];
-    zero_u32_buf(@mutable ctx[..], 0u64);
-    copy_ctx(init_ctx, @mutable ctx[..], 0u64);
-    let init_op: OperationState = OperationState { kind: op_kind, a: arg_a, b: arg_b, c: arg_c };
-    drive_loop(
-        terms,
-        term_len,
-        levels,
-        level_len,
-        decls,
-        @mutable ctx[..],
-        init_ctx.length,
-        level_arity,
-        @mutable frames[..],
-        0u64,
-        true,
-        init_op,
-        empty_val(),
-        budget.remaining_steps
-    )
+    budget: |tw|::Budget,
+    ctx: @mutable [u32],
+    frames: @mutable [JudgmentFrame]
+) -> JudgmentResult {
+    match init_ctx.length > ctx.length || ctx.length > 4294967295u64 {
+        true -> err_result(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget),
+        _ -> {
+            copy_ctx(init_ctx, ctx, 0u64);
+            let init_op: OperationState = OperationState { kind: op_kind, a: arg_a, b: arg_b, c: arg_c };
+            drive_loop(
+                terms,
+                term_len,
+                levels,
+                level_len,
+                decls,
+                ctx,
+                init_ctx.length,
+                level_arity,
+                frames,
+                0u64,
+                true,
+                init_op,
+                empty_val(),
+                budget.remaining_steps
+            )
+        }
+    }
 
     machine copy_ctx(
         src: @[u32],
@@ -3107,7 +3247,7 @@ public machine drive_judgment(
         val: ValueState,
         rem_steps: u32
     ) -> JudgmentResult
-        requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && top <= 64u64
+        requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && top <= frames.length
         terminates by rem_steps
     {
         let cur_budget: |tw|::Budget = |tw|::Budget { remaining_steps: rem_steps };
@@ -3235,4 +3375,46 @@ public machine drive_judgment(
             }
         }
     }
+}
+
+// Iterative dependent typing and typed conversion driver over the flat arenas.
+// Supports `OP_INFER`, `OP_CHECK`, and `OP_CONVERT` with explicit continuation
+// frames, `Pi`/`Sigma`/`Lambda`/`Pair`/`Apply`/`Fst`/`Snd`/`Id`/`Refl`/
+// `Squash`/`Box`/`EmptyElim`, strict-proposition proof irrelevance, delta
+// congruence, and eta expansion for `Lambda` and `Pair`.
+// Mirrors `judgments/{driver.rs, operations.rs, inferred_frames.rs, compared.rs, comparison.rs}`.
+public machine drive_judgment(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    init_ctx: @[u32],
+    level_arity: u32,
+    op_kind: u8,
+    arg_a: u32,
+    arg_b: u32,
+    arg_c: u32,
+    budget: |tw|::Budget
+) -> JudgmentResult
+    requires init_ctx.length <= 32u64
+{
+    mutable frames: [JudgmentFrame; 64];
+    mutable ctx: [u32; 32];
+    drive_judgment_slice(
+        terms,
+        term_len,
+        levels,
+        level_len,
+        decls,
+        init_ctx,
+        level_arity,
+        op_kind,
+        arg_a,
+        arg_b,
+        arg_c,
+        budget,
+        @mutable ctx[..],
+        @mutable frames[..]
+    )
 }
