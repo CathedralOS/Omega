@@ -1915,17 +1915,36 @@ public machine test_wired_stage03_post_alloc_and_recovery_facade()
     ];
     mutable blk_eff: [u8; 2];
     mutable suf_eff: [u8; 2];
-    require_ok(|ar|::stage03_post_alloc_compute_function_suffix_effects_csr(@blk_inst_off[..], @insts[..], 1u64, @mutable blk_eff[..], @mutable suf_eff[..]));
+    mutable short_blk_eff: [u8; 1];
+    require_ok(!|s03e|::s03_post_alloc_compute_function_suffix_effects_csr(
+        @blk_inst_off[..],
+        @insts[..],
+        1u64,
+        @mutable short_blk_eff[..],
+        @mutable suf_eff[..]
+    ));
+    require_ok(|s03e|::s03_post_alloc_compute_function_suffix_effects_csr(@blk_inst_off[..], @insts[..], 1u64, @mutable blk_eff[..], @mutable suf_eff[..]));
     require_ok(blk_eff[0u64] == |s3_pao_ul|::EFFECT_TRANSPARENT && blk_eff[1u64] == |s3_pao_ul|::EFFECT_READS);
 
     let succ_off: [u32; 3] = [0u32, 1u32, 1u32];
     let succ_tgt: [u32; 1] = [1u32];
     mutable live_in: [bool; 2];
     mutable pred_off: [u32; 3];
+    mutable short_pred_off: [u32; 2];
     mutable pred_cnt: [u32; 2];
     mutable pred_blk: [u32; 2];
     mutable wl: [u32; 2];
-    require_ok(|ar|::stage03_post_alloc_compute_unit_liveness_csr(
+    require_ok(!|s03e|::s03_post_alloc_compute_unit_liveness_csr(
+        @blk_eff[..],
+        @succ_off[..],
+        @succ_tgt[..],
+        @mutable live_in[..],
+        @mutable short_pred_off[..],
+        @mutable pred_cnt[..],
+        @mutable pred_blk[..],
+        @mutable wl[..]
+    ));
+    require_ok(|s03e|::s03_post_alloc_compute_unit_liveness_csr(
         @blk_eff[..],
         @succ_off[..],
         @succ_tgt[..],
@@ -2219,11 +2238,16 @@ public machine test_instruction_roster_stable_heapsort_with_scratch()
 
     mutable small_order: [u64; 3];
     mutable copy_buf: [|ir|::RosterRow; 5];
-    let bad: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(@mutable rows[..], 5u64, @mutable small_order[..], @mutable copy_buf[..]);
+    let bad: |ir|::RosterBuildResult = |s03e|::s03_build_instruction_roster_with_scratch(
+        @mutable rows[..],
+        5u64,
+        @mutable small_order[..],
+        @mutable copy_buf[..]
+    );
     require_ok(!bad.ok);
 
     mutable order_buf: [u64; 5];
-    let res: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(@mutable rows[..], 5u64, @mutable order_buf[..], @mutable copy_buf[..]);
+    let res: |ir|::RosterBuildResult = |s03e|::s03_build_instruction_roster_with_scratch(@mutable rows[..], 5u64, @mutable order_buf[..], @mutable copy_buf[..]);
     require_ok(res.ok && res.meta.len == 5u64 && !res.meta.unique_ids && !res.meta.has_dense_base);
     require_ok(rows[0u64].instruction_id == 10u32 && rows[1u64].instruction_id == 15u32);
     require_ok(rows[2u64].block_index == 1u32 && rows[3u64].block_index == 3u32 && rows[4u64].block_index == 4u32);
@@ -2248,7 +2272,7 @@ public machine test_instruction_roster_stable_heapsort_with_scratch()
         row_index: 0u32,
         terminator: false
     };
-    let dres: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(
+    let dres: |ir|::RosterBuildResult = |s03e|::s03_build_instruction_roster_with_scratch(
         @mutable dense_rows[..],
         3u64,
         @mutable order_buf[..],
