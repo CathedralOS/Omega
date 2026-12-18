@@ -2,8 +2,8 @@
 // custody, ISA conformance, and runtime publication verification.
 
 use {published_object_verification}/verify_published_objects.omg as published_objects;
-use {published_object_verification}/backing_geometry.omg;
-use {published_object_verification}/fact_transport.omg;
+use {published_object_verification}/geometry/backing_geometry.omg;
+use {published_object_verification}/fact_transport/fact_transport.omg;
 use {psi_to_native_isa_conformance}/isa_conformance.omg;
 use {psi_to_native_isa_conformance}/float_result_policy.omg as float_policy;
 use {psi_to_native_isa_conformance}/narrow_load.omg;

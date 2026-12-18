@@ -1,15 +1,20 @@
-// Package facade wiring all 8 `published_object_verification` modules
-// (`allocation`, `backing_geometry`, `fact_transport`,
-// `fact_transport_entry_and_widening`, `obj_verify`, `replay_archive`,
-// `source_sites`, `verify_published_objects`) behind a single package entrypoint.
+// Entry point and directory map for `published_object_verification`:
+//
+// Root verifier:
+//   - `verify_published_objects.omg` : top-level published-object verification driver
+//
+// Sub-rooms:
+//   - `fact_transport/` : fact transport verification, entry lengths, and widening
+//   - `geometry/`       : allocation rosters, backing geometry, and source sites
+//   - `containers/`     : binary object verification and replay archives
 
-use allocation.omg as al;
-use backing_geometry.omg as bg;
-use fact_transport.omg as ft;
-use fact_transport_entry_and_widening.omg as ftew;
-use obj_verify.omg as ov;
-use replay_archive.omg as ra;
-use source_sites.omg as ss;
+use geometry/allocation.omg as al;
+use geometry/backing_geometry.omg as bg;
+use fact_transport/fact_transport.omg as ft;
+use fact_transport/entry_and_widening.omg as ftew;
+use containers/obj_verify.omg as ov;
+use containers/replay_archive.omg as ra;
+use geometry/source_sites.omg as ss;
 use verify_published_objects.omg as vpo;
 
 public machine po_validate_keyed_homes_roster(

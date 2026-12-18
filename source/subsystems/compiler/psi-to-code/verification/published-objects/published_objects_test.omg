@@ -1,15 +1,15 @@
 // Tests for `published_object_verification`: replay archive indexing,
 // allocation custody checks, and unique source-site binary search.
 
-use replay_archive.omg as ra;
-use allocation.omg as al;
-use source_sites.omg as ss;
-use backing_geometry.omg as bg;
+use containers/replay_archive.omg as ra;
+use geometry/allocation.omg as al;
+use geometry/source_sites.omg as ss;
+use geometry/backing_geometry.omg as bg;
 use verify_published_objects.omg as vpo;
-use fact_transport.omg as ft;
-use fact_transport_entry_and_widening.omg as ftew;
-use obj_verify.omg as ov;
-use published_objects_entrypoints.omg as poe;
+use fact_transport/fact_transport.omg as ft;
+use fact_transport/entry_and_widening.omg as ftew;
+use containers/obj_verify.omg as ov;
+use published_objects.omg as poe;
 
 public trait PublishedObjectsTests {
     machine run()
