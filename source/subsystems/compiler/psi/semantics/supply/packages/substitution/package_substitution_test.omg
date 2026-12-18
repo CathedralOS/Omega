@@ -752,3 +752,258 @@ public machine test_seen_comparison_set_promotes_past_inline_threshold()
         }
     }
 }
+
+public machine test_unbounded_substitution_slices_beyond_64()
+    satisfies PackageSubstitutionTests::run
+    crashes? Trap
+{
+    // 1. match_whole_domains_slice with 70 reordered + mapped domains (> legacy 64-bit cap).
+    mutable pairs: [|ps|::DomainPair; 70] = zero_value::<[|ps|::DomainPair; 70]>();
+    mutable pub_d: [u64; 70] = zero_value::<[u64; 70]>();
+    mutable act_d: [u64; 70] = zero_value::<[u64; 70]>();
+    mutable pub_q: [|ps|::PathQualRow; 70] = zero_value::<[|ps|::PathQualRow; 70]>();
+    mutable act_q: [|ps|::PathQualRow; 70] = zero_value::<[|ps|::PathQualRow; 70]>();
+    mutable fields: [|ps|::FieldRow; 140] = zero_value::<[|ps|::FieldRow; 140]>();
+    mutable reqs: [|ps|::ReqClause; 140] = zero_value::<[|ps|::ReqClause; 140]>();
+    fill_70(@mutable pairs[..], @mutable pub_d[..], @mutable act_d[..], @mutable pub_q[..], @mutable act_q[..], @mutable fields[..], @mutable reqs[..], 0u64);
+
+    mutable used: [u8; 70] = zero_value::<[u8; 70]>();
+    // Dirty used scratch to verify clearing on entry.
+    used[0u64] = 9u8;
+    used[69u64] = 9u8;
+
+    require_true(|ps|::match_whole_domains_slice(@pairs[..], @pub_d[..], 0u64, 70u64, @act_d[..], 0u64, 70u64, @mutable used[..]));
+    // Negative twin: undersized used slice (69 < 70) fails closed.
+    require_true(!|ps|::match_whole_domains_slice(@pairs[..], @pub_d[..], 0u64, 70u64, @act_d[..], 0u64, 70u64, @mutable used[0u64..69u64]));
+    // Negative twin: legacy 64-entry wrapper rejects 70 reordered domains.
+    require_true(!|ps|::match_whole_domains(@pairs[..], @pub_d[..], 0u64, 70u64, @act_d[..], 0u64, 70u64));
+
+    // 2. match_projected_quals_slice with 70 reordered + mapped path qualifiers (> 64 cap).
+    require_true(|ps|::match_projected_quals_slice(@pairs[..], @pub_q[..], 0u64, 70u64, @act_q[..], 0u64, 70u64, @mutable used[..]));
+    require_true(!|ps|::match_projected_quals_slice(@pairs[..], @pub_q[..], 0u64, 70u64, @act_q[..], 0u64, 70u64, @mutable used[0u64..69u64]));
+    require_true(!|ps|::match_projected_quals(@pairs[..], @pub_q[..], 0u64, 70u64, @act_q[..], 0u64, 70u64));
+
+    // 3. requirements_same_slice with 70 remapped + reversed requirement clauses (> 64 cap).
+    require_true(|ps|::requirements_same_slice(@reqs[..], 0u64, 70u64, 70u64, 70u64, @fields[..], 0u64, 70u64, 70u64, 70u64, @mutable used[..]));
+    require_true(!|ps|::requirements_same_slice(@reqs[..], 0u64, 70u64, 70u64, 70u64, @fields[..], 0u64, 70u64, 70u64, 70u64, @mutable used[0u64..69u64]));
+    require_true(!|ps|::requirements_same(@reqs[..], 0u64, 70u64, 70u64, 70u64, @fields[..], 0u64, 70u64, 70u64, 70u64));
+
+    // Negative twin: corrupt one requirement clause -> rejected.
+    reqs[139u64].clause_body_tag = 999999u64;
+    require_true(!|ps|::requirements_same_slice(@reqs[..], 0u64, 70u64, 70u64, 70u64, @fields[..], 0u64, 70u64, 70u64, 70u64, @mutable used[..]));
+    reqs[139u64].clause_body_tag = 1000u64;
+
+    // 4. seen_comparison_insert_slice with prime capacity 191 (dirty slots) across 80 entries.
+    mutable seen80: [|ps|::Comparison; 80] = zero_value::<[|ps|::Comparison; 80]>();
+    mutable slots191: [u32; 191] = zero_value::<[u32; 191]>();
+    slots191[0u64] = 999u32;
+    slots191[190u64] = 999u32;
+    let ins_res: |ps|::SeenInsertOutcome = insert_80_slice(@mutable seen80[..], @mutable slots191[..], 0u64, false, 0u64);
+    require_true(ins_res.promoted && ins_res.seen_len == 80u64);
+    // Duplicate hit on entry 0 succeeds without overflow even when seen80 is full.
+    let dup0: |ps|::SeenInsertOutcome = |ps|::seen_comparison_insert_slice(
+        @mutable seen80[..],
+        80u64,
+        @mutable slots191[..],
+        true,
+        |ps|::Comparison { kind: |ps|::CMP_STORAGE, from_id: 0u64, to_id: 500u64 }
+    );
+    require_true(!dup0.inserted && !dup0.overflow && dup0.seen_len == 80u64);
+    // Negative twin: 81st distinct comparison overflows seen80 cleanly.
+    let ovf: |ps|::SeenInsertOutcome = |ps|::seen_comparison_insert_slice(
+        @mutable seen80[..],
+        80u64,
+        @mutable slots191[..],
+        true,
+        |ps|::Comparison { kind: |ps|::CMP_STORAGE, from_id: 999u64, to_id: 999u64 }
+    );
+    require_true(!ovf.inserted && ovf.overflow);
+
+    // 5. substitution_admits_field_slice over a record with 70 remapped requirements (> legacy 64 cap).
+    let pub_w: [u64; 1] = [1u64];
+    let act_w: [u64; 1] = [2u64];
+    let rec_types: [|ps|::TypeRow; 2] = [
+        |ps|::TypeRow {
+            id: 30u64,
+            shape_kind: |ps|::SHAPE_RECORD,
+            decl_identity: 300u64,
+            ref_referent: 0u64,
+            ref_access: 0u8,
+            array_elem: 0u64,
+            array_len: 0u64,
+            fields_start: 0u64,
+            fields_len: 70u64,
+            storage_tag: 1u64,
+            uses_witness: true,
+            req_start: 0u64,
+            req_len: 70u64,
+            meta_tag: 5u64
+        },
+        |ps|::TypeRow {
+            id: 31u64,
+            shape_kind: |ps|::SHAPE_RECORD,
+            decl_identity: 300u64,
+            ref_referent: 0u64,
+            ref_access: 0u8,
+            array_elem: 0u64,
+            array_len: 0u64,
+            fields_start: 70u64,
+            fields_len: 70u64,
+            storage_tag: 1u64,
+            uses_witness: false,
+            req_start: 70u64,
+            req_len: 70u64,
+            meta_tag: 5u64
+        }
+    ];
+    let no_callables: [|ps|::CallableRow; 0] = [];
+    let no_params: [|ps|::ParamRow; 0] = [];
+    let f_pub: |ps|::FieldRow = |ps|::FieldRow {
+        id: 0u64,
+        decl_identity: 1u64,
+        kind: |ps|::FIELD_STRUCTURAL,
+        payload_id: 30u64,
+        meta_tag: 0u64
+    };
+    let f_act: |ps|::FieldRow = |ps|::FieldRow {
+        id: 0u64,
+        decl_identity: 1u64,
+        kind: |ps|::FIELD_STRUCTURAL,
+        payload_id: 31u64,
+        meta_tag: 0u64
+    };
+    mutable pend: [|ps|::Comparison; 8] = zero_value::<[|ps|::Comparison; 8]>();
+    mutable seen_rec: [|ps|::Comparison; 8] = zero_value::<[|ps|::Comparison; 8]>();
+    require_true(|ps|::substitution_admits_field_slice(
+        @rec_types[..],
+        @fields[..],
+        @reqs[..],
+        @no_callables[..],
+        @no_params[..],
+        @pub_d[..],
+        @pub_q[..],
+        @pairs[..],
+        @pub_w[..],
+        @act_w[..],
+        f_pub,
+        f_act,
+        @mutable pend[..],
+        @mutable seen_rec[..],
+        @mutable slots191[..],
+        @mutable used[..]
+    ));
+    // Negative twin: undersized used_scratch (69 < 70) fails closed.
+    require_true(!|ps|::substitution_admits_field_slice(
+        @rec_types[..],
+        @fields[..],
+        @reqs[..],
+        @no_callables[..],
+        @no_params[..],
+        @pub_d[..],
+        @pub_q[..],
+        @pairs[..],
+        @pub_w[..],
+        @act_w[..],
+        f_pub,
+        f_act,
+        @mutable pend[..],
+        @mutable seen_rec[..],
+        @mutable slots191[..],
+        @mutable used[0u64..69u64]
+    ));
+
+    machine fill_70(
+        pairs: @mutable [|ps|::DomainPair],
+        pub_d: @mutable [u64],
+        act_d: @mutable [u64],
+        pub_q: @mutable [|ps|::PathQualRow],
+        act_q: @mutable [|ps|::PathQualRow],
+        fields: @mutable [|ps|::FieldRow],
+        reqs: @mutable [|ps|::ReqClause],
+        i: u64
+    )
+        requires pairs.length == 70u64
+            && pub_d.length == 70u64
+            && act_d.length == 70u64
+            && pub_q.length == 70u64
+            && act_q.length == 70u64
+            && fields.length == 140u64
+            && reqs.length == 140u64
+            && i <= 70u64
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            false -> {},
+            true -> {
+                let rev: u64 = 69u64 - i;
+                pairs[i] = |ps|::DomainPair { from_domain: 100u64 + i, to_domain: 500u64 + i };
+                pub_d[i] = 100u64 + i;
+                act_d[rev] = 500u64 + i;
+                pub_q[i] = |ps|::PathQualRow { path_tag: 10u64 + i, domain_id: 100u64 + i };
+                act_q[rev] = |ps|::PathQualRow { path_tag: 10u64 + i, domain_id: 500u64 + i };
+                fields[i] = |ps|::FieldRow {
+                    id: 100u64 + i,
+                    decl_identity: 1u64 + i,
+                    kind: |ps|::FIELD_SCALAR,
+                    payload_id: 1u64,
+                    meta_tag: 0u64
+                };
+                fields[70u64 + i] = |ps|::FieldRow {
+                    id: 300u64 + i,
+                    decl_identity: 1u64 + i,
+                    kind: |ps|::FIELD_SCALAR,
+                    payload_id: 1u64,
+                    meta_tag: 0u64
+                };
+                reqs[i] = |ps|::ReqClause {
+                    root_place: |ps|::SELF_ROOT_PLACE,
+                    first_field_id: 100u64 + i,
+                    clause_body_tag: 1000u64 + i
+                };
+                reqs[70u64 + rev] = |ps|::ReqClause {
+                    root_place: |ps|::SELF_ROOT_PLACE,
+                    first_field_id: 300u64 + i,
+                    clause_body_tag: 1000u64 + i
+                };
+                fill_70(pairs, pub_d, act_d, pub_q, act_q, fields, reqs, i + 1u64)
+            }
+        }
+    }
+
+    machine insert_80_slice(
+        seen: @mutable [|ps|::Comparison],
+        slots: @mutable [u32],
+        seen_len: u64,
+        promoted: bool,
+        step: u64
+    ) -> |ps|::SeenInsertOutcome
+        requires seen.length == 80u64 && seen_len <= 80u64 && step <= 80u64
+        terminates by 80u64 - step
+        crashes? Trap
+    {
+        transition step == 80u64 {
+            true -> |ps|::SeenInsertOutcome {
+                    inserted: true,
+                    overflow: false,
+                    seen_len: seen_len,
+                    promoted: promoted
+                },
+            false -> {
+                let pair: |ps|::Comparison = |ps|::Comparison { kind: |ps|::CMP_STORAGE, from_id: step, to_id: 500u64 + step };
+                let first: |ps|::SeenInsertOutcome = |ps|::seen_comparison_insert_slice(seen, seen_len, slots, promoted, pair);
+                require_true(first.inserted && !first.overflow);
+                match first.seen_len <= 80u64 {
+                    false -> {
+                        require_true(false);
+                        first
+                    },
+                    true -> {
+                        let dup: |ps|::SeenInsertOutcome = |ps|::seen_comparison_insert_slice(seen, first.seen_len, slots, first.promoted, pair);
+                        require_true(!dup.inserted && !dup.overflow && dup.seen_len == first.seen_len);
+                        insert_80_slice(seen, slots, first.seen_len, first.promoted, step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}

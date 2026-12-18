@@ -232,12 +232,20 @@ public machine domain_matches(
     }
 }
 
-machine bit_for(
-    idx: u64
-) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
-        false -> 0u64
+machine zero_used_bytes(
+    used: @mutable [u8],
+    len: u64,
+    i: u64
+)
+    requires len <= used.length && i <= len
+    terminates by len - i
+{
+    transition i < len {
+        true -> {
+            used[i] = 0u8;
+            zero_used_bytes(used, len, i + 1u64)
+        },
+        false -> {}
     }
 }
 
@@ -269,36 +277,35 @@ machine whole_domains_equal_loop(
     }
 }
 
-machine find_unused_domain_match(
+machine find_unused_domain_match_slice(
     pairs: @[DomainPair],
     req_domain: u64,
     act_d: @[u64],
     act_start: u64,
     len: u64,
-    used_mask: u64,
+    used: @[u8],
     off: u64
 ) -> LookupU64
-    requires off <= len
+    requires off <= len && len <= used.length
     terminates by len - off
 {
     match off < len {
         false -> LookupU64 { found: false, value: 0u64 },
         true -> {
-            let bit: u64 = bit_for(off);
             let ai: u64 = bounded_index(act_start, off, act_d.length);
-            match (used_mask & bit) == 0u64 && ai < act_d.length {
-                false -> find_unused_domain_match(pairs, req_domain, act_d, act_start, len, used_mask, off + 1u64),
+            match used[off] == 0u8 && ai < act_d.length {
+                false -> find_unused_domain_match_slice(pairs, req_domain, act_d, act_start, len, used, off + 1u64),
                 true ->
                     match domain_matches(pairs, req_domain, act_d[ai]) {
                         true -> LookupU64 { found: true, value: off },
-                        false -> find_unused_domain_match(pairs, req_domain, act_d, act_start, len, used_mask, off + 1u64)
+                        false -> find_unused_domain_match_slice(pairs, req_domain, act_d, act_start, len, used, off + 1u64)
                     }
             }
         }
     }
 }
 
-machine match_whole_domains_loop(
+machine match_whole_domains_slice_loop(
     pairs: @[DomainPair],
     pub_d: @[u64],
     pub_start: u64,
@@ -306,9 +313,9 @@ machine match_whole_domains_loop(
     act_start: u64,
     len: u64,
     off: u64,
-    used_mask: u64
+    used: @mutable [u8]
 ) -> bool
-    requires off <= len
+    requires off <= len && len <= used.length
     terminates by len - off
 {
     match off < len {
@@ -318,14 +325,48 @@ machine match_whole_domains_loop(
             match pi < pub_d.length {
                 false -> false,
                 true -> {
-                    let hit: LookupU64 = find_unused_domain_match(pairs, pub_d[pi], act_d, act_start, len, used_mask, 0u64);
-                    match hit.found {
+                    let hit: LookupU64 = find_unused_domain_match_slice(pairs, pub_d[pi], act_d, act_start, len, used, 0u64);
+                    match hit.found && hit.value < len {
                         false -> false,
-                        true -> match_whole_domains_loop(pairs, pub_d, pub_start, act_d, act_start, len, off + 1u64, used_mask | bit_for(hit.value))
+                        true -> {
+                            used[hit.value] = 1u8;
+                            match_whole_domains_slice_loop(pairs, pub_d, pub_start, act_d, act_start, len, off + 1u64, used)
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+public machine match_whole_domains_slice(
+    pairs: @[DomainPair],
+    pub_d: @[u64],
+    pub_start: u64,
+    pub_len: u64,
+    act_d: @[u64],
+    act_start: u64,
+    act_len: u64,
+    used: @mutable [u8]
+) -> bool {
+    match pub_len == act_len && span_in_bounds(pub_start, pub_len, pub_d.length) && span_in_bounds(act_start, act_len, act_d.length) {
+        false -> false,
+        true ->
+            match pub_len == 0u64 {
+                true -> true,
+                false ->
+                    match whole_domains_equal_loop(pub_d, pub_start, act_d, act_start, pub_len, 0u64) {
+                        true -> true,
+                        false ->
+                            match pub_len <= used.length {
+                                false -> false,
+                                true -> {
+                                    zero_used_bytes(used, pub_len, 0u64);
+                                    match_whole_domains_slice_loop(pairs, pub_d, pub_start, act_d, act_start, pub_len, 0u64, used)
+                                }
+                            }
+                    }
+            }
     }
 }
 
@@ -338,22 +379,8 @@ public machine match_whole_domains(
     act_start: u64,
     act_len: u64
 ) -> bool {
-    match pub_len == act_len && span_in_bounds(pub_start, pub_len, pub_d.length) && span_in_bounds(act_start, act_len, act_d.length) {
-        false -> false,
-        true ->
-            match pub_len == 0u64 {
-                true -> true,
-                false ->
-                    match whole_domains_equal_loop(pub_d, pub_start, act_d, act_start, pub_len, 0u64) {
-                        true -> true,
-                        false ->
-                            match pub_len <= 64u64 {
-                                false -> false,
-                                true -> match_whole_domains_loop(pairs, pub_d, pub_start, act_d, act_start, pub_len, 0u64, 0u64)
-                            }
-                    }
-            }
-    }
+    mutable used: [u8; 64] = zero_value::<[u8; 64]>();
+    match_whole_domains_slice(pairs, pub_d, pub_start, pub_len, act_d, act_start, act_len, @mutable used[..])
 }
 
 machine proj_quals_equal_loop(
@@ -384,36 +411,35 @@ machine proj_quals_equal_loop(
     }
 }
 
-machine find_unused_proj_match(
+machine find_unused_proj_match_slice(
     pairs: @[DomainPair],
     req: PathQualRow,
     act_q: @[PathQualRow],
     act_start: u64,
     len: u64,
-    used_mask: u64,
+    used: @[u8],
     off: u64
 ) -> LookupU64
-    requires off <= len
+    requires off <= len && len <= used.length
     terminates by len - off
 {
     match off < len {
         false -> LookupU64 { found: false, value: 0u64 },
         true -> {
-            let bit: u64 = bit_for(off);
             let ai: u64 = bounded_index(act_start, off, act_q.length);
-            match (used_mask & bit) == 0u64 && ai < act_q.length {
-                false -> find_unused_proj_match(pairs, req, act_q, act_start, len, used_mask, off + 1u64),
+            match used[off] == 0u8 && ai < act_q.length {
+                false -> find_unused_proj_match_slice(pairs, req, act_q, act_start, len, used, off + 1u64),
                 true ->
                     match req.path_tag == act_q[ai].path_tag && domain_matches(pairs, req.domain_id, act_q[ai].domain_id) {
                         true -> LookupU64 { found: true, value: off },
-                        false -> find_unused_proj_match(pairs, req, act_q, act_start, len, used_mask, off + 1u64)
+                        false -> find_unused_proj_match_slice(pairs, req, act_q, act_start, len, used, off + 1u64)
                     }
             }
         }
     }
 }
 
-machine match_proj_quals_loop(
+machine match_proj_quals_slice_loop(
     pairs: @[DomainPair],
     pub_q: @[PathQualRow],
     pub_start: u64,
@@ -421,9 +447,9 @@ machine match_proj_quals_loop(
     act_start: u64,
     len: u64,
     off: u64,
-    used_mask: u64
+    used: @mutable [u8]
 ) -> bool
-    requires off <= len
+    requires off <= len && len <= used.length
     terminates by len - off
 {
     match off < len {
@@ -433,14 +459,48 @@ machine match_proj_quals_loop(
             match pi < pub_q.length {
                 false -> false,
                 true -> {
-                    let hit: LookupU64 = find_unused_proj_match(pairs, pub_q[pi], act_q, act_start, len, used_mask, 0u64);
-                    match hit.found {
+                    let hit: LookupU64 = find_unused_proj_match_slice(pairs, pub_q[pi], act_q, act_start, len, used, 0u64);
+                    match hit.found && hit.value < len {
                         false -> false,
-                        true -> match_proj_quals_loop(pairs, pub_q, pub_start, act_q, act_start, len, off + 1u64, used_mask | bit_for(hit.value))
+                        true -> {
+                            used[hit.value] = 1u8;
+                            match_proj_quals_slice_loop(pairs, pub_q, pub_start, act_q, act_start, len, off + 1u64, used)
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+public machine match_projected_quals_slice(
+    pairs: @[DomainPair],
+    pub_q: @[PathQualRow],
+    pub_start: u64,
+    pub_len: u64,
+    act_q: @[PathQualRow],
+    act_start: u64,
+    act_len: u64,
+    used: @mutable [u8]
+) -> bool {
+    match pub_len == act_len && span_in_bounds(pub_start, pub_len, pub_q.length) && span_in_bounds(act_start, act_len, act_q.length) {
+        false -> false,
+        true ->
+            match pub_len == 0u64 {
+                true -> true,
+                false ->
+                    match proj_quals_equal_loop(pub_q, pub_start, act_q, act_start, pub_len, 0u64) {
+                        true -> true,
+                        false ->
+                            match pub_len <= used.length {
+                                false -> false,
+                                true -> {
+                                    zero_used_bytes(used, pub_len, 0u64);
+                                    match_proj_quals_slice_loop(pairs, pub_q, pub_start, act_q, act_start, pub_len, 0u64, used)
+                                }
+                            }
+                    }
+            }
     }
 }
 
@@ -453,22 +513,8 @@ public machine match_projected_quals(
     act_start: u64,
     act_len: u64
 ) -> bool {
-    match pub_len == act_len && span_in_bounds(pub_start, pub_len, pub_q.length) && span_in_bounds(act_start, act_len, act_q.length) {
-        false -> false,
-        true ->
-            match pub_len == 0u64 {
-                true -> true,
-                false ->
-                    match proj_quals_equal_loop(pub_q, pub_start, act_q, act_start, pub_len, 0u64) {
-                        true -> true,
-                        false ->
-                            match pub_len <= 64u64 {
-                                false -> false,
-                                true -> match_proj_quals_loop(pairs, pub_q, pub_start, act_q, act_start, pub_len, 0u64, 0u64)
-                            }
-                    }
-            }
-    }
+    mutable used: [u8; 64] = zero_value::<[u8; 64]>();
+    match_projected_quals_slice(pairs, pub_q, pub_start, pub_len, act_q, act_start, act_len, @mutable used[..])
 }
 
 machine field_ids_identical_loop(
@@ -554,29 +600,28 @@ machine find_field_offset_loop(
     }
 }
 
-machine find_unused_req_match(
+machine find_unused_req_match_slice(
     reqs: @[ReqClause],
     act_start: u64,
     len: u64,
     mapped: ReqClause,
-    used_mask: u64,
+    used: @[u8],
     off: u64
 ) -> LookupU64
-    requires off <= len
+    requires off <= len && len <= used.length
     terminates by len - off
 {
     match off < len {
         false -> LookupU64 { found: false, value: 0u64 },
         true -> {
-            let bit: u64 = bit_for(off);
             let ai: u64 = bounded_index(act_start, off, reqs.length);
-            match (used_mask & bit) == 0u64 && ai < reqs.length {
-                false -> find_unused_req_match(reqs, act_start, len, mapped, used_mask, off + 1u64),
+            match used[off] == 0u8 && ai < reqs.length {
+                false -> find_unused_req_match_slice(reqs, act_start, len, mapped, used, off + 1u64),
                 true -> {
                     let b: ReqClause = reqs[ai];
                     match b.root_place == mapped.root_place && b.first_field_id == mapped.first_field_id && b.clause_body_tag == mapped.clause_body_tag {
                         true -> LookupU64 { found: true, value: off },
-                        false -> find_unused_req_match(reqs, act_start, len, mapped, used_mask, off + 1u64)
+                        false -> find_unused_req_match_slice(reqs, act_start, len, mapped, used, off + 1u64)
                     }
                 }
             }
@@ -584,7 +629,7 @@ machine find_unused_req_match(
     }
 }
 
-machine reqs_remapped_loop(
+machine reqs_remapped_slice_loop(
     reqs: @[ReqClause],
     pub_start: u64,
     act_start: u64,
@@ -595,9 +640,9 @@ machine reqs_remapped_loop(
     af_start: u64,
     af_len: u64,
     off: u64,
-    used_mask: u64
+    used: @mutable [u8]
 ) -> bool
-    requires off <= len
+    requires off <= len && len <= used.length
     terminates by len - off
 {
     match off < len {
@@ -610,23 +655,13 @@ machine reqs_remapped_loop(
                     let clause: ReqClause = reqs[pi];
                     match clause.root_place == SELF_ROOT_PLACE && clause.first_field_id != 0u64 {
                         false -> {
-                            let hit: LookupU64 = find_unused_req_match(reqs, act_start, len, clause, used_mask, 0u64);
-                            match hit.found {
+                            let hit: LookupU64 = find_unused_req_match_slice(reqs, act_start, len, clause, used, 0u64);
+                            match hit.found && hit.value < len {
                                 false -> false,
-                                true ->
-                                    reqs_remapped_loop(
-                                        reqs,
-                                        pub_start,
-                                        act_start,
-                                        len,
-                                        fields,
-                                        pf_start,
-                                        pf_len,
-                                        af_start,
-                                        af_len,
-                                        off + 1u64,
-                                        used_mask | bit_for(hit.value)
-                                    )
+                                true -> {
+                                    used[hit.value] = 1u8;
+                                    reqs_remapped_slice_loop(reqs, pub_start, act_start, len, fields, pf_start, pf_len, af_start, af_len, off + 1u64, used)
+                                }
                             }
                         },
                         true -> {
@@ -643,11 +678,12 @@ machine reqs_remapped_loop(
                                                 first_field_id: fields[afi].id,
                                                 clause_body_tag: clause.clause_body_tag
                                             };
-                                            let hit: LookupU64 = find_unused_req_match(reqs, act_start, len, mapped, used_mask, 0u64);
-                                            match hit.found {
+                                            let hit: LookupU64 = find_unused_req_match_slice(reqs, act_start, len, mapped, used, 0u64);
+                                            match hit.found && hit.value < len {
                                                 false -> false,
-                                                true ->
-                                                    reqs_remapped_loop(
+                                                true -> {
+                                                    used[hit.value] = 1u8;
+                                                    reqs_remapped_slice_loop(
                                                         reqs,
                                                         pub_start,
                                                         act_start,
@@ -658,8 +694,9 @@ machine reqs_remapped_loop(
                                                         af_start,
                                                         af_len,
                                                         off + 1u64,
-                                                        used_mask | bit_for(hit.value)
+                                                        used
                                                     )
+                                                }
                                             }
                                         }
                                     }
@@ -670,6 +707,44 @@ machine reqs_remapped_loop(
                 }
             }
         }
+    }
+}
+
+public machine requirements_same_slice(
+    reqs: @[ReqClause],
+    pub_start: u64,
+    pub_len: u64,
+    act_start: u64,
+    act_len: u64,
+    fields: @[FieldRow],
+    pf_start: u64,
+    pf_len: u64,
+    af_start: u64,
+    af_len: u64,
+    used: @mutable [u8]
+) -> bool {
+    match pub_len == act_len && span_in_bounds(pub_start, pub_len, reqs.length) && span_in_bounds(act_start, act_len, reqs.length) && span_in_bounds(
+            pf_start,
+            pf_len,
+            fields.length
+        ) && span_in_bounds(af_start, af_len, fields.length) {
+        false -> false,
+        true ->
+            match pub_len == 0u64 {
+                true -> true,
+                false ->
+                    match pf_len == af_len && field_ids_identical_loop(fields, pf_start, af_start, pf_len, 0u64) {
+                        true -> reqs_equal_loop(reqs, pub_start, act_start, pub_len, 0u64),
+                        false ->
+                            match pub_len <= used.length {
+                                false -> false,
+                                true -> {
+                                    zero_used_bytes(used, pub_len, 0u64);
+                                    reqs_remapped_slice_loop(reqs, pub_start, act_start, pub_len, fields, pf_start, pf_len, af_start, af_len, 0u64, used)
+                                }
+                            }
+                    }
+            }
     }
 }
 
@@ -685,26 +760,8 @@ public machine requirements_same(
     af_start: u64,
     af_len: u64
 ) -> bool {
-    match pub_len == act_len && span_in_bounds(pub_start, pub_len, reqs.length) && span_in_bounds(act_start, act_len, reqs.length) && span_in_bounds(
-            pf_start,
-            pf_len,
-            fields.length
-        ) && span_in_bounds(af_start, af_len, fields.length) {
-        false -> false,
-        true ->
-            match pub_len == 0u64 {
-                true -> true,
-                false ->
-                    match pf_len == af_len && field_ids_identical_loop(fields, pf_start, af_start, pf_len, 0u64) {
-                        true -> reqs_equal_loop(reqs, pub_start, act_start, pub_len, 0u64),
-                        false ->
-                            match pub_len <= 64u64 {
-                                false -> false,
-                                true -> reqs_remapped_loop(reqs, pub_start, act_start, pub_len, fields, pf_start, pf_len, af_start, af_len, 0u64, 0u64)
-                            }
-                    }
-            }
-    }
+    mutable used: [u8; 64] = zero_value::<[u8; 64]>();
+    requirements_same_slice(reqs, pub_start, pub_len, act_start, act_len, fields, pf_start, pf_len, af_start, af_len, @mutable used[..])
 }
 
 machine push_pending(
@@ -788,7 +845,8 @@ machine check_storage_pair(
     from_id: u64,
     to_id: u64,
     pending: @mutable [Comparison],
-    pending_len: u64
+    pending_len: u64,
+    used_scratch: @mutable [u8]
 ) -> PushOutcome {
     let p_hit: LookupU64 = find_type_loop(types, from_id, 0u64);
     let a_hit: LookupU64 = find_type_loop(types, to_id, 0u64);
@@ -854,7 +912,7 @@ machine check_storage_pair(
                                                 false -> PushOutcome { ok: from_id == to_id, pending_len: pending_len },
                                                 true ->
                                                     match pub_t.decl_identity != 0u64 && pub_t.decl_identity == act_t.decl_identity && pub_t.storage_tag == act_t.storage_tag
-                                                            && pub_t.fields_len == act_t.fields_len && pub_t.meta_tag == act_t.meta_tag && requirements_same(
+                                                            && pub_t.fields_len == act_t.fields_len && pub_t.meta_tag == act_t.meta_tag && requirements_same_slice(
                                                             reqs,
                                                             pub_t.req_start,
                                                             pub_t.req_len,
@@ -864,7 +922,8 @@ machine check_storage_pair(
                                                             pub_t.fields_start,
                                                             pub_t.fields_len,
                                                             act_t.fields_start,
-                                                            act_t.fields_len
+                                                            act_t.fields_len,
+                                                            used_scratch
                                                         ) {
                                                         false -> PushOutcome { ok: false, pending_len: pending_len },
                                                         true ->
@@ -905,7 +964,8 @@ machine check_params_loop(
     len: u64,
     off: u64,
     pending: @mutable [Comparison],
-    pending_len: u64
+    pending_len: u64,
+    used_scratch: @mutable [u8]
 ) -> PushOutcome
     requires off <= len
     terminates by len - off
@@ -958,7 +1018,8 @@ machine check_params_loop(
                                                         len,
                                                         off + 1u64,
                                                         pending,
-                                                        pending_len
+                                                        pending_len,
+                                                        used_scratch
                                                     )
                                             }
                                     },
@@ -970,22 +1031,24 @@ machine check_params_loop(
                                     };
                                     match carrier_uses {
                                         true ->
-                                            match match_projected_quals(
+                                            match match_projected_quals_slice(
                                                     domain_pairs,
                                                     proj_quals,
                                                     pp.proj_start,
                                                     pp.proj_len,
                                                     proj_quals,
                                                     ap.proj_start,
-                                                    ap.proj_len
-                                                ) && match_projected_quals(
+                                                    ap.proj_len,
+                                                    used_scratch
+                                                ) && match_projected_quals_slice(
                                                     domain_pairs,
                                                     proj_quals,
                                                     pp.add_start,
                                                     pp.add_len,
                                                     proj_quals,
                                                     ap.add_start,
-                                                    ap.add_len
+                                                    ap.add_len,
+                                                    used_scratch
                                                 ) {
                                                 false -> PushOutcome { ok: false, pending_len: pending_len },
                                                 true -> {
@@ -1013,7 +1076,8 @@ machine check_params_loop(
                                                                 len,
                                                                 off + 1u64,
                                                                 pending,
-                                                                pushed.pending_len
+                                                                pushed.pending_len,
+                                                                used_scratch
                                                             )
                                                     }
                                                 }
@@ -1048,7 +1112,8 @@ machine check_params_loop(
                                                         len,
                                                         off + 1u64,
                                                         pending,
-                                                        pending_len
+                                                        pending_len,
+                                                        used_scratch
                                                     )
                                             }
                                     }
@@ -1074,7 +1139,8 @@ machine check_callable_pair(
     from_id: u64,
     to_id: u64,
     pending: @mutable [Comparison],
-    pending_len: u64
+    pending_len: u64,
+    used_scratch: @mutable [u8]
 ) -> PushOutcome {
     let p_hit: LookupU64 = find_callable_loop(callables, from_id, 0u64);
     let a_hit: LookupU64 = find_callable_loop(callables, to_id, 0u64);
@@ -1098,7 +1164,8 @@ machine check_callable_pair(
                         pc.params_len,
                         0u64,
                         pending,
-                        pending_len
+                        pending_len,
+                        used_scratch
                     );
                     match pres.ok {
                         false -> pres,
@@ -1134,22 +1201,24 @@ machine check_callable_pair(
                                                 false -> false
                                             };
                                             match res_uses && pc.res_place == ac.res_place && pc.res_mult == ac.res_mult && pc.res_ref_sources == ac.res_ref_sources
-                                                    && match_whole_domains(
+                                                    && match_whole_domains_slice(
                                                     domain_pairs,
                                                     whole_domains,
                                                     pc.res_whole_start,
                                                     pc.res_whole_len,
                                                     whole_domains,
                                                     ac.res_whole_start,
-                                                    ac.res_whole_len
-                                                ) && match_projected_quals(
+                                                    ac.res_whole_len,
+                                                    used_scratch
+                                                ) && match_projected_quals_slice(
                                                     domain_pairs,
                                                     proj_quals,
                                                     pc.res_proj_start,
                                                     pc.res_proj_len,
                                                     proj_quals,
                                                     ac.res_proj_start,
-                                                    ac.res_proj_len
+                                                    ac.res_proj_len,
+                                                    used_scratch
                                                 ) {
                                                 false -> PushOutcome { ok: false, pending_len: pres.pending_len },
                                                 true ->
@@ -1171,6 +1240,7 @@ machine check_callable_pair(
 
 public const SEEN_COMPARISON_INLINE_LIMIT: u64 = 16u64;
 public const SEEN_COMPARISON_SLOT_COUNT: u64 = 2048u64;
+public const MAX_SUBSTITUTION_ITEMS: u64 = 4294967294u64;
 const SEEN_COMPARISON_SLOT_MASK: u64 = 2047u64;
 
 public data SeenInsertOutcome [copy] {
@@ -1207,6 +1277,206 @@ machine seen_scan_inline(
             match cmp_eq(seen[position], target) {
                 true -> true,
                 false -> seen_scan_inline(seen, seen_len, target, position + 1u64)
+            }
+    }
+}
+
+machine zero_u32_slots(
+    slots: @mutable [u32],
+    i: u64
+)
+    requires i <= slots.length
+    terminates by slots.length - i
+{
+    transition i < slots.length {
+        true -> {
+            slots[i] = 0u32;
+            zero_u32_slots(slots, i + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine seen_probe_slot_u32(
+    seen: @[Comparison],
+    slots: @[u32],
+    target: Comparison,
+    slot_position: u64,
+    remaining_probes: u64
+) -> u64
+    requires slots.length > 0u64 && slot_position < slots.length
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> slots.length,
+        false -> {
+            let encoded: u64 = slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> slot_position,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < seen.length && cmp_eq(seen[entry_index], target) {
+                        true -> slot_position,
+                        false -> {
+                            let next_slot: u64 = match slot_position + 1u64 < slots.length {
+                                true -> slot_position + 1u64,
+                                false -> 0u64
+                            };
+                            seen_probe_slot_u32(seen, slots, target, next_slot, remaining_probes - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seen_place_slot_u32(
+    slots: @mutable [u32],
+    entry_index: u64,
+    slot_position: u64,
+    remaining_probes: u64
+)
+    requires entry_index < MAX_SUBSTITUTION_ITEMS && slots.length > 0u64 && slot_position < slots.length
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> {},
+        false ->
+            match slots[slot_position] == 0u32 {
+                true -> {
+                    slots[slot_position] = (entry_index + 1u64) as u32;
+                },
+                false -> {
+                    let next_slot: u64 = match slot_position + 1u64 < slots.length {
+                        true -> slot_position + 1u64,
+                        false -> 0u64
+                    };
+                    seen_place_slot_u32(slots, entry_index, next_slot, remaining_probes - 1u64)
+                }
+            }
+    }
+}
+
+machine seen_promote_loop_u32(
+    seen: @[Comparison],
+    seen_len: u64,
+    slots: @mutable [u32],
+    entry_index: u64
+)
+    requires entry_index <= seen_len && seen_len <= seen.length && seen.length <= MAX_SUBSTITUTION_ITEMS && slots.length > 0u64
+    terminates by seen_len - entry_index
+{
+    transition entry_index == seen_len {
+        true -> {},
+        false -> {
+            let start_slot: u64 = hash_comparison(seen[entry_index]) % slots.length;
+            seen_place_slot_u32(slots, entry_index, start_slot, slots.length);
+            seen_promote_loop_u32(seen, seen_len, slots, entry_index + 1u64)
+        }
+    }
+}
+
+// Insert a comparison into an inline-then-open-addressed seen set with
+// caller-owned `u32` slot storage of arbitrary (including prime) capacity.
+public machine seen_comparison_insert_slice(
+    seen: @mutable [Comparison],
+    seen_len: u64,
+    slots: @mutable [u32],
+    promoted: bool,
+    target: Comparison
+) -> SeenInsertOutcome
+    requires seen_len <= seen.length && seen.length <= MAX_SUBSTITUTION_ITEMS
+{
+    match !promoted {
+        true ->
+            match seen_scan_inline(seen, seen_len, target, 0u64) {
+                true -> SeenInsertOutcome {
+                        inserted: false,
+                        overflow: false,
+                        seen_len: seen_len,
+                        promoted: false
+                    },
+                false ->
+                    match seen_len < seen.length {
+                        false -> SeenInsertOutcome {
+                                inserted: false,
+                                overflow: true,
+                                seen_len: seen_len,
+                                promoted: false
+                            },
+                        true -> {
+                            seen[seen_len] = target;
+                            let next_seen_len: u64 = seen_len + 1u64;
+                            match next_seen_len > SEEN_COMPARISON_INLINE_LIMIT && slots.length > 0u64 && slots.length >= next_seen_len {
+                                true -> {
+                                    zero_u32_slots(slots, 0u64);
+                                    seen_promote_loop_u32(seen, next_seen_len, slots, 0u64);
+                                    SeenInsertOutcome {
+                                        inserted: true,
+                                        overflow: false,
+                                        seen_len: next_seen_len,
+                                        promoted: true
+                                    }
+                                },
+                                false -> SeenInsertOutcome {
+                                        inserted: true,
+                                        overflow: false,
+                                        seen_len: next_seen_len,
+                                        promoted: false
+                                    }
+                            }
+                        }
+                    }
+            },
+        false ->
+            match slots.length > 0u64 {
+                false -> SeenInsertOutcome {
+                        inserted: false,
+                        overflow: true,
+                        seen_len: seen_len,
+                        promoted: true
+                    },
+                true -> {
+                    let start_slot: u64 = hash_comparison(target) % slots.length;
+                    let slot: u64 = seen_probe_slot_u32(seen, slots, target, start_slot, slots.length);
+                    match slot < slots.length {
+                        false -> SeenInsertOutcome {
+                                inserted: false,
+                                overflow: true,
+                                seen_len: seen_len,
+                                promoted: true
+                            },
+                        true ->
+                            match slots[slot] != 0u32 {
+                                true -> SeenInsertOutcome {
+                                        inserted: false,
+                                        overflow: false,
+                                        seen_len: seen_len,
+                                        promoted: true
+                                    },
+                                false ->
+                                    match seen_len < seen.length {
+                                        false -> SeenInsertOutcome {
+                                                inserted: false,
+                                                overflow: true,
+                                                seen_len: seen_len,
+                                                promoted: true
+                                            },
+                                        true -> {
+                                            seen[seen_len] = target;
+                                            slots[slot] = (seen_len + 1u64) as u32;
+                                            SeenInsertOutcome {
+                                                inserted: true,
+                                                overflow: false,
+                                                seen_len: seen_len + 1u64,
+                                                promoted: true
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
             }
     }
 }
@@ -1380,7 +1650,7 @@ public machine seen_comparison_insert(
     }
 }
 
-machine substitution_dfs(
+machine substitution_dfs_slice(
     types: @[TypeRow],
     fields: @[FieldRow],
     reqs: @[ReqClause],
@@ -1395,11 +1665,12 @@ machine substitution_dfs(
     pending_len: u64,
     seen: @mutable [Comparison],
     seen_len: u64,
-    seen_slots: @mutable [u16],
-    seen_promoted: bool
+    seen_slots: @mutable [u32],
+    seen_promoted: bool,
+    used_scratch: @mutable [u8]
 ) -> bool
-    requires pending_len <= pending.length && seen_len <= seen.length && pending.length <= 1024u64 && seen.length <= 1024u64
-    terminates by 1025u64 * (seen.length - seen_len) + pending_len
+    requires pending_len <= pending.length && seen_len <= seen.length && pending.length <= MAX_SUBSTITUTION_ITEMS && seen.length <= MAX_SUBSTITUTION_ITEMS
+    terminates by (((pending.length + 1u64) * (seen.length - seen_len)) + pending_len)
 {
     match pending_len == 0u64 {
         true -> true,
@@ -1407,13 +1678,13 @@ machine substitution_dfs(
             let top_idx: u64 = pending_len - 1u64;
             let pair: Comparison = pending[top_idx];
             let next_pending_len: u64 = top_idx;
-            let insert_res: SeenInsertOutcome = seen_comparison_insert(seen, seen_len, seen_slots, seen_promoted, pair);
+            let insert_res: SeenInsertOutcome = seen_comparison_insert_slice(seen, seen_len, seen_slots, seen_promoted, pair);
             match insert_res.overflow {
                 true -> false,
                 false ->
                     match !insert_res.inserted {
                         true ->
-                            substitution_dfs(
+                            substitution_dfs_slice(
                                 types,
                                 fields,
                                 reqs,
@@ -1429,12 +1700,13 @@ machine substitution_dfs(
                                 seen,
                                 seen_len,
                                 seen_slots,
-                                insert_res.promoted
+                                insert_res.promoted,
+                                used_scratch
                             ),
                         false -> {
                             let next_seen_len: u64 = insert_res.seen_len;
                             let res: PushOutcome = match pair.kind == CMP_STORAGE {
-                                true -> check_storage_pair(types, fields, reqs, pub_w, act_w, pair.from_id, pair.to_id, pending, next_pending_len),
+                                true -> check_storage_pair(types, fields, reqs, pub_w, act_w, pair.from_id, pair.to_id, pending, next_pending_len, used_scratch),
                                 false ->
                                     match pair.kind == CMP_CALLABLE {
                                         true ->
@@ -1450,15 +1722,17 @@ machine substitution_dfs(
                                                 pair.from_id,
                                                 pair.to_id,
                                                 pending,
-                                                next_pending_len
+                                                next_pending_len,
+                                                used_scratch
                                             ),
                                         false -> PushOutcome { ok: false, pending_len: next_pending_len }
                                     }
                             };
-                            match res.ok && next_seen_len <= seen.length && res.pending_len <= pending.length && 1025u64 * (seen.length - next_seen_len) + res.pending_len < 1025u64 * (seen.length - seen_len) + pending_len {
+                            let stride: u64 = pending.length + 1u64;
+                            match res.ok && next_seen_len <= seen.length && res.pending_len <= pending.length && (stride * (seen.length - next_seen_len)) + res.pending_len < (stride * (seen.length - seen_len)) + pending_len {
                                 false -> false,
                                 true ->
-                                    substitution_dfs(
+                                    substitution_dfs_slice(
                                         types,
                                         fields,
                                         reqs,
@@ -1474,7 +1748,8 @@ machine substitution_dfs(
                                         seen,
                                         next_seen_len,
                                         seen_slots,
-                                        insert_res.promoted
+                                        insert_res.promoted,
+                                        used_scratch
                                     )
                             }
                         }
@@ -1484,7 +1759,7 @@ machine substitution_dfs(
     }
 }
 
-machine run_substitution_dfs(
+public machine substitution_admits_field_slice(
     types: @[TypeRow],
     fields: @[FieldRow],
     reqs: @[ReqClause],
@@ -1495,16 +1770,18 @@ machine run_substitution_dfs(
     domain_pairs: @[DomainPair],
     pub_w: @[u64],
     act_w: @[u64],
+    pub_field: FieldRow,
+    act_field: FieldRow,
     pending: @mutable [Comparison],
-    pending_len: u64,
-    seen: @mutable [Comparison]
-) -> bool
-    requires pending_len <= pending.length && pending.length <= 1024u64 && seen.length <= 1024u64
-{
-    match seen.length <= SEEN_COMPARISON_INLINE_LIMIT {
-        true -> {
-            mutable empty_slots: [u16; 0] = [];
-            substitution_dfs(
+    seen: @mutable [Comparison],
+    seen_slots: @mutable [u32],
+    used_scratch: @mutable [u8]
+) -> bool {
+    let init: PushOutcome = check_field_type(pub_field, act_field, pending, 0u64);
+    match pub_w.length == act_w.length && init.ok && init.pending_len <= pending.length && pending.length <= MAX_SUBSTITUTION_ITEMS && seen.length <= MAX_SUBSTITUTION_ITEMS {
+        false -> false,
+        true ->
+            substitution_dfs_slice(
                 types,
                 fields,
                 reqs,
@@ -1516,16 +1793,39 @@ machine run_substitution_dfs(
                 pub_w,
                 act_w,
                 pending,
-                pending_len,
+                init.pending_len,
                 seen,
                 0u64,
-                @mutable empty_slots[..],
-                false
+                seen_slots,
+                false,
+                used_scratch
             )
-        },
-        false -> {
-            mutable seen_slots: [u16; 2048] = zero_value::<[u16; 2048]>();
-            substitution_dfs(
+    }
+}
+
+public machine substitution_admits_callable_slice(
+    types: @[TypeRow],
+    fields: @[FieldRow],
+    reqs: @[ReqClause],
+    callables: @[CallableRow],
+    params: @[ParamRow],
+    whole_domains: @[u64],
+    proj_quals: @[PathQualRow],
+    domain_pairs: @[DomainPair],
+    pub_w: @[u64],
+    act_w: @[u64],
+    from_callable: u64,
+    to_callable: u64,
+    pending: @mutable [Comparison],
+    seen: @mutable [Comparison],
+    seen_slots: @mutable [u32],
+    used_scratch: @mutable [u8]
+) -> bool {
+    let init: PushOutcome = push_pending(pending, 0u64, Comparison { kind: CMP_CALLABLE, from_id: from_callable, to_id: to_callable });
+    match pub_w.length == act_w.length && init.ok && init.pending_len <= pending.length && pending.length <= MAX_SUBSTITUTION_ITEMS && seen.length <= MAX_SUBSTITUTION_ITEMS {
+        false -> false,
+        true ->
+            substitution_dfs_slice(
                 types,
                 fields,
                 reqs,
@@ -1537,13 +1837,13 @@ machine run_substitution_dfs(
                 pub_w,
                 act_w,
                 pending,
-                pending_len,
+                init.pending_len,
                 seen,
                 0u64,
-                @mutable seen_slots[..],
-                false
+                seen_slots,
+                false,
+                used_scratch
             )
-        }
     }
 }
 
@@ -1563,11 +1863,55 @@ public machine substitution_admits_field(
     pending: @mutable [Comparison],
     seen: @mutable [Comparison]
 ) -> bool {
-    let init: PushOutcome = check_field_type(pub_field, act_field, pending, 0u64);
-    match pub_w.length == act_w.length && init.ok && init.pending_len <= pending.length && pending.length <= 1024u64 && seen.length <= 1024u64 {
+    match pending.length <= 1024u64 && seen.length <= 1024u64 {
         false -> false,
-        true ->
-            run_substitution_dfs(types, fields, reqs, callables, params, whole_domains, proj_quals, domain_pairs, pub_w, act_w, pending, init.pending_len, seen)
+        true -> {
+            mutable used_scratch: [u8; 64] = zero_value::<[u8; 64]>();
+            match seen.length <= SEEN_COMPARISON_INLINE_LIMIT {
+                true -> {
+                    mutable empty_slots: [u32; 0] = [];
+                    substitution_admits_field_slice(
+                        types,
+                        fields,
+                        reqs,
+                        callables,
+                        params,
+                        whole_domains,
+                        proj_quals,
+                        domain_pairs,
+                        pub_w,
+                        act_w,
+                        pub_field,
+                        act_field,
+                        pending,
+                        seen,
+                        @mutable empty_slots[..],
+                        @mutable used_scratch[..]
+                    )
+                },
+                false -> {
+                    mutable seen_slots: [u32; 2048] = zero_value::<[u32; 2048]>();
+                    substitution_admits_field_slice(
+                        types,
+                        fields,
+                        reqs,
+                        callables,
+                        params,
+                        whole_domains,
+                        proj_quals,
+                        domain_pairs,
+                        pub_w,
+                        act_w,
+                        pub_field,
+                        act_field,
+                        pending,
+                        seen,
+                        @mutable seen_slots[..],
+                        @mutable used_scratch[..]
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1587,10 +1931,54 @@ public machine substitution_admits_callable(
     pending: @mutable [Comparison],
     seen: @mutable [Comparison]
 ) -> bool {
-    let init: PushOutcome = push_pending(pending, 0u64, Comparison { kind: CMP_CALLABLE, from_id: from_callable, to_id: to_callable });
-    match pub_w.length == act_w.length && init.ok && init.pending_len <= pending.length && pending.length <= 1024u64 && seen.length <= 1024u64 {
+    match pending.length <= 1024u64 && seen.length <= 1024u64 {
         false -> false,
-        true ->
-            run_substitution_dfs(types, fields, reqs, callables, params, whole_domains, proj_quals, domain_pairs, pub_w, act_w, pending, init.pending_len, seen)
+        true -> {
+            mutable used_scratch: [u8; 64] = zero_value::<[u8; 64]>();
+            match seen.length <= SEEN_COMPARISON_INLINE_LIMIT {
+                true -> {
+                    mutable empty_slots: [u32; 0] = [];
+                    substitution_admits_callable_slice(
+                        types,
+                        fields,
+                        reqs,
+                        callables,
+                        params,
+                        whole_domains,
+                        proj_quals,
+                        domain_pairs,
+                        pub_w,
+                        act_w,
+                        from_callable,
+                        to_callable,
+                        pending,
+                        seen,
+                        @mutable empty_slots[..],
+                        @mutable used_scratch[..]
+                    )
+                },
+                false -> {
+                    mutable seen_slots: [u32; 2048] = zero_value::<[u32; 2048]>();
+                    substitution_admits_callable_slice(
+                        types,
+                        fields,
+                        reqs,
+                        callables,
+                        params,
+                        whole_domains,
+                        proj_quals,
+                        domain_pairs,
+                        pub_w,
+                        act_w,
+                        from_callable,
+                        to_callable,
+                        pending,
+                        seen,
+                        @mutable seen_slots[..],
+                        @mutable used_scratch[..]
+                    )
+                }
+            }
+        }
     }
 }
