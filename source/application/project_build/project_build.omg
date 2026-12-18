@@ -37,6 +37,7 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use project_build/successor_bundles.omg as bundles;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as semantic;
 use project_build/bound_product.omg as bound;
+use project_build/child_selections.omg;
 use {build_entry}/product/local_product.omg as local;
 use commands/packages/toolchain.omg;
 use {source_admission}/custody.omg;
@@ -117,6 +118,7 @@ public data Project {
 // while a child uses its own compiler and interpreter. Siblings reuse it.
 public data ChildWorkspace {
     query: |bundled_query|::Workspace;
+    selections: |child_selections|::Retained;
     native_queue: |requirements|::Queue;
     measured: |measurement|::Workspace;
     entries: [|entered|::Evidence; |canonical|::CANONICAL_MAX_STRUCT_OPS];
@@ -2469,7 +2471,7 @@ machine visit_children(
                         length > child.execution.product_text.length -> fail_child(command, path, "invalid nested package name"),
                         child.scopes.depth != 0 && !|scope|::project(@child.scopes, @mutable child.nested) ->
                             fail_child(command, path, "invalid parent registration"),
-                        !finish_child(command, path, host, result, count - slot, length, child) -> false,
+                        !finish_child(command, path, target, host, result, count - slot, length, child) -> false,
                         _ -> blocks? visit_children(command, path, target, requester, root, base_dir, host, library, child)
                     }
                 }
@@ -2483,14 +2485,14 @@ machine visit_children(
                         true -> clear_slot(child, slot),
                         false -> {}
                     };
-                    finish_child(command, path, host, result, 0, |children|::package_length(result), child)
+                    finish_child(command, path, target, host, result, 0, |children|::package_length(result), child)
                 },
                 _ -> {
                     match selected in |acquisition|::Result::Path || selected in |acquisition|::Result::Bundled {
                         false -> false,
                         true -> {
                             let outcome: BuildInputResult = evaluate_selected(selected, slot, target, library, child);
-                            accept_child(command, path, host, outcome, child)
+                            accept_child(command, path, target, host, outcome, child)
                         }
                     }
                 }
@@ -2569,6 +2571,7 @@ machine select_child(
 machine accept_child(
     command: SourceCommand,
     path: @[u8],
+    target: u8,
     host: @|requests|::Host,
     outcome: BuildInputResult,
     child: @mutable ChildWorkspace
@@ -2597,7 +2600,11 @@ machine accept_child(
                         BuildInputResult::Activation { result,.. } -> {
                             let name: @[u8] = @issuer.text[pos..pos + size];
                             let pending: u64 = |installed|::pending(@child.execution.dependencies);
-                            |packages|::retain_requests(@mutable child.query.inputs.packages, @child.execution.dependencies.host, false);
+                            |packages|::retain_child_requests(
+                                @mutable child.query.inputs.packages,
+                                @child.execution.dependencies.host,
+                                child.cursors[depth].selected in |requests|::Source::Bundled
+                            );
                             match child.execution.dependencies.query_serial != 0 {
                                 true -> {
                                     child.query.inputs.packages.requires_admission = true;
@@ -2606,7 +2613,7 @@ machine accept_child(
                             };
                             transition {
                                 |children|::package_length(result) == 0 -> refuse_non_package(command),
-                                pending == 0 -> finish_child(command, path, host, result, pending, child.execution.product_text.length, child),
+                                pending == 0 -> finish_child(command, path, target, host, result, pending, child.execution.product_text.length, child),
                                 !(child.cursors[depth].selected in |requests|::Source::Path) ->
                                     fail_child(command, name, "bundled dependency requires catalog-relative inputs"),
                                 child.execution.dependencies.last_activation != child.execution.dependencies.host.registrations.owner.activation_id ->
@@ -2646,6 +2653,7 @@ machine accept_child(
 machine finish_child(
     command: SourceCommand,
     path: @[u8],
+    target: u8,
     host: @|requests|::Host,
     result: |initial|::Invocation,
     outstanding: u64,
@@ -2672,6 +2680,27 @@ machine finish_child(
             );
             transition retained {
                 |children|::Result::Retained -> {
+                    let acquired: |planner|::DependencyIdentity = match child.candidates.pending > 0 && child.candidates.pending <= child.candidates.keys.length {
+                        true -> child.candidates.keys[child.candidates.pending - 1],
+                        false -> |planner|::DependencyIdentity::Provisional
+                    };
+                    match !child.query.inputs.packages.requires_admission && (child.execution.dependencies.providers.count != 0 || child.execution.dependencies.native.count != 0)
+                            && !|child_selections|::capture(
+                            acquired,
+                            child.cursors[depth].member,
+                            child.inputs.files[0].package_identity,
+                            target,
+                            @child.inputs,
+                            @child.frontend_workspace.parsed.roots,
+                            @child.execution.dependencies.providers,
+                            @child.execution.dependencies.native,
+                            @mutable child.selections
+                        ) {
+                        true -> {
+                            child.query.inputs.packages.requires_admission = true;
+                        },
+                        false -> {}
+                    };
                     transition |checked|::remember(@mutable child.scopes.completed, child.cursors[depth].key, result, @child.execution.product_text[..length]) {
                         true -> true,
                         false -> fail_child(command, path, "local dependency declarations exceed hosted storage")
@@ -2755,6 +2784,7 @@ machine acquire_children(
     crashes? Abort
 {
     |children|::reset(@mutable child.candidates);
+    |child_selections|::reset(@mutable child.selections);
     let stage: |custody|::TextSpan = inputs.files[0].path;
     let used: u64 = inputs.prepared.byte_count;
     transition {
@@ -3293,6 +3323,7 @@ public machine prepare_application(
                                 inventory,
                                 prefix,
                                 target,
+                                @child.selections,
                                 @mutable child.query.inputs,
                                 child.library_count != 0,
                                 origin,
@@ -3309,6 +3340,7 @@ public machine prepare_application(
                                 inventory,
                                 prefix,
                                 target,
+                                @child.selections,
                                 @mutable child.query.inputs,
                                 child.library_count != 0,
                                 origin,
@@ -3318,7 +3350,7 @@ public machine prepare_application(
                     let used: u64 = product.files.used;
                     transition {
                         !ready -> false,
-                        execution.dependencies.host.roots.provider_count != 0 || product.planning.providers.requests.count != 0 || product.checked.lowered.boundary_provider_selection_count != 0 -> {
+                        (execution.dependencies.host.roots.provider_count != 0 || product.planning.providers.requests.count != 0 || product.checked.lowered.boundary_provider_selection_count != 0) && !product.checked.verdict.admitted -> {
                             product.machine_id = 0;
                             fail_child(command, root_display, "Build inputs still require Product provider admission")
                         },
@@ -3346,6 +3378,7 @@ machine prepare_bound_member<'stage, 'library>(
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     target: u8,
+    retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
     frozen: bool,
     origin: |build_sources|::Origin<'stage, 'library>,
@@ -3371,14 +3404,15 @@ machine prepare_bound_member<'stage, 'library>(
                 _ -> {
                     let source: @[u8] = @product.pool[body.start..used];
                     let prepared: |bound|::Preparation = match {
-                        product.checked.verdict.admitted && product.planning.providers.requests.count == 0 -> |bound|::Preparation::Ready,
+                        product.checked.verdict.admitted && product.planning.providers.requests.count == 0 && retained_children.provider_count == 0 && retained_children.native_count == 0 ->
+                            |bound|::Preparation::Ready,
                         !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) -> |bound|::Preparation::InvalidEncoding,
                         !(|syntax|::parse_page(source, 0, 1, false, @mutable product.checked.parsed) in |syntax|::ParseResult::Complete) ->
                             |bound|::Preparation::ParseFailed,
                         _ -> {
                             let logical_path: @[u8] = @product.pool[..path.len];
                             let loaded: SourceCheck = blocks? lower_product(origin, source, logical_path, prefix, inventory, pages, @mutable product.checked);
-                            match loaded in SourceCheck::Pending && !|providers|::bind(
+                            match loaded in SourceCheck::Pending && (!|providers|::bind(
                                     inputs,
                                     roots,
                                     @product.planning,
@@ -3386,7 +3420,13 @@ machine prepare_bound_member<'stage, 'library>(
                                     @product.checked.resolved,
                                     @product.checked.typed,
                                     @mutable product.checked.lowered
-                                ) {
+                                ) || !|child_selections|::bind(
+                                    retained_children,
+                                    pages,
+                                    @product.checked.resolved,
+                                    @product.checked.typed,
+                                    @mutable product.checked.lowered
+                                )) {
                                 true -> |ir|::record_refusal(@mutable product.checked.lowered, |ir|::LOWER_REFUSAL_MACHINE_SUPPLY, 0, 0, 0),
                                 false -> {}
                             };
@@ -3428,6 +3468,7 @@ machine finish_application<'stage, 'library>(
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     target: u8,
+    retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
     frozen: bool,
     origin: |build_sources|::Origin<'stage, 'library>,
@@ -3442,17 +3483,41 @@ machine finish_application<'stage, 'library>(
     transition planned {
         |local|::PlanResult::InvalidDependencies { reason } -> fail_child(command, display_path, child_reason(reason)),
         |local|::PlanResult::NeedsProviders -> {
-            // Stage 06 must see the provider edges before checking the
-            // caller. Target supply is still required before publication.
-            let prepared: |bound|::Preparation = blocks? prepare_bound_member(inputs, @parsed.roots, inventory, prefix, target, pages, frozen, origin, product);
-            product.machine_id = 0;
-            // This verdict depends on target-specific edges. A subsequent
-            // target without a selection must check its own program.
-            product.checked.verdict.admitted = false;
-            match prepared {
-                |bound|::Preparation::CheckFailed { outcome as refusal } -> report_member_check(command, prefix, product, refusal),
-                |bound|::Preparation::Ready -> fail_child(command, display_path, "Build inputs still require Product provider admission"),
-                _ -> fail_child(command, display_path, |bound|::preparation_message(prepared))
+            // Stage 06 must see the provider edges before checking the caller.
+            let prepared: |bound|::Preparation = blocks? prepare_bound_member(
+                inputs,
+                @parsed.roots,
+                inventory,
+                prefix,
+                target,
+                retained_children,
+                pages,
+                frozen,
+                origin,
+                product
+            );
+            transition {
+                prepared in |bound|::Preparation::Ready && !check_only && command in SourceCommand::Build && product.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP -> {
+                    product.machine_id = 0;
+                    source_error(command, "", display_path, "", ": ", "Linux CLI entry launch requires process arguments");
+                    false
+                },
+                prepared in |bound|::Preparation::Ready -> {
+                    transition product.machine_id != 0 && product.slot.owner == target {
+                        true -> true,
+                        false -> {
+                            product.machine_id = 0;
+                            source_error(command, "", display_path, "", ": ", "checked entry does not match the requested target");
+                            false
+                        }
+                    }
+                },
+                report_binding_failure(command, display_path, inputs, prefix, product) -> false,
+                _ ->
+                    match prepared {
+                        |bound|::Preparation::CheckFailed { outcome as refusal } -> report_member_check(command, prefix, product, refusal),
+                        _ -> fail_child(command, display_path, |bound|::preparation_message(prepared))
+                    }
             }
         },
         |local|::PlanResult::NeedsPackages -> fail_child(command, display_path, "Build inputs still require package and provider admission"),
@@ -3471,6 +3536,7 @@ machine finish_application<'stage, 'library>(
                         inventory,
                         prefix,
                         target,
+                        retained_children,
                         pages,
                         frozen,
                         origin,
@@ -3498,7 +3564,18 @@ machine finish_application<'stage, 'library>(
             false
         },
         |local|::PlanResult::Planned -> {
-            let prepared: |bound|::Preparation = blocks? prepare_bound_member(inputs, @parsed.roots, inventory, prefix, target, pages, frozen, origin, product);
+            let prepared: |bound|::Preparation = blocks? prepare_bound_member(
+                inputs,
+                @parsed.roots,
+                inventory,
+                prefix,
+                target,
+                retained_children,
+                pages,
+                frozen,
+                origin,
+                product
+            );
             transition {
                 prepared in |bound|::Preparation::Ready && !check_only && command in SourceCommand::Build && product.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP -> {
                     // A source run owns its arguments. Emitted artifacts

@@ -1008,3 +1008,49 @@ machine supplied_batch(
     check(next.prepared.imports[2].importer_source_id == 25 && next.prepared.imports[2].import_ordinal == 11 && next.prepared.imports[2].declaration_source_id == 27);
     check(next.prepared.imports[3].importer_source_id == 26 && next.prepared.imports[3].declaration_source_id == 25);
 }
+
+public machine test_child_provider_and_native_requests_require_returned_accounting(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    |closure|::reset(@mutable buffers.packages);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+    |tickets|::begin(@mutable buffers.host.roots, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    buffers.host.roots.issued = 5;
+    buffers.host.roots.consumed = 5;
+    buffers.host.roots.provider_count = 2;
+    buffers.host.roots.native_count = 3;
+    // Negative 1: unreturned child activation with provider/native selections fails closed.
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+    // Positive: returned and fully ticket-accounted child activation is retained.
+    check(|tickets|::finish(@mutable buffers.host.roots, owner, true) in |tickets|::Completion::Returned);
+    |closure|::reset(@mutable buffers.packages);
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(!buffers.packages.requires_admission && buffers.packages.child_providers == 2 && buffers.packages.child_natives == 3);
+    // Negative 2: mismatched ticket accounting fails closed.
+    |closure|::reset(@mutable buffers.packages);
+    buffers.host.roots.issued = 6;
+    buffers.host.roots.consumed = 6;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+    // Negative 3: child package committing an Application entry fails closed.
+    |closure|::reset(@mutable buffers.packages);
+    buffers.host.roots.committed = 1;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+    // Positive/Negative 4: only bundled toolchain children may enable unsafe atoms.
+    buffers.host.roots.committed = 0;
+    buffers.host.roots.issued = 8;
+    buffers.host.roots.consumed = 8;
+    buffers.host.roots.enabled_unsafe_atoms.bits = 7;
+    |closure|::reset(@mutable buffers.packages);
+    |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+    |closure|::reset(@mutable buffers.packages);
+    |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, true);
+    check(!buffers.packages.requires_admission && buffers.packages.child_providers == 2 && buffers.packages.child_natives == 3);
+}

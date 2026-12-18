@@ -221,3 +221,81 @@ machine check_selection(
     );
     |fixtures|::require_ok(!conflict.result.ok);
 }
+
+public machine test_application_publication_discharges_provider_and_native_bindings_fail_closed(
+    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
+)
+    satisfies StaticCandidateTests::run
+    crashes? Trap
+{
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable program: |ir|::LoweredProgram;
+    |fixtures|::build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    // Entry machine must return unit with zero parameters for publish_for_entry("main").
+    let entry_sym: u32 = program.machines[0].sym_id;
+    |fixtures|::require_ok(entry_sym > 0u32 && (entry_sym as u64) <= resolved.symbol_name.length && (entry_sym as u64) <= typed.sym_types.length);
+    let entry_slot: u64 = (entry_sym - 1u32) as u64;
+    let main_name_id: u32 = |symbols|::intern_name(@mutable resolved.names, "main");
+    resolved.symbol_name[entry_slot] = main_name_id;
+    let unit_fn: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, typed.pool.args_count, 0u32, |types|::TYPE_UNIT);
+    typed.sym_types[entry_slot] = unit_fn;
+    program.machines[0].return_type = |types|::TYPE_UNIT;
+    program.blocks[0].term_val_a = 0u32;
+
+    let owner: u32 = |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, "HostIo");
+    |fixtures|::require_ok(owner > 0 && (owner as u64) <= resolved.symbol_is_boundary_trait.length);
+    resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
+    let first: u32 = typed.pool.args_count;
+    let app: u32 = |fixtures|::boundary_application(@mutable resolved, @mutable typed, owner, "write", first, |types|::TYPE_U64);
+    |fixtures|::require_ok(app == 1);
+    let member: u32 = typed.boundary_applications[0].symbol;
+    _ = |ir|::append_inst(@mutable program, 1, |ir|::OP_BOUNDARY_CALL, |types|::TYPE_U64, app, 0, 0);
+
+    mutable verdict: |checked|::CheckedProgramVerdict;
+    |checked|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.checked_machine_count = 1;
+    mutable custody: |stage|::CanonicalPublicationCustody = |stage|::default_portable_publication_custody();
+    custody.requested_target_id = 1;
+    custody.selection_target_id = 1;
+
+    // Negative: undischarged boundary requirement on CallablePurpose::Application refuses fail-closed.
+    let refused: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_for_entry(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        "main",
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    |fixtures|::require_ok(!refused.result.ok && refused.result.error_code == |stage|::CANONICAL_PUB_CUSTODY_REFUSED);
+
+    // Positive: discharging the boundary requirement via NativeBinding admits publication and retains the binding.
+    |fixtures|::require_ok(|ir|::record_native_binding(
+        @mutable program,
+        member,
+        |ir|::NATIVE_BINDING_DLL_IMPORT,
+        1u8,
+        1u8,
+        0u16,
+        0u64,
+        "kernel32.dll",
+        "WriteFile",
+        ""
+    ));
+    let published: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_for_entry(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        "main",
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    |fixtures|::require_ok(published.result.ok && bufs.workspace.published_native_binding_count == 1u64);
+    |fixtures|::require_ok(bufs.workspace.published_native_bindings[0].boundary_id == 1u64 && bufs.workspace.published_native_bindings[0].binding.binding_kind == |ir|::NATIVE_BINDING_DLL_IMPORT);
+}

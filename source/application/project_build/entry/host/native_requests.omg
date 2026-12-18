@@ -19,6 +19,9 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {wire}/record_views.omg as views;
 
+public const LOCATOR_BINDING_SYSCALL: u8 = |decoder|::BINDING_SYSCALL;
+public const LOCATOR_BINDING_DLL_IMPORT: u8 = |decoder|::BINDING_DLL_IMPORT;
+
 public data Locator [copy] {
     case Invalid;
     case Import(value: |decoder|::DecodedImportLocator);

@@ -266,6 +266,7 @@ public machine verify_portable_application(
         _ -> {
             mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
             policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
+            policy.require_scalar_closure = false;
             transition |verify|::verify_psiart_v4_module_with_derived_semantics(
                     @workspace.artifact[..published.written],
                     @policy,

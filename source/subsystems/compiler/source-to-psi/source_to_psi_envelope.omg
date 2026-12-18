@@ -1986,6 +1986,22 @@ public machine build_request_sites(
     @workspace.publication.boundaries.requests
 }
 
+public machine published_native_binding_count(
+    workspace: @ApplicationPublicationWorkspace
+) -> u64 {
+    workspace.publication.published_native_binding_count
+}
+
+public machine published_native_binding(
+    workspace: @ApplicationPublicationWorkspace,
+    binding_index: u64
+) -> |stage07_canonical|::PublishedNativeBinding {
+    transition binding_index < workspace.publication.published_native_binding_count && binding_index < workspace.publication.published_native_bindings.length {
+        true -> workspace.publication.published_native_bindings[binding_index],
+        false -> |stage07_canonical|::PublishedNativeBinding { .. }
+    }
+}
+
 public data ApplicationPublication [copy] {
     ok: bool;
     written: u64;

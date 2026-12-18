@@ -135,7 +135,7 @@ public machine requirement_path<'page>(
     }
 }
 
-machine spelling<'page>(
+public machine spelling<'page>(
     source: @'page[u8],
     operand: |types|::ProductOperand,
     names: @|symbols|::NamePool
@@ -180,7 +180,7 @@ machine owns_call(
 
 // Query, group and native callers check their own occurrence and clear output
 // before looking up an individual operand in the issuing page.
-machine select_operand(
+public machine select_operand(
     source: @[u8],
     source_id: u64,
     generation: u32,
