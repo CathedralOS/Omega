@@ -30005,6 +30005,150 @@ public machine main() -> u8 {
     )
 
 
+def correlated_joined_match_guard_cases():
+    header = b"""const OP_TRAP: u8 = 1u8;
+const OP_SHL: u8 = 2u8;
+const OP_ROR: u8 = 3u8;
+const OP_ADD: u8 = 4u8;
+
+data Op [copy] {
+    code: u8;
+    shift_amount: u8;
+    flag: u8;
+}
+
+machine use_shift(amount: u8) -> u8
+    requires amount < 64u8
+{
+    amount
+}
+
+machine side_effect(out: @mutable [u8], value: u8) {
+    match out.length > 0u64 {
+        true -> { out[0] = value; },
+        false -> {}
+    }
+}
+"""
+    pos_ror = header + b"""
+machine emit_op(out: @mutable [u8], op: @Op) -> u8 {
+    let code: u8 = op.code;
+    let is_trap: bool = code == OP_TRAP && op.flag == 1u8;
+    let is_shift: bool = code == OP_SHL || code == OP_ROR;
+    let is_add: bool = code == OP_ADD;
+    let ready: bool = match {
+        is_trap -> op.flag == 1u8,
+        is_shift ->
+            match op.shift_amount < 64u8 {
+                false -> false,
+                true -> {
+                    side_effect(out, op.shift_amount);
+                    true
+                }
+            },
+        is_add -> {
+            side_effect(out, 1u8);
+            true
+        },
+        _ -> false
+    };
+    transition {
+        !ready -> 0u8,
+        code == OP_ROR -> use_shift(op.shift_amount),
+        _ -> 1u8
+    }
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable good: Op;
+    good.code = OP_ROR;
+    good.shift_amount = 42u8;
+    good.flag = 0u8;
+    mutable bad: Op;
+    bad.code = OP_ROR;
+    bad.shift_amount = 64u8;
+    bad.flag = 0u8;
+    let a: u8 = emit_op(@mutable buf[..], @good);
+    let b: u8 = emit_op(@mutable buf[..], @bad);
+    match a == 42u8 && b == 0u8 && buf[0] == 42u8 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_add_arm = header + b"""
+machine emit_add(out: @mutable [u8], op: @Op) -> u8 {
+    let code: u8 = op.code;
+    let is_trap: bool = code == OP_TRAP && op.flag == 1u8;
+    let is_shift: bool = code == OP_SHL || code == OP_ROR;
+    let is_add: bool = code == OP_ADD;
+    let ready: bool = match {
+        is_trap -> op.flag == 1u8,
+        is_shift -> {
+            side_effect(out, 2u8);
+            true
+        },
+        is_add ->
+            match op.shift_amount < 64u8 {
+                false -> false,
+                true -> {
+                    side_effect(out, op.shift_amount);
+                    true
+                }
+            },
+        _ -> false
+    };
+    transition {
+        !ready -> 0u8,
+        code == OP_ADD -> use_shift(op.shift_amount),
+        _ -> 1u8
+    }
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable good: Op;
+    good.code = OP_ADD;
+    good.shift_amount = 42u8;
+    good.flag = 0u8;
+    match emit_add(@mutable buf[..], @good) == 42u8 && buf[0] == 42u8 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_overlap = pos_ror.replace(
+        b"let is_trap: bool = code == OP_TRAP && op.flag == 1u8;",
+        b"let is_trap: bool = code == OP_ROR && op.flag == 1u8;",
+    )
+    neg_missing_ready = pos_ror.replace(b"!ready -> 0u8,\n        ", b"")
+    neg_mut_code = pos_ror.replace(
+        b"let code: u8 = op.code;",
+        b"mutable code: u8 = op.code;",
+    ).replace(
+        b"transition {",
+        b"code = OP_ROR;\n    transition {",
+    )
+    neg_wrong_bound = pos_ror.replace(
+        b"match op.shift_amount < 64u8 {",
+        b"match op.shift_amount <= 64u8 {",
+    )
+
+    p1 = encode([("app", 0)], [], [(0, pos_ror)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_add_arm)], 0, b"main", paths=["main.omg"])[0]
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_overlap)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_missing_ready)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_mut_code)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_wrong_bound)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("correlated-joined-match-ror-pr148", p1, 42),
+            ("correlated-joined-match-add-arm-pr148", p2, 42),
+        ],
+        [
+            ("correlated-joined-match-overlap-arm-pr148", n1, (2, n1r[0][1] + neg_overlap.index(b"use_shift(op.shift_amount)"))),
+            ("correlated-joined-match-missing-ready-pr148", n2, (2, n2r[0][1] + neg_missing_ready.index(b"use_shift(op.shift_amount)"))),
+            ("correlated-joined-match-mutated-code-pr148", n3, (2, n3r[0][1] + neg_mut_code.index(b"use_shift(op.shift_amount)"))),
+            ("correlated-joined-match-wrong-bound-pr148", n4, (2, n4r[0][1] + neg_wrong_bound.index(b"use_shift(op.shift_amount)"))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -30458,6 +30602,9 @@ if __name__ == "__main__":
     bs_pr147_pos, bs_pr147_neg = quotient_halving_bsearch_span_cases()
     programs.extend(bs_pr147_pos)
     refusals.extend(bs_pr147_neg)
+    cj_pr148_pos, cj_pr148_neg = correlated_joined_match_guard_cases()
+    programs.extend(cj_pr148_pos)
+    refusals.extend(cj_pr148_neg)
     run_cases(__doc__, programs, refusals)
 
 
