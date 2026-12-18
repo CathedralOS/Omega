@@ -1,14 +1,19 @@
-// Canonical entrypoint facade for `frame_planning_call_plans`, wiring all 7
-// direct modules (`descriptor_input`, `foreign_call_results`,
-// `foreign_call_transport`, `foreign_calls`, `internal_call_publication`,
-// `internal_calls`, and `primitive_locals`).
+// Entry point and directory map for `native03_call_plans`:
+//
+// Root call-slot primitives:
+//   - `descriptor_input.omg` : descriptor input custody guards
+//   - `primitive_locals.omg` : primitive local call-slot planning
+//
+// Sub-rooms:
+//   - `foreign/`  : foreign call plans, transport, and result custody
+//   - `internal/` : internal call plans and publication
 
 use descriptor_input.omg as cp_di;
-use foreign_call_results.omg as cp_fcr;
-use foreign_call_transport.omg as cp_fct;
-use foreign_calls.omg as cp_fc;
-use internal_call_publication.omg as cp_icp;
-use internal_calls.omg as cp_ic;
+use foreign/foreign_call_results.omg as cp_fcr;
+use foreign/foreign_call_transport.omg as cp_fct;
+use foreign/foreign_calls.omg as cp_fc;
+use internal/internal_call_publication.omg as cp_icp;
+use internal/internal_calls.omg as cp_ic;
 use primitive_locals.omg as cp_pl;
 
 public machine cp_validate_descriptor_input_guard(

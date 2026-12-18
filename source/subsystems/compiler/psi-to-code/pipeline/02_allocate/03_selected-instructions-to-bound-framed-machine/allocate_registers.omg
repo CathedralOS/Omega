@@ -10,11 +10,11 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected_
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {allocate_native_pipeline}/allocate_pipeline.omg as s3_pipe;
 use {native03_call_plans}/descriptor_input.omg as s3_cp;
-use {native03_call_plans}/foreign_call_results.omg as s3_cp_fcr;
-use {native03_call_plans}/foreign_call_transport.omg as s3_cp_fct;
-use {native03_call_plans}/foreign_calls.omg as s3_cp_fc;
-use {native03_call_plans}/internal_call_publication.omg as s3_cp_icp;
-use {native03_call_plans}/internal_calls.omg as s3_cp_ic;
+use {native03_call_plans}/foreign/foreign_call_results.omg as s3_cp_fcr;
+use {native03_call_plans}/foreign/foreign_call_transport.omg as s3_cp_fct;
+use {native03_call_plans}/foreign/foreign_calls.omg as s3_cp_fc;
+use {native03_call_plans}/internal/internal_call_publication.omg as s3_cp_icp;
+use {native03_call_plans}/internal/internal_calls.omg as s3_cp_ic;
 use {native03_call_plans}/primitive_locals.omg as s3_cp_pl;
 use {cold_call_split}/cold_call_split.omg as s3_ccs;
 use {native_entry_planning}/activation_and_imports.omg as s3_ep;

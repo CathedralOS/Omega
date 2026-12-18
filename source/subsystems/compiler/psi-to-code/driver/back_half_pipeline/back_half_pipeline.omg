@@ -11,7 +11,7 @@ use {selected_instructions_to_bound_framed_machine}/allocate_bound_frame.omg as 
 use {selected_instructions_to_bound_framed_machine}/invariants.omg as stage03_invariants;
 use {home_assignment}/solver/exact_home_solver.omg as home_solver;
 use {native03_call_plans}/descriptor_input.omg as call_plan_guard;
-use {native03_call_plans}/internal_calls.omg;
+use {native03_call_plans}/internal/internal_calls.omg;
 use {native_stage03_frame_layout}/callee_save_storage.omg;
 use {native_stage03_frame_layout}/frame_layout.omg;
 use {native_stage03_frame_protocol}/frame_protocol.omg;

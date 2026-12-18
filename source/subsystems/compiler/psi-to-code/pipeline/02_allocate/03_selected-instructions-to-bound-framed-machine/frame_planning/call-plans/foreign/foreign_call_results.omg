@@ -8,7 +8,7 @@
 //    and scalar-reference codec `MaterializeI64` + `Store`).
 // 4. Scalar & Unit foreign result custody, normalization provenance, and durable home lookup.
 
-use foreign_call_transport.omg as fct;
+use foreign/foreign_call_transport.omg as fct;
 
 // `ScalarReferenceLayout::NATIVE` constants (`runtime-abi/src/scalar_reference.rs`).
 public const SCALAR_REF_ADDRESS_BYTE_SIZE: u32 = 8u32;
