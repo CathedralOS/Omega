@@ -47,28 +47,28 @@ public data IndexLookup [copy] {
 
 machine binary_search_u64_8(
     sorted: @[u64],
-    lo: u64,
-    hi: u64,
-    target: u64,
-    remaining_steps: u64
+    low_index: u64,
+    remaining_span: u64,
+    target: u64
 ) -> IndexLookup
-    terminates by remaining_steps
+    requires low_index <= sorted.length && remaining_span <= sorted.length - low_index
+    terminates by remaining_span
 {
-    match (lo < hi) && (hi <= sorted.length) && (remaining_steps > 0u64) {
-        false -> IndexLookup { found: false, index: lo },
-        true -> {
-            let half: u64 = (hi - lo) / 2u64;
-            let mid: u64 = lo + half;
-            match mid < sorted.length {
-                false -> IndexLookup { found: false, index: lo },
+    transition remaining_span == 0u64 {
+        true -> IndexLookup { found: false, index: low_index },
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= sorted.length - low_index {
+                false -> IndexLookup { found: false, index: low_index },
                 true -> {
-                    let val: u64 = sorted[mid];
-                    match val == target {
-                        true -> IndexLookup { found: true, index: mid },
+                    let mid_index: u64 = low_index + half_span;
+                    let value: u64 = sorted[mid_index];
+                    match value == target {
+                        true -> IndexLookup { found: true, index: mid_index },
                         false ->
-                            match val < target {
-                                true -> binary_search_u64_8(sorted, mid + 1u64, hi, target, remaining_steps - 1u64),
-                                false -> binary_search_u64_8(sorted, lo, mid, target, remaining_steps - 1u64)
+                            match value < target {
+                                true -> binary_search_u64_8(sorted, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
+                                false -> binary_search_u64_8(sorted, low_index, half_span, target)
                             }
                     }
                 }
@@ -79,28 +79,28 @@ machine binary_search_u64_8(
 
 machine binary_search_borrowed_8(
     sorted: @[BorrowedSlot],
-    lo: u64,
-    hi: u64,
-    target: u64,
-    remaining_steps: u64
+    low_index: u64,
+    remaining_span: u64,
+    target: u64
 ) -> IndexLookup
-    terminates by remaining_steps
+    requires low_index <= sorted.length && remaining_span <= sorted.length - low_index
+    terminates by remaining_span
 {
-    match (lo < hi) && (hi <= sorted.length) && (remaining_steps > 0u64) {
-        false -> IndexLookup { found: false, index: lo },
-        true -> {
-            let half: u64 = (hi - lo) / 2u64;
-            let mid: u64 = lo + half;
-            match mid < sorted.length {
-                false -> IndexLookup { found: false, index: lo },
+    transition remaining_span == 0u64 {
+        true -> IndexLookup { found: false, index: low_index },
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= sorted.length - low_index {
+                false -> IndexLookup { found: false, index: low_index },
                 true -> {
-                    let val: u64 = sorted[mid].position;
-                    match val == target {
-                        true -> IndexLookup { found: true, index: mid },
+                    let mid_index: u64 = low_index + half_span;
+                    let value: u64 = sorted[mid_index].position;
+                    match value == target {
+                        true -> IndexLookup { found: true, index: mid_index },
                         false ->
-                            match val < target {
-                                true -> binary_search_borrowed_8(sorted, mid + 1u64, hi, target, remaining_steps - 1u64),
-                                false -> binary_search_borrowed_8(sorted, lo, mid, target, remaining_steps - 1u64)
+                            match value < target {
+                                true -> binary_search_borrowed_8(sorted, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
+                                false -> binary_search_borrowed_8(sorted, low_index, half_span, target)
                             }
                     }
                 }
@@ -114,9 +114,9 @@ public machine sig_is_erased(
     erased_len: u64,
     position: u64
 ) -> bool {
-    match erased_len == 0u64 {
+    transition erased_len == 0u64 || erased_len > erased.length {
         true -> false,
-        false -> binary_search_u64_8(erased, 0u64, erased_len, position, erased_len).found
+        false -> binary_search_u64_8(erased, 0u64, erased_len, position).found
     }
 }
 
@@ -125,9 +125,9 @@ public machine sig_find_borrowed(
     borrowed_len: u64,
     position: u64
 ) -> IndexLookup {
-    match borrowed_len == 0u64 {
+    transition borrowed_len == 0u64 || borrowed_len > borrowed.length {
         true -> IndexLookup { found: false, index: 0u64 },
-        false -> binary_search_borrowed_8(borrowed, 0u64, borrowed_len, position, borrowed_len)
+        false -> binary_search_borrowed_8(borrowed, 0u64, borrowed_len, position)
     }
 }
 
@@ -145,11 +145,11 @@ public machine sig_runtime_parameter_position(
 ) -> PositionResult {
     match source < param_count {
         false -> PositionResult { found: false, position: 0u64 },
-        true ->
-            match erased_len == 0u64 {
+        true -> {
+            transition erased_len == 0u64 || erased_len > erased.length {
                 true -> PositionResult { found: true, position: source },
                 false -> {
-                    let hit: IndexLookup = binary_search_u64_8(erased, 0u64, erased_len, source, erased_len);
+                    let hit: IndexLookup = binary_search_u64_8(erased, 0u64, erased_len, source);
                     match hit.found {
                         true -> PositionResult { found: false, position: 0u64 },
                         false ->
@@ -160,6 +160,7 @@ public machine sig_runtime_parameter_position(
                     }
                 }
             }
+        }
     }
 }
 

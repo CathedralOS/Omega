@@ -459,28 +459,29 @@ public machine verify_cycle_invariant_const_csr(
 
     machine contains_sorted_u32(
         pool: @[u32],
-        low: u64,
-        high: u64,
-        target: u32,
-        steps: u64
+        upper_bound: u64,
+        low_index: u64,
+        remaining_span: u64,
+        target: u32
     ) -> bool
-        requires low <= high && high <= pool.length
-        terminates by steps
+        requires upper_bound <= pool.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+        terminates by remaining_span
     {
-        transition steps == 0u64 || low >= high {
+        transition remaining_span == 0u64 {
             true -> false,
             false -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                transition mid >= low && mid < high {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= upper_bound - low_index {
                     false -> false,
                     true -> {
-                        let v: u32 = pool[mid];
-                        transition v == target {
+                        let mid_index: u64 = low_index + half_span;
+                        let value: u32 = pool[mid_index];
+                        transition value == target {
                             true -> true,
                             false -> {
-                                transition v < target {
-                                    true -> contains_sorted_u32(pool, mid + 1u64, high, target, steps - 1u64),
-                                    false -> contains_sorted_u32(pool, low, mid, target, steps - 1u64)
+                                transition value < target {
+                                    true -> contains_sorted_u32(pool, upper_bound, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
+                                    false -> contains_sorted_u32(pool, upper_bound, low_index, half_span, target)
                                 }
                             }
                         }
@@ -503,7 +504,7 @@ public machine verify_cycle_invariant_const_csr(
         let end_pos: u64 = static_slot_offsets[caller + 1u64] as u64;
         transition start <= end_pos && end_pos <= static_slot_pool.length {
             false -> false,
-            true -> contains_sorted_u32(static_slot_pool, start, end_pos, slot, end_pos - start)
+            true -> contains_sorted_u32(static_slot_pool, end_pos, start, end_pos - start, slot)
         }
     }
 

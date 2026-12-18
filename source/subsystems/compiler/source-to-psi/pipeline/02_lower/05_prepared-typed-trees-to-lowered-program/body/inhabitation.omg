@@ -71,29 +71,33 @@ machine search_sparse_ids(
     sparse_ids: @[u64],
     count: u64,
     target_id: u64,
-    first: u64,
-    end: u64,
-    budget: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
     requires count <= sparse_ids.length
-    requires first <= end
-    requires end <= count
+    requires low_index <= count
+    requires remaining_span <= count - low_index
     ensures result <= count
-    terminates by budget
+    terminates by remaining_span
 {
-    transition first == end || budget == 0u64 {
+    transition remaining_span == 0u64 {
         true -> count,
         false -> {
-            let half: u64 = (end - first) / 2u64;
-            let middle: u64 = first + half;
-            let middle_id: u64 = sparse_ids[middle];
-            match middle_id == target_id {
-                true -> middle,
-                false ->
-                    match middle_id < target_id {
-                        true -> search_sparse_ids(sparse_ids, count, target_id, middle + 1u64, end, budget - 1u64),
-                        false -> search_sparse_ids(sparse_ids, count, target_id, first, middle, budget - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= count - low_index {
+                true -> {
+                    let middle: u64 = low_index + half_span;
+                    let middle_id: u64 = sparse_ids[middle];
+                    match middle_id == target_id {
+                        true -> middle,
+                        false ->
+                            match middle_id < target_id {
+                                true -> search_sparse_ids(sparse_ids, count, target_id, middle + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> search_sparse_ids(sparse_ids, count, target_id, low_index, half_span)
+                            }
                     }
+                },
+                false -> count
             }
         }
     }
@@ -117,7 +121,7 @@ public machine find_type_index(
         dense_count == count || count - dense_count > sparse_ids.length -> count,
         _ -> {
             let suffix_count: u64 = count - dense_count;
-            let position: u64 = search_sparse_ids(sparse_ids, suffix_count, target_id, 0u64, suffix_count, 64u64);
+            let position: u64 = search_sparse_ids(sparse_ids, suffix_count, target_id, 0u64, suffix_count);
             dense_count + position
         }
     }
@@ -127,29 +131,33 @@ machine search_contracts(
     contracts: @[TypeContractRow],
     total_len: u64,
     target_id: u64,
-    first: u64,
-    end: u64,
-    budget: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
     requires total_len <= contracts.length
-    requires first <= end
-    requires end <= total_len
+    requires low_index <= total_len
+    requires remaining_span <= total_len - low_index
     ensures result <= total_len
-    terminates by budget
+    terminates by remaining_span
 {
-    transition first == end || budget == 0u64 {
+    transition remaining_span == 0u64 {
         true -> total_len,
         false -> {
-            let half: u64 = (end - first) / 2u64;
-            let middle: u64 = first + half;
-            let middle_id: u64 = contracts[middle].type_id;
-            match middle_id == target_id {
-                true -> middle,
-                false ->
-                    match middle_id < target_id {
-                        true -> search_contracts(contracts, total_len, target_id, middle + 1u64, end, budget - 1u64),
-                        false -> search_contracts(contracts, total_len, target_id, first, middle, budget - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= total_len - low_index {
+                true -> {
+                    let middle: u64 = low_index + half_span;
+                    let middle_id: u64 = contracts[middle].type_id;
+                    match middle_id == target_id {
+                        true -> middle,
+                        false ->
+                            match middle_id < target_id {
+                                true -> search_contracts(contracts, total_len, target_id, middle + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> search_contracts(contracts, total_len, target_id, low_index, half_span)
+                            }
                     }
+                },
+                false -> total_len
             }
         }
     }
@@ -170,7 +178,7 @@ machine find_in_contracts(
             target_id - 1u64
         },
         dense_count == total_len -> total_len,
-        _ -> search_contracts(contracts, total_len, target_id, dense_count, total_len, 64u64)
+        _ -> search_contracts(contracts, total_len, target_id, dense_count, total_len - dense_count)
     }
 }
 

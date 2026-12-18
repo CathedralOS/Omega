@@ -936,41 +936,35 @@ machine heapsort_u64_slice(
     machine sift_down_u64(
         heap: @mutable [u64],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
-                    false -> {},
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match heap[left_child] < heap[right_child] {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match heap[left_child] < heap[right_child] {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        match heap[root_index] < heap[largest_child] {
-                            true -> {
-                                let saved: u64 = heap[root_index];
-                                heap[root_index] = heap[largest_child];
-                                heap[largest_child] = saved;
-                                sift_down_u64(heap, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
                         }
-                    }
+                    },
+                    false -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && heap[root_index] < heap[largest_child] {
+                    true -> {
+                        let saved: u64 = heap[root_index];
+                        heap[root_index] = heap[largest_child];
+                        heap[largest_child] = saved;
+                        sift_down_u64(heap, heap_size, largest_child)
+                    },
+                    false -> {}
                 }
             }
         }
@@ -988,7 +982,7 @@ machine heapsort_u64_slice(
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
-                sift_down_u64(heap, heap_size, start_index, 64u64);
+                sift_down_u64(heap, heap_size, start_index);
                 build_max_heap(heap, heap_size, start_index)
             }
         }
@@ -1008,7 +1002,7 @@ machine heapsort_u64_slice(
                 let saved: u64 = heap[0u64];
                 heap[0u64] = heap[last_index];
                 heap[last_index] = saved;
-                sift_down_u64(heap, last_index, 0u64, 64u64);
+                sift_down_u64(heap, last_index, 0u64);
                 extract_max_heap(heap, last_index)
             }
         }
