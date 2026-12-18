@@ -1,5 +1,10 @@
+use owner_tests.omg;
+
 // The public allocation package also exposes the vector strategy.
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Package { name: "allocation" };
     _ = Build::dependency(builder, Source::Path { location: "../allocation_bump" });
+    _ = builder.tests.group::<|owner_tests|::Checks::layout>();
 }
