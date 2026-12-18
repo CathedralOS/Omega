@@ -43,7 +43,7 @@ use {package_manager_tree_filesystem_and_capture_selection}/tree_filesystem_and_
 use {package_manager_tree_traversal_and_batch_request}/tree_traversal_and_batch_request.omg as pm_sub_42;
 use {package_manager_workspace_acquisition_and_transaction}/workspace_acquisition_and_transaction.omg as pm_sub_43;
 use {package_manager_workspace_path_and_acceptance}/workspace_path_and_acceptance.omg as pm_sub_44;
-use {package_review_decision}/compare.omg as pm_sub_45;
+use {package_review_decision}/diff/compare.omg as pm_sub_45;
 use {pm_build_source_acquisition}/build_source_acquisition.omg as pm_sub_46;
 use {pm_candidate_errors_and_timings}/candidate_errors_and_timings.omg as pm_sub_47;
 use {pm_candidate_review_and_roster}/candidate_review_and_roster.omg as pm_sub_48;
@@ -103,7 +103,7 @@ use {package_manager_lockfile_primitives}/lockfile.omg as pm_w_lock;
 use {package_manager_review_audit}/snapshot.omg as pm_w_snap;
 use {package_manager_review_candidate}/candidate.omg as pm_w_cand;
 use {package_manager_review_compare}/compare.omg as pm_w_cmp;
-use {package_review_decision}/decision_entrypoints.omg as pm_w_dec;
+use {package_review_decision}/decision.omg as pm_w_dec;
 use {framing_and_permission_acceptance}/permission_acceptance_and_locators.omg as pm_w_perm;
 use {review_evidence}/evidence_entrypoints.omg as pm_w_ev;
 use {text_recovery_and_external_validation}/external_lifetime_partition.omg as pm_w_elp;

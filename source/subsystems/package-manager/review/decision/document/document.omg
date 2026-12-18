@@ -10,7 +10,7 @@ and parses every `decision ... pending` line into `accept`, `reject`, or
 `resolve_package_policy_decisions`. Zero `terminates?`.
 */
 
-use decision.omg as dec;
+use model/decision_model.omg as dec;
 
 public const DOC_OK: u8 = 0u8;
 public const DOC_ERR_BYTE_LIMIT: u8 = 1u8;

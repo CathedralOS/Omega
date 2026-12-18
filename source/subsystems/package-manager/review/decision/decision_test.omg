@@ -2,12 +2,12 @@
 // Validates 1:1 parity with `review/decision/decision.rs` and
 // `review/compare/{limits.rs, merge.rs, replacements.rs}`.
 
-use decision.omg as dec;
-use compare.omg as cmp;
-use paths.omg as pth;
-use document.omg as doc;
-use document_render.omg as dr;
-use decision_entrypoints.omg as de;
+use model/decision_model.omg as dec;
+use diff/compare.omg as cmp;
+use diff/paths.omg as pth;
+use document/document.omg as doc;
+use document/render.omg as dr;
+use decision.omg as de;
 use {pm_policy_decisions_and_bindings}/decisions_and_bindings.omg as dec_bind;
 
 public data ReviewDecisionTestBufs {

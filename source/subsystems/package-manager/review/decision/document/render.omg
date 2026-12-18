@@ -13,8 +13,8 @@ A single `ReviewEmitter` drives both byte-bounded output rendering
 All loops have proved termination measures (zero `terminates?`).
 */
 
-use decision.omg as dec;
-use document.omg as doc;
+use model/decision_model.omg as dec;
+use document/document.omg as doc;
 
 public const EMIT_MODE_BUFFER: u8 = 0u8;
 public const EMIT_MODE_VERIFY: u8 = 1u8;
