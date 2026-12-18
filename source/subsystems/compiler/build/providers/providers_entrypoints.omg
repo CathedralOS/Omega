@@ -99,6 +99,46 @@ public machine prov_evaluated_binding_usage_validate(
     |eb|::evaluated_binding_usage_validate(usage)
 }
 
+public machine prov_evaluated_binding_receipt_new_into(
+    has_producer_package: bool,
+    producer_package: [u8; 32],
+    producer_callable: @[u8],
+    dst_ident_bytes: @mutable [u8],
+    ident_byte_len: u64,
+    dst_ident_spans: @mutable [|acc|::TextSpan],
+    ident_count: u64,
+    producer_closure_digest: [u8; 32],
+    evaluator_semantics_marker: u32,
+    evaluation_usage: |eb|::EvaluatedBindingUsage,
+    evaluation_digest: [u8; 32],
+    materializer_schema_version: u32,
+    materialization_digest: [u8; 32],
+    locator_identity_digest: [u8; 32],
+    enc: @mutable |dde|::DomainDigestEncoder,
+    out: @mutable |eb|::EvaluatedBindingReceipt
+) -> |eb|::EvaluatedBindingSliceResult
+    ensures result.status != |eb|::EVAL_BIND_OK || (result.ident_byte_len <= dst_ident_bytes.length && result.ident_count <= dst_ident_spans.length)
+{
+    |eb|::evaluated_binding_receipt_new_into(
+        has_producer_package,
+        producer_package,
+        producer_callable,
+        dst_ident_bytes,
+        ident_byte_len,
+        dst_ident_spans,
+        ident_count,
+        producer_closure_digest,
+        evaluator_semantics_marker,
+        evaluation_usage,
+        evaluation_digest,
+        materializer_schema_version,
+        materialization_digest,
+        locator_identity_digest,
+        enc,
+        out
+    )
+}
+
 public machine prov_empty_short_text(
 ) -> |pl|::ShortText {
     |pl|::empty_short_text()
