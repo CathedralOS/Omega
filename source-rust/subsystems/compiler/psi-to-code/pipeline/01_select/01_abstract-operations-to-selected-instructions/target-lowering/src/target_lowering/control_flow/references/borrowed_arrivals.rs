@@ -45,6 +45,9 @@ pub(crate) fn capture(
     if bindings.is_empty() || live.borrowed_reference_sources.is_empty() {
         return Ok(std::sync::Arc::clone(&live.borrowed_reference_sources));
     }
+    let has_owned_binding = bindings
+        .iter()
+        .any(|binding| binding.argument.access == StructuralAccess::Owned);
     let mut sources = std::sync::Arc::clone(&live.borrowed_reference_sources);
     for (binding, parameter) in bindings.iter().zip(parameters) {
         if !live
@@ -65,35 +68,39 @@ pub(crate) fn capture(
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
         let root = normalized_source(function, live, types, &binding.argument)?;
-        for moved in bindings
-            .iter()
-            .filter(|binding| binding.argument.access == StructuralAccess::Owned)
-        {
-            for origin in root.origins() {
-                if !matches!(origin.base,
-                target_operations::TargetReferenceOriginBase::Storage { root }
-                if root == moved.argument.place)
-                {
-                    continue;
-                }
-                let (_, path) = copies::storage_cursor(
-                    function,
-                    types,
-                    live,
-                    origin,
-                    parameter.structural_type,
-                )?;
-                if path
-                    .strip_prefix(moved.argument.path.as_slice())
-                    .is_some_and(|relative| !relative.contains(&StructuralPathSegment::Referent))
-                {
-                    return Err(LoweringError::StructuralStateBindingMismatch {
-                        machine: function.machine,
-                        reason: format!(
-                            "borrowed arrival {:?} retains owning storage moved by {:?}",
-                            parameter.place, moved.argument
-                        ),
-                    });
+        if has_owned_binding {
+            for moved in bindings
+                .iter()
+                .filter(|binding| binding.argument.access == StructuralAccess::Owned)
+            {
+                for origin in root.origins() {
+                    if !matches!(origin.base,
+                    target_operations::TargetReferenceOriginBase::Storage { root }
+                    if root == moved.argument.place)
+                    {
+                        continue;
+                    }
+                    let (_, path) = copies::storage_cursor(
+                        function,
+                        types,
+                        live,
+                        origin,
+                        parameter.structural_type,
+                    )?;
+                    if path
+                        .strip_prefix(moved.argument.path.as_slice())
+                        .is_some_and(|relative| {
+                            !relative.contains(&StructuralPathSegment::Referent)
+                        })
+                    {
+                        return Err(LoweringError::StructuralStateBindingMismatch {
+                            machine: function.machine,
+                            reason: format!(
+                                "borrowed arrival {:?} retains owning storage moved by {:?}",
+                                parameter.place, moved.argument
+                            ),
+                        });
+                    }
                 }
             }
         }
@@ -110,8 +117,23 @@ pub(crate) fn capture(
     Ok(sources)
 }
 
+fn needs_merge(left: &BorrowedSources, right: &BorrowedSources) -> bool {
+    for (place, sources) in left.iter() {
+        let Some(existing) = sources.as_ref() else {
+            continue;
+        };
+        let Some(incoming) = right.get(&place).and_then(Option::as_ref) else {
+            return true;
+        };
+        if incoming.iter().any(|source| !existing.contains(source)) {
+            return true;
+        }
+    }
+    false
+}
+
 pub(crate) fn merge(left: &mut BorrowedSources, right: &BorrowedSources) {
-    if std::sync::Arc::ptr_eq(left, right) || left.is_empty() {
+    if std::sync::Arc::ptr_eq(left, right) || left.is_empty() || !needs_merge(left, right) {
         return;
     }
     for (place, sources) in std::sync::Arc::make_mut(left) {
@@ -162,4 +184,57 @@ pub(crate) fn storage_sources(
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod borrowed_arrivals_tests {
+    use super::*;
+    use semantic_vocabulary::StructuralTypeId;
+
+    fn sample_source(place_id: u64, access: StructuralAccess) -> BorrowedSource {
+        let place = PlaceId::new(place_id).unwrap();
+        BorrowedSource {
+            root: ReferenceRoot::incoming_contents(place, Vec::new()),
+            projection: StructuralStorageProjection::Endpoint(StructuralTypeId::new(1).unwrap()),
+            access,
+            placed: None,
+        }
+    }
+
+    #[test]
+    fn merge_skips_arc_clone_when_right_adds_no_new_sources() {
+        let p1 = PlaceId::new(1).unwrap();
+        let p2 = PlaceId::new(2).unwrap();
+        let s1 = sample_source(10, StructuralAccess::SharedBorrow);
+        let s2 = sample_source(20, StructuralAccess::SharedBorrow);
+
+        let mut left_map = DenseIdMap::new();
+        left_map.insert(p1, Some(vec![s1.clone(), s2.clone()]));
+        left_map.insert(p2, None);
+        let mut left = std::sync::Arc::new(left_map);
+        let shared_handle = std::sync::Arc::clone(&left);
+
+        // Subset on p1 and Some on p2 (left has None) -> steady state, must NOT clone `left`.
+        let mut right_map = DenseIdMap::new();
+        right_map.insert(p1, Some(vec![s1.clone()]));
+        right_map.insert(p2, Some(vec![s2.clone()]));
+        let right = std::sync::Arc::new(right_map);
+
+        merge(&mut left, &right);
+        assert!(std::sync::Arc::ptr_eq(&left, &shared_handle));
+
+        // Introducing a genuinely new origin clones and inserts in sorted order.
+        let s0 = sample_source(5, StructuralAccess::SharedBorrow);
+        let mut right_new = DenseIdMap::new();
+        right_new.insert(p1, Some(vec![s0.clone()]));
+        let right_new = std::sync::Arc::new(right_new);
+        merge(&mut left, &right_new);
+        assert!(!std::sync::Arc::ptr_eq(&left, &shared_handle));
+        assert_eq!(left.get(&p1).unwrap().as_ref().unwrap(), &[s0, s1, s2]);
+
+        // Clearing when right omits p1 sets left[p1] to None.
+        let right_empty = std::sync::Arc::new(DenseIdMap::new());
+        merge(&mut left, &right_empty);
+        assert_eq!(left.get(&p1).unwrap(), &None);
+    }
 }

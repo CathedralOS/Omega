@@ -24,6 +24,7 @@ public const MAX_ARRIVAL_KEYS: u64 = 16u64;
 public const MAX_SOURCES_PER_KEY: u64 = 8u64;
 
 public const U32_MAX: u64 = 4294967295u64;
+const USC_HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
 
 // StructuralAccess tags
 public const ACCESS_OWNED: u8 = 0u8;
@@ -2001,6 +2002,113 @@ machine insertion_sort_origins_range(
     }
 }
 
+machine sift_down_origin_heap(
+    arr: @mutable [BorrowedOrigin],
+    heap_len: u64,
+    root: u64,
+    fuel: u64
+)
+    requires heap_len <= arr.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel == 0u64 {
+        true -> {},
+        false ->
+            match root <= USC_HEAPSORT_MAX_ROOT {
+                false -> {},
+                true -> {
+                    let doubled: u64 = root + root;
+                    let left: u64 = doubled + 1u64;
+                    transition left < heap_len {
+                        false -> {},
+                        true -> {
+                            let right: u64 = left + 1u64;
+                            let largest_after_left: u64 = match origin_less(arr[root], arr[left]) {
+                                true -> left,
+                                false -> root
+                            };
+                            let largest: u64 = match right < heap_len {
+                                false -> largest_after_left,
+                                true ->
+                                    match origin_less(arr[largest_after_left], arr[right]) {
+                                        true -> right,
+                                        false -> largest_after_left
+                                    }
+                            };
+                            match largest == root {
+                                true -> {},
+                                false -> {
+                                    let tmp: BorrowedOrigin = arr[root];
+                                    arr[root] = arr[largest];
+                                    arr[largest] = tmp;
+                                    sift_down_origin_heap(arr, heap_len, largest, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine heapify_origins_slice(
+    arr: @mutable [BorrowedOrigin],
+    count: u64,
+    remaining: u64
+)
+    requires count <= arr.length && remaining <= count
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = remaining - 1u64;
+            sift_down_origin_heap(arr, count, root, 64u64);
+            heapify_origins_slice(arr, count, root)
+        }
+    }
+}
+
+machine drain_origins_heap_slice(
+    arr: @mutable [BorrowedOrigin],
+    heap_len: u64
+)
+    requires heap_len <= arr.length
+    terminates by heap_len
+{
+    transition heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let tmp: BorrowedOrigin = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            sift_down_origin_heap(arr, last, 0u64, 64u64);
+            drain_origins_heap_slice(arr, last)
+        }
+    }
+}
+
+machine sort_origins_range(
+    arr: @mutable [BorrowedOrigin],
+    start: u64,
+    end: u64
+)
+    requires start <= end && end <= arr.length
+{
+    let count: u64 = end - start;
+    transition count <= 24u64 {
+        true -> {
+            _ = insertion_sort_origins_range(arr, start, end, start);
+        },
+        false -> {
+            let slice: @mutable [BorrowedOrigin] = @mutable arr[start..end];
+            heapify_origins_slice(slice, count, count / 2u64);
+            drain_origins_heap_slice(slice, count);
+        }
+    }
+}
+
 data AppendOriginsOutcome [copy] {
     end: u64;
     ok: bool;
@@ -2030,7 +2138,7 @@ machine append_unique_origins_range(
         false -> {
             match added && dst_end - dst_start > 1u64 && !is_sorted_origins_range_loop(@dst[..], dst_start, dst_end) {
                 true -> {
-                    _ = insertion_sort_origins_range(dst, dst_start, dst_end, dst_start);
+                    sort_origins_range(dst, dst_start, dst_end);
                 },
                 _ -> {}
             };
@@ -2317,5 +2425,97 @@ public machine merge_borrowed_arrivals_flat_into(
                 true -> FlatArrivalMergeResult { merged_source_count: 0u64, merged: false, ok: false },
                 false -> merge_flat_arrivals_loop(left_slots, left_sources, right_slots, right_sources, out_slots, out_sources, 0u64, 0u64)
             }
+    }
+}
+
+machine incoming_has_new_origin_loop(
+    left_sources: @[BorrowedOrigin],
+    left_start: u64,
+    left_end: u64,
+    right_sources: @[BorrowedOrigin],
+    right_start: u64,
+    right_count: u64,
+    idx: u64
+) -> bool
+    requires left_start <= left_end && left_end <= left_sources.length
+    requires right_start <= right_sources.length && right_count <= right_sources.length - right_start
+    requires idx <= right_count
+    terminates by right_count - idx
+{
+    transition idx < right_count {
+        false -> false,
+        true ->
+            match contains_origin_range_loop(left_sources, left_start, left_end, right_sources[right_start + idx]) {
+                false -> true,
+                true -> incoming_has_new_origin_loop(left_sources, left_start, left_end, right_sources, right_start, right_count, idx + 1u64)
+            }
+    }
+}
+
+machine flat_arrivals_need_merge_loop(
+    left_slots: @[FlatBorrowedArrivalSlot],
+    left_sources: @[BorrowedOrigin],
+    right_slots: @[FlatBorrowedArrivalSlot],
+    right_sources: @[BorrowedOrigin],
+    idx: u64
+) -> bool
+    requires idx <= left_slots.length
+    terminates by left_slots.length - idx
+{
+    transition idx < left_slots.length {
+        false -> false,
+        true -> {
+            let lslot: FlatBorrowedArrivalSlot = left_slots[idx];
+            match !lslot.has_sources {
+                true -> flat_arrivals_need_merge_loop(left_slots, left_sources, right_slots, right_sources, idx + 1u64),
+                false -> {
+                    let ridx: u64 = find_flat_arrival_slot(right_slots, lslot.place, 0u64);
+                    match ridx < right_slots.length {
+                        false -> true,
+                        true -> {
+                            let rslot: FlatBorrowedArrivalSlot = right_slots[ridx];
+                            match !rslot.has_sources {
+                                true -> true,
+                                false ->
+                                    match lslot.source_start <= left_sources.length && lslot.source_count <= left_sources.length - lslot.source_start
+                                            && rslot.source_start <= right_sources.length && rslot.source_count <= right_sources.length - rslot.source_start {
+                                        false -> true,
+                                        true ->
+                                            match incoming_has_new_origin_loop(
+                                                    left_sources,
+                                                    lslot.source_start,
+                                                    lslot.source_start + lslot.source_count,
+                                                    right_sources,
+                                                    rslot.source_start,
+                                                    rslot.source_count,
+                                                    0u64
+                                                ) {
+                                                true -> true,
+                                                false -> flat_arrivals_need_merge_loop(left_slots, left_sources, right_slots, right_sources, idx + 1u64)
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `borrowed_arrivals.rs::needs_merge`: read-only steady-state check
+// allowing callers to skip cloning/re-merging when `right` neither clears a
+// `has_sources` slot nor adds any new origin to `left`.
+public machine borrowed_arrivals_need_merge_flat(
+    left_identity_tag: u64,
+    right_identity_tag: u64,
+    left_slots: @[FlatBorrowedArrivalSlot],
+    left_sources: @[BorrowedOrigin],
+    right_slots: @[FlatBorrowedArrivalSlot],
+    right_sources: @[BorrowedOrigin]
+) -> bool {
+    match (left_identity_tag != 0u64 && left_identity_tag == right_identity_tag) || left_slots.length == 0u64 {
+        true -> false,
+        false -> flat_arrivals_need_merge_loop(left_slots, left_sources, right_slots, right_sources, 0u64)
     }
 }
