@@ -1,8 +1,7 @@
 use {licm_and_slot_analysis}/licm.omg as lsa_licm;
 use cleanup.omg as cl;
-use cleanup_entrypoints.omg as ce;
-use dead_local_stores.omg as dls;
-use provenance.omg as prov;
+use analysis/dead_local_stores.omg as dls;
+use analysis/provenance.omg as prov;
 
 public trait CleanupTests {
     machine run()
@@ -370,7 +369,7 @@ public machine test_csr_protected_liveness_and_skip_gate()
     let def_masks: [u64; 3] = [0u64, 4u64, 0u64];
     mutable live_in: [u64; 3] = [0u64, 0u64, 0u64];
     mutable live_out: [u64; 3] = [0u64, 0u64, 0u64];
-    |ce|::cleanup_compute_protected_live_out_csr(
+    |cl|::cleanup_compute_protected_live_out_csr(
         3u64,
         @succ_offsets[..],
         @succ_targets[..],
@@ -632,7 +631,7 @@ public machine test_cleanup_fail_closed_and_disjoint_pointer_access()
     let defs2: [u64; 2] = [0u64, 0u64];
     mutable csr_in: [u64; 2] = [0u64, 0u64];
     mutable csr_out: [u64; 2] = [0u64, 0u64];
-    |ce|::cleanup_compute_protected_live_out_csr(
+    |cl|::cleanup_compute_protected_live_out_csr(
         2u64,
         @bad_offsets[..],
         @bad_targets[..],
@@ -647,7 +646,7 @@ public machine test_cleanup_fail_closed_and_disjoint_pointer_access()
 
     let inverted_offsets: [u64; 3] = [1u64, 0u64, 1u64];
     let good_targets: [u64; 1] = [1u64];
-    |ce|::cleanup_compute_protected_live_out_csr(
+    |cl|::cleanup_compute_protected_live_out_csr(
         2u64,
         @inverted_offsets[..],
         @good_targets[..],
@@ -1414,15 +1413,15 @@ public machine test_cleanup_settlements_spill_use_counts_and_exact_flag_units()
     // 1. Settled blocks collection: empty fast path, populated marks, and OOB fail-closed.
     mutable settled: [bool; 4] = [true, true, true, true];
     let empty_blocks: [u32; 0] = [];
-    assert_eq_bool(|ce|::cleanup_collect_settled_blocks_into(@empty_blocks[..], @mutable settled[..]), false);
+    assert_eq_bool(|cl|::cleanup_collect_settled_blocks_into(@empty_blocks[..], @mutable settled[..]), false);
     assert_eq_bool(settled[0u64] || settled[1u64] || settled[2u64] || settled[3u64], false);
 
     let some_blocks: [u32; 2] = [1u32, 3u32];
-    assert_eq_bool(|ce|::cleanup_collect_settled_blocks_into(@some_blocks[..], @mutable settled[..]), true);
+    assert_eq_bool(|cl|::cleanup_collect_settled_blocks_into(@some_blocks[..], @mutable settled[..]), true);
     assert_eq_bool(!settled[0u64] && settled[1u64] && !settled[2u64] && settled[3u64], true);
 
     let oob_blocks: [u32; 1] = [9u32];
-    assert_eq_bool(|ce|::cleanup_collect_settled_blocks_into(@oob_blocks[..], @mutable settled[..]), true);
+    assert_eq_bool(|cl|::cleanup_collect_settled_blocks_into(@oob_blocks[..], @mutable settled[..]), true);
     assert_eq_bool(settled[0u64] && settled[1u64] && settled[2u64] && settled[3u64], true);
 
     // 2. Spill-aware vreg use counts across operand uses + all 3 spill reference sources.
@@ -1432,7 +1431,7 @@ public machine test_cleanup_settlements_spill_use_counts_and_exact_flag_units()
     let spill_accesses: [u32; 2] = [2u32, 3u32];
     mutable counts: [u32; 5];
     assert_eq_bool(
-        |ce|::cleanup_count_vreg_uses_with_spills_into(@op_uses[..], @spill_addrs[..], @spill_slots[..], @spill_accesses[..], @mutable counts[..]),
+        |cl|::cleanup_count_vreg_uses_with_spills_into(@op_uses[..], @spill_addrs[..], @spill_slots[..], @spill_accesses[..], @mutable counts[..]),
         true
     );
     assert_eq_u32(counts[0u64], 1u32);
@@ -1444,7 +1443,7 @@ public machine test_cleanup_settlements_spill_use_counts_and_exact_flag_units()
     // Negative twin: OOB spill vreg returns false so caller fails closed.
     let oob_spill: [u32; 1] = [99u32];
     assert_eq_bool(
-        |ce|::cleanup_count_vreg_uses_with_spills_into(@op_uses[..], @oob_spill[..], @spill_slots[..], @spill_accesses[..], @mutable counts[..]),
+        |cl|::cleanup_count_vreg_uses_with_spills_into(@op_uses[..], @oob_spill[..], @spill_slots[..], @spill_accesses[..], @mutable counts[..]),
         false
     );
 
@@ -1644,25 +1643,25 @@ public machine test_wired_cleanup_subpackage_entrypoints()
     crashes? Trap
 {
     // 1. cleanup-passes: select condition evaluation (positive + unknown cond fail-closed).
-    require_true(|ce|::cleanup_eval_select_condition(0u32, 42u64, 42u64));
-    require_true(!|ce|::cleanup_eval_select_condition(0u32, 42u64, 43u64));
-    require_true(|ce|::cleanup_eval_select_condition(3u32, 18446744073709551615u64, 1u64));
-    require_true(!|ce|::cleanup_eval_select_condition(99u32, 1u64, 1u64));
+    require_true(|cl|::cleanup_eval_select_condition(0u32, 42u64, 42u64));
+    require_true(!|cl|::cleanup_eval_select_condition(0u32, 42u64, 43u64));
+    require_true(|cl|::cleanup_eval_select_condition(3u32, 18446744073709551615u64, 1u64));
+    require_true(!|cl|::cleanup_eval_select_condition(99u32, 1u64, 1u64));
 
     // 2. external-coalescing: packed memory offset support (ARM64 alignment + x86_64 range).
-    require_true(|ce|::external_coalescing_offset_supported(true, 32u32, 16u32));
-    require_true(!|ce|::external_coalescing_offset_supported(true, 20u32, 16u32));
-    require_true(|ce|::external_coalescing_offset_supported(false, 20u32, 16u32));
-    require_true(!|ce|::external_coalescing_offset_supported(false, 2147483648u32, 16u32));
+    require_true(|cl|::external_coalescing_offset_supported(true, 32u32, 16u32));
+    require_true(!|cl|::external_coalescing_offset_supported(true, 20u32, 16u32));
+    require_true(|cl|::external_coalescing_offset_supported(false, 20u32, 16u32));
+    require_true(!|cl|::external_coalescing_offset_supported(false, 2147483648u32, 16u32));
 
     // 3. licm: CFG backedge detection (loop vs DAG).
     let loop_cfg: [u64; 2] = [2u64, 1u64];
     let dag_cfg: [u64; 2] = [2u64, 0u64];
-    require_true(|ce|::cfg_has_rpo_backedge(@loop_cfg[..], 0u64));
-    require_true(!|ce|::cfg_has_rpo_backedge(@dag_cfg[..], 0u64));
+    require_true(|cl|::cfg_has_rpo_backedge(@loop_cfg[..], 0u64));
+    require_true(!|cl|::cfg_has_rpo_backedge(@dag_cfg[..], 0u64));
 
     // 4. licm-and-slot-analysis: hoist headroom + load hoist safety (positive + fail-closed).
-    let hr: |lsa_licm|::Headroom = |ce|::licm_hoist_headroom(16u64, 4u64, 16u64, 6u64);
+    let hr: |lsa_licm|::Headroom = |cl|::licm_hoist_headroom(16u64, 4u64, 16u64, 6u64);
     require_true(hr.vec_headroom == 8u64 && hr.gpr_headroom == 4u64);
     mutable q: |lsa_licm|::LoadHoistQuery;
     q.root_kind = 4u8;
@@ -1670,12 +1669,12 @@ public machine test_wired_cleanup_subpackage_entrypoints()
     q.byte_offset = 8u32;
     q.load_width = 8u32;
     q.slot_size = 16u64;
-    require_true(|ce|::licm_load_hoist_safe(q));
+    require_true(|cl|::licm_load_hoist_safe(q));
     q.is_escaped = true;
-    require_true(!|ce|::licm_load_hoist_safe(q));
+    require_true(!|cl|::licm_load_hoist_safe(q));
     q.is_escaped = false;
     q.slot_size = 12u64;
-    require_true(!|ce|::licm_load_hoist_safe(q));
+    require_true(!|cl|::licm_load_hoist_safe(q));
 }
 
 public machine test_wired_cleanup_direct_modules_entrypoints()
@@ -1683,30 +1682,30 @@ public machine test_wired_cleanup_direct_modules_entrypoints()
     crashes? Trap
 {
     // 1. cleanup via facade: single-block vs multi-block vreg locality tracking.
-    let s1: u64 = |ce|::cleanup_record_vreg_block(|cl|::NO_BLOCK, 3u64);
-    require_true(|ce|::cleanup_is_vreg_local_to_block(s1, 3u64));
-    require_true(!|ce|::cleanup_is_vreg_local_to_block(s1, 4u64));
-    let s2: u64 = |ce|::cleanup_record_vreg_block(s1, 4u64);
-    require_true(!|ce|::cleanup_is_vreg_local_to_block(s2, 3u64));
-    require_true(!|ce|::cleanup_is_vreg_local_to_block(s2, 4u64));
+    let s1: u64 = |cl|::cleanup_record_vreg_block(|cl|::NO_BLOCK, 3u64);
+    require_true(|cl|::cleanup_is_vreg_local_to_block(s1, 3u64));
+    require_true(!|cl|::cleanup_is_vreg_local_to_block(s1, 4u64));
+    let s2: u64 = |cl|::cleanup_record_vreg_block(s1, 4u64);
+    require_true(!|cl|::cleanup_is_vreg_local_to_block(s2, 3u64));
+    require_true(!|cl|::cleanup_is_vreg_local_to_block(s2, 4u64));
 
     // 2. dead_local_stores via facade: byte range bitmask positive + zero-width fail-closed.
-    require_true(|ce|::cleanup_byte_range_mask(4u64, 4u64) == 0xf0u64);
-    require_true(|ce|::cleanup_byte_range_mask(4u64, 0u64) == 0u64);
+    require_true(|cl|::cleanup_byte_range_mask(4u64, 4u64) == 0xf0u64);
+    require_true(|cl|::cleanup_byte_range_mask(4u64, 0u64) == 0u64);
 
     // 3. provenance via facade: claimed work settlement + obligation detection positive & fail-closed.
     let ops: [u64; 1] = [10u64];
     let edges: [u64; 1] = [20u64];
     let work_ok: [|prov|::WorkSettlementEntry; 1] = [|prov|::WorkSettlementEntry { site_kind: |prov|::WORK_SITE_OPERATION, site_id: 10u64, units: 1u64 }];
     let work_bad: [|prov|::WorkSettlementEntry; 1] = [|prov|::WorkSettlementEntry { site_kind: |prov|::WORK_SITE_OPERATION, site_id: 99u64, units: 1u64 }];
-    require_true(|ce|::cleanup_work_settles_only_claimed_sites(@ops[..], @edges[..], @work_ok[..]));
-    require_true(!|ce|::cleanup_work_settles_only_claimed_sites(@ops[..], @edges[..], @work_bad[..]));
+    require_true(|cl|::cleanup_work_settles_only_claimed_sites(@ops[..], @edges[..], @work_ok[..]));
+    require_true(!|cl|::cleanup_work_settles_only_claimed_sites(@ops[..], @edges[..], @work_bad[..]));
 
     let no_obls: [u64; 0] = [];
     let some_obls: [u64; 1] = [7u64];
     let no_inlined: [|prov|::InlinedObligationEntry; 0] = [];
-    require_true(!|ce|::cleanup_has_any_obligations(@no_obls[..], @no_inlined[..]));
-    require_true(|ce|::cleanup_has_any_obligations(@some_obls[..], @no_inlined[..]));
+    require_true(!|cl|::cleanup_has_any_obligations(@no_obls[..], @no_inlined[..]));
+    require_true(|cl|::cleanup_has_any_obligations(@some_obls[..], @no_inlined[..]));
 }
 
 public machine test_dead_local_stores_cfg_csr_unbounded()
@@ -1739,7 +1738,7 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
     mutable removed_flags: [bool; 18];
 
     // 1. Positive twin: 6 dead stores in block 0 (slots 6..11) are eliminated and provenance transfers to terminator.
-    let res: |dls|::DeadStoreCsrPassSummary = |ce|::cleanup_eliminate_dead_local_stores_cfg_csr(
+    let res: |dls|::DeadStoreCsrPassSummary = |cl|::cleanup_eliminate_dead_local_stores_cfg_csr(
         @slots[..],
         @mutable blocks[..],
         @mutable insts[..],
@@ -1759,7 +1758,7 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
 
     // 2. Negative twin: out-of-range successor target fails closed (`!bad_res.valid`).
     succ_targets[10u64] = 99u64;
-    let bad_res: |dls|::DeadStoreCsrPassSummary = |ce|::cleanup_eliminate_dead_local_stores_cfg_csr(
+    let bad_res: |dls|::DeadStoreCsrPassSummary = |cl|::cleanup_eliminate_dead_local_stores_cfg_csr(
         @slots[..],
         @mutable blocks[..],
         @mutable insts[..],
@@ -1778,7 +1777,7 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
     succ_targets[10u64] = 11u64;
 
     // 3. Negative twin: undersized pred_offsets scratch fails closed (`!small_res.valid`).
-    let small_res: |dls|::DeadStoreCsrPassSummary = |ce|::cleanup_eliminate_dead_local_stores_cfg_csr(
+    let small_res: |dls|::DeadStoreCsrPassSummary = |cl|::cleanup_eliminate_dead_local_stores_cfg_csr(
         @slots[..],
         @mutable blocks[..],
         @mutable insts[..],
@@ -1937,7 +1936,7 @@ public machine test_wired_dls_unbounded_liveness_entrypoints()
     mutable pv_pred: [u64; 2];
     mutable pv_wl: [u64; 2];
     mutable pv_in_wl: [bool; 2];
-    |ce|::cleanup_solve_protected_vreg_liveness_worklist_with_scratch(
+    |cl|::cleanup_solve_protected_vreg_liveness_worklist_with_scratch(
         @succ_masks[..],
         @block_params[..],
         @use_before_def[..],
@@ -1953,7 +1952,7 @@ public machine test_wired_dls_unbounded_liveness_entrypoints()
     assert_eq_u64(pv_live_in[1u64], 4u64);
 
     // Undersized scratch fails closed to all-ones masks.
-    |ce|::cleanup_solve_protected_vreg_liveness_worklist_with_scratch(
+    |cl|::cleanup_solve_protected_vreg_liveness_worklist_with_scratch(
         @succ_masks[..],
         @block_params[..],
         @use_before_def[..],
@@ -2004,7 +2003,7 @@ public machine test_wired_dls_unbounded_liveness_entrypoints()
     mutable live_in: [u64; 2];
     mutable live_out: [u64; 2];
     assert_eq_bool(
-        |ce|::cleanup_solve_dead_local_store_liveness_csr(
+        |cl|::cleanup_solve_dead_local_store_liveness_csr(
             @csr_blocks[..],
             @csr_succs[..],
             @csr_summaries[..],
@@ -2024,7 +2023,7 @@ public machine test_wired_dls_unbounded_liveness_entrypoints()
 
     // Undersized pred_offsets fails closed (`false`).
     assert_eq_bool(
-        |ce|::cleanup_solve_dead_local_store_liveness_csr(
+        |cl|::cleanup_solve_dead_local_store_liveness_csr(
             @csr_blocks[..],
             @csr_succs[..],
             @csr_summaries[..],
