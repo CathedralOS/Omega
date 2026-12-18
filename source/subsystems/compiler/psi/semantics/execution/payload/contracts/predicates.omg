@@ -49,7 +49,7 @@ public data ExprExpandNode [copy] {
     right_idx: u64;
 }
 
-data ExpandFrame [copy] {
+public data ExpandFrame [copy] {
     node_idx: u64;
     depth: u64;
 }
@@ -372,6 +372,34 @@ machine expand_expr_loop(
     }
 }
 
+// Mirrors `scalar_payload_expression` bounded denotation expansion using a caller-owned DFS stack slice.
+public machine expand_scalar_expression_limits_with_scratch(
+    nodes: @[ExprExpandNode],
+    root_idx: u64,
+    max_depth: u64,
+    max_nodes: u64,
+    stack: @mutable [ExpandFrame]
+) -> bool {
+    transition root_idx < nodes.length && max_nodes > 0u64 {
+        false -> false,
+        true -> {
+            let root: ExprExpandNode = nodes[root_idx];
+            transition root.kind == EXP_LEAF {
+                true -> true,
+                false -> {
+                    transition stack.length > 0u64 {
+                        false -> false,
+                        true -> {
+                            stack[0u64] = ExpandFrame { node_idx: root_idx, depth: 0u64 };
+                            expand_expr_loop(nodes, stack, 1u64, max_nodes, max_depth)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `scalar_payload_expression` bounded denotation expansion.
 public machine expand_scalar_expression_limits(
     nodes: @[ExprExpandNode],
@@ -379,46 +407,6 @@ public machine expand_scalar_expression_limits(
     max_depth: u64,
     max_nodes: u64
 ) -> bool {
-    transition root_idx < nodes.length && max_nodes > 0u64 {
-        false -> false,
-        true -> {
-            let empty: ExpandFrame = ExpandFrame { node_idx: 0u64, depth: 0u64 };
-            mutable stack: [ExpandFrame; 32] = [
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty
-            ];
-            stack[0u64] = ExpandFrame { node_idx: root_idx, depth: 0u64 };
-            expand_expr_loop(nodes, @mutable stack[..], 1u64, max_nodes, max_depth)
-        }
-    }
+    mutable stack: [ExpandFrame; 65];
+    expand_scalar_expression_limits_with_scratch(nodes, root_idx, max_depth, max_nodes, @mutable stack[..])
 }
