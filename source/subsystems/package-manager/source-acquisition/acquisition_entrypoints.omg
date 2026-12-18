@@ -259,3 +259,54 @@ public machine acq_canonical_metadata_path_is_canonical(
 ) -> bool {
     |sel|::canonical_filesystem_metadata_path_is_canonical(relative, allow_empty)
 }
+
+public machine acq_validate_entry_path_slice(
+    path: @[u8]
+) -> u64 {
+    |acq_tree|::validate_entry_path_slice(path)
+}
+
+public machine acq_parse_git_oid_status_slice(
+    hex: @[u8]
+) -> u64 {
+    |acq_id|::parse_git_object_id_slice(hex).err
+}
+
+public machine acq_resolve_snapshot_parent_plan_slice(
+    open_outcomes: @[u64]
+) -> |acq_snap|::ParentResolvePlan {
+    |acq_snap|::resolve_snapshot_parent_plan_slice(open_outcomes)
+}
+
+public machine acq_git_batch_validate_oid_slice(
+    oid: @[u8]
+) -> bool {
+    |git_batch|::validate_requested_oid_slice(oid)
+}
+
+public machine acq_git_verify_exact_revision_ok_slice(
+    requested_rev: @[u8],
+    selected_commit: @[u8]
+) -> bool {
+    |git_auth|::verify_exact_git_revision_slice(requested_rev, selected_commit) == 0u64
+}
+
+public machine acq_git_is_dot_gitmodules_slice(
+    src: @[u8]
+) -> bool {
+    |git_tree_obj|::is_dot_gitmodules_slice(src)
+}
+
+public machine acq_git_revision_valid_slice(
+    buf: @[u8],
+    max_len: u64
+) -> bool {
+    |git_req|::validate_git_revision_slice(buf, max_len).err == 0u64
+}
+
+public machine acq_storage_snapshot_publication_name_into(
+    custody_id: @[u8],
+    dst: @mutable [u8]
+) -> u64 {
+    |sto_addr|::snapshot_publication_name_into(custody_id, dst).len
+}

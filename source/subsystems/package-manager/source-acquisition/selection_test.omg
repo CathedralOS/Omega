@@ -596,4 +596,23 @@ public machine test_wired_source_acquisition_subpackages()
     require_true(!|ae|::acq_is_valid_utf8(@bad_utf8[..]));
     require_true(|ae|::acq_canonical_metadata_path_is_canonical("src/main.omg", false));
     require_true(!|ae|::acq_canonical_metadata_path_is_canonical("../escape.omg", false));
+
+    // 26. Unbounded slice-backed facade entrypoints across source-acquisition
+    require_true(|ae|::acq_validate_entry_path_slice("packages/subsystems/source-acquisition/captured-tree/main.omg") == 0u64);
+    require_true(|ae|::acq_validate_entry_path_slice("packages/../escape.omg") != 0u64);
+    require_true(|ae|::acq_parse_git_oid_status_slice("0123456789abcdef0123456789abcdef01234567") == 0u64);
+    require_true(|ae|::acq_parse_git_oid_status_slice("not-an-oid") != 0u64);
+    let snap_outcomes: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    require_true(|ae|::acq_resolve_snapshot_parent_plan_slice(@snap_outcomes[..]).dir_syscalls == 7u64);
+    require_true(|ae|::acq_git_batch_validate_oid_slice("0123456789abcdef0123456789abcdef01234567"));
+    require_true(!|ae|::acq_git_batch_validate_oid_slice("0123456789abcdef"));
+    require_true(|ae|::acq_git_verify_exact_revision_ok_slice("0123456789abcdef0123456789abcdef01234567", "0123456789abcdef0123456789abcdef01234567"));
+    require_true(|ae|::acq_git_is_dot_gitmodules_slice(".gitmodules"));
+    require_true(!|ae|::acq_git_is_dot_gitmodules_slice(".gitignore"));
+    require_true(|ae|::acq_git_revision_valid_slice("refs/heads/release/unbounded-slice-verification-branch-2026-long-name", 128u64));
+    mutable pub_name_buf: [u8; 96];
+    require_true(|ae|::acq_storage_snapshot_publication_name_into(
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-v2-tree",
+        @mutable pub_name_buf[..]
+    ) == 82u64);
 }
