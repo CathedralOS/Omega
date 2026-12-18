@@ -196,6 +196,7 @@ pub enum TargetUnitOperation {
     AtomicAccess {
         psi_operation: OperationId,
         location: StructuralArgument,
+        indices: Vec<TargetStructuralRuntimeIndex>,
         // Storage width already established from the closed logical cell.
         // AtomicBool's byte carrier need not occur as a source integer type.
         scalar_type: ClosedIntegerType,

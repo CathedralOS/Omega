@@ -967,11 +967,15 @@ impl Selector<'_> {
             }
             Operation::AtomicAccess {
                 location,
+                indices,
                 scalar_type,
                 field_byte_offset,
                 event,
                 outcome,
             } => {
+                if !indices.is_empty() {
+                    return Err("Alpha atomic access does not support runtime indices".into());
+                }
                 self.atomic_access(
                     location,
                     *scalar_type,

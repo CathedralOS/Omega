@@ -1,14 +1,14 @@
+use super::super::structural::runtime_address::{
+    Written, cross_references, footprint_at_origin, scale,
+};
 use super::super::structural::{
-    establish_atomic_outcome, memory_at_origin, place_pointer, transport_at_byte_offset,
-    transport_register,
+    establish_atomic_outcome, place_pointer, transport_at_byte_offset, transport_register,
 };
 use super::super::{Builder, SelectedInstructionKind, SelectedInstructionProvenance};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
 use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
-use selected_instructions::{
-    MachineSemanticKind, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
-};
+use selected_instructions::{MachineSemanticKind, SelectedMemoryAccessOrigin};
 
 pub(crate) fn emit(
     function: usize,
@@ -18,6 +18,7 @@ pub(crate) fn emit(
 ) -> Result<bool, SelectedInstructionError> {
     let LegalizedScalarInstructionKind::AtomicAccess {
         location,
+        indices,
         field_byte_offset,
         event,
         outcome,
@@ -52,18 +53,27 @@ pub(crate) fn emit(
             operation: row.operation,
         })?;
     let base = place_pointer(builder, row, location.place, 0)?;
-    let (referent, _) = super::super::structural::runtime_address::cross_references(
+    let (referent, leaf_index) = cross_references(
         builder,
         row,
         location.place,
         base,
-        &[],
+        indices,
         &geometry.pointer_slots,
+    )?;
+    let leaf_indices = &indices[leaf_index..];
+    let scaled = scale(
+        builder,
+        row,
+        location.place,
+        geometry.byte_offset,
+        referent,
+        leaf_indices,
     )?;
     let address = transport_register(builder, location.place, geometry.byte_offset)?;
     let address = transport_at_byte_offset(
         builder,
-        referent,
+        scaled,
         address,
         geometry.byte_offset,
         SelectedInstructionProvenance::from_data(
@@ -108,19 +118,20 @@ pub(crate) fn emit(
         let replacement_high = emitter.load_u64(replacement_address, 8)?;
         let observed_low = emitter.reg()?;
         let observed_high = emitter.reg()?;
-        for role in [
-            SelectedMemoryAccessRole::ReadPlace,
-            SelectedMemoryAccessRole::WritePlace,
-        ] {
-            memory_at_origin(
+        for written in [Written::None, Written::Structural] {
+            footprint_at_origin(
                 emitter.builder,
                 SelectedMemoryAccessOrigin::Operation(row.operation),
                 location.place,
                 *field_byte_offset,
                 u32::from(form.width.bytes()),
-                role,
+                leaf_indices,
+                written,
             )?;
         }
+        let mut provenance_values: Vec<_> =
+            indices.iter().map(|index| index.operand.value).collect();
+        provenance_values.extend([expected, replacement, result.value]);
         emitter.builder.emit(
             SelectedInstructionKind::AtomicAccess { form },
             constraint,
@@ -133,7 +144,7 @@ pub(crate) fn emit(
                 observed_low,
                 observed_high,
             ],
-            operation_provenance(row, vec![expected, replacement, result.value]),
+            operation_provenance(row, provenance_values),
         )?;
         let result_slot =
             super::super::wide_integer::ensure_wide_slot(emitter.builder, result.value, integer);
@@ -187,27 +198,23 @@ pub(crate) fn emit(
     } else {
         None
     };
-    for (needed, role) in [
-        (
-            event.observes_resident(),
-            SelectedMemoryAccessRole::ReadPlace,
-        ),
-        (
-            event.modifies_resident(),
-            SelectedMemoryAccessRole::WritePlace,
-        ),
+    for (needed, written) in [
+        (event.observes_resident(), Written::None),
+        (event.modifies_resident(), Written::Structural),
     ] {
         if needed {
-            memory_at_origin(
+            footprint_at_origin(
                 builder,
                 SelectedMemoryAccessOrigin::Operation(row.operation),
                 location.place,
                 *field_byte_offset,
                 u32::from(form.width.bytes()),
-                role,
+                leaf_indices,
+                written,
             )?;
         }
     }
+    values.extend(indices.iter().map(|index| index.operand.value));
     if let Some(result) = row.result {
         values.push(result.value);
     }

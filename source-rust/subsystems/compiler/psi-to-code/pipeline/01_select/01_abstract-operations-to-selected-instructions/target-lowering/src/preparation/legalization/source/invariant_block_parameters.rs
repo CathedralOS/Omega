@@ -2220,9 +2220,15 @@ fn audit_unsupported_scalar_uses(
             }
         }
         Kind::AtomicAccess {
-            location, event, ..
+            location,
+            indices,
+            event,
+            ..
         } => {
             reject_path(&location.path, rejected);
+            for index in indices {
+                reject(index.operand.value, rejected);
+            }
             for v in event.operands() {
                 reject(v, rejected);
             }

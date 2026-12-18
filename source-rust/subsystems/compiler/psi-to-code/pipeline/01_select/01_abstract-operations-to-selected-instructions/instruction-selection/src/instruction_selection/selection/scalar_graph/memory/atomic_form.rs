@@ -1,5 +1,5 @@
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
-    PrimitiveAccessGeometry, atomic_cell_geometry,
+    PrimitiveAccessGeometry, atomic_cell_geometry, runtime_indices_match,
 };
 use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
 use selected_instructions::AtomicForm;
@@ -13,6 +13,7 @@ pub(crate) fn form(
 ) -> Option<(AtomicForm, PrimitiveAccessGeometry, ClosedScalarType)> {
     let LegalizedScalarInstructionKind::AtomicAccess {
         location,
+        indices,
         scalar_type,
         field_byte_offset,
         event,
@@ -90,6 +91,11 @@ pub(crate) fn form(
     let geometry = atomic_cell_geometry(root, &location.path, logical_type, source.geometry())?;
     (geometry.byte_offset == *field_byte_offset
         && geometry.byte_size == u32::from(form.width.bytes())
-        && geometry.byte_offset % geometry.byte_size == 0)
+        && geometry.byte_offset % geometry.byte_size == 0
+        && runtime_indices_match(indices, &geometry.elements)
+        && geometry
+            .elements
+            .iter()
+            .all(|element| element.stride % geometry.byte_size == 0))
         .then_some((form, geometry, closed_logical))
 }

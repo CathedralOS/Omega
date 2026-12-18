@@ -267,6 +267,7 @@ pub(crate) fn project(
         },
         Operation::AtomicAccess {
             location,
+            indices: selectors,
             scalar_type,
             field_byte_offset,
             event,
@@ -274,6 +275,7 @@ pub(crate) fn project(
             ..
         } => Kind::AtomicAccess {
             location: location.clone(),
+            indices: indices(selectors)?,
             scalar_type: *scalar_type,
             field_byte_offset: *field_byte_offset,
             event: *event,
@@ -1297,6 +1299,7 @@ mod tests {
             kind: Operation::AtomicAccess {
                 psi_operation: operation,
                 location: location.clone(),
+                indices: Vec::new(),
                 scalar_type: storage,
                 field_byte_offset: 0,
                 event,
@@ -1330,6 +1333,7 @@ mod tests {
                 .kind,
             Kind::AtomicAccess {
                 location,
+                indices: Vec::new(),
                 scalar_type: storage,
                 field_byte_offset: 0,
                 event,

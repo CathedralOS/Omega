@@ -527,6 +527,10 @@ name = "atomic_memory_model"
 path = "tests/runtime/synchronization/atomic_memory_model.rs"
 
 [[test]]
+name = "atomics_stress"
+path = "tests/runtime/synchronization/atomics_stress.rs"
+
+[[test]]
 name = "caller_owned_generators"
 path = "tests/runtime/synchronization/caller_owned_generators.rs"
 
