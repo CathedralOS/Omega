@@ -1760,3 +1760,316 @@ public machine test_pressure_order_unbounded_slices()
     );
     require_true(!over_chain.admitted);
 }
+
+machine fill_unbounded_callee_chain(
+    out_rows: @mutable [|fb|::CalleeRow],
+    idx: u64,
+    count: u64
+)
+    requires count <= out_rows.length && idx <= count && count <= 40u64
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let src: u32 = (idx + 1u64) as u32;
+            let side: u32 = (idx + 40u64) as u32;
+            let dst: u32 = (idx + 2u64) as u32;
+            out_rows[idx] = |fb|::CalleeRow {
+                kind: |po|::KIND_BITWISE_OR_I64,
+                left_use: src,
+                right_use: side,
+                defined_register: dst
+            };
+            fill_unbounded_callee_chain(out_rows, idx + 1u64, count)
+        }
+    }
+}
+
+machine fill_unbounded_feedback_body(
+    out_body: @mutable [|po|::SelectedRow],
+    out_mentions: @mutable [u64],
+    out_origins: @mutable [|fb|::VregOrigin],
+    idx: u64,
+    xor_count: u64
+)
+    requires xor_count >= 2u64 && xor_count <= 40u64 && xor_count + 1u64 <= out_body.length && idx <= xor_count
+    requires xor_count + 40u64 <= out_mentions.length && xor_count + 40u64 <= out_origins.length
+    terminates by xor_count - idx
+{
+    transition idx < xor_count {
+        false -> {},
+        true -> {
+            let def_r: u32 = (idx + 10u64) as u32;
+            let left_r: u32 = match idx == 0u64 {
+                true -> 1u32,
+                false -> (idx + 9u64) as u32
+            };
+            let right_r: u32 = match idx == 0u64 {
+                true -> 3u32,
+                false ->
+                    match idx + 1u64 == xor_count {
+                        true -> 7u32,
+                        false -> 5u32
+                    }
+            };
+            out_body[idx] = |po|::SelectedRow {
+                instruction_id: (100u64 + idx) as u32,
+                kind: |po|::KIND_BITWISE_XOR_I64,
+                left_use: left_r,
+                right_use: right_r,
+                defined_register: def_r,
+                clobber_mask: 0u64,
+                implicit_use_mask: 0u64,
+                is_movable_reduction: true,
+                is_direct_scalar_call: false
+            };
+            let def_u: u64 = def_r as u64;
+            out_mentions[def_u] = 2u64;
+            out_origins[def_u] = |fb|::VregOrigin {
+                is_block_param: false,
+                block_id: 0u32,
+                is_inst_scratch: true,
+                scratch_inst_id: (100u64 + idx) as u32
+            };
+            fill_unbounded_feedback_body(out_body, out_mentions, out_origins, idx + 1u64, xor_count)
+        }
+    }
+}
+
+machine fill_unbounded_edge_copies(
+    out_edge: @mutable [|po|::SelectedRow],
+    idx: u64,
+    count: u64
+)
+    requires count <= out_edge.length && idx <= count && count <= 72u64
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let src_r: u32 = match idx == 0u64 {
+                true -> 0u32,
+                false -> (200u64 + idx - 1u64) as u32
+            };
+            let dst_r: u32 = (200u64 + idx) as u32;
+            out_edge[idx] = |po|::SelectedRow {
+                instruction_id: (500u64 + idx) as u32,
+                kind: |po|::KIND_COPY_I64,
+                left_use: src_r,
+                right_use: |po|::NO_REGISTER,
+                defined_register: dst_r,
+                clobber_mask: 0u64,
+                implicit_use_mask: 0u64,
+                is_movable_reduction: false,
+                is_direct_scalar_call: false
+            };
+            fill_unbounded_edge_copies(out_edge, idx + 1u64, count)
+        }
+    }
+}
+
+machine fill_unbounded_edge_bindings(
+    out_bindings: @mutable [|fb|::EdgeBinding],
+    idx: u64,
+    count: u64
+)
+    requires count <= out_bindings.length && idx <= count && count <= 40u64
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            out_bindings[idx] = match idx + 1u64 == count {
+                true -> |fb|::EdgeBinding { argument: 271u32, parameter: 3u32 },
+                false -> |fb|::EdgeBinding { argument: 999u32, parameter: 99u32 }
+            };
+            fill_unbounded_edge_bindings(out_bindings, idx + 1u64, count)
+        }
+    }
+}
+
+public machine test_feedback_unbounded_caps()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    // 1. Callee serial-work check beyond MAX_CALLEE_REGS (64) and MAX_CALLEE_ROWS (32):
+    // 80 registers, 40 chained OR rows (r1 -> r2 -> ... -> r41).
+    mutable callee_rows: [|fb|::CalleeRow; 40];
+    fill_unbounded_callee_chain(@mutable callee_rows[..], 0u64, 40u64);
+    mutable has_depth: [bool; 80];
+    mutable depths: [u64; 80];
+    // Pre-dirty scratch to verify clear_serial_work_scratch resets state cleanly.
+    has_depth[79u64] = true;
+    depths[79u64] = 99u64;
+    require_true(|po_ep|::po_has_serial_work_with_scratch(
+        1u64,
+        80u64,
+        true,
+        1u32,
+        @callee_rows[..],
+        40u64,
+        true,
+        41u32,
+        @mutable has_depth[..],
+        @mutable depths[..]
+    ));
+    // Reusing the same hot scratch with side param r79 (only used in final OR, depth 1) rejects.
+    require_true(!|po_ep|::po_has_serial_work_with_scratch(
+        1u64,
+        80u64,
+        true,
+        79u32,
+        @callee_rows[..],
+        40u64,
+        true,
+        41u32,
+        @mutable has_depth[..],
+        @mutable depths[..]
+    ));
+    // Legacy fixed-64 wrapper continues to reject 80 regs / 40 rows.
+    require_true(!|fb|::has_serial_work(1u64, 80u64, true, 1u32, @callee_rows[..], 40u64, true, 41u32));
+
+    // 2. Feedback exchange planning beyond MAX_BODY_ROWS (32), MAX_EDGE_ROWS (64),
+    // and MAX_EDGE_BINDINGS (32): 39 XOR rows + 1 scalar call = 40 body rows,
+    // 72 edge CopyI64 rows (r0 -> r200 -> ... -> r271), and 40 edge bindings (match at #39).
+    mutable body: [|po|::SelectedRow; 40];
+    mutable mentions: [u64; 80];
+    mutable origins: [|fb|::VregOrigin; 80];
+    fill_unbounded_feedback_body(@mutable body[..], @mutable mentions[..], @mutable origins[..], 0u64, 39u64);
+    body[39u64] = |po|::SelectedRow {
+        instruction_id: 139u32,
+        kind: |po|::KIND_CALL_SCALAR,
+        left_use: 48u32,
+        right_use: |po|::NO_REGISTER,
+        defined_register: 0u32,
+        clobber_mask: 0u64,
+        implicit_use_mask: 2u64,
+        is_movable_reduction: false,
+        is_direct_scalar_call: true
+    };
+    origins[3u64] = |fb|::VregOrigin {
+        is_block_param: true,
+        block_id: 0u32,
+        is_inst_scratch: false,
+        scratch_inst_id: 0u32
+    };
+    origins[7u64] = |fb|::VregOrigin {
+        is_block_param: true,
+        block_id: 0u32,
+        is_inst_scratch: false,
+        scratch_inst_id: 0u32
+    };
+    mutable edge_rows: [|po|::SelectedRow; 72];
+    fill_unbounded_edge_copies(@mutable edge_rows[..], 0u64, 72u64);
+    mutable bindings: [|fb|::EdgeBinding; 40];
+    fill_unbounded_edge_bindings(@mutable bindings[..], 0u64, 40u64);
+
+    require_true(|po_ep|::po_carried_input_unbounded(@body[..], 40u64, 39u64, @edge_rows[..], 72u64, @bindings[..], 40u64, true) == 3u32);
+    // Legacy carried_input still refuses > 32 bindings / > 64 edge rows.
+    require_true(|fb|::carried_input(@body[..], 40u64, 39u64, @edge_rows[..], 72u64, @bindings[..], 40u64, true) == |po|::NO_REGISTER);
+
+    let plan: |fb|::FeedbackExchangePlan = |po_ep|::po_plan_feedback_exchange_unbounded(
+        @body[..],
+        40u64,
+        @edge_rows[..],
+        72u64,
+        @bindings[..],
+        40u64,
+        true,
+        true,
+        @mentions[..],
+        @origins[..],
+        80u64
+    );
+    require_true(plan.found && plan.first_row == 0u64 && plan.early_operand == 1u8 && plan.last_row == 38u64 && plan.late_operand == 1u8
+        && plan.feedback_reg == 3u32 && plan.independent_reg == 7u32);
+
+    // Legacy plan_feedback_exchange refuses > 32 body rows.
+    let legacy_plan: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
+        @body[..],
+        40u64,
+        @edge_rows[..],
+        72u64,
+        @bindings[..],
+        40u64,
+        true,
+        true,
+        @mentions[..],
+        @origins[..],
+        80u64
+    );
+    require_true(!legacy_plan.found);
+
+    // Negative twin 1: intermediate XOR at row 35 (reg 45) has extra mention -> refused.
+    mentions[45u64] = 3u64;
+    let plan_shared: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange_unbounded(
+        @body[..],
+        40u64,
+        @edge_rows[..],
+        72u64,
+        @bindings[..],
+        40u64,
+        true,
+        true,
+        @mentions[..],
+        @origins[..],
+        80u64
+    );
+    require_true(!plan_shared.found);
+    mentions[45u64] = 2u64;
+
+    // Negative twin 2: non-copy op in edge row 68 breaks carried_input_unbounded -> refused.
+    edge_rows[68u64].kind = |po|::KIND_BITWISE_OR_I64;
+    require_true(|fb|::carried_input_unbounded(@body[..], 40u64, 39u64, @edge_rows[..], 72u64, @bindings[..], 40u64, true) == |po|::NO_REGISTER);
+    let plan_broken_edge: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange_unbounded(
+        @body[..],
+        40u64,
+        @edge_rows[..],
+        72u64,
+        @bindings[..],
+        40u64,
+        true,
+        true,
+        @mentions[..],
+        @origins[..],
+        80u64
+    );
+    require_true(!plan_broken_edge.found);
+    edge_rows[68u64].kind = |po|::KIND_COPY_I64;
+
+    // Negative twin 3: header does not branch to body -> refused.
+    let plan_no_edge: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange_unbounded(
+        @body[..],
+        40u64,
+        @edge_rows[..],
+        72u64,
+        @bindings[..],
+        40u64,
+        false,
+        true,
+        @mentions[..],
+        @origins[..],
+        80u64
+    );
+    require_true(!plan_no_edge.found);
+
+    // Apply exchange on 40-row body and verify re-planning finds no second exchange.
+    require_true(|fb|::apply_feedback_exchange(@mutable body[..], 40u64, plan));
+    require_true(body[0u64].right_use == 7u32 && body[38u64].right_use == 3u32);
+    let plan_after: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange_unbounded(
+        @body[..],
+        40u64,
+        @edge_rows[..],
+        72u64,
+        @bindings[..],
+        40u64,
+        true,
+        true,
+        @mentions[..],
+        @origins[..],
+        80u64
+    );
+    require_true(!plan_after.found);
+}
+

@@ -99,6 +99,90 @@ public machine po_has_serial_work(
     |po_fb|::has_serial_work(block_count, register_count, ids_are_positions, entry_param_reg, rows, row_count, is_return, return_reg)
 }
 
+public machine po_has_serial_work_with_scratch(
+    block_count: u64,
+    register_count: u64,
+    ids_are_positions: bool,
+    entry_param_reg: u32,
+    rows: @[|po_fb|::CalleeRow],
+    row_count: u64,
+    is_return: bool,
+    return_reg: u32,
+    has_depth: @mutable [bool],
+    depths: @mutable [u64]
+) -> bool
+    requires row_count <= rows.length
+    requires register_count <= has_depth.length && register_count <= depths.length
+{
+    |po_fb|::has_serial_work_with_scratch(
+        block_count,
+        register_count,
+        ids_are_positions,
+        entry_param_reg,
+        rows,
+        row_count,
+        is_return,
+        return_reg,
+        has_depth,
+        depths
+    )
+}
+
+public machine po_carried_input_unbounded(
+    body_rows: @[|po_core|::SelectedRow],
+    body_count: u64,
+    call_index: u64,
+    edge_rows: @[|po_core|::SelectedRow],
+    edge_count: u64,
+    bindings: @[|po_fb|::EdgeBinding],
+    binding_count: u64,
+    header_branches_to_body: bool
+) -> u32
+    requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length
+{
+    |po_fb|::carried_input_unbounded(
+        body_rows,
+        body_count,
+        call_index,
+        edge_rows,
+        edge_count,
+        bindings,
+        binding_count,
+        header_branches_to_body
+    )
+}
+
+public machine po_plan_feedback_exchange_unbounded(
+    body_rows: @[|po_core|::SelectedRow],
+    body_count: u64,
+    edge_rows: @[|po_core|::SelectedRow],
+    edge_count: u64,
+    bindings: @[|po_fb|::EdgeBinding],
+    binding_count: u64,
+    header_branches_to_body: bool,
+    callee_has_serial_work: bool,
+    mentions: @[u64],
+    origins: @[|po_fb|::VregOrigin],
+    reg_count: u64
+) -> |po_fb|::FeedbackExchangePlan
+    requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length
+    requires reg_count <= mentions.length && reg_count <= origins.length
+{
+    |po_fb|::plan_feedback_exchange_unbounded(
+        body_rows,
+        body_count,
+        edge_rows,
+        edge_count,
+        bindings,
+        binding_count,
+        header_branches_to_body,
+        callee_has_serial_work,
+        mentions,
+        origins,
+        reg_count
+    )
+}
+
 public machine po_compute_extra_savings(
     single_left: u64,
     single_right: u64,
