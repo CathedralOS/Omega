@@ -808,3 +808,79 @@ public machine test_wired_all_views_and_paths_entrypoints()
     assert_true(|ep|::remap_scalar_value_leaf(7u64, @remap[..], 1u64) == 42u64);
     assert_true(|ep|::remap_scalar_value_leaf(9u64, @remap[..], 1u64) == 9u64);
 }
+
+public machine test_unbounded_primitive_carrier_slices()
+    satisfies Stage05StorageViewsAndPathsTests::run
+    crashes? Trap
+{
+    // 1. Insert 96 distinct scalar keys (> legacy 64 cap) with min-id updates across 16 -> 64 -> 128 -> 256 growth.
+    mutable st: |storage_metadata_and_paths|::PrimitiveCarrierSliceState = |ep|::primitive_carrier_slice_empty();
+    mutable entries: [|storage_metadata_and_paths|::PrimitiveCarrierEntry; 96] = zero_value::<[|storage_metadata_and_paths|::PrimitiveCarrierEntry; 96]>();
+    mutable slots: [u32; 256] = zero_value::<[u32; 256]>();
+    insert_96_carriers(@mutable st, @mutable entries[..], @mutable slots[..], 0u64, 96u64);
+    assert_true(st.entry_count == 96u64 && st.use_slots && st.active_slots == 256u64);
+    verify_96_carriers(@st, @entries[..], @slots[..], 0u64, 96u64);
+    assert_true(!|ep|::primitive_carrier_get_slices(@st, @entries[..], @slots[..], 9999u64).found);
+
+    // Updating an existing key at full capacity succeeds and lowers the carrier_type_id.
+    assert_true(|ep|::primitive_carrier_record_min_slices(@mutable st, @mutable entries[..], @mutable slots[..], 10u64 + 75u64, 7u64));
+    let lowered: |storage_metadata_and_paths|::PrimitiveCarrierLookup = |ep|::primitive_carrier_get_slices(@st, @entries[..], @slots[..], 85u64);
+    assert_true(lowered.found && lowered.carrier_type_id == 7u64 && st.entry_count == 96u64);
+
+    // Inserting a 97th distinct key fails closed without mutating state.
+    assert_true(!|ep|::primitive_carrier_record_min_slices(@mutable st, @mutable entries[..], @mutable slots[..], 9999u64, 1u64));
+    assert_true(st.entry_count == 96u64 && !|ep|::primitive_carrier_get_slices(@st, @entries[..], @slots[..], 9999u64).found);
+
+    // 2. Undersized slot slice fails closed on spill past 16 without mutating state.
+    mutable small_st: |storage_metadata_and_paths|::PrimitiveCarrierSliceState = |ep|::primitive_carrier_slice_empty();
+    mutable small_entries: [|storage_metadata_and_paths|::PrimitiveCarrierEntry; 20] = zero_value::<[|storage_metadata_and_paths|::PrimitiveCarrierEntry; 20]>();
+    mutable tiny_slots: [u32; 16] = zero_value::<[u32; 16]>();
+    insert_96_carriers(@mutable small_st, @mutable small_entries[..], @mutable tiny_slots[..], 0u64, 16u64);
+    assert_true(small_st.entry_count == 16u64 && !small_st.use_slots);
+    assert_true(!|ep|::primitive_carrier_record_min_slices(@mutable small_st, @mutable small_entries[..], @mutable tiny_slots[..], 999u64, 5u64));
+    assert_true(small_st.entry_count == 16u64 && !small_st.use_slots);
+
+    machine insert_96_carriers(
+        state: @mutable |storage_metadata_and_paths|::PrimitiveCarrierSliceState,
+        ents: @mutable [|storage_metadata_and_paths|::PrimitiveCarrierEntry],
+        slts: @mutable [u32],
+        i: u64,
+        n: u64
+    )
+        requires n <= 96u64 && i <= n
+        crashes? Trap
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                let k: u64 = 10u64 + i;
+                assert_true(|ep|::primitive_carrier_record_min_slices(state, ents, slts, k, 200u64 + i));
+                assert_true(|ep|::primitive_carrier_record_min_slices(state, ents, slts, k, 50u64 + i));
+                assert_true(|ep|::primitive_carrier_record_min_slices(state, ents, slts, k, 300u64 + i));
+                insert_96_carriers(state, ents, slts, i + 1u64, n)
+            }
+        }
+    }
+
+    machine verify_96_carriers(
+        state: @|storage_metadata_and_paths|::PrimitiveCarrierSliceState,
+        ents: @[|storage_metadata_and_paths|::PrimitiveCarrierEntry],
+        slts: @[u32],
+        i: u64,
+        n: u64
+    )
+        requires n <= 96u64 && i <= n
+        crashes? Trap
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                let got: |storage_metadata_and_paths|::PrimitiveCarrierLookup = |ep|::primitive_carrier_get_slices(state, ents, slts, 10u64 + i);
+                assert_true(got.found && got.carrier_type_id == 50u64 + i);
+                verify_96_carriers(state, ents, slts, i + 1u64, n)
+            }
+        }
+    }
+}

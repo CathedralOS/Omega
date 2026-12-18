@@ -114,3 +114,27 @@ public machine primitive_carrier_get(
 ) -> |smp|::PrimitiveCarrierLookup {
     |smp|::primitive_carrier_get(table, scalar_key)
 }
+
+public machine primitive_carrier_slice_empty(
+) -> |smp|::PrimitiveCarrierSliceState {
+    |smp|::primitive_carrier_slice_empty()
+}
+
+public machine primitive_carrier_record_min_slices(
+    state: @mutable |smp|::PrimitiveCarrierSliceState,
+    entries: @mutable [|smp|::PrimitiveCarrierEntry],
+    slots: @mutable [u32],
+    scalar_key: u64,
+    carrier_type_id: u64
+) -> bool {
+    |smp|::primitive_carrier_record_min_slices(state, entries, slots, scalar_key, carrier_type_id)
+}
+
+public machine primitive_carrier_get_slices(
+    state: @|smp|::PrimitiveCarrierSliceState,
+    entries: @[|smp|::PrimitiveCarrierEntry],
+    slots: @[u32],
+    scalar_key: u64
+) -> |smp|::PrimitiveCarrierLookup {
+    |smp|::primitive_carrier_get_slices(state, entries, slots, scalar_key)
+}
