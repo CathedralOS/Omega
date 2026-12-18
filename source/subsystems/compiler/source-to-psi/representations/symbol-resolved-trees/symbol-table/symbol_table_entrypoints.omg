@@ -89,6 +89,55 @@ public machine symt_source_selection_includes(
     |ssel|::source_selection_includes(sel, source_id)
 }
 
+public machine symt_source_map_slice_meta_init(
+    selection_kind: u8
+) -> |ssel|::SourceMapSliceMeta {
+    |ssel|::source_map_slice_meta_init(selection_kind)
+}
+
+public machine symt_source_selection_includes_slice(
+    selection_kind: u8,
+    flags: @[bool],
+    flag_len: u64,
+    source_id: u32
+) -> bool {
+    |ssel|::source_selection_includes_slice(selection_kind, flags, flag_len, source_id)
+}
+
+public machine symt_source_map_push_file_slices(
+    meta: @mutable |ssel|::SourceMapSliceMeta,
+    files: @mutable [|ssel|::SourceFileRow],
+    flags: @mutable [bool],
+    origin: u8,
+    digest_tag: u64,
+    content_hash: u64,
+    selected: bool
+) -> bool {
+    |ssel|::source_map_push_file_slices(meta, files, flags, origin, digest_tag, content_hash, selected)
+}
+
+public machine symt_source_map_retains_prefix_slices(
+    backing_files: @[|ssel|::SourceFileRow],
+    backing_len: u64,
+    candidate_files: @[|ssel|::SourceFileRow],
+    candidate_len: u64
+) -> bool {
+    |ssel|::source_map_retains_prefix_slices(backing_files, backing_len, candidate_files, candidate_len)
+}
+
+public machine symt_build_selected_toolchain_identities_slices(
+    files: @[|ssel|::SourceFileRow],
+    file_len: u64,
+    selection_kind: u8,
+    flags: @[bool],
+    flag_len: u64,
+    out_entries: @mutable [|ssel|::SelectedToolchainEntry]
+) -> |ssel|::ToolchainBuildSliceResult
+    ensures result.len <= out_entries.length
+{
+    |ssel|::build_selected_toolchain_identities_slices(files, file_len, selection_kind, flags, flag_len, out_entries)
+}
+
 // 5. source_tables.omg
 public machine symt_sdt_init_default(
     tbl: @mutable |st|::SemanticDomainTable

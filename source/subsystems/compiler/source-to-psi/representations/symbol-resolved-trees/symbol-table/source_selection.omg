@@ -72,6 +72,165 @@ public data SelectedToolchainList {
     entries: [SelectedToolchainEntry; 64];
 }
 
+public data SourceMapSliceMeta [copy] {
+    file_len: u64;
+    selection_kind: u8;
+    flag_len: u64;
+}
+
+public data ToolchainBuildSliceResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+public machine source_map_slice_meta_init(
+    selection_kind: u8
+) -> SourceMapSliceMeta {
+    SourceMapSliceMeta {
+        file_len: 0u64,
+        selection_kind: selection_kind,
+        flag_len: 0u64
+    }
+}
+
+public machine source_selection_includes_slice(
+    selection_kind: u8,
+    flags: @[bool],
+    flag_len: u64,
+    source_id: u32
+) -> bool {
+    match selection_kind == SEL_ALL {
+        true -> true,
+        false -> {
+            let idx: u64 = source_id as u64;
+            match flag_len <= flags.length && idx < flag_len {
+                true -> flags[idx],
+                false -> false
+            }
+        }
+    }
+}
+
+public machine source_map_push_file_slices(
+    meta: @mutable SourceMapSliceMeta,
+    files: @mutable [SourceFileRow],
+    flags: @mutable [bool],
+    origin: u8,
+    digest_tag: u64,
+    content_hash: u64,
+    selected: bool
+) -> bool {
+    let idx: u64 = meta.file_len;
+    let flags_ok: bool = meta.selection_kind != SEL_EXPLICIT || idx < flags.length;
+    match idx < files.length && idx <= 4294967295u64 && flags_ok {
+        false -> false,
+        true -> {
+            files[idx] = SourceFileRow {
+                source_id: idx as u32,
+                origin: origin,
+                digest_tag: digest_tag,
+                content_hash: content_hash
+            };
+            meta.file_len = idx + 1u64;
+            match meta.selection_kind == SEL_EXPLICIT && idx < flags.length {
+                true -> {
+                    flags[idx] = selected;
+                    meta.flag_len = idx + 1u64;
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+}
+
+// Verifies that `candidate_files[0..candidate_len]` retains `backing_files[0..backing_len]`.
+public machine source_map_retains_prefix_slices(
+    backing_files: @[SourceFileRow],
+    backing_len: u64,
+    candidate_files: @[SourceFileRow],
+    candidate_len: u64
+) -> bool {
+    match backing_len <= backing_files.length && candidate_len <= candidate_files.length && candidate_len >= backing_len {
+        false -> false,
+        true -> check(backing_files, candidate_files, 0u64, backing_len)
+    }
+
+    machine check(
+        b: @[SourceFileRow],
+        c: @[SourceFileRow],
+        i: u64,
+        lim: u64
+    ) -> bool
+        requires i <= lim && lim <= b.length && lim <= c.length
+        terminates by lim - i
+    {
+        transition i < lim {
+            true -> {
+                let bf: SourceFileRow = b[i];
+                let cf: SourceFileRow = c[i];
+                let same: bool = bf.source_id == cf.source_id && bf.origin == cf.origin && bf.digest_tag == cf.digest_tag && bf.content_hash == cf.content_hash;
+                transition same {
+                    true -> check(b, c, i + 1u64, lim),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Collects selected toolchain file identities in ascending `source_id` order into
+// caller-owned `out_entries`, failing closed (`ok == false`) on overflow or invalid lengths.
+public machine build_selected_toolchain_identities_slices(
+    files: @[SourceFileRow],
+    file_len: u64,
+    selection_kind: u8,
+    flags: @[bool],
+    flag_len: u64,
+    out_entries: @mutable [SelectedToolchainEntry]
+) -> ToolchainBuildSliceResult
+    ensures result.len <= out_entries.length
+{
+    match file_len <= files.length && (selection_kind != SEL_EXPLICIT || flag_len <= flags.length) {
+        false -> ToolchainBuildSliceResult { ok: false, len: 0u64 },
+        true -> scan(files, file_len, selection_kind, flags, flag_len, 0u64, 0u64, out_entries)
+    }
+
+    machine scan(
+        files: @[SourceFileRow],
+        n: u64,
+        selection_kind: u8,
+        flags: @[bool],
+        flag_len: u64,
+        i: u64,
+        written: u64,
+        dst: @mutable [SelectedToolchainEntry]
+    ) -> ToolchainBuildSliceResult
+        requires i <= n && n <= files.length && written <= dst.length
+        ensures result.len <= dst.length
+        terminates by n - i
+    {
+        transition i < n {
+            false -> ToolchainBuildSliceResult { ok: true, len: written },
+            true -> {
+                let row: SourceFileRow = files[i];
+                match row.origin == ORIGIN_TOOLCHAIN && source_selection_includes_slice(selection_kind, flags, flag_len, row.source_id) {
+                    false -> scan(files, n, selection_kind, flags, flag_len, i + 1u64, written, dst),
+                    true ->
+                        match written < dst.length {
+                            false -> ToolchainBuildSliceResult { ok: false, len: written },
+                            true -> {
+                                dst[written] = SelectedToolchainEntry { source_id: row.source_id, digest_tag: row.digest_tag };
+                                scan(files, n, selection_kind, flags, flag_len, i + 1u64, written + 1u64, dst)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
 public machine source_map_init(
     map: @mutable SourceMapTable,
     selection_kind: u8
@@ -85,16 +244,11 @@ public machine source_selection_includes(
     sel: @SourceSelection,
     source_id: u32
 ) -> bool {
-    match sel.kind == SEL_ALL {
-        true -> true,
-        _ -> {
-            let idx: u64 = source_id as u64;
-            match idx < sel.flag_len && idx < SRC_MAX_FILES {
-                true -> sel.flags[idx],
-                _ -> false
-            }
-        }
-    }
+    let lim: u64 = match sel.flag_len <= SRC_MAX_FILES {
+        true -> sel.flag_len,
+        false -> SRC_MAX_FILES
+    };
+    source_selection_includes_slice(sel.kind, @sel.flags[..], lim, source_id)
 }
 
 public machine source_map_push_file(
@@ -104,27 +258,23 @@ public machine source_map_push_file(
     content_hash: u64,
     selected: bool
 ) -> bool {
-    let idx: u64 = map.file_len;
-    match idx < SRC_MAX_FILES {
-        false -> false,
-        true -> {
-            map.files[idx] = SourceFileRow {
-                source_id: idx as u32,
-                origin: origin,
-                digest_tag: digest_tag,
-                content_hash: content_hash
-            };
-            map.file_len = idx + 1u64;
-            match map.selection.kind == SEL_EXPLICIT {
-                true -> {
-                    map.selection.flags[idx] = selected;
-                    map.selection.flag_len = idx + 1u64;
-                },
-                _ -> {}
-            };
-            true
-        }
-    }
+    mutable meta: SourceMapSliceMeta = SourceMapSliceMeta {
+        file_len: map.file_len,
+        selection_kind: map.selection.kind,
+        flag_len: map.selection.flag_len
+    };
+    let ok: bool = source_map_push_file_slices(
+        @mutable meta,
+        @mutable map.files[..],
+        @mutable map.selection.flags[..],
+        origin,
+        digest_tag,
+        content_hash,
+        selected
+    );
+    map.file_len = meta.file_len;
+    map.selection.flag_len = meta.flag_len;
+    ok
 }
 
 // Verifies that `candidate` retains `backing`'s file coordinate prefix (matching `retains_source_storage`).
@@ -140,33 +290,7 @@ public machine source_map_retains_prefix(
         true -> candidate.file_len,
         _ -> SRC_MAX_FILES
     };
-    transition c_len >= b_len {
-        false -> false,
-        true -> check(backing, candidate, 0u64, b_len)
-    }
-
-    machine check(
-        b: @SourceMapTable,
-        c: @SourceMapTable,
-        i: u64,
-        lim: u64
-    ) -> bool
-        requires i <= lim && lim <= SRC_MAX_FILES
-        terminates by lim - i
-    {
-        transition i < lim {
-            true -> {
-                let bf: SourceFileRow = b.files[i];
-                let cf: SourceFileRow = c.files[i];
-                let same: bool = bf.source_id == cf.source_id && bf.origin == cf.origin && bf.digest_tag == cf.digest_tag && bf.content_hash == cf.content_hash;
-                transition same {
-                    true -> check(b, c, i + 1u64, lim),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
+    source_map_retains_prefix_slices(@backing.files[..], b_len, @candidate.files[..], c_len)
 }
 
 // Collects selected toolchain file identities in ascending `source_id` order (already sorted
@@ -175,41 +299,21 @@ public machine build_selected_toolchain_identities(
     map: @SourceMapTable,
     out: @mutable SelectedToolchainList
 ) {
-    out.len = 0u64;
     let lim: u64 = match map.file_len <= SRC_MAX_FILES {
         true -> map.file_len,
         _ -> SRC_MAX_FILES
     };
-    scan(map, 0u64, lim, out)
-
-    machine scan(
-        m: @SourceMapTable,
-        i: u64,
-        n: u64,
-        dst: @mutable SelectedToolchainList
-    )
-        requires i <= n && n <= SRC_MAX_FILES
-        terminates by n - i
-    {
-        transition i < n {
-            true -> {
-                let row: SourceFileRow = m.files[i];
-                match row.origin == ORIGIN_TOOLCHAIN && source_selection_includes(@m.selection, row.source_id) {
-                    true -> {
-                        let olen: u64 = dst.len;
-                        match olen < SRC_MAX_FILES {
-                            true -> {
-                                dst.entries[olen] = SelectedToolchainEntry { source_id: row.source_id, digest_tag: row.digest_tag };
-                                dst.len = olen + 1u64;
-                            },
-                            _ -> {}
-                        };
-                    },
-                    _ -> {}
-                };
-                scan(m, i + 1u64, n, dst)
-            },
-            _ -> {}
-        }
-    }
+    let flim: u64 = match map.selection.flag_len <= SRC_MAX_FILES {
+        true -> map.selection.flag_len,
+        _ -> SRC_MAX_FILES
+    };
+    let res: ToolchainBuildSliceResult = build_selected_toolchain_identities_slices(
+        @map.files[..],
+        lim,
+        map.selection.kind,
+        @map.selection.flags[..],
+        flim,
+        @mutable out.entries[..]
+    );
+    out.len = res.len;
 }
