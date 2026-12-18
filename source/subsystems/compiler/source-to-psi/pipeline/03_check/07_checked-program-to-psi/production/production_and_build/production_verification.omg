@@ -655,36 +655,36 @@ machine sort_and_dedup_u32_slice(
     machine sift_down(
         slots: @mutable [u32],
         root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires heap_len <= slots.length && root < heap_len
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_len - root) - 1u64;
+        transition root < remaining_after_root {
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                let right: u64 = left + 1u64;
-                let best_left: u64 = match left < heap_len {
-                    true -> match slots[root] < slots[left] {
-                        true -> left,
-                        false -> root
-                    },
+                let tail_count: u64 = remaining_after_root - root;
+                let left: u64 = heap_len - tail_count;
+                let best_left: u64 = match slots[root] < slots[left] {
+                    true -> left,
                     false -> root
                 };
-                let best: u64 = match right < heap_len {
-                    true -> match slots[best_left] < slots[right] {
-                        true -> right,
-                        false -> best_left
+                let best: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right: u64 = heap_len - (tail_count - 1u64);
+                        match slots[best_left] < slots[right] {
+                            true -> right,
+                            false -> best_left
+                        }
                     },
                     false -> best_left
                 };
-                match best != root {
+                match best != root && best < heap_len && heap_len - best < heap_len - root {
                     true -> {
                         let tmp: u32 = slots[root];
                         slots[root] = slots[best];
                         slots[best] = tmp;
-                        sift_down(slots, best, heap_len, steps_remaining - 1u64)
+                        sift_down(slots, best, heap_len)
                     },
                     false -> {}
                 }
@@ -704,7 +704,7 @@ machine sort_and_dedup_u32_slice(
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
-                sift_down(slots, parent, limit, 64u64);
+                sift_down(slots, parent, limit);
                 heapify(slots, parent, limit)
             },
             false -> {}
@@ -724,7 +724,7 @@ machine sort_and_dedup_u32_slice(
                 let tmp: u32 = slots[0u64];
                 slots[0u64] = slots[last];
                 slots[last] = tmp;
-                sift_down(slots, 0u64, last, 64u64);
+                sift_down(slots, 0u64, last);
                 extract(slots, last)
             },
             false -> {}
@@ -1105,14 +1105,7 @@ public machine verify_requirement_review(
     transition is_known_trait_signature == false {
         true -> RequirementReviewResult { status: PRODUCTION_ERR_REVIEW_FOREIGN, metadata_digest: 0u64 },
         false -> {
-            let start_index: u64 = lower_bound_review(
-                sorted_reviews,
-                declaration_arena_index,
-                declaration_generation,
-                0u64,
-                sorted_reviews.length,
-                sorted_reviews.length
-            );
+            let start_index: u64 = lower_bound_review(sorted_reviews, declaration_arena_index, declaration_generation, 0u64, sorted_reviews.length);
             transition start_index >= sorted_reviews.length {
                 true -> RequirementReviewResult { status: PRODUCTION_ERR_REVIEW_ABSENT, metadata_digest: 0u64 },
                 false -> {
@@ -1138,23 +1131,32 @@ public machine verify_requirement_review(
         reviews: @[RequirementReviewRow],
         target_arena_index: u32,
         target_generation: u32,
-        low: u64,
-        high: u64,
-        remaining_steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        terminates by remaining_steps
+        requires low_index <= reviews.length
+        requires remaining_span <= reviews.length - low_index
+        terminates by remaining_span
     {
-        transition low >= high || remaining_steps == 0u64 {
-            true -> low,
+        transition remaining_span == 0u64 {
+            true -> low_index,
             false -> {
-                let midpoint: u64 = low + ((high - low) / 2u64);
-                transition midpoint >= reviews.length {
-                    true -> low,
-                    false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span <= reviews.length - low_index {
+                    false -> low_index,
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
                         let row: RequirementReviewRow = reviews[midpoint];
                         transition review_key_is_less(row.declaration_arena_index, row.declaration_generation, target_arena_index, target_generation) {
-                            true -> lower_bound_review(reviews, target_arena_index, target_generation, midpoint + 1u64, high, remaining_steps - 1u64),
-                            false -> lower_bound_review(reviews, target_arena_index, target_generation, low, midpoint, remaining_steps - 1u64)
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                let next_span: u64 = (remaining_span - half_span) - 1u64;
+                                match next_low <= reviews.length && next_span <= reviews.length - next_low && next_span < remaining_span {
+                                    true -> lower_bound_review(reviews, target_arena_index, target_generation, next_low, next_span),
+                                    false -> next_low
+                                }
+                            },
+                            false -> lower_bound_review(reviews, target_arena_index, target_generation, low_index, half_span)
                         }
                     }
                 }
@@ -1198,31 +1200,40 @@ machine find_unsafe_atom(
     sorted_unsafe_identities: @[UnsafeServiceIdentityRow],
     target_identity: u64
 ) -> u32 {
-    search_loop(sorted_unsafe_identities, target_identity, 0u64, sorted_unsafe_identities.length, sorted_unsafe_identities.length)
+    search_loop(sorted_unsafe_identities, target_identity, 0u64, sorted_unsafe_identities.length)
 
     machine search_loop(
         identities: @[UnsafeServiceIdentityRow],
         identity: u64,
-        low: u64,
-        high: u64,
-        remaining_steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u32
-        terminates by remaining_steps
+        requires low_index <= identities.length
+        requires remaining_span <= identities.length - low_index
+        terminates by remaining_span
     {
-        transition low >= high || remaining_steps == 0u64 {
+        transition remaining_span == 0u64 {
             true -> ABSENT_INDEX,
             false -> {
-                let midpoint: u64 = low + ((high - low) / 2u64);
-                transition midpoint >= identities.length {
-                    true -> ABSENT_INDEX,
-                    false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span <= identities.length - low_index {
+                    false -> ABSENT_INDEX,
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
                         let entry: UnsafeServiceIdentityRow = identities[midpoint];
                         transition entry.service_identity == identity {
                             true -> entry.unsafe_atom_code,
                             false -> {
                                 transition entry.service_identity < identity {
-                                    true -> search_loop(identities, identity, midpoint + 1u64, high, remaining_steps - 1u64),
-                                    false -> search_loop(identities, identity, low, midpoint, remaining_steps - 1u64)
+                                    true -> {
+                                        let next_low: u64 = midpoint + 1u64;
+                                        let next_span: u64 = (remaining_span - half_span) - 1u64;
+                                        match next_low <= identities.length && next_span <= identities.length - next_low && next_span < remaining_span {
+                                            true -> search_loop(identities, identity, next_low, next_span),
+                                            false -> ABSENT_INDEX
+                                        }
+                                    },
+                                    false -> search_loop(identities, identity, low_index, half_span)
                                 }
                             }
                         }

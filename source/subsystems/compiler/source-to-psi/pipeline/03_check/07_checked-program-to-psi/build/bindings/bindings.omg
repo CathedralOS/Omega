@@ -172,43 +172,40 @@ public machine compare_call_site(
 machine sift_down_call_sites(
     sites: @mutable [BuildCallSite],
     heap_length: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_length <= sites.length
     requires root_index < heap_length
-    terminates by steps_remaining
+    terminates by heap_length - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_length && left_child < sites.length {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_length - tail_count;
+            let largest_with_left: u64 = match compare_call_site(sites[left_child], sites[root_index]) == ORDER_GREATER {
+                true -> left_child,
+                false -> root_index
+            };
+            let largest_index: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match compare_call_site(sites[left_child], sites[root_index]) == ORDER_GREATER {
-                        true -> left_child,
-                        false -> root_index
-                    };
-                    let largest_index: u64 = match right_child < heap_length && right_child < sites.length {
-                        true ->
-                            match compare_call_site(sites[right_child], sites[largest_with_left]) == ORDER_GREATER {
-                                true -> right_child,
-                                false -> largest_with_left
-                            },
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
+                    match compare_call_site(sites[right_child], sites[largest_with_left]) == ORDER_GREATER {
+                        true -> right_child,
                         false -> largest_with_left
-                    };
-                    match largest_index == root_index {
-                        true -> {},
-                        false -> {
-                            let saved_root: BuildCallSite = sites[root_index];
-                            sites[root_index] = sites[largest_index];
-                            sites[largest_index] = saved_root;
-                            sift_down_call_sites(sites, heap_length, largest_index, steps_remaining - 1u64)
-                        }
                     }
-                }
+                },
+                false -> largest_with_left
+            };
+            match largest_index != root_index && largest_index < heap_length && heap_length - largest_index < heap_length - root_index {
+                true -> {
+                    let saved_root: BuildCallSite = sites[root_index];
+                    sites[root_index] = sites[largest_index];
+                    sites[largest_index] = saved_root;
+                    sift_down_call_sites(sites, heap_length, largest_index)
+                },
+                false -> {}
             }
         }
     }
@@ -227,7 +224,7 @@ machine build_call_sites_heap(
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_call_sites(sites, heap_length, root_index, 64u64);
+            sift_down_call_sites(sites, heap_length, root_index);
             build_call_sites_heap(sites, heap_length, root_index)
         }
     }
@@ -247,7 +244,7 @@ machine extract_call_sites_heap(
             let top_site: BuildCallSite = sites[0u64];
             sites[0u64] = sites[last_index];
             sites[last_index] = top_site;
-            sift_down_call_sites(sites, last_index, 0u64, 64u64);
+            sift_down_call_sites(sites, last_index, 0u64);
             extract_call_sites_heap(sites, last_index)
         }
     }

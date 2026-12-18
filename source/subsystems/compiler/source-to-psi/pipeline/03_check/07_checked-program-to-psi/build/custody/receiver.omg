@@ -220,29 +220,36 @@ public machine source_receiver(
 machine bsearch_structural_type_loop(
     types: @[StructuralTypeRow],
     target_id: u64,
-    lo: u64,
-    hi: u64,
-    steps: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> FoundIndex
-    requires lo <= hi
-    requires hi <= types.length
+    requires low_index <= types.length
+    requires remaining_span <= types.length - low_index
     ensures result.found == false || result.index < types.length
-    terminates by steps
+    terminates by remaining_span
 {
-    match lo == hi || steps == 0u64 {
+    match remaining_span == 0u64 {
         true -> FoundIndex { found: false, index: 0u64 },
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match lo <= mid && mid < hi {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= types.length - low_index {
                 false -> FoundIndex { found: false, index: 0u64 },
                 true -> {
+                    let mid: u64 = low_index + half_span;
                     let row_id: u64 = types[mid].structural_type_id;
                     match row_id == target_id {
                         true -> FoundIndex { found: true, index: mid },
                         false ->
                             match row_id < target_id {
-                                true -> bsearch_structural_type_loop(types, target_id, mid + 1u64, hi, steps - 1u64),
-                                false -> bsearch_structural_type_loop(types, target_id, lo, mid, steps - 1u64)
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = (remaining_span - half_span) - 1u64;
+                                    match next_low <= types.length && next_span <= types.length - next_low && next_span < remaining_span {
+                                        true -> bsearch_structural_type_loop(types, target_id, next_low, next_span),
+                                        false -> FoundIndex { found: false, index: 0u64 }
+                                    }
+                                },
+                                false -> bsearch_structural_type_loop(types, target_id, low_index, half_span)
                             }
                     }
                 }
@@ -264,10 +271,10 @@ public machine find_structural_type_idx(
             let dense_idx: u64 = target_id - 1u64;
             match types[dense_idx].structural_type_id == target_id {
                 true -> FoundIndex { found: true, index: dense_idx },
-                false -> bsearch_structural_type_loop(types, target_id, 0u64, types.length, types.length)
+                false -> bsearch_structural_type_loop(types, target_id, 0u64, types.length)
             }
         },
-        false -> bsearch_structural_type_loop(types, target_id, 0u64, types.length, types.length)
+        false -> bsearch_structural_type_loop(types, target_id, 0u64, types.length)
     }
 }
 
