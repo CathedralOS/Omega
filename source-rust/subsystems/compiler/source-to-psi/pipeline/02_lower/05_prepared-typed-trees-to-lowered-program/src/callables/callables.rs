@@ -314,6 +314,32 @@ impl CallableNamespace {
             // A callable type's progress premises are its contract's
             // (termination.md, "Opaque progress profiles").
             let mut envelope = services.envelope(context, &contract.envelope)?;
+            if envelope.service_reach.is_empty()
+                && let crate::Ceiling::Authored(ref reaches) = contract.signature.reaches
+                && !reaches.is_empty()
+            {
+                envelope.service_reach = reaches.clone();
+                envelope.service_reach.sort_unstable();
+                envelope.service_reach.dedup();
+            }
+            if envelope.invocations.is_empty()
+                && let crate::Ceiling::Authored(ref invokes) = contract.signature.invokes
+                && !invokes.is_empty()
+            {
+                envelope.invocations = invokes
+                    .iter()
+                    .copied()
+                    .map(semantic_vocabulary::SynchronousInvocation::Service)
+                    .collect();
+                envelope.invocations.sort_unstable();
+                envelope.invocations.dedup();
+            }
+            if !envelope.suspends && contract.signature.operational.suspension == Some(true) {
+                envelope.suspends = true;
+            }
+            if !envelope.blocks && contract.signature.operational.blocking == Some(true) {
+                envelope.blocks = true;
+            }
             progress_termination(
                 &header.parameter_order,
                 &header.structural_parameters,

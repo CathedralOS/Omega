@@ -6900,3 +6900,89 @@ public machine main() -> u64 {
         "expected postcondition refusal for mixed sum match negative twin"
     );
 }
+
+#[test]
+fn callable_contract_publishes_service_reach_and_conformance_infers_empty_reach() {
+    let valid_source = r#"
+public boundary trait Journal {
+    machine note(value: u64) -> u64
+    ensures result == value
+    reaches Journal;
+}
+
+InlineJournal satisfies Journal {
+    machine note(value: u64) -> u64 ensures result == value { value }
+}
+
+data SourceGet = machine(value: u64) -> u64
+    requires value == 100u64
+    ensures result >= 100u64
+    reaches Journal;
+
+trait Source {
+    machine get(value: u64) -> u64
+    requires value == 100u64
+    ensures result >= 100u64
+    reaches Journal;
+}
+
+JournaledSource satisfies Source {
+    machine get(value: u64) -> u64
+    requires value == 100u64
+    ensures result >= 100u64
+    reaches Journal
+    {
+        let noted: u64 = Journal::note(value);
+        noted + 1u64
+    }
+}
+
+QuietSource satisfies Source {
+    machine get(value: u64) -> u64
+    requires value == 100u64
+    ensures result >= 100u64
+    { value }
+}
+
+public machine observe(value: u64) -> u64
+requires value == 100u64
+ensures result >= 100u64
+reaches none
+{
+    let selected: SourceGet = QuietSource::get;
+    selected(value)
+}
+
+public machine main() -> bool {
+    observe(100u64) == 100u64
+}
+"#;
+    assert!(
+        check_additive_pipeline(valid_source).is_ok(),
+        "non-reaching conformance selected into reaching callable contract must pass under `reaches none`: {:?}",
+        check_additive_pipeline(valid_source).err()
+    );
+
+    // Negative twin 1: selecting JournaledSource::get under `reaches none` must fail closed.
+    let invalid_caller = valid_source.replace(
+        "let selected: SourceGet = QuietSource::get;",
+        "let selected: SourceGet = JournaledSource::get;",
+    );
+    assert!(
+        check_additive_pipeline(&invalid_caller).is_err(),
+        "JournaledSource::get called under `reaches none` must fail closed"
+    );
+
+    // Negative twin 2: selecting JournaledSource::get into a `reaches none` callable contract
+    // must fail closed on the callable service ceiling.
+    let invalid_ceiling = valid_source
+        .replace("reaches Journal;", "reaches none;")
+        .replace(
+            "let selected: SourceGet = QuietSource::get;",
+            "let selected: SourceGet = JournaledSource::get;",
+        );
+    assert!(
+        check_additive_pipeline(&invalid_ceiling).is_err(),
+        "selected machine exceeding callable contract service ceiling must fail closed"
+    );
+}

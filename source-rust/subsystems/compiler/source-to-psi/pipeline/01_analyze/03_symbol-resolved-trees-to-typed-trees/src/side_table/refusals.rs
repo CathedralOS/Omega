@@ -14,7 +14,7 @@ pub(super) struct ReceivingContext<'a> {
 }
 
 impl ReceivingContext<'_> {
-    fn describe(&self, mut reason: String) -> String {
+    pub(super) fn describe(&self, mut reason: String) -> String {
         use std::fmt::Write;
         if let Some(name) = self.local {
             let state = if self.state.is_empty() {

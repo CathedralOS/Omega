@@ -3586,6 +3586,15 @@ fn lower_from_side_tables_internal(
                 }),
         )
         .chain(
+            elaboration
+                .module
+                .execution
+                .callables
+                .contracts
+                .iter()
+                .flat_map(|contract| contract.envelope.service_reach.iter().copied()),
+        )
+        .chain(
             machine_envelopes
                 .iter()
                 .flatten()
