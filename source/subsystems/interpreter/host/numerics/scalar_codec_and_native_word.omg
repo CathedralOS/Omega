@@ -495,7 +495,7 @@ public machine decode_scalar_bytes(
     reaches none
 {
     let ext: CodecExtentResult = closed_scalar_extent(storage);
-    match !ext.ok || !logical.is_closed || bytes.length != ext.byte_extent {
+    match !ext.ok || !logical.is_closed || bytes.length != ext.byte_extent || bytes.length == 0u64 || bytes.length > 16u64 {
         true -> invalid_decode_result(),
         false ->
             match storage.kind == CODEC_SCALAR_BOOL && logical.kind == CODEC_SCALAR_BOOL {

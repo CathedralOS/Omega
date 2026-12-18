@@ -416,7 +416,7 @@ machine push_targets(
     terminates by len - offset
     reaches none
 {
-    match offset == len {
+    transition offset >= len {
         true -> sp,
         false -> {
             let target_id: u64 = targets[start + offset];
@@ -424,7 +424,7 @@ machine push_targets(
             let next_sp: u64 = match slot < body_count {
                 false -> sp,
                 true ->
-                    match live_flags[slot] || sp == worklist.length {
+                    match live_flags[slot] || sp >= worklist.length {
                         true -> sp,
                         false -> {
                             live_flags[slot] = true;
