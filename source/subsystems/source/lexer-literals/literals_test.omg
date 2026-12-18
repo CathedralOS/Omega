@@ -1,4 +1,4 @@
-use lexer_literals_entrypoints.omg as entry;
+use lexer_literals.omg as entry;
 use numbers.omg;
 use quoted_bytes.omg as qb;
 

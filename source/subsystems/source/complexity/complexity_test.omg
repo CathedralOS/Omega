@@ -3,7 +3,7 @@ use lengths_and_summaries.omg as ls;
 use inputs_and_estimate.omg as ie;
 use paths.omg;
 use report.omg;
-use complexity_entrypoints.omg as cep;
+use complexity.omg as cep;
 
 public trait SourceComplexityTests {
     machine run()

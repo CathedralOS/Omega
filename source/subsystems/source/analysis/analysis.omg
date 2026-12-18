@@ -1,7 +1,15 @@
+// Entrypoint for `source/subsystems/source/analysis` (`source_analysis`).
 // 1:1 Omega port of `source-rust/subsystems/source/analysis/analysis.rs`:
 // advisory analysis driver coordinating layout geometry, padding, sparse field
 // access, and in-loop allocation passes, followed by display sorting,
 // cross-machine/specialization deduplication, and optional stage timings.
+//
+// Directory map:
+// - `model.omg`, `timings.omg`: report/finding model records and stage timings
+// - `access/`: sparse field access and induction analysis
+// - `allocation/`: in-loop allocation, lifetime, and visit passes
+// - `layout/`: record layout geometry, padding constraints, and ordering
+// - `wire/`: wire report encoding and decoding
 
 use model.omg;
 use timings.omg;
@@ -716,4 +724,73 @@ public machine analysis_encode_report(
     output: @mutable [u8]
 ) -> |sa_enc|::EncodeOutcome {
     |sa_enc|::encode_report(report, text_pool, findings, padding_fields, padding_orders, sparse_fields, strings_scratch, identities_scratch, output)
+}
+
+public machine config_default(
+) -> |model|::Config {
+    |model|::config_default()
+}
+
+public machine config_validate(
+    config: |model|::Config
+) -> u8 {
+    |model|::config_validate(config)
+}
+
+public machine timings_default(
+) -> |timings|::Timings {
+    |timings|::timings_default()
+}
+
+public machine empty_text_slice(
+) -> |model|::TextSlice {
+    |model|::empty_text_slice()
+}
+
+public machine text_slice_in_bounds(
+    pool_length: u64,
+    slice: |model|::TextSlice
+) -> bool {
+    |model|::text_slice_in_bounds(pool_length, slice)
+}
+
+public machine compare_text_slices(
+    left_pool: @[u8],
+    left: |model|::TextSlice,
+    right_pool: @[u8],
+    right: |model|::TextSlice
+) -> i8 {
+    |model|::compare_text_slices(left_pool, left, right_pool, right)
+}
+
+public machine text_slices_equal(
+    left_pool: @[u8],
+    left: |model|::TextSlice,
+    right_pool: @[u8],
+    right: |model|::TextSlice
+) -> bool {
+    |model|::text_slices_equal(left_pool, left, right_pool, right)
+}
+
+public machine text_slice_equals_bytes(
+    pool: @[u8],
+    slice: |model|::TextSlice,
+    literal_bytes: @[u8]
+) -> bool {
+    |model|::text_slice_equals_bytes(pool, slice, literal_bytes)
+}
+
+public machine text_slice_starts_with(
+    pool: @[u8],
+    slice: |model|::TextSlice,
+    prefix: @[u8]
+) -> bool {
+    |model|::text_slice_starts_with(pool, slice, prefix)
+}
+
+public machine buffer_scratch_bytes(
+    element_capacity: u64,
+    element_size_bytes: u64
+) -> u64 {
+    |timings|::buffer_scratch_bytes(element_capacity, element_size_bytes)
 }

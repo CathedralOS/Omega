@@ -9,7 +9,7 @@ use plan.omg;
 use rules.omg;
 use tokens.omg as tok;
 use transaction.omg as txn;
-use rewrite_entrypoints.omg as entry;
+use rewrite.omg as entry;
 
 public data RewriteTestWorkspace {
     stream: |tok|::CodeTokenTable;

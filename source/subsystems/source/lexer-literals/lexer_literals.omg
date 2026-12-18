@@ -1,6 +1,9 @@
-// Unified package entrypoint for `source/lexer-literals`:
-// wires identifier classification, numeric literal scanning, and quoted byte
-// literal validation/decoding behind one surface.
+// Entrypoint for `source/subsystems/source/lexer-literals`.
+//
+// Directory map:
+// - `identifiers.omg`: ASCII/Unicode identifier start and continuation checks
+// - `numbers.omg`: integer and floating-point literal scanning
+// - `quoted_bytes.omg`: string and byte literal validation and decoding
 
 use identifiers.omg as id;
 use numbers.omg as num;
