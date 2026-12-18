@@ -1,6 +1,6 @@
 // Unit & parity tests for `interference.omg`.
 
-use interference.omg as intf;
+use analysis/interference.omg as intf;
 
 public data InterferenceTestBufs {
     table: |intf|::VirtualInterferences;

@@ -5,7 +5,7 @@
 // 1:1 port of:
 //   - selected-instructions/src/analysis/invariants.rs
 
-use scratch.omg as sc;
+use analysis/scratch.omg as sc;
 
 public const INV_OK: u8 = 0u8;
 public const INV_ERR_UNMAPPED_LOCAL_SLOT: u8 = 1u8;

@@ -1,12 +1,17 @@
-// Canonical entry point and facade for `selected_instruction_compaction`
-// (`selected-instructions/compaction-analysis/`):
-// `compaction`, `interference`, `invariants`, `plans`, and `scratch`.
+// Package entry point for `selected_instruction_compaction`
+// (`selected-instructions/compaction-analysis/`).
+//
+// Directory map:
+// - `compaction_analysis.omg`: package entry point and facade.
+// - `analysis/`: compaction, interference, invariants, plans, and scratch
+//   modules (`compaction`, `interference`, `invariants`, `plans`, `scratch`).
+// - `tests/`: unit tests for each analysis module.
 
-use compaction.omg as cmp;
-use interference.omg as intf;
-use invariants.omg as inv;
-use plans.omg as pl;
-use scratch.omg as scr;
+use analysis/compaction.omg as cmp;
+use analysis/interference.omg as intf;
+use analysis/invariants.omg as inv;
+use analysis/plans.omg as pl;
+use analysis/scratch.omg as scr;
 
 // 1. compaction.omg
 public machine sic_idset_clear(

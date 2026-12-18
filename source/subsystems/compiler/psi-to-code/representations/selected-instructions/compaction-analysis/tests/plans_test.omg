@@ -1,10 +1,10 @@
 // Unit & parity tests for `plans.omg`.
 
-use plans.omg as pl;
-use compaction.omg as cmp;
-use interference.omg as intf;
-use invariants.omg as inv;
-use scratch.omg as scr;
+use analysis/plans.omg as pl;
+use analysis/compaction.omg as cmp;
+use analysis/interference.omg as intf;
+use analysis/invariants.omg as inv;
+use analysis/scratch.omg as scr;
 use compaction_analysis.omg as ae;
 
 public data PlansTestBufs {

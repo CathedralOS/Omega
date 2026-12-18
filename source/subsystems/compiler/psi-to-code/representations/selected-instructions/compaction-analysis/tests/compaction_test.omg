@@ -1,6 +1,6 @@
 // Unit & parity tests for `source/subsystems/compiler/psi-to-code/representations/selected-instructions/compaction-analysis/`.
 
-use compaction.omg as comp;
+use analysis/compaction.omg as comp;
 
 public data CompactionTestBufs {
     func: |comp|::SelectedFunction;
