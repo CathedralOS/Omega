@@ -334,16 +334,60 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         orig_left: i32, orig_right: i32, acc_offset: i32, lit_kind: i32, retry: i32) {
         let b_slot: i32 = self.rank_param_slot(source, state, b_expr);
         transition (b_slot >= 0) && (b_slot != c_slot) {
-            true -> weighted_triple_inner_kind(self.parser.expressions[mul_expr], b_slot, c_slot,
+            true -> weighted_triple_inner_kind(self.parser.expressions[mul_expr], b_slot, 1, 0, c_slot,
+                mul_expr, b_expr, orig_left, orig_right, acc_offset, lit_kind, retry)
+            _ -> weighted_triple_b_mul_kind(self.parser.expressions[b_expr], mul_expr, b_expr, c_slot,
+                orig_left, orig_right, acc_offset, lit_kind, retry)
+        }
+    }
+    machine weighted_triple_b_mul_kind(bex: OmegaExpressionSyntax, mul_expr: i32, b_expr: i32, c_slot: i32,
+        orig_left: i32, orig_right: i32, acc_offset: i32, lit_kind: i32, retry: i32) {
+        transition bex.kind {
+            OmegaExpressionKind::Binary -> weighted_triple_b_mul_op(self.parser.binary_expressions[bex.payload0],
+                mul_expr, b_expr, c_slot, orig_left, orig_right, acc_offset, lit_kind, retry)
+            _ -> weighted_triple_inner_retry(mul_expr, b_expr, c_slot, orig_left, orig_right, acc_offset, lit_kind, retry)
+        }
+    }
+    machine weighted_triple_b_mul_op(brow: OmegaBinaryExpressionSyntax, mul_expr: i32, b_expr: i32, c_slot: i32,
+        orig_left: i32, orig_right: i32, acc_offset: i32, lit_kind: i32, retry: i32) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Multiply -> weighted_triple_b_mul_left(brow,
+                self.scan_rank_bounded_int(source, state, brow.left, lit_kind, 1073741823),
+                mul_expr, b_expr, c_slot, orig_left, orig_right, acc_offset, lit_kind, retry)
+            _ -> weighted_triple_inner_retry(mul_expr, b_expr, c_slot, orig_left, orig_right, acc_offset, lit_kind, retry)
+        }
+    }
+    machine weighted_triple_b_mul_left(brow: OmegaBinaryExpressionSyntax, val: i32, mul_expr: i32, b_expr: i32, c_slot: i32,
+        orig_left: i32, orig_right: i32, acc_offset: i32, lit_kind: i32, retry: i32) {
+        transition (val >= 2) && (val <= 1073741823) {
+            true -> weighted_triple_b_slot(self.rank_param_slot(source, state, brow.right), val, self.literal_high,
+                mul_expr, b_expr, c_slot, orig_left, orig_right, acc_offset, lit_kind, retry)
+            _ -> weighted_triple_b_mul_right(brow,
+                self.scan_rank_bounded_int(source, state, brow.right, lit_kind, 1073741823),
+                mul_expr, b_expr, c_slot, orig_left, orig_right, acc_offset, lit_kind, retry)
+        }
+    }
+    machine weighted_triple_b_mul_right(brow: OmegaBinaryExpressionSyntax, val: i32, mul_expr: i32, b_expr: i32, c_slot: i32,
+        orig_left: i32, orig_right: i32, acc_offset: i32, lit_kind: i32, retry: i32) {
+        transition (val >= 2) && (val <= 1073741823) {
+            true -> weighted_triple_b_slot(self.rank_param_slot(source, state, brow.left), val, self.literal_high,
+                mul_expr, b_expr, c_slot, orig_left, orig_right, acc_offset, lit_kind, retry)
+            _ -> weighted_triple_inner_retry(mul_expr, b_expr, c_slot, orig_left, orig_right, acc_offset, lit_kind, retry)
+        }
+    }
+    machine weighted_triple_b_slot(b_slot: i32, b_weight: i32, b_kkind: i32, mul_expr: i32, b_expr: i32, c_slot: i32,
+        orig_left: i32, orig_right: i32, acc_offset: i32, lit_kind: i32, retry: i32) {
+        transition (b_slot >= 0) && (b_slot != c_slot) {
+            true -> weighted_triple_inner_kind(self.parser.expressions[mul_expr], b_slot, b_weight, b_kkind, c_slot,
                 mul_expr, b_expr, orig_left, orig_right, acc_offset, lit_kind, retry)
             _ -> weighted_triple_inner_retry(mul_expr, b_expr, c_slot, orig_left, orig_right, acc_offset, lit_kind, retry)
         }
     }
-    machine weighted_triple_inner_kind(mex: OmegaExpressionSyntax, b_slot: i32, c_slot: i32,
+    machine weighted_triple_inner_kind(mex: OmegaExpressionSyntax, b_slot: i32, b_weight: i32, b_kkind: i32, c_slot: i32,
         mul_expr: i32, b_expr: i32, orig_left: i32, orig_right: i32, acc_offset: i32, lit_kind: i32, retry: i32) {
         transition mex.kind {
-            OmegaExpressionKind::Binary -> weighted_triple_mul_op(self.parser.binary_expressions[mex.payload0], b_slot, c_slot,
-                mul_expr, b_expr, orig_left, orig_right, acc_offset, lit_kind, retry)
+            OmegaExpressionKind::Binary -> weighted_triple_mul_op(self.parser.binary_expressions[mex.payload0],
+                b_slot, b_weight, b_kkind, c_slot, mul_expr, b_expr, orig_left, orig_right, acc_offset, lit_kind, retry)
             _ -> weighted_triple_inner_retry(mul_expr, b_expr, c_slot, orig_left, orig_right, acc_offset, lit_kind, retry)
         }
     }
@@ -366,65 +410,76 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
     machine weighted_triple_right_add(mrow: OmegaBinaryExpressionSyntax, rrow: OmegaBinaryExpressionSyntax,
         left_expr: i32, right_expr: i32, acc_offset: i32, lit_kind: i32) {
         transition rrow.operator {
-            OmegaBinaryOperatorKind::Add -> weighted_triple_right_slots(mrow,
+            OmegaBinaryOperatorKind::Add -> weighted_triple_right_slots(mrow, rrow.left,
                 self.rank_param_slot(source, state, rrow.left), self.rank_param_slot(source, state, rrow.right),
                 left_expr, right_expr, acc_offset, lit_kind)
             _ -> diff_pair_left(left_expr, right_expr, acc_offset, lit_kind)
         }
     }
-    machine weighted_triple_right_slots(mrow: OmegaBinaryExpressionSyntax, b_slot: i32, c_slot: i32,
+    machine weighted_triple_right_slots(mrow: OmegaBinaryExpressionSyntax, b_expr: i32, b_slot: i32, c_slot: i32,
         left_expr: i32, right_expr: i32, acc_offset: i32, lit_kind: i32) {
         transition (b_slot >= 0) && (c_slot >= 0) && (b_slot != c_slot) {
-            true -> weighted_triple_mul_op(mrow, b_slot, c_slot, left_expr, right_expr, left_expr, right_expr, acc_offset, lit_kind, 0)
+            true -> weighted_triple_mul_op(mrow, b_slot, 1, 0, c_slot, left_expr, right_expr, left_expr, right_expr, acc_offset, lit_kind, 0)
+            _ -> weighted_triple_right_b_mul(b_expr, c_slot, left_expr, right_expr, acc_offset, lit_kind)
+        }
+    }
+    machine weighted_triple_right_b_mul(b_expr: i32, c_slot: i32,
+        left_expr: i32, right_expr: i32, acc_offset: i32, lit_kind: i32) {
+        transition c_slot >= 0 {
+            true -> weighted_triple_b_mul_kind(self.parser.expressions[b_expr], left_expr, b_expr, c_slot,
+                left_expr, right_expr, acc_offset, lit_kind, 0)
             _ -> diff_pair_left(left_expr, right_expr, acc_offset, lit_kind)
         }
     }
-    machine weighted_triple_mul_op(mrow: OmegaBinaryExpressionSyntax, b_slot: i32, c_slot: i32,
+    machine weighted_triple_mul_op(mrow: OmegaBinaryExpressionSyntax, b_slot: i32, b_weight: i32, b_kkind: i32, c_slot: i32,
         mul_expr: i32, b_expr: i32, orig_left: i32, orig_right: i32, acc_offset: i32, lit_kind: i32, retry: i32) {
         transition mrow.operator {
-            OmegaBinaryOperatorKind::Multiply -> weighted_triple_mul_left(mrow, b_slot, c_slot,
+            OmegaBinaryOperatorKind::Multiply -> weighted_triple_mul_left(mrow, b_slot, b_weight, b_kkind, c_slot,
                 self.scan_rank_bounded_int(source, state, mrow.left, lit_kind, 1073741823),
                 mul_expr, b_expr, orig_left, orig_right, acc_offset, lit_kind, retry)
             _ -> weighted_triple_inner_retry(mul_expr, b_expr, c_slot, orig_left, orig_right, acc_offset, lit_kind, retry)
         }
     }
-    machine weighted_triple_mul_left(mrow: OmegaBinaryExpressionSyntax, b_slot: i32, c_slot: i32, val: i32,
+    machine weighted_triple_mul_left(mrow: OmegaBinaryExpressionSyntax, b_slot: i32, b_weight: i32, b_kkind: i32, c_slot: i32, val: i32,
         mul_expr: i32, b_expr: i32, orig_left: i32, orig_right: i32, acc_offset: i32, lit_kind: i32, retry: i32) {
         transition (val >= 2) && (val <= 1073741823) {
-            true -> weighted_triple_a(self.rank_param_slot(source, state, mrow.right), b_slot, c_slot, val,
+            true -> weighted_triple_a(self.rank_param_slot(source, state, mrow.right), b_slot, b_weight, b_kkind, c_slot, val,
                 self.literal_high, mul_expr, b_expr, orig_left, orig_right, acc_offset, lit_kind, retry)
-            _ -> weighted_triple_mul_right(mrow, b_slot, c_slot,
+            _ -> weighted_triple_mul_right(mrow, b_slot, b_weight, b_kkind, c_slot,
                 self.scan_rank_bounded_int(source, state, mrow.right, lit_kind, 1073741823),
                 mul_expr, b_expr, orig_left, orig_right, acc_offset, lit_kind, retry)
         }
     }
-    machine weighted_triple_mul_right(mrow: OmegaBinaryExpressionSyntax, b_slot: i32, c_slot: i32, val: i32,
+    machine weighted_triple_mul_right(mrow: OmegaBinaryExpressionSyntax, b_slot: i32, b_weight: i32, b_kkind: i32, c_slot: i32, val: i32,
         mul_expr: i32, b_expr: i32, orig_left: i32, orig_right: i32, acc_offset: i32, lit_kind: i32, retry: i32) {
         transition (val >= 2) && (val <= 1073741823) {
-            true -> weighted_triple_a(self.rank_param_slot(source, state, mrow.left), b_slot, c_slot, val,
+            true -> weighted_triple_a(self.rank_param_slot(source, state, mrow.left), b_slot, b_weight, b_kkind, c_slot, val,
                 self.literal_high, mul_expr, b_expr, orig_left, orig_right, acc_offset, lit_kind, retry)
             _ -> weighted_triple_inner_retry(mul_expr, b_expr, c_slot, orig_left, orig_right, acc_offset, lit_kind, retry)
         }
     }
-    machine weighted_triple_a(a_slot: i32, b_slot: i32, c_slot: i32, weight: i32, kkind: i32,
+    machine weighted_triple_a(a_slot: i32, b_slot: i32, b_weight: i32, b_kkind: i32, c_slot: i32, weight: i32, kkind: i32,
         mul_expr: i32, b_expr: i32, orig_left: i32, orig_right: i32, acc_offset: i32, lit_kind: i32, retry: i32) {
         transition (a_slot >= 0) && (a_slot != b_slot) && (a_slot != c_slot) {
-            true -> weighted_triple_types(a_slot, b_slot, c_slot,
+            true -> weighted_triple_types(a_slot, b_slot, b_weight, b_kkind, c_slot,
                 self.parameter_type(source, a_slot), self.parameter_type(source, b_slot), self.parameter_type(source, c_slot),
                 weight, kkind, mul_expr, b_expr, orig_left, orig_right, acc_offset, lit_kind, retry)
             _ -> weighted_triple_inner_retry(mul_expr, b_expr, c_slot, orig_left, orig_right, acc_offset, lit_kind, retry)
         }
     }
-    machine weighted_triple_types(a_slot: i32, b_slot: i32, c_slot: i32, akind: i32, bkind: i32, ckind: i32,
-        weight: i32, kkind: i32, mul_expr: i32, b_expr: i32, orig_left: i32, orig_right: i32, acc_offset: i32, lit_kind: i32, retry: i32) {
+    machine weighted_triple_types(a_slot: i32, b_slot: i32, b_weight: i32, b_kkind: i32, c_slot: i32,
+        akind: i32, bkind: i32, ckind: i32, weight: i32, kkind: i32,
+        mul_expr: i32, b_expr: i32, orig_left: i32, orig_right: i32, acc_offset: i32, lit_kind: i32, retry: i32) {
         transition (akind == bkind) && (akind == ckind) && (omega_unsigned_width(akind) > 0) &&
-            ((kkind == 0) || (kkind == akind)) && ((lit_kind == 0) || (lit_kind == akind)) {
-            true -> remember_weighted_triple(a_slot, b_slot, c_slot, weight, acc_offset)
+            ((kkind == 0) || (kkind == akind)) && ((b_kkind == 0) || (b_kkind == akind)) &&
+            ((lit_kind == 0) || (lit_kind == akind)) {
+            true -> remember_weighted_triple(a_slot, b_slot, c_slot, weight, b_weight, acc_offset)
             _ -> weighted_triple_inner_retry(mul_expr, b_expr, c_slot, orig_left, orig_right, acc_offset, lit_kind, retry)
         }
     }
-    machine remember_weighted_triple(a_slot: i32, b_slot: i32, c_slot: i32, weight: i32, acc_offset: i32) {
+    machine remember_weighted_triple(a_slot: i32, b_slot: i32, c_slot: i32, weight: i32, b_weight: i32, acc_offset: i32) {
         self.rank_limit_offsets[state] = c_slot;
+        self.rank_limit_fields[state] = b_weight;
         transition true { true -> remember(a_slot, 12, b_slot, weight, acc_offset) }
     }
     machine diff_pair_left(left_expr: i32, right_expr: i32, acc_offset: i32, lit_kind: i32) {
@@ -1313,34 +1368,43 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
     }
     machine check_weighted_triple(slot: i32, b_slot: i32, c_slot: i32, weight: i32, offset: i32) {
         let pkind: i32 = self.parameter_types[slot];
-        transition (weight >= 2) && (weight <= 1073741823) && (offset >= 0) && (offset <= 65535) &&
-            (b_slot >= 0) && (c_slot >= 0) {
-            true -> check_weighted_triple_bounds(slot, b_slot, c_slot, weight, offset, pkind,
+        let b_weight: i32 = self.rank_limit_fields[state];
+        transition (weight >= 2) && (weight <= 1073741823) &&
+            (b_weight >= 1) && (b_weight <= 1073741823) &&
+            (offset >= 0) && (offset <= 65535) && (b_slot >= 0) && (c_slot >= 0) {
+            true -> check_weighted_triple_bounds(slot, b_slot, c_slot, weight, b_weight, offset, pkind,
                 self.max_linear_rank_base(omega_unsigned_width(pkind), weight, (weight - 1) + offset))
             _ -> reject()
         }
     }
-    machine check_weighted_triple_bounds(slot: i32, b_slot: i32, c_slot: i32, weight: i32, offset: i32, pkind: i32, max_a: i32) {
+    machine check_weighted_triple_bounds(slot: i32, b_slot: i32, c_slot: i32, weight: i32, b_weight: i32, offset: i32, pkind: i32, max_a: i32) {
         transition (max_a >= 0) &&
             (self.prove_place_bound(source, state, 0, slot, 0, -1, pkind, 0, max_a, -1, 0) == 1) {
-            true -> check_weighted_triple_bc(slot, b_slot, c_slot, weight, pkind)
-            _ -> check_weighted_triple_u64_bounded(slot, b_slot, c_slot, weight, pkind)
+            true -> check_weighted_triple_bc(slot, b_slot, c_slot, weight, b_weight, pkind)
+            _ -> check_weighted_triple_u64_bounded(slot, b_slot, c_slot, weight, b_weight, pkind)
         }
     }
-    machine check_weighted_triple_bc(slot: i32, b_slot: i32, c_slot: i32, weight: i32, pkind: i32) {
+    machine check_weighted_triple_bc(slot: i32, b_slot: i32, c_slot: i32, weight: i32, b_weight: i32, pkind: i32) {
         transition omega_word_upper_at_most_small(
-            omega_u64_add_upper(self.entry_word_upper(state, b_slot, 0, -1),
+            omega_u64_add_upper(
+                omega_u64_mul_upper(self.entry_word_upper(state, b_slot, 0, -1), OmegaWordUpper::AtMost(b_weight, 0)),
                 self.entry_word_upper(state, c_slot, 0, -1)),
             weight - 1) {
             1 -> return 1
-            _ -> check_weighted_triple_sum(slot, b_slot, c_slot, weight, pkind, weight - 1, 0)
+            _ -> check_weighted_triple_sum_gate(slot, b_slot, c_slot, weight, b_weight, pkind)
+        }
+    }
+    machine check_weighted_triple_sum_gate(slot: i32, b_slot: i32, c_slot: i32, weight: i32, b_weight: i32, pkind: i32) {
+        transition b_weight == 1 {
+            true -> check_weighted_triple_sum(slot, b_slot, c_slot, weight, pkind, weight - 1, 0)
+            _ -> check_weighted_triple_u64_bounded(slot, b_slot, c_slot, weight, b_weight, pkind)
         }
     }
     machine check_weighted_triple_sum(slot: i32, b_slot: i32, c_slot: i32, weight: i32, pkind: i32, cap: i32, index: i32) {
         transition index < self.bound_count[state] {
             true -> check_weighted_triple_sum_row(slot, b_slot, c_slot, weight, pkind, cap, index,
                 self.entry_bounds[self.bound_first[state] + index])
-            _ -> check_weighted_triple_u64_bounded(slot, b_slot, c_slot, weight, pkind)
+            _ -> check_weighted_triple_u64_bounded(slot, b_slot, c_slot, weight, 1, pkind)
         }
     }
     machine check_weighted_triple_sum_row(slot: i32, b_slot: i32, c_slot: i32, weight: i32, pkind: i32,
@@ -1359,10 +1423,11 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             _ -> check_weighted_triple_sum(slot, b_slot, c_slot, weight, pkind, cap, index + 1)
         }
     }
-    machine check_weighted_triple_u64_bounded(slot: i32, b_slot: i32, c_slot: i32, weight: i32, pkind: i32) {
+    machine check_weighted_triple_u64_bounded(slot: i32, b_slot: i32, c_slot: i32, weight: i32, b_weight: i32, pkind: i32) {
         transition (omega_unsigned_width(pkind) == 64) && (weight >= 2) && (weight <= 1048576) &&
+            (b_weight >= 1) && (b_weight <= 1048576) &&
             (omega_word_upper_at_most_small(self.entry_word_upper(state, slot, 0, -1), 1073741823) == 1) &&
-            (omega_word_upper_at_most_small(self.entry_word_upper(state, b_slot, 0, -1), 1073741823) == 1) &&
+            (omega_word_upper_at_most_small(self.entry_word_upper(state, b_slot, 0, -1), 1073741823 / b_weight) == 1) &&
             (omega_word_upper_at_most_small(self.entry_word_upper(state, c_slot, 0, -1), 1073741823) == 1) {
             true -> return 1
             _ -> reject()
@@ -1754,7 +1819,7 @@ machine OmegaScalarCompiler::base_rank_change(
             self.rank_limits[target] - self.state_first_parameter(target))
         11 -> full_bound(arg_value, entry_slot)
         12 -> weighted_triple(entry_slot, self.rank_limits[caller], self.rank_limit_offsets[caller],
-            self.rank_scales[caller],
+            self.rank_scales[caller], self.rank_limit_fields[caller],
             self.rank_limits[target] - self.state_first_parameter(target),
             self.rank_limit_offsets[target] - self.state_first_parameter(target))
         13 -> descending_slice_len(arg_value, entry_slot)
@@ -2013,49 +2078,53 @@ machine OmegaScalarCompiler::base_rank_change(
             _ -> return OmegaRankChange::Unknown
         }
     }
-    machine weighted_triple(caller_a: i32, caller_b: i32, caller_c: i32, weight: i32,
+    machine weighted_triple(caller_a: i32, caller_b: i32, caller_c: i32, weight: i32, b_weight: i32,
         target_b_offset: i32, target_c_offset: i32) {
         transition (caller_b >= 0) && (caller_c >= 0) && (weight >= 2) &&
+            (b_weight >= 1) && (self.rank_limit_fields[target] == b_weight) &&
             (target_b_offset >= 0) && (target_b_offset < count) &&
             (target_c_offset >= 0) && (target_c_offset < count) &&
             (self.preserve_entry_place(caller, before, caller_b, 0) == 1) &&
             (self.preserve_entry_place(caller, before, caller_c, 0) == 1) {
-            true -> weighted_triple_a(caller_b, caller_c, weight,
+            true -> weighted_triple_a(caller_b, caller_c, weight, b_weight,
                 self.parser.call_arguments[first + target_b_offset],
                 self.parser.call_arguments[first + target_c_offset],
                 self.base_rank_change(source, caller, target, before, first, count, guard, truth, actual, caller_a, 0))
             _ -> return OmegaRankChange::Unknown
         }
     }
-    machine weighted_triple_a(caller_b: i32, caller_c: i32, weight: i32,
+    machine weighted_triple_a(caller_b: i32, caller_c: i32, weight: i32, b_weight: i32,
         b_actual: i32, c_actual: i32, a_change: OmegaRankChange) {
         transition a_change {
-            OmegaRankChange::Strict -> weighted_triple_bc_bound(caller_b, caller_c, weight, b_actual, c_actual)
-            OmegaRankChange::Equal -> weighted_triple_bc_combine(
+            OmegaRankChange::Strict -> weighted_triple_bc_bound(caller_b, caller_c, weight, b_weight, b_actual, c_actual)
+            OmegaRankChange::Equal -> weighted_triple_bc_combine(caller_c, b_weight, c_actual,
                 self.base_rank_change(source, caller, target, before, first, count, guard, truth, b_actual, caller_b, 0),
                 self.base_rank_change(source, caller, target, before, first, count, guard, truth, c_actual, caller_c, 0))
             _ -> return OmegaRankChange::Unknown
         }
     }
-    machine weighted_triple_bc_bound(caller_b: i32, caller_c: i32, weight: i32, b_actual: i32, c_actual: i32) {
+    machine weighted_triple_bc_bound(caller_b: i32, caller_c: i32, weight: i32, b_weight: i32, b_actual: i32, c_actual: i32) {
         transition (omega_word_upper_at_most_small(
                 omega_u64_add_upper(
-                    self.expr_u64_upper(source, caller, before, b_actual, guard, truth, 8),
+                    omega_u64_mul_upper(
+                        self.expr_u64_upper(source, caller, before, b_actual, guard, truth, 8),
+                        OmegaWordUpper::AtMost(b_weight, 0)),
                     self.expr_u64_upper(source, caller, before, c_actual, guard, truth, 8)),
                 weight - 1) == 1) ||
-            (self.prove_sum_ceiling(source, caller, before, b_actual, c_actual, weight - 1, guard, truth) == 1) {
+            ((b_weight == 1) &&
+             (self.prove_sum_ceiling(source, caller, before, b_actual, c_actual, weight - 1, guard, truth) == 1)) {
             true -> return OmegaRankChange::Strict
-            _ -> weighted_triple_bc_delta(caller_b, caller_c, weight, b_actual, c_actual,
+            _ -> weighted_triple_bc_delta(caller_b, caller_c, weight, b_weight, b_actual, c_actual,
                 self.base_rank_change(source, caller, target, before, first, count, guard, truth, b_actual, caller_b, 0),
                 self.base_rank_change(source, caller, target, before, first, count, guard, truth, c_actual, caller_c, 0))
         }
     }
-    machine weighted_triple_bc_delta(caller_b: i32, caller_c: i32, weight: i32,
+    machine weighted_triple_bc_delta(caller_b: i32, caller_c: i32, weight: i32, b_weight: i32,
         b_actual: i32, c_actual: i32, b_change: OmegaRankChange, c_change: OmegaRankChange) {
         transition b_change {
             OmegaRankChange::Equal -> weighted_triple_delta_c(caller_b, caller_c, weight, b_actual, c_actual, c_change)
             OmegaRankChange::Strict -> weighted_triple_delta_c(caller_b, caller_c, weight, b_actual, c_actual, c_change)
-            _ -> weighted_triple_delta_b(caller_b, weight, b_actual, c_change)
+            _ -> weighted_triple_delta_b(caller_b, weight, b_weight, b_actual, c_change)
         }
     }
     machine weighted_triple_delta_c(caller_b: i32, caller_c: i32, weight: i32,
@@ -2072,30 +2141,41 @@ machine OmegaScalarCompiler::base_rank_change(
             _ -> return OmegaRankChange::Unknown
         }
     }
-    machine weighted_triple_delta_b(caller_b: i32, weight: i32, b_actual: i32, c_change: OmegaRankChange) {
+    machine weighted_triple_delta_b(caller_b: i32, weight: i32, b_weight: i32, b_actual: i32, c_change: OmegaRankChange) {
         transition c_change {
-            OmegaRankChange::Equal -> weighted_triple_delta_b_cap(caller_b, weight, b_actual)
-            OmegaRankChange::Strict -> weighted_triple_delta_b_cap(caller_b, weight, b_actual)
+            OmegaRankChange::Equal -> weighted_triple_delta_b_cap(caller_b, (weight - 1) / b_weight, b_actual)
+            OmegaRankChange::Strict -> weighted_triple_delta_b_cap(caller_b, (weight - 1) / b_weight, b_actual)
             _ -> return OmegaRankChange::Unknown
         }
     }
-    machine weighted_triple_delta_b_cap(caller_b: i32, weight: i32, b_actual: i32) {
-        transition self.rank_increase_at_most(source, caller, before, b_actual, caller_b, weight - 1, guard, truth) {
-            1 -> return OmegaRankChange::Strict
+    machine weighted_triple_delta_b_cap(caller_b: i32, cap: i32, b_actual: i32) {
+        transition (cap >= 1) &&
+            (self.rank_increase_at_most(source, caller, before, b_actual, caller_b, cap, guard, truth) == 1) {
+            true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
         }
     }
-    machine weighted_triple_bc_combine(b_change: OmegaRankChange, c_change: OmegaRankChange) {
+    machine weighted_triple_bc_combine(caller_c: i32, b_weight: i32, c_actual: i32,
+        b_change: OmegaRankChange, c_change: OmegaRankChange) {
         transition b_change {
-            OmegaRankChange::Strict -> weighted_triple_bc_after_strict(c_change)
+            OmegaRankChange::Strict -> weighted_triple_bc_after_strict(caller_c, b_weight, c_actual, c_change)
             OmegaRankChange::Equal -> return c_change
             _ -> return OmegaRankChange::Unknown
         }
     }
-    machine weighted_triple_bc_after_strict(c_change: OmegaRankChange) {
+    machine weighted_triple_bc_after_strict(caller_c: i32, b_weight: i32, c_actual: i32, c_change: OmegaRankChange) {
         transition c_change {
             OmegaRankChange::Strict -> return OmegaRankChange::Strict
             OmegaRankChange::Equal -> return OmegaRankChange::Strict
+            _ -> weighted_triple_bc_after_strict_cap(caller_c, b_weight, c_actual)
+        }
+    }
+    machine weighted_triple_bc_after_strict_cap(caller_c: i32, b_weight: i32, c_actual: i32) {
+        transition (b_weight >= 2) &&
+            ((omega_word_upper_at_most_small(
+                self.expr_u64_upper(source, caller, before, c_actual, guard, truth, 8), b_weight - 1) == 1) ||
+             (self.rank_increase_at_most(source, caller, before, c_actual, caller_c, b_weight - 1, guard, truth) == 1)) {
+            true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
         }
     }
@@ -2296,6 +2376,23 @@ machine OmegaScalarCompiler::base_rank_change(
             OmegaCheckedValueKind::ExactWordArithmetic -> word_difference(self.parser.binary_expressions[self.parser.expressions[value].payload0], current)
             OmegaCheckedValueKind::WordOperation -> word_shrink(self.parser.binary_expressions[self.parser.expressions[value].payload0], current)
             OmegaCheckedValueKind::Place -> descending_place(value, current)
+            OmegaCheckedValueKind::Literal -> descending_lit(self.value_payloads[value], current)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine descending_lit(lit: i32, current: i32) {
+        transition (lit >= 0) && (lit < 2147483647) &&
+            (self.prove_place_bound(source, caller, before, current, 0, -1,
+                self.parameter_types[current], lit + 1, -1, guard, truth) == 1) {
+            true -> return OmegaRankChange::Strict
+            _ -> descending_lit_eq(lit, current)
+        }
+    }
+    machine descending_lit_eq(lit: i32, current: i32) {
+        transition (lit >= 0) &&
+            (self.prove_place_bound(source, caller, before, current, 0, -1,
+                self.parameter_types[current], lit, lit, guard, truth) == 1) {
+            true -> return OmegaRankChange::Equal
             _ -> return OmegaRankChange::Unknown
         }
     }

@@ -192,26 +192,71 @@ machine OmegaScalarCompiler::prove_word_ceiling(
         transition (callee >= 0) && (callee < self.program_state_count()) &&
             (self.result_param_upper[callee] >= 0) && (self.result_param_upper[callee] < crow.argument_count) &&
             (self.pure_arguments(crow.first_argument, crow.argument_count) == 1) {
-            true -> call_param_arg(callee, self.parser.call_arguments[crow.first_argument + self.result_param_upper[callee]])
-            _ -> small()
+            true -> call_param_arg(callee, crow, self.parser.call_arguments[crow.first_argument + self.result_param_upper[callee]])
+            _ -> call_param_offset_init(callee, crow)
         }
     }
-    machine call_param_arg(callee: i32, arg: i32) {
+    machine call_param_arg(callee: i32, crow: OmegaCallExpressionSyntax, arg: i32) {
         transition self.result_param_strict[callee] {
-            0 -> call_param_check(arg, maximum, cap_high)
-            _ -> call_param_strict(arg)
+            0 -> call_param_check(callee, crow, arg, maximum, cap_high)
+            _ -> call_param_strict(callee, crow, arg)
         }
     }
-    machine call_param_strict(arg: i32) {
+    machine call_param_strict(callee: i32, crow: OmegaCallExpressionSyntax, arg: i32) {
         transition (maximum == -1) && (cap_high == -1) {
             true -> return 1
-            _ -> call_param_check(arg, omega_next_limb(maximum), omega_next_high(maximum, cap_high))
+            _ -> call_param_check(callee, crow, arg, omega_next_limb(maximum), omega_next_high(maximum, cap_high))
         }
     }
-    machine call_param_check(arg: i32, cap_low: i32, cap_hi: i32) {
+    machine call_param_check(callee: i32, crow: OmegaCallExpressionSyntax, arg: i32, cap_low: i32, cap_hi: i32) {
         transition self.prove_word_ceiling(source, state_index, before, arg, cap_low, cap_hi, guard, truth) {
             1 -> return 1
+            _ -> call_param_offset_init(callee, crow)
+        }
+    }
+    machine call_param_offset_init(callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
+            (self.pure_arguments(crow.first_argument, crow.argument_count) == 1) {
+            true -> call_param_offset_scan(callee, crow, 0)
             _ -> small()
+        }
+    }
+    machine call_param_offset_scan(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32) {
+        transition offset < self.result_field_bound_count[callee] {
+            true -> call_param_offset_bound(callee, crow, offset,
+                self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> small()
+        }
+    }
+    machine call_param_offset_bound(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.field < 0) && (b.is_slice_len == 10) &&
+            (b.param_offset >= 0) && (b.param_offset < crow.argument_count) && (b.guard_value >= 0) {
+            true -> call_param_offset_lim(callee, crow, offset, b,
+                self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> call_param_offset_scan(callee, crow, offset + 1)
+        }
+    }
+    machine call_param_offset_lim(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, arg: i32) {
+        transition b.strict {
+            0 -> call_param_offset_sub(callee, crow, offset, b.guard_value, arg, maximum, cap_high)
+            _ -> call_param_offset_strict(callee, crow, offset, b.guard_value, arg)
+        }
+    }
+    machine call_param_offset_strict(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, delta: i32, arg: i32) {
+        transition (maximum == -1) && (cap_high == -1) {
+            true -> return 1
+            _ -> call_param_offset_sub(callee, crow, offset, delta, arg,
+                omega_next_limb(maximum), omega_next_high(maximum, cap_high))
+        }
+    }
+    machine call_param_offset_sub(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, delta: i32, arg: i32,
+        lim_low: i32, lim_high: i32) {
+        transition (omega_word_at_most(delta, 0, lim_low, lim_high) == 1) &&
+            (self.prove_word_ceiling(source, state_index, before, arg,
+                omega_word_sub_lit_low(lim_low, delta), omega_word_sub_lit_high(lim_low, lim_high, delta),
+                guard, truth) == 1) {
+            true -> return 1
+            _ -> call_param_offset_scan(callee, crow, offset + 1)
         }
     }
     machine cast(inner: i32) {
@@ -339,16 +384,53 @@ machine OmegaScalarCompiler::prove_word_ceiling(
     }
     machine initializer(index: i32, row: OmegaLocalDataStatementSyntax) {
         transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
-            true -> initializer_result(self.prove_word_ceiling(source, state_index, self.local_befores[index],
-                row.initial_value, maximum, cap_high,
-                self.local_guard_conditions[index] - 1, self.local_guard_truths[index]))
+            true -> initializer_result(65536 + index, row.initial_value,
+                self.prove_word_ceiling(source, state_index, self.local_befores[index],
+                    row.initial_value, maximum, cap_high,
+                    self.local_guard_conditions[index] - 1, self.local_guard_truths[index]))
             _ -> place_upper()
         }
     }
-    machine initializer_result(ok: i32) {
+    machine initializer_result(lroot: i32, init: i32, ok: i32) {
         transition ok {
             1 -> return 1
+            _ -> sentinel_init(lroot, init)
+        }
+    }
+    machine sentinel_init(lroot: i32, init: i32) {
+        transition (init >= 0) {
+            true -> sentinel_kind(lroot, init)
             _ -> place_upper()
+        }
+    }
+    machine sentinel_kind(lroot: i32, init: i32) {
+        transition self.value_kinds[init] {
+            OmegaCheckedValueKind::Call -> sentinel_callee(lroot, self.value_payloads[init])
+            _ -> place_upper()
+        }
+    }
+    machine sentinel_callee(lroot: i32, callee: i32) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
+            true -> sentinel_scan(lroot, callee, 0)
+            _ -> place_upper()
+        }
+    }
+    machine sentinel_scan(lroot: i32, callee: i32, offset: i32) {
+        transition offset < self.result_field_bound_count[callee] {
+            true -> sentinel_bound(lroot, callee, offset,
+                self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> place_upper()
+        }
+    }
+    machine sentinel_bound(lroot: i32, callee: i32, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.field < 0) && (b.is_slice_len == 9) &&
+            (omega_word_at_most(b.param_offset, b.outer_field, maximum, cap_high) == 1) &&
+            (((guard >= 0) &&
+                (self.guard_implies(OmegaGuardGoal::PlaceNotEqualWord(lroot, 0, b.guard_value, b.strict), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before,
+                OmegaGuardGoal::PlaceNotEqualWord(lroot, 0, b.guard_value, b.strict)) == 1)) {
+            true -> return 1
+            _ -> sentinel_scan(lroot, callee, offset + 1)
         }
     }
     machine place_upper() {
