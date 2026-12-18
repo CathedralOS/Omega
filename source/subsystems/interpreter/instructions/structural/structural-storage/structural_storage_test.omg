@@ -770,3 +770,227 @@ public machine test_wired_all_structural_storage_entrypoints()
     assert_true(|ss_ep|::ss_include_atomic_leaf(true, |sc|::ACCESS_SHARED));
     assert_true(!|ss_ep|::ss_include_atomic_leaf(false, |sc|::ACCESS_SHARED));
 }
+
+machine fill_deep_root_and_proj_loop(
+    root12: @mutable [|rr|::PathSegment],
+    proj10: @mutable [|rr|::OriginProjection],
+    place22: @mutable [|rr|::PathSegment],
+    idx: u64
+)
+    requires root12.length == 12u64 && proj10.length == 10u64 && place22.length == 22u64 && idx <= 12u64
+    terminates by 12u64 - idx
+{
+    transition (idx >= 12u64) {
+        true -> {},
+        false -> {
+            let seg: |rr|::PathSegment = |rr|::PathSegment { kind: |rr|::SEG_FIELD, value: 100u64 + idx };
+            root12[idx] = seg;
+            place22[idx] = seg;
+            transition (idx < 10u64) {
+                true -> {
+                    let pseg: |rr|::PathSegment = match idx == 9u64 {
+                        true -> |rr|::PathSegment { kind: |rr|::SEG_FIXED_INDEX, value: 7u64 },
+                        false -> |rr|::PathSegment { kind: |rr|::SEG_FIELD, value: 200u64 + idx }
+                    };
+                    proj10[idx] = |rr|::OriginProjection {
+                        kind: match idx == 9u64 {
+                            true -> |rr|::PROJ_ELEMENT,
+                            false -> |rr|::PROJ_EXACT
+                        },
+                        seg: pseg
+                    };
+                    place22[12u64 + idx] = pseg;
+                    fill_deep_root_and_proj_loop(root12, proj10, place22, idx + 1u64)
+                },
+                false -> fill_deep_root_and_proj_loop(root12, proj10, place22, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine insert_20_csr_regions_loop(
+    regions: @mutable [|rr|::RetainedRegionHeader],
+    root_segments: @mutable [|rr|::PathSegment],
+    projections: @mutable [|rr|::OriginProjection],
+    next_in_bucket: @mutable [u64],
+    buckets: @mutable [|rr|::IdentityBucket],
+    state: |rr|::RetainedIndexCsrState,
+    root12: @[|rr|::PathSegment],
+    proj10: @[|rr|::OriginProjection],
+    idx: u64
+) -> |rr|::RetainedIndexCsrState
+    requires idx <= 20u64
+    terminates by 20u64 - idx
+    crashes? Trap
+{
+    transition (idx >= 20u64) {
+        true -> state,
+        false -> {
+            let ins: |rr|::RetainedInsertCsrResult = |ss_ep|::ss_retained_index_csr_insert(
+                regions,
+                root_segments,
+                projections,
+                next_in_bucket,
+                buckets,
+                state,
+                |rr|::REGION_PROJECTION,
+                1000u64 + idx,
+                root12,
+                0u64,
+                0u64,
+                proj10
+            );
+            assert_true(ins.status == |rr|::RETAINED_INSERTED);
+            insert_20_csr_regions_loop(regions, root_segments, projections, next_in_bucket, buckets, ins.state, root12, proj10, idx + 1u64)
+        }
+    }
+}
+
+public machine test_retained_regions_unbounded_slices_and_csr_24()
+    satisfies InterpreterStructuralStorageTests::run
+    crashes? Trap
+{
+    mutable root12: [|rr|::PathSegment; 12];
+    mutable proj10: [|rr|::OriginProjection; 10];
+    mutable place22: [|rr|::PathSegment; 22];
+    fill_deep_root_and_proj_loop(@mutable root12[..], @mutable proj10[..], @mutable place22[..], 0u64);
+
+    // 1. Direct unbounded slice checks (12-segment root, 10-step projection, 22-segment place > cap 8)
+    assert_true(|ss_ep|::ss_region_may_retain_field_parent_slice(
+        |rr|::REGION_PROJECTION,
+        77u64,
+        @root12[..],
+        0u64,
+        0u64,
+        @proj10[..],
+        77u64,
+        @place22[0u64..10u64]
+    ));
+    assert_true(|rr|::region_retains_reference_slice(|rr|::REGION_PROJECTION, 77u64, @root12[..], 0u64, 0u64, @proj10[..], 77u64, @place22[..]));
+    // Prefix of length 21 stops right before final PROJ_ELEMENT -> view retained, reference not retained
+    assert_true(!|rr|::region_retains_reference_slice(|rr|::REGION_PROJECTION, 77u64, @root12[..], 0u64, 0u64, @proj10[..], 77u64, @place22[0u64..21u64]));
+    assert_true(|rr|::region_retains_view_slice(|rr|::REGION_PROJECTION, 77u64, @root12[..], 0u64, 0u64, @proj10[..], 77u64, @place22[0u64..21u64]));
+
+    // 2. 20-identity CSR flat-table index with 12-seg roots and 10-step projections
+    mutable csr_regions: [|rr|::RetainedRegionHeader; 24];
+    mutable csr_roots: [|rr|::PathSegment; 256];
+    mutable csr_projs: [|rr|::OriginProjection; 256];
+    mutable csr_next: [u64; 24];
+    mutable csr_buckets: [|rr|::IdentityBucket; 24];
+    let st20: |rr|::RetainedIndexCsrState = insert_20_csr_regions_loop(
+        @mutable csr_regions[..],
+        @mutable csr_roots[..],
+        @mutable csr_projs[..],
+        @mutable csr_next[..],
+        @mutable csr_buckets[..],
+        |rr|::retained_index_csr_empty(),
+        @root12[..],
+        @proj10[..],
+        0u64
+    );
+    assert_true(st20.region_count == 20u64 && st20.bucket_count == 20u64 && st20.root_segment_count == 240u64 && st20.proj_count == 200u64);
+
+    // Duplicate deep region rejected
+    let dup: |rr|::RetainedInsertCsrResult = |ss_ep|::ss_retained_index_csr_insert(
+        @mutable csr_regions[..],
+        @mutable csr_roots[..],
+        @mutable csr_projs[..],
+        @mutable csr_next[..],
+        @mutable csr_buckets[..],
+        st20,
+        |rr|::REGION_PROJECTION,
+        1019u64,
+        @root12[..],
+        0u64,
+        0u64,
+        @proj10[..]
+    );
+    assert_true(dup.status == |rr|::RETAINED_DUPLICATE && dup.state.region_count == 20u64);
+
+    // O(log I) queries at identity 1019 (> legacy 8-cap in both depth and count)
+    assert_true(|ss_ep|::ss_retained_index_csr_reference_is_retained(
+        @csr_regions[..],
+        @csr_roots[..],
+        @csr_projs[..],
+        @csr_next[..],
+        @csr_buckets[..],
+        st20,
+        1019u64,
+        @place22[..]
+    ));
+    assert_true(!|ss_ep|::ss_retained_index_csr_reference_is_retained(
+        @csr_regions[..],
+        @csr_roots[..],
+        @csr_projs[..],
+        @csr_next[..],
+        @csr_buckets[..],
+        st20,
+        1019u64,
+        @place22[0u64..21u64]
+    ));
+    assert_true(|ss_ep|::ss_retained_index_csr_view_is_retained(
+        @csr_regions[..],
+        @csr_roots[..],
+        @csr_projs[..],
+        @csr_next[..],
+        @csr_buckets[..],
+        st20,
+        1019u64,
+        @place22[0u64..21u64]
+    ));
+    // Negative twin: unknown identity fails closed
+    assert_true(!|ss_ep|::ss_retained_index_csr_view_is_retained(
+        @csr_regions[..],
+        @csr_roots[..],
+        @csr_projs[..],
+        @csr_next[..],
+        @csr_buckets[..],
+        st20,
+        9999u64,
+        @place22[..]
+    ));
+
+    // Whole-identity subsumption
+    let empty_root: [|rr|::PathSegment; 0] = [];
+    let empty_proj: [|rr|::OriginProjection; 0] = [];
+    let whole_ins: |rr|::RetainedInsertCsrResult = |ss_ep|::ss_retained_index_csr_insert(
+        @mutable csr_regions[..],
+        @mutable csr_roots[..],
+        @mutable csr_projs[..],
+        @mutable csr_next[..],
+        @mutable csr_buckets[..],
+        st20,
+        |rr|::REGION_SUBTREE,
+        1019u64,
+        @empty_root[..],
+        0u64,
+        0u64,
+        @empty_proj[..]
+    );
+    assert_true(whole_ins.status == |rr|::RETAINED_INSERTED);
+    assert_true(|ss_ep|::ss_retained_index_csr_reference_is_retained(
+        @csr_regions[..],
+        @csr_roots[..],
+        @csr_projs[..],
+        @csr_next[..],
+        @csr_buckets[..],
+        whole_ins.state,
+        1019u64,
+        @empty_root[..]
+    ));
+    let sub: |rr|::RetainedInsertCsrResult = |ss_ep|::ss_retained_index_csr_insert(
+        @mutable csr_regions[..],
+        @mutable csr_roots[..],
+        @mutable csr_projs[..],
+        @mutable csr_next[..],
+        @mutable csr_buckets[..],
+        whole_ins.state,
+        |rr|::REGION_PROJECTION,
+        1019u64,
+        @root12[..],
+        0u64,
+        0u64,
+        @proj10[..]
+    );
+    assert_true(sub.status == |rr|::RETAINED_SUBSUMED);
+}
