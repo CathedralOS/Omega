@@ -815,6 +815,335 @@ public machine daf_frontier_ok(
     |fr|::frontier_ok()
 }
 
+public machine daf_deferred_refusal_table_contains_slices(
+    header: @|fr|::DeferredRefusalHeader,
+    rows: @[|fr|::DeferredRefusalRow],
+    declaration: |dem|::SymbolKey,
+    request: u8
+) -> bool
+    reaches none
+{
+    |fr|::deferred_refusal_table_contains_slices(header, rows, declaration, request)
+}
+
+public machine daf_record_deferred_refusal_row_slices(
+    header: @mutable |fr|::DeferredRefusalHeader,
+    rows: @mutable [|fr|::DeferredRefusalRow],
+    refusal_owners: @[|dem|::RefusalOwnerRow],
+    declaration: |dem|::SymbolKey,
+    request: u8,
+    span: |dem|::SourceSpan
+) -> |fr|::FrontierError
+    reaches none
+{
+    |fr|::record_deferred_refusal_row_slices(header, rows, refusal_owners, declaration, request, span)
+}
+
+public machine daf_require_no_unevaluated_constant_use_with_scratch(
+    constants: @[|fr|::ConstDeclarationRow],
+    use_sites: @[|fr|::ConstantUseSite],
+    unevaluated_symbols_scratch: @mutable [|dem|::SymbolKey],
+    constant_owned_scratch: @mutable [|dem|::SymbolKey]
+) -> |fr|::FrontierError
+    reaches none
+{
+    |fr|::require_no_unevaluated_constant_use_with_scratch(constants, use_sites, unevaluated_symbols_scratch, constant_owned_scratch)
+}
+
+public machine daf_require_no_recorded_work_with_scratch(
+    summary: |fr|::RecordedWorkSummary,
+    constants: @[|fr|::ConstDeclarationRow],
+    use_sites: @[|fr|::ConstantUseSite],
+    designated_arguments: @[|fr|::DesignatedTypeArgumentRow],
+    unevaluated_symbols_scratch: @mutable [|dem|::SymbolKey],
+    constant_owned_scratch: @mutable [|dem|::SymbolKey]
+) -> |fr|::FrontierError
+    reaches none
+{
+    |fr|::require_no_recorded_work_with_scratch(summary, constants, use_sites, designated_arguments, unevaluated_symbols_scratch, constant_owned_scratch)
+}
+
+public machine daf_collect_declared_jobs_with_scratch(
+    expressions: @[|fr|::ExpressionCandidateRow],
+    array_element_indices: @[u64],
+    type_references: @[|dem|::TypeReferenceIndexRow],
+    type_candidates: @[|fr|::TypeReferenceCandidateRow],
+    layout_data_symbols: @[|dem|::SymbolKey],
+    layout_data_count: u64,
+    instance_symbols: @[|dem|::SymbolKey],
+    instance_count: u64,
+    callable_targets: @[|dem|::SymbolKey],
+    callable_target_count: u64,
+    expression_owners: @[|dem|::SymbolKey],
+    type_owners: @[|dem|::SymbolKey],
+    expression_candidates_scratch: @mutable [|fr|::CandidateJobTag],
+    type_job_candidates_scratch: @mutable [|fr|::CandidateJobTag],
+    output_jobs: @mutable [|fr|::SourceJobRow]
+) -> |fr|::DeclaredJobsOutcome
+    reaches none
+    requires layout_data_count <= layout_data_symbols.length
+    requires instance_count <= instance_symbols.length
+    requires callable_target_count <= callable_targets.length
+    ensures result.job_count <= output_jobs.length
+{
+    |fr|::collect_declared_jobs_with_scratch(
+        expressions,
+        array_element_indices,
+        type_references,
+        type_candidates,
+        layout_data_symbols,
+        layout_data_count,
+        instance_symbols,
+        instance_count,
+        callable_targets,
+        callable_target_count,
+        expression_owners,
+        type_owners,
+        expression_candidates_scratch,
+        type_job_candidates_scratch,
+        output_jobs
+    )
+}
+
+public machine daf_defer_declared_requests_slices(
+    header: @mutable |fr|::DeferredRefusalHeader,
+    rows: @mutable [|fr|::DeferredRefusalRow],
+    summary: |fr|::RecordedWorkSummary,
+    constants: @[|fr|::ConstDeclarationRow],
+    use_sites: @[|fr|::ConstantUseSite],
+    designated_arguments: @[|fr|::DesignatedTypeArgumentRow],
+    expressions: @[|fr|::ExpressionCandidateRow],
+    array_element_indices: @[u64],
+    type_references: @[|dem|::TypeReferenceIndexRow],
+    type_candidates: @[|fr|::TypeReferenceCandidateRow],
+    layout_data_symbols: @[|dem|::SymbolKey],
+    layout_data_count: u64,
+    instance_symbols: @[|dem|::SymbolKey],
+    instance_count: u64,
+    callable_targets: @[|dem|::SymbolKey],
+    callable_target_count: u64,
+    expression_owners: @[|dem|::SymbolKey],
+    type_owners: @[|dem|::SymbolKey],
+    refusal_owners: @[|dem|::RefusalOwnerRow],
+    symbol_spans: @[|fr|::SymbolSpanRow],
+    unevaluated_symbols_scratch: @mutable [|dem|::SymbolKey],
+    constant_owned_scratch: @mutable [|dem|::SymbolKey],
+    expression_candidates_scratch: @mutable [|fr|::CandidateJobTag],
+    type_job_candidates_scratch: @mutable [|fr|::CandidateJobTag],
+    jobs_scratch: @mutable [|fr|::SourceJobRow]
+) -> |fr|::FrontierError
+    reaches none
+    requires layout_data_count <= layout_data_symbols.length
+    requires instance_count <= instance_symbols.length
+    requires callable_target_count <= callable_targets.length
+{
+    |fr|::defer_declared_requests_slices(
+        header,
+        rows,
+        summary,
+        constants,
+        use_sites,
+        designated_arguments,
+        expressions,
+        array_element_indices,
+        type_references,
+        type_candidates,
+        layout_data_symbols,
+        layout_data_count,
+        instance_symbols,
+        instance_count,
+        callable_targets,
+        callable_target_count,
+        expression_owners,
+        type_owners,
+        refusal_owners,
+        symbol_spans,
+        unevaluated_symbols_scratch,
+        constant_owned_scratch,
+        expression_candidates_scratch,
+        type_job_candidates_scratch,
+        jobs_scratch
+    )
+}
+
+public machine daf_refresh_evaluated_requests_slices(
+    header: @mutable |fr|::DeferredRefusalHeader,
+    rows: @mutable [|fr|::DeferredRefusalRow],
+    expressions: @[|fr|::ExpressionCandidateRow],
+    array_element_indices: @[u64],
+    type_references: @[|dem|::TypeReferenceIndexRow],
+    type_candidates: @[|fr|::TypeReferenceCandidateRow],
+    layout_data_symbols: @[|dem|::SymbolKey],
+    layout_data_count: u64,
+    instance_symbols: @[|dem|::SymbolKey],
+    instance_count: u64,
+    callable_targets: @[|dem|::SymbolKey],
+    callable_target_count: u64,
+    expression_owners: @[|dem|::SymbolKey],
+    type_owners: @[|dem|::SymbolKey],
+    refusal_owners: @[|dem|::RefusalOwnerRow],
+    symbol_spans: @[|fr|::SymbolSpanRow],
+    expression_candidates_scratch: @mutable [|fr|::CandidateJobTag],
+    type_job_candidates_scratch: @mutable [|fr|::CandidateJobTag],
+    discovered_jobs_scratch: @mutable [|fr|::SourceJobRow],
+    current_written_scratch: @mutable [|fr|::SourceJobRow]
+) -> |fr|::FrontierError
+    reaches none
+    requires layout_data_count <= layout_data_symbols.length
+    requires instance_count <= instance_symbols.length
+    requires callable_target_count <= callable_targets.length
+{
+    |fr|::refresh_evaluated_requests_slices(
+        header,
+        rows,
+        expressions,
+        array_element_indices,
+        type_references,
+        type_candidates,
+        layout_data_symbols,
+        layout_data_count,
+        instance_symbols,
+        instance_count,
+        callable_targets,
+        callable_target_count,
+        expression_owners,
+        type_owners,
+        refusal_owners,
+        symbol_spans,
+        expression_candidates_scratch,
+        type_job_candidates_scratch,
+        discovered_jobs_scratch,
+        current_written_scratch
+    )
+}
+
+public machine daf_require_recorded_requests_slices(
+    header: @|fr|::DeferredRefusalHeader,
+    rows: @[|fr|::DeferredRefusalRow],
+    summary: |fr|::RecordedWorkSummary,
+    constants: @[|fr|::ConstDeclarationRow],
+    use_sites: @[|fr|::ConstantUseSite],
+    designated_arguments: @[|fr|::DesignatedTypeArgumentRow],
+    expressions: @[|fr|::ExpressionCandidateRow],
+    array_element_indices: @[u64],
+    type_references: @[|dem|::TypeReferenceIndexRow],
+    type_candidates: @[|fr|::TypeReferenceCandidateRow],
+    layout_data_symbols: @[|dem|::SymbolKey],
+    layout_data_count: u64,
+    instance_symbols: @[|dem|::SymbolKey],
+    instance_count: u64,
+    callable_targets: @[|dem|::SymbolKey],
+    callable_target_count: u64,
+    expression_owners: @[|dem|::SymbolKey],
+    type_owners: @[|dem|::SymbolKey],
+    refusal_owners: @[|dem|::RefusalOwnerRow],
+    unevaluated_symbols_scratch: @mutable [|dem|::SymbolKey],
+    constant_owned_scratch: @mutable [|dem|::SymbolKey],
+    expression_candidates_scratch: @mutable [|fr|::CandidateJobTag],
+    type_job_candidates_scratch: @mutable [|fr|::CandidateJobTag],
+    jobs_scratch: @mutable [|fr|::SourceJobRow]
+) -> |fr|::FrontierError
+    reaches none
+    requires layout_data_count <= layout_data_symbols.length
+    requires instance_count <= instance_symbols.length
+    requires callable_target_count <= callable_targets.length
+{
+    |fr|::require_recorded_requests_slices(
+        header,
+        rows,
+        summary,
+        constants,
+        use_sites,
+        designated_arguments,
+        expressions,
+        array_element_indices,
+        type_references,
+        type_candidates,
+        layout_data_symbols,
+        layout_data_count,
+        instance_symbols,
+        instance_count,
+        callable_targets,
+        callable_target_count,
+        expression_owners,
+        type_owners,
+        refusal_owners,
+        unevaluated_symbols_scratch,
+        constant_owned_scratch,
+        expression_candidates_scratch,
+        type_job_candidates_scratch,
+        jobs_scratch
+    )
+}
+
+public machine daf_authority_scope_add_package_slices(
+    header: @mutable |fr|::AuthorityScopeHeader,
+    packages: @mutable [u64],
+    grants: @mutable [|fr|::AuthorityGrantEdge],
+    package_identity: u64
+) -> bool
+    reaches none
+{
+    |fr|::authority_scope_add_package_slices(header, packages, grants, package_identity)
+}
+
+public machine daf_authority_scope_grant_edge_slices(
+    header: @mutable |fr|::AuthorityScopeHeader,
+    packages: @[u64],
+    grants: @mutable [|fr|::AuthorityGrantEdge],
+    requester_identity: u64,
+    owner_identity: u64
+) -> bool
+    reaches none
+{
+    |fr|::authority_scope_grant_edge_slices(header, packages, grants, requester_identity, owner_identity)
+}
+
+public machine daf_pre_check_rejoin_source_authority_slices(
+    state: @mutable |fr|::PreCheckAuthorityHeader,
+    state_packages: @mutable [u64],
+    state_grants: @mutable [|fr|::AuthorityGrantEdge],
+    retained_files: @[|fr|::RetainedSourceFile],
+    has_current_scope: bool,
+    current_scope: |fr|::AuthorityScopeHeader,
+    current_packages: @[u64],
+    current_grants: @[|fr|::AuthorityGrantEdge]
+) -> u8
+    reaches none
+{
+    |fr|::pre_check_rejoin_source_authority_slices(
+        state,
+        state_packages,
+        state_grants,
+        retained_files,
+        has_current_scope,
+        current_scope,
+        current_packages,
+        current_grants
+    )
+}
+
+public machine daf_pre_check_same_pending_work_slices(
+    left: @|fr|::PreCheckAuthorityHeader,
+    left_packages: @[u64],
+    left_grants: @[|fr|::AuthorityGrantEdge],
+    right: @|fr|::PreCheckAuthorityHeader,
+    right_packages: @[u64],
+    right_grants: @[|fr|::AuthorityGrantEdge]
+) -> bool
+    reaches none
+{
+    |fr|::pre_check_same_pending_work_slices(left, left_packages, left_grants, right, right_packages, right_grants)
+}
+
+public machine daf_pre_check_require_rejoined_authorities_slices(
+    continuations: @[|fr|::PreCheckAuthorityHeader]
+) -> |fr|::FrontierError
+    reaches none
+{
+    |fr|::pre_check_require_rejoined_authorities_slices(continuations)
+}
+
 // 6. typed_invocation.omg
 public machine daf_typed_invocation_refusal_is_none(
     refusal: |ti|::TypedInvocationRefusal
