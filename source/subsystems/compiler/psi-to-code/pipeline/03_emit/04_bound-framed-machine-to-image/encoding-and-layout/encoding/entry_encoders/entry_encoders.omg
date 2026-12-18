@@ -1093,7 +1093,8 @@ public machine encode_hosted_x86_template(
                                                                                                                     append_bytes(@seq[..], out, pos)
                                                                                                                 },
                                                                                                                 false ->
-                                                                                                                    match template == X86_TMPL_LINUX_EXIT_ZERO {
+                                                                                                                    match template == X86_TMPL_LINUX_EXIT_ZERO
+                                                                                                                            || template == X86_TMPL_LINUX_UNIT_EXIT_ZERO {
                                                                                                                         true -> {
                                                                                                                             let seq: [u8; 11] = [
                                                                                                                                 0x31u8,
@@ -1111,23 +1112,19 @@ public machine encode_hosted_x86_template(
                                                                                                                             append_bytes(@seq[..], out, pos)
                                                                                                                         },
                                                                                                                         false ->
-                                                                                                                            match template == X86_TMPL_LINUX_UNIT_EXIT_ZERO {
+                                                                                                                            match template == X86_TMPL_LINUX_WRITE_START {
                                                                                                                                 true -> {
-                                                                                                                                    let seq: [u8; 14] = [
-                                                                                                                                        0xbfu8,
-                                                                                                                                        0u8,
-                                                                                                                                        0u8,
-                                                                                                                                        0u8,
-                                                                                                                                        0u8,
+                                                                                                                                    let seq: [u8; 10] = [
                                                                                                                                         0xb8u8,
-                                                                                                                                        0xe7u8,
+                                                                                                                                        1u8,
                                                                                                                                         0u8,
                                                                                                                                         0u8,
                                                                                                                                         0u8,
-                                                                                                                                        0x0fu8,
-                                                                                                                                        0x05u8,
-                                                                                                                                        0x0fu8,
-                                                                                                                                        0x0bu8
+                                                                                                                                        0xbfu8,
+                                                                                                                                        3u8,
+                                                                                                                                        0u8,
+                                                                                                                                        0u8,
+                                                                                                                                        0u8
                                                                                                                                     ];
                                                                                                                                     append_bytes(
                                                                                                                                         @seq[..],
@@ -1136,19 +1133,25 @@ public machine encode_hosted_x86_template(
                                                                                                                                     )
                                                                                                                                 },
                                                                                                                                 false ->
-                                                                                                                                    match template == X86_TMPL_LINUX_WRITE_START {
+                                                                                                                                    match template == X86_TMPL_LINUX_WRITE_CHECK {
                                                                                                                                         true -> {
-                                                                                                                                            let seq: [u8; 10] = [
-                                                                                                                                                0xb8u8,
-                                                                                                                                                1u8,
-                                                                                                                                                0u8,
-                                                                                                                                                0u8,
-                                                                                                                                                0u8,
+                                                                                                                                            let seq: [u8; 16] = [
+                                                                                                                                                0x74u8,
+                                                                                                                                                14u8,
                                                                                                                                                 0xbfu8,
-                                                                                                                                                3u8,
+                                                                                                                                                200u8,
                                                                                                                                                 0u8,
                                                                                                                                                 0u8,
-                                                                                                                                                0u8
+                                                                                                                                                0u8,
+                                                                                                                                                0xb8u8,
+                                                                                                                                                0xe7u8,
+                                                                                                                                                0u8,
+                                                                                                                                                0u8,
+                                                                                                                                                0u8,
+                                                                                                                                                0x0fu8,
+                                                                                                                                                0x05u8,
+                                                                                                                                                0x0fu8,
+                                                                                                                                                0x0bu8
                                                                                                                                             ];
                                                                                                                                             append_bytes(
                                                                                                                                                 @seq[..],
@@ -1157,25 +1160,13 @@ public machine encode_hosted_x86_template(
                                                                                                                                             )
                                                                                                                                         },
                                                                                                                                         false ->
-                                                                                                                                            match template == X86_TMPL_LINUX_WRITE_CHECK {
+                                                                                                                                            match template == X86_TMPL_OBSERVER_SUCCESS {
                                                                                                                                                 true -> {
-                                                                                                                                                    let seq: [u8; 16] = [
-                                                                                                                                                        0x74u8,
-                                                                                                                                                        14u8,
-                                                                                                                                                        0xbfu8,
-                                                                                                                                                        200u8,
-                                                                                                                                                        0u8,
-                                                                                                                                                        0u8,
-                                                                                                                                                        0u8,
-                                                                                                                                                        0xb8u8,
-                                                                                                                                                        0xe7u8,
-                                                                                                                                                        0u8,
-                                                                                                                                                        0u8,
-                                                                                                                                                        0u8,
-                                                                                                                                                        0x0fu8,
-                                                                                                                                                        0x05u8,
-                                                                                                                                                        0x0fu8,
-                                                                                                                                                        0x0bu8
+                                                                                                                                                    let seq: [u8; 4] = [
+                                                                                                                                                        0x31u8,
+                                                                                                                                                        0xc0u8,
+                                                                                                                                                        0xebu8,
+                                                                                                                                                        5u8
                                                                                                                                                     ];
                                                                                                                                                     append_bytes(
                                                                                                                                                         @seq[..],
@@ -1184,13 +1175,14 @@ public machine encode_hosted_x86_template(
                                                                                                                                                     )
                                                                                                                                                 },
                                                                                                                                                 false ->
-                                                                                                                                                    match template == X86_TMPL_OBSERVER_SUCCESS {
+                                                                                                                                                    match template == X86_TMPL_OBSERVER_FAILURE {
                                                                                                                                                         true -> {
-                                                                                                                                                            let seq: [u8; 4] = [
-                                                                                                                                                                0x31u8,
-                                                                                                                                                                0xc0u8,
-                                                                                                                                                                0xebu8,
-                                                                                                                                                                5u8
+                                                                                                                                                            let seq: [u8; 5] = [
+                                                                                                                                                                0xb8u8,
+                                                                                                                                                                200u8,
+                                                                                                                                                                0u8,
+                                                                                                                                                                0u8,
+                                                                                                                                                                0u8
                                                                                                                                                             ];
                                                                                                                                                             append_bytes(
                                                                                                                                                                 @seq[..],
@@ -1199,26 +1191,9 @@ public machine encode_hosted_x86_template(
                                                                                                                                                             )
                                                                                                                                                         },
                                                                                                                                                         false ->
-                                                                                                                                                            match template == X86_TMPL_OBSERVER_FAILURE {
-                                                                                                                                                                true -> {
-                                                                                                                                                                    let seq: [u8; 5] = [
-                                                                                                                                                                        0xb8u8,
-                                                                                                                                                                        200u8,
-                                                                                                                                                                        0u8,
-                                                                                                                                                                        0u8,
-                                                                                                                                                                        0u8
-                                                                                                                                                                    ];
-                                                                                                                                                                    append_bytes(
-                                                                                                                                                                        @seq[..],
-                                                                                                                                                                        out,
-                                                                                                                                                                        pos
-                                                                                                                                                                    )
-                                                                                                                                                                },
-                                                                                                                                                                false ->
-                                                                                                                                                                    EncodeResult {
-                                                                                                                                                                        ok: false,
-                                                                                                                                                                        next_pos: pos
-                                                                                                                                                                    }
+                                                                                                                                                            EncodeResult {
+                                                                                                                                                                ok: false,
+                                                                                                                                                                next_pos: pos
                                                                                                                                                             }
                                                                                                                                                     }
                                                                                                                                             }

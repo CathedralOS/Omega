@@ -5,6 +5,14 @@ public trait ImportAndInternetEntriesTests {
         crashes? Trap;
 }
 
+public data ImportAndInternetEntriesTestFn = machine() crashes? Trap;
+
+public machine run_import_and_internet_entries_test<const Test: ImportAndInternetEntriesTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
@@ -139,11 +147,41 @@ public machine test_windows_internet_rel8_and_hosted_failure_patchers()
     // Slice-backed `encode_windows_internet_steps_with_scratch` supports >16 steps, >4 labels, >8 fixups over dirty scratch.
     mutable big_steps: [|ent|::AuxStep; 18];
     // Layout: 5 labels (0..4), 10 branches to label 5, 1 raw byte, label 5, 1 branch to label 4 => 18 steps, 6 labels, 11 fixups.
-    big_steps[0u64] = |ent|::AuxStep { kind: |ent|::STEP_LABEL, raw_bytes: zero_raw, raw_len: 0u64, label_or_target: 0u64, condition: 0u8 };
-    big_steps[1u64] = |ent|::AuxStep { kind: |ent|::STEP_LABEL, raw_bytes: zero_raw, raw_len: 0u64, label_or_target: 1u64, condition: 0u8 };
-    big_steps[2u64] = |ent|::AuxStep { kind: |ent|::STEP_LABEL, raw_bytes: zero_raw, raw_len: 0u64, label_or_target: 2u64, condition: 0u8 };
-    big_steps[3u64] = |ent|::AuxStep { kind: |ent|::STEP_LABEL, raw_bytes: zero_raw, raw_len: 0u64, label_or_target: 3u64, condition: 0u8 };
-    big_steps[4u64] = |ent|::AuxStep { kind: |ent|::STEP_LABEL, raw_bytes: zero_raw, raw_len: 0u64, label_or_target: 4u64, condition: 0u8 };
+    big_steps[0u64] = |ent|::AuxStep {
+        kind: |ent|::STEP_LABEL,
+        raw_bytes: zero_raw,
+        raw_len: 0u64,
+        label_or_target: 0u64,
+        condition: 0u8
+    };
+    big_steps[1u64] = |ent|::AuxStep {
+        kind: |ent|::STEP_LABEL,
+        raw_bytes: zero_raw,
+        raw_len: 0u64,
+        label_or_target: 1u64,
+        condition: 0u8
+    };
+    big_steps[2u64] = |ent|::AuxStep {
+        kind: |ent|::STEP_LABEL,
+        raw_bytes: zero_raw,
+        raw_len: 0u64,
+        label_or_target: 2u64,
+        condition: 0u8
+    };
+    big_steps[3u64] = |ent|::AuxStep {
+        kind: |ent|::STEP_LABEL,
+        raw_bytes: zero_raw,
+        raw_len: 0u64,
+        label_or_target: 3u64,
+        condition: 0u8
+    };
+    big_steps[4u64] = |ent|::AuxStep {
+        kind: |ent|::STEP_LABEL,
+        raw_bytes: zero_raw,
+        raw_len: 0u64,
+        label_or_target: 4u64,
+        condition: 0u8
+    };
     let br_to_5: |ent|::AuxStep = |ent|::AuxStep {
         kind: |ent|::STEP_BRANCH,
         raw_bytes: zero_raw,
@@ -161,9 +199,27 @@ public machine test_windows_internet_rel8_and_hosted_failure_patchers()
     big_steps[12u64] = br_to_5;
     big_steps[13u64] = br_to_5;
     big_steps[14u64] = br_to_5;
-    big_steps[15u64] = |ent|::AuxStep { kind: |ent|::STEP_BYTES, raw_bytes: [0x90u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], raw_len: 1u64, label_or_target: 0u64, condition: 0u8 };
-    big_steps[16u64] = |ent|::AuxStep { kind: |ent|::STEP_LABEL, raw_bytes: zero_raw, raw_len: 0u64, label_or_target: 5u64, condition: 0u8 };
-    big_steps[17u64] = |ent|::AuxStep { kind: |ent|::STEP_BRANCH, raw_bytes: zero_raw, raw_len: 0u64, label_or_target: 4u64, condition: |ent|::COND_UNCONDITIONAL };
+    big_steps[15u64] = |ent|::AuxStep {
+        kind: |ent|::STEP_BYTES,
+        raw_bytes: [0x90u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
+        raw_len: 1u64,
+        label_or_target: 0u64,
+        condition: 0u8
+    };
+    big_steps[16u64] = |ent|::AuxStep {
+        kind: |ent|::STEP_LABEL,
+        raw_bytes: zero_raw,
+        raw_len: 0u64,
+        label_or_target: 5u64,
+        condition: 0u8
+    };
+    big_steps[17u64] = |ent|::AuxStep {
+        kind: |ent|::STEP_BRANCH,
+        raw_bytes: zero_raw,
+        raw_len: 0u64,
+        label_or_target: 4u64,
+        condition: |ent|::COND_UNCONDITIONAL
+    };
     mutable big_lset: [bool; 6] = [true, true, true, true, true, true];
     mutable big_lpos: [u64; 6] = [99u64, 99u64, 99u64, 99u64, 99u64, 99u64];
     mutable big_ffield: [u64; 12];
