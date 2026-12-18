@@ -5026,3 +5026,101 @@ public machine test_closed_callbacks_project_the_selected_formal_through_each_ca
         }
     }
 }
+
+// Rust Psi from remainder_width_index encodes 0 < buckets.length.
+public machine test_view_extent_uses_the_length_of_the_established_view()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable wire: [u8; 50] = [
+        1,
+        0,
+        0,
+        0,
+        5,
+        1,
+        0,
+        0,
+        0,
+        3,
+        2,
+        64,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        36,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        64,
+        0
+    ];
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.slots[0] = |homes|::Place { count: 2, byte_view: true, .. };
+    let goal: |conditions|::Comparison = read(@wire[..], @locals);
+    require_true(goal.relation == 5 && |conditions|::same(goal.right, |conditions|::Term::Field { place: 1, slot: 1 }));
+    locals.slots[0].byte_view = false;
+    require_true(read(@wire[..], @locals).relation == 0);
+    locals.slots[0].byte_view = true;
+    wire[11] = 32;
+    wire[48] = 32;
+    require_true(read(@wire[..], @locals).relation == 0);
+    wire[11] = 64;
+    wire[48] = 64;
+    wire[35] = 2;
+    require_true(read(@wire[..], @locals).relation == 0);
+
+    mutable table: |body|::ScalarBlocks;
+    mutable caller: |body|::ScalarBodyResult;
+    mutable args: [u64; 0];
+    mutable ops: [|body|::ScalarOperation; 1];
+    ops[0] = |body|::ScalarOperation {
+        kind: |structural|::OP_ESTABLISH_ELEMENT_VIEW,
+        left: 2,
+        right: 1,
+        constant: 4,
+        ..
+    };
+    let length: |conditions|::Term = |sources|::source(@table, @caller, @args[..], @ops[..], 2, 1, 0);
+    require_true(|conditions|::same(length, |conditions|::Term::Constant { bits: 4 }));
+    require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 2, 0, 0) in |conditions|::Term::Invalid);
+    require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0) in |conditions|::Term::Invalid);
+
+    machine read(
+        bytes: @[u8],
+        locals: @|homes|::Locals
+    ) -> |conditions|::Comparison {
+        mutable pos: |cursor|::Cursor;
+        |conditions|::read(bytes, locals, 1, @mutable pos)
+    }
+}

@@ -57,6 +57,8 @@ machine walk(
             let write: |scalar|::ScalarOperation = ops[end - 1];
             transition {
                 write.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && write.left == place && write.constant == field -> value(write.right),
+                write.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW && write.left == place && field == 1 ->
+                    |conditions|::Term::Constant { bits: write.constant },
                 |scalar|::local_constructor(write.kind) && write.left == place -> {
                     let span: |inputs|::Span = write.record_arguments;
                     let pos: u64 = nested(@table.records, span, field, span.count as u64);
