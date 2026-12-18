@@ -285,12 +285,12 @@ public machine test_architectural_unit_bitmask_dedup_and_membership(
     require_true(unique_units[0u64] == 3u16 && unique_units[1u64] == 70u16 && unique_units[2u64] == 140u16 && unique_units[3u64] == 12u16);
 
     let use_mask: |ca|::UnitLowMask128 = |ca|::unit_set_low_mask(@unique_units[..], unique_count);
-    require_true(|ca|::unit_in_mask_or_slice(3u16, @unique_units[..], unique_count, use_mask));
-    require_true(|ca|::unit_in_mask_or_slice(70u16, @unique_units[..], unique_count, use_mask));
-    require_true(|ca|::unit_in_mask_or_slice(140u16, @unique_units[..], unique_count, use_mask));
-    require_true(!|ca|::unit_in_mask_or_slice(5u16, @unique_units[..], unique_count, use_mask));
-    require_true(!|ca|::unit_in_mask_or_slice(71u16, @unique_units[..], unique_count, use_mask));
-    require_true(!|ca|::unit_in_mask_or_slice(141u16, @unique_units[..], unique_count, use_mask));
+    require_true(|lre|::lr_unit_in_mask_or_slice(3u16, @unique_units[..], unique_count, use_mask));
+    require_true(|lre|::lr_unit_in_mask_or_slice(70u16, @unique_units[..], unique_count, use_mask));
+    require_true(|lre|::lr_unit_in_mask_or_slice(140u16, @unique_units[..], unique_count, use_mask));
+    require_true(!|lre|::lr_unit_in_mask_or_slice(5u16, @unique_units[..], unique_count, use_mask));
+    require_true(!|lre|::lr_unit_in_mask_or_slice(71u16, @unique_units[..], unique_count, use_mask));
+    require_true(!|lre|::lr_unit_in_mask_or_slice(141u16, @unique_units[..], unique_count, use_mask));
 }
 
 machine push_reverse_run(
@@ -1050,7 +1050,7 @@ public machine test_register_fragment_csr_block_reverse_and_fail_closed(
     mutable offsets: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
     mutable scratch: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable items: [|fr|::LiveRangeFragment; 4] = zero_value::<[|fr|::LiveRangeFragment; 4]>();
-    let csr: |fr|::RegisterFragmentCsrOutcome = |fr|::build_register_fragment_csr(
+    let csr: |fr|::RegisterFragmentCsrOutcome = |lre|::lr_build_register_fragment_csr(
         4u64,
         @all_pairs[..],
         fl1.total_fragments,
@@ -1069,7 +1069,7 @@ public machine test_register_fragment_csr_block_reverse_and_fail_closed(
     require_true(!fl_ovf.ok && fl_ovf.total_fragments == 4u64);
 
     let bad_reg: [|fr|::RegisterFragmentPair; 1] = [|fr|::RegisterFragmentPair { reg_idx: 9u32, fragment: |fr|::LiveRangeFragment { block: 0u32, start: 0u32, end: 1u32 } }];
-    let bad_r: |fr|::RegisterFragmentCsrOutcome = |fr|::build_register_fragment_csr(
+    let bad_r: |fr|::RegisterFragmentCsrOutcome = |lre|::lr_build_register_fragment_csr(
         4u64,
         @bad_reg[..],
         1u64,
@@ -1080,7 +1080,7 @@ public machine test_register_fragment_csr_block_reverse_and_fail_closed(
     require_true(!bad_r.ok && bad_r.total_fragments == 0u64);
 
     mutable short_items: [|fr|::LiveRangeFragment; 2] = zero_value::<[|fr|::LiveRangeFragment; 2]>();
-    let bad_cap: |fr|::RegisterFragmentCsrOutcome = |fr|::build_register_fragment_csr(
+    let bad_cap: |fr|::RegisterFragmentCsrOutcome = |lre|::lr_build_register_fragment_csr(
         4u64,
         @all_pairs[..],
         fl1.total_fragments,

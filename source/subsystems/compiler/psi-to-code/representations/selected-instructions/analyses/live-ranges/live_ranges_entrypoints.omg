@@ -19,11 +19,37 @@ public machine lr_build_consecutive_tuple(
     |ca|::build_consecutive_tuple(count, r0, r1, r2, r3)
 }
 
+public machine lr_unit_in_mask_or_slice(
+    unit_id: u16,
+    units: @[u16],
+    unit_count: u64,
+    mask: |ca|::UnitLowMask128
+) -> bool
+    requires unit_count <= units.length
+{
+    |ca|::unit_in_mask_or_slice(unit_id, units, unit_count, mask)
+}
+
 // 2. fragments.omg
 public machine lr_before_point(
     position: u32
 ) -> |fr|::PointResult {
     |fr|::before_point(position)
+}
+
+public machine lr_build_register_fragment_csr(
+    register_count: u64,
+    pairs: @[|fr|::RegisterFragmentPair],
+    pair_count: u64,
+    offsets_out: @mutable [u32],
+    write_scratch: @mutable [u32],
+    items_out: @mutable [|fr|::LiveRangeFragment]
+) -> |fr|::RegisterFragmentCsrOutcome
+    requires pair_count <= pairs.length
+    requires register_count < offsets_out.length && write_scratch.length >= register_count
+    ensures result.total_fragments <= items_out.length
+{
+    |fr|::build_register_fragment_csr(register_count, pairs, pair_count, offsets_out, write_scratch, items_out)
 }
 
 // 3. interference.omg
