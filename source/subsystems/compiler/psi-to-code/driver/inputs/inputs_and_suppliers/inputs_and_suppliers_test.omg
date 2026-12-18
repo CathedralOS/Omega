@@ -5,6 +5,14 @@ public trait NativeDriverInputsAndSuppliersTests {
         crashes? Trap;
 }
 
+public data NativeDriverInputsAndSuppliersTestFn = machine() crashes? Trap;
+
+public machine run_inputs_and_suppliers_test<const Test: NativeDriverInputsAndSuppliersTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     condition: bool
 )

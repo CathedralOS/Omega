@@ -55,14 +55,14 @@ pub(crate) fn prepare<'input>(
     let CheckedTargetInputs { execution, scalars } =
         check_target_inputs(retained, request.scalar_receipts)?;
     let entry = proposal.scope_source().root().semantic_entry();
+    let access_view_index = AccessViewInputIndex::new(
+        &artifact.semantic_module().access.access_view_inputs,
+        request.private_entry_ram.len(),
+    );
     let mut recipes = Vec::with_capacity(request.private_entry_ram.len());
     for initializer in request.private_entry_ram {
-        let row = artifact
-            .semantic_module()
-            .access
-            .access_view_inputs
-            .iter()
-            .find(|row| row.machine == entry && row.position == initializer.position)
+        let row = access_view_index
+            .find(entry, initializer.position)
             .ok_or_else(|| {
                 vec![
                     Diagnostic::error(
@@ -95,6 +95,58 @@ pub(crate) fn prepare<'input>(
         private_entry_ram: recipes,
         scalars,
     })
+}
+
+enum AccessViewInputIndex<'a> {
+    Linear(&'a [terminal_psi::TerminalAccessViewInput]),
+    DirectSorted(&'a [terminal_psi::TerminalAccessViewInput]),
+    Sorted {
+        rows: &'a [terminal_psi::TerminalAccessViewInput],
+        order: Vec<((semantic_vocabulary::MachineId, u32), usize)>,
+    },
+}
+
+impl<'a> AccessViewInputIndex<'a> {
+    fn new(rows: &'a [terminal_psi::TerminalAccessViewInput], query_count: usize) -> Self {
+        if query_count <= 1 || rows.len() <= 4 {
+            return Self::Linear(rows);
+        }
+        if rows.is_sorted_by_key(|row| (row.machine, row.position)) {
+            return Self::DirectSorted(rows);
+        }
+        let mut order: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .map(|(idx, row)| ((row.machine, row.position), idx))
+            .collect();
+        order.sort_by_key(|(key, _)| *key);
+        Self::Sorted { rows, order }
+    }
+
+    fn find(
+        &self,
+        machine: semantic_vocabulary::MachineId,
+        position: u32,
+    ) -> Option<&'a terminal_psi::TerminalAccessViewInput> {
+        let target = (machine, position);
+        match self {
+            Self::Linear(rows) => rows
+                .iter()
+                .find(|row| row.machine == machine && row.position == position),
+            Self::DirectSorted(rows) => {
+                let pos = rows.partition_point(|row| (row.machine, row.position) < target);
+                rows.get(pos)
+                    .filter(|row| row.machine == machine && row.position == position)
+            }
+            Self::Sorted { rows, order } => {
+                let pos = order.partition_point(|(key, _)| *key < target);
+                order
+                    .get(pos)
+                    .filter(|(key, _)| *key == target)
+                    .map(|&(_, idx)| &rows[idx])
+            }
+        }
+    }
 }
 
 const SEEN_INSTALLATION_INLINE_LIMIT: usize = 16;
@@ -187,6 +239,35 @@ impl SeenInstallationPairs {
     }
 }
 
+enum SortedMembershipSet<'a, K, T> {
+    Linear(&'a [T]),
+    DirectSorted(&'a [T]),
+    Sorted(Vec<K>),
+}
+
+impl<'a, K: Copy + Ord, T> SortedMembershipSet<'a, K, T> {
+    fn new(slice: &'a [T], query_count: usize, key_of: impl Fn(&T) -> K) -> Self {
+        if query_count <= 1 || slice.len() <= 4 {
+            return Self::Linear(slice);
+        }
+        if slice.is_sorted_by_key(&key_of) {
+            return Self::DirectSorted(slice);
+        }
+        let mut keys: Vec<K> = slice.iter().map(key_of).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        Self::Sorted(keys)
+    }
+
+    fn contains(&self, target: K, key_of: impl Fn(&T) -> K) -> bool {
+        match self {
+            Self::Linear(slice) => slice.iter().any(|item| key_of(item) == target),
+            Self::DirectSorted(slice) => slice.binary_search_by_key(&target, key_of).is_ok(),
+            Self::Sorted(keys) => keys.binary_search(&target).is_ok(),
+        }
+    }
+}
+
 fn validate_installation_environment_inputs(
     artifact: &terminal_codec::CanonicalTerminalArtifact,
     proposal: &TerminalNativeRealizationProposal,
@@ -209,6 +290,13 @@ fn validate_installation_environment_inputs(
         .semantic_module()
         .interfaces
         .installed_interrupt_registrations;
+    let callback_entries = SortedMembershipSet::new(callbacks, assumptions.len(), |row| {
+        row.callback_thunk_artifact().entry()
+    });
+    let registration_ops =
+        SortedMembershipSet::new(interrupt_registrations, assumptions.len(), |row| {
+            row.operation
+        });
     let mut bootstrap = SeenInstallationPairs::default();
     let mut delivery = SeenInstallationPairs::default();
     for assumption in assumptions {
@@ -217,18 +305,15 @@ fn validate_installation_environment_inputs(
             return Err(fail("program or target differs from the reviewed interval"));
         }
         if assumption.entry() != entry
-            && !callbacks
-                .iter()
-                .any(|row| row.callback_thunk_artifact().entry() == assumption.entry())
+            && !callback_entries.contains(assumption.entry(), |row| {
+                row.callback_thunk_artifact().entry()
+            })
         {
             return Err(fail(
                 "entry is neither the selected program entry nor an advertised private entry",
             ));
         }
-        if !interrupt_registrations
-            .iter()
-            .any(|row| row.operation == assumption.installation())
-        {
+        if !registration_ops.contains(assumption.installation(), |row| row.operation) {
             return Err(fail("interval names no retained interrupt installation"));
         }
         let seen_pairs = match assumption {
@@ -244,7 +329,7 @@ fn validate_installation_environment_inputs(
 
 #[cfg(test)]
 mod tests {
-    use super::SeenInstallationPairs;
+    use super::{SeenInstallationPairs, SortedMembershipSet};
 
     #[test]
     fn seen_installation_pairs_detects_duplicates_inline_and_spilled() {
@@ -255,5 +340,27 @@ mod tests {
         assert!(!seen.insert_unique(1, 10));
         assert!(!seen.insert_unique(20, 200));
         assert!(seen.insert_unique(20, 201));
+    }
+
+    #[test]
+    fn sorted_membership_set_agrees_across_all_modes() {
+        let sorted = [1u32, 3, 5, 5, 9];
+        let unsorted = [9u32, 1, 5, 3, 5];
+
+        let linear = SortedMembershipSet::new(&unsorted, 1, |&k| k);
+        assert!(matches!(linear, SortedMembershipSet::Linear(_)));
+
+        let direct = SortedMembershipSet::new(&sorted, 4, |&k| k);
+        assert!(matches!(direct, SortedMembershipSet::DirectSorted(_)));
+
+        let indexed = SortedMembershipSet::new(&unsorted, 4, |&k| k);
+        assert!(matches!(indexed, SortedMembershipSet::Sorted(_)));
+
+        for key in 0u32..=10 {
+            let expected = unsorted.contains(&key);
+            assert_eq!(linear.contains(key, |&k| k), expected);
+            assert_eq!(direct.contains(key, |&k| k), expected);
+            assert_eq!(indexed.contains(key, |&k| k), expected);
+        }
     }
 }

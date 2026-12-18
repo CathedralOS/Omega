@@ -5,6 +5,14 @@ public trait ComponentSuppliersTests {
         crashes? Trap;
 }
 
+public data ComponentSuppliersTestFn = machine() crashes? Trap;
+
+public machine run_component_suppliers_test<const Test: ComponentSuppliersTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

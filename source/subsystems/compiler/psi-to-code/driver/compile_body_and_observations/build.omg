@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "native_driver_compile_body_and_observations" };
-    _ = builder.tests.group::<|body_tests|::NativeDriverCompileBodyAndObservationsTests::run>();
+    _ = builder.tests.group::<|body_tests|::NativeDriverCompileBodyAndObservationsTests::run, |body_tests|::run_compile_body_and_observations_test>();
 }
