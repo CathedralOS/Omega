@@ -355,3 +355,111 @@ public machine test_contract_reading_entrypoints_wiring()
     let plan: |reading|::DisjunctivePlanResult = |entry|::plan_disjunctive_clause(2u64, 2u64);
     assert_true((plan.status == |reading|::READ_OK) && (plan.disjunct_count == 2u64));
 }
+
+machine init_left_skewed_clause_tree(
+    exprs: @mutable [|reading|::ClauseExpr],
+    op: u64,
+    idx: u64
+)
+    requires exprs.length == 161u64 && idx <= 161u64
+    terminates by 161u64 - idx
+{
+    transition idx < 161u64 {
+        false -> {},
+        true -> {
+            // Nodes 0..79: binary(op, left = idx + 1, right = 160 - idx).
+            // Node 80: leftmost leaf. Nodes 81..160: right leaves (node 160 is rightmost).
+            exprs[idx] = match idx < 80u64 {
+                true ->
+                    |reading|::ClauseExpr {
+                        kind: |reading|::EXPR_BINARY,
+                        op: op,
+                        left: idx + 1u64,
+                        right: 160u64 - idx,
+                        guarded_false: false,
+                        static_true: false
+                    },
+                false -> |reading|::ClauseExpr {
+                        kind: |reading|::EXPR_LEAF,
+                        op: 0u64,
+                        left: 0u64,
+                        right: 0u64,
+                        guarded_false: false,
+                        static_true: false
+                    }
+            };
+            init_left_skewed_clause_tree(exprs, op, idx + 1u64)
+        }
+    }
+}
+
+machine init_1100_clause_slots(
+    slots: @mutable [|contracts|::ClauseSlot],
+    idx: u64
+)
+    requires slots.length == 1100u64 && idx <= 1100u64
+    terminates by 1100u64 - idx
+{
+    transition idx < 1100u64 {
+        false -> {},
+        true -> {
+            let is_even: bool = (idx % 2u64) == 0u64;
+            slots[idx] = |contracts|::ClauseSlot {
+                symbol: idx + 1u64,
+                erased: idx == 1099u64,
+                is_record: is_even,
+                is_borrowed: false
+            };
+            init_1100_clause_slots(slots, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_clause_stack_and_formal_place()
+    satisfies Stage05ContractReadingTests::run
+    crashes? Trap
+{
+    // 1. 80-deep left-skewed OR tree requires stack depth 81 (> old 64-element cap).
+    mutable or_exprs: [|reading|::ClauseExpr; 161];
+    init_left_skewed_clause_tree(@mutable or_exprs[..], |reading|::OP_OR, 0u64);
+    mutable stack_128: [u64; 128];
+    mutable stack_64: [u64; 64];
+    mutable out_81: [u64; 81];
+
+    let flat_ok: |reading|::FlattenResult = |entry|::connective_parts(@or_exprs[..], 0u64, |reading|::OP_OR, @mutable stack_128[..], @mutable out_81[..]);
+    assert_true(flat_ok.ok && flat_ok.out_len == 81u64);
+    assert_true(out_81[0u64] == 80u64 && out_81[1u64] == 81u64 && out_81[80u64] == 160u64);
+
+    // Negative twin: 64-slot stack overflows and fails closed.
+    let flat_short: |reading|::FlattenResult = |entry|::connective_parts(@or_exprs[..], 0u64, |reading|::OP_OR, @mutable stack_64[..], @mutable out_81[..]);
+    assert_true(!flat_short.ok);
+
+    // 2. has_guarded_false_disjunct past depth 64.
+    let gf_none: |reading|::PredicateScanResult = |entry|::has_guarded_false_disjunct(@or_exprs[..], 0u64, @mutable stack_128[..]);
+    assert_true(gf_none.ok && !gf_none.matched);
+    or_exprs[160u64].guarded_false = true;
+    let gf_hit: |reading|::PredicateScanResult = |entry|::has_guarded_false_disjunct(@or_exprs[..], 0u64, @mutable stack_128[..]);
+    assert_true(gf_hit.ok && gf_hit.matched);
+    assert_true(!|entry|::has_guarded_false_disjunct(@or_exprs[..], 0u64, @mutable stack_64[..]).ok);
+
+    // 3. is_clause_predicate on 80-deep left-skewed OP_NOT_EQUAL chain (depth 81 > 64).
+    mutable neq_exprs: [|reading|::ClauseExpr; 161];
+    init_left_skewed_clause_tree(@mutable neq_exprs[..], |reading|::OP_NOT_EQUAL, 0u64);
+    assert_true(|entry|::is_clause_predicate(@neq_exprs[..], 0u64, @mutable stack_128[..]).ok);
+    assert_true(!|entry|::is_clause_predicate(@neq_exprs[..], 0u64, @mutable stack_128[..]).matched);
+    neq_exprs[160u64].kind = |reading|::EXPR_BINARY;
+    neq_exprs[160u64].op = |reading|::OP_AND;
+    let pred_hit: |reading|::PredicateScanResult = |entry|::is_clause_predicate(@neq_exprs[..], 0u64, @mutable stack_128[..]);
+    assert_true(pred_hit.ok && pred_hit.matched);
+    assert_true(!|entry|::is_clause_predicate(@neq_exprs[..], 0u64, @mutable stack_64[..]).ok);
+
+    // 4. formal_place on 1,100 slots (> old 1,024-slot cap) + erased/OOB negative twins.
+    mutable slots: [|contracts|::ClauseSlot; 1100];
+    init_1100_clause_slots(@mutable slots[..], 0u64);
+    let fp_last: |contracts|::PlaceLookupResult = |entry|::formal_place(@slots[..], 1098u64);
+    assert_true(fp_last.status == |contracts|::STATUS_OK && fp_last.place_id == 550u64);
+    let fp_ret: |contracts|::PlaceLookupResult = |entry|::formal_place(@slots[..], 1100u64);
+    assert_true(fp_ret.status == |contracts|::STATUS_OK && fp_ret.place_id == 551u64);
+    assert_true(|entry|::formal_place(@slots[..], 1099u64).status == |contracts|::STATUS_UNSUPPORTED);
+    assert_true(|entry|::formal_place(@slots[..], 1101u64).status == |contracts|::STATUS_FOREIGN);
+}

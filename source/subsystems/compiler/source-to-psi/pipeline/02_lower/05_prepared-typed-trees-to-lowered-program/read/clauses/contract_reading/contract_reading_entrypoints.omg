@@ -20,10 +20,36 @@ public machine require_result_owner(
 public machine formal_place(
     slots: @[|ct|::ClauseSlot],
     slot_index: u64
-) -> |ct|::PlaceLookupResult
-    requires slots.length <= 1024u64
-{
+) -> |ct|::PlaceLookupResult {
     |ct|::formal_place(slots, slot_index)
+}
+
+public machine is_clause_predicate(
+    exprs: @[|rd|::ClauseExpr],
+    root: u64,
+    stack: @mutable [u64]
+) -> |rd|::PredicateScanResult {
+    |rd|::is_clause_predicate(exprs, root, stack)
+}
+
+public machine has_guarded_false_disjunct(
+    exprs: @[|rd|::ClauseExpr],
+    root: u64,
+    stack: @mutable [u64]
+) -> |rd|::PredicateScanResult {
+    |rd|::has_guarded_false_disjunct(exprs, root, stack)
+}
+
+public machine connective_parts(
+    exprs: @[|rd|::ClauseExpr],
+    root: u64,
+    connective: u64,
+    stack: @mutable [u64],
+    out: @mutable [u64]
+) -> |rd|::FlattenResult
+    ensures result.out_len <= out.length
+{
+    |rd|::connective_parts(exprs, root, connective, stack, out)
 }
 
 public machine plan_disjunctive_clause(
