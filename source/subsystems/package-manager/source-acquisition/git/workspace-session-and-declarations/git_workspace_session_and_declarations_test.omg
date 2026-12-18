@@ -428,3 +428,241 @@ public machine test_fail_closed_counts_tags_and_large_inventory_bytes()
     ];
     assert_eq_bool(|mod|::summarize_catalog_inventory(@overflow_bytes, 2u64).valid, false);
 }
+
+machine fill_sorted_members_48_loop(
+    members: @mutable [|mod|::DeclarationEntry],
+    idx: u64
+)
+    requires members.length == 48u64 && idx <= 48u64
+    terminates by 48u64 - idx
+{
+    transition (idx >= 48u64) {
+        true -> {},
+        false -> {
+            members[idx] = |mod|::DeclarationEntry {
+                member_id: (idx + 1u64) * 10u64,
+                kind: |mod|::ENTRY_KIND_FILE,
+                size: 25u64
+            };
+            fill_sorted_members_48_loop(members, idx + 1u64)
+        }
+    }
+}
+
+machine fill_unsorted_unique_members_48_loop(
+    members: @mutable [|mod|::DeclarationEntry],
+    idx: u64
+)
+    requires members.length == 48u64 && idx <= 48u64
+    terminates by 48u64 - idx
+{
+    transition (idx >= 48u64) {
+        true -> {},
+        false -> {
+            let scrambled: u64 = ((idx * 17u64 + 11u64) % 48u64) + 1u64;
+            members[idx] = |mod|::DeclarationEntry {
+                member_id: scrambled * 100u64,
+                kind: |mod|::ENTRY_KIND_FILE,
+                size: 20u64
+            };
+            fill_unsorted_unique_members_48_loop(members, idx + 1u64)
+        }
+    }
+}
+
+machine fill_sorted_roster_64_loop(
+    roster: @mutable [u64],
+    idx: u64
+)
+    requires roster.length == 64u64 && idx <= 64u64
+    terminates by 64u64 - idx
+{
+    transition (idx >= 64u64) {
+        true -> {},
+        false -> {
+            roster[idx] = 1000u64 + idx * 7u64;
+            fill_sorted_roster_64_loop(roster, idx + 1u64)
+        }
+    }
+}
+
+machine fill_inventory_64_loop(
+    entries: @mutable [|mod|::InventoryEntry],
+    idx: u64
+)
+    requires entries.length == 64u64 && idx <= 64u64
+    terminates by 64u64 - idx
+{
+    transition (idx >= 64u64) {
+        true -> {},
+        false -> {
+            let rem: u64 = idx % 8u64;
+            entries[idx] = match rem {
+                0u64 ->
+                    |mod|::InventoryEntry {
+                        kind: |mod|::ENTRY_KIND_FILE,
+                        root_seg: |mod|::SEG_ORDINARY,
+                        child_seg: |mod|::SEG_ORDINARY,
+                        leaf_seg: |mod|::SEG_ORDINARY,
+                        byte_len: 100u64
+                    },
+                1u64 ->
+                    |mod|::InventoryEntry {
+                        kind: |mod|::ENTRY_KIND_FILE,
+                        root_seg: |mod|::SEG_BUILD_OUTPUT_OR_CONTROL,
+                        child_seg: |mod|::SEG_ORDINARY,
+                        leaf_seg: |mod|::SEG_ORDINARY,
+                        byte_len: 999u64
+                    },
+                2u64 ->
+                    |mod|::InventoryEntry {
+                        kind: |mod|::ENTRY_KIND_FILE,
+                        root_seg: |mod|::SEG_ORDINARY,
+                        child_seg: |mod|::SEG_BUILD_OUTPUT_OR_CONTROL,
+                        leaf_seg: |mod|::SEG_ORDINARY,
+                        byte_len: 50u64
+                    },
+                3u64 ->
+                    |mod|::InventoryEntry {
+                        kind: |mod|::ENTRY_KIND_FILE,
+                        root_seg: |mod|::SEG_ORDINARY,
+                        child_seg: |mod|::SEG_DOT_GIT,
+                        leaf_seg: |mod|::SEG_ORDINARY,
+                        byte_len: 777u64
+                    },
+                4u64 ->
+                    |mod|::InventoryEntry {
+                        kind: |mod|::ENTRY_KIND_TREE,
+                        root_seg: |mod|::SEG_ORDINARY,
+                        child_seg: |mod|::SEG_ORDINARY,
+                        leaf_seg: |mod|::SEG_ORDINARY,
+                        byte_len: 0u64
+                    },
+                5u64 ->
+                    |mod|::InventoryEntry {
+                        kind: |mod|::ENTRY_KIND_SYMLINK,
+                        root_seg: |mod|::SEG_ORDINARY,
+                        child_seg: |mod|::SEG_ORDINARY,
+                        leaf_seg: |mod|::SEG_ORDINARY,
+                        byte_len: 42u64
+                    },
+                6u64 ->
+                    |mod|::InventoryEntry {
+                        kind: |mod|::ENTRY_KIND_FILE,
+                        root_seg: |mod|::SEG_DOT_GIT,
+                        child_seg: |mod|::SEG_ORDINARY,
+                        leaf_seg: |mod|::SEG_ORDINARY,
+                        byte_len: 555u64
+                    },
+                _ ->
+                    |mod|::InventoryEntry {
+                        kind: |mod|::ENTRY_KIND_FILE,
+                        root_seg: |mod|::SEG_ORDINARY,
+                        child_seg: |mod|::SEG_ORDINARY,
+                        leaf_seg: |mod|::SEG_ORDINARY,
+                        byte_len: 200u64
+                    }
+            };
+            fill_inventory_64_loop(entries, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_declarations_roster_and_inventory_48()
+    satisfies GitWorkspaceSessionAndDeclarationsTests::run
+    crashes? Trap
+{
+    let source_limits: |mod|::LocalSourceLimits = |mod|::LocalSourceLimits { max_entries: 128u64, max_bytes: 100000u64, max_depth: 16u64 };
+    let decl_limits: |mod|::GitWorkspaceDeclarationLimits = |mod|::GitWorkspaceDeclarationLimits {
+        maximum_members: 64u64,
+        maximum_declaration_bytes: 500u64,
+        maximum_total_declaration_bytes: 5000u64
+    };
+    mutable sorted_members: [|mod|::DeclarationEntry; 48];
+    fill_sorted_members_48_loop(@mutable sorted_members[..], 0u64);
+    mutable scratch: [u64; 48];
+    let sorted_ok: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations_slice(source_limits, decl_limits, 200u64, @sorted_members[..]);
+    assert_eq_u64(sorted_ok.status, |mod|::STATUS_OK);
+    assert_eq_u64(sorted_ok.accepted_count, 48u64);
+    assert_eq_u64(sorted_ok.remaining_total_bytes, 4800u64);
+    let sorted_scratch_ok: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations_with_scratch(
+        source_limits,
+        decl_limits,
+        200u64,
+        @sorted_members[..],
+        @mutable scratch[..]
+    );
+    assert_eq_u64(sorted_scratch_ok.status, |mod|::STATUS_OK);
+    assert_eq_u64(sorted_scratch_ok.accepted_count, 48u64);
+
+    // 48 unsorted unique entries pass both slice and O(N log N) scratch validators.
+    mutable unsorted_members: [|mod|::DeclarationEntry; 48];
+    fill_unsorted_unique_members_48_loop(@mutable unsorted_members[..], 0u64);
+    let unsorted_ok: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations_slice(source_limits, decl_limits, 100u64, @unsorted_members[..]);
+    assert_eq_u64(unsorted_ok.status, |mod|::STATUS_OK);
+    assert_eq_u64(unsorted_ok.accepted_count, 48u64);
+    let unsorted_scratch_ok: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations_with_scratch(
+        source_limits,
+        decl_limits,
+        100u64,
+        @unsorted_members[..],
+        @mutable scratch[..]
+    );
+    assert_eq_u64(unsorted_scratch_ok.status, |mod|::STATUS_OK);
+    assert_eq_u64(unsorted_scratch_ok.accepted_count, 48u64);
+
+    // Duplicate before later symlink reports ERR_DUPLICATE_MEMBER in both paths.
+    mutable dup_before_sym: [|mod|::DeclarationEntry; 48];
+    fill_unsorted_unique_members_48_loop(@mutable dup_before_sym[..], 0u64);
+    let first_id: u64 = dup_before_sym[5u64].member_id;
+    dup_before_sym[40u64].member_id = first_id;
+    dup_before_sym[45u64].kind = |mod|::ENTRY_KIND_SYMLINK;
+    assert_eq_u64(|mod|::validate_member_declarations_slice(source_limits, decl_limits, 100u64, @dup_before_sym[..]).status, |mod|::ERR_DUPLICATE_MEMBER);
+    assert_eq_u64(
+        |mod|::validate_member_declarations_with_scratch(source_limits, decl_limits, 100u64, @dup_before_sym[..], @mutable scratch[..]).status,
+        |mod|::ERR_DUPLICATE_MEMBER
+    );
+
+    // Symlink before later duplicate reports ERR_NOT_REGULAR_FILE in both paths.
+    mutable sym_before_dup: [|mod|::DeclarationEntry; 48];
+    fill_unsorted_unique_members_48_loop(@mutable sym_before_dup[..], 0u64);
+    sym_before_dup[10u64].kind = |mod|::ENTRY_KIND_SYMLINK;
+    let dup_later_id: u64 = sym_before_dup[12u64].member_id;
+    sym_before_dup[40u64].member_id = dup_later_id;
+    assert_eq_u64(|mod|::validate_member_declarations_slice(source_limits, decl_limits, 100u64, @sym_before_dup[..]).status, |mod|::ERR_NOT_REGULAR_FILE);
+    assert_eq_u64(
+        |mod|::validate_member_declarations_with_scratch(source_limits, decl_limits, 100u64, @sym_before_dup[..], @mutable scratch[..]).status,
+        |mod|::ERR_NOT_REGULAR_FILE
+    );
+
+    // Undersized scratch slice fails closed with ERR_TOO_MANY_FILES.
+    mutable small_scratch: [u64; 16];
+    assert_eq_u64(
+        |mod|::validate_member_declarations_with_scratch(source_limits, decl_limits, 100u64, @sorted_members[..], @mutable small_scratch[..]).status,
+        |mod|::ERR_TOO_MANY_FILES
+    );
+
+    // 64-entry roster membership: linear scan and O(log N) binary search agree.
+    mutable roster: [u64; 64];
+    fill_sorted_roster_64_loop(@mutable roster[..], 0u64);
+    assert_eq_u64(|mod|::verify_selected_member_in_roster_slice(@roster[..], 1000u64), |mod|::STATUS_OK);
+    assert_eq_u64(|mod|::verify_selected_member_in_roster_slice(@roster[..], 1441u64), |mod|::STATUS_OK);
+    assert_eq_u64(|mod|::verify_selected_member_in_roster_slice(@roster[..], 1442u64), |mod|::ERR_MEMBER_ABSENT);
+    assert_eq_u64(|mod|::verify_selected_member_in_sorted_roster_slice(@roster[..], 1000u64), |mod|::STATUS_OK);
+    assert_eq_u64(|mod|::verify_selected_member_in_sorted_roster_slice(@roster[..], 1224u64), |mod|::STATUS_OK);
+    assert_eq_u64(|mod|::verify_selected_member_in_sorted_roster_slice(@roster[..], 1441u64), |mod|::STATUS_OK);
+    assert_eq_u64(|mod|::verify_selected_member_in_sorted_roster_slice(@roster[..], 999u64), |mod|::ERR_MEMBER_ABSENT);
+    assert_eq_u64(|mod|::verify_selected_member_in_sorted_roster_slice(@roster[..], 1225u64), |mod|::ERR_MEMBER_ABSENT);
+    assert_eq_u64(|mod|::verify_selected_member_in_sorted_roster_slice(@roster[..], 1500u64), |mod|::ERR_MEMBER_ABSENT);
+
+    // 64-entry inventory summary: 8 blocks of 8 -> per block: 5 kept (rem 0,2,4,5,7),
+    // 4 file/symlink entries (rem 0,2,5,7), 350 bytes (100+50+200), symlink present.
+    mutable inv: [|mod|::InventoryEntry; 64];
+    fill_inventory_64_loop(@mutable inv[..], 0u64);
+    let summary: |mod|::InventorySummary = |mod|::summarize_catalog_inventory_slice(@inv[..]);
+    assert_eq_bool(summary.valid, true);
+    assert_eq_u64(summary.kept_entries, 40u64);
+    assert_eq_u64(summary.file_count, 32u64);
+    assert_eq_u64(summary.byte_count, 2800u64);
+    assert_eq_bool(summary.has_symlink, true);
+}
