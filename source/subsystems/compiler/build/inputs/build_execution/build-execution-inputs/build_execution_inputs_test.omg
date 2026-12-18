@@ -1,4 +1,5 @@
 use build_imports.omg as authored;
+use {build_inputs}/dependency_graph.omg as dg;
 use {build_inputs}/package_construction.omg as bytes;
 use local_sources.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -1258,4 +1259,320 @@ public machine test_wired_all_build_execution_inputs_entrypoints()
         _ -> true
     };
     require_true(sel_not_selected);
+}
+
+machine poison_bools_bei(
+    dst: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= dst.length
+    terminates by dst.length - idx
+{
+    transition idx < dst.length {
+        true -> {
+            dst[idx] = val;
+            poison_bools_bei(dst, val, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_long_stem_bytes(
+    buf: @mutable [u8],
+    idx: u64,
+    pos: u64
+)
+    requires buf.length == 78u64 && idx < 200u64 && pos <= 74u64
+    terminates by 74u64 - pos
+{
+    transition pos < 74u64 {
+        true -> {
+            buf[pos] = 97u8;
+            fill_long_stem_bytes(buf, idx, pos + 1u64)
+        },
+        false -> {
+            buf[74u64] = 95u8;
+            buf[75u64] = ((idx / 100u64) as u8) + 48u8;
+            buf[76u64] = (((idx / 10u64) % 10u64) as u8) + 48u8;
+            buf[77u64] = ((idx % 10u64) as u8) + 48u8;
+        }
+    }
+}
+
+machine select_many_local_imports_loop(
+    header: @mutable |authored|::EntryImportsHeader,
+    edges_buf: @mutable [|authored|::Occurrence],
+    paths: @mutable [u8],
+    local_paths: @mutable [|custody|::TextSpan],
+    owners: @mutable [u64],
+    packages_buf: @mutable [|authored|::PendingPackage],
+    empty_pkgs: @[|dg|::PackageKeyDigest],
+    empty_edges: @[|dg|::PackageDependencyEdge],
+    idx: u64,
+    count: u64
+) -> bool
+    requires count <= 200u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> true,
+        false -> {
+            mutable stem: [u8; 78];
+            fill_long_stem_bytes(@mutable stem[..], idx, 0u64);
+            let members: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u64, span: |rel|::SyntaxSpan { start: 0u64, end: 78u64 } })];
+            let ok: bool = |bei_ep|::bei_select_import_slices(
+                @stem[..],
+                0u64,
+                1u32,
+                |ids|::ident_missing(),
+                @members[..],
+                idx,
+                header,
+                edges_buf,
+                paths,
+                local_paths,
+                owners,
+                packages_buf,
+                |authored|::Scope::Build,
+                empty_pkgs,
+                empty_edges,
+                ""
+            );
+            transition ok {
+                false -> false,
+                true -> select_many_local_imports_loop(header, edges_buf, paths, local_paths, owners, packages_buf, empty_pkgs, empty_edges, idx + 1u64, count)
+            }
+        }
+    }
+}
+
+public machine test_build_imports_unbounded_slices_beyond_capacity()
+    satisfies BuildExecutionInputsTests::run
+    crashes? Trap
+{
+    // 1. Scale beyond legacy IMPORT_CAPACITY (128) AND legacy paths pool (12288 bytes):
+    //    160 distinct 78-byte stems -> 160 * 82 = 13,120 bytes > 12,288, 160 local entries > 128.
+    mutable header: |authored|::EntryImportsHeader = |bei_ep|::bei_entry_imports_header_empty();
+    mutable edges_buf: [|authored|::Occurrence; 200];
+    mutable paths_buf: [u8; 16384];
+    mutable local_paths_buf: [|custody|::TextSpan; 200];
+    mutable owners_buf: [u64; 200];
+    mutable packages_buf: [|authored|::PendingPackage; 16];
+    let empty_pkgs: [|dg|::PackageKeyDigest; 0] = [];
+    let empty_edges: [|dg|::PackageDependencyEdge; 0] = [];
+
+    require_true(select_many_local_imports_loop(
+        @mutable header,
+        @mutable edges_buf[..],
+        @mutable paths_buf[..],
+        @mutable local_paths_buf[..],
+        @mutable owners_buf[..],
+        @mutable packages_buf[..],
+        @empty_pkgs[..],
+        @empty_edges[..],
+        0u64,
+        160u64
+    ));
+    require_true(header.local_count == 160u64);
+    require_true(header.count == 160u64);
+    require_true(header.used == 13120u64);
+
+    // Re-enqueueing stem 159 deduplicates to slot 159 without consuming more path bytes.
+    mutable stem159: [u8; 78];
+    fill_long_stem_bytes(@mutable stem159[..], 159u64, 0u64);
+    require_true(|bei_ep|::bei_enqueue_local_slices(
+        @stem159[..],
+        @mutable header,
+        @mutable paths_buf[..],
+        @mutable local_paths_buf[..],
+        @mutable owners_buf[..]
+    ) == 159u64);
+    require_true(header.local_count == 160u64 && header.used == 13120u64);
+
+    // Lookup existing slot 159 via exact relative path and verify miss returns local_count (160).
+    let span159: |custody|::TextSpan = local_paths_buf[159u64];
+    match span159.start <= paths_buf.length && span159.len <= paths_buf.length - span159.start {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let rel159: @[u8] = @paths_buf[span159.start..span159.start + span159.len];
+            require_true(|bei_ep|::bei_local_slot_slices(header, @paths_buf[..], @local_paths_buf[..], @owners_buf[..], rel159) == 159u64);
+        }
+    };
+    require_true(|bei_ep|::bei_local_slot_slices(header, @paths_buf[..], @local_paths_buf[..], @owners_buf[..], "missing.omg") == 160u64);
+
+    // 2. Closure beyond IMPORT_CAPACITY (160 local edges + core edges > 128) on dirty scratch.
+    mutable sel_header: |authored|::SelectionHeader = |bei_ep|::bei_selection_header_empty();
+    mutable sel_active: [bool; |authored|::CATALOG_FILE_COUNT];
+    mutable sel_expanded: [bool; |authored|::CATALOG_FILE_COUNT];
+    poison_bools_bei(@mutable sel_active[..], true, 0u64);
+    poison_bools_bei(@mutable sel_expanded[..], true, 0u64);
+    mutable sel_edges: [|authored|::Occurrence; 512];
+    require_true(|bei_ep|::bei_select_slices(
+        header,
+        @edges_buf[..],
+        packages_buf.length,
+        @mutable sel_header,
+        @mutable sel_active[..],
+        @mutable sel_edges[..],
+        @mutable sel_expanded[..]
+    ));
+    require_true(sel_header.count >= 160u64 && sel_header.additional == 0u64 && !sel_header.product);
+
+    // 3. Exact parity with legacy EntryImports + select on local + pending package imports.
+    mutable legacy_imp: |authored|::EntryImports;
+    |bei_ep|::bei_reset_imports(@mutable legacy_imp);
+    mutable slice_hdr: |authored|::EntryImportsHeader = |bei_ep|::bei_entry_imports_header_empty();
+    mutable slice_edges: [|authored|::Occurrence; 8];
+    mutable slice_paths: [u8; 256];
+    mutable slice_lpaths: [|custody|::TextSpan; 8];
+    mutable slice_owners: [u64; 8];
+    mutable slice_pkgs: [|authored|::PendingPackage; 8];
+
+    let local_m: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u64, span: |rel|::SyntaxSpan { start: 0u64, end: 4u64 } })];
+    let pkg_root: |ids|::Identifier = |ids|::ident_source_backed(
+        1u32,
+        |rel|::SyntaxSourceSpan {
+            source_id: 0u64,
+            span: |rel|::SyntaxSpan { start: 0u64, end: 3u64 }
+        }
+    );
+    let pkg_m: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u64, span: |rel|::SyntaxSpan { start: 3u64, end: 7u64 } })];
+    require_true(|authored|::select_import(
+        "util",
+        0u64,
+        1u32,
+        |ids|::ident_missing(),
+        @local_m[..],
+        0u64,
+        @mutable legacy_imp,
+        |authored|::Scope::Build,
+        @empty_pkgs[..],
+        @empty_edges[..],
+        ""
+    ));
+    require_true(|bei_ep|::bei_select_import_slices(
+        "util",
+        0u64,
+        1u32,
+        |ids|::ident_missing(),
+        @local_m[..],
+        0u64,
+        @mutable slice_hdr,
+        @mutable slice_edges[..],
+        @mutable slice_paths[..],
+        @mutable slice_lpaths[..],
+        @mutable slice_owners[..],
+        @mutable slice_pkgs[..],
+        |authored|::Scope::Build,
+        @empty_pkgs[..],
+        @empty_edges[..],
+        ""
+    ));
+    require_true(|authored|::select_import(
+        "depcore",
+        0u64,
+        1u32,
+        pkg_root,
+        @pkg_m[..],
+        1u64,
+        @mutable legacy_imp,
+        |authored|::Scope::Build,
+        @empty_pkgs[..],
+        @empty_edges[..],
+        ""
+    ));
+    require_true(|bei_ep|::bei_select_import_slices(
+        "depcore",
+        0u64,
+        1u32,
+        pkg_root,
+        @pkg_m[..],
+        1u64,
+        @mutable slice_hdr,
+        @mutable slice_edges[..],
+        @mutable slice_paths[..],
+        @mutable slice_lpaths[..],
+        @mutable slice_owners[..],
+        @mutable slice_pkgs[..],
+        |authored|::Scope::Build,
+        @empty_pkgs[..],
+        @empty_edges[..],
+        ""
+    ));
+    require_true(legacy_imp.count == slice_hdr.count && legacy_imp.local_count == slice_hdr.local_count);
+    require_true(legacy_imp.package_count == slice_hdr.package_count && legacy_imp.used == slice_hdr.used);
+
+    mutable legacy_sel: |authored|::Selection;
+    require_true(|authored|::select(@legacy_imp, @mutable legacy_sel));
+    require_true(|bei_ep|::bei_select_slices(
+        slice_hdr,
+        @slice_edges[..],
+        slice_pkgs.length,
+        @mutable sel_header,
+        @mutable sel_active[..],
+        @mutable sel_edges[..],
+        @mutable sel_expanded[..]
+    ));
+    require_true(legacy_sel.count == sel_header.count && legacy_sel.additional == sel_header.additional);
+
+    // 4. Fail-closed negative twins.
+    // 4a. Undersized path buffer / local_paths slice returns INVALID_SLOT.
+    mutable tiny_paths: [u8; 4];
+    mutable tiny_hdr: |authored|::EntryImportsHeader = |bei_ep|::bei_entry_imports_header_empty();
+    require_true(|bei_ep|::bei_enqueue_local_slices("helper", @mutable tiny_hdr, @mutable tiny_paths[..], @mutable slice_lpaths[..], @mutable slice_owners[..]) == |authored|::INVALID_SLOT);
+    require_true(|bei_ep|::bei_enqueue_local_slices(
+        "helper",
+        @mutable tiny_hdr,
+        @mutable slice_paths[..],
+        @mutable slice_lpaths[0u64..0u64],
+        @mutable slice_owners[..]
+    ) == |authored|::INVALID_SLOT);
+
+    // 4b. Undersized selection_edges / selection_active / expanded fail closed.
+    require_true(!|bei_ep|::bei_select_slices(
+        header,
+        @edges_buf[..],
+        packages_buf.length,
+        @mutable sel_header,
+        @mutable sel_active[..],
+        @mutable sel_edges[0u64..100u64],
+        @mutable sel_expanded[..]
+    ));
+    require_true(!|bei_ep|::bei_select_slices(
+        slice_hdr,
+        @slice_edges[..],
+        slice_pkgs.length,
+        @mutable sel_header,
+        @mutable sel_active[0u64..1u64],
+        @mutable sel_edges[..],
+        @mutable sel_expanded[..]
+    ));
+    require_true(!|bei_ep|::bei_select_slices(
+        slice_hdr,
+        @slice_edges[..],
+        slice_pkgs.length,
+        @mutable sel_header,
+        @mutable sel_active[..],
+        @mutable sel_edges[..],
+        @mutable sel_expanded[0u64..1u64]
+    ));
+
+    // 4c. Malformed span in local_slot_slices fails closed with INVALID_SLOT.
+    slice_lpaths[0u64] = |custody|::TextSpan { start: 999999u64, len: 4u64 };
+    require_true(|bei_ep|::bei_local_slot_slices(slice_hdr, @slice_paths[..], @slice_lpaths[..], @slice_owners[..], "util.omg") == |authored|::INVALID_SLOT);
+
+    // 4d. Product closure refuses pending package imports.
+    require_true(!|bei_ep|::bei_closure_slices(
+        slice_hdr,
+        @slice_edges[..],
+        slice_pkgs.length,
+        @mutable sel_header,
+        @mutable sel_active[..],
+        @mutable sel_edges[..],
+        @mutable sel_expanded[..],
+        true
+    ));
 }
