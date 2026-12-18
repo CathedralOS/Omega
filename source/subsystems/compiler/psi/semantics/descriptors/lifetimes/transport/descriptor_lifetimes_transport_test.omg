@@ -300,3 +300,162 @@ public machine test_wired_all_transport_entrypoints()
     let empty_s: |lsa|::LocSet128 = |entry|::transport_loc_set_empty();
     assert_true(|entry|::transport_loc_set_is_empty(empty_s));
 }
+
+public machine test_unbounded_transport_interner_overflow_and_captures_past_16()
+    satisfies DescriptorLifetimesTransportTests::run
+    crashes? Trap
+{
+    // 1. TransportLocTable slices past LOC_MAX_ENTRIES=16 (24 distinct keys into non-power-of-two 40 buckets).
+    mutable locs: [|fio|::TransportLocKey; 24];
+    mutable hashes: [u64; 24];
+    mutable buckets: [u64; 40];
+    let r8: |fio|::LocInternSliceResult = intern_locs(@mutable locs[..], @mutable hashes[..], 0u64, @mutable buckets[..], false, 0u64, 8u64);
+    assert_true(r8.ok && !r8.table_active && r8.next_len == 8u64);
+    // Negative twin: promotion on 9th key with undersized 4-slot buckets fails closed without mutating len/active.
+    mutable tiny_b: [u64; 4];
+    let bad_promo: |fio|::LocInternSliceResult = |entry|::transport_loc_table_intern_slices(
+        @mutable locs[..],
+        @mutable hashes[..],
+        r8.next_len,
+        @mutable tiny_b[..],
+        r8.table_active,
+        |fio|::TransportLocKey { root: 99u64, field: 1u64 }
+    );
+    assert_true(!bad_promo.ok && !bad_promo.table_active && bad_promo.next_len == 8u64);
+
+    // Intern keys 8..24 (promotes on 9th key into 40 buckets).
+    let r24: |fio|::LocInternSliceResult = intern_locs(@mutable locs[..], @mutable hashes[..], r8.next_len, @mutable buckets[..], r8.table_active, 8u64, 24u64);
+    assert_true(r24.ok && r24.table_active && r24.next_len == 24u64);
+    // Re-interning existing key returns same id without growing len.
+    let dup_k: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 24u64, field: 230u64 };
+    let r_dup: |fio|::LocInternSliceResult = |entry|::transport_loc_table_intern_slices(
+        @mutable locs[..],
+        @mutable hashes[..],
+        r24.next_len,
+        @mutable buckets[..],
+        r24.table_active,
+        dup_k
+    );
+    assert_true(r_dup.ok && r_dup.id == 23u64 && r_dup.next_len == 24u64);
+    // Lookup hit and miss.
+    let lk_hit: |fio|::LocLookupResult = |entry|::transport_loc_table_lookup_slices(@locs[..], @hashes[..], r24.next_len, @buckets[..], r24.table_active, dup_k);
+    let lk_miss: |fio|::LocLookupResult = |entry|::transport_loc_table_lookup_slices(
+        @locs[..],
+        @hashes[..],
+        r24.next_len,
+        @buckets[..],
+        r24.table_active,
+        |fio|::TransportLocKey { root: 999u64, field: 0u64 }
+    );
+    assert_true(lk_hit.found && lk_hit.id == 23u64 && !lk_miss.found);
+    // Negative twin: 25th distinct key fails closed at slice capacity.
+    let r_ovf: |fio|::LocInternSliceResult = |entry|::transport_loc_table_intern_slices(
+        @mutable locs[..],
+        @mutable hashes[..],
+        r24.next_len,
+        @mutable buckets[..],
+        r24.table_active,
+        |fio|::TransportLocKey { root: 500u64, field: 7u64 }
+    );
+    assert_true(!r_ovf.ok && r_ovf.next_len == 24u64);
+
+    // 2. OverflowTable slices past 16 (24 positions inserted in reverse order + duplicate mask union).
+    mutable ovs: [|fio|::OverflowEntry; 24];
+    let ov_len: u64 = fill_overflows_desc(@mutable ovs[..], 0u64, 24u64);
+    assert_true(ov_len == 24u64);
+    let ov_upd: |fio|::OverflowUpdateSliceResult = |entry|::transport_overflow_union_mask_slices(@mutable ovs[..], ov_len, 12u64, 120u64, 256u64);
+    assert_true(ov_upd.ok && ov_upd.next_len == 24u64);
+    assert_true(|entry|::transport_overflow_get_mask_slices(@ovs[..], ov_len, 12u64, 120u64) == (12u64 | 256u64));
+    assert_true(|entry|::transport_overflow_get_mask_slices(@ovs[..], ov_len, 24u64, 240u64) == 24u64);
+    assert_true(|entry|::transport_overflow_get_mask_slices(@ovs[..], ov_len, 99u64, 0u64) == 0u64);
+    // Negative twin: 25th distinct overflow position fails closed.
+    let ov_full: |fio|::OverflowUpdateSliceResult = |entry|::transport_overflow_union_mask_slices(@mutable ovs[..], ov_len, 99u64, 0u64, 1u64);
+    assert_true(!ov_full.ok && ov_full.next_len == 24u64);
+
+    // 3. ResidenceCaptureTable slices past 16 (24 distinct keys inserted in reverse order).
+    mutable caps: [|fio|::ResidenceCaptureKey; 24];
+    let cap_len: u64 = fill_captures_desc(@mutable caps[..], 0u64, 24u64);
+    assert_true(cap_len == 24u64);
+    let cap_24: |fio|::ResidenceCaptureKey = |fio|::ResidenceCaptureKey { position: 24u64, source_id: 48u64, dest_id: 72u64 };
+    assert_true(|entry|::transport_residence_capture_contains_slices(@caps[..], cap_len, cap_24));
+    let cap_dup: |fio|::ResidenceCaptureInsertSliceResult = |entry|::transport_residence_capture_insert_slices(@mutable caps[..], cap_len, cap_24);
+    assert_true(cap_dup.ok && cap_dup.next_len == 24u64);
+    // Negative twin: 25th distinct capture fails closed.
+    let cap_ovf: |fio|::ResidenceCaptureInsertSliceResult = |entry|::transport_residence_capture_insert_slices(
+        @mutable caps[..],
+        cap_len,
+        |fio|::ResidenceCaptureKey { position: 99u64, source_id: 1u64, dest_id: 2u64 }
+    );
+    assert_true(!cap_ovf.ok && cap_ovf.next_len == 24u64);
+
+    machine intern_locs(
+        locs: @mutable [|fio|::TransportLocKey],
+        hashes: @mutable [u64],
+        len: u64,
+        buckets: @mutable [u64],
+        active: bool,
+        step: u64,
+        limit: u64
+    ) -> |fio|::LocInternSliceResult
+        requires step <= limit && limit <= 24u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        transition step == limit {
+            true -> |fio|::LocInternSliceResult { ok: true, id: 0u64, next_len: len, table_active: active },
+            false -> {
+                let res: |fio|::LocInternSliceResult = |entry|::transport_loc_table_intern_slices(
+                    locs,
+                    hashes,
+                    len,
+                    buckets,
+                    active,
+                    |fio|::TransportLocKey { root: step + 1u64, field: step * 10u64 }
+                );
+                assert_true(res.ok && res.id == step && res.next_len == step + 1u64);
+                intern_locs(locs, hashes, res.next_len, buckets, res.table_active, step + 1u64, limit)
+            }
+        }
+    }
+
+    machine fill_overflows_desc(
+        entries: @mutable [|fio|::OverflowEntry],
+        step: u64,
+        total: u64
+    ) -> u64
+        requires step <= total && total == 24u64
+        terminates by total - step
+        crashes? Trap
+    {
+        transition step == total {
+            true -> step,
+            false -> {
+                let b: u64 = total - step;
+                let res: |fio|::OverflowUpdateSliceResult = |entry|::transport_overflow_union_mask_slices(entries, step, b, b * 10u64, b);
+                assert_true(res.ok && res.next_len == step + 1u64);
+                fill_overflows_desc(entries, step + 1u64, total)
+            }
+        }
+    }
+
+    machine fill_captures_desc(
+        entries: @mutable [|fio|::ResidenceCaptureKey],
+        step: u64,
+        total: u64
+    ) -> u64
+        requires step <= total && total == 24u64
+        terminates by total - step
+        crashes? Trap
+    {
+        transition step == total {
+            true -> step,
+            false -> {
+                let pos: u64 = total - step;
+                let key: |fio|::ResidenceCaptureKey = |fio|::ResidenceCaptureKey { position: pos, source_id: pos * 2u64, dest_id: pos * 3u64 };
+                let res: |fio|::ResidenceCaptureInsertSliceResult = |entry|::transport_residence_capture_insert_slices(entries, step, key);
+                assert_true(res.ok && res.next_len == step + 1u64);
+                fill_captures_desc(entries, step + 1u64, total)
+            }
+        }
+    }
+}
