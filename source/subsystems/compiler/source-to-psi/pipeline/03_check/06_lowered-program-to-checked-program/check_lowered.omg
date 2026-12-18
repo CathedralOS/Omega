@@ -7529,7 +7529,7 @@ machine check_instruction(
                 }
             };
         },
-        op == |lpir|::OP_COLLECTION_LENGTH -> {
+        op == |lpir|::OP_COLLECTION_LENGTH || op == |lpir|::OP_STORAGE_ALIGNMENT -> {
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
             let id: u64 = inst.arg_a as u64;
             match {
@@ -7537,14 +7537,16 @@ machine check_instruction(
                 id == 0 || id > program.insts.length || id >(program.inst_count as u64) || inst.type_id != |tside|::TYPE_U64 || inst.arg_b != 0 || inst.imm_u64 != 0 ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
                 _ -> {
-                    let ty: u32 = |tside|::reference_carrier(@typed.pool, program.insts[id - 1].type_id);
+                    let subject: |lpir|::LoweredInst = program.insts[id - 1];
+                    let ty: u32 = |tside|::reference_carrier(@typed.pool, subject.type_id);
                     let kind: u8 = |tside|::type_kind(@typed.pool, ty);
-                    match kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY {
-                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
-                        true -> {
-                            let range: |cverdict|::Interval = workspace.collection_lengths[id - 1];
-                            |cverdict|::set_value_range(verdict, inst_id, range);
-                        }
+                    let length: |cverdict|::Interval = workspace.collection_lengths[id - 1];
+                    match {
+                        op == |lpir|::OP_COLLECTION_LENGTH && (kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY) ->
+                            |cverdict|::set_value_range(verdict, inst_id, length),
+                        op == |lpir|::OP_STORAGE_ALIGNMENT && (workspace.val_origin_local[id - 1] != |lpir|::LOCAL_NONE || |tside|::type_kind(@typed.pool, subject.type_id) == |tside|::TY_KIND_REFERENCE) && (kind != |tside|::TY_KIND_SLICE || (length.known && length.minimum > 0)) ->
+                            |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(1, 18446744073709551615u64)),
+                        _ -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
                     };
                 }
             };

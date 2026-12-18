@@ -1706,6 +1706,61 @@ public machine test_layout_queries_retain_their_checked_type_operands()
     require_ok(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::ResolveRefused);
 }
 
+public machine test_alignment_observes_the_selected_location()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let reference: @[u8] = "machine alignment(word: @u16) -> u64 { align_of(word) } machine main() crashes? Trap { let word: u16 = 17u16; transition alignment(@word) >= 2u64 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(reference, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let query: |lpir|::LoweredInst = workspace.lowered.insts[2];
+    require_ok(query.op == |lpir|::OP_STORAGE_ALIGNMENT && query.type_id == |envelope|::STAGE03_TYPE_U64);
+    require_ok(query.arg_a == 2 && query.arg_b == 0 && query.imm_u64 == 0 && workspace.lowered.insts[1].op == |lpir|::OP_LOAD_LOCAL);
+    require_ok(|envelope|::publish_checked_application("main", 1, @workspace, @mutable publication, @mutable bytes[..]).ok);
+    require_ok(publication.publication.input.structural_param_count == 1);
+    workspace.lowered.insts[2].arg_a = 0;
+    |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+    require_ok(!workspace.verdict.admitted);
+
+    let dereferenced: @[u8] = "machine alignment(word: @u16) -> u64 { align_of($word) } machine main() crashes? Trap { let word: u16 = 17u16; transition alignment(@word) >= 2u64 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(dereferenced, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::publish_checked_application("main", 1, @workspace, @mutable publication, @mutable bytes[..]).ok);
+    require_ok(publication.publication.input.structural_param_count == 1);
+    let local: @[u8] = "machine main() crashes? Trap { mutable word: u64 = 17u64; let n: u64 = align_of(word); word = 9u64; let m: u64 = align_of(word); transition n == m && word == 9u64 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(local, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
+    require_ok(publication.publication.input.struct_arg_count == 2 && publication.publication.input.struct_args[0].seg_count == 0);
+    require_ok(publication.publication.input.struct_args[0].place_id == publication.publication.input.struct_args[1].place_id);
+    let flag: @[u8] = "machine main() crashes? Trap { let flag: bool = true; transition align_of(flag) == 1u64 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(flag, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::publish_checked_application("main", 1, @workspace, @mutable publication, @mutable bytes[..]).ok);
+    let field: @[u8] = "data Row [copy] { pad: u8; word: u32; } machine main() crashes? Trap { let row: Row = Row { pad: 0u8, word: 17u32 }; transition align_of(row.word) >= 4u64 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(field, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::publish_checked_application("main", 1, @workspace, @mutable publication, @mutable bytes[..]).ok);
+    require_ok(publication.publication.input.struct_arg_count == 1 && publication.publication.input.struct_args[0].seg_count == 1);
+    require_ok(publication.publication.input.path_seg_count == 1 && publication.publication.input.path_segs[0].field_index != 0);
+    let element: @[u8] = "machine main() crashes? Trap { let pair: [u32; 2] = [1u32, 2u32]; transition align_of(pair[1u64]) == 4u64 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(element, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::publish_checked_application("main", 1, @workspace, @mutable publication, @mutable bytes[..]).ok);
+    require_ok(publication.publication.input.struct_arg_count == 1 && publication.publication.input.struct_args[0].seg_count == 1);
+    require_ok(publication.publication.input.path_seg_count == 1 && publication.publication.input.path_segs[0].u64_a == 1);
+}
+
+public machine test_value_alignment_requires_an_addressable_builtin_operand()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let temporary: @[u8] = "machine main() { let n: u64 = align_of(1u64); }";
+    require_ok(|envelope|::parse_through_check_text(temporary, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let size: @[u8] = "machine main() { let value: u64 = 0u64; let n: u64 = size_of(value); }";
+    require_ok(!(|envelope|::parse_through_check_text(size, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
+    let shadow: @[u8] = "machine align_of(value: u64) -> u64 { value } machine main() { let n: u64 = align_of(3u64); }";
+    require_ok(|envelope|::parse_through_check_text(shadow, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+}
+
 public machine test_direct_application_measures_a_fixed_array()
     satisfies ResolvePipelineTests::run
     crashes? Trap

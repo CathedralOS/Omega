@@ -1129,6 +1129,30 @@ public machine test_signed_local_borrowed_as_unsigned(
     }
 }
 
+public machine test_boolean_cell_has_storage_without_a_numeric_view(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    let cell: u64 = |canon|::scalar_storage_type(@mutable bufs.input, |scalar|::boolean_type(), false, 0);
+    require_ok(cell == 1);
+    require_ok(|canon|::push_primitive_local(@mutable bufs.input, 2, cell, 1) == 1);
+    require_ok(|canon|::shared_scalar_reference_type(@mutable bufs.input, cell) == 0);
+    bufs.input.structural_types[0].primitive_scalar.sub_tag = 1;
+    require_ok(|canon|::push_primitive_local(@mutable bufs.input, 3, cell, 1) == 0);
+    bufs.input.structural_types[0].primitive_scalar = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNBOUNDED_UNSIGNED,
+        ..
+    };
+    require_ok(|canon|::push_primitive_local(@mutable bufs.input, 3, cell, 1) == 0);
+    bufs.input.structural_types[0].primitive_scalar = |canon|::publication_type(|scalar|::boolean_type());
+    bufs.input.structural_types[0].multiplicity = |decl_tags|::MULTIPLICITY_AFFINE;
+    require_ok(|canon|::push_primitive_local(@mutable bufs.input, 3, cell, 1) == 0);
+}
+
 public machine test_scalar_storage_cleanup(
     bufs: @mutable PublishTestBufs
 )
