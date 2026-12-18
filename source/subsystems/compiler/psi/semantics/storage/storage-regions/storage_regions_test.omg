@@ -330,3 +330,193 @@ public machine test_wide_foreign_records()
         }
     }
 }
+
+machine fill_u64_const(
+    buf: @mutable [u64],
+    val: u64,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = val;
+            fill_u64_const(buf, val, idx + 1u64)
+        }
+    }
+}
+
+machine fill_record_chain(
+    types: @mutable [|sr|::ForeignTypeDesc],
+    children: @mutable [u64],
+    idx: u64
+)
+    requires types.length == 72u64 && children.length >= 70u64 && idx <= 69u64
+    terminates by 69u64 - idx
+{
+    transition idx < 69u64 {
+        false -> {},
+        true -> {
+            // Type (idx + 3) (1-based: 3..=71) is a record with single child (idx + 2).
+            children[idx] = idx + 2u64;
+            types[idx + 2u64] = |sr|::ForeignTypeDesc {
+                shape: |sr|::FSHAPE_RECORD,
+                child_start: idx,
+                child_len: 1u64,
+                ..
+            };
+            fill_record_chain(types, children, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_foreign_storage_past_64_types()
+    satisfies StorageRegionsTests::run
+    crashes? Trap
+{
+    require_true(|sr|::bitset_words_needed(72u64) == 2u64);
+    require_true(|sr|::bitset_words_needed(80u64) == 2u64);
+
+    // 72 types (> MAX_TYPES = 64), 300 children (> 256), 70 roots (> 64), app_bit = 70 (> 63):
+    //   1: leaf
+    //   2: FixedArray { elem: 1, has_app_extent: true, app_bit: 70 }
+    //   3..=71: chain of records (k -> k - 1), children[0..69]
+    //   72: wide record spanning children[69..300] (231 fields; last field points to 71)
+    mutable types72: [|sr|::ForeignTypeDesc; 72];
+    mutable children300: [u64; 300];
+    fill_u64_const(@mutable children300[..], 1u64, 0u64);
+    types72[0u64] = |sr|::ForeignTypeDesc { shape: |sr|::FSHAPE_LEAF, .. };
+    types72[1u64] = |sr|::ForeignTypeDesc {
+        shape: |sr|::FSHAPE_FIXED_ARRAY,
+        array_element: 1u64,
+        has_app_extent: true,
+        app_bit: 70u64,
+        ..
+    };
+    fill_record_chain(@mutable types72[..], @mutable children300[..], 0u64);
+    children300[299u64] = 71u64;
+    types72[71u64] = |sr|::ForeignTypeDesc {
+        shape: |sr|::FSHAPE_RECORD,
+        child_start: 69u64,
+        child_len: 231u64,
+        ..
+    };
+
+    mutable roots70: [u64; 70];
+    fill_u64_const(@mutable roots70[..], 72u64, 0u64);
+
+    mutable frames72: [|sr|::StorageCursor; 72];
+    mutable entered2: [u64; 2];
+    mutable complete2: [u64; 2];
+    mutable app_bits2: [u64; 2];
+
+    let st_ok: u32 = |sr|::foreign_storage_extent_dependencies_with_scratch(
+        @types72[..],
+        72u64,
+        @children300[..],
+        @roots70[..],
+        @mutable frames72[..],
+        @mutable entered2[..],
+        @mutable complete2[..],
+        80u64,
+        @mutable app_bits2[..]
+    );
+    require_true(st_ok == |sr|::EXTENT_OK);
+    // app_bit 70 is bit 6 in word 1 (`1 << 6 == 64`).
+    require_true(app_bits2[0u64] == 0u64 && app_bits2[1u64] == |sr|::bit_u64(6u64));
+
+    // Callback slots past 64 types: initially false, then true when deep record 3 carries callbacks.
+    require_true(|sr|::callback_storage_has_slots_with_scratch(
+        @types72[..],
+        72u64,
+        @children300[..],
+        72u64,
+        @mutable frames72[..],
+        @mutable entered2[..],
+        @mutable complete2[..]
+    ) == |sr|::SLOTS_FALSE);
+    types72[2u64].has_private_callbacks = true;
+    require_true(|sr|::callback_storage_has_slots_with_scratch(
+        @types72[..],
+        72u64,
+        @children300[..],
+        72u64,
+        @mutable frames72[..],
+        @mutable entered2[..],
+        @mutable complete2[..]
+    ) == |sr|::SLOTS_TRUE);
+    types72[2u64].has_private_callbacks = false;
+
+    // Adding cycle 3 -> 72 triggers EXTENT_ERR_CYCLE / SLOTS_ERR_CYCLE and clears out_app_bits.
+    children300[0u64] = 72u64;
+    let st_cyc: u32 = |sr|::foreign_storage_extent_dependencies_with_scratch(
+        @types72[..],
+        72u64,
+        @children300[..],
+        @roots70[..],
+        @mutable frames72[..],
+        @mutable entered2[..],
+        @mutable complete2[..],
+        80u64,
+        @mutable app_bits2[..]
+    );
+    require_true(st_cyc == |sr|::EXTENT_ERR_CYCLE && app_bits2[0u64] == 0u64 && app_bits2[1u64] == 0u64);
+    require_true(|sr|::callback_storage_has_slots_with_scratch(
+        @types72[..],
+        72u64,
+        @children300[..],
+        72u64,
+        @mutable frames72[..],
+        @mutable entered2[..],
+        @mutable complete2[..]
+    ) == |sr|::SLOTS_ERR_CYCLE);
+
+    // Fail-closed negative twins: undersized frames, bitsets, or app_bits fail with *_ERR_MISSING.
+    children300[0u64] = 2u64;
+    mutable frames71: [|sr|::StorageCursor; 71];
+    mutable bits1: [u64; 1];
+    require_true(|sr|::foreign_storage_extent_dependencies_with_scratch(
+        @types72[..],
+        72u64,
+        @children300[..],
+        @roots70[..],
+        @mutable frames71[..],
+        @mutable entered2[..],
+        @mutable complete2[..],
+        80u64,
+        @mutable app_bits2[..]
+    ) == |sr|::EXTENT_ERR_MISSING);
+    require_true(|sr|::foreign_storage_extent_dependencies_with_scratch(
+        @types72[..],
+        72u64,
+        @children300[..],
+        @roots70[..],
+        @mutable frames72[..],
+        @mutable bits1[..],
+        @mutable complete2[..],
+        80u64,
+        @mutable app_bits2[..]
+    ) == |sr|::EXTENT_ERR_MISSING);
+    require_true(|sr|::foreign_storage_extent_dependencies_with_scratch(
+        @types72[..],
+        72u64,
+        @children300[..],
+        @roots70[..],
+        @mutable frames72[..],
+        @mutable entered2[..],
+        @mutable complete2[..],
+        80u64,
+        @mutable bits1[..]
+    ) == |sr|::EXTENT_ERR_MISSING);
+    require_true(|sr|::callback_storage_has_slots_with_scratch(
+        @types72[..],
+        72u64,
+        @children300[..],
+        72u64,
+        @mutable frames71[..],
+        @mutable entered2[..],
+        @mutable complete2[..]
+    ) == |sr|::SLOTS_ERR_MISSING);
+}
