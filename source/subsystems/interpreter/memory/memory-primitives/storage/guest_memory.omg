@@ -3,7 +3,7 @@
 // range read/write mechanics.
 // Mirrors `source-rust/subsystems/interpreter/memory/primitives/guest_memory.rs`.
 
-use storage_addresses.omg as sa;
+use storage/storage_addresses.omg as sa;
 
 public const UNALLOCATED_GUEST_MACHINE: u64 = 0u64;
 public const GUEST_MACHINE_BASE: u64 = 32768u64;

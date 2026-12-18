@@ -1,11 +1,11 @@
-use activation_storage.omg as act;
-use runtime_indexes.omg as ridx;
-use overlay.omg as ovl;
-use primitive_storage.omg as ps;
-use primitive_storage_access.omg as psa;
-use primitive_storage_operations.omg as pso;
-use aggregate_projection.omg as agp;
-use memory_primitives_entrypoints.omg as mpe;
+use storage/activation_storage.omg as act;
+use tables/runtime_indexes.omg as ridx;
+use storage/overlay.omg as ovl;
+use primitive_storage/primitive_storage.omg as ps;
+use primitive_storage/access.omg as psa;
+use primitive_storage/operations.omg as pso;
+use primitive_storage/aggregate_projection.omg as agp;
+use memory_primitives.omg as mpe;
 
 public trait InterpreterMemoryPrimitivesExtraTests {
     machine run()

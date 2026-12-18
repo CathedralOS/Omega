@@ -1,27 +1,26 @@
-// Package facade wiring all 11 canonical `interpreter_memory_primitives` modules:
-// - `activation_storage`
-// - `aggregate_projection`
-// - `guest_memory`
-// - `overlay`
-// - `primitive_storage`
-// - `primitive_storage_access`
-// - `primitive_storage_operations`
-// - `runtime_indexes`
-// - `sorted_id_tables`
-// - `storage_access`
-// - `storage_addresses`
+// Package entry point for `interpreter_memory_primitives`.
+//
+// Directory map:
+// - `primitive_storage/`: low-level primitive storage values, access, operations,
+//   and aggregate projection (`primitive_storage`, `access`, `operations`,
+//   `aggregate_projection`).
+// - `storage/`: activation ledgers, guest memory, overlays, storage addresses,
+//   and access authorization (`activation_storage`, `guest_memory`, `overlay`,
+//   `storage_access`, `storage_addresses`).
+// - `tables/`: runtime lookup indexes and sorted identity tables
+//   (`runtime_indexes`, `sorted_id_tables`).
 
-use activation_storage.omg as act;
-use aggregate_projection.omg as aproj;
-use guest_memory.omg as gm;
-use overlay.omg as ovl;
-use primitive_storage.omg as pstor;
-use primitive_storage_access.omg as pacc;
-use primitive_storage_operations.omg as pops;
-use runtime_indexes.omg as ridx;
-use sorted_id_tables.omg as sid;
-use storage_access.omg as sacc;
-use storage_addresses.omg as saddr;
+use primitive_storage/access.omg as pacc;
+use primitive_storage/aggregate_projection.omg as aproj;
+use primitive_storage/operations.omg as pops;
+use primitive_storage/primitive_storage.omg as pstor;
+use storage/activation_storage.omg as act;
+use storage/guest_memory.omg as gm;
+use storage/overlay.omg as ovl;
+use storage/storage_access.omg as sacc;
+use storage/storage_addresses.omg as saddr;
+use tables/runtime_indexes.omg as ridx;
+use tables/sorted_id_tables.omg as sid;
 
 public machine mp_contains_sorted_place(
     places: @[u64],
