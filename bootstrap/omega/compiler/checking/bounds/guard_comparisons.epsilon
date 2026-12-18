@@ -141,6 +141,7 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
             OmegaCheckedValueKind::MatchExpr -> match_bool(self.parser.expressions[expression])
             OmegaCheckedValueKind::JoinedMatchValue -> (self.cell_types[98304 + expression] == 1) &&
                 (self.joined_match_implies_goal(goal, self.value_states[expression], self.value_payloads[expression], truth) == 1)
+            OmegaCheckedValueKind::Call -> (truth == 1) && (self.call_bool_implies_goal(goal, expression) == 1)
             _ -> 0
         }
     }
@@ -4650,3 +4651,62 @@ machine OmegaScalarCompiler::same_bool_predicate(
 
 
 
+
+// Extract tag-17 (`ensures !result || param.field in [min, max]`) bounds from a
+// bool-returning call guard when the call result is known `true`.
+machine OmegaScalarCompiler::call_bool_implies_goal(
+    @mutable self, goal: OmegaGuardGoal, expression: i32
+) -> i32 {
+    transition goal {
+        OmegaGuardGoal::Interval{root, offset, minimum, maximum} ->
+            check_call(root, offset, minimum, maximum, self.value_payloads[expression],
+                self.parser.call_expressions[self.parser.expressions[expression].payload0])
+        _ -> 0
+    }
+    machine check_call(root: i32, offset: i32, minimum: i32, maximum: i32, callee: i32, call: OmegaCallExpressionSyntax) {
+        transition callee >= 0 {
+            true -> scan(root, offset, minimum, maximum, callee, call, 0, self.result_field_bound_count[callee])
+            _ -> 0
+        }
+    }
+    machine scan(root: i32, offset: i32, minimum: i32, maximum: i32, callee: i32, call: OmegaCallExpressionSyntax,
+        idx: i32, count: i32) {
+        transition idx < count {
+            true -> item(root, offset, minimum, maximum, callee, call, idx, count,
+                self.result_field_bounds[self.result_field_bound_first[callee] + idx])
+            _ -> 0
+        }
+    }
+    machine item(root: i32, offset: i32, minimum: i32, maximum: i32, callee: i32, call: OmegaCallExpressionSyntax,
+        idx: i32, count: i32, b: OmegaResultFieldBound) {
+        transition (b.is_slice_len == 17) && (b.param_offset >= 0) && (b.param_offset < call.argument_count) &&
+            ((minimum < 0) || ((b.strict >= 0) && (b.strict >= minimum))) &&
+            ((maximum < 0) || ((b.guard_value >= 0) && (b.guard_value <= maximum))) {
+            true -> match_arg(root, offset, minimum, maximum, callee, call, idx, count, b,
+                self.parser.call_arguments[call.first_argument + b.param_offset])
+            _ -> scan(root, offset, minimum, maximum, callee, call, idx + 1, count)
+        }
+    }
+    machine match_arg(root: i32, offset: i32, minimum: i32, maximum: i32, callee: i32, call: OmegaCallExpressionSyntax,
+        idx: i32, count: i32, b: OmegaResultFieldBound, arg: i32) {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::ForwardedReference -> match_fwd(root, offset, minimum, maximum, callee, call, idx, count, b, self.value_payloads[arg])
+            OmegaCheckedValueKind::Place -> match_place(root, offset, minimum, maximum, callee, call, idx, count, b, arg)
+            _ -> scan(root, offset, minimum, maximum, callee, call, idx + 1, count)
+        }
+    }
+    machine match_fwd(root: i32, offset: i32, minimum: i32, maximum: i32, callee: i32, call: OmegaCallExpressionSyntax,
+        idx: i32, count: i32, b: OmegaResultFieldBound, slot: i32) {
+        transition (slot == root) && (b.outer_field == offset) {
+            true -> 1
+            _ -> scan(root, offset, minimum, maximum, callee, call, idx + 1, count)
+        }
+    }
+    machine match_place(root: i32, offset: i32, minimum: i32, maximum: i32, callee: i32, call: OmegaCallExpressionSyntax,
+        idx: i32, count: i32, b: OmegaResultFieldBound, arg: i32) {
+        transition (self.place_roots[arg] == root) && (self.place_offsets[arg] + b.outer_field == offset) {
+            true -> 1
+            _ -> scan(root, offset, minimum, maximum, callee, call, idx + 1, count)
+        }
+    }
+}

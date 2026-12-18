@@ -22,6 +22,7 @@ machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, express
             OmegaExpressionKind::Integer -> 1
             OmegaExpressionKind::Boolean -> 1
             OmegaExpressionKind::MatchPatternTest -> self.stable_predicate(state, row.payload0)
+            OmegaExpressionKind::Call -> stable_call(self.parser.call_expressions[row.payload0])
             _ -> 0
         }
     }
@@ -99,6 +100,44 @@ machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, express
             _ -> 0
         }
     }
+    machine stable_call(call: OmegaCallExpressionSyntax) {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Call -> stable_call_ro(call)
+            _ -> 0
+        }
+    }
+    machine stable_call_ro(call: OmegaCallExpressionSyntax) {
+        transition self.read_only_value(expression, 8) {
+            1 -> stable_call_arg(call, 0)
+            _ -> 0
+        }
+    }
+    machine stable_call_arg(call: OmegaCallExpressionSyntax, idx: i32) {
+        transition idx < call.argument_count {
+            true -> stable_call_one(call, idx, self.parser.call_arguments[call.first_argument + idx])
+            _ -> 1
+        }
+    }
+    machine stable_call_one(call: OmegaCallExpressionSyntax, idx: i32, arg: i32) {
+        transition self.stable_predicate(state, arg) {
+            1 -> stable_call_arg(call, idx + 1)
+            _ -> stable_call_ref(call, idx, arg)
+        }
+    }
+    machine stable_call_ref(call: OmegaCallExpressionSyntax, idx: i32, arg: i32) {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::ForwardedReference -> stable_call_fwd(call, idx, self.value_payloads[arg])
+            _ -> 0
+        }
+    }
+    machine stable_call_fwd(call: OmegaCallExpressionSyntax, idx: i32, slot: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        transition (slot >= first) && (slot - first < self.state_parameter_count(state)) &&
+            (self.parameter_types[slot] >= 400000) && (self.parameter_types[slot] < 404096) {
+            true -> stable_call_arg(call, idx + 1)
+            _ -> 0
+        }
+    }
     machine operands(row: OmegaBinaryExpressionSyntax) {
         return (self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, row.right) == 1);
     }
@@ -167,7 +206,8 @@ machine OmegaScalarCompiler::collect_stable_outcome(@mutable self, state: i32, e
         }
     }
     machine observation() {
-        transition self.no_nul_input(state, expression) >= 0 {
+        transition (self.no_nul_input(state, expression) >= 0) ||
+            ((truth == 1) && (self.stable_predicate(state, expression) == 1)) {
             true -> retain(self.operand_fact_count)
             _ -> {}
         }
@@ -325,7 +365,8 @@ machine OmegaScalarCompiler::collect_preserved_outcome(@mutable self, state: i32
         }
     }
     machine observation() {
-        transition self.no_nul_input(state, expression) >= 0 {
+        transition (self.no_nul_input(state, expression) >= 0) ||
+            ((truth == 1) && (self.stable_predicate(state, expression) == 1)) {
             true -> retain(self.operand_fact_count)
             _ -> {}
         }
@@ -616,7 +657,7 @@ machine OmegaScalarCompiler::enter_branch_outcome(@mutable self, state: i32, con
         }
     }
     machine push_pure(prev: OmegaBranchFact) {
-        transition (prev.condition >= 0) && (self.pure_value(prev.condition) == 1) && (self.operand_fact_count < 128) {
+        transition (prev.condition >= 0) && ((self.pure_value(prev.condition) == 1) || (self.stable_predicate(state, prev.condition) == 1)) && (self.operand_fact_count < 128) {
             true -> pushed(prev, self.operand_fact_count)
             _ -> set_whole()
         }

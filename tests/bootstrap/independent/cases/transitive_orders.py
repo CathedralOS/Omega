@@ -29073,6 +29073,103 @@ def u64_call_upper_extent_slack_and_cond_ensures_cases():
     )
 
 
+
+
+def i64_subject_match_and_bool_impl_call_guard_cases():
+    """PR #142: i64 subject match expressions and tag-17 bool-implication call guards across nested matches."""
+    pos_i64_match = b"""machine map_sys(number: i64) -> u8 {
+    match number {
+        257i64 -> 10u8,
+        -5i64 -> 32u8,
+        _ -> 1u8
+    }
+}
+machine main() -> u8 {
+    let a: u8 = map_sys(257i64);
+    let b: u8 = map_sys(-5i64);
+    let c: u8 = map_sys(999i64);
+    match a == 10u8 && b == 32u8 && c == 1u8 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_bool_impl_call = b"""data Prog { function_count: u64; functions: [u64; 16]; }
+machine valid(program: @Prog) -> bool
+    ensures !result || (program.function_count > 0u64 && program.function_count <= program.functions.length)
+{
+    transition {
+        program.function_count == 0u64 || program.function_count > program.functions.length -> false,
+        _ -> true
+    }
+}
+machine use_prog(program: @Prog, count: u64) -> u8
+    requires count >= 1u64 && count <= program.functions.length
+{
+    42u8
+}
+machine check_it(program: @Prog) -> u8 {
+    transition {
+        !valid(program) -> 1u8,
+        _ -> match program.function_count > 1u64 {
+            true -> use_prog(program, program.function_count),
+            false -> 42u8
+        }
+    }
+}
+machine main() -> u8 {
+    mutable p: Prog;
+    p.function_count = 3u64;
+    check_it(@p)
+}
+"""
+    neg_bool_impl_wrong_arm = b"""data Prog { function_count: u64; functions: [u64; 16]; }
+machine valid(program: @Prog) -> bool
+    ensures !result || (program.function_count > 0u64 && program.function_count <= program.functions.length)
+{
+    transition {
+        program.function_count == 0u64 || program.function_count > program.functions.length -> false,
+        _ -> true
+    }
+}
+machine use_prog(program: @Prog, count: u64) -> u8
+    requires count >= 1u64 && count <= program.functions.length
+{
+    42u8
+}
+machine check_it(program: @Prog) -> u8 {
+    transition {
+        valid(program) -> 1u8,
+        _ -> use_prog(program, program.function_count)
+    }
+}
+machine main() -> u8 {
+    mutable p: Prog;
+    p.function_count = 3u64;
+    check_it(@p)
+}
+"""
+    neg_i64_pattern_type = b"""machine bad_pat(number: i64) -> u8 {
+    match number {
+        1u64 -> 1u8,
+        _ -> 42u8
+    }
+}
+machine main() -> u8 { bad_pat(0i64) }
+"""
+    p1 = encode([("app", 0)], [], [(0, pos_i64_match)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_bool_impl_call)], 0, b"main", paths=["main.omg"])[0]
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_bool_impl_wrong_arm)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_i64_pattern_type)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("i64-subject-match-pr142", p1, 42),
+            ("bool-impl-call-guard-nested-match-pr142", p2, 42),
+        ],
+        [
+            ("bool-impl-call-guard-wrong-arm-pr142", n1, (2, n1r[0][1] + neg_bool_impl_wrong_arm.index(b"use_prog(program, program.function_count)"))),
+            ("i64-subject-match-bool-pattern-pr142", n2, (1, n2r[0][1] + neg_i64_pattern_type.index(b"1u64"))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -29508,6 +29605,9 @@ if __name__ == "__main__":
     uc_pr141_pos, uc_pr141_neg = u64_call_upper_extent_slack_and_cond_ensures_cases()
     programs.extend(uc_pr141_pos)
     refusals.extend(uc_pr141_neg)
+    im_pr142_pos, im_pr142_neg = i64_subject_match_and_bool_impl_call_guard_cases()
+    programs.extend(im_pr142_pos)
+    refusals.extend(im_pr142_neg)
     run_cases(__doc__, programs, refusals)
 
 

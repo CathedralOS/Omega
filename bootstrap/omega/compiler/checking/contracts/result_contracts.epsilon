@@ -63,7 +63,7 @@ machine OmegaScalarCompiler::scan_signed_bound_literal(
 // can be emitted.
 machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[u8], state_index: i32, expression: i32) {
     let kind: i32 = self.state_types[state_index];
-    transition ((kind == 2) || (kind == 8) || (kind == 32) || (kind == 64) || (omega_signed_width(kind) > 0) ||
+    transition ((kind == 1) || (kind == 2) || (kind == 8) || (kind == 32) || (kind == 64) || (omega_signed_width(kind) > 0) ||
             ((kind >= 100000) && (kind < 104096))) &&
         (state_index >= 0) && (state_index < self.program_state_count()) {
         true -> authored(kind)
@@ -112,7 +112,25 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
     machine record_disjunction(kind: i32, row: OmegaBinaryExpressionSyntax) {
         transition (kind >= 100000) && (kind < 104096) && (self.result_field_bound_total < 4096) {
             true -> disj_left(row, self.resolve_result_cond_guard(source, state_index, row.left))
+            _ -> bool_impl_disjunction(kind, row)
+        }
+    }
+    machine bool_impl_disjunction(kind: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (kind == 1) && (self.result_field_bound_total < 4096) {
+            true -> bool_impl_side(row)
             _ -> scalar_disjunction(kind, row)
+        }
+    }
+    machine bool_impl_side(row: OmegaBinaryExpressionSyntax) {
+        transition self.is_negated_result_expr(source, row.left) {
+            1 -> self.record_bool_impl_param_bounds(source, state_index, row.right)
+            _ -> bool_impl_right(row)
+        }
+    }
+    machine bool_impl_right(row: OmegaBinaryExpressionSyntax) {
+        transition self.is_negated_result_expr(source, row.right) {
+            1 -> self.record_bool_impl_param_bounds(source, state_index, row.left)
+            _ -> scalar_disjunction(1, row)
         }
     }
     machine scalar_disjunction(kind: i32, row: OmegaBinaryExpressionSyntax) {
@@ -8360,5 +8378,84 @@ machine OmegaScalarCompiler::is_negated_result_expr(@mutable self, source: @[u8]
             OmegaUnaryOperatorKind::LogicalNot -> self.is_result_binding(source, u.operand)
             _ -> 0
         }
+    }
+}
+
+// Record tag-17 (`is_slice_len == 17`) parameter field constant bounds implied
+// when a bool-returning machine returns `true` (`ensures !result || P`).
+machine OmegaScalarCompiler::record_bool_impl_param_bounds(
+    @mutable self, source: @[u8], state_index: i32, expr: i32
+) {
+    let node: OmegaExpressionSyntax = self.parser.expressions[expr];
+    transition node.kind {
+        OmegaExpressionKind::Binary -> bin(self.parser.binary_expressions[node.payload0])
+        _ -> {}
+    }
+    machine bin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> both(row)
+            _ -> leaf(row)
+        }
+    }
+    machine both(row: OmegaBinaryExpressionSyntax) {
+        self.record_bool_impl_param_bounds(source, state_index, row.left);
+        self.record_bool_impl_param_bounds(source, state_index, row.right);
+    }
+    machine leaf(row: OmegaBinaryExpressionSyntax) {
+        transition (self.result_field_bound_total < 4096) &&
+            (self.is_member_or_projection_expr(row.left) == 1) {
+            true -> check_left(row)
+            _ -> {}
+        }
+    }
+    machine check_left(row: OmegaBinaryExpressionSyntax) {
+        transition self.check_place(source, state_index, 0, row.left, 0) {
+            1 -> check_param(row, self.place_roots[row.left], self.place_types[row.left])
+            _ -> {}
+        }
+    }
+    machine check_param(row: OmegaBinaryExpressionSyntax, lroot: i32, fkind: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        let end_slot: i32 = first + self.state_parameter_count(state_index);
+        transition (lroot >= first) && (lroot < end_slot) && (self.place_fields[row.left] >= 0) &&
+            (((self.place_indirect[row.left] == 1) &&
+              (self.parameter_types[lroot] >= 400000) && (self.parameter_types[lroot] < 404096) &&
+              (omega_slice_element(self.parameter_types[lroot]) == 0)) ||
+             ((self.place_indirect[row.left] == 0) &&
+              (self.parameter_types[lroot] >= 100000) && (self.parameter_types[lroot] < 104096) &&
+              (self.parser.machine_parameters[self.parameter_syntax_row(lroot)].is_mutable == 0))) &&
+            (omega_unsigned_width(fkind) > 0) &&
+            (self.resolve_exit_const_word(source, state_index, row.right, fkind) == 1) &&
+            (self.literal_high == 0) && (self.literal_value >= 0) {
+            true -> op_dir(row, lroot - first, self.literal_value)
+            _ -> {}
+        }
+    }
+    machine op_dir(row: OmegaBinaryExpressionSyntax, poff: i32, val: i32) {
+        let off: i32 = self.place_offsets[row.left];
+        let fld: i32 = self.place_fields[row.left];
+        transition row.operator {
+            OmegaBinaryOperatorKind::Equal -> push_tag17(off, fld, poff, val, val)
+            OmegaBinaryOperatorKind::LessEqual -> push_tag17(off, fld, poff, 0, val)
+            OmegaBinaryOperatorKind::Less -> below(off, fld, poff, val)
+            OmegaBinaryOperatorKind::GreaterEqual -> push_tag17(off, fld, poff, val, -1)
+            OmegaBinaryOperatorKind::Greater -> above(off, fld, poff, val)
+            _ -> {}
+        }
+    }
+    machine below(off: i32, fld: i32, poff: i32, val: i32) {
+        transition val > 0 { true -> push_tag17(off, fld, poff, 0, val - 1) _ -> {} }
+    }
+    machine above(off: i32, fld: i32, poff: i32, val: i32) {
+        transition val < 2147483647 { true -> push_tag17(off, fld, poff, val + 1, -1) _ -> {} }
+    }
+    machine push_tag17(off: i32, fld: i32, poff: i32, min_v: i32, max_v: i32) {
+        self.result_field_bounds[self.result_field_bound_total].outer_field = off;
+        self.result_field_bounds[self.result_field_bound_total].field = fld;
+        self.result_field_bounds[self.result_field_bound_total].param_offset = poff;
+        self.result_field_bounds[self.result_field_bound_total].is_slice_len = 17;
+        self.result_field_bounds[self.result_field_bound_total].strict = min_v;
+        self.result_field_bounds[self.result_field_bound_total].guard_value = max_v;
+        self.result_field_bound_total = self.result_field_bound_total + 1;
     }
 }

@@ -2424,7 +2424,7 @@ machine OmegaScalarCompiler::check_value(
         return 0;
     }
     machine subject_match(row: OmegaExpressionSyntax, kind: i32) {
-        transition (omega_unsigned_width(kind) > 0) || (kind == 9) || (kind == 17) || (kind == 33) {
+        transition (omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0) {
             true -> check_subject(row, kind)
             _ -> other_subject(row, kind)
         }
