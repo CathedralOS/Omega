@@ -475,10 +475,9 @@ public machine build_package_display_index(
     populate_entries_pass(packages, pool, entries_out, 0u64, 0u64, false);
     match packages.length > 1u64 && !entries_sorted_by_digest(entries_out, packages.length, 1u64) {
         true -> {
-            insertion_sort_entries_by_digest(entries_out, packages.length, 1u64);
+            heapsort_entries_by_digest(entries_out, packages.length);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     packages.length
 
@@ -495,8 +494,7 @@ public machine build_package_display_index(
                 entries_out[entry_index].ambiguous_name = true;
                 mark_run_ambiguous(entries_out, entry_index + 1u64, run_end)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -534,8 +532,7 @@ public machine build_package_display_index(
                                     true -> {
                                         mark_run_ambiguous(entries_out, run_start, current_index);
                                     },
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                                 populate_entries_pass(packages, pool, entries_out, current_index, current_index + 1u64, false)
                             }
@@ -547,8 +544,7 @@ public machine build_package_display_index(
                     true -> {
                         mark_run_ambiguous(entries_out, run_start, current_index);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             }
         }
@@ -572,50 +568,92 @@ public machine build_package_display_index(
         }
     }
 
-    machine insert_entry_by_digest(
+    machine sift_down_entry_by_digest(
         entries: @mutable [PackageDisplayEntry],
-        hole_index: u64,
-        candidate: PackageDisplayEntry
+        root_index: u64,
+        heap_size: u64,
+        remaining_depth: u64
     )
-        requires hole_index < entries.length
-        terminates by hole_index
+        requires heap_size <= entries.length && root_index < heap_size
+        terminates by remaining_depth
     {
-        transition hole_index > 0u64 {
+        transition remaining_depth > 0u64 && root_index <= 9223372036854775806u64 {
+            false -> {},
             true -> {
-                let previous_index: u64 = hole_index - 1u64;
-                match digest32_cmp(@entries[previous_index].key_digest, @candidate.key_digest) > 0i8 {
+                let doubled_root: u64 = root_index + root_index;
+                let left_child: u64 = doubled_root + 1u64;
+                transition left_child < heap_size {
+                    false -> {},
                     true -> {
-                        entries[hole_index] = entries[previous_index];
-                        insert_entry_by_digest(entries, previous_index, candidate)
-                    },
-                    _ -> {
-                        entries[hole_index] = candidate;
+                        let right_child: u64 = left_child + 1u64;
+                        let largest_child: u64 = match right_child < heap_size && digest32_cmp(
+                                @entries[left_child].key_digest,
+                                @entries[right_child].key_digest
+                            ) < 0i8 {
+                            true -> right_child,
+                            false -> left_child
+                        };
+                        transition digest32_cmp(@entries[root_index].key_digest, @entries[largest_child].key_digest) < 0i8 {
+                            false -> {},
+                            true -> {
+                                let saved_root: PackageDisplayEntry = entries[root_index];
+                                entries[root_index] = entries[largest_child];
+                                entries[largest_child] = saved_root;
+                                sift_down_entry_by_digest(entries, largest_child, heap_size, remaining_depth - 1u64)
+                            }
+                        }
                     }
                 }
-            },
-            _ -> {
-                entries[0u64] = candidate;
             }
         }
     }
 
-    machine insertion_sort_entries_by_digest(
+    machine build_max_heap_entries(
         entries: @mutable [PackageDisplayEntry],
-        entry_count: u64,
-        current_index: u64
+        heap_size: u64,
+        remaining_roots: u64
     )
-        requires entry_count <= entries.length && current_index <= entry_count
-        terminates by entry_count - current_index
+        requires heap_size <= entries.length && remaining_roots <= heap_size
+        terminates by remaining_roots
     {
-        transition current_index < entry_count {
-            true -> {
-                let candidate: PackageDisplayEntry = entries[current_index];
-                insert_entry_by_digest(entries, current_index, candidate);
-                insertion_sort_entries_by_digest(entries, entry_count, current_index + 1u64)
-            },
-            _ -> {
+        transition remaining_roots == 0u64 {
+            true -> {},
+            false -> {
+                let root_index: u64 = remaining_roots - 1u64;
+                sift_down_entry_by_digest(entries, root_index, heap_size, 64u64);
+                build_max_heap_entries(entries, heap_size, root_index)
             }
         }
+    }
+
+    machine drain_max_heap_entries(
+        entries: @mutable [PackageDisplayEntry],
+        heap_size: u64
+    )
+        requires heap_size <= entries.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let top_entry: PackageDisplayEntry = entries[0u64];
+                entries[0u64] = entries[last_index];
+                entries[last_index] = top_entry;
+                sift_down_entry_by_digest(entries, 0u64, last_index, 64u64);
+                drain_max_heap_entries(entries, last_index)
+            }
+        }
+    }
+
+    machine heapsort_entries_by_digest(
+        entries: @mutable [PackageDisplayEntry],
+        entry_count: u64
+    )
+        requires entry_count <= entries.length
+    {
+        build_max_heap_entries(entries, entry_count, entry_count / 2u64);
+        drain_max_heap_entries(entries, entry_count)
     }
 }
 
@@ -980,8 +1018,7 @@ public machine render_build_snapshot_summary(
                     }
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1027,8 +1064,7 @@ public machine render_build_snapshot_summary(
                                             true -> {
                                                 _ = bounded_push(out, buf, @p_exec[..]);
                                             },
-                                            _ -> {
-                                            }
+                                            _ -> {}
                                         };
                                     },
                                     _ -> {
@@ -1050,8 +1086,7 @@ public machine render_build_snapshot_summary(
                     }
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
