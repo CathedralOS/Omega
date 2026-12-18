@@ -120,6 +120,50 @@ fn encode_pair_narrow_reg(
     words
 }
 
+fn encode_difference(
+    operation: selected_instructions::PackedDifferenceOp,
+    left: u8,
+    right: u8,
+    destination: u8,
+) -> enc::WordBuf<2> {
+    use selected_instructions::PackedDifferenceOp;
+    let mut words = enc::WordBuf::<2>::new();
+    let mut accumulate_pairs = |accumulate, pair_sum, add| {
+        // UADALP and SADALP read the old destination. With a separate
+        // accumulator the pair sum may overwrite the source before the add.
+        if destination == right {
+            words.push(neon_rr(accumulate, destination, left));
+        } else {
+            words.push(neon_rr(pair_sum, destination, left));
+            words.push(neon_rrr(add, destination, destination, right));
+        }
+    };
+    match operation {
+        PackedDifferenceOp::AbsDiffU8x16 => {
+            words.push(neon_rrr(0x6e20_7400, destination, left, right))
+        }
+        PackedDifferenceOp::AbsDiffU16x8 => {
+            words.push(neon_rrr(0x6e60_7400, destination, left, right))
+        }
+        PackedDifferenceOp::AbsDiffI32x4 => {
+            words.push(neon_rrr(0x4ea0_7400, destination, left, right))
+        }
+        PackedDifferenceOp::AbsDiffU32x4 => {
+            words.push(neon_rrr(0x6ea0_7400, destination, left, right))
+        }
+        PackedDifferenceOp::AccumulatePairsU8x16 => {
+            accumulate_pairs(0x6e20_6800, 0x6e20_2800, 0x4e60_8400)
+        }
+        PackedDifferenceOp::AccumulatePairsU16x8 => {
+            accumulate_pairs(0x6e60_6800, 0x6e60_2800, 0x4ea0_8400)
+        }
+        PackedDifferenceOp::AccumulatePairsI16x8 => {
+            accumulate_pairs(0x4e60_6800, 0x4e60_2800, 0x4ea0_8400)
+        }
+    }
+    words
+}
+
 pub(super) fn encode(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
@@ -661,6 +705,27 @@ pub(super) fn encode(
                 vec![0, 1],
                 vec![2],
                 ScratchRegisters::vectors(29, 3),
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
+        Kind::PackedDifferenceReg { op } => {
+            check_alt(physical, alternative, Fam::PackedDifferenceReg)?;
+            let &[left, right, destination] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let words = encode_difference(
+                op,
+                resolve_vec(physical, left)?,
+                resolve_vec(physical, right)?,
+                resolve_vec(physical, destination)?,
+            );
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
+                operands,
+                vec![0, 1],
+                vec![2],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -2008,6 +2073,7 @@ pub(super) fn encode(
                 R::MaxI16x8 => (0x4e70_a800_u32, 0x0e02_3c00_u32), // smaxv h31, vs.8h
                 R::MinU16x8 => (0x6e71_a800_u32, 0x0e02_3c00_u32), // uminv h31, vs.8h
                 R::MaxU16x8 => (0x6e70_a800_u32, 0x0e02_3c00_u32), // umaxv h31, vs.8h
+                R::WidenAddU16x8 => (0x6e70_3800_u32, 0x1e26_0000_u32), // uaddlv s31, vs.8h; fmov wd, s31
                 R::AddI32x4 => (0x4eb1_b800_u32, 0x1e26_0000_u32), // addv s31, vs.4s; fmov wd, s31
                 R::MinI32x4 => (0x4eb1_a800_u32, 0x1e26_0000_u32), // sminv s31, vs.4s
                 R::MaxI32x4 => (0x4eb0_a800_u32, 0x1e26_0000_u32), // smaxv s31, vs.4s

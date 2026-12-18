@@ -21,6 +21,19 @@ use optimization_core::AcceptedObligationFactIdentity;
 use register_model::{RegisterConstraintKey, RegisterUnitId};
 use semantic_vocabulary::{IntegerValue, MachineId, ObligationId, OperationId, PlaceId};
 
+/// Two vector operands and a vector result. Pair accumulation widens adjacent
+/// lanes of the first operand before adding them to the second.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PackedDifferenceOp {
+    AbsDiffU8x16,
+    AbsDiffU16x8,
+    AbsDiffI32x4,
+    AbsDiffU32x4,
+    AccumulatePairsU8x16,
+    AccumulatePairsU16x8,
+    AccumulatePairsI16x8,
+}
+
 /// Parameterized horizontal integer lane reduction producing a zero-extended 32-bit GPR result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PackedIntReduceOp {
@@ -37,6 +50,7 @@ pub enum PackedIntReduceOp {
     MaxI32x4,
     MinU32x4,
     MaxU32x4,
+    WidenAddU16x8,
 }
 
 /// Parameterized horizontal IEEE-754 float lane reduction producing the scalar result in lane 0.
@@ -661,6 +675,7 @@ pub enum SelectedInstructionKind {
     PackedFmaF64x2Reg,
     PackedTableLookup2U8x16Reg,
     PackedAbsDiffI16x8Reg,
+    PackedDifferenceReg { op: PackedDifferenceOp },
     PackedBitSelectI16x8Reg,
     PackedMulI16x8Reg,
     PackedTblU8x16Reg,
@@ -1601,6 +1616,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedFmaF64x2Reg
             | $crate::SelectedInstructionKind::PackedTableLookup2U8x16Reg
             | $crate::SelectedInstructionKind::PackedAbsDiffI16x8Reg
+            | $crate::SelectedInstructionKind::PackedDifferenceReg { .. }
             | $crate::SelectedInstructionKind::PackedBitSelectI16x8Reg
             | $crate::SelectedInstructionKind::PackedMulI16x8Reg
             | $crate::SelectedInstructionKind::PackedTblU8x16Reg

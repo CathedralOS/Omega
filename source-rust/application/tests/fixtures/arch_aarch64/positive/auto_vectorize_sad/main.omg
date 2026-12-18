@@ -1,0 +1,242 @@
+public trait DifferenceTests {
+    machine check() reaches none terminates? crashes? Trap;
+}
+
+machine verify(condition: bool) reaches none crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> fail()
+    }
+
+    machine fail() crashes Trap { crash Trap; }
+}
+
+public machine byte_sum(left: @[u8; 4144], right: @[u8; 4144], start: u64, count: u64, seed: u32) -> u32 terminates? reaches none {
+    transition { count > 4144 -> seed, _ -> walk(left, right, count, start, seed) }
+
+    machine walk(left: @[u8; 4144], right: @[u8; 4144], count: u64, index: u64, sum: u32) -> u32
+        requires count <= 4144
+        terminates?
+    {
+        transition index < count { true -> step(left, right, count, index, sum), false -> sum }
+    }
+
+    machine step(left: @[u8; 4144], right: @[u8; 4144], count: u64, index: u64, sum: u32) -> u32
+        requires count <= 4144, index < count
+        terminates?
+    {
+        let first: u8 = left[index];
+        let second: u8 = right[index];
+        let magnitude: u8 = match first >= second { true -> first - second, false -> second - first };
+        transition { _ -> walk(left, right, count, index + 1, sum +% (magnitude as u32)) }
+    }
+}
+
+public machine ordered_sum(left: @[i32; 9], right: @[i32; 9], count: u64) -> i32 terminates? reaches none {
+    transition { count > 9 -> 0, _ -> walk(left, right, count, 0, 0) }
+
+    machine walk(left: @[i32; 9], right: @[i32; 9], count: u64, index: u64, sum: i32) -> i32
+        requires count <= 9
+        terminates?
+    {
+        transition index < count { true -> step(left, right, count, index, sum), false -> sum }
+    }
+
+    machine step(left: @[i32; 9], right: @[i32; 9], count: u64, index: u64, sum: i32) -> i32
+        requires count <= 9, index < count
+        terminates?
+    {
+        let first: i32 = left[index];
+        let second: i32 = right[index];
+        let magnitude: i32 = match first >= second { true -> first -% second, false -> second -% first };
+        transition { _ -> walk(left, right, count, index + 1, sum +% magnitude) }
+    }
+}
+
+public machine wrapped_sum(left: @[i32; 9], right: @[i32; 9], count: u64) -> i32 terminates? reaches none {
+    transition { count > 9 -> 0, _ -> walk(left, right, count, 0, 0) }
+
+    machine walk(left: @[i32; 9], right: @[i32; 9], count: u64, index: u64, sum: i32) -> i32
+        requires count <= 9
+        terminates?
+    {
+        transition index < count { true -> step(left, right, count, index, sum), false -> sum }
+    }
+
+    machine step(left: @[i32; 9], right: @[i32; 9], count: u64, index: u64, sum: i32) -> i32
+        requires count <= 9, index < count
+        terminates?
+    {
+        let first: i32 = left[index];
+        let second: i32 = right[index];
+        let difference: i32 = first -% second;
+        let magnitude: i32 = match difference < 0 { true -> 0i32 -% difference, false -> difference };
+        transition { _ -> walk(left, right, count, index + 1, sum +% magnitude) }
+    }
+}
+
+public machine wide_halfword_sum(left: @[i16; 9], right: @[i16; 9]) -> i32 terminates? reaches none {
+    walk(left, right, 0, 0)
+
+    machine walk(left: @[i16; 9], right: @[i16; 9], index: u64, sum: i32) -> i32 terminates? {
+        transition index < 9 { true -> step(left, right, index, sum), false -> sum }
+    }
+
+    machine step(left: @[i16; 9], right: @[i16; 9], index: u64, sum: i32) -> i32
+        requires index < 9
+        terminates?
+    {
+        let first: i32 = left[index] as i32;
+        let second: i32 = right[index] as i32;
+        let magnitude: i32 = match first >= second { true -> first -% second, false -> second -% first };
+        transition { _ -> walk(left, right, index + 1, sum +% magnitude) }
+    }
+}
+
+public machine narrow_halfword_sum(left: @[i16; 9], right: @[i16; 9]) -> i32 terminates? reaches none {
+    walk(left, right, 0, 0)
+
+    machine walk(left: @[i16; 9], right: @[i16; 9], index: u64, sum: i32) -> i32 terminates? {
+        transition index < 9 { true -> step(left, right, index, sum), false -> sum }
+    }
+
+    machine step(left: @[i16; 9], right: @[i16; 9], index: u64, sum: i32) -> i32
+        requires index < 9
+        terminates?
+    {
+        let first: i16 = left[index];
+        let second: i16 = right[index];
+        let magnitude: i16 = match first >= second { true -> first -% second, false -> second -% first };
+        transition { _ -> walk(left, right, index + 1, sum +% (magnitude as i32)) }
+    }
+}
+
+public machine distances(left: @[i16; 11], right: @[i16; 11], output: @mutable [i16; 11], start: u64, count: u64) terminates? reaches none {
+    transition { count > 11 -> {}, _ -> walk(left, right, output, count, start) }
+
+    machine walk(left: @[i16; 11], right: @[i16; 11], output: @mutable [i16; 11], count: u64, index: u64)
+        requires count <= 11
+        terminates?
+    {
+        transition index < count { true -> step(left, right, output, count, index), false -> {} }
+    }
+
+    machine step(left: @[i16; 11], right: @[i16; 11], output: @mutable [i16; 11], count: u64, index: u64)
+        requires count <= 11, index < count
+        terminates?
+    {
+        let first: i16 = left[index];
+        let second: i16 = right[index];
+        let magnitude: i16 = match first >= second { true -> first -% second, false -> second -% first };
+        output[index] = magnitude;
+        transition { _ -> walk(left, right, output, count, index + 1) }
+    }
+}
+
+public machine unsigned_distances(left: @[u32; 5], right: @[u32; 5], output: @mutable [u32; 5]) terminates? reaches none {
+    walk(left, right, output, 0)
+
+    machine walk(left: @[u32; 5], right: @[u32; 5], output: @mutable [u32; 5], index: u64) terminates? {
+        transition index < 5 { true -> step(left, right, output, index), false -> {} }
+    }
+
+    machine step(left: @[u32; 5], right: @[u32; 5], output: @mutable [u32; 5], index: u64)
+        requires index < 5
+        terminates?
+    {
+        let first: u32 = left[index];
+        let second: u32 = right[index];
+        let magnitude: u32 = match first < second { true -> second -% first, false -> first -% second };
+        output[index] = magnitude;
+        transition { _ -> walk(left, right, output, index + 1) }
+    }
+}
+
+public machine byte_pairs_cross_halfword_limit()
+    satisfies DifferenceTests::check
+    reaches none terminates? crashes? Trap
+{
+    mutable left: [u8; 4144];
+    mutable right: [u8; 4144];
+    fill(@mutable left, @mutable right, 0);
+    verify(byte_sum(@left, @right, 3, 2, 41) == 41);
+    verify(byte_sum(@left, @right, 18446744073709551615, 16, 41) == 41);
+    verify(byte_sum(@right, @left, 1, 16, 0) == 3825);
+    verify(byte_sum(@right, @left, 1, 17, 0) == 4080);
+    // At 129 groups each halfword would contain 129 * 510, beyond u16.
+    verify(byte_sum(@left, @right, 0, 2048, 0) == 522240);
+    verify(byte_sum(@left, @right, 0, 2064, 0) == 526320);
+    verify(byte_sum(@left, @right, 0, 2080, 0) == 530400);
+    verify(byte_sum(@left, @right, 3, 4144, 4294967295) == 1055954);
+
+    machine fill(left: @mutable [u8; 4144], right: @mutable [u8; 4144], index: u64) terminates? {
+        transition index < 4144 {
+            true -> write(left, right, index),
+            false -> {}
+        }
+    }
+
+    machine write(left: @mutable [u8; 4144], right: @mutable [u8; 4144], index: u64)
+        requires index < 4144
+        terminates?
+    {
+        left[index] = 255;
+        right[index] = 0;
+        transition { _ -> fill(left, right, index + 1) }
+    }
+}
+
+public machine compare_before_or_after_wrapping()
+    satisfies DifferenceTests::check
+    reaches none terminates? crashes? Trap
+{
+    // INT_MAX - INT_MIN has magnitude 2^32 - 1. As a wrapped i32
+    // difference it is -1 and its absolute value is 1.
+    let left: [i32; 9] = [2147483647, 3, -7, -2147483648, 5, 0, 8, 4, 17];
+    let right: [i32; 9] = [-2147483648, 7, 3, 0, 5, -6, -2, 8, 16];
+    verify(ordered_sum(@left, @right, 9) == -2147483614);
+    verify(wrapped_sum(@left, @right, 9) == -2147483612);
+    verify(ordered_sum(@right, @left, 4) == -2147483635);
+    verify(wrapped_sum(@right, @left, 0) == 0);
+}
+
+public machine halfword_magnitude_extension()
+    satisfies DifferenceTests::check
+    reaches none terminates? crashes? Trap
+{
+    // Both the packed group and the scalar tail contain a distance of 65535.
+    // Narrowing it to i16 before the addition contributes -1 instead.
+    let left: [i16; 9] = [32767, 3, -7, -32768, 5, 0, 8, 4, -32768];
+    let right: [i16; 9] = [-32768, 7, 3, 0, 5, -6, -2, 8, 32767];
+    verify(wide_halfword_sum(@left, @right) == 163872);
+    verify(narrow_halfword_sum(@left, @right) == -32736);
+}
+
+public machine preserve_guard_lanes()
+    satisfies DifferenceTests::check
+    reaches none terminates? crashes? Trap
+{
+    let left: [i16; 11] = [9, 32767, 3, -7, -32768, 5, 0, 8, 4, 17, 9];
+    let right: [i16; 11] = [0, -32768, 7, 3, 0, 5, -6, -2, 8, 16, 0];
+    mutable output: [i16; 11] = [93, 9, 9, 9, 9, 9, 9, 9, 9, 9, 94];
+    distances(@left, @right, @mutable output, 1, 10);
+    verify(output[0] == 93 && output[10] == 94);
+    verify(output[1] == -1 && output[2] == 4 && output[3] == 10);
+    verify(output[4] == -32768 && output[5] == 0 && output[6] == 6);
+    verify(output[7] == 10 && output[8] == 4 && output[9] == 1);
+
+    // A signed compare would reverse the high-bit lanes in both the vector and tail.
+    let first: [u32; 5] = [4294967295, 2147483647, 3, 17, 0];
+    let second: [u32; 5] = [0, 2147483648, 3, 2, 4294967295];
+    mutable words: [u32; 5] = [0, 0, 0, 0, 0];
+    unsigned_distances(@first, @second, @mutable words);
+    verify(words[0] == 4294967295 && words[1] == 1 && words[2] == 0);
+    verify(words[3] == 15 && words[4] == 4294967295);
+}
+
+public machine main() terminates? crashes? Trap {
+    byte_pairs_cross_halfword_limit();
+    compare_before_or_after_wrapping();
+    halfword_magnitude_extension();
+    preserve_guard_lanes();
+}

@@ -753,6 +753,7 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedTableLookup2U8x16Reg => {
                 return self.rows.packed_table_lookup_2_u8x16_reg;
             }
+            MachineSemanticKind::PackedDifferenceReg => return self.rows.packed_difference_reg,
             MachineSemanticKind::PackedAbsDiffI16x8Reg => {
                 return self.rows.packed_abs_diff_i16x8_reg;
             }

@@ -293,6 +293,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedFmaF64x2Reg
         | SelectedInstructionKind::PackedTableLookup2U8x16Reg
         | SelectedInstructionKind::PackedAbsDiffI16x8Reg
+        | SelectedInstructionKind::PackedDifferenceReg { .. }
         | SelectedInstructionKind::PackedBitSelectI16x8Reg
         | SelectedInstructionKind::PackedMulI16x8Reg
         | SelectedInstructionKind::PackedTblU8x16Reg

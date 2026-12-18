@@ -20,6 +20,16 @@ used in instruction selection. AArch64 can process four words at a time
 after proving the two indexed fields disjoint across the full loop.
 The scalar loop handles the tail and any case without that proof.
 
+After if-conversion, the
+[absolute difference matcher](../../../representations/selected-instructions/analyses/src/auto_vectorize/absolute_difference.rs)
+checks both arms of the select against the comparison. Ordering the inputs
+allows NEON `UABD` or `SABD`. Testing the sign of a wrapped subtraction
+requires `SUB` followed by `ABS` at the original width. A map needs an
+exclusive output disjoint from both inputs. A read-only sum instead needs
+a wrapping word accumulator. For byte sums, each pair adds at most 510
+to a halfword. The loop widens and combines at most 128 vectors at a time
+before starting the next batch. The running total receives each batch sum once.
+
 The same pass recognizes a wrapping 32-bit to 16-bit store with an
 optional invariant left shift. It traces each inlined pointer back to a
 distinct caller parameter and checks that the destination is exclusive.

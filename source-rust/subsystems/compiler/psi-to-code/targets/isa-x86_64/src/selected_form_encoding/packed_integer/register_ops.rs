@@ -2341,6 +2341,7 @@ pub(super) fn spec(
                 R::AddI32x4 => 7,
                 R::MinI32x4 | R::MaxI32x4 => 13,
                 R::MinU32x4 | R::MaxU32x4 => 17,
+                R::WidenAddU16x8 => return Err(Error::EncodedFormMismatch),
             };
             let mut insns = Vec::with_capacity(usize::from(s != 0) + body_len);
             if s != 0 {
@@ -2350,6 +2351,7 @@ pub(super) fn spec(
                 });
             }
             match op {
+                R::WidenAddU16x8 => return Err(Error::EncodedFormMismatch),
                 R::AddU8x16 | R::MinU8x16 | R::MaxU8x16 => {
                     for shift in [8u8, 4, 2, 1] {
                         insns.push(Insn::VpsrldqImm {

@@ -432,6 +432,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         packed_fma_f32x4_reg: None,
         packed_mul_add_i16x8_reg: None,
         packed_abs_diff_i16x8_reg: None,
+        packed_difference_reg: None,
         packed_bit_select_i16x8_reg: None,
         packed_mul_i16x8_reg: None,
         packed_tbl_u8x16_reg: None,

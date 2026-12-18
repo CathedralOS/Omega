@@ -98,7 +98,7 @@ pub use instructions::{
     FrameSlotAccessKind, IeeeFloatArithmeticForm, IeeeFloatArithmeticOperation,
     IeeeFloatBinaryOperation, IeeeFloatFormat, IeeeFloatIntegerCarrier, IeeeFloatRoundingDirection,
     IeeeFloatToIntegerDomain, InstructionEffect, InstructionSlotRef, IntegerWordExtension,
-    MemoryEffect, PackedByteWidth, PackedFloatReduceOp, PackedIntReduceOp,
+    MemoryEffect, PackedByteWidth, PackedDifferenceOp, PackedFloatReduceOp, PackedIntReduceOp,
     PackedShuffleFastPattern, RematerializationClass, SelectArmTransform, SelectI64Condition,
     SelectedCallTarget, SelectedImageAddressReference, SelectedInstruction,
     SelectedInstructionKind, ShiftDirection, ShiftedAluOp, float_bit_transfer_properties,

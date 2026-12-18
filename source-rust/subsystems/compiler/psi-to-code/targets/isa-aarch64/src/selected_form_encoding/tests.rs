@@ -4767,6 +4767,93 @@ fn packed_f16x8_widening_rejects_invalid_operands_and_alternatives() {
 }
 
 #[test]
+fn absolute_difference_and_pair_accumulation_preserve_signedness_and_register_aliases() {
+    use selected_instructions::{PackedDifferenceOp, PackedIntReduceOp};
+    let physical = phys();
+    // Golden words from clang -arch arm64 -x assembler and otool -tVj.
+    let check = |kind, family, registers: &[&str], words: &[u32]| {
+        let operands = vs(physical, registers);
+        let alternative = key(family);
+        let encoded = encode_aarch64_selected_form(physical, kind, alternative, &operands).unwrap();
+        assert_eq!(encoded.bytes(), le(words), "{kind:?} {registers:?}");
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(
+                physical,
+                kind,
+                alternative,
+                &operands,
+                encoded.bytes()
+            )
+            .unwrap(),
+            encoded
+        );
+        rejects_every_bit_flip(physical, kind, alternative, &operands, encoded.bytes());
+    };
+    for (op, word) in [
+        (PackedDifferenceOp::AbsDiffU8x16, 0x6e22_7420),
+        (PackedDifferenceOp::AbsDiffU16x8, 0x6e62_7420),
+        (PackedDifferenceOp::AbsDiffI32x4, 0x4ea2_7420),
+        (PackedDifferenceOp::AbsDiffU32x4, 0x6ea2_7420),
+    ] {
+        check(
+            Kind::PackedDifferenceReg { op },
+            Fam::PackedDifferenceReg,
+            &["q1", "q2", "q0"],
+            &[word],
+        );
+    }
+    check(
+        Kind::PackedAbsDiffI16x8Reg,
+        Fam::PackedAbsDiffI16x8Reg,
+        &["q1", "q2", "q0"],
+        &[0x4e62_7420],
+    );
+    for (op, tied, separate, overwrite_source) in [
+        (
+            PackedDifferenceOp::AccumulatePairsU8x16,
+            0x6e20_6822,
+            [0x6e20_2820, 0x4e62_8400],
+            [0x6e20_2821, 0x4e62_8421],
+        ),
+        (
+            PackedDifferenceOp::AccumulatePairsU16x8,
+            0x6e60_6822,
+            [0x6e60_2820, 0x4ea2_8400],
+            [0x6e60_2821, 0x4ea2_8421],
+        ),
+        (
+            PackedDifferenceOp::AccumulatePairsI16x8,
+            0x4e60_6822,
+            [0x4e60_2820, 0x4ea2_8400],
+            [0x4e60_2821, 0x4ea2_8421],
+        ),
+    ] {
+        let kind = Kind::PackedDifferenceReg { op };
+        check(kind, Fam::PackedDifferenceReg, &["q1", "q2", "q2"], &[tied]);
+        check(
+            kind,
+            Fam::PackedDifferenceReg,
+            &["q1", "q2", "q0"],
+            &separate,
+        );
+        check(
+            kind,
+            Fam::PackedDifferenceReg,
+            &["q1", "q2", "q1"],
+            &overwrite_source,
+        );
+    }
+    check(
+        Kind::PackedReduceIntReg {
+            op: PackedIntReduceOp::WidenAddU16x8,
+        },
+        Fam::PackedReduceIntReg,
+        &["q1", "x0"],
+        &[0x6e70_383f, 0x1e26_03e0],
+    );
+}
+
+#[test]
 fn packed_i16x8_mla_mls_and_uaddl_encode_exact_neon_words() {
     let p = phys();
 
@@ -5624,7 +5711,7 @@ fn wave_z2_simd_reg_ops_and_half_width_broadcast_encode_exact_neon_words() {
         rejects_every_bit_flip(p, kind, k, &un_ops, enc.bytes());
     }
 
-    // 4. All 13 integer reductions (q1 -> x0) and 6 float reductions (q1 -> q0).
+    // 4. Same-width integer reductions (q1 -> x0) and float reductions (q1 -> q0).
     let int_red_ops = vs(p, &["q1", "x0"]);
     let int_red_key = key(Fam::PackedReduceIntReg);
     for op in [
