@@ -421,6 +421,76 @@ public machine ab_seal_visit(
     |va|::seal_visit(calls, contracts, expected_call_count, expected_contract_count)
 }
 
+public machine ab_check_arm64_direct_inputs_slice(
+    final_snapshot: bool,
+    call_inputs: @[|va|::VisitInputView],
+    inputs_start: u64,
+    inputs_len: u64,
+    locs: @[|va|::ArmArgumentLocation],
+    locs_start: u64,
+    locs_len: u64,
+    registers: @[|va|::VisitRegisterMeta],
+    call_position: u32,
+    integers: @mutable [|va|::ArmSlotEntry],
+    vectors: @mutable [|va|::ArmSlotEntry],
+    scalars: @mutable [|va|::VisitScalarInput],
+    scalar_count: @mutable u64
+) -> |va|::ArmInputsSummary {
+    |va|::check_arm64_direct_inputs_slice(
+        final_snapshot,
+        call_inputs,
+        inputs_start,
+        inputs_len,
+        locs,
+        locs_start,
+        locs_len,
+        registers,
+        call_position,
+        integers,
+        vectors,
+        scalars,
+        scalar_count
+    )
+}
+
+public machine ab_bind_visit_slice(
+    is_aarch64: bool,
+    final_snapshot: bool,
+    is_bypass: bool,
+    sites: @[|va|::VisitSiteRow],
+    calls: @[|va|::VisitCall],
+    contracts: @[|va|::VisitContract],
+    call_inputs: @[|va|::VisitInputView],
+    arm_locs: @[|va|::ArmArgumentLocation],
+    operand_rows: @[|va|::VisitOperandRow],
+    registers: @[|va|::VisitRegisterMeta],
+    integers: @mutable [|va|::ArmSlotEntry],
+    vectors: @mutable [|va|::ArmSlotEntry],
+    scalars: @mutable [|va|::VisitScalarInput],
+    scalar_count_out: @mutable u64,
+    roster_ids: @mutable [u32],
+    seen_blocks: @mutable [u32]
+) -> |va|::VisitBindResult {
+    |va|::bind_visit_slice(
+        is_aarch64,
+        final_snapshot,
+        is_bypass,
+        sites,
+        calls,
+        contracts,
+        call_inputs,
+        arm_locs,
+        operand_rows,
+        registers,
+        integers,
+        vectors,
+        scalars,
+        scalar_count_out,
+        roster_ids,
+        seen_blocks
+    )
+}
+
 public machine ab_classify_capture_row_mode(
     joined: bool,
     has_rewrite: bool
