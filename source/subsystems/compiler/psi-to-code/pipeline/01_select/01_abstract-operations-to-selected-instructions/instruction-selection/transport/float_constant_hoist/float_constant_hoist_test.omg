@@ -885,3 +885,396 @@ public machine test_budget_priority_dedup_rewrites_and_compaction()
         false -> require_true(false)
     };
 }
+
+machine init_large_cfg_and_doms_loop(
+    blocks: @mutable [|fch|::CfgBlockSpan],
+    doms: @mutable [|fch|::DominatorInterval],
+    has_fc: @mutable [bool],
+    idx: u64
+)
+    requires
+    blocks.length == doms.length &&
+    blocks.length == has_fc.length && idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    transition idx < blocks.length {
+        false -> {},
+        true -> {
+            blocks[idx] = |fch|::CfgBlockSpan {
+                predecessor_start: 0u32,
+                predecessor_count: 0u32,
+                successor_start: 0u32,
+                successor_count: 0u32,
+                is_jump_terminator: true,
+                terminator_accepts_merged_provenance: true
+            };
+            doms[idx] = |fch|::DominatorInterval {
+                immediate_dominator: 0u64,
+                tour_enter: 0u32,
+                tour_exit: 0u32,
+                in_loop: false
+            };
+            has_fc[idx] = false;
+            init_large_cfg_and_doms_loop(blocks, doms, has_fc, idx + 1u64)
+        }
+    }
+}
+
+machine init_large_registers_loop(
+    regs: @mutable [|fch|::RegisterMetadata],
+    idx: u64
+)
+    requires idx <= regs.length
+    terminates by regs.length - idx
+{
+    transition idx < regs.length {
+        false -> {},
+        true -> {
+            regs[idx] = default_register_meta(1u32, 1u32, true, 1u32);
+            init_large_registers_loop(regs, idx + 1u64)
+        }
+    }
+}
+
+machine init_large_chain_loop(
+    loop_blocks: @mutable [u64],
+    blocks: @mutable [|fch|::CfgBlockSpan],
+    succ_pool: @mutable [u64],
+    block_to_loop: @mutable [u32],
+    live_blocks: @mutable [|fch|::LivenessBlockSpan],
+    idx: u64
+)
+    requires loop_blocks.length == 300u64 &&
+    blocks.length == 1100u64 && succ_pool.length == 300u64
+    requires block_to_loop.length == 1100u64 && live_blocks.length == 1100u64 && idx <= 300u64
+    terminates by 300u64 - idx
+{
+    transition idx < 300u64 {
+        false -> {},
+        true -> {
+            let blk: u64 = 700u64 + idx;
+            loop_blocks[idx] = blk;
+            block_to_loop[blk] = idx as u32;
+            let next_blk: u64 = match idx + 1u64 < 300u64 {
+                true -> blk + 1u64,
+                false -> 700u64
+            };
+            succ_pool[idx] = next_blk;
+            blocks[blk] = |fch|::CfgBlockSpan {
+                predecessor_start: 0u32,
+                predecessor_count: 0u32,
+                successor_start: idx as u32,
+                successor_count: 1u32,
+                is_jump_terminator: true,
+                terminator_accepts_merged_provenance: true
+            };
+            live_blocks[blk] = |fch|::LivenessBlockSpan {
+                block_index: blk as u32,
+                instruction_start: 0u32,
+                instruction_count: 0u32,
+                terminator_use_start: 0u32,
+                terminator_use_count: 0u32,
+                edge_argument_start: 0u32,
+                edge_argument_count: 0u32
+            };
+            init_large_chain_loop(loop_blocks, blocks, succ_pool, block_to_loop, live_blocks, idx + 1u64)
+        }
+    }
+}
+
+machine init_block_to_loop_none(
+    block_to_loop: @mutable [u32],
+    live_blocks: @mutable [|fch|::LivenessBlockSpan],
+    idx: u64
+)
+    requires block_to_loop.length == live_blocks.length && idx <= block_to_loop.length
+    terminates by block_to_loop.length - idx
+{
+    transition idx < block_to_loop.length {
+        false -> {},
+        true -> {
+            block_to_loop[idx] = |fch|::NO_SLOT;
+            live_blocks[idx] = |fch|::LivenessBlockSpan {
+                block_index: 0u32,
+                instruction_start: 0u32,
+                instruction_count: 0u32,
+                terminator_use_start: 0u32,
+                terminator_use_count: 0u32,
+                edge_argument_start: 0u32,
+                edge_argument_count: 0u32
+            };
+            init_block_to_loop_none(block_to_loop, live_blocks, idx + 1u64)
+        }
+    }
+}
+
+machine init_seq_u32_loop(
+    values: @mutable [u32],
+    idx: u64
+)
+    requires idx <= values.length && values.length <= 4200u64
+    terminates by values.length - idx
+{
+    transition idx < values.length {
+        false -> {},
+        true -> {
+            values[idx] = idx as u32;
+            init_seq_u32_loop(values, idx + 1u64)
+        }
+    }
+}
+
+public machine test_lifted_block_loop_register_and_word_caps()
+    satisfies FloatConstantHoistTests::run
+    crashes? Trap
+{
+    // 1. collect_natural_loops and build_block_parameter_csr above 1,024 blocks & 4,096 registers.
+    mutable cfg_blocks: [|fch|::CfgBlockSpan; 1100];
+    mutable doms: [|fch|::DominatorInterval; 1100];
+    mutable has_fc: [bool; 1100];
+    init_large_cfg_and_doms_loop(@mutable cfg_blocks[..], @mutable doms[..], @mutable has_fc[..], 0u64);
+
+    // Loop at blocks 1050 (header) <-> 1051 (body with float constant).
+    let pred_pool: [u64; 2] = [1051u64, 1050u64];
+    cfg_blocks[1050u64].predecessor_start = 0u32;
+    cfg_blocks[1050u64].predecessor_count = 1u32;
+    cfg_blocks[1051u64].predecessor_start = 1u32;
+    cfg_blocks[1051u64].predecessor_count = 1u32;
+    doms[1050u64] = |fch|::DominatorInterval {
+        immediate_dominator: 0u64,
+        tour_enter: 1u32,
+        tour_exit: 10u32,
+        in_loop: true
+    };
+    doms[1051u64] = |fch|::DominatorInterval {
+        immediate_dominator: 1050u64,
+        tour_enter: 2u32,
+        tour_exit: 5u32,
+        in_loop: true
+    };
+    has_fc[1051u64] = true;
+
+    mutable in_body: [bool; 1100];
+    mutable worklist: [u64; 1100];
+    mutable body_pool: [u64; 16];
+    mutable loops_out: [|fch|::NaturalLoopRange; 4];
+    let loop_count: u64 = |fch|::collect_natural_loops(
+        @cfg_blocks[..],
+        @pred_pool[..],
+        @doms[..],
+        @has_fc[..],
+        @mutable in_body[..],
+        @mutable worklist[..],
+        @mutable body_pool[..],
+        @mutable loops_out[..]
+    );
+    require_true(loop_count == 1u64);
+    require_true(loops_out[0u64].header_block == 1050u32 && loops_out[0u64].body_count == 2u32);
+    require_true(body_pool[0u64] == 1050u64 && body_pool[1u64] == 1051u64);
+
+    // 2. build_block_parameter_csr with 1,100 blocks and 4,200 registers.
+    mutable regs: [|fch|::RegisterMetadata; 4200];
+    init_large_registers_loop(@mutable regs[..], 0u64);
+    regs[10u64].is_block_parameter = true;
+    regs[10u64].block_parameter_block = 0u32;
+    regs[4100u64].is_block_parameter = true;
+    regs[4100u64].block_parameter_block = 1050u32;
+    regs[4199u64].is_block_parameter = true;
+    regs[4199u64].block_parameter_block = 1099u32;
+
+    mutable param_offsets: [u64; 1101];
+    mutable param_cursors: [u64; 1100];
+    mutable param_regs: [u32; 8];
+    let total_params: u64 = |fch|::build_block_parameter_csr(
+        1100u64,
+        @regs[..],
+        @mutable param_offsets[..],
+        @mutable param_cursors[..],
+        @mutable param_regs[..]
+    );
+    require_true(total_params == 3u64);
+    require_true(param_offsets[0u64] == 0u64 && param_offsets[1u64] == 1u64);
+    require_true(param_offsets[1050u64] == 1u64 && param_offsets[1051u64] == 2u64);
+    require_true(param_offsets[1099u64] == 2u64 && param_offsets[1100u64] == 3u64);
+    require_true(param_regs[0u64] == 10u32 && param_regs[1u64] == 4100u32 && param_regs[2u64] == 4199u32);
+
+    // 3. compute_loop_fp_liveness_multi_word with 300 loop blocks (> 256 cap), 1,100 CFG blocks, 4,200 registers.
+    mutable loop_blocks_300: [u64; 300];
+    mutable succ_pool_300: [u64; 300];
+    mutable block_to_loop: [u32; 1100];
+    mutable live_blocks: [|fch|::LivenessBlockSpan; 1100];
+    init_block_to_loop_none(@mutable block_to_loop[..], @mutable live_blocks[..], 0u64);
+    init_large_chain_loop(
+        @mutable loop_blocks_300[..],
+        @mutable cfg_blocks[..],
+        @mutable succ_pool_300[..],
+        @mutable block_to_loop[..],
+        @mutable live_blocks[..],
+        0u64
+    );
+
+    // Block 850 (loop pos 150) has a machine call; block 999 (loop pos 299) uses reg 4150.
+    let chain_insts: [|fch|::LivenessInstructionSpan; 2] = [
+        |fch|::LivenessInstructionSpan {
+            operand_start: 0u32,
+            operand_count: 0u32,
+            is_machine_call: true
+        },
+        |fch|::LivenessInstructionSpan {
+            operand_start: 0u32,
+            operand_count: 1u32,
+            is_machine_call: false
+        }
+    ];
+    let chain_ops: [|fch|::OperandRef; 1] = [|fch|::OperandRef { virtual_register: 4150u32, is_use: true, is_def: false, is_pure_def: false }];
+    live_blocks[850u64].instruction_start = 0u32;
+    live_blocks[850u64].instruction_count = 1u32;
+    live_blocks[999u64].instruction_start = 1u32;
+    live_blocks[999u64].instruction_count = 1u32;
+
+    let empty_u32: [u32; 1] = [0u32];
+    mutable slots_4200: [u32; 4200];
+    |fch|::init_fp_register_slots(@mutable slots_4200[..]);
+    mutable touched_4200: [u64; 4200];
+    mutable bits_param_300: [u64; 300];
+    mutable bits_use_300: [u64; 300];
+    mutable bits_def_300: [u64; 300];
+    mutable bits_edge_300: [u64; 300];
+    mutable bits_in_300: [u64; 300];
+    mutable bits_out_300: [u64; 300];
+    mutable live_words_65: [u64; 65];
+
+    let chain_peaks: |fch|::MultiWordLivenessPeaks = |fch|::compute_loop_fp_liveness_multi_word(
+        @loop_blocks_300[..],
+        @cfg_blocks[..],
+        @succ_pool_300[..],
+        @block_to_loop[..],
+        false,
+        @param_offsets[..],
+        @param_regs[..],
+        @live_blocks[..],
+        @chain_insts[..],
+        @chain_ops[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @regs[..],
+        1u32,
+        @mutable slots_4200[..],
+        @mutable touched_4200[..],
+        @mutable bits_param_300[..],
+        @mutable bits_use_300[..],
+        @mutable bits_def_300[..],
+        @mutable bits_edge_300[..],
+        @mutable bits_in_300[..],
+        @mutable bits_out_300[..],
+        @mutable live_words_65[..]
+    );
+    require_true(chain_peaks.word_count == 1u64 && chain_peaks.peak_live_fp == 1u64 && chain_peaks.peak_live_across_call == 1u64);
+    require_true(verify_slots_all_reset(@slots_4200[..], 0u64));
+
+    // 4. > 64 bitset words (4,160 distinct touched FP regs -> 65 words > old 64-word cap).
+    let wide_loop_blocks: [u64; 2] = [0u64, 1u64];
+    let wide_cfg_blocks: [|fch|::CfgBlockSpan; 2] = [
+        |fch|::CfgBlockSpan {
+            predecessor_start: 0u32,
+            predecessor_count: 1u32,
+            successor_start: 0u32,
+            successor_count: 1u32,
+            is_jump_terminator: true,
+            terminator_accepts_merged_provenance: true
+        },
+        |fch|::CfgBlockSpan {
+            predecessor_start: 1u32,
+            predecessor_count: 1u32,
+            successor_start: 1u32,
+            successor_count: 1u32,
+            is_jump_terminator: true,
+            terminator_accepts_merged_provenance: true
+        }
+    ];
+    let wide_succ_pool: [u64; 2] = [1u64, 0u64];
+    let wide_block_to_loop: [u32; 2] = [0u32, 1u32];
+    let wide_live_blocks: [|fch|::LivenessBlockSpan; 2] = [
+        |fch|::LivenessBlockSpan {
+            block_index: 0u32,
+            instruction_start: 0u32,
+            instruction_count: 1u32,
+            terminator_use_start: 0u32,
+            terminator_use_count: 0u32,
+            edge_argument_start: 0u32,
+            edge_argument_count: 0u32
+        },
+        |fch|::LivenessBlockSpan {
+            block_index: 1u32,
+            instruction_start: 0u32,
+            instruction_count: 0u32,
+            terminator_use_start: 0u32,
+            terminator_use_count: 4160u32,
+            edge_argument_start: 0u32,
+            edge_argument_count: 0u32
+        }
+    ];
+    mutable term_uses_4160: [u32; 4160];
+    init_seq_u32_loop(@mutable term_uses_4160[..], 0u64);
+    let empty_offsets: [u64; 3] = [0u64, 0u64, 0u64];
+
+    let wide_peaks: |fch|::MultiWordLivenessPeaks = |fch|::compute_loop_fp_liveness_multi_word(
+        @wide_loop_blocks[..],
+        @wide_cfg_blocks[..],
+        @wide_succ_pool[..],
+        @wide_block_to_loop[..],
+        false,
+        @empty_offsets[..],
+        @empty_u32[..],
+        @wide_live_blocks[..],
+        @chain_insts[..],
+        @chain_ops[..],
+        @term_uses_4160[..],
+        @empty_u32[..],
+        @regs[..],
+        1u32,
+        @mutable slots_4200[..],
+        @mutable touched_4200[..],
+        @mutable bits_param_300[..],
+        @mutable bits_use_300[..],
+        @mutable bits_def_300[..],
+        @mutable bits_edge_300[..],
+        @mutable bits_in_300[..],
+        @mutable bits_out_300[..],
+        @mutable live_words_65[..]
+    );
+    require_true(wide_peaks.word_count == 65u64 && wide_peaks.peak_live_fp == 4160u64 && wide_peaks.peak_live_across_call == 4160u64);
+    require_true(verify_slots_all_reset(@slots_4200[..], 0u64));
+
+    // Negative twin: undersized live_words_scratch (64 < 65) fails closed and still resets all touched slots.
+    mutable live_words_64: [u64; 64];
+    let short_peaks: |fch|::MultiWordLivenessPeaks = |fch|::compute_loop_fp_liveness_multi_word(
+        @wide_loop_blocks[..],
+        @wide_cfg_blocks[..],
+        @wide_succ_pool[..],
+        @wide_block_to_loop[..],
+        false,
+        @empty_offsets[..],
+        @empty_u32[..],
+        @wide_live_blocks[..],
+        @chain_insts[..],
+        @chain_ops[..],
+        @term_uses_4160[..],
+        @empty_u32[..],
+        @regs[..],
+        1u32,
+        @mutable slots_4200[..],
+        @mutable touched_4200[..],
+        @mutable bits_param_300[..],
+        @mutable bits_use_300[..],
+        @mutable bits_def_300[..],
+        @mutable bits_edge_300[..],
+        @mutable bits_in_300[..],
+        @mutable bits_out_300[..],
+        @mutable live_words_64[..]
+    );
+    require_true(short_peaks.word_count == 65u64 && short_peaks.peak_live_fp == 0u64 && short_peaks.peak_live_across_call == 0u64);
+    require_true(verify_slots_all_reset(@slots_4200[..], 0u64));
+}
