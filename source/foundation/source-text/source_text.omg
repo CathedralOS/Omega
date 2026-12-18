@@ -78,6 +78,87 @@ public data SourcePosition [copy] {
     column: u64;
 }
 
+// One-based Unicode scalar position cursor for a single UTF-8 source.
+// Mirrors `source-rust/foundation/source-text/src/lib.rs::LineCursor`:
+// sorted queries cost O(bytes traversed + queries), including mid-scalar offsets.
+public data LineCursor [copy] {
+    offset: u64;
+    position: SourcePosition;
+}
+
+public machine line_cursor_new(
+) -> LineCursor {
+    LineCursor {
+        offset: 0u64,
+        position: SourcePosition { line: 1u64, column: 1u64 }
+    }
+}
+
+public machine line_cursor_reset(
+    cursor: @mutable LineCursor
+) {
+    cursor.offset = 0u64;
+    cursor.position = SourcePosition { line: 1u64, column: 1u64 };
+}
+
+public machine line_cursor_position(
+    cursor: @LineCursor
+) -> SourcePosition {
+    cursor.position
+}
+
+public machine line_cursor_advance_to(
+    cursor: @mutable LineCursor,
+    source: @[u8],
+    byte_offset: u64
+) -> SourcePosition {
+    let target: u64 = match byte_offset <= source.length {
+        true -> byte_offset,
+        _ -> source.length
+    };
+    match target < cursor.offset || cursor.position.line == 0u64 || cursor.position.column == 0u64 {
+        true -> {
+            cursor.offset = 0u64;
+            cursor.position = SourcePosition { line: 1u64, column: 1u64 };
+        },
+        _ -> {}
+    };
+    let start_offset: u64 = cursor.offset;
+    let updated: LineCursor = scan_forward(source, start_offset, target, cursor.position.line, cursor.position.column);
+    cursor.offset = updated.offset;
+    cursor.position = updated.position;
+    updated.position
+
+    machine scan_forward(
+        source_bytes: @[u8],
+        byte_index: u64,
+        limit: u64,
+        line_number: u64,
+        column_number: u64
+    ) -> LineCursor
+        requires byte_index <= limit && limit <= source_bytes.length
+        terminates by limit - byte_index
+    {
+        transition byte_index >= limit {
+            true -> LineCursor {
+                    offset: byte_index,
+                    position: SourcePosition { line: line_number, column: column_number }
+                },
+            _ -> {
+                let byte: u8 = source_bytes[byte_index];
+                match byte == 10u8 {
+                    true -> scan_forward(source_bytes, byte_index + 1u64, limit, line_number +| 1u64, 1u64),
+                    _ ->
+                        match (byte & 192u8) != 128u8 {
+                            true -> scan_forward(source_bytes, byte_index + 1u64, limit, line_number, column_number +| 1u64),
+                            _ -> scan_forward(source_bytes, byte_index + 1u64, limit, line_number, column_number)
+                        }
+                }
+            }
+        }
+    }
+}
+
 // Non-owning view into a shared source byte buffer (mirrors `SourceBytes`).
 public data SourceByteRange [copy] {
     start: u64;
