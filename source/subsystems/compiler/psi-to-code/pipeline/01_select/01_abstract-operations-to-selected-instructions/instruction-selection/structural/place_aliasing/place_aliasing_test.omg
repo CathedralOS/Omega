@@ -726,3 +726,138 @@ public machine test_wired_place_aliasing_entrypoints()
     require_true(!|ep|::place_aliasing_inst_may_mutate_memory(|paa|::PaInstKind::PureScalar));
     require_true(|ep|::place_aliasing_inst_may_mutate_memory(|paa|::PaInstKind::StoreStructuralField));
 }
+
+machine fill_reverse_pa_params(
+    params: @mutable [|paa|::PaFuncParam],
+    slot_index: u64
+)
+    requires params.length <= 200u64 && slot_index <= params.length
+    terminates by params.length - slot_index
+{
+    transition slot_index < params.length {
+        false -> {},
+        true -> {
+            let reverse_place: u32 = (200u64 - slot_index) as u32;
+            params[slot_index] = |paa|::PaFuncParam {
+                place_id: reverse_place,
+                access: |paa|::PaAccess::SharedBorrow,
+                multiplicity: |paa|::PaMultiplicity::Unrestricted,
+                is_view_descriptor: false,
+                byte_size: 16u32,
+                alignment: 8u16
+            };
+            fill_reverse_pa_params(params, slot_index + 1u64)
+        }
+    }
+}
+
+machine fill_reverse_deferred_pairs(
+    insts: @mutable [|paa|::PaInstruction],
+    pair_index: u64,
+    pair_count: u64
+)
+    requires pair_count <= 24u64 && pair_index <= pair_count
+    terminates by pair_count - pair_index
+{
+    transition pair_index < pair_count {
+        false -> {},
+        true -> {
+            let est_slot: u64 = pair_index + pair_index;
+            let store_slot: u64 = est_slot + 1u64;
+            transition est_slot < insts.length && store_slot < insts.length {
+                false -> {},
+                true -> {
+                    let local_place: u32 = (500u64 - pair_index) as u32;
+                    let source_place: u32 = (200u64 - pair_index) as u32;
+                    let est_op: u32 = (1000u64 - est_slot) as u32;
+                    let store_op: u32 = (1000u64 - store_slot) as u32;
+
+                    mutable est: |paa|::PaInstruction = make_empty_pa_inst();
+                    est.operation_id = est_op;
+                    est.kind = |paa|::PaInstKind::EstablishLocal;
+                    est.has_result_place = true;
+                    est.result_place_id = local_place;
+                    est.result_byte_size = 16u32;
+                    est.result_alignment = 8u16;
+                    insts[est_slot] = est;
+
+                    mutable store_inst: |paa|::PaInstruction = make_empty_pa_inst();
+                    store_inst.operation_id = store_op;
+                    store_inst.kind = |paa|::PaInstKind::StoreStructuralField;
+                    store_inst.has_result_place = true;
+                    store_inst.result_place_id = local_place;
+                    store_inst.result_byte_size = 16u32;
+                    store_inst.result_alignment = 8u16;
+                    store_inst.has_src_0 = true;
+                    store_inst.src_place_0 = source_place;
+                    store_inst.is_owned_result_dest = true;
+                    store_inst.is_streaming = false;
+                    insts[store_slot] = store_inst;
+
+                    fill_reverse_deferred_pairs(insts, pair_index + 1u64, pair_count)
+                }
+            }
+        }
+    }
+}
+
+public machine test_heapsort_and_sole_store_bsearch_large_inputs()
+    satisfies PlaceAliasingTests::run
+    crashes? Trap
+{
+    let fn_in: |paa|::PaFunctionInput = |paa|::PaFunctionInput {
+        has_structural: true,
+        has_indirect_return: false,
+        return_shape_byte_size: 0u32,
+        return_shape_alignment: 0u16,
+        return_placement_fragment_ok: true
+    };
+    mutable params: [|paa|::PaFuncParam; 24];
+    fill_reverse_pa_params(@mutable params[..], 0u64);
+
+    // 20 reverse-ordered (EstablishLocal, StoreStructuralField) pairs + 1 extra duplicate store
+    // to local 500 (making local 500 fail has_sole_u32 via lower-bound binary search!).
+    mutable insts: [|paa|::PaInstruction; 41];
+    fill_reverse_deferred_pairs(@mutable insts[..], 0u64, 20u64);
+
+    mutable dup_store: |paa|::PaInstruction = make_empty_pa_inst();
+    dup_store.operation_id = 50u32;
+    dup_store.kind = |paa|::PaInstKind::StoreStructuralField;
+    dup_store.has_result_place = true;
+    dup_store.result_place_id = 500u32;
+    dup_store.result_byte_size = 16u32;
+    dup_store.result_alignment = 8u16;
+    dup_store.has_src_0 = true;
+    dup_store.src_place_0 = 200u32;
+    dup_store.is_owned_result_dest = true;
+    dup_store.is_streaming = false;
+    insts[40u64] = dup_store;
+
+    let blocks: [|paa|::PaBlock; 1] = [make_empty_pa_block(0u32, true, 0u64, 41u64)];
+    let empty_args: [|paa|::PaCallArg; 0] = [];
+    let empty_u32: [u32; 0] = [];
+
+    let facts: |paa|::PlaceAliasingFacts = |paa|::analyze_place_aliasing(
+        fn_in,
+        @params[..],
+        @blocks[..],
+        @insts[..],
+        @empty_args[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..]
+    );
+
+    // Places 481..499 each have a sole store -> all 19 deferred locals found via sorted heapsort!
+    // Place 500 has 2 stores -> excluded by O(log N) has_sole_u32 binary search!
+    require_true(facts.deferred_len == 19u64);
+    require_true(facts.deferred_locals[0u64].dest_place == 481u32);
+    require_true(facts.deferred_locals[18u64].dest_place == 499u32);
+    require_true(|paa|::facts_is_deferred_establish(@facts, 962u32, 481u32));
+    require_true(|paa|::facts_is_deferred_store(@facts, 961u32, 481u32, 181u32));
+    require_true(|paa|::facts_is_deferred_establish(@facts, 998u32, 499u32));
+    require_true(|paa|::facts_is_deferred_store(@facts, 997u32, 499u32, 199u32));
+    require_true(!|paa|::facts_is_deferred_establish(@facts, 1000u32, 500u32));
+    require_true(!|paa|::facts_is_immutable_source(@facts, 500u32));
+}

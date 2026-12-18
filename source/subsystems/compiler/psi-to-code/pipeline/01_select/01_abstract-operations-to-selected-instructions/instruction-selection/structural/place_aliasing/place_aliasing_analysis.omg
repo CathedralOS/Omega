@@ -248,44 +248,96 @@ machine is_aliasing_mult(
 // Sort, dedup, and binary-search primitives
 // -----------------------------------------------------------------------------
 
-machine sort_u32_insert(
-    arr: @mutable [u32],
-    pos: u64
-) -> bool
-    requires pos < arr.length
-    terminates by pos
+machine heapsort_u32_prefix(
+    values: @mutable [u32],
+    count: u64
+)
+    requires count <= values.length
 {
-    transition pos > 0u64 {
-        false -> true,
-        true -> {
-            let prev: u32 = arr[pos - 1u64];
-            let curr: u32 = arr[pos];
-            match prev > curr {
-                false -> true,
-                true -> {
-                    arr[pos - 1u64] = curr;
-                    arr[pos] = prev;
-                    sort_u32_insert(arr, pos - 1u64)
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(values, count, last_parent);
+            drain_max_heap(values, count);
+        }
+    }
+
+    machine sift_down(
+        heap: @mutable [u32],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match heap[left_child] < heap[right_child] {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match heap[root_index] < heap[largest_child] {
+                            true -> {
+                                let saved: u32 = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
             }
         }
     }
-}
 
-machine sort_u32_loop(
-    arr: @mutable [u32],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx
-{
-    transition idx < len {
-        false -> true,
-        true -> {
-            _ = sort_u32_insert(arr, idx);
-            sort_u32_loop(arr, len, idx + 1u64)
+    machine build_max_heap(
+        heap: @mutable [u32],
+        heap_size: u64,
+        parent_index: u64
+    )
+        requires heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
+    {
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [u32],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let next_size: u64 = heap_size - 1u64;
+                let saved: u32 = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
+            }
         }
     }
 }
@@ -365,34 +417,59 @@ machine bsearch_u32(
     }
 }
 
-machine has_sole_u32(
+machine lower_bound_u32_loop(
     sorted: @[u32],
     len: u64,
     target: u32,
-    idx: u64,
-    seen: u64
-) -> bool
+    low: u64,
+    high: u64,
+    remaining_steps: u64
+) -> u64
     requires len <= sorted.length
-    requires idx <= len
-    terminates by len - idx
+    requires low <= high && high <= len
+    ensures result <= len
+    terminates by remaining_steps
 {
-    transition idx < len {
-        false -> seen == 1u64,
+    transition remaining_steps > 0u64 && low < high {
+        false -> low,
         true -> {
-            let v: u32 = sorted[idx];
-            match v == target {
-                true ->
-                    match seen > 0u64 {
-                        true -> false,
-                        false -> has_sole_u32(sorted, len, target, idx + 1u64, 1u64)
-                    },
-                false ->
-                    match v > target {
-                        true -> seen == 1u64,
-                        false -> has_sole_u32(sorted, len, target, idx + 1u64, seen)
+            let span: u64 = high - low;
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> low,
+                true -> {
+                    let mid: u64 = low + half;
+                    match sorted[mid] < target {
+                        true -> lower_bound_u32_loop(sorted, len, target, mid + 1u64, high, remaining_steps - 1u64),
+                        false -> lower_bound_u32_loop(sorted, len, target, low, mid, remaining_steps - 1u64)
                     }
+                }
             }
         }
+    }
+}
+
+machine has_sole_u32(
+    sorted: @[u32],
+    len: u64,
+    target: u32
+) -> bool
+    requires len <= sorted.length
+{
+    let pos: u64 = lower_bound_u32_loop(sorted, len, target, 0u64, len, 64u64);
+    transition pos < len {
+        false -> false,
+        true ->
+            match sorted[pos] == target {
+                false -> false,
+                true -> {
+                    let next_pos: u64 = pos + 1u64;
+                    transition next_pos < len {
+                        false -> true,
+                        true -> sorted[next_pos] != target
+                    }
+                }
+            }
     }
 }
 
@@ -411,44 +488,96 @@ machine op_place_eq(
     a.operation_id == b.operation_id && a.place_id == b.place_id
 }
 
-machine sort_op_place_insert(
-    arr: @mutable [OpPlacePair],
-    pos: u64
-) -> bool
-    requires pos < arr.length
-    terminates by pos
+machine heapsort_op_place_prefix(
+    values: @mutable [OpPlacePair],
+    count: u64
+)
+    requires count <= values.length
 {
-    transition pos > 0u64 {
-        false -> true,
-        true -> {
-            let prev: OpPlacePair = arr[pos - 1u64];
-            let curr: OpPlacePair = arr[pos];
-            match op_place_lt(curr, prev) {
-                false -> true,
-                true -> {
-                    arr[pos - 1u64] = curr;
-                    arr[pos] = prev;
-                    sort_op_place_insert(arr, pos - 1u64)
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(values, count, last_parent);
+            drain_max_heap(values, count);
+        }
+    }
+
+    machine sift_down(
+        heap: @mutable [OpPlacePair],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match op_place_lt(heap[left_child], heap[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match op_place_lt(heap[root_index], heap[largest_child]) {
+                            true -> {
+                                let saved: OpPlacePair = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
             }
         }
     }
-}
 
-machine sort_op_place_loop(
-    arr: @mutable [OpPlacePair],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx
-{
-    transition idx < len {
-        false -> true,
-        true -> {
-            _ = sort_op_place_insert(arr, idx);
-            sort_op_place_loop(arr, len, idx + 1u64)
+    machine build_max_heap(
+        heap: @mutable [OpPlacePair],
+        heap_size: u64,
+        parent_index: u64
+    )
+        requires heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
+    {
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [OpPlacePair],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let next_size: u64 = heap_size - 1u64;
+                let saved: OpPlacePair = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
+            }
         }
     }
 }
@@ -529,44 +658,96 @@ machine bsearch_op_place(
 }
 
 // Sort/bsearch for `DeferredLocalAlias` by `dest_place`.
-machine sort_deferred_insert(
-    arr: @mutable [DeferredLocalAlias],
-    pos: u64
-) -> bool
-    requires pos < arr.length
-    terminates by pos
+machine heapsort_deferred_prefix(
+    values: @mutable [DeferredLocalAlias],
+    count: u64
+)
+    requires count <= values.length
 {
-    transition pos > 0u64 {
-        false -> true,
-        true -> {
-            let prev: DeferredLocalAlias = arr[pos - 1u64];
-            let curr: DeferredLocalAlias = arr[pos];
-            match prev.dest_place > curr.dest_place {
-                false -> true,
-                true -> {
-                    arr[pos - 1u64] = curr;
-                    arr[pos] = prev;
-                    sort_deferred_insert(arr, pos - 1u64)
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(values, count, last_parent);
+            drain_max_heap(values, count);
+        }
+    }
+
+    machine sift_down(
+        heap: @mutable [DeferredLocalAlias],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match heap[left_child].dest_place < heap[right_child].dest_place {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match heap[root_index].dest_place < heap[largest_child].dest_place {
+                            true -> {
+                                let saved: DeferredLocalAlias = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
             }
         }
     }
-}
 
-machine sort_deferred_loop(
-    arr: @mutable [DeferredLocalAlias],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx
-{
-    transition idx < len {
-        false -> true,
-        true -> {
-            _ = sort_deferred_insert(arr, idx);
-            sort_deferred_loop(arr, len, idx + 1u64)
+    machine build_max_heap(
+        heap: @mutable [DeferredLocalAlias],
+        heap_size: u64,
+        parent_index: u64
+    )
+        requires heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
+    {
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [DeferredLocalAlias],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let next_size: u64 = heap_size - 1u64;
+                let saved: DeferredLocalAlias = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
+            }
         }
     }
 }
@@ -643,44 +824,96 @@ machine bsearch_deferred(
 }
 
 // Sort/dedup/bsearch for `PointerBackedEntry` by `place_id`.
-machine sort_pb_insert(
-    arr: @mutable [PointerBackedEntry],
-    pos: u64
-) -> bool
-    requires pos < arr.length
-    terminates by pos
+machine heapsort_pointer_backed_prefix(
+    values: @mutable [PointerBackedEntry],
+    count: u64
+)
+    requires count <= values.length
 {
-    transition pos > 0u64 {
-        false -> true,
-        true -> {
-            let prev: PointerBackedEntry = arr[pos - 1u64];
-            let curr: PointerBackedEntry = arr[pos];
-            match prev.place_id > curr.place_id {
-                false -> true,
-                true -> {
-                    arr[pos - 1u64] = curr;
-                    arr[pos] = prev;
-                    sort_pb_insert(arr, pos - 1u64)
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(values, count, last_parent);
+            drain_max_heap(values, count);
+        }
+    }
+
+    machine sift_down(
+        heap: @mutable [PointerBackedEntry],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match heap[left_child].place_id < heap[right_child].place_id {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match heap[root_index].place_id < heap[largest_child].place_id {
+                            true -> {
+                                let saved: PointerBackedEntry = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
             }
         }
     }
-}
 
-machine sort_pb_loop(
-    arr: @mutable [PointerBackedEntry],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx
-{
-    transition idx < len {
-        false -> true,
-        true -> {
-            _ = sort_pb_insert(arr, idx);
-            sort_pb_loop(arr, len, idx + 1u64)
+    machine build_max_heap(
+        heap: @mutable [PointerBackedEntry],
+        heap_size: u64,
+        parent_index: u64
+    )
+        requires heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
+    {
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [PointerBackedEntry],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let next_size: u64 = heap_size - 1u64;
+                let saved: PointerBackedEntry = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
+            }
         }
     }
 }
@@ -755,44 +988,96 @@ machine mention_eq(
     a.place_id == b.place_id && a.block_index == b.block_index && a.inst_index == b.inst_index
 }
 
-machine sort_mentions_insert(
-    arr: @mutable [|pa|::PlaceMentionEntry],
-    pos: u64
-) -> bool
-    requires pos < arr.length
-    terminates by pos
+machine heapsort_mentions_prefix(
+    values: @mutable [|pa|::PlaceMentionEntry],
+    count: u64
+)
+    requires count <= values.length
 {
-    transition pos > 0u64 {
-        false -> true,
-        true -> {
-            let prev: |pa|::PlaceMentionEntry = arr[pos - 1u64];
-            let curr: |pa|::PlaceMentionEntry = arr[pos];
-            match mention_lt(curr, prev) {
-                false -> true,
-                true -> {
-                    arr[pos - 1u64] = curr;
-                    arr[pos] = prev;
-                    sort_mentions_insert(arr, pos - 1u64)
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(values, count, last_parent);
+            drain_max_heap(values, count);
+        }
+    }
+
+    machine sift_down(
+        heap: @mutable [|pa|::PlaceMentionEntry],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match mention_lt(heap[left_child], heap[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match mention_lt(heap[root_index], heap[largest_child]) {
+                            true -> {
+                                let saved: |pa|::PlaceMentionEntry = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
             }
         }
     }
-}
 
-machine sort_mentions_loop(
-    arr: @mutable [|pa|::PlaceMentionEntry],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx
-{
-    transition idx < len {
-        false -> true,
-        true -> {
-            _ = sort_mentions_insert(arr, idx);
-            sort_mentions_loop(arr, len, idx + 1u64)
+    machine build_max_heap(
+        heap: @mutable [|pa|::PlaceMentionEntry],
+        heap_size: u64,
+        parent_index: u64
+    )
+        requires heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
+    {
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [|pa|::PlaceMentionEntry],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let next_size: u64 = heap_size - 1u64;
+                let saved: |pa|::PlaceMentionEntry = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
+            }
         }
     }
 }
@@ -1850,7 +2135,7 @@ machine step5_block_insts_loop(
                                         dest,
                                         0u64,
                                         sc.other_mutated_len
-                                    ) && has_sole_u32(@sc.stored_places[..], sc.stored_len, dest, 0u64, 0u64);
+                                    ) && has_sole_u32(@sc.stored_places[..], sc.stored_len, dest);
                                     let walk_res: Step5WalkStep = step5_walk_blocks(
                                         blocks,
                                         insts,
@@ -3047,7 +3332,7 @@ machine sort_and_dedup_u32_checked(
     transition len <= arr.length {
         false -> len,
         true -> {
-            _ = sort_u32_loop(arr, len, 0u64);
+            heapsort_u32_prefix(arr, len);
             dedup_u32_loop(arr, len, 0u64, 0u64)
         }
     }
@@ -3089,27 +3374,27 @@ public machine analyze_place_aliasing(
     // Sort & dedup Step 1-3 tables.
     match facts.mutated_len <= 128u64 {
         true -> {
-            _ = sort_u32_loop(@mutable facts.mutated[..], facts.mutated_len, 0u64);
+            heapsort_u32_prefix(@mutable facts.mutated[..], facts.mutated_len);
             facts.mutated_len = dedup_u32_loop(@mutable facts.mutated[..], facts.mutated_len, 0u64, 0u64);
         },
         false -> {}
     };
     match sc.other_mutated_len <= 128u64 {
         true -> {
-            _ = sort_u32_loop(@mutable sc.other_mutated[..], sc.other_mutated_len, 0u64);
+            heapsort_u32_prefix(@mutable sc.other_mutated[..], sc.other_mutated_len);
             sc.other_mutated_len = dedup_u32_loop(@mutable sc.other_mutated[..], sc.other_mutated_len, 0u64, 0u64);
         },
         false -> {}
     };
     match sc.stored_len <= 128u64 {
         true -> {
-            _ = sort_u32_loop(@mutable sc.stored_places[..], sc.stored_len, 0u64);
+            heapsort_u32_prefix(@mutable sc.stored_places[..], sc.stored_len);
         },
         false -> {}
     };
     match sc.pb_len <= 128u64 {
         true -> {
-            _ = sort_pb_loop(@mutable sc.pointer_backed[..], sc.pb_len, 0u64);
+            heapsort_pointer_backed_prefix(@mutable sc.pointer_backed[..], sc.pb_len);
         },
         false -> {}
     };
@@ -3130,14 +3415,14 @@ public machine analyze_place_aliasing(
             _ = step5_blocks_loop(blocks, insts, args, 0u64, fn_in.has_structural, @mutable facts, @mutable sc);
             match facts.deferred_len <= 32u64 {
                 true -> {
-                    _ = sort_deferred_loop(@mutable facts.deferred_locals[..], facts.deferred_len, 0u64);
+                    heapsort_deferred_prefix(@mutable facts.deferred_locals[..], facts.deferred_len);
                     _ = add_deferred_homes_loop(facts.deferred_len, 0u64, @mutable facts);
                 },
                 false -> {}
             };
             match facts.overwritten_len <= 32u64 {
                 true -> {
-                    _ = sort_op_place_loop(@mutable facts.overwritten_before_read[..], facts.overwritten_len, 0u64);
+                    heapsort_op_place_prefix(@mutable facts.overwritten_before_read[..], facts.overwritten_len);
                 },
                 false -> {}
             };
@@ -3154,7 +3439,7 @@ public machine analyze_place_aliasing(
             _ = build_mentions_blocks_loop(blocks, insts, args, term_places, 0u64, @mutable facts);
             match facts.mention_len <= 256u64 {
                 true -> {
-                    _ = sort_mentions_loop(@mutable facts.mention_entries[..], facts.mention_len, 0u64);
+                    heapsort_mentions_prefix(@mutable facts.mention_entries[..], facts.mention_len);
                     facts.mention_len = dedup_mentions_loop(@mutable facts.mention_entries[..], facts.mention_len, 0u64, 0u64);
                 },
                 false -> {}
@@ -3169,7 +3454,7 @@ public machine analyze_place_aliasing(
             _ = step6_blocks_loop(blocks, insts, fn_in.return_shape_byte_size, fn_in.return_shape_alignment, 0u64, @mutable facts);
             match facts.direct_return_len <= 32u64 {
                 true -> {
-                    _ = sort_op_place_loop(@mutable facts.direct_indirect_return_records[..], facts.direct_return_len, 0u64);
+                    heapsort_op_place_prefix(@mutable facts.direct_indirect_return_records[..], facts.direct_return_len);
                     facts.direct_return_len = dedup_op_place_loop(@mutable facts.direct_indirect_return_records[..], facts.direct_return_len, 0u64, 0u64);
                 },
                 false -> {}
@@ -3184,7 +3469,7 @@ public machine analyze_place_aliasing(
             _ = step7_blocks_loop(blocks, insts, args, 0u64, @mutable facts);
             match facts.same_block_leaf_len <= 32u64 {
                 true -> {
-                    _ = sort_op_place_loop(@mutable facts.same_block_unmutated_leaf_copies[..], facts.same_block_leaf_len, 0u64);
+                    heapsort_op_place_prefix(@mutable facts.same_block_unmutated_leaf_copies[..], facts.same_block_leaf_len);
                     facts.same_block_leaf_len = dedup_op_place_loop(@mutable facts.same_block_unmutated_leaf_copies[..], facts.same_block_leaf_len, 0u64, 0u64);
                 },
                 false -> {}
