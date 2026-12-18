@@ -4866,7 +4866,7 @@ fn close_specializations(
                             explicit_static_args,
                         )
                         .or_else(|| {
-                            validate_applied_conformance_const_arguments(
+                            let detail = validate_applied_conformance_const_arguments(
                                 inputs.with_index(index),
                                 prepared,
                                 callee_machine,
@@ -4874,7 +4874,9 @@ fn close_specializations(
                                 &call_type_args,
                                 &spec_const_env,
                                 spec_header.declaration_symbol_id,
-                            )
+                            )?;
+                            prepared.refusal_details.push((prepared.refusals().len(), detail));
+                            Some(PrepareRefusalKind::ConformanceMismatch)
                         })
                     {
                         let (span_start, span_end) = expression_span_bounds(syntax, expression);
@@ -5270,7 +5272,7 @@ fn validate_applied_conformance_const_arguments(
     call_type_args: &[u32],
     spec_const_env: &[(SymbolId, ConstValueId)],
     owner_symbol_id: u32,
-) -> Option<PrepareRefusalKind> {
+) -> Option<String> {
     let syntax = inputs.syntax;
     let callee_type_params = syntax.items.type_parameters(callee_machine.type_parameters);
     for (param_index, callee_param) in callee_type_params.iter().enumerate() {
@@ -5395,7 +5397,10 @@ fn validate_applied_conformance_const_arguments(
             if let (Some(req_id), Some(sup_id)) = (required_const_id, supplied_const_id)
                 && !prepared.const_values_equal(req_id, sup_id)
             {
-                return Some(PrepareRefusalKind::ConformanceMismatch);
+                return Some(format!(
+                    "cannot bind `{}` to conformance `{conformance_name}`: expected a complete `{required_trait_name}` implementation with the instantiated trait arguments",
+                    callee_param.name.as_str(syntax)
+                ));
             }
         }
     }

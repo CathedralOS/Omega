@@ -5351,8 +5351,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .expressions
                                 .identifier_path_members(cast.semantic_domain)
                                 .last()
-                                .map(|ident| ident.as_str(self.context.syntax).to_owned())
+                                .map(|ident| ident.as_str(self.context.syntax))
                                 .unwrap_or_default();
+                            let domain_name = self.context.domain_definition_by_name(domain_name)
+                                .map_or(domain_name, |definition| definition.name.as_str(self.context.syntax));
                             let effective = if let Some(application) =
                                 self.cast_application(&cast, scalar_type)
                             {

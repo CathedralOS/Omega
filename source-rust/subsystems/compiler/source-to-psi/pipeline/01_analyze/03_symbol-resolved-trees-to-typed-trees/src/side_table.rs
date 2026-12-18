@@ -8728,6 +8728,17 @@ impl<'input> SideTableTyper<'input> {
                     .flatten()
             });
 
+        if target_symbol.is_some_and(|symbol| self.resolved.variant_owner(symbol).is_some()) {
+            self.record_diagnostic(
+                TypeRefusalKind::NotCallable,
+                span,
+                None,
+                None,
+                "this call names a case of a sum, and a case is not a machine".to_owned(),
+            );
+            return None;
+        }
+
         // Disambiguate same-arity free machine overloads by argument types when needed.
         if let Some(sym) = target_symbol
             && let Some(overload_entry) = self.resolved.machine_overload(sym)

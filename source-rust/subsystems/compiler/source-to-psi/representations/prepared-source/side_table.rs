@@ -727,6 +727,8 @@ pub struct PreparedSideTable {
     pub fixed_layouts: Vec<PreparedFixedLayoutEntry>,
     /// Fail-closed Stage 04 preparation refusals in insertion order.
     pub prepare_refusals: Vec<PrepareRefusal>,
+    /// Details captured while the offending static arguments are in scope.
+    pub refusal_details: Vec<(usize, String)>,
     /// Work-trigger counters for `--stats` reporting.
     pub metrics: PreparedMetrics,
 }
@@ -752,6 +754,7 @@ impl PartialEq for PreparedSideTable {
             && self.provider_bindings == other.provider_bindings
             && self.fixed_layouts == other.fixed_layouts
             && self.prepare_refusals == other.prepare_refusals
+            && self.refusal_details == other.refusal_details
             && self.metrics == other.metrics
     }
 }

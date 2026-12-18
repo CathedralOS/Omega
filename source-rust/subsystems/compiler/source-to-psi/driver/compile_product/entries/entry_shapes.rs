@@ -108,13 +108,31 @@ pub fn bound_program_entry_shapes_from_side_tables(
                     name: parameter.name.as_str(syntax).to_owned(),
                 });
             }
+            let arrival_description = if slot.visible_parameters.is_empty() {
+                "hosted `ProgramEntry` exposes no arrival parameters"
+            } else {
+                "the installed entry supplies its declared arrival parameters"
+            };
+            // Count authored formals before erasure. The host cannot supply a
+            // proof argument any more than it can supply an extra runtime value.
+            if visible_parameters.is_empty()
+                && let Some(&item) = syntax.root_item_handles().iter().find(|&&item| {
+                    resolved.item_symbol(dense_index, item) == Some(binding.implementation_symbol)
+                })
+                && let Item::Machine(machine) = syntax.root_item(item)
+                && let Some(&entry) = syntax.items.state_handles(machine.states).first()
+            {
+                let parameters = syntax.items.state(entry).parameters;
+                if !parameters.is_empty() {
+                    return Err(Diagnostic::error(format!(
+                        "{arrival_description}, but `{}` declares {} visible parameters",
+                        machine.name.as_str(syntax), parameters.len()
+                    )).with_refusal_kind(DriverRefusalKind::EntryContractInvalid));
+                }
+            }
             Ok(SideTableBoundCallableShape {
                 slot: binding.slot.clone(),
-                arrival_description: if slot.visible_parameters.is_empty() {
-                    "hosted `ProgramEntry` exposes no arrival parameters"
-                } else {
-                    "the installed entry supplies its declared arrival parameters"
-                },
+                arrival_description,
                 source_span: binding.source_span,
                 implementation_symbol: binding.implementation_symbol,
                 semantic_schema_symbol,
