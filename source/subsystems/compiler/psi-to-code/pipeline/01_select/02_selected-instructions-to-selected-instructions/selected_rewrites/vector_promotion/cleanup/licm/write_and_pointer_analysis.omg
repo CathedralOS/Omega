@@ -1245,3 +1245,188 @@ public machine collect_loop_def_mask_with_terminators(
         }
     }
 }
+
+public data PruneAccessesResult [copy] {
+    kept_count: u64;
+    sorted_ok: u64;
+}
+
+// O(N log M) sorted variant of `prune_cse_deleted_memory_accesses_into`:
+// verifies `deleted_inst_ids` is non-decreasing (failing closed with `sorted_ok == 0u64`
+// if unsorted), short-circuits empty deletions to a direct linear copy, and prunes
+// deleted accesses with binary search while preserving original order.
+public machine prune_cse_deleted_memory_accesses_sorted_into(
+    accesses: @[MemoryAccessEntry],
+    deleted_inst_ids: @[u32],
+    out_accesses: @mutable [MemoryAccessEntry]
+) -> PruneAccessesResult
+    requires out_accesses.length >= accesses.length
+    ensures result.kept_count <= accesses.length
+{
+    match deleted_inst_ids.length == 0u64 {
+        true -> {
+            copy_all(accesses, out_accesses, 0u64);
+            PruneAccessesResult { kept_count: accesses.length, sorted_ok: 1u64 }
+        },
+        false ->
+            match !is_non_decreasing(deleted_inst_ids, 1u64) {
+                true -> PruneAccessesResult { kept_count: 0u64, sorted_ok: 0u64 },
+                false -> {
+                    let kept: u64 = prune_loop(accesses, deleted_inst_ids, out_accesses, 0u64, 0u64);
+                    PruneAccessesResult { kept_count: kept, sorted_ok: 1u64 }
+                }
+            }
+    }
+
+    machine copy_all(
+        src: @[MemoryAccessEntry],
+        dst: @mutable [MemoryAccessEntry],
+        i: u64
+    )
+        requires dst.length >= src.length && i <= src.length
+        terminates by src.length - i
+    {
+        transition i < src.length {
+            true -> {
+                dst[i] = src[i];
+                copy_all(src, dst, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine is_non_decreasing(
+        ids: @[u32],
+        i: u64
+    ) -> bool
+        requires i >= 1u64 && i <= ids.length
+        terminates by ids.length - i
+    {
+        transition i < ids.length {
+            true ->
+                match ids[i - 1u64] <= ids[i] {
+                    true -> is_non_decreasing(ids, i + 1u64),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+
+    machine contains_sorted(
+        ids: @[u32],
+        lo: u64,
+        hi: u64,
+        target: u32
+    ) -> bool
+        requires lo <= hi && hi <= ids.length
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    true -> {
+                        let v: u32 = ids[mid];
+                        match v == target {
+                            true -> true,
+                            false ->
+                                match v < target {
+                                    true -> contains_sorted(ids, mid + 1u64, hi, target),
+                                    false -> contains_sorted(ids, lo, mid, target)
+                                }
+                        }
+                    },
+                    false -> false
+                }
+            },
+            false -> false
+        }
+    }
+
+    machine prune_loop(
+        src: @[MemoryAccessEntry],
+        deleted: @[u32],
+        dst: @mutable [MemoryAccessEntry],
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires dst.length >= src.length && read_index <= src.length && write_index <= read_index
+        ensures result <= src.length
+        terminates by src.length - read_index
+    {
+        transition read_index < src.length {
+            false -> write_index,
+            true -> {
+                let entry: MemoryAccessEntry = src[read_index];
+                match contains_sorted(deleted, 0u64, deleted.length, entry.instruction_id) {
+                    true -> prune_loop(src, deleted, dst, read_index + 1u64, write_index),
+                    false -> {
+                        dst[write_index] = entry;
+                        prune_loop(src, deleted, dst, read_index + 1u64, write_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded slice variant of `collect_loop_def_mask_with_terminators`: marks every
+// loop-defined register across body and terminator instructions in `out_is_loop_def`
+// without the 64-register bitmask ceiling. Fails closed (`false`) if any `dst_vreg`
+// exceeds `out_is_loop_def.length`.
+public machine collect_loop_defs_slice_with_terminators(
+    insts: @[PtrAnalysisInst],
+    terminator_insts: @[PtrAnalysisInst],
+    out_is_loop_def: @mutable [bool]
+) -> bool {
+    clear_flags(out_is_loop_def, 0u64);
+    match mark_defs(insts, 0u64, out_is_loop_def) {
+        false -> false,
+        true -> mark_defs(terminator_insts, 0u64, out_is_loop_def)
+    }
+
+    machine clear_flags(
+        buf: @mutable [bool],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates by buf.length - i
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = false;
+                clear_flags(buf, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine mark_defs(
+        rows: @[PtrAnalysisInst],
+        pos: u64,
+        out_flags: @mutable [bool]
+    ) -> bool
+        requires pos <= rows.length
+        terminates by rows.length - pos
+    {
+        transition pos < rows.length {
+            false -> true,
+            true -> {
+                let r: PtrAnalysisInst = rows[pos];
+                match r.in_loop && r.has_dst {
+                    false -> mark_defs(rows, pos + 1u64, out_flags),
+                    true -> {
+                        let idx: u64 = r.dst_vreg as u64;
+                        match idx < out_flags.length {
+                            false -> false,
+                            true -> {
+                                out_flags[idx] = true;
+                                mark_defs(rows, pos + 1u64, out_flags)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

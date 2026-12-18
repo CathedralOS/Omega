@@ -7,6 +7,14 @@ public trait LicmTests {
         crashes? Trap;
 }
 
+public data LicmTestFn = machine() crashes? Trap;
+
+public machine run_licm_test<const Test: LicmTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )
@@ -878,4 +886,79 @@ public machine test_licm_entrypoints_wiring()
     require_true(|ep|::licm_loop_has_call_in_body_or_terminators(@no_insts[..], @term_call[..]));
     term_call[0u64].in_loop = false;
     require_true(!|ep|::licm_loop_has_call_in_body_or_terminators(@no_insts[..], @term_call[..]));
+}
+
+public machine test_unbounded_loop_defs_and_sorted_access_pruning()
+    satisfies LicmTests::run
+    crashes? Trap
+{
+    // 1. Unbounded loop defs across body and terminators with vreg IDs > 64 (80 and 120).
+    mutable body_insts: [|wpa|::PtrAnalysisInst; 2];
+    body_insts[0u64].instruction_id = 1u32;
+    body_insts[0u64].in_loop = true;
+    body_insts[0u64].has_dst = true;
+    body_insts[0u64].dst_vreg = 80u32;
+    body_insts[1u64].instruction_id = 2u32;
+    body_insts[1u64].in_loop = false;
+    body_insts[1u64].has_dst = true;
+    body_insts[1u64].dst_vreg = 90u32;
+
+    mutable term_insts: [|wpa|::PtrAnalysisInst; 1];
+    term_insts[0u64].instruction_id = 3u32;
+    term_insts[0u64].in_loop = true;
+    term_insts[0u64].has_dst = true;
+    term_insts[0u64].dst_vreg = 120u32;
+
+    mutable is_loop_def: [bool; 128];
+    let defs_ok: bool = |wpa|::collect_loop_defs_slice_with_terminators(@body_insts[..], @term_insts[..], @mutable is_loop_def[..]);
+    require_true(defs_ok);
+    require_true(is_loop_def[80u64] && is_loop_def[120u64] && !is_loop_def[90u64] && !is_loop_def[0u64]);
+
+    // Fail-closed twin: undersized buffer (< 121) returns false.
+    let defs_small: bool = |wpa|::collect_loop_defs_slice_with_terminators(@body_insts[..], @term_insts[..], @mutable is_loop_def[0..100]);
+    require_true(!defs_small);
+
+    // 2. O(N log M) sorted memory-access pruning over 24 accesses (> MAX_MEM_ACCESSES = 16).
+    mutable accesses: [|wpa|::MemoryAccessEntry; 24];
+    fill_accesses(@mutable accesses[..], 0u64);
+    mutable out_accesses: [|wpa|::MemoryAccessEntry; 24];
+
+    // 2a. Empty deleted_inst_ids fast path copies all 24 accesses unchanged.
+    let no_del: [u32; 0] = [];
+    let res_empty: |wpa|::PruneAccessesResult = |wpa|::prune_cse_deleted_memory_accesses_sorted_into(@accesses[..], @no_del[..], @mutable out_accesses[..]);
+    require_true(res_empty.sorted_ok == 1u64 && res_empty.kept_count == 24u64);
+    require_true(out_accesses[0u64].instruction_id == 0u32 && out_accesses[23u64].instruction_id == 23u32);
+
+    // 2b. Sorted deleted_inst_ids = [2, 10, 18, 22] prunes 4 entries and preserves order.
+    let del_sorted: [u32; 4] = [2u32, 10u32, 18u32, 22u32];
+    let res_pruned: |wpa|::PruneAccessesResult = |wpa|::prune_cse_deleted_memory_accesses_sorted_into(@accesses[..], @del_sorted[..], @mutable out_accesses[..]);
+    require_true(res_pruned.sorted_ok == 1u64 && res_pruned.kept_count == 20u64);
+    require_true(out_accesses[0u64].instruction_id == 0u32 && out_accesses[1u64].instruction_id == 1u32 && out_accesses[2u64].instruction_id == 3u32);
+    require_true(out_accesses[19u64].instruction_id == 23u32);
+
+    // 2c. Fail-closed twin: unsorted deleted_inst_ids fails closed with sorted_ok == 0u64.
+    let del_unsorted: [u32; 2] = [10u32, 2u32];
+    let res_bad: |wpa|::PruneAccessesResult = |wpa|::prune_cse_deleted_memory_accesses_sorted_into(@accesses[..], @del_unsorted[..], @mutable out_accesses[..]);
+    require_true(res_bad.sorted_ok == 0u64 && res_bad.kept_count == 0u64);
+
+    machine fill_accesses(
+        dst: @mutable [|wpa|::MemoryAccessEntry],
+        i: u64
+    )
+        requires dst.length == 24u64 && i <= dst.length
+        terminates by dst.length - i
+    {
+        transition i < dst.length {
+            true -> {
+                dst[i] = |wpa|::MemoryAccessEntry {
+                    instruction_id: i as u32,
+                    role: 0u8,
+                    slot_id: 0u32,
+                    place_id: i as u32
+                };
+                fill_accesses(dst, i + 1u64)
+            },
+            false -> {}
+        }
+    }
 }
