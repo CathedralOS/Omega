@@ -235,6 +235,7 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
 
+    index_selected_provider_methods(context, bootstrap_machine, provider_conformance_symbols)?;
     let reachable_info = if declaration_roots
         || effective_entry.is_some()
         || (has_multiple_sources && primary_source_id.is_some())
@@ -615,10 +616,14 @@ pub(crate) fn lower_declarations_and_signatures(
                 entry.type_args.is_empty(),
             )?;
         }
-        // Also plan any reachable monomorphic conformance member machines (and nested
-        // machines declared inside conformance members) not directly registered in `prepared.specs`.
+        // Inline members, selected machines and nested helpers may lack a
+        // prepared specialization even when a provider reaches them.
         for &(symbol_id, source) in &machine_sources {
             if !matches!(source, MachineSource::ConformanceMember { .. })
+                && !context
+                    .selected_provider_methods
+                    .iter()
+                    .any(|method| source == MachineSource::Item(method.implementation))
                 && !matches!(source, MachineSource::Item(h) if nested_in_conformance.contains(&h))
             {
                 continue;
@@ -818,6 +823,53 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
     Ok(signatures)
+}
+
+fn index_selected_provider_methods(
+    context: &mut SideTableContext<'_>,
+    bootstrap_machine: MachineId,
+    providers: &[(u32, bool)],
+) -> Checked<()> {
+    let invalid = || {
+        refuse(
+            bootstrap_machine,
+            Construct::Machine,
+            Unserved::Machine("unresolved provider member selection"),
+        )
+    };
+    for &(symbol, explicit) in providers {
+        let conformance = SymbolId::new(symbol).ok_or_else(invalid)?;
+        let item = context.item_for_symbol(symbol).ok_or_else(invalid)?;
+        let Item::Conformance(provider) = context.syntax.items.item(item) else {
+            return Err(invalid());
+        };
+        let members = context.syntax.items.conformance_members(provider.members);
+        for (ordinal, member) in members.iter().enumerate() {
+            let ConformanceMember::Selection { requirement, .. } = member else {
+                continue;
+            };
+            let requirement = context
+                .boundary_requirement(item, requirement.as_str(context.syntax))
+                .ok_or_else(invalid)?;
+            let target = context
+                .resolved
+                .conformance_member_symbol(symbol, ordinal)
+                .and_then(|member| context.resolved.selected_machine(member))
+                .and_then(|machine| context.machine_source_for_symbol(machine.raw()));
+            let Some(MachineSource::Item(implementation)) = target else {
+                return Err(invalid());
+            };
+            context
+                .selected_provider_methods
+                .push(super::context::SelectedProviderMethod {
+                    conformance,
+                    requirement,
+                    implementation,
+                    explicit,
+                });
+        }
+    }
+    Ok(())
 }
 
 fn plan_specialized_provider_conformance_members(
@@ -2241,6 +2293,27 @@ fn collect_reachable_machine_sources(
     // Explicit providers are roots. A dependency default enters the worklist
     // when its service is used, including from another provider.
     let mut default_methods = Vec::new();
+    let mut register = |explicit: bool,
+                        candidate: MachineSource,
+                        requirement: Option<super::BoundaryRequirement>| {
+        if explicit {
+            if !reachable.contains(&candidate) {
+                reachable.push(candidate);
+                worklist.push(candidate);
+            }
+        } else if let Some(requirement) = requirement
+            && let Some(member) = context.resolved.boundary_member(requirement.signature)
+        {
+            default_methods.push((member.raw(), candidate));
+        }
+    };
+    for method in &context.selected_provider_methods {
+        register(
+            method.explicit,
+            MachineSource::Item(method.implementation),
+            Some(method.requirement),
+        );
+    }
     for &(conformance_symbol, explicit) in provider_conformance_symbols {
         let Some(item) = context.item_for_symbol(conformance_symbol) else {
             continue;
@@ -2249,18 +2322,10 @@ fn collect_reachable_machine_sources(
             if candidate.conformance() != Some(item) {
                 continue;
             }
-            if explicit {
-                if !reachable.contains(&candidate) {
-                    reachable.push(candidate);
-                    worklist.push(candidate);
-                }
-            } else if let Some(machine) = context.machine_decl(candidate)
-                && let Some(requirement) =
-                    context.boundary_requirement(item, machine.name.as_str(context.syntax))
-                && let Some(member) = context.resolved.boundary_member(requirement.signature)
-            {
-                default_methods.push((member.raw(), candidate));
-            }
+            let requirement = context.machine_decl(candidate).and_then(|machine| {
+                context.boundary_requirement(item, machine.name.as_str(context.syntax))
+            });
+            register(explicit, candidate, requirement);
         }
     }
     // Seed monomorphic operator machines (`machine == ...`) and data cleanup machines
