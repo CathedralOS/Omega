@@ -2,7 +2,7 @@
 // {outcome,initialization,view,relocation,access_lifecycles}.rs instruction lowering.
 // Wires directly to `access_lifecycles.omg` (`derive_result_layout`, `checked_offset_u32`).
 
-use access_lifecycles.omg as al;
+use model/lifecycle_model.omg as al;
 
 public const LC_OK: u8 = 0u8;
 public const LC_ERR_CUSTODY: u8 = 1u8;

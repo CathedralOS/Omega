@@ -41,7 +41,7 @@ use {slp_vectorize}/slp_vectorize.omg as is_slp;
 use {static_interrupts_and_foreign_abi}/static_interrupts_and_foreign_abi.omg as is_sif;
 use {storage_aliasing_and_leaf_copy}/storage_aliasing_and_leaf_copy.omg as is_salc;
 use {storage_and_arrival_inputs}/storage_and_arrival_inputs.omg as is_sai;
-use {structural_access_lifecycles}/access_lifecycles.omg as is_sal;
+use {structural_access_lifecycles}/model/lifecycle_model.omg as is_sal;
 use {structural_records_arrays_and_runs}/structural_records_arrays_and_runs.omg as is_srar;
 use {structural_references_and_descriptors}/structural_references_and_descriptors.omg as is_srd;
 use {structural_scalars_and_bitfields}/scalars_and_bitfields.omg as is_ssb;

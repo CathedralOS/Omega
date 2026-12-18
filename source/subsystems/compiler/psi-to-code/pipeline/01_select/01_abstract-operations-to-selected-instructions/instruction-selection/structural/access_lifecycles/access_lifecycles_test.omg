@@ -1,8 +1,8 @@
-use access_lifecycles.omg as al;
-use image_transfer.omg as it;
-use resource_profile.omg as rp;
-use lifecycle_emit_lowering.omg as lce;
-use access_lifecycles_entrypoints.omg as ale;
+use model/lifecycle_model.omg as al;
+use lowering/image_transfer.omg as it;
+use model/resource_profile.omg as rp;
+use lowering/lifecycle_emit_lowering.omg as lce;
+use access_lifecycles.omg as ale;
 
 public trait AccessLifecyclesTests {
     machine run()
