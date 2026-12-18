@@ -1145,3 +1145,243 @@ public machine completed_shape_table_insert(
             }
     }
 }
+
+public data CompletedShapeTableHeader [copy] {
+    entry_count: u64;
+    use_slots: bool;
+}
+
+public machine completed_shape_table_header_empty(
+) -> CompletedShapeTableHeader {
+    CompletedShapeTableHeader { entry_count: 0u64, use_slots: false }
+}
+
+machine completed_shape_hash_raw(
+    semantic_type_id: u64,
+    public_shape_id: u16
+) -> u64 {
+    let low_half: u64 = semantic_type_id & 4294967295u64;
+    let high_half: u64 = (semantic_type_id >> 32u64) & 4294967295u64;
+    let shape_mix: u64 = (public_shape_id as u64) * 3266489917u64;
+    let combined: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64) ^ shape_mix;
+    combined ^ (combined >> 16u64) ^ (combined >> 32u64)
+}
+
+machine clear_shape_u32_slots_loop(
+    slots: @mutable [u32],
+    index: u64
+)
+    requires index <= slots.length
+    terminates by slots.length - index
+{
+    transition index == slots.length {
+        true -> {},
+        false -> {
+            slots[index] = 0u32;
+            clear_shape_u32_slots_loop(slots, index + 1u64)
+        }
+    }
+}
+
+machine completed_shape_linear_find_slice(
+    entries: @[CompletedShapeEntry],
+    limit: u64,
+    semantic_type_id: u64,
+    public_shape_id: u16,
+    entry_index: u64
+) -> u64
+    requires limit <= entries.length
+    requires entry_index <= limit
+    ensures result <= limit
+    terminates by limit - entry_index
+{
+    match entry_index < limit {
+        false -> limit,
+        true ->
+            match entries[entry_index].semantic_type_id == semantic_type_id && entries[entry_index].public_shape_id == public_shape_id {
+                true -> entry_index,
+                false -> completed_shape_linear_find_slice(entries, limit, semantic_type_id, public_shape_id, entry_index + 1u64)
+            }
+    }
+}
+
+machine completed_shape_probe_find_slice(
+    entries: @[CompletedShapeEntry],
+    limit: u64,
+    slots: @[u32],
+    semantic_type_id: u64,
+    public_shape_id: u16,
+    slot_position: u64,
+    probes_left: u64
+) -> u64
+    requires limit <= entries.length
+    requires slot_position < slots.length
+    ensures result <= limit
+    terminates by probes_left
+{
+    match probes_left == 0u64 {
+        true -> limit,
+        false -> {
+            let encoded: u64 = slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> limit,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < limit && entries[entry_index].semantic_type_id == semantic_type_id && entries[entry_index].public_shape_id == public_shape_id {
+                        true -> entry_index,
+                        false -> {
+                            let next_slot: u64 = match slot_position + 1u64 == slots.length {
+                                true -> 0u64,
+                                false -> slot_position + 1u64
+                            };
+                            completed_shape_probe_find_slice(entries, limit, slots, semantic_type_id, public_shape_id, next_slot, probes_left - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine completed_shape_place_slot_slice(
+    slots: @mutable [u32],
+    entry_index: u64,
+    slot_position: u64,
+    probes_left: u64
+)
+    requires entry_index < 4294967295u64
+    requires slot_position < slots.length
+    terminates by probes_left
+{
+    transition probes_left == 0u64 {
+        true -> {},
+        false -> {
+            transition slots[slot_position] == 0u32 {
+                true -> {
+                    slots[slot_position] = (entry_index + 1u64) as u32;
+                },
+                false -> {
+                    let next_slot: u64 = match slot_position + 1u64 == slots.length {
+                        true -> 0u64,
+                        false -> slot_position + 1u64
+                    };
+                    completed_shape_place_slot_slice(slots, entry_index, next_slot, probes_left - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine completed_shape_rebuild_slots_slice(
+    entries: @[CompletedShapeEntry],
+    slots: @mutable [u32],
+    entry_index: u64,
+    limit: u64
+)
+    requires limit <= entries.length
+    requires limit <= 4294967295u64
+    requires slots.length > 0u64
+    requires entry_index <= limit
+    terminates by limit - entry_index
+{
+    transition entry_index == limit {
+        true -> {},
+        false -> {
+            let row: CompletedShapeEntry = entries[entry_index];
+            let slot_cap: u64 = slots.length;
+            let slot_position: u64 = completed_shape_hash_raw(row.semantic_type_id, row.public_shape_id) % slot_cap;
+            completed_shape_place_slot_slice(slots, entry_index, slot_position, slot_cap);
+            completed_shape_rebuild_slots_slice(entries, slots, entry_index + 1u64, limit)
+        }
+    }
+}
+
+// Unbounded slice-backed lookup for `CompletedShapeTable` (no 64-entry cap).
+public machine completed_shape_table_get_slice(
+    hdr: CompletedShapeTableHeader,
+    entries: @[CompletedShapeEntry],
+    slots: @[u32],
+    semantic_type_id: u64,
+    public_shape_id: u16
+) -> CompletedShapeLookup {
+    match hdr.entry_count <= entries.length {
+        false -> CompletedShapeLookup { found: false, node_index: 0u64 },
+        true -> {
+            let entry_index: u64 = match hdr.use_slots && slots.length > 0u64 {
+                false -> completed_shape_linear_find_slice(entries, hdr.entry_count, semantic_type_id, public_shape_id, 0u64),
+                true -> {
+                    let start_slot: u64 = completed_shape_hash_raw(semantic_type_id, public_shape_id) % slots.length;
+                    completed_shape_probe_find_slice(entries, hdr.entry_count, slots, semantic_type_id, public_shape_id, start_slot, slots.length)
+                }
+            };
+            match entry_index < hdr.entry_count {
+                false -> CompletedShapeLookup { found: false, node_index: 0u64 },
+                true -> CompletedShapeLookup { found: true, node_index: entries[entry_index].node_index }
+            }
+        }
+    }
+}
+
+// Unbounded slice-backed insert/update for `CompletedShapeTable` (no 64-entry cap).
+public machine completed_shape_table_insert_slice(
+    hdr: @mutable CompletedShapeTableHeader,
+    entries: @mutable [CompletedShapeEntry],
+    slots: @mutable [u32],
+    semantic_type_id: u64,
+    public_shape_id: u16,
+    node_index: u64
+) -> bool {
+    match hdr.entry_count <= entries.length {
+        false -> false,
+        true -> {
+            let existing: u64 = match hdr.use_slots && slots.length > 0u64 {
+                false -> completed_shape_linear_find_slice(@entries[..], hdr.entry_count, semantic_type_id, public_shape_id, 0u64),
+                true -> {
+                    let start_slot: u64 = completed_shape_hash_raw(semantic_type_id, public_shape_id) % slots.length;
+                    completed_shape_probe_find_slice(@entries[..], hdr.entry_count, @slots[..], semantic_type_id, public_shape_id, start_slot, slots.length)
+                }
+            };
+            match existing < hdr.entry_count {
+                true -> {
+                    entries[existing].node_index = node_index;
+                    true
+                },
+                false ->
+                    match hdr.entry_count < entries.length {
+                        false -> false,
+                        true -> {
+                            let entry_index: u64 = hdr.entry_count;
+                            let next_count: u64 = entry_index + 1u64;
+                            entries[entry_index] = CompletedShapeEntry {
+                                semantic_type_id: semantic_type_id,
+                                public_shape_id: public_shape_id,
+                                node_index: node_index
+                            };
+                            hdr.entry_count = next_count;
+                            match hdr.use_slots {
+                                true ->
+                                    match slots.length > 0u64 && entry_index < 4294967295u64 {
+                                        true -> {
+                                            let slot_cap: u64 = slots.length;
+                                            let start_slot: u64 = completed_shape_hash_raw(semantic_type_id, public_shape_id) % slot_cap;
+                                            completed_shape_place_slot_slice(slots, entry_index, start_slot, slot_cap);
+                                        },
+                                        false -> {}
+                                    },
+                                false ->
+                                    match next_count > COMPLETED_SHAPE_INLINE_LIMIT && slots.length >= entries.length && slots.length > 0u64 && next_count <= 4294967295u64 {
+                                        true -> {
+                                            clear_shape_u32_slots_loop(slots, 0u64);
+                                            hdr.use_slots = true;
+                                            completed_shape_rebuild_slots_slice(@entries[..], slots, 0u64, next_count);
+                                        },
+                                        false -> {}
+                                    }
+                            };
+                            true
+                        }
+                    }
+            }
+        }
+    }
+}
