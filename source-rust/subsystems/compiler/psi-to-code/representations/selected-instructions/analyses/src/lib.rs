@@ -28,6 +28,7 @@ mod dataflow;
 mod inputs;
 mod precolored;
 mod recovery;
+pub mod simd_cost;
 
 pub use admission::{allocation_legality, allocator_availability};
 pub use dataflow::{live_ranges, liveness, machine_effects, register_writes};

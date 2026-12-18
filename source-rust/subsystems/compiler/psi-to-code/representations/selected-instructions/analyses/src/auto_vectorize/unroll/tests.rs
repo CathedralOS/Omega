@@ -1,0 +1,244 @@
+use super::super::tests::{TestLoopKind, build_loop_fixture};
+use super::*;
+use selected_instructions::{
+    SelectedInvariantScratch, verify_selected_function_invariants_with_scratch,
+};
+use target::NativeTarget;
+
+#[test]
+fn compare_equal_work_before_charging_spills_and_breaking_ties() {
+    let demand = Demand {
+        loads: 2,
+        arithmetic: 2,
+        arithmetic_q4: u32::from(OpCost::M4_VECTOR_MUL.recip_throughput_q4)
+            + u32::from(OpCost::M4_VECTOR_ALU.recip_throughput_q4),
+        broadcasts: 1,
+        peak_vectors: 2,
+        live_gprs: 6,
+        register_cutoff: false,
+    };
+    for (vectors, paired, cycles_q4) in [
+        (1, false, 4),
+        (2, false, 7),
+        (2, true, 6),
+        (4, false, 12),
+        (4, true, 12),
+    ] {
+        let layout = Layout { vectors, paired };
+        let score = demand.cost(layout);
+        eprintln!("{layout:?} -> {score:?}");
+        assert_eq!(score.cycles_q4, cycles_q4);
+    }
+    for (pairs, available, peak, expected) in [
+        (true, 1, 2, 1),
+        (true, 3, 2, 2),
+        (true, 64, 2, 4),
+        (false, 64, 2, 4),
+        (true, 64, 6, 2),
+        (true, 64, 12, 1),
+    ] {
+        let choice = select(
+            Demand {
+                peak_vectors: peak,
+                ..demand
+            },
+            available,
+            pairs,
+        );
+        assert_eq!(
+            choice,
+            Layout {
+                vectors: expected,
+                paired: pairs && expected > 1
+            }
+        );
+    }
+    let high_gpr_demand = Demand {
+        live_gprs: 24,
+        ..demand
+    };
+    assert_eq!(select(high_gpr_demand, 64, true).vectors, 1);
+}
+
+#[test]
+fn selected_group_keeps_indexed_and_scalar_cleanup_and_exact_memory_widths() {
+    for (load_pair, store_pair) in [(true, true), (false, true), (true, false)] {
+        let (mut function, structural, mut constraints, catalog) =
+            build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::I32Mul);
+        if !load_pair {
+            constraints.keys.packed_load128_pair = None;
+        }
+        if !store_pair {
+            constraints.keys.packed_store128_pair = None;
+        }
+        let scalar = function.blocks[1].clone();
+        vectorize_scalar_loops_with_policy(
+            &mut function,
+            Some(&structural),
+            true,
+            true,
+            true,
+            &constraints,
+            &catalog,
+        )
+        .unwrap();
+        verify_selected_function_invariants_with_scratch(
+            &function,
+            &mut SelectedInvariantScratch::new(),
+        )
+        .unwrap();
+        assert_eq!(function.blocks[1], scalar);
+        let group = function
+            .blocks
+            .iter()
+            .find(|block| {
+                block.instructions.iter().any(|instruction| {
+                    matches!(
+                        instruction.kind,
+                        SelectedInstructionKind::WrappingAddI64Immediate { offset: 64 }
+                    )
+                })
+            })
+            .expect("four complete vectors per wide step");
+        let SelectedTerminator::ConditionalBranchU64LessThan {
+            when_less,
+            when_not_less,
+            ..
+        } = &group.terminator
+        else {
+            panic!("expected a wide loop backedge")
+        };
+        assert_eq!(when_less.block, group.id);
+        let cleanup = function.block(when_not_less.block).unwrap();
+        let SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+            when_less,
+            when_not_less,
+            ..
+        } = &cleanup.terminator
+        else {
+            panic!("expected cleanup guard")
+        };
+        assert!(
+            function
+                .block(when_less.block)
+                .unwrap()
+                .instructions
+                .iter()
+                .any(|instruction| matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::PackedStore128Indexed { .. }
+                ))
+        );
+        assert!(matches!(
+            function.block(when_not_less.block).unwrap().instructions[0].kind,
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 2 }
+        ));
+        let paired = load_pair && store_pair;
+        let mut reads = 0;
+        let mut writes = 0;
+        for instruction in &group.instructions {
+            let (store, pair, offset) = match instruction.kind {
+                SelectedInstructionKind::PackedStore128Pair {
+                    byte_offset,
+                    streaming: false,
+                } => (true, true, byte_offset),
+                SelectedInstructionKind::PackedLoad128Pair { byte_offset } => {
+                    (false, true, byte_offset)
+                }
+                SelectedInstructionKind::PackedStore128 { byte_offset } => {
+                    (true, false, byte_offset)
+                }
+                SelectedInstructionKind::PackedLoad128 { byte_offset } => {
+                    (false, false, byte_offset)
+                }
+                _ => continue,
+            };
+            assert_eq!(pair, paired);
+            let access = function
+                .memory_accesses
+                .iter()
+                .find(|access| access.instruction == instruction.id)
+                .unwrap();
+            assert_eq!(access.byte_count, if paired { 32 } else { 16 });
+            assert_eq!(access.byte_offset, offset);
+            let transferred = if store { &mut writes } else { &mut reads };
+            assert_eq!(offset, *transferred % 64);
+            *transferred += access.byte_count;
+        }
+        assert_eq!((reads, writes), (128, 64));
+    }
+}
+
+#[test]
+fn fixed_group_tests_the_first_invalid_start_in_bytes() {
+    for (end, step, cutoff) in [(11u64, 32, 16), (19, 64, 16), (256, 64, 964)] {
+        let (mut function, structural, constraints, catalog) =
+            build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::I32Mul);
+        let compare = &mut function.blocks[0].instructions[0];
+        *compare = build_inst(
+            compare.id,
+            SelectedInstructionKind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(end.into()),
+            },
+            constraints.keys.compare_i64_immediate,
+            &[compare.operands[0].virtual_register],
+            &catalog,
+            compare.provenance.clone(),
+        )
+        .unwrap();
+        vectorize_scalar_loops_with_policy(
+            &mut function,
+            Some(&structural),
+            true,
+            true,
+            true,
+            &constraints,
+            &catalog,
+        )
+        .unwrap();
+        verify_selected_function_invariants_with_scratch(
+            &function,
+            &mut SelectedInvariantScratch::new(),
+        )
+        .unwrap();
+        let wide = function
+            .blocks
+            .iter()
+            .find(|block| {
+                block.instructions.iter().any(|instruction| {
+                    instruction.kind
+                        == SelectedInstructionKind::WrappingAddI64Immediate { offset: step }
+                })
+            })
+            .unwrap();
+        let backedge = wide.instructions.last().unwrap();
+        assert_eq!(
+            backedge.kind,
+            SelectedInstructionKind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(cutoff)
+            }
+        );
+        let entry = function
+            .blocks
+            .iter()
+            .find(|block| {
+                matches!(&block.terminator,
+            SelectedTerminator::ConditionalBranchU64GreaterOrEqual { when_less, .. }
+            if when_less.block == wide.id)
+            })
+            .unwrap();
+        let guard = entry.instructions.last().unwrap();
+        assert_eq!(guard.kind, backedge.kind);
+        assert_eq!(guard.operands, backedge.operands);
+        assert_eq!(
+            wide.instructions
+                .iter()
+                .filter(|instruction| matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::PackedStore128Pair { .. }
+                ))
+                .count(),
+            (step / 32) as usize
+        );
+    }
+}

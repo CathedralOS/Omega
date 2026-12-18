@@ -16,7 +16,11 @@ Two consumers can also drop the same intermediate together. For example, `2 * in
 
 [Production F](measurements/production_f.md) follows specific decisions through spills, encoding and alignment on Dungeon and Squalr.
 
-Production selection now [compares target encodings](../../README.md#how-the-selector-compares-encoded-sizes). The older sum-of-latency experiments below remain separate. In the rejoined Arm64 diamond, two fused multiply-adds and an XOR use twelve bytes. Sharing one multiply between two adds and the XOR uses sixteen. The latter wins the latency sum by one cycle. The latency tests still measure this distinction. The production regression checks the shorter sequence and the corresponding x86-64 sharing case.
+For scalar code and x86-64 the extractor [compares target encodings](../../README.md#how-the-selector-compares-encoded-sizes). The older sum-of-latency experiments below remain separate. In the rejoined scalar Arm64 diamond, two fused multiply-adds and an XOR use twelve bytes. Sharing one multiply between two adds and the XOR uses sixteen. The latter wins the latency sum by one cycle. The latency tests still measure this distinction. The production regression checks the shorter sequence and the corresponding x86-64 sharing case.
+
+For AArch64 SIMD, the extractor ranks the longer of the dependency path and the time needed to issue the operations, then adds a spill estimate. For example, two independent vector products followed by one add take five modeled cycles. Combining the add with one product shortens the encoding but makes the fused operation wait for the other product, for six modeled cycles. The extractor can still fuse a multiply when the addend is ready at entry.
+
+The [schedule walk](dp_extract/simd.rs) counts shared producers once, keeps inputs live to entry and outputs live through exit, and charges copies after placement. It uses the [same arithmetic and spill costs](../../../../../representations/selected-instructions/analyses/src/simd_cost.rs) as loop selection. The exact byte search proposes another cover. If the faster estimate wins with a larger cover, the audit reports `simd_bottleneck` and makes no claim of byte optimality.
 
 ## Checking small Arm64 schedules
 

@@ -6,6 +6,26 @@ This stage chooses target machine instructions for Stage 04's execution plan. St
 
 When multiple cleanups run on one edge, each call records the claims transferred by its own argument and the return records its own ownership events. Object verification compares transferred claims against the source cleanup at the same edge and action ordinal.
 
+## Counted integer maps on AArch64
+
+With `AutoVectorize` enabled, the [loop matcher](../../../../../../representations/selected-instructions/analyses/src/auto_vectorize.rs)
+first proves the input and output ranges disjoint and checks the loop body.
+For an independent halfword or word map with a shared byte counter, the
+[loop selector](../../../../../../representations/selected-instructions/analyses/src/auto_vectorize/unroll.rs)
+compares one, two and four vectors per iteration. Pair forms require both
+target rows. The cost model counts two transfers per pair and charges for
+live registers above the target budget. Repeated smaller groups compete
+with each wider group over the same amount of work.
+
+For four-lane words, the first invalid one-vector start is
+`(end - 3) * 4` bytes. A four-vector group needs another 48 bytes.
+The entry guard checks the remaining distance before using a reduced
+runtime cutoff on the backedge. After the last group the original indexed
+loop consumes complete vectors, then restores the element index for the
+scalar loop. For instance, starting at 3 and ending at 30 consumes one
+group, two vectors and three scalars. The original scalar path also
+handles bounds that cannot safely scale to bytes.
+
 ## Guarded bitwise operations
 
 Selection checks the range at the use before demanding either operand of

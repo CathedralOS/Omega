@@ -1,0 +1,341 @@
+//! Rank both the extracted graph and the actual placement with the same
+//! dependency and liveness walk. Each definition is unique in a pure region.
+//! Walking backwards lets the last read make a value live, propagates the
+//! longest consumer path to its inputs and keeps all external inputs live
+//! up to entry. A shared producer contributes its issue cost exactly once.
+
+use super::{AeGraph, Architecture, DpExtraction, EClassId, ENode, OpCost, TargetCostModel};
+use selected_instructions::{SelectedInstruction, SelectedInstructionKind, VirtualRegisterId};
+
+#[derive(Default)]
+struct Schedule {
+    critical_path: u32,
+    port_pressure_q4: u32,
+    live: usize,
+    peak: usize,
+}
+
+impl Schedule {
+    // Zero means dead. A live value stores one plus the remaining latency,
+    // so a required output with no local consumers is already live at exit.
+    fn require(&mut self, tail: &mut u32, latency: u32) {
+        if *tail == 0 {
+            self.live += 1;
+            self.peak = self.peak.max(self.live);
+        }
+        *tail = (*tail).max(latency.saturating_add(1));
+    }
+
+    fn producer(&mut self, tail: &mut u32, operation: OpCost) -> u32 {
+        let remaining = std::mem::take(tail);
+        self.live -= usize::from(remaining != 0);
+        let latency = remaining
+            .saturating_sub(1)
+            .saturating_add(operation.latency);
+        self.critical_path = self.critical_path.max(latency);
+        self.port_pressure_q4 = self
+            .port_pressure_q4
+            .saturating_add(u32::from(operation.recip_throughput_q4));
+        latency
+    }
+
+    fn score(&self, model: &TargetCostModel) -> u32 {
+        model.register_budget().bottleneck_q4(
+            self.critical_path.saturating_mul(4),
+            self.port_pressure_q4,
+            0,
+            u16::try_from(self.peak).unwrap_or(u16::MAX),
+        )
+    }
+}
+
+pub(super) fn vector_roots(
+    graph: &AeGraph,
+    plan: &DpExtraction,
+    model: &TargetCostModel,
+    roots: &[EClassId],
+) -> bool {
+    model.arch == Architecture::Aarch64
+        && roots.iter().all(|&root| {
+            plan.class_cost(graph, root)
+                .is_some_and(|cost| cost.vec_regs_needed != 0)
+        })
+}
+
+pub(super) fn graph_score(
+    graph: &AeGraph,
+    plan: &DpExtraction,
+    model: &TargetCostModel,
+    schedule: &[EClassId],
+    roots: &[EClassId],
+) -> u32 {
+    if !vector_roots(graph, plan, model, roots) {
+        return 0;
+    }
+    let mut tails = vec![0; graph.class_count()];
+    let mut work = Schedule::default();
+    for &root in roots {
+        work.require(&mut tails[graph.find_const(root).0 as usize], 0);
+    }
+    for &class in schedule.iter().rev() {
+        let cost = plan.class_cost(graph, class).expect("scheduled producer");
+        let node = graph.node(cost.best_node);
+        if matches!(node, ENode::ExternalVec(_)) {
+            continue;
+        }
+        let latency = work.producer(&mut tails[class.0 as usize], model.node_cost(node));
+        let (children, count) = node.children();
+        for &child in &children[..count] {
+            work.require(&mut tails[graph.find_const(child).0 as usize], latency);
+        }
+    }
+    work.score(model)
+}
+
+/// Graph construction and emission record each arithmetic cost in order.
+/// Placement may insert copies anywhere, so charge them at their actual
+/// positions and count their scratch registers through the last use.
+pub(in super::super) fn placed_score(
+    model: &TargetCostModel,
+    instructions: &[SelectedInstruction],
+    arithmetic: &[OpCost],
+    outputs: &[(VirtualRegisterId, usize)],
+    tails: &mut [u32],
+) -> Option<u32> {
+    let mut work = Schedule::default();
+    for &(output, _) in outputs {
+        work.require(&mut tails[output.0 as usize], 0);
+    }
+    let mut costs = arithmetic.iter().rev();
+    let complete = instructions.iter().rev().try_for_each(|instruction| {
+        let operation = if instruction.kind == SelectedInstructionKind::PackedCopy128Reg {
+            OpCost::new(1, 1)
+        } else {
+            *costs.next()?
+        };
+        let (destination, sources) = instruction.operands.split_last()?;
+        let latency = work.producer(
+            &mut tails[destination.virtual_register.0 as usize],
+            operation,
+        );
+        for source in sources {
+            work.require(&mut tails[source.virtual_register.0 as usize], latency);
+        }
+        Some(())
+    });
+    // Keep this buffer reusable after a refused proposal as well. A
+    // destination can also be read, so clearing just live-ins is insufficient.
+    for instruction in instructions {
+        for operand in &instruction.operands {
+            tails[operand.virtual_register.0 as usize] = 0;
+        }
+    }
+    for &(output, _) in outputs {
+        tails[output.0 as usize] = 0;
+    }
+    complete?;
+    costs.next().is_none().then(|| work.score(model))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn arm_bytes(node: ENode) -> Option<u32> {
+        Some(if matches!(node, ENode::ExternalVec(_)) {
+            0
+        } else {
+            4
+        })
+    }
+
+    #[test]
+    fn pre_fused_integer_rows_can_split_only_when_both_rows_are_legal() {
+        use crate::aegraph::{EmitRows, RegionScratch, optimize_pure_region};
+        use register_environment::baseline_target_register_environment;
+        use selected_instructions::{SelectedInstructionId, SelectedInstructionProvenance};
+        use target::NativeTarget;
+
+        let target = NativeTarget::macos_arm64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let mut rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+        let gpr = environment
+            .constraint(keys.materialize_i64)
+            .unwrap()
+            .operands[0]
+            .class;
+        let model = TargetCostModel::for_architecture(target.architecture);
+        let region = [
+            ENode::VecMulI32x4(EClassId(0), EClassId(1)),
+            ENode::VecMulAddI32x4 {
+                lhs: EClassId(2),
+                rhs: EClassId(3),
+                addend: EClassId(4),
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, node)| {
+            rows.build_instruction(
+                node,
+                VirtualRegisterId(4 + index as u32),
+                SelectedInstructionId(index as u32),
+                SelectedInstructionProvenance::default(),
+                |child| Some(VirtualRegisterId(child.0)),
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+        let mut scratch = RegionScratch::new(6);
+        let mut tails = [0; 6];
+        let outputs = [(VirtualRegisterId(5), 1)];
+        // Refuse a partial price after recording the last instruction's
+        // inputs. No stale liveness may leak into the next comparison.
+        assert_eq!(
+            placed_score(
+                &model,
+                &region,
+                &[OpCost::M4_VECTOR_MLA],
+                &outputs,
+                &mut tails
+            ),
+            None
+        );
+        assert_eq!(tails, [0; 6]);
+        let copy = rows
+            .build_vec_copy(
+                VirtualRegisterId(5),
+                VirtualRegisterId(5),
+                SelectedInstructionId(2),
+                SelectedInstructionProvenance::default(),
+            )
+            .unwrap();
+        assert_eq!(
+            placed_score(&model, &[copy], &[], &outputs, &mut tails),
+            Some(4)
+        );
+        assert_eq!(tails, [0; 6]);
+        let add = rows.vec.add_u32x4;
+        for available in [true, false, true] {
+            rows.vec.add_u32x4 = if available { add } else { None };
+            let mut next_instruction = 2;
+            let mut next_register = 6;
+            let candidate = optimize_pure_region(
+                &region,
+                None,
+                6,
+                &[1; 6],
+                &[None; 6],
+                &[None; 6],
+                &[true; 6],
+                &rows,
+                &model,
+                gpr,
+                &mut next_instruction,
+                &mut next_register,
+                &mut Vec::new(),
+                &mut scratch,
+                #[cfg(feature = "dag-profile")]
+                None,
+                #[cfg(feature = "dag-bytes")]
+                None,
+            );
+            if available {
+                let (selected, _) = candidate.unwrap();
+                assert_eq!(
+                    selected.iter().map(|row| row.kind).collect::<Vec<_>>(),
+                    [
+                        SelectedInstructionKind::PackedMulI32x4Reg,
+                        SelectedInstructionKind::PackedMulI32x4Reg,
+                        SelectedInstructionKind::PackedAddU32x4Reg
+                    ]
+                );
+            } else {
+                assert!(candidate.is_none());
+                assert_eq!((next_instruction, next_register), (2, 6));
+            }
+        }
+    }
+
+    #[test]
+    fn parallel_products_beat_a_smaller_serial_multiply_accumulate() {
+        let mut graph = AeGraph::with_capacity(8);
+        let [left, right, scale, bias] =
+            [0, 1, 2, 3].map(|index| graph.add(ENode::ExternalVec(VirtualRegisterId(index))));
+        let product = graph.add(ENode::VecMulI32x4(left, right));
+        let addend = graph.add(ENode::VecMulI32x4(scale, bias));
+        let sum = ENode::VecAddU32x4(product, addend);
+        let root = graph.add(sum);
+        assert!(graph.add_equivalent(
+            root,
+            ENode::VecMulAddI32x4 {
+                lhs: left,
+                rhs: right,
+                addend,
+            }
+        ));
+        let mut model = TargetCostModel::for_architecture(Architecture::Aarch64);
+        let plan =
+            DpExtraction::solve_legal_roots(&graph, &model, &[root], |_| true, arm_bytes).unwrap();
+        assert_eq!(
+            graph.node(plan.class_cost(&graph, root).unwrap().best_node),
+            sum
+        );
+        let schedule = plan.schedule_roots(&graph, &[root]);
+        // The independent multiplies take three cycles together. The add
+        // costs two more. An MLA dependent on the first multiply takes six.
+        assert_eq!(
+            graph_score(&graph, &plan, &model, &schedule, &[root]),
+            5 * 4
+        );
+        // All four live-ins need homes, even though the tree needs only
+        // three temporaries when each leaf can be produced on demand.
+        model.target_vec_reg_budget = 3;
+        assert_eq!(
+            graph_score(&graph, &plan, &model, &schedule, &[root]),
+            (5 + 7) * 4
+        );
+    }
+
+    #[test]
+    fn issue_pressure_can_reject_the_certified_shortest_shared_cover() {
+        let mut graph = AeGraph::with_capacity(8);
+        let [lhs, rhs, first, second] =
+            [0, 1, 2, 3].map(|index| graph.add(ENode::ExternalVec(VirtualRegisterId(index))));
+        let product = graph.add(ENode::VecMulI32x4(lhs, rhs));
+        let roots = [first, second].map(|addend| {
+            let root = graph.add(ENode::VecAddU32x4(product, addend));
+            assert!(graph.add_equivalent(root, ENode::VecMulAddI32x4 { lhs, rhs, addend }));
+            root
+        });
+        let mut model = TargetCostModel::for_architecture(Architecture::Aarch64);
+        for (issue_q4, expected_q4, expected_words) in [(2, 12, 2), (14, 20, 3)] {
+            // The second, synthetic rate still favors one MLA in isolation.
+            // Two MLAs then need 28 quarter cycles, versus 20 for a shared
+            // product feeding two independent adds.
+            model.table.vec_int_fma.recip_throughput_q4 = issue_q4;
+            let mut route = Err("unreported");
+            let plan = DpExtraction::solve_recorded(
+                &graph,
+                &model,
+                &roots,
+                |_| true,
+                arm_bytes,
+                Some(&mut route),
+            )
+            .unwrap();
+            let schedule = plan.schedule_roots(&graph, &roots);
+            assert_eq!(schedule.len() - 4, expected_words);
+            assert_eq!(
+                graph_score(&graph, &plan, &model, &schedule, &roots),
+                expected_q4
+            );
+            if expected_words == 3 {
+                assert_eq!(route, Err("simd_bottleneck"));
+            } else {
+                assert!(matches!(route, Ok(Some(_))));
+            }
+        }
+    }
+}

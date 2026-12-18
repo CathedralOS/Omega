@@ -18,9 +18,8 @@
     strength-reduction saturation (`rewrites.rs`), and compares single- and multi-root
     schedules using sharing-aware, register-pressure-aware extraction
     (`dp_extract/dp_extract.rs`).
-  - Compares complete placements using target-encoded bytes, with summed
-    latency, instruction count and peak register pressure as tie breakers,
-    preserving provenance and all `SelectedInstructionPlan` invariants.
+  - Ranks AArch64 SIMD placements on dependency length, issue demand and
+    estimated spills before encoded bytes. Other regions keep size first.
 */
 
 #[cfg(feature = "dag-bytes")]
@@ -1684,6 +1683,7 @@ struct RegionScratch {
     new_last_ext_use: Vec<u32>,
     peak_rem_uses: Vec<u32>,
     peak_live: Vec<bool>,
+    simd_costs: Vec<dp_extract::OpCost>,
     touched_vregs: Vec<u32>,
     live_out_vregs: Vec<(VirtualRegisterId, usize)>,
     used_ext_vregs: Vec<VirtualRegisterId>,
@@ -1703,6 +1703,7 @@ impl RegionScratch {
             new_last_ext_use: vec![NO_REGION_POS; vreg_cap],
             peak_rem_uses: vec![0u32; vreg_cap],
             peak_live: vec![false; vreg_cap],
+            simd_costs: Vec::new(),
             touched_vregs: Vec::new(),
             live_out_vregs: Vec::new(),
             used_ext_vregs: Vec::new(),
@@ -1752,6 +1753,7 @@ impl RegionScratch {
         self.live_out_vregs.clear();
         self.used_ext_vregs.clear();
         self.root_classes.clear();
+        self.simd_costs.clear();
     }
 }
 
@@ -1864,6 +1866,13 @@ fn optimize_pure_region(
     // currently in the region).
     let mut baseline_cycles: u32 = 0;
     let mut checked_arithmetic = Vec::new();
+    let vector_region = model.arch == Architecture::Aarch64
+        && region.iter().all(|instruction| {
+            instruction
+                .operands
+                .last()
+                .is_some_and(|destination| is_vec128[destination.virtual_register.0 as usize])
+        });
 
     for (orig_pos, inst) in region.iter().enumerate() {
         let dst = inst.operands[inst.operands.len() - 1].virtual_register;
@@ -2375,6 +2384,14 @@ fn optimize_pure_region(
         // an existing class. Extensions have their own class, so their bounds
         // never transfer back to an unnormalized input. Packed facts bound lanes.
         let dst_idx = dst.0 as usize;
+        if vector_region && inst.kind != SelectedInstructionKind::PackedCopy128Reg {
+            // Before saturation each vector producer has exactly one form.
+            // Reuse its target price instead of decoding the selected row again.
+            let [original] = eg.class_nodes(class) else {
+                return None;
+            };
+            scratch.simd_costs.push(model.node_cost(eg.node(*original)));
+        }
         if !is_vec128[dst_idx]
             && let Some(range) = entry_ranges[dst_idx]
         {
@@ -2625,6 +2642,7 @@ fn optimize_pure_region(
     // producers. Charge just the surviving work.
     let mut new_cycles: u32 = 0;
     let mut new_inst_count: usize = 0;
+    let original_cost_count = scratch.simd_costs.len();
     for &class in direct.as_ref().map_or(&schedule, |plan| &plan.order) {
         let node = eg.node(dp.class_cost(&eg, class)?.best_node);
         if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
@@ -2634,7 +2652,11 @@ fn optimize_pure_region(
             .as_ref()
             .and_then(|plan| plan.replacement(&eg, class))
             .unwrap_or(node);
-        new_cycles = new_cycles.saturating_add(model.node_latency(emitted));
+        let operation = model.node_cost(emitted);
+        new_cycles = new_cycles.saturating_add(operation.latency);
+        if vector_region {
+            scratch.simd_costs.push(operation);
+        }
         new_inst_count += 1;
     }
     let mut direct_copies = 0;
@@ -2965,9 +2987,26 @@ fn optimize_pure_region(
     }
 
     debug_assert_eq!(emitted.len(), total_new_insts);
-    // Production compares complete sequences, independently of which
-    // alternatives the offline verifier may later discover. A missing price
-    // leaves the original cycle, count and register-pressure policy in force.
+    // Use real placements on both sides. The schedule before placement
+    // cannot account for all copies or their additional live ranges.
+    let bottleneck = if vector_region {
+        scratch
+            .peak_rem_uses
+            .resize(vreg_cap.max(proposed_register as usize), 0);
+        let (original, proposed) = scratch.simd_costs.split_at(original_cost_count);
+        let mut score = |instructions: &[SelectedInstruction], costs: &[dp_extract::OpCost]| {
+            dp_extract::placed_score(
+                model,
+                instructions,
+                costs,
+                &scratch.live_out_vregs,
+                &mut scratch.peak_rem_uses,
+            )
+        };
+        score(&emitted, proposed)?.cmp(&score(region, original)?)
+    } else {
+        std::cmp::Ordering::Equal
+    };
     let mut wins_tie = || {
         if new_cycles != baseline_cycles {
             return new_cycles < baseline_cycles;
@@ -2989,11 +3028,15 @@ fn optimize_pure_region(
         );
         schedule_peak_live_regs(&eg, &dp, &schedule, &scratch.root_classes) < old_peak
     };
-    let improved = match byte_cost::sequence_bytes(model.arch, region)
-        .zip(byte_cost::sequence_bytes(model.arch, &emitted))
-    {
-        Some((before, after)) if before != after => after < before,
-        _ => wins_tie(),
+    let improved = match bottleneck {
+        std::cmp::Ordering::Less => true,
+        std::cmp::Ordering::Greater => false,
+        std::cmp::Ordering::Equal => match byte_cost::sequence_bytes(model.arch, region)
+            .zip(byte_cost::sequence_bytes(model.arch, &emitted))
+        {
+            Some((before, after)) if before != after => after < before,
+            _ => wins_tie(),
+        },
     };
     #[cfg(feature = "dag-trial")]
     let improved = scratch.decision.as_ref().map_or(improved, |control| {
