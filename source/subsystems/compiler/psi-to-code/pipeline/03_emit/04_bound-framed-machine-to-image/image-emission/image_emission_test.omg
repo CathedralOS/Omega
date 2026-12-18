@@ -1,9 +1,9 @@
 use callback_stack.omg as cs;
-use validation/attribution_and_receipts.omg as ar;
-use validation/final_image_validation.omg as fiv;
-use validation/final_image_targets.omg as fit;
-use validation/terminal_image_validation.omg as tiv;
-use validation/unwind_check.omg as uw;
+use image/validation/attribution_and_receipts.omg as ar;
+use image/validation/final_image_validation.omg as fiv;
+use image/validation/final_image_targets.omg as fit;
+use image/validation/terminal_image_validation.omg as tiv;
+use image/validation/unwind_check.omg as uw;
 use image_emission.omg as ie;
 use {backend_target}/target_profile.omg;
 use {image_emission_body_footprint}/body_footprint.omg as ie_bf;

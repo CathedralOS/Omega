@@ -6,7 +6,7 @@
 // Directory map:
 // - `image_emission.omg`     -- package entry point, envelope orchestration, and direct-call patching
 // - `callback_stack.omg`     -- callback deduplication and bounded/unbounded stack demand derivation
-// - `validation/`            -- attribution receipts, final/terminal image validation, targets, and unwind checks
+// - `image/validation/`      -- attribution receipts, final/terminal image validation, targets, and unwind checks
 // - `entries/`, `function_fragments/`, `image/`, `object/`, `object_artifact/`, `published_entry_bytes/` -- Stage 04 sub-packages
 
 use {backend_target}/target_profile.omg;
@@ -41,11 +41,11 @@ use {image_emission_stack_and_custody}/stack_and_custody.omg as ie_sc;
 use {image_emission_stack_demand}/stack_demand.omg as ie_sd;
 use {image_emission_structural_validation}/structural_validation.omg as ie_sv;
 use callback_stack.omg as ie_cs;
-use validation/attribution_and_receipts.omg as ie_ar;
-use validation/final_image_targets.omg as ie_fit;
-use validation/final_image_validation.omg as ie_fiv;
-use validation/terminal_image_validation.omg as ie_tiv;
-use validation/unwind_check.omg as ie_uw;
+use image/validation/attribution_and_receipts.omg as ie_ar;
+use image/validation/final_image_targets.omg as ie_fit;
+use image/validation/final_image_validation.omg as ie_fiv;
+use image/validation/terminal_image_validation.omg as ie_tiv;
+use image/validation/unwind_check.omg as ie_uw;
 
 public const IE_OK: u64 = 0u64;
 public const IE_ERR_TRANSPORT: u64 = 1u64;
