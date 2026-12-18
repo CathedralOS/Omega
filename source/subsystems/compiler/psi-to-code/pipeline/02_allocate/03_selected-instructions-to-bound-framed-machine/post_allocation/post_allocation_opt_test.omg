@@ -1618,3 +1618,451 @@ public machine test_wired_all_post_allocation_entrypoints()
     require_ok(st.error_code == |pl|::PLAN_OK);
     require_ok(|entry|::post_allocation_extra_units_mask(1u64, 3u64) == 2u64);
 }
+
+public machine test_unbounded_post_allocation_opt_beyond_all_caps()
+    satisfies PostAllocationOptTests::run
+    crashes? Trap
+{
+    // Exceed all 7 legacy optimization.omg caps simultaneously:
+    // - 6 functions (> MAX_FUNCTIONS = 4)
+    // - 10 blocks in fn 0 (> MAX_BLOCKS = 8), 15 blocks total
+    // - 10 instructions in fn 0 block 0 (> MAX_INSTRUCTIONS = 8), 38 total
+    // - 6 alternatives per candidate with match at index 5 (> MAX_ALTERNATIVES = 4)
+    // - 5 rules (> MAX_RULES = 4)
+    // - 18 CFG edges in fn 0 (> MAX_EDGES = 16)
+    // - 24 committed actions (> MAX_ACTIONS = 16)
+    mutable functions: [|opt|::FlatPostAllocationFunction; 6];
+    mutable eff_functions: [|opt|::FlatFunctionEffectsRow; 6];
+    mutable blocks: [|opt|::FlatPostAllocationBlock; 15];
+    mutable eff_blocks: [|opt|::FlatBlockEffectsRow; 15];
+    mutable instructions: [|opt|::PostAllocationInstruction; 38];
+    mutable eff_instructions: [|opt|::FlatInstructionEffectsRow; 38];
+    mutable succ_targets: [u32; 18];
+    mutable alternatives: [|opt|::AlternativeFormDesc; 6];
+
+    let rules: [u16; 5] = [
+        |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
+        |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
+        |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
+        |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
+        |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION
+    ];
+
+    init_alternatives(@mutable alternatives[..], 0u64);
+    init_functions(@mutable functions[..], @mutable eff_functions[..], 0u64);
+    init_fn0_blocks(@mutable blocks[..], @mutable eff_blocks[..], 0u64);
+    init_other_fn_blocks(@mutable blocks[..], @mutable eff_blocks[..], 0u64);
+    init_fn0_edges(@mutable succ_targets[..]);
+    init_instructions(@mutable instructions[..], @mutable eff_instructions[..], 0u64);
+
+    mutable working_insts: [|opt|::PostAllocationInstruction; 38];
+    mutable inst_descs: [|ul|::InstUnitDesc; 32];
+    mutable block_inst_offsets: [u32; 16];
+    mutable block_effects: [u8; 16];
+    mutable suffix_effects: [u8; 32];
+    mutable succ_offsets: [u32; 16];
+    mutable succ_targets_sc: [u32; 24];
+    mutable live_in: [bool; 16];
+    mutable pred_offsets: [u32; 16];
+    mutable pred_counts: [u32; 16];
+    mutable pred_blocks: [u32; 24];
+    mutable worklist: [u32; 16];
+    mutable executions: [|opt|::FlatRuleExecution; 5];
+    mutable actions: [|opt|::PostAllocationAction; 32];
+
+    let generous_budget: |opt|::OptimizationWorkBudget = |opt|::OptimizationWorkBudget {
+        max_iterations: 4u64,
+        max_rule_evaluations: 16u64,
+        max_candidates_per_instruction: 8u64,
+        max_validation_steps_per_instruction: 16u64,
+        max_commits_per_instruction: 4u64,
+        min_candidates: 64u64,
+        min_validation_steps: 64u64,
+        min_commits: 32u64
+    };
+
+    // Negative twin 1: undersized actions_out (10 < 24) fails closed with OPT_ERR_CAPACITY_EXCEEDED
+    // and leaves `instructions` completely untouched (atomic rollback).
+    mutable tiny_actions: [|opt|::PostAllocationAction; 10];
+    let cap_run: |opt|::FlatOptimizationRun = |entry|::post_allocation_execute_optimizations_into(
+        |opt|::ARCH_X86_64,
+        @functions[..],
+        6u64,
+        @blocks[..],
+        @mutable instructions[..],
+        @succ_targets[..],
+        @eff_functions[..],
+        6u64,
+        @eff_blocks[..],
+        @eff_instructions[..],
+        @alternatives[..],
+        @rules[..],
+        5u64,
+        generous_budget,
+        @mutable working_insts[..],
+        @mutable inst_descs[..],
+        @mutable block_inst_offsets[..],
+        @mutable block_effects[..],
+        @mutable suffix_effects[..],
+        @mutable succ_offsets[..],
+        @mutable succ_targets_sc[..],
+        @mutable live_in[..],
+        @mutable pred_offsets[..],
+        @mutable pred_counts[..],
+        @mutable pred_blocks[..],
+        @mutable worklist[..],
+        @mutable executions[..],
+        @mutable tiny_actions[..]
+    );
+    require_ok(cap_run.status == |opt|::OPT_ERR_CAPACITY_EXCEEDED);
+    require_ok(instructions[0u64].alternative_variant == 0u32 && instructions[37u64].alternative_variant == 0u32);
+
+    // Negative twin 2: tight commit budget fails closed with OPT_ERR_BUDGET_EXHAUSTED
+    // and leaves `instructions` completely untouched.
+    let tight_budget: |opt|::OptimizationWorkBudget = |opt|::OptimizationWorkBudget {
+        max_iterations: 4u64,
+        max_rule_evaluations: 16u64,
+        max_candidates_per_instruction: 8u64,
+        max_validation_steps_per_instruction: 16u64,
+        max_commits_per_instruction: 0u64,
+        min_candidates: 64u64,
+        min_validation_steps: 64u64,
+        min_commits: 5u64
+    };
+    let budget_run: |opt|::FlatOptimizationRun = |entry|::post_allocation_execute_optimizations_into(
+        |opt|::ARCH_X86_64,
+        @functions[..],
+        6u64,
+        @blocks[..],
+        @mutable instructions[..],
+        @succ_targets[..],
+        @eff_functions[..],
+        6u64,
+        @eff_blocks[..],
+        @eff_instructions[..],
+        @alternatives[..],
+        @rules[..],
+        5u64,
+        tight_budget,
+        @mutable working_insts[..],
+        @mutable inst_descs[..],
+        @mutable block_inst_offsets[..],
+        @mutable block_effects[..],
+        @mutable suffix_effects[..],
+        @mutable succ_offsets[..],
+        @mutable succ_targets_sc[..],
+        @mutable live_in[..],
+        @mutable pred_offsets[..],
+        @mutable pred_counts[..],
+        @mutable pred_blocks[..],
+        @mutable worklist[..],
+        @mutable executions[..],
+        @mutable actions[..]
+    );
+    require_ok(budget_run.status == |opt|::OPT_ERR_BUDGET_EXHAUSTED);
+    require_ok(instructions[0u64].alternative_variant == 0u32 && instructions[37u64].alternative_variant == 0u32);
+
+    // Negative twin 3: undersized working_instructions_scratch fails closed before execution.
+    mutable short_working: [|opt|::PostAllocationInstruction; 8];
+    let short_work_run: |opt|::FlatOptimizationRun = |entry|::post_allocation_execute_optimizations_into(
+        |opt|::ARCH_X86_64,
+        @functions[..],
+        6u64,
+        @blocks[..],
+        @mutable instructions[..],
+        @succ_targets[..],
+        @eff_functions[..],
+        6u64,
+        @eff_blocks[..],
+        @eff_instructions[..],
+        @alternatives[..],
+        @rules[..],
+        5u64,
+        generous_budget,
+        @mutable short_working[..],
+        @mutable inst_descs[..],
+        @mutable block_inst_offsets[..],
+        @mutable block_effects[..],
+        @mutable suffix_effects[..],
+        @mutable succ_offsets[..],
+        @mutable succ_targets_sc[..],
+        @mutable live_in[..],
+        @mutable pred_offsets[..],
+        @mutable pred_counts[..],
+        @mutable pred_blocks[..],
+        @mutable worklist[..],
+        @mutable executions[..],
+        @mutable actions[..]
+    );
+    require_ok(short_work_run.status == |opt|::OPT_ERR_CAPACITY_EXCEEDED);
+    require_ok(instructions[0u64].alternative_variant == 0u32);
+
+    // Positive: execute all 5 rules over 6 functions, 15 blocks (10 in fn 0), 38 instructions (10 in blk 0),
+    // 6 alternatives per candidate, and 18 CFG edges in fn 0.
+    // Expected: 24 commits on rule 0 (14 in fn 0 + 10 in fns 1..5); 4 candidates in fn 0 blocks 5..8 blocked by live FLAGS.
+    let ok_run: |opt|::FlatOptimizationRun = |entry|::post_allocation_execute_optimizations_into(
+        |opt|::ARCH_X86_64,
+        @functions[..],
+        6u64,
+        @blocks[..],
+        @mutable instructions[..],
+        @succ_targets[..],
+        @eff_functions[..],
+        6u64,
+        @eff_blocks[..],
+        @eff_instructions[..],
+        @alternatives[..],
+        @rules[..],
+        5u64,
+        generous_budget,
+        @mutable working_insts[..],
+        @mutable inst_descs[..],
+        @mutable block_inst_offsets[..],
+        @mutable block_effects[..],
+        @mutable suffix_effects[..],
+        @mutable succ_offsets[..],
+        @mutable succ_targets_sc[..],
+        @mutable live_in[..],
+        @mutable pred_offsets[..],
+        @mutable pred_counts[..],
+        @mutable pred_blocks[..],
+        @mutable worklist[..],
+        @mutable executions[..],
+        @mutable actions[..]
+    );
+    require_ok(ok_run.status == |opt|::OPT_STATUS_OK);
+    require_ok(ok_run.execution_count == 5u64 && ok_run.total_action_count == 24u64);
+    require_ok(ok_run.usage.rule_evaluations == 5u64 && ok_run.usage.commits == 24u64);
+    require_ok(executions[0u64].action_start == 0u64 && executions[0u64].action_count == 24u64 && executions[0u64].candidates == 28u64);
+    require_ok(executions[4u64].action_start == 24u64 && executions[4u64].action_count == 0u64);
+    // Fn 0 block 0 (insts 0..9) and block 4 (inst 16) rewritten to variant 7 with FLAGS clobber bit 1.
+    require_ok(instructions[0u64].alternative_variant == 7u32 && instructions[9u64].alternative_variant == 7u32 && instructions[16u64].alternative_variant == 7u32);
+    require_ok(instructions[0u64].unit_clobbers_mask == 1u64);
+    // Fn 0 blocks 5..8 (insts 18, 20, 22, 24) blocked because FLAGS is live into block 9.
+    require_ok(instructions[18u64].alternative_variant == 0u32 && instructions[20u64].alternative_variant == 0u32);
+    require_ok(instructions[22u64].alternative_variant == 0u32 && instructions[24u64].alternative_variant == 0u32);
+    // Fn 5 last candidate (inst 37) rewritten to variant 7.
+    require_ok(instructions[37u64].alternative_variant == 7u32);
+    require_ok(actions[0u64].function_index == 0u64 && actions[0u64].instruction_id == 100u32 && actions[0u64].selected_variant == 7u32);
+    require_ok(actions[23u64].function_index == 5u64 && actions[23u64].instruction_id == 137u32 && actions[23u64].selected_variant == 7u32);
+
+    machine init_alternatives(
+        alts: @mutable [|opt|::AlternativeFormDesc],
+        i: u64
+    )
+        requires alts.length == 6u64 && i <= 6u64
+        terminates by 6u64 - i
+    {
+        transition i < 6u64 {
+            true -> {
+                alts[i] = match i == 5u64 {
+                    true ->
+                        |opt|::AlternativeFormDesc {
+                            family: |opt|::FAMILY_MATERIALIZE_I64,
+                            variant: 7u32,
+                            applicability: |opt|::APPL_OPTIMIZATION_SELECTED,
+                            optimization: |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
+                            implicit_unit_uses_mask: 0u64,
+                            implicit_unit_defs_mask: 0u64,
+                            implicit_unit_clobbers_mask: 1u64
+                        },
+                    false ->
+                        |opt|::AlternativeFormDesc {
+                            family: |opt|::FAMILY_MATERIALIZE_I64,
+                            variant: i as u32,
+                            applicability: |opt|::APPL_ALWAYS,
+                            optimization: 0u16,
+                            implicit_unit_uses_mask: 0u64,
+                            implicit_unit_defs_mask: 0u64,
+                            implicit_unit_clobbers_mask: 0u64
+                        }
+                };
+                init_alternatives(alts, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_functions(
+        fns: @mutable [|opt|::FlatPostAllocationFunction],
+        efns: @mutable [|opt|::FlatFunctionEffectsRow],
+        i: u64
+    )
+        requires fns.length == 6u64 && efns.length == 6u64 && i <= 6u64
+        terminates by 6u64 - i
+    {
+        transition i < 6u64 {
+            true -> {
+                let b_start: u64 = match i == 0u64 {
+                    true -> 0u64,
+                    false -> 9u64 + i
+                };
+                let b_cnt: u64 = match i == 0u64 {
+                    true -> 10u64,
+                    false -> 1u64
+                };
+                let mid: u32 = 10u32 + (i as u32);
+                fns[i] = |opt|::FlatPostAllocationFunction {
+                    block_start: b_start,
+                    block_count: b_cnt,
+                    successor_block_count: b_cnt,
+                    machine_id: mid
+                };
+                efns[i] = |opt|::FlatFunctionEffectsRow { block_start: b_start, block_count: b_cnt, machine_id: mid };
+                init_functions(fns, efns, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_fn0_blocks(
+        blks: @mutable [|opt|::FlatPostAllocationBlock],
+        eblks: @mutable [|opt|::FlatBlockEffectsRow],
+        i: u64
+    )
+        requires blks.length == 15u64 && eblks.length == 15u64 && i <= 10u64
+        terminates by 10u64 - i
+    {
+        transition i < 10u64 {
+            true -> {
+                let i_start: u64 = match i == 0u64 {
+                    true -> 0u64,
+                    false -> 8u64 + i * 2u64
+                };
+                let i_cnt: u64 = match i == 0u64 {
+                    true -> 10u64,
+                    false -> 2u64
+                };
+                let s_start: u64 = match i < 9u64 {
+                    true -> i * 2u64,
+                    false -> 18u64
+                };
+                let s_cnt: u64 = match i < 9u64 {
+                    true -> 2u64,
+                    false -> 0u64
+                };
+                let bid: u32 = i as u32;
+                blks[i] = |opt|::FlatPostAllocationBlock {
+                    inst_start: i_start,
+                    inst_count: i_cnt,
+                    succ_start: s_start,
+                    succ_count: s_cnt,
+                    block_id: bid
+                };
+                eblks[i] = |opt|::FlatBlockEffectsRow { inst_start: i_start, inst_count: i_cnt, block_id: bid };
+                init_fn0_blocks(blks, eblks, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_other_fn_blocks(
+        blks: @mutable [|opt|::FlatPostAllocationBlock],
+        eblks: @mutable [|opt|::FlatBlockEffectsRow],
+        i: u64
+    )
+        requires blks.length == 15u64 && eblks.length == 15u64 && i <= 5u64
+        terminates by 5u64 - i
+    {
+        transition i < 5u64 {
+            true -> {
+                let b_idx: u64 = 10u64 + i;
+                let i_start: u64 = 28u64 + i * 2u64;
+                blks[b_idx] = |opt|::FlatPostAllocationBlock {
+                    inst_start: i_start,
+                    inst_count: 2u64,
+                    succ_start: 0u64,
+                    succ_count: 0u64,
+                    block_id: 0u32
+                };
+                eblks[b_idx] = |opt|::FlatBlockEffectsRow { inst_start: i_start, inst_count: 2u64, block_id: 0u32 };
+                init_other_fn_blocks(blks, eblks, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_fn0_edges(
+        edges: @mutable [u32]
+    )
+        requires edges.length == 18u64
+    {
+        // Blocks 0..3 flow strictly into block 4 (which kills FLAGS).
+        edges[0u64] = 1u32;
+        edges[1u64] = 4u32;
+        edges[2u64] = 2u32;
+        edges[3u64] = 4u32;
+        edges[4u64] = 3u32;
+        edges[5u64] = 4u32;
+        edges[6u64] = 4u32;
+        edges[7u64] = 4u32;
+        // Block 4 flows into 5 and 6; blocks 5..8 flow into 9 (which reads FLAGS).
+        edges[8u64] = 5u32;
+        edges[9u64] = 6u32;
+        edges[10u64] = 6u32;
+        edges[11u64] = 9u32;
+        edges[12u64] = 7u32;
+        edges[13u64] = 9u32;
+        edges[14u64] = 8u32;
+        edges[15u64] = 9u32;
+        edges[16u64] = 9u32;
+        edges[17u64] = 9u32;
+    }
+
+    machine init_instructions(
+        insts: @mutable [|opt|::PostAllocationInstruction],
+        einsts: @mutable [|opt|::FlatInstructionEffectsRow],
+        i: u64
+    )
+        requires insts.length == 38u64 && einsts.length == 38u64 && i <= 38u64
+        terminates by 38u64 - i
+    {
+        transition i < 38u64 {
+            true -> {
+                let iid: u32 = 100u32 + (i as u32);
+                // Candidates:
+                // - insts 0..9 (fn 0 blk 0)
+                // - even insts 10,12,14,16,18,20,22,24 (fn 0 blks 1..8)
+                // - insts 28..37 (fns 1..5)
+                let is_cand: bool = i < 10u64 || (i < 26u64 && (i % 2u64) == 0u64) || i >= 28u64;
+                // Inst 17 (fn 0 blk 4 inst 1) kills FLAGS; inst 26 (fn 0 blk 9 inst 0) reads FLAGS.
+                let uses_mask: u64 = match i == 26u64 {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let defs_mask: u64 = match i == 17u64 {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let fam: u16 = match is_cand {
+                    true -> |opt|::FAMILY_MATERIALIZE_I64,
+                    false -> |opt|::FAMILY_OTHER
+                };
+                let ktag: u8 = match is_cand {
+                    true -> |opt|::KIND_MATERIALIZE_I64_SIGNED,
+                    false -> |opt|::KIND_OTHER
+                };
+                insts[i] = |opt|::PostAllocationInstruction {
+                    instruction_id: iid,
+                    alternative_family: fam,
+                    alternative_variant: 0u32,
+                    implicit_unit_uses_mask: 0u64,
+                    implicit_unit_defs_mask: 0u64,
+                    implicit_unit_clobbers_mask: 0u64,
+                    unit_uses_mask: uses_mask,
+                    unit_defs_mask: defs_mask,
+                    unit_clobbers_mask: 0u64
+                };
+                einsts[i] = |opt|::FlatInstructionEffectsRow {
+                    immediate_value: 0u64,
+                    alt_start: 0u64,
+                    alt_count: 6u64,
+                    instruction_id: iid,
+                    kind_tag: ktag
+                };
+                init_instructions(insts, einsts, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}

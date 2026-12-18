@@ -22,3 +22,67 @@ public machine post_allocation_extra_units_mask(
 ) -> u64 {
     |ul|::extra_units_mask(baseline_defs_or_clobbers, form_defs_or_clobbers)
 }
+
+public machine post_allocation_execute_optimizations_into(
+    target_architecture: u8,
+    functions: @[|opt|::FlatPostAllocationFunction],
+    function_count: u64,
+    blocks: @[|opt|::FlatPostAllocationBlock],
+    instructions: @mutable [|opt|::PostAllocationInstruction],
+    succ_targets: @[u32],
+    effect_functions: @[|opt|::FlatFunctionEffectsRow],
+    effect_function_count: u64,
+    effect_blocks: @[|opt|::FlatBlockEffectsRow],
+    effect_instructions: @[|opt|::FlatInstructionEffectsRow],
+    alternatives: @[|opt|::AlternativeFormDesc],
+    rules: @[u16],
+    rule_count: u64,
+    budget: |opt|::OptimizationWorkBudget,
+    working_instructions_scratch: @mutable [|opt|::PostAllocationInstruction],
+    inst_descs_scratch: @mutable [|ul|::InstUnitDesc],
+    block_inst_offsets_scratch: @mutable [u32],
+    block_effects_scratch: @mutable [u8],
+    suffix_effects_scratch: @mutable [u8],
+    succ_offsets_scratch: @mutable [u32],
+    succ_targets_scratch: @mutable [u32],
+    live_in_scratch: @mutable [bool],
+    pred_offsets_scratch: @mutable [u32],
+    pred_counts_scratch: @mutable [u32],
+    pred_blocks_scratch: @mutable [u32],
+    worklist_scratch: @mutable [u32],
+    executions_out: @mutable [|opt|::FlatRuleExecution],
+    actions_out: @mutable [|opt|::PostAllocationAction]
+) -> |opt|::FlatOptimizationRun
+    requires function_count <= functions.length && effect_function_count <= effect_functions.length && rule_count <= rules.length
+{
+    |opt|::execute_post_allocation_machine_optimizations_into(
+        target_architecture,
+        functions,
+        function_count,
+        blocks,
+        instructions,
+        succ_targets,
+        effect_functions,
+        effect_function_count,
+        effect_blocks,
+        effect_instructions,
+        alternatives,
+        rules,
+        rule_count,
+        budget,
+        working_instructions_scratch,
+        inst_descs_scratch,
+        block_inst_offsets_scratch,
+        block_effects_scratch,
+        suffix_effects_scratch,
+        succ_offsets_scratch,
+        succ_targets_scratch,
+        live_in_scratch,
+        pred_offsets_scratch,
+        pred_counts_scratch,
+        pred_blocks_scratch,
+        worklist_scratch,
+        executions_out,
+        actions_out
+    )
+}
