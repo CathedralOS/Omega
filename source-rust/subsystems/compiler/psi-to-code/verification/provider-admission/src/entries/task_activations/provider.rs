@@ -27,21 +27,32 @@ pub(super) fn validate_selected_runtime(
     }
     let mut matched_plan = None;
     let mut matched_plan_count = 0usize;
+    let mut matched_method = None;
+    let mut matched_method_count = 0usize;
     for plan in selected_provider_plans.plans() {
         if plan
             .schema
             .identity_text(plan.schema.declaration.trait_name)
-            == requirement_owner_path
-            && plan.schema.declaration.trait_package_identity == requirement_owner_package
-            && plan
-                .schema
-                .declaration
-                .methods
-                .iter()
-                .any(|method| binds_authored_requirement(&plan.schema, method))
+            != requirement_owner_path
+            || plan.schema.declaration.trait_package_identity != requirement_owner_package
         {
+            continue;
+        }
+        let mut plan_method = None;
+        let mut plan_method_count = 0usize;
+        for method in &plan.schema.declaration.methods {
+            if binds_authored_requirement(&plan.schema, method) {
+                if plan_method.is_none() {
+                    plan_method = Some(method);
+                }
+                plan_method_count += 1;
+            }
+        }
+        if plan_method_count > 0 {
             if matched_plan.is_none() {
                 matched_plan = Some(plan);
+                matched_method = plan_method;
+                matched_method_count = plan_method_count;
             }
             matched_plan_count += 1;
         }
@@ -69,16 +80,6 @@ pub(super) fn validate_selected_runtime(
         TerminalTaskStartOperation::Start => "start",
         TerminalTaskStartOperation::TryStart => "try_start",
     };
-    let mut matched_method = None;
-    let mut matched_method_count = 0usize;
-    for method in &plan.schema.declaration.methods {
-        if binds_authored_requirement(&plan.schema, method) {
-            if matched_method.is_none() {
-                matched_method = Some(method);
-            }
-            matched_method_count += 1;
-        }
-    }
     let method = match (matched_method, matched_method_count) {
         (Some(method), 1) => method,
         (_, 0) => {

@@ -115,15 +115,14 @@ fn check_plan(
             }
         }
     }
-    let shapes = demand
-        .signature_arguments
-        .iter()
-        .map(|argument| storage.value(argument.value_type))
-        .collect::<Result<Vec<_>, _>>()?;
-    for argument in &demand.signature_arguments {
-        identity_text(identities, argument.normalized_identity)?;
-    }
-    let argument_layout = TaskArgumentLayout::new(shapes.into_iter()).map_err(plan_diagnostic)?;
+    let argument_layout = TaskArgumentLayout::try_new(
+        demand.signature_arguments.iter().map(|argument| {
+            let shape = storage.value(argument.value_type)?;
+            identity_text(identities, argument.normalized_identity)?;
+            Ok(shape)
+        }),
+        plan_diagnostic,
+    )?;
     storage.value(demand.signature_outcome.value_type)?;
     identity_text(identities, demand.signature_outcome.normalized_identity)?;
     let frames = demand
