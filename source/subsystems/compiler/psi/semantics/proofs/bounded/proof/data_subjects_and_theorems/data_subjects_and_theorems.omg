@@ -106,40 +106,37 @@ machine copy_u64_prefix_loop(
 machine sift_down_u64(
     arr: @mutable [u64],
     end: u64,
-    root: u64,
-    rem: u64
+    root: u64
 )
-    requires end <= arr.length && root <= end
-    terminates by rem
+    requires end <= arr.length && root < end
+    terminates by end - root
 {
-    match rem == 0u64 || root >= end || root >= 4611686018427387903u64 {
-        true -> {},
-        false -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left >= end {
-                true -> {},
-                false -> {
-                    let right_ok: bool = left + 1u64 < end;
-                    let best: u64 = match right_ok {
-                        true ->
-                            match arr[left + 1u64] > arr[left] {
-                                true -> left + 1u64,
-                                false -> left
-                            },
+    let tail_count: u64 = end - root;
+    transition tail_count > root + 1u64 {
+        true -> {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match arr[right] > arr[left] {
+                        true -> right,
                         false -> left
-                    };
-                    match best < end && arr[best] > arr[root] {
-                        true -> {
-                            let tmp: u64 = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            sift_down_u64(arr, end, best, rem - 1u64)
-                        },
-                        false -> {}
                     }
-                }
+                },
+                false -> left
+            };
+            match best > root && end - best < end - root && arr[best] > arr[root] {
+                true -> {
+                    let tmp: u64 = arr[root];
+                    arr[root] = arr[best];
+                    arr[best] = tmp;
+                    sift_down_u64(arr, end, best)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -155,7 +152,7 @@ machine heapify_u64(
         true -> {},
         false -> {
             let idx: u64 = rem - 1u64;
-            sift_down_u64(arr, n, idx, 64u64);
+            sift_down_u64(arr, n, idx);
             heapify_u64(arr, n, idx)
         }
     }
@@ -175,7 +172,7 @@ machine drain_heap_u64(
             let tmp: u64 = arr[0u64];
             arr[0u64] = arr[last];
             arr[last] = tmp;
-            sift_down_u64(arr, last, 0u64, 64u64);
+            sift_down_u64(arr, last, 0u64);
             drain_heap_u64(arr, last)
         }
     }

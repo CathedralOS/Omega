@@ -62,41 +62,38 @@ machine is_strictly_ascending_fields(
 machine sift_down_field_row(
     rows: @mutable [DecodedFieldRow],
     heap_count: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_count <= rows.length
     requires root_index < heap_count
-    terminates by steps_remaining
+    terminates by heap_count - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
-        false -> {},
+    let tail_count: u64 = heap_count - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < rows.length {
-                false -> {},
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
-                        true ->
-                            match rows[left_child].field_id < rows[right_child].field_id {
-                                true -> right_child,
-                                false -> left_child
-                            },
+                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    match rows[left_child].field_id < rows[right_child].field_id {
+                        true -> right_child,
                         false -> left_child
-                    };
-                    match rows[root_index].field_id < rows[best_child].field_id {
-                        true -> {
-                            let saved: DecodedFieldRow = rows[root_index];
-                            rows[root_index] = rows[best_child];
-                            rows[best_child] = saved;
-                            sift_down_field_row(rows, heap_count, best_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
-                }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_count - best_child < heap_count - root_index && rows[root_index].field_id < rows[best_child].field_id {
+                true -> {
+                    let saved: DecodedFieldRow = rows[root_index];
+                    rows[root_index] = rows[best_child];
+                    rows[best_child] = saved;
+                    sift_down_field_row(rows, heap_count, best_child)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -113,7 +110,7 @@ machine heapify_field_rows(
         true -> {},
         false -> {
             let root_index: u64 = next_cursor - 1u64;
-            sift_down_field_row(rows, row_count, root_index, 64u64);
+            sift_down_field_row(rows, row_count, root_index);
             heapify_field_rows(rows, row_count, root_index)
         }
     }
@@ -133,7 +130,7 @@ machine extract_field_rows(
             let saved: DecodedFieldRow = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = saved;
-            sift_down_field_row(rows, last_index, 0u64, 64u64);
+            sift_down_field_row(rows, last_index, 0u64);
             extract_field_rows(rows, last_index)
         }
     }
