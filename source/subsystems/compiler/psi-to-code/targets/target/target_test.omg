@@ -973,9 +973,10 @@ public machine test_float_realization(
     satisfies TargetTests::run
     crashes? Trap
 {
-    // All 104 canonical float operations classify on hosted targets and AlphaBootstrap.
+    // All 104 canonical float operations classify on hosted targets, LinuxRiscv64, and AlphaBootstrap.
     check_all_ops(|tp|::PROFILE_LINUX_X64, 0u64);
     check_all_ops(|tp|::PROFILE_LINUX_ARM64, 0u64);
+    check_all_ops(|tp|::PROFILE_LINUX_RISCV64, 0u64);
     check_all_ops(|tp|::PROFILE_WASM32_WASI, 0u64);
     check_all_ops(|tp|::PROFILE_ALPHA_BOOTSTRAP, 0u64);
 
@@ -991,6 +992,14 @@ public machine test_float_realization(
         "F64::fused_multiply_add_toward_zero(named(name(f64)))"
     );
     require_true(dir_fma_arm.kind == |fr|::FLOAT_REAL_CATALOG_INTRINSIC && dir_fma_arm.isa == |fr|::FLOAT_ISA_BASELINE && dir_fma_arm.controls == |fr|::FLOAT_CTRL_DIRECTED_RESTORED);
+
+    let dir_fma_rv: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(
+        |tp|::PROFILE_LINUX_RISCV64,
+        "F64::fused_multiply_add_toward_zero(named(name(f64)))"
+    );
+    require_true(dir_fma_rv.kind == |fr|::FLOAT_REAL_CATALOG_INTRINSIC && dir_fma_rv.isa == |fr|::FLOAT_ISA_BASELINE && dir_fma_rv.controls == |fr|::FLOAT_CTRL_DIRECTED_RESTORED);
+    let div_dir_rv: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(|tp|::PROFILE_LINUX_RISCV64, "F64::divide_toward_zero");
+    require_true(div_dir_rv.kind == |fr|::FLOAT_REAL_CATALOG_INTRINSIC && div_dir_rv.isa == |fr|::FLOAT_ISA_BASELINE && div_dir_rv.controls == |fr|::FLOAT_CTRL_DIRECTED_RESTORED);
 
     let dir_fma_alpha: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(
         |tp|::PROFILE_ALPHA_BOOTSTRAP,
@@ -1234,8 +1243,14 @@ public machine test_image_request_and_entry_contract(
     let sample_src: @[u8] = "machine enter() {}";
     let d_lin: |ec|::EntryContractDigest = |ec|::entry_contract_digest_for_source(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_X64, sample_src);
     let d_arm: |ec|::EntryContractDigest = |ec|::entry_contract_digest_for_source(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_ARM64, sample_src);
-    require_true(d_lin.valid && d_arm.valid);
+    let d_rv: |ec|::EntryContractDigest = |ec|::entry_contract_digest_for_source(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_RISCV64, sample_src);
+    require_true(d_lin.valid && d_arm.valid && d_rv.valid);
     require_true(!|af|::digest32_eq(@d_lin.bytes, @d_arm.bytes));
+    require_true(!|af|::digest32_eq(@d_arm.bytes, @d_rv.bytes));
+    require_true(|tp|::bytes_eq(|ec|::entry_pkg_manifest_identity(|ec|::ENTRY_PKG_LINUX_RISCV64), "omega::language::system::targets::linux_riscv64::entry"));
+    require_true(|tp|::bytes_eq(|ec|::entry_pkg_relative_source(|ec|::ENTRY_PKG_LINUX_RISCV64), "targets/linux_riscv64/entry.omg"));
+    require_true(|tp|::bytes_eq(|ec|::entry_pkg_contract_name(|ec|::ENTRY_PKG_LINUX_RISCV64), "Linux RISC-V 64"));
+    require_true(|ec|::verify_entry_contract_digest(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_RISCV64, sample_src, @d_rv.bytes));
     require_true(|ec|::verify_entry_contract_digest(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_X64, sample_src, @d_lin.bytes));
     mutable tampered: [u8; 32] = d_lin.bytes;
     tampered[31u64] = tampered[31u64] ^ 1u8;

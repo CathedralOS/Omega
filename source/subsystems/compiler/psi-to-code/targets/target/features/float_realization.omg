@@ -106,6 +106,7 @@ public machine canonical_float_realization_by_index(
         _ -> {
             let x86: bool = profile == |tp|::PROFILE_LINUX_X64 || profile == |tp|::PROFILE_MACOS_X64 || profile == |tp|::PROFILE_WINDOWS_X64;
             let arm: bool = profile == |tp|::PROFILE_LINUX_ARM64 || profile == |tp|::PROFILE_MACOS_ARM64 || profile == |tp|::PROFILE_WINDOWS_ARM64;
+            let riscv: bool = profile == |tp|::PROFILE_LINUX_RISCV64;
             let alpha: bool = profile == |tp|::PROFILE_ALPHA_BOOTSTRAP;
             let wasm: bool = |tp|::profile_is_wasm(profile);
             let directed: bool = index >= 68u64;
@@ -126,7 +127,7 @@ public machine canonical_float_realization_by_index(
                 true -> FLOAT_CTRL_NONE,
                 _ -> FLOAT_CTRL_CANONICAL
             };
-            transition !(x86 || arm || alpha || wasm) {
+            transition !(x86 || arm || riscv || alpha || wasm) {
                 true ->
                     CanonicalFloatRealization {
                         kind: FLOAT_REAL_UNSUPPORTED,
