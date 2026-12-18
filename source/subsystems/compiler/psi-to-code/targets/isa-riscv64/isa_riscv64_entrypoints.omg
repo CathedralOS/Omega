@@ -1,9 +1,10 @@
 // Unified public facade for the `backend_isa_riscv64` package wiring
-// `encoding.omg`, `binding.omg`, and `program.omg`.
+// `encoding.omg`, `binding.omg`, `program.omg`, and `float_selection.omg`.
 
 use encoding.omg as enc;
 use binding.omg as bnd;
 use program.omg as prog;
+use float_selection.omg as fsel;
 
 public machine riscv64_binary_word(
     operator: u8,
@@ -224,4 +225,50 @@ public machine riscv64_select_float_constant_into(
     ensures result <= out.length
 {
     |prog|::rv_select_float_constant_into(out, count, dest, precision, bits)
+}
+
+public machine riscv64_float_predicate_mask(
+    pred_op: u8
+) -> i64 {
+    |fsel|::rv_float_predicate_mask(pred_op)
+}
+
+public machine riscv64_trapping_float_to_int_bounds(
+    precision: u8,
+    is_signed: bool,
+    bits: u8
+) -> |fsel|::RvFloatRangeBounds {
+    |fsel|::rv_trapping_float_to_int_bounds(precision, is_signed, bits)
+}
+
+public machine riscv64_select_float_predicate_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    src: |bnd|::RvRegSpec,
+    precision: u8,
+    pred_op: u8,
+    done_label_id: u64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |fsel|::rv_select_float_predicate_into(out, count, dest, src, precision, pred_op, done_label_id)
+}
+
+public machine riscv64_select_float_nearest_op_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    arith_op: u8,
+    precision: u8,
+    rounding: u8,
+    dest: |bnd|::RvRegSpec,
+    arg0: |bnd|::RvRegSpec,
+    arg1: |bnd|::RvRegSpec,
+    arg2: |bnd|::RvRegSpec
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |fsel|::rv_select_float_nearest_op_into(out, count, arith_op, precision, rounding, dest, arg0, arg1, arg2)
 }
