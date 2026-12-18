@@ -242,10 +242,10 @@ debug = 0
 # on; only codegen changes.
 opt-level = 1
 
-# Use Cargo's standard release optimization defaults (opt-level = 3, default
-# codegen-units = 16) for compiler throughput, while keeping local builds fast
-# and binaries stripped of symbols.
+# Limit duplicate generic code across codegen units while preserving full
+# optimization and panic unwinding.
 [profile.release]
+codegen-units = 4
 opt-level = 3
 lto = "off"
 strip = "symbols"
