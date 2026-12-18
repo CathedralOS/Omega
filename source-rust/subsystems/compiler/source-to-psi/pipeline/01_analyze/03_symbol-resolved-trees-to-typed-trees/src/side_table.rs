@@ -277,7 +277,9 @@ fn new_typer<'input>(
         owner_lifetime_counts: FlatFnvMap::new(),
         active_lifetimes: Vec::new(),
         state_parameter_lifetimes: Vec::new(),
+        state_binding_type_refs: Vec::new(),
         state_return_lifetime: None,
+        state_return_type_ref: TypeReferenceHandle::invalid(),
         state_return_has_declared_lifetime: false,
         const_values_by_symbol: vec![None; counts.symbol_count],
         const_symbols: vec![false; counts.symbol_count],
@@ -568,7 +570,9 @@ struct SideTableTyper<'input> {
     owner_lifetime_counts: FlatFnvMap<u32, u32>,
     active_lifetimes: Vec<&'input str>,
     state_parameter_lifetimes: Vec<(&'input str, Option<LifetimeBinding>)>,
+    state_binding_type_refs: Vec<(&'input str, TypeReferenceHandle)>,
     state_return_lifetime: Option<LifetimeBinding>,
+    state_return_type_ref: TypeReferenceHandle,
     state_return_has_declared_lifetime: bool,
     const_values_by_symbol: Vec<Option<u64>>,
     const_symbols: Vec<bool>,
@@ -5597,10 +5601,13 @@ impl<'input> SideTableTyper<'input> {
     fn type_state_body(&mut self, state: &State) {
         let saved_scope_depth = self.local_bindings.len();
         let saved_param_lifetimes = std::mem::take(&mut self.state_parameter_lifetimes);
+        let saved_binding_type_refs = std::mem::take(&mut self.state_binding_type_refs);
         let saved_return_lifetime = self.state_return_lifetime.take();
+        let saved_return_type_ref = self.state_return_type_ref;
         let saved_return_has_declared_lifetime = self.state_return_has_declared_lifetime;
         let saved_domain_constraints = std::mem::take(&mut self.state_domain_constraints);
         self.state_return_lifetime = self.reference_lifetime(state.return_type);
+        self.state_return_type_ref = state.return_type;
         self.state_return_has_declared_lifetime =
             self.type_ref_has_declared_lifetime(state.return_type);
 
@@ -5655,6 +5662,10 @@ impl<'input> SideTableTyper<'input> {
             let param_name = parameter.name.as_str(self.ast);
             let param_lt = self.reference_lifetime(parameter.type_reference);
             self.state_parameter_lifetimes.push((param_name, param_lt));
+            if parameter.type_reference.is_valid() {
+                self.state_binding_type_refs
+                    .push((param_name, parameter.type_reference));
+            }
             self.local_bindings.push(LocalBindingEntry {
                 symbol_id: None,
                 name_text: param_name.to_owned(),
@@ -5676,7 +5687,9 @@ impl<'input> SideTableTyper<'input> {
         self.active_type_equations.truncate(saved_state_equations);
         self.local_bindings.truncate(saved_scope_depth);
         self.state_parameter_lifetimes = saved_param_lifetimes;
+        self.state_binding_type_refs = saved_binding_type_refs;
         self.state_return_lifetime = saved_return_lifetime;
+        self.state_return_type_ref = saved_return_type_ref;
         self.state_return_has_declared_lifetime = saved_return_has_declared_lifetime;
         self.state_domain_constraints = saved_domain_constraints;
     }
@@ -6791,13 +6804,33 @@ impl<'input> SideTableTyper<'input> {
                     } else {
                         self.supplied_domain(local.initial_value)
                     };
+                    if local.type_reference.is_valid() && local.initial_value.is_valid() {
+                        self.check_struct_literal_field_lifetimes(
+                            local.initial_value,
+                            local.type_reference,
+                            local_type,
+                        );
+                    }
+                    let local_name = local.name.as_str(self.ast);
+                    let local_lt = if local.type_reference.is_valid() {
+                        self.state_binding_type_refs
+                            .push((local_name, local.type_reference));
+                        self.reference_lifetime(local.type_reference)
+                    } else if local.initial_value.is_valid() {
+                        self.expression_reference_lifetime(local.initial_value)
+                    } else {
+                        None
+                    };
+                    if local_lt.is_some() {
+                        self.state_parameter_lifetimes.push((local_name, local_lt));
+                    }
                     let local_symbol = self.resolved.local_symbol(self.dense_index, handle);
                     if let Some(symbol) = local_symbol {
                         self.bind_symbol_type(symbol, local_type);
                     }
                     self.local_bindings.push(LocalBindingEntry {
                         symbol_id: local_symbol,
-                        name_text: local.name.as_str(self.ast).to_owned(),
+                        name_text: local_name.to_owned(),
                         type_id: local_type,
                         domain,
                         is_parameter: false,
@@ -6936,6 +6969,13 @@ impl<'input> SideTableTyper<'input> {
     ) {
         if self.typed.type_pool.kind(return_type) != Some(TypeKind::Reference) {
             self.check_escaping_local_borrow_return(expression, return_type);
+            if self.state_return_type_ref.is_valid() {
+                self.check_struct_literal_field_lifetimes(
+                    expression,
+                    self.state_return_type_ref,
+                    return_type,
+                );
+            }
             return;
         }
         self.typed.metrics.borrow_checks = self.typed.metrics.borrow_checks.saturating_add(1);
@@ -6954,6 +6994,7 @@ impl<'input> SideTableTyper<'input> {
                     if let Some((_, param_lt_opt)) = self
                         .state_parameter_lifetimes
                         .iter()
+                        .rev()
                         .find(|(param_name, _)| *param_name == name)
                     {
                         let compatible = match param_lt_opt {
@@ -7000,6 +7041,223 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn peel_layout_storage_type_ref(
+        &self,
+        mut type_ref: TypeReferenceHandle,
+    ) -> TypeReferenceHandle {
+        for _ in 0..8 {
+            if !type_ref.is_valid() {
+                break;
+            }
+            match self.ast.type_references.type_reference(type_ref) {
+                TypeReferenceNode::Constrained { base_type, .. } => type_ref = *base_type,
+                TypeReferenceNode::Generic { arguments, .. }
+                    if self
+                        .resolved
+                        .type_symbol(self.dense_index, type_ref)
+                        .and_then(|sym| self.resolved.intrinsic(sym.raw()))
+                        == Some(IntrinsicDeclaration::LayoutStorage) =>
+                {
+                    if let Some(&inner) = self
+                        .ast
+                        .type_references
+                        .type_reference_handles(*arguments)
+                        .first()
+                    {
+                        type_ref = inner;
+                    } else {
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        }
+        type_ref
+    }
+
+    fn data_field_type_ref_and_lifetime_map(
+        &self,
+        carrier_ref: TypeReferenceHandle,
+    ) -> Option<(ItemHandle, Vec<(String, LifetimeBinding)>)> {
+        let unwrapped = self.peel_layout_storage_type_ref(carrier_ref);
+        let TypeReferenceNode::Generic {
+            lifetime_arguments, ..
+        } = self.ast.type_references.type_reference(unwrapped)
+        else {
+            return None;
+        };
+        if lifetime_arguments.is_empty() {
+            return None;
+        }
+        let owner_sym = self.resolved.type_symbol(self.dense_index, unwrapped)?;
+        let data_item = self.ast.roots.items.iter().copied().find(|&item| {
+            self.resolved.item_symbol(self.dense_index, item) == Some(owner_sym)
+                && matches!(self.ast.items.item(item), Item::Data(_))
+        })?;
+        let Item::Data(data_def) = self.ast.items.item(data_item) else {
+            return None;
+        };
+        let mut map = Vec::new();
+        for (lt_param, lt_arg) in data_def
+            .lifetime_parameters
+            .iter()
+            .zip(lifetime_arguments.iter())
+        {
+            if let Some(binding) = self.lifetime_binding(lt_arg.as_str(self.ast)) {
+                map.push((lt_param.as_str(self.ast).to_owned(), binding));
+            }
+        }
+        (!map.is_empty()).then_some((data_item, map))
+    }
+
+    fn expression_reference_lifetime(&self, expr: ExpressionHandle) -> Option<LifetimeBinding> {
+        if !expr.is_valid() {
+            return None;
+        }
+        match self.ast.expressions.expression(expr) {
+            ExpressionNode::Name { members, .. } => {
+                let ident = self
+                    .ast
+                    .expressions
+                    .identifier_path_members(*members)
+                    .last()?;
+                let name = ident.as_str(self.ast);
+                self.state_parameter_lifetimes
+                    .iter()
+                    .rev()
+                    .find(|(binding_name, _)| *binding_name == name)
+                    .and_then(|(_, lt)| *lt)
+            }
+            ExpressionNode::Member(member) => {
+                let ExpressionNode::Name { members, .. } =
+                    self.ast.expressions.expression(member.receiver)
+                else {
+                    return None;
+                };
+                let ident = self
+                    .ast
+                    .expressions
+                    .identifier_path_members(*members)
+                    .last()?;
+                let obj_name = ident.as_str(self.ast);
+                let obj_type_ref = self
+                    .state_binding_type_refs
+                    .iter()
+                    .rev()
+                    .find(|(binding_name, _)| *binding_name == obj_name)
+                    .map(|(_, tr)| *tr)?;
+                let (data_item, lt_map) =
+                    self.data_field_type_ref_and_lifetime_map(obj_type_ref)?;
+                let Item::Data(data_def) = self.ast.items.item(data_item) else {
+                    return None;
+                };
+                let field_name = member.member.as_str(self.ast);
+                let field_type_ref = self
+                    .ast
+                    .items
+                    .data_members(data_def.members)
+                    .iter()
+                    .find_map(|m| match m {
+                        DataMember::Field(f) if f.name.as_str(self.ast) == field_name => {
+                            Some(f.type_reference)
+                        }
+                        _ => None,
+                    })?;
+                let field_unwrapped = self.peel_layout_storage_type_ref(field_type_ref);
+                if let TypeReferenceNode::Reference {
+                    lifetime: Some(field_lt),
+                    ..
+                } = self.ast.type_references.type_reference(field_unwrapped)
+                {
+                    let lt_name = field_lt.as_str(self.ast);
+                    lt_map
+                        .iter()
+                        .find(|(param, _)| param == lt_name)
+                        .map(|(_, binding)| *binding)
+                } else {
+                    None
+                }
+            }
+            ExpressionNode::Cast(cast)
+                if matches!(cast.form, language_core::cast_form::CastForm::Entry(_)) =>
+            {
+                self.expression_reference_lifetime(cast.value)
+            }
+            _ => None,
+        }
+    }
+
+    fn check_struct_literal_field_lifetimes(
+        &mut self,
+        expression: ExpressionHandle,
+        expected_type_ref: TypeReferenceHandle,
+        expected_type: TypeId,
+    ) {
+        if !expression.is_valid() || !expected_type_ref.is_valid() {
+            return;
+        }
+        let ExpressionNode::StructLiteral(struct_literal) =
+            self.ast.expressions.expression(expression)
+        else {
+            return;
+        };
+        let Some((data_item, lt_map)) =
+            self.data_field_type_ref_and_lifetime_map(expected_type_ref)
+        else {
+            return;
+        };
+        let Item::Data(data_def) = self.ast.items.item(data_item) else {
+            return;
+        };
+        let fields = self.ast.expressions.struct_fields(struct_literal.fields);
+        let data_members = self.ast.items.data_members(data_def.members);
+        for field in fields {
+            let field_name = field.name.as_str(self.ast);
+            let Some(field_type_ref) = data_members.iter().find_map(|m| match m {
+                DataMember::Field(f) if f.name.as_str(self.ast) == field_name => {
+                    Some(f.type_reference)
+                }
+                _ => None,
+            }) else {
+                continue;
+            };
+            let field_unwrapped = self.peel_layout_storage_type_ref(field_type_ref);
+            let TypeReferenceNode::Reference {
+                lifetime: Some(field_lt),
+                ..
+            } = self.ast.type_references.type_reference(field_unwrapped)
+            else {
+                continue;
+            };
+            let lt_name = field_lt.as_str(self.ast);
+            let Some(expected_lt) = lt_map
+                .iter()
+                .find(|(param, _)| param == lt_name)
+                .map(|(_, binding)| *binding)
+            else {
+                continue;
+            };
+            let Some(actual_lt) = self.expression_reference_lifetime(field.value) else {
+                continue;
+            };
+            if let (LifetimeBinding::Parameter(exp_idx), LifetimeBinding::Parameter(act_idx)) =
+                (expected_lt, actual_lt)
+                && exp_idx != act_idx
+            {
+                let reason = self.receiving.describe(
+                    "this view is of the region of another lifetime of the machine than the field it initializes names: nothing relates two lifetimes of one machine".to_owned(),
+                );
+                self.record_diagnostic(
+                    TypeRefusalKind::InvalidLifetimeArgument,
+                    self.ast.expressions.source_span(field.value),
+                    Some(expected_type),
+                    None,
+                    reason,
+                );
+            }
         }
     }
 
@@ -7943,6 +8201,16 @@ impl<'input> SideTableTyper<'input> {
                                 0,
                             ))
                         }
+                    } else if matches!(
+                        self.resolved.intrinsic(symbol.raw()),
+                        Some(
+                            IntrinsicDeclaration::Proposition
+                                | IntrinsicDeclaration::Strict
+                                | IntrinsicDeclaration::Identity
+                                | IntrinsicDeclaration::TypeWitness
+                        )
+                    ) {
+                        Some(TypeId::BOOL)
                     } else if matches!(
                         name_text,
                         "GlobalOrder" | "NoOrdering" | "ReceivePublish" | "Publish" | "Receive"
@@ -9626,23 +9894,42 @@ impl<'input> SideTableTyper<'input> {
         }
 
         let target_spelling = call.target.as_str(self.ast);
-        let is_quotient_intrinsic = matches!(
-            target_spelling,
-            "Quotient::lift" | "Quotient::define"
-        ) || (call.callee.is_valid()
-            && matches!(
-                self.ast.expressions.expression(call.callee),
-                ExpressionNode::Name { members, .. }
-                    if {
-                        let idents = self.ast.expressions.identifier_path_members(*members);
-                        idents.len() >= 2
-                            && idents[idents.len() - 2].as_str(self.ast) == "Quotient"
-                            && matches!(idents[idents.len() - 1].as_str(self.ast), "lift" | "define")
+        let quotient_op = match target_spelling {
+            "Quotient::lift" => Some("lift"),
+            "Quotient::define" => Some("define"),
+            _ if call.callee.is_valid() => {
+                if let ExpressionNode::Name { members, .. } =
+                    self.ast.expressions.expression(call.callee)
+                {
+                    let idents = self.ast.expressions.identifier_path_members(*members);
+                    if idents.len() >= 2 && idents[idents.len() - 2].as_str(self.ast) == "Quotient"
+                    {
+                        match idents[idents.len() - 1].as_str(self.ast) {
+                            "lift" => Some("lift"),
+                            "define" => Some("define"),
+                            _ => None,
+                        }
+                    } else {
+                        None
                     }
-            ));
-        if is_quotient_intrinsic {
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if let Some(op_name) = quotient_op {
+            let mut first_arg_ty = None;
             for &arg in argument_handles {
-                let _ = self.type_expression(arg, None);
+                let arg_ty = self.type_expression(arg, None);
+                if first_arg_ty.is_none() {
+                    first_arg_ty = arg_ty;
+                }
+            }
+            if op_name == "define"
+                && let Some(quotient_ty) = first_arg_ty
+            {
+                return Some(quotient_ty);
             }
             let static_args: &[syntax_trees::expression::StaticMachineArgument] =
                 if !call.machine_arguments.is_empty() {
@@ -10114,8 +10401,34 @@ impl<'input> SideTableTyper<'input> {
                         } else {
                             TypeId::BOOL
                         };
+                        let math_params =
+                            self.ast.items.mathematical_parameters(math_def.parameters);
+                        let final_ty = if argument_handles.len() < math_params.len() {
+                            let mut remaining_param_types =
+                                Vec::with_capacity(math_params.len() - argument_handles.len());
+                            for &param_handle in &math_params[argument_handles.len()..] {
+                                let param = self.ast.items.mathematical_parameter(param_handle);
+                                let param_ty = if param.ty.is_valid()
+                                    && let syntax_trees::item::MathematicalTypeNode::Ordinary(
+                                        type_ref,
+                                    ) = self.ast.items.mathematical_type(param.ty)
+                                    && type_ref.is_valid()
+                                {
+                                    self.lower_type_reference(*type_ref, span)
+                                        .unwrap_or(TypeId::UNIT)
+                                } else {
+                                    TypeId::UNIT
+                                };
+                                remaining_param_types.push(param_ty);
+                            }
+                            self.typed
+                                .type_pool
+                                .intern_machine(&remaining_param_types, result_ty)
+                        } else {
+                            result_ty
+                        };
                         self.active_generic_params.truncate(saved_generics);
-                        Some(result_ty)
+                        Some(final_ty)
                     }
                     _ => {
                         let quotient_op = if call.callee.is_valid()

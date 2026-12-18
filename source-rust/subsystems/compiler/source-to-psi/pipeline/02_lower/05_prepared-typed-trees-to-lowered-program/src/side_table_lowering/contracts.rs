@@ -3983,12 +3983,25 @@ fn inherit_enclosing_conformance_trait_contracts(
         return Ok(());
     };
     let state_sig = context.syntax.items.state_signature(sig_handle);
+    let has_static_callback_param = context
+        .syntax
+        .items
+        .type_parameters(state_sig.type_parameters)
+        .iter()
+        .any(|param| {
+            matches!(
+                param.kind,
+                syntax_trees::item::TypeParameterKind::Const { .. }
+            )
+        });
     if matches!(signature.reaches, crate::body::Ceiling::Inferred) {
-        if !state_sig.service_reaches.is_empty() {
+        if !state_sig.service_reaches.is_empty() && has_static_callback_param {
             signature.reaches = crate::body::Ceiling::Authored(
                 context.lower_service_reaches(state_sig.service_reaches),
             );
-        } else if !state_sig.service_reach_keyword_source_spans.is_empty() {
+        } else if state_sig.service_reaches.is_empty()
+            && !state_sig.service_reach_keyword_source_spans.is_empty()
+        {
             signature.reaches = crate::body::Ceiling::Authored(Vec::new());
         }
     }

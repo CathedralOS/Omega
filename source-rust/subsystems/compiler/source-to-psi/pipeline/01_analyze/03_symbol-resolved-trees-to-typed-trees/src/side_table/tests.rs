@@ -4004,6 +4004,45 @@ fn explicit_borrow_adds_reference_layer_across_shared_and_mutable() {
 }
 
 #[test]
+fn struct_literal_field_lifetime_mismatch_fails_closed() {
+    let valid_source = "
+        data Payload [copy] { value: u64; }
+        data Readback<'held, T> [copy] { value: u64; pointer: @'held T; }
+        machine update<'source, 'storage>(pointer: @'source Payload, storage: @'storage u64) -> Readback<'source, Payload> {
+            let loaded: @'source Payload = pointer;
+            Readback { value: 7u64, pointer: loaded }
+        }
+    ";
+    let ok = parse_resolve_and_type(valid_source);
+    assert!(
+        ok.refusals().is_empty(),
+        "matching struct field lifetime must type cleanly, got {:?}",
+        ok.refusals()
+    );
+
+    let invalid_source = valid_source.replace(
+        "-> Readback<'source, Payload>",
+        "-> Readback<'storage, Payload>",
+    );
+    let bad = parse_resolve_and_type(&invalid_source);
+    assert!(
+        bad.refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
+        "mismatched struct field lifetime must refuse with InvalidLifetimeArgument, got {:?}",
+        bad.refusals()
+    );
+    assert!(
+        bad.refusal_messages.iter().any(|msg| {
+            msg.contains("this view is of the region of another lifetime of the machine than the field it initializes names")
+                && msg.contains("nothing relates two lifetimes of one machine while reading the body of `update`")
+        }),
+        "expected spec lifetime mismatch diagnostic, got {:?}",
+        bad.refusal_messages
+    );
+}
+
+#[test]
 fn infers_const_array_extent_generic_parameter_from_fixed_array_argument() {
     let source = "
         machine measure<const N: u64>(bytes: @[u8; N]) -> u64 { N }
@@ -4068,5 +4107,61 @@ fn enforces_const_trait_type_arguments_on_machine_calls() {
             .any(|message| message.contains("TryFrom")),
         "expected diagnostic naming TryFrom, got {:?}",
         typed_invalid.refusal_messages
+    );
+}
+
+#[test]
+fn mathematical_partial_application_and_quotient_define_type_strongly() {
+    let valid_source = "
+        data Pair { left: u64; right: u64; }
+        data UnaryFn = machine(index: u64) -> u64 reaches none;
+        let added(pair: Pair, index: u64): u64 = pair.left + index;
+        machine accept_fn(f: UnaryFn) -> u64 { f(1u64) }
+        machine use_partial(p: Pair) -> u64 { accept_fn(added(p)) }
+
+        data Regular { value: u64; }
+        let same(a: Regular, b: Regular): bool = a.value == b.value;
+        data Real = Regular % same;
+        machine sum_rep(a: Regular, b: Regular) -> Regular {
+            Regular { value: a.value + b.value }
+        }
+        machine sum_respects(a: Regular, b: Regular) {}
+        machine add_reals(a: Real, b: Real) -> Real {
+            Quotient::define::<sum_rep, sum_respects>(a, b)
+        }
+    ";
+    let ok = parse_resolve_and_type(valid_source);
+    assert!(
+        ok.refusals().is_empty(),
+        "partial mathematical let application and Quotient::define must type cleanly, got {:?}",
+        ok.refusals()
+    );
+
+    let bad_partial = valid_source.replace(
+        "data UnaryFn = machine(index: u64) -> u64 reaches none;",
+        "data UnaryFn = machine(index: bool) -> u64 reaches none;",
+    );
+    let bad_partial_res = parse_resolve_and_type(&bad_partial);
+    assert!(
+        bad_partial_res
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
+        "mismatched partial mathematical let parameter type must fail closed, got {:?}",
+        bad_partial_res.refusals()
+    );
+
+    let bad_define = valid_source.replace(
+        "machine add_reals(a: Real, b: Real) -> Real {",
+        "machine add_reals(a: Real, b: Real) -> bool {",
+    );
+    let bad_define_res = parse_resolve_and_type(&bad_define);
+    assert!(
+        bad_define_res
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
+        "Quotient::define returning Real must fail closed when machine expects bool, got {:?}",
+        bad_define_res.refusals()
     );
 }

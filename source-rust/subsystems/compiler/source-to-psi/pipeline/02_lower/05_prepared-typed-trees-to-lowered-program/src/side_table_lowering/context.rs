@@ -5326,6 +5326,8 @@ impl<'a> SideTableContext<'a> {
             contract_sig.operational.must_block = state_sig.block_modality.is_guaranteed();
             let reaches_span = state_sig.service_reaches;
             let invokes_span = state_sig.invokes;
+            contract_sig.operational.suspension = Some(state_sig.suspends);
+            contract_sig.operational.blocking = Some(state_sig.blocks);
             if !reaches_span.is_empty() {
                 contract_sig.reaches = Ceiling::Authored(self.lower_service_reaches(reaches_span));
             }
