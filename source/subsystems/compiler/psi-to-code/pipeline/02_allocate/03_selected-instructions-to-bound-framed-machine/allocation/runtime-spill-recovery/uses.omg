@@ -126,33 +126,33 @@ public machine collect_established_stores_with_scratch(
 
     machine sift_down_op(
         buf: @mutable [OpPlace],
-        root: u64,
-        heap_len: u64,
-        fuel: u64
+        root_index: u64,
+        heap_len: u64
     )
-        requires heap_len <= buf.length && root < heap_len
-        terminates by fuel
+        requires heap_len <= buf.length && root_index < heap_len
+        terminates by heap_len - root_index
     {
-        match fuel > 0u64 && root <= 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let doubled: u64 = root + root;
-                let left: u64 = doubled + 1u64;
-                match left < heap_len {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_len - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let largest: u64 = match right < heap_len && op_place_less(buf[left], buf[right]) {
-                            true -> right,
-                            _ -> left
-                        };
-                        match op_place_less(buf[root], buf[largest]) {
-                            true -> {
-                                let tmp: OpPlace = buf[root];
-                                buf[root] = buf[largest];
-                                buf[largest] = tmp;
-                                sift_down_op(buf, largest, heap_len, fuel - 1u64)
-                            },
-                            _ -> {}
+                        let right_child: u64 = heap_len - (tail_count - 1u64);
+                        match op_place_less(buf[left_child], buf[right_child]) {
+                            true -> right_child,
+                            _ -> left_child
                         }
+                    },
+                    _ -> left_child
+                };
+                transition heap_len - largest_child < heap_len - root_index && op_place_less(buf[root_index], buf[largest_child]) {
+                    true -> {
+                        let tmp: OpPlace = buf[root_index];
+                        buf[root_index] = buf[largest_child];
+                        buf[largest_child] = tmp;
+                        sift_down_op(buf, largest_child, heap_len)
                     },
                     _ -> {}
                 }
@@ -173,7 +173,7 @@ public machine collect_established_stores_with_scratch(
             true -> {},
             _ -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_op(buf, root, len, 64u64);
+                sift_down_op(buf, root, len);
                 heapify_op(buf, len, root)
             }
         }
@@ -193,7 +193,7 @@ public machine collect_established_stores_with_scratch(
                 let max_elem: OpPlace = buf[0u64];
                 buf[0u64] = buf[last];
                 buf[last] = max_elem;
-                sift_down_op(buf, 0u64, last, 64u64);
+                sift_down_op(buf, 0u64, last);
                 drain_heap_op(buf, last)
             }
         }
@@ -247,28 +247,33 @@ public machine collect_established_stores_with_scratch(
 
     machine contains_op_place(
         buf: @[OpPlace],
-        lo: u64,
-        hi: u64,
-        rem: u64,
+        low_index: u64,
+        remaining_span: u64,
         target: OpPlace
     ) -> bool
-        requires lo <= hi && hi <= buf.length
-        terminates by rem
+        requires low_index <= buf.length && remaining_span <= buf.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi && rem > 0u64 {
-            true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let cur: OpPlace = buf[mid];
-                match op_place_eq(cur, target) {
-                    true -> true,
-                    _ ->
-                        match op_place_less(cur, target) {
-                            true -> contains_op_place(buf, mid + 1u64, hi, rem - 1u64, target),
-                            _ -> contains_op_place(buf, lo, mid, rem - 1u64, target)
+        transition remaining_span == 0u64 {
+            true -> false,
+            _ -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= buf.length - low_index {
+                    false -> false,
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        let cur: OpPlace = buf[mid_index];
+                        match op_place_eq(cur, target) {
+                            true -> true,
+                            _ ->
+                                match op_place_less(cur, target) {
+                                    true -> contains_op_place(buf, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
+                                    _ -> contains_op_place(buf, low_index, half_span, target)
+                                }
                         }
+                    }
                 }
-            },
-            _ -> false
+            }
         }
     }
 
@@ -303,7 +308,7 @@ public machine collect_established_stores_with_scratch(
                                         collect_establishing(accesses, i + 1u64, n, definition_inst, establishing, compacted + 1u64)
                                     },
                                     false ->
-                                        match contains_op_place(@establishing[..], 0u64, compacted, 64u64, val) {
+                                        match contains_op_place(@establishing[..], 0u64, compacted, val) {
                                             true -> collect_establishing(accesses, i + 1u64, n, definition_inst, establishing, compacted),
                                             false -> |cb|::OptU64 { some: false, value: compacted }
                                         }
@@ -338,33 +343,33 @@ public machine collect_established_stores_with_scratch(
 
     machine sift_down_u32(
         buf: @mutable [u32],
-        root: u64,
-        heap_len: u64,
-        fuel: u64
+        root_index: u64,
+        heap_len: u64
     )
-        requires heap_len <= buf.length && root < heap_len
-        terminates by fuel
+        requires heap_len <= buf.length && root_index < heap_len
+        terminates by heap_len - root_index
     {
-        match fuel > 0u64 && root <= 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let doubled: u64 = root + root;
-                let left: u64 = doubled + 1u64;
-                match left < heap_len {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_len - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let largest: u64 = match right < heap_len && buf[right] > buf[left] {
-                            true -> right,
-                            _ -> left
-                        };
-                        match buf[largest] > buf[root] {
-                            true -> {
-                                let tmp: u32 = buf[root];
-                                buf[root] = buf[largest];
-                                buf[largest] = tmp;
-                                sift_down_u32(buf, largest, heap_len, fuel - 1u64)
-                            },
-                            _ -> {}
+                        let right_child: u64 = heap_len - (tail_count - 1u64);
+                        match buf[right_child] > buf[left_child] {
+                            true -> right_child,
+                            _ -> left_child
                         }
+                    },
+                    _ -> left_child
+                };
+                transition heap_len - largest_child < heap_len - root_index && buf[largest_child] > buf[root_index] {
+                    true -> {
+                        let tmp: u32 = buf[root_index];
+                        buf[root_index] = buf[largest_child];
+                        buf[largest_child] = tmp;
+                        sift_down_u32(buf, largest_child, heap_len)
                     },
                     _ -> {}
                 }
@@ -385,7 +390,7 @@ public machine collect_established_stores_with_scratch(
             true -> {},
             _ -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_u32(buf, root, len, 64u64);
+                sift_down_u32(buf, root, len);
                 heapify_u32(buf, len, root)
             }
         }
@@ -405,7 +410,7 @@ public machine collect_established_stores_with_scratch(
                 let max_elem: u32 = buf[0u64];
                 buf[0u64] = buf[last];
                 buf[last] = max_elem;
-                sift_down_u32(buf, 0u64, last, 64u64);
+                sift_down_u32(buf, 0u64, last);
                 drain_heap_u32(buf, last)
             }
         }
@@ -477,7 +482,6 @@ public machine collect_established_stores_with_scratch(
                     establishing,
                     0u64,
                     est_count,
-                    64u64,
                     OpPlace { operation_id: row.operation_id, place_id: row.place_id }
                 );
                 match hit {
@@ -531,32 +535,37 @@ public machine contains_u32(
 ) -> bool
     requires count <= sorted.length
 {
-    bsearch(sorted, 0u64, count, 64u64, target)
+    bsearch(sorted, 0u64, count, target)
 
     machine bsearch(
         sorted: @[u32],
-        lo: u64,
-        hi: u64,
-        rem: u64,
+        low_index: u64,
+        remaining_span: u64,
         target: u32
     ) -> bool
-        requires lo <= hi && hi <= sorted.length
-        terminates by rem
+        requires low_index <= sorted.length && remaining_span <= sorted.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi && rem > 0u64 {
-            true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let v: u32 = sorted[mid];
-                match v == target {
-                    true -> true,
-                    _ ->
-                        match v < target {
-                            true -> bsearch(sorted, mid + 1u64, hi, rem - 1u64, target),
-                            _ -> bsearch(sorted, lo, mid, rem - 1u64, target)
+        transition remaining_span == 0u64 {
+            true -> false,
+            _ -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= sorted.length - low_index {
+                    false -> false,
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        let v: u32 = sorted[mid_index];
+                        match v == target {
+                            true -> true,
+                            _ ->
+                                match v < target {
+                                    true -> bsearch(sorted, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
+                                    _ -> bsearch(sorted, low_index, half_span, target)
+                                }
                         }
+                    }
                 }
-            },
-            _ -> false
+            }
         }
     }
 }

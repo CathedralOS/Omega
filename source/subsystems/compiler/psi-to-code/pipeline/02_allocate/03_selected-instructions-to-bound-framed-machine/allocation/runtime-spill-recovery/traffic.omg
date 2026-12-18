@@ -169,35 +169,36 @@ machine copy_request_slots_loop(
 // In-place O(n log n) heapsort over `slots[0..len]`.
 machine sift_down_u32(
     buf: @mutable [u32],
-    root: u64,
-    heap_len: u64,
-    steps_remaining: u64
+    root_index: u64,
+    heap_len: u64
 )
-    requires heap_len <= buf.length && root < heap_len
+    requires heap_len <= buf.length && root_index < heap_len
     reaches none
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root <= 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left: u64 = root + root + 1u64;
-            match left >= heap_len || left >= buf.length {
-                true -> {},
-                _ -> {
-                    let right: u64 = left + 1u64;
-                    let largest_child: u64 = match right < heap_len && right < buf.length && buf[right] > buf[left] {
-                        true -> right,
-                        _ -> left
-                    };
-                    match largest_child < heap_len && largest_child < buf.length && buf[largest_child] > buf[root] {
-                        true -> {
-                            let tmp: u32 = buf[root];
-                            buf[root] = buf[largest_child];
-                            buf[largest_child] = tmp;
-                            sift_down_u32(buf, largest_child, heap_len, steps_remaining - 1u64)
-                        },
-                        _ -> {}
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match buf[right_child] > buf[left_child] {
+                        true -> right_child,
+                        _ -> left_child
                     }
-                }
+                },
+                _ -> left_child
+            };
+            transition heap_len - largest_child < heap_len - root_index && buf[largest_child] > buf[root_index] {
+                true -> {
+                    let tmp: u32 = buf[root_index];
+                    buf[root_index] = buf[largest_child];
+                    buf[largest_child] = tmp;
+                    sift_down_u32(buf, largest_child, heap_len)
+                },
+                _ -> {}
             }
         },
         _ -> {}
@@ -216,7 +217,7 @@ machine heapify_u32_loop(
     transition remaining > 0u64 {
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_u32(buf, root, heap_len, 64u64);
+            sift_down_u32(buf, root, heap_len);
             heapify_u32_loop(buf, heap_len, root)
         },
         _ -> {}
@@ -237,7 +238,7 @@ machine extract_heap_u32_loop(
             let top: u32 = buf[0u64];
             buf[0u64] = buf[last];
             buf[last] = top;
-            sift_down_u32(buf, 0u64, last, 64u64);
+            sift_down_u32(buf, 0u64, last);
             extract_heap_u32_loop(buf, last)
         },
         _ -> {}
@@ -248,7 +249,7 @@ machine heapsort_u32_slice(
     buf: @mutable [u32],
     count: u64
 )
-    requires count <= buf.length && count <= 4611686018427387903u64
+    requires count <= buf.length
     reaches none
 {
     match count > 1u64 {
@@ -290,30 +291,35 @@ machine dedup_sorted_u32_loop(
 
 machine binary_search_u32_loop(
     buf: @[u32],
-    lo: u64,
-    hi: u64,
-    target_val: u32,
-    steps_remaining: u64
+    low_index: u64,
+    remaining_span: u64,
+    target_val: u32
 ) -> u64
-    requires hi <= buf.length && lo <= hi
+    requires low_index <= buf.length && remaining_span <= buf.length - low_index
     ensures result <= buf.length
     reaches none
-    terminates by steps_remaining
+    terminates by remaining_span
 {
-    transition steps_remaining > 0u64 && lo < hi {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let mid_val: u32 = buf[mid];
-            match mid_val == target_val {
-                true -> mid,
-                _ ->
-                    match mid_val < target_val {
-                        true -> binary_search_u32_loop(buf, mid + 1u64, hi, target_val, steps_remaining - 1u64),
-                        _ -> binary_search_u32_loop(buf, lo, mid, target_val, steps_remaining - 1u64)
+    transition remaining_span == 0u64 {
+        true -> buf.length,
+        _ -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= buf.length - low_index {
+                false -> buf.length,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let mid_val: u32 = buf[mid_index];
+                    match mid_val == target_val {
+                        true -> mid_index,
+                        _ ->
+                            match mid_val < target_val {
+                                true -> binary_search_u32_loop(buf, mid_index + 1u64, (remaining_span - half_span) - 1u64, target_val),
+                                _ -> binary_search_u32_loop(buf, low_index, half_span, target_val)
+                            }
                     }
+                }
             }
-        },
-        _ -> buf.length
+        }
     }
 }
 
@@ -432,7 +438,7 @@ machine run_dp_requests_loop(
     transition req_index < request_count {
         true -> {
             let req: SpillRequest = requests[req_index];
-            let slot_idx: u64 = binary_search_u32_loop(@slots[0u64..unique_slots], 0u64, unique_slots, req.slot, 64u64);
+            let slot_idx: u64 = binary_search_u32_loop(@slots[0u64..unique_slots], 0u64, unique_slots, req.slot);
             match slot_idx < unique_slots {
                 true -> {
                     let clean_state: u64 = 1u64 + slot_idx + slot_idx;

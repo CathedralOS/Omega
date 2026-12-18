@@ -154,28 +154,33 @@ public machine score_loop_uses(
 
     machine lookup_weight(
         loop_domains: @[LoopDomain],
-        lo: u64,
-        hi: u64,
-        rem: u64,
+        low_index: u64,
+        remaining_span: u64,
         point: u32
     ) -> u64
-        requires lo <= hi && hi <= loop_domains.length
-        terminates by rem
+        requires low_index <= loop_domains.length && remaining_span <= loop_domains.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi && rem > 0u64 {
-            true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let d: LoopDomain = loop_domains[mid];
-                match point >= d.start && point < d.end {
-                    true -> d.weight,
-                    _ ->
-                        match point >= d.end {
-                            true -> lookup_weight(loop_domains, mid + 1u64, hi, rem - 1u64, point),
-                            _ -> lookup_weight(loop_domains, lo, mid, rem - 1u64, point)
+        transition remaining_span == 0u64 {
+            true -> 0u64,
+            _ -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= loop_domains.length - low_index {
+                    false -> 0u64,
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        let d: LoopDomain = loop_domains[mid_index];
+                        match point >= d.start && point < d.end {
+                            true -> d.weight,
+                            _ ->
+                                match point >= d.end {
+                                    true -> lookup_weight(loop_domains, mid_index + 1u64, (remaining_span - half_span) - 1u64, point),
+                                    _ -> lookup_weight(loop_domains, low_index, half_span, point)
+                                }
                         }
+                    }
                 }
-            },
-            _ -> 0u64
+            }
         }
     }
 
@@ -193,7 +198,7 @@ public machine score_loop_uses(
         transition i < occ_count {
             true -> {
                 let occ: RegOccurrence = occurrences[i];
-                let w: u64 = lookup_weight(loop_domains, 0u64, domain_count, domain_count, occ.point);
+                let w: u64 = lookup_weight(loop_domains, 0u64, domain_count, occ.point);
                 let next_total: u64 = match w > 0u64 {
                     true -> saturating_add_u64(total, saturating_mul_access(w, occ.access)),
                     _ -> total
@@ -265,33 +270,33 @@ public machine collect_sorted_neighbors(
 
     machine sift_down_u32(
         buf: @mutable [u32],
-        root: u64,
-        heap_len: u64,
-        fuel: u64
+        root_index: u64,
+        heap_len: u64
     )
-        requires heap_len <= buf.length && root < heap_len
-        terminates by fuel
+        requires heap_len <= buf.length && root_index < heap_len
+        terminates by heap_len - root_index
     {
-        match fuel > 0u64 && root <= 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let doubled: u64 = root + root;
-                let left: u64 = doubled + 1u64;
-                match left < heap_len {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_len - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let largest: u64 = match right < heap_len && buf[right] > buf[left] {
-                            true -> right,
-                            _ -> left
-                        };
-                        match buf[largest] > buf[root] {
-                            true -> {
-                                let tmp: u32 = buf[root];
-                                buf[root] = buf[largest];
-                                buf[largest] = tmp;
-                                sift_down_u32(buf, largest, heap_len, fuel - 1u64)
-                            },
-                            _ -> {}
+                        let right_child: u64 = heap_len - (tail_count - 1u64);
+                        match buf[right_child] > buf[left_child] {
+                            true -> right_child,
+                            _ -> left_child
                         }
+                    },
+                    _ -> left_child
+                };
+                transition heap_len - largest_child < heap_len - root_index && buf[largest_child] > buf[root_index] {
+                    true -> {
+                        let tmp: u32 = buf[root_index];
+                        buf[root_index] = buf[largest_child];
+                        buf[largest_child] = tmp;
+                        sift_down_u32(buf, largest_child, heap_len)
                     },
                     _ -> {}
                 }
@@ -312,7 +317,7 @@ public machine collect_sorted_neighbors(
             true -> {},
             _ -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_u32(buf, root, len, 64u64);
+                sift_down_u32(buf, root, len);
                 heapify_u32(buf, len, root)
             }
         }
@@ -332,7 +337,7 @@ public machine collect_sorted_neighbors(
                 let max_elem: u32 = buf[0u64];
                 buf[0u64] = buf[last];
                 buf[last] = max_elem;
-                sift_down_u32(buf, 0u64, last, 64u64);
+                sift_down_u32(buf, 0u64, last);
                 drain_heap_u32(buf, last)
             }
         }
@@ -386,28 +391,33 @@ public machine collect_sorted_neighbors(
 
     machine contains_u32_sorted(
         buf: @[u32],
-        lo: u64,
-        hi: u64,
-        rem: u64,
+        low_index: u64,
+        remaining_span: u64,
         target: u32
     ) -> bool
-        requires lo <= hi && hi <= buf.length
-        terminates by rem
+        requires low_index <= buf.length && remaining_span <= buf.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi && rem > 0u64 {
-            true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let v: u32 = buf[mid];
-                match v == target {
-                    true -> true,
-                    _ ->
-                        match v < target {
-                            true -> contains_u32_sorted(buf, mid + 1u64, hi, rem - 1u64, target),
-                            _ -> contains_u32_sorted(buf, lo, mid, rem - 1u64, target)
+        transition remaining_span == 0u64 {
+            true -> false,
+            _ -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= buf.length - low_index {
+                    false -> false,
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        let v: u32 = buf[mid_index];
+                        match v == target {
+                            true -> true,
+                            _ ->
+                                match v < target {
+                                    true -> contains_u32_sorted(buf, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
+                                    _ -> contains_u32_sorted(buf, low_index, half_span, target)
+                                }
                         }
+                    }
                 }
-            },
-            _ -> false
+            }
         }
     }
 
@@ -447,7 +457,7 @@ public machine collect_sorted_neighbors(
                                         scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, compacted + 1u64)
                                     },
                                     false ->
-                                        match contains_u32_sorted(@out_neighbors[..], 0u64, compacted, 64u64, neighbor) {
+                                        match contains_u32_sorted(@out_neighbors[..], 0u64, compacted, neighbor) {
                                             true -> scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, compacted),
                                             false -> |cb|::OptU64 { some: false, value: compacted }
                                         }
