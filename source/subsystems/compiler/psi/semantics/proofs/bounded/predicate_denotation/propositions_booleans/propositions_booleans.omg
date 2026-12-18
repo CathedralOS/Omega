@@ -42,73 +42,18 @@ public data DiscriminantBranches [copy] {
     one_is_self_id: bool;
 }
 
-machine read_nibble(
-    packed: u64,
-    slot: u64
-) -> u64 {
-    transition slot < 8u64 {
-        true -> {
-            (packed >>(slot * 4u64)) & 15u64
-        },
-        false -> 0u64
-    }
-}
-
-machine write_nibble(
-    packed: u64,
-    slot: u64,
-    val: u64
-) -> u64 {
-    transition slot < 8u64 {
-        true -> {
-            let shift: u64 = slot * 4u64;
-            let clear: u64 = 4294967295u64 ^ (15u64 << shift);
-            (packed & clear) | ((val & 15u64) << shift)
-        },
-        false -> packed
-    }
-}
-
-// 1:1 with `booleans.rs::boolean_eval` over topologically ordered DAG nodes (`left < idx`, `right < idx`).
-machine eval_dag_loop(
-    kinds: [u64; 8],
-    lefts: [u64; 8],
-    rights: [u64; 8],
-    root: u64,
-    idx: u64,
-    res_kind: u64,
-    res_blk: u64,
-    rem: u64
-) -> BoolEvalResult
-    terminates by rem
-{
-    transition rem == 0u64 || idx >= 8u64 || root >= 8u64 {
-        true -> BoolEvalResult { kind: EVAL_UNSUPPORTED, blocked_node: 0u64 },
-        false -> {
-            let k: u64 = kinds[idx];
-            let l: u64 = lefts[idx];
-            let r: u64 = rights[idx];
-            let eval_cur: BoolEvalResult = eval_single_node(k, l, r, idx, res_kind, res_blk);
-            transition idx == root {
-                true -> eval_cur,
-                false -> {
-                    let next_kind: u64 = write_nibble(res_kind, idx, eval_cur.kind);
-                    let next_blk: u64 = write_nibble(res_blk, idx, eval_cur.blocked_node);
-                    eval_dag_loop(kinds, lefts, rights, root, idx + 1u64, next_kind, next_blk, rem - 1u64)
-                }
-            }
-        }
-    }
-}
-
-machine eval_single_node(
+// 1:1 with `booleans.rs::boolean_eval` over arbitrarily many topologically ordered
+// DAG nodes (`left < idx`, `right < idx`), using caller-owned scratch slices.
+machine eval_single_node_slice(
     k: u64,
     l: u64,
     r: u64,
     idx: u64,
-    res_kind: u64,
-    res_blk: u64
-) -> BoolEvalResult {
+    res_kinds: @[u64],
+    res_blks: @[u64]
+) -> BoolEvalResult
+    requires idx < res_kinds.length && idx < res_blks.length
+{
     transition k == NODE_FALSE {
         true -> BoolEvalResult { kind: EVAL_LITERAL_FALSE, blocked_node: 0u64 },
         false -> {
@@ -118,29 +63,29 @@ machine eval_single_node(
                     transition k == NODE_ATOM {
                         true -> BoolEvalResult { kind: EVAL_BLOCKED, blocked_node: idx },
                         false -> {
-                            transition k == NODE_NOT && l < idx && l < 8u64 {
+                            transition k == NODE_NOT && l < idx {
                                 true -> {
-                                    let lk: u64 = read_nibble(res_kind, l);
+                                    let lk: u64 = res_kinds[l];
                                     transition lk == EVAL_LITERAL_FALSE {
                                         true -> BoolEvalResult { kind: EVAL_LITERAL_TRUE, blocked_node: 0u64 },
                                         false -> {
                                             transition lk == EVAL_LITERAL_TRUE {
                                                 true -> BoolEvalResult { kind: EVAL_LITERAL_FALSE, blocked_node: 0u64 },
-                                                false -> BoolEvalResult { kind: lk, blocked_node: read_nibble(res_blk, l) }
+                                                false -> BoolEvalResult { kind: lk, blocked_node: res_blks[l] }
                                             }
                                         }
                                     }
                                 },
                                 false -> {
-                                    transition k == NODE_EQ && l < idx && r < idx && l < 8u64 && r < 8u64 {
+                                    transition k == NODE_EQ && l < idx && r < idx {
                                         true -> {
-                                            let lk: u64 = read_nibble(res_kind, l);
+                                            let lk: u64 = res_kinds[l];
                                             transition lk != EVAL_LITERAL_FALSE && lk != EVAL_LITERAL_TRUE {
-                                                true -> BoolEvalResult { kind: lk, blocked_node: read_nibble(res_blk, l) },
+                                                true -> BoolEvalResult { kind: lk, blocked_node: res_blks[l] },
                                                 false -> {
-                                                    let rk: u64 = read_nibble(res_kind, r);
+                                                    let rk: u64 = res_kinds[r];
                                                     transition rk != EVAL_LITERAL_FALSE && rk != EVAL_LITERAL_TRUE {
-                                                        true -> BoolEvalResult { kind: rk, blocked_node: read_nibble(res_blk, r) },
+                                                        true -> BoolEvalResult { kind: rk, blocked_node: res_blks[r] },
                                                         false -> {
                                                             transition lk == rk {
                                                                 true -> BoolEvalResult { kind: EVAL_LITERAL_TRUE, blocked_node: 0u64 },
@@ -163,13 +108,53 @@ machine eval_single_node(
     }
 }
 
+machine eval_dag_slice_loop(
+    kinds: @[u64],
+    lefts: @[u64],
+    rights: @[u64],
+    root: u64,
+    idx: u64,
+    res_kinds: @mutable [u64],
+    res_blks: @mutable [u64]
+) -> BoolEvalResult
+    requires kinds.length == lefts.length && kinds.length == rights.length
+    requires root < kinds.length && root < res_kinds.length && root < res_blks.length && idx <= root
+    terminates by root - idx
+{
+    let eval_cur: BoolEvalResult = eval_single_node_slice(kinds[idx], lefts[idx], rights[idx], idx, res_kinds, res_blks);
+    transition idx == root {
+        true -> eval_cur,
+        false -> {
+            res_kinds[idx] = eval_cur.kind;
+            res_blks[idx] = eval_cur.blocked_node;
+            eval_dag_slice_loop(kinds, lefts, rights, root, idx + 1u64, res_kinds, res_blks)
+        }
+    }
+}
+
+public machine eval_boolean_expr_slice(
+    kinds: @[u64],
+    lefts: @[u64],
+    rights: @[u64],
+    root: u64,
+    res_kinds: @mutable [u64],
+    res_blks: @mutable [u64]
+) -> BoolEvalResult {
+    transition kinds.length != lefts.length || kinds.length != rights.length || root >= kinds.length || root >= res_kinds.length || root >= res_blks.length {
+        true -> BoolEvalResult { kind: EVAL_UNSUPPORTED, blocked_node: 0u64 },
+        false -> eval_dag_slice_loop(kinds, lefts, rights, root, 0u64, res_kinds, res_blks)
+    }
+}
+
 public machine eval_boolean_expr(
     kinds: [u64; 8],
     lefts: [u64; 8],
     rights: [u64; 8],
     root: u64
 ) -> BoolEvalResult {
-    eval_dag_loop(kinds, lefts, rights, root, 0u64, 0u64, 0u64, 8u64)
+    mutable res_kinds: [u64; 8] = zero_value::<[u64; 8]>();
+    mutable res_blks: [u64; 8] = zero_value::<[u64; 8]>();
+    eval_boolean_expr_slice(@kinds[..], @lefts[..], @rights[..], root, @mutable res_kinds[..], @mutable res_blks[..])
 }
 
 // 1:1 with `booleans.rs::boolean_negation_to_complement` classification.
@@ -239,7 +224,7 @@ public machine rewrite_variable_index(
     depth: u64,
     is_binder_mode: bool
 ) -> u64 {
-    transition is_binder_mode && var_idx >= depth && var_idx < 1000000u64 {
+    transition is_binder_mode && var_idx >= depth && var_idx < 18446744073709551615u64 {
         true -> {
             var_idx + 1u64
         },
