@@ -312,41 +312,40 @@ machine lookup_package_witness_scope(
     witness_symbol_slot: u32,
     opening_state_slot: u32
 ) -> bool {
-    let start_index: u64 = lower_bound(
-        sorted_witness_scopes,
-        declared_owner_slot,
-        witness_symbol_slot,
-        0u64,
-        sorted_witness_scopes.length,
-        sorted_witness_scopes.length
-    );
-    let bounded_start: u64 = match start_index <= sorted_witness_scopes.length {
-        true -> start_index,
-        false -> sorted_witness_scopes.length
-    };
+    let bounded_start: u64 = lower_bound(sorted_witness_scopes, declared_owner_slot, witness_symbol_slot, 0u64, sorted_witness_scopes.length);
     scan_matches(sorted_witness_scopes, declared_owner_slot, witness_symbol_slot, opening_state_slot, bounded_start)
 
     machine lower_bound(
         rows: @[PackageWitnessScopeRow],
         target_owner: u32,
         target_witness: u32,
-        low: u64,
-        high: u64,
-        remaining_steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        terminates by remaining_steps
+        requires low_index <= rows.length
+        requires remaining_span <= rows.length - low_index
+        ensures result <= rows.length
+        terminates by remaining_span
     {
-        transition low >= high || remaining_steps == 0u64 {
-            true -> low,
+        transition remaining_span == 0u64 {
+            true -> low_index,
             false -> {
-                let midpoint: u64 = low + ((high - low) / 2u64);
-                transition midpoint >= rows.length {
-                    true -> low,
-                    false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span <= rows.length - low_index {
+                    false -> low_index,
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
                         let row: PackageWitnessScopeRow = rows[midpoint];
                         transition witness_scope_key_is_less(row.declared_owner_slot, row.witness_symbol_slot, target_owner, target_witness) {
-                            true -> lower_bound(rows, target_owner, target_witness, midpoint + 1u64, high, remaining_steps - 1u64),
-                            false -> lower_bound(rows, target_owner, target_witness, low, midpoint, remaining_steps - 1u64)
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                let next_span: u64 = (remaining_span - half_span) - 1u64;
+                                match next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
+                                    true -> lower_bound(rows, target_owner, target_witness, next_low, next_span),
+                                    false -> next_low
+                                }
+                            },
+                            false -> lower_bound(rows, target_owner, target_witness, low_index, half_span)
                         }
                     }
                 }
@@ -907,7 +906,7 @@ public machine dedup_callable_declaration(
     source_span_hash: u64,
     declaration_digest: u64
 ) -> CallableDedupResult {
-    let position: u64 = lower_bound(sorted_callables, purpose, identity_hash, 0u64, sorted_callables.length, sorted_callables.length);
+    let position: u64 = lower_bound(sorted_callables, purpose, identity_hash, 0u64, sorted_callables.length);
     transition position >= sorted_callables.length {
         true -> CallableDedupResult {
                 status: DECL_OK,
@@ -951,23 +950,32 @@ public machine dedup_callable_declaration(
         entries: @[CallableDeclarationEntry],
         target_purpose: u32,
         target_identity: u64,
-        low: u64,
-        high: u64,
-        remaining_steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        terminates by remaining_steps
+        requires low_index <= entries.length
+        requires remaining_span <= entries.length - low_index
+        terminates by remaining_span
     {
-        transition low >= high || remaining_steps == 0u64 {
-            true -> low,
+        transition remaining_span == 0u64 {
+            true -> low_index,
             false -> {
-                let midpoint: u64 = low + ((high - low) / 2u64);
-                transition midpoint >= entries.length {
-                    true -> low,
-                    false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span <= entries.length - low_index {
+                    false -> low_index,
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
                         let entry: CallableDeclarationEntry = entries[midpoint];
                         transition callable_key_is_less(entry.purpose, entry.identity_hash, target_purpose, target_identity) {
-                            true -> lower_bound(entries, target_purpose, target_identity, midpoint + 1u64, high, remaining_steps - 1u64),
-                            false -> lower_bound(entries, target_purpose, target_identity, low, midpoint, remaining_steps - 1u64)
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                let next_span: u64 = (remaining_span - half_span) - 1u64;
+                                match next_low <= entries.length && next_span <= entries.length - next_low && next_span < remaining_span {
+                                    true -> lower_bound(entries, target_purpose, target_identity, next_low, next_span),
+                                    false -> next_low
+                                }
+                            },
+                            false -> lower_bound(entries, target_purpose, target_identity, low_index, half_span)
                         }
                     }
                 }

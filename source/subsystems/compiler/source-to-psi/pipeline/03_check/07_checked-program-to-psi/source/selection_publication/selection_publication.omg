@@ -236,18 +236,21 @@ public machine written_declaration(
 machine bsearch_span(
     sources: @[DeclSpanEntry],
     decl_id: u64,
-    lo: u64,
-    hi: u64,
-    rem: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> SpanLookupResult
-    requires lo <= hi && hi <= sources.length
-    terminates by rem
+    requires low_index <= sources.length
+    requires remaining_span <= sources.length - low_index
+    terminates by remaining_span
 {
-    transition lo < hi && rem > 0u64 {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            transition mid >= lo && mid < hi {
+    transition remaining_span == 0u64 {
+        true -> SpanLookupResult { found: false, span_start: 0u64, span_len: 0u64 },
+        _ -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= sources.length - low_index {
+                false -> SpanLookupResult { found: false, span_start: 0u64, span_len: 0u64 },
                 true -> {
+                    let mid: u64 = low_index + half_span;
                     let row: DeclSpanEntry = sources[mid];
                     match row.declaration_id == decl_id {
                         true -> SpanLookupResult {
@@ -257,15 +260,20 @@ machine bsearch_span(
                             },
                         _ ->
                             match row.declaration_id < decl_id {
-                                true -> bsearch_span(sources, decl_id, mid + 1u64, hi, rem - 1u64),
-                                _ -> bsearch_span(sources, decl_id, lo, mid, rem - 1u64)
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = (remaining_span - half_span) - 1u64;
+                                    match next_low <= sources.length && next_span <= sources.length - next_low && next_span < remaining_span {
+                                        true -> bsearch_span(sources, decl_id, next_low, next_span),
+                                        false -> SpanLookupResult { found: false, span_start: 0u64, span_len: 0u64 }
+                                    }
+                                },
+                                _ -> bsearch_span(sources, decl_id, low_index, half_span)
                             }
                     }
-                },
-                _ -> SpanLookupResult { found: false, span_start: 0u64, span_len: 0u64 }
+                }
             }
-        },
-        _ -> SpanLookupResult { found: false, span_start: 0u64, span_len: 0u64 }
+        }
     }
 }
 
@@ -285,13 +293,13 @@ public machine lookup_source_span(
                                 span_start: row.span_start,
                                 span_len: row.span_len
                             },
-                        _ -> bsearch_span(sources, decl_id, 0u64, sources.length, 64u64)
+                        _ -> bsearch_span(sources, decl_id, 0u64, sources.length)
                     }
                 },
-                _ -> bsearch_span(sources, decl_id, 0u64, sources.length, 64u64)
+                _ -> bsearch_span(sources, decl_id, 0u64, sources.length)
             }
         },
-        _ -> bsearch_span(sources, decl_id, 0u64, sources.length, 64u64)
+        _ -> bsearch_span(sources, decl_id, 0u64, sources.length)
     }
 }
 
