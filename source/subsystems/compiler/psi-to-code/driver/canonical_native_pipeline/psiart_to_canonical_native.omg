@@ -427,7 +427,6 @@ machine lower_one_scalar_op(
             let start: u64 = out_input.arguments.count;
             transition {
                 arg_start > arguments.length || op.argument_count > arguments.length - arg_start -> failed_scalar_op(dest_cursor),
-                op.record_result.place != 0 && !|record_fields|::bind_result(locals, op.record_result, op.result.id) -> failed_scalar_op(dest_cursor),
                 dest_cursor >= OP_CAPACITY || start > out_input.arguments.values.length || arg_count > out_input.arguments.values.length - start || arg_count > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS ->
                     failed_scalar_op(dest_cursor),
                 _ -> {
@@ -465,7 +464,16 @@ machine lower_one_scalar_op(
                                 arguments: |abstract_ir|::CallArgumentSpan { start: start, count: arg_count },
                                 ..
                             };
-                            ScalarOpEmitOutcome { ok: true, next_dest: call_at + 1u64 }
+                            mutable next: u64 = call_at + 1;
+                            let bound: bool = |record_fields|::bind_result(
+                                locals,
+                                op.record_result,
+                                res_id,
+                                in_entry_chain,
+                                @mutable out_input.operations[..],
+                                @mutable next
+                            );
+                            ScalarOpEmitOutcome { ok: bound, next_dest: next }
                         }
                     }
                 }
