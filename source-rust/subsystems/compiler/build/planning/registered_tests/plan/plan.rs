@@ -116,6 +116,7 @@ struct CompiledSideTableTest {
     psi: source_compiler::PublishedPsi,
     behavior_exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
     has_target_entry_contract: bool, // False when compiled as direct portable Psi without a target entry contract.
+    product: Option<Arc<source_compiler::compile_product::SideTableCompiledProduct>>, // Retained so test cohorts inherit Product native bindings and suppliers.
 }
 
 fn compile_side_table_tests(
@@ -175,6 +176,7 @@ fn compile_side_table_tests(
             psi: compiled.psi,
             behavior_exclusions: compiled.behavior_exclusions,
             has_target_entry_contract: compiled.has_target_entry_contract,
+            product: None,
         });
     }
     // Preserve the exact declaration selected by discovery for every root.
@@ -206,10 +208,11 @@ fn compile_side_table_tests(
             )]);
         }
         return Ok(CompiledSideTableTest {
-            entries: compiled.test_entries,
-            psi: compiled.psi,
-            behavior_exclusions: compiled.behavior_exclusions,
+            entries: compiled.test_entries.clone(),
+            psi: Arc::clone(&compiled.psi),
+            behavior_exclusions: compiled.behavior_exclusions.clone(),
             has_target_entry_contract: true,
+            product: Some(Arc::new(compiled)),
         });
     }
     match source_compiler::SideTablePipelineRequest::compile_stage_product(
@@ -221,9 +224,10 @@ fn compile_side_table_tests(
         Ok(compiled) if side_table_test_product_ready(&compiled, target) => {
             return Ok(CompiledSideTableTest {
                 entries: Vec::new(),
-                psi: compiled.psi,
-                behavior_exclusions: compiled.behavior_exclusions,
+                psi: Arc::clone(&compiled.psi),
+                behavior_exclusions: compiled.behavior_exclusions.clone(),
                 has_target_entry_contract: true,
+                product: Some(Arc::new(compiled)),
             });
         }
         Ok(_) => {}
@@ -263,6 +267,7 @@ fn compile_side_table_tests(
         psi: Arc::new(sealed),
         behavior_exclusions: Vec::new(),
         has_target_entry_contract: false,
+        product: None,
     })
 }
 
@@ -539,13 +544,21 @@ impl PlannedTest {
                     Arc::new(Ok(None)),
                 ));
             }
-            let program = authorize_side_table_test_program(
-                stage,
-                target,
-                assumptions,
-                authorized,
-                &compiled.behavior_exclusions,
-            )?;
+            let program = match compiled.product {
+                Some(product) => stage.published_side_table_program(
+                    target,
+                    product,
+                    stage.source().product.subject,
+                    assumptions.to_vec(),
+                )?,
+                None => authorize_side_table_test_program(
+                    stage,
+                    target,
+                    assumptions,
+                    authorized,
+                    &compiled.behavior_exclusions,
+                )?,
+            };
             let started = Instant::now();
             let mut timings = Default::default();
             let mut layouts = None;
@@ -709,13 +722,21 @@ impl PlannedTest {
                     bindings: String::from("direct portable Psi"),
                 });
             }
-            let program = authorize_side_table_test_program(
-                stage,
-                target,
-                assumptions,
-                authorized,
-                &compiled.behavior_exclusions,
-            )?;
+            let program = match compiled.product {
+                Some(product) => stage.published_side_table_program(
+                    target,
+                    product,
+                    stage.source().product.subject,
+                    assumptions.to_vec(),
+                )?,
+                None => authorize_side_table_test_program(
+                    stage,
+                    target,
+                    assumptions,
+                    authorized,
+                    &compiled.behavior_exclusions,
+                )?,
+            };
             let request = match compile_native {
                 true => CompileRequest::Native {
                     program,

@@ -127,6 +127,33 @@ impl NativeLayoutCatalog {
         });
     }
 
+    /// Upgrades an existing natural layout row to a target-layout application,
+    /// preserving its declared field roster and attaching the per-target
+    /// native layout realizations.
+    pub fn set_target_layout(
+        &mut self,
+        record: StructuralTypeId,
+        data_identity: TerminalIdentityIndex,
+        policy_identity: TerminalIdentityIndex,
+        semantic_identity: TerminalIdentityIndex,
+        realizations: impl IntoIterator<Item = NativeLayoutRealization>,
+    ) -> bool {
+        let Some(handle) = self
+            .records
+            .iter()
+            .find_map(|(handle, entry)| (entry.record == record).then_some(handle))
+        else {
+            return false;
+        };
+        let realizations = self.realizations.insert_many(realizations);
+        let existing = self.records.get_mut(handle);
+        existing.data_identity = data_identity;
+        existing.policy_identity = policy_identity;
+        existing.semantic_identity = semantic_identity;
+        existing.realizations = realizations;
+        true
+    }
+
     pub fn for_target(
         &self,
         record: &NativeRecordLayout,
@@ -152,5 +179,77 @@ impl NativeLayoutCatalog {
             return Err("native layout has multiple realizations for the selected target".into());
         }
         Ok(Some(result))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TerminalIdentityTableBuilder;
+
+    #[test]
+    fn set_target_layout_upgrades_natural_record_and_rejects_unknown_record() {
+        let mut names = TerminalIdentityTableBuilder::default();
+        let data_id = names.intern("Stat");
+        let policy_id = names.intern("LinuxStatLayout");
+        let record_id = StructuralTypeId::new(1).expect("record id");
+        let missing_id = StructuralTypeId::new(2).expect("missing record id");
+        let field_id = StructuralFieldId::new(1).expect("field id");
+
+        let mut catalog = NativeLayoutCatalog::default();
+        catalog.insert(
+            record_id,
+            TerminalIdentityIndex::ABSENT,
+            TerminalIdentityIndex::ABSENT,
+            TerminalIdentityIndex::ABSENT,
+            [NativeLayoutFieldIdentity {
+                field: field_id,
+                declaration_identity: TerminalIdentityIndex::ABSENT,
+            }],
+            [],
+        );
+
+        let realization = NativeLayoutRealization {
+            target: Some(TargetLayoutInput {
+                target: "linux_x86_64".to_owned(),
+                pointer_size: 8,
+                pointer_alignment: 8,
+                case_tag_size: 4,
+                case_tag_alignment: 4,
+                little_endian: true,
+            }),
+            report: NativeLayoutPlanReport {
+                layout: layout_plans::LayoutPlanReport {
+                    schema_report_fingerprint: 0,
+                    entries: Vec::new(),
+                    offsets: None,
+                    size: Some(144),
+                    align: 8,
+                },
+                private_callback_demands: Vec::new(),
+            },
+        };
+
+        assert!(catalog.set_target_layout(
+            record_id,
+            data_id,
+            policy_id,
+            data_id,
+            [realization.clone()],
+        ));
+        assert!(
+            !catalog.set_target_layout(missing_id, data_id, policy_id, data_id, [realization],)
+        );
+
+        let upgraded = catalog.record(record_id).expect("upgraded record");
+        assert_eq!(upgraded.data_identity, data_id);
+        assert_eq!(upgraded.policy_identity, policy_id);
+        assert_eq!(catalog.fields(upgraded).unwrap().len(), 1);
+        let selected = catalog
+            .for_target(upgraded, "linux_x86_64")
+            .unwrap()
+            .expect("linux_x86_64 realization");
+        assert_eq!(selected.report.layout.size, Some(144));
+        assert_eq!(selected.report.layout.align, 8);
     }
 }

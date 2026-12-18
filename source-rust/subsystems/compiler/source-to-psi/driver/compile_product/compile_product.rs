@@ -880,30 +880,23 @@ fn compile_product(
     )
 }
 
-// The resolver retains one edge per Product alias. Process each selected
-// source once, including imported modules which themselves have imports.
-fn select_product_imports(
-    selected: &mut [bool],
-    mut worklist: Vec<source_text::SourceId>,
-    aliases: &[(source_text::SourceId, String, source_text::SourceId)],
-) {
-    let mut edges: Vec<_> = aliases
-        .iter()
-        .map(|(author, _, target)| (author.0, target.0))
-        .collect();
-    edges.sort_unstable();
-    while let Some(importer) = worklist.pop() {
-        let first = edges.partition_point(|&(author, _)| author < importer.0);
-        for &(author, target) in &edges[first..] {
-            if author != importer.0 {
-                break;
-            }
-            if !selected[target] {
-                selected[target] = true;
-                worklist.push(source_text::SourceId(target));
-            }
-        }
-    }
+// Subject-owned Product files: for explicit package review, retain all User
+// Product files in the selected graph; otherwise restrict root and unselected
+// conformance seeding to files owned by the current subject so uncalled
+// dependency helpers and cross-target dependency providers stay out of the
+// lowering worklist unless actually reached.
+fn is_subject_root_file(
+    file: &source_admission::SourceFile,
+    subject: Option<semantic_vocabulary::PackageKeyIdentity>,
+    review_all: bool,
+) -> bool {
+    file.origin == source_admission::SourceOrigin::User
+        && file.dependency_scope == source_provenance::DependencyScope::Product
+        && (review_all
+            || match subject {
+                Some(package) => file.package_identity == Some(package),
+                None => file.package_identity.is_none(),
+            })
 }
 
 // Published service parents already contain the transitive closure. Require
@@ -1464,38 +1457,19 @@ fn compile_product_for_extent_target(
         opaque_representations: &opaque_representations,
     };
     let mut entry_specialization = entry_specialization;
-    let ordinary_package = review_declarations.is_none()
-        && entry_specialization.is_none()
-        && source.product.subject.is_some()
-        && prepared_product.policy.native_export_machines.is_empty();
-    let files = &source.parsed.files;
-    let mut selected = vec![!ordinary_package; files.len()];
-    if ordinary_package {
-        let mut worklist = Vec::new();
-        for file in files.selected_files() {
-            if file.package_identity == source.product.subject {
-                selected[file.source_id.0] = true;
-                worklist.push(file.source_id);
-            }
-        }
-        select_product_imports(&mut selected, worklist, &typed.resolved.product_aliases);
-    }
-    if review_declarations.is_some()
+    let review_all = review_declarations.is_some();
+    if review_all
         || (entry_specialization.is_none()
             && prepared_product.policy.native_export_machines.is_empty())
     {
         // Ordinary declaration products own roots only in their selected
-        // subject. Dependency machines enter through imports and calls.
+        // subject. Dependency machines enter through calls and selected providers.
         // Explicit package review retains the entire selected graph.
         let user_product_sources: Vec<source_text::SourceId> = source
             .parsed
             .files
             .selected_files()
-            .filter(|file| {
-                selected[file.source_id.0]
-                    && file.origin == source_admission::SourceOrigin::User
-                    && file.dependency_scope == source_provenance::DependencyScope::Product
-            })
+            .filter(|file| is_subject_root_file(file, source.product.subject, review_all))
             .map(|file| file.source_id)
             .collect();
         if !user_product_sources.is_empty() {
@@ -1704,11 +1678,11 @@ fn compile_product_for_extent_target(
             continue;
         }
         let source_id = conformance.trait_name.source_span().source_id;
-        let is_user_product = source.parsed.files.get(source_id).is_some_and(|file| {
-            selected[file.source_id.0]
-                && file.origin == source_admission::SourceOrigin::User
-                && file.dependency_scope == source_provenance::DependencyScope::Product
-        });
+        let is_user_product = source
+            .parsed
+            .files
+            .get(source_id)
+            .is_some_and(|file| is_subject_root_file(file, source.product.subject, review_all));
         if !is_user_product {
             continue;
         }
@@ -3206,21 +3180,46 @@ mod tests {
     };
 
     #[test]
-    fn product_imports_follow_transitive_aliases_without_selecting_siblings() {
-        use source_text::SourceId;
-        let edges = [
-            (SourceId(1), "inner".into(), SourceId(2)),
-            (SourceId(0), "outer".into(), SourceId(1)),
-            (SourceId(2), "cycle".into(), SourceId(1)),
-        ];
-        for (aliases, expected) in [
-            (&edges[..], [true, true, true, false]),
-            (&edges[..1], [true, false, false, false]),
-        ] {
-            let mut selected = [true, false, false, false];
-            select_product_imports(&mut selected, vec![SourceId(0)], aliases);
-            assert_eq!(selected, expected);
-        }
+    fn subject_root_file_excludes_dependency_packages_unless_reviewing_all() {
+        let mut files = crate::source_inputs::SourceMap::default();
+        let subject_pkg = PackageKeyIdentity::from_digest([1u8; 32]).expect("subject digest");
+        let dependency_pkg = PackageKeyIdentity::from_digest([2u8; 32]).expect("dependency digest");
+        let subject_id = files
+            .add_with_metadata(
+                std::path::PathBuf::from("subject.omg"),
+                String::new(),
+                std::path::PathBuf::from("."),
+                Some(subject_pkg),
+                source_admission::SourceOrigin::User,
+            )
+            .source_id;
+        let dep_id = files
+            .add_with_metadata(
+                std::path::PathBuf::from("dep.omg"),
+                String::new(),
+                std::path::PathBuf::from("."),
+                Some(dependency_pkg),
+                source_admission::SourceOrigin::User,
+            )
+            .source_id;
+        let anon_id = files
+            .add_with_metadata(
+                std::path::PathBuf::from("anon.omg"),
+                String::new(),
+                std::path::PathBuf::from("."),
+                None,
+                source_admission::SourceOrigin::User,
+            )
+            .source_id;
+        let subject_file = files.get(subject_id).unwrap();
+        let dep_file = files.get(dep_id).unwrap();
+        let anon_file = files.get(anon_id).unwrap();
+
+        assert!(is_subject_root_file(subject_file, Some(subject_pkg), false));
+        assert!(!is_subject_root_file(dep_file, Some(subject_pkg), false));
+        assert!(is_subject_root_file(dep_file, Some(subject_pkg), true));
+        assert!(is_subject_root_file(anon_file, None, false));
+        assert!(!is_subject_root_file(dep_file, None, false));
     }
 
     #[test]
