@@ -26,3 +26,50 @@ public machine cleanup_passes_fuse_compare_zero_branches_block(
 ) -> bool {
     |cb|::fuse_compare_zero_branches_block(block, vreg_classes, expected_class)
 }
+
+public machine cleanup_passes_fuse_compare_zero_branches_slice(
+    header: @mutable |cb|::CmpBranchBlockHeader,
+    instructions: @[|cb|::CmpBranchInstruction],
+    vreg_classes: @[u16],
+    expected_class: u16
+) -> bool {
+    |cb|::fuse_compare_zero_branches_slice(header, instructions, vreg_classes, expected_class)
+}
+
+public machine cleanup_passes_split_x86_tbl_u8x16_csr_into(
+    blocks: @mutable [|cb|::TblBlockCsr],
+    insts: @mutable [|cb|::TblInstruction],
+    entry_block_index: u64,
+    vregs: @[|cb|::TblVregMeta],
+    next_instruction_id: u32,
+    next_vreg_id: u32,
+    const_gprs: @mutable [|cb|::ConstGprEntry],
+    def_sites: @mutable [|cb|::DefSiteInfo],
+    tbl_index_used: @mutable [bool],
+    already_sanitized: @mutable [bool],
+    low_nibbles: @mutable [bool],
+    widening_masks: @mutable [bool],
+    planned_per_block: @mutable [u64],
+    sanitized_map_valid: @mutable [bool],
+    sanitized_map_vreg: @mutable [u32],
+    insertions: @mutable [|cb|::InsertionItem]
+) -> |cb|::SplitTblResult {
+    |cb|::split_x86_tbl_u8x16_csr_into(
+        blocks,
+        insts,
+        entry_block_index,
+        vregs,
+        next_instruction_id,
+        next_vreg_id,
+        const_gprs,
+        def_sites,
+        tbl_index_used,
+        already_sanitized,
+        low_nibbles,
+        widening_masks,
+        planned_per_block,
+        sanitized_map_valid,
+        sanitized_map_vreg,
+        insertions
+    )
+}
