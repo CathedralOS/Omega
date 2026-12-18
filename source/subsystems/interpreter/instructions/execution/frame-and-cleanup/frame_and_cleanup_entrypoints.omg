@@ -59,6 +59,50 @@ public machine get_frame_slot(
     |fs|::get_frame_slot(st, home)
 }
 
+public machine new_frame_store_state(
+) -> |fs|::FrameStoreState {
+    |fs|::new_frame_store_state()
+}
+
+public machine init_frame_slots_slice(
+    slots: @mutable [|fs|::FrameSlot]
+) {
+    |fs|::init_frame_slots_slice(slots)
+}
+
+public machine push_frame_slice(
+    state: |fs|::FrameStoreState,
+    slots: @mutable [|fs|::FrameSlot],
+    caller_tag: u64
+) -> |fs|::PushSliceResult {
+    |fs|::push_frame_slice(state, slots, caller_tag)
+}
+
+public machine pop_frame_slice(
+    state: |fs|::FrameStoreState,
+    slots: @mutable [|fs|::FrameSlot]
+) -> |fs|::PopSliceResult {
+    |fs|::pop_frame_slice(state, slots)
+}
+
+public machine park_frames_slice(
+    state: |fs|::FrameStoreState,
+    slots: @mutable [|fs|::FrameSlot],
+    root: u64,
+    leaf_tag: u64
+) -> |fs|::ParkSliceResult {
+    |fs|::park_frames_slice(state, slots, root, leaf_tag)
+}
+
+public machine enter_parked_frames_slice(
+    state: |fs|::FrameStoreState,
+    slots: @mutable [|fs|::FrameSlot],
+    caller_tag: u64,
+    parked: |fs|::ParkedFrames
+) -> |fs|::PopSliceResult {
+    |fs|::enter_parked_frames_slice(state, slots, caller_tag, parked)
+}
+
 public machine encode_spill_scalar(
     kind: u8,
     bit_width: u64,

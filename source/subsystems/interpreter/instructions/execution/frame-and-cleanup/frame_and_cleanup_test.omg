@@ -163,3 +163,68 @@ public machine test_unified_frame_and_cleanup_entrypoints()
     assert_true(dec.ok && dec.bits == 0x12345678u64);
     assert_true(!|entry|::encode_spill_scalar(99u8, 64u64, 1u64).should_spill);
 }
+
+machine push_n_frames(
+    state: |fs|::FrameStoreState,
+    slots: @mutable [|fs|::FrameSlot],
+    step_index: u64,
+    push_count: u64,
+    tag_base: u64
+) -> |fs|::FrameStoreState
+    requires step_index <= push_count
+    requires push_count <= 32u64
+    requires tag_base <= 10000u64
+    terminates by push_count - step_index
+    crashes? Trap
+{
+    transition step_index < push_count {
+        false -> state,
+        true -> {
+            let pushed: |fs|::PushSliceResult = |entry|::push_frame_slice(state, slots, tag_base + step_index);
+            assert_true(pushed.ok);
+            push_n_frames(pushed.state, slots, step_index + 1u64, push_count, tag_base)
+        }
+    }
+}
+
+public machine test_frame_store_unbounded_slices()
+    satisfies InterpreterFrameAndCleanupTests::run
+    crashes? Trap
+{
+    // 16-slot frame store (> legacy MAX_FRAMES = 8): push 13 frames (slots 0..=13 active, len=14).
+    mutable slots_16: [|fs|::FrameSlot; 16];
+    |entry|::init_frame_slots_slice(@mutable slots_16[..]);
+    let state_0: |fs|::FrameStoreState = |entry|::new_frame_store_state();
+    let state_1: |fs|::FrameStoreState = push_n_frames(state_0, @mutable slots_16[..], 0u64, 13u64, 100u64);
+    assert_true(state_1.len == 14u64 && state_1.current == 13u64);
+
+    // Pop 2 frames and re-push 2 frames -> reuses free-list slots without growing len.
+    let pop_1: |fs|::PopSliceResult = |entry|::pop_frame_slice(state_1, @mutable slots_16[..]);
+    assert_true(pop_1.ok && pop_1.saved_tag == 112u64 && pop_1.state.current == 12u64);
+    let pop_2: |fs|::PopSliceResult = |entry|::pop_frame_slice(pop_1.state, @mutable slots_16[..]);
+    assert_true(pop_2.ok && pop_2.saved_tag == 111u64 && pop_2.state.current == 11u64);
+    let state_reused: |fs|::FrameStoreState = push_n_frames(pop_2.state, @mutable slots_16[..], 0u64, 2u64, 200u64);
+    assert_true(state_reused.len == 14u64 && state_reused.current == 13u64);
+
+    // Park deep sub-chain [root=6..=leaf=13], run host frames on slots 14 & 15, then re-enter parked chain.
+    let parked: |fs|::ParkSliceResult = |entry|::park_frames_slice(state_reused, @mutable slots_16[..], 6u64, 777u64);
+    assert_true(parked.ok && parked.outer_tag == 105u64 && parked.state.current == 5u64);
+    assert_true(parked.parked.root == 6u64 && parked.parked.leaf == 13u64);
+
+    // Push 2 more host frames (filling slots 14 and 15 to full capacity 16).
+    let full_state: |fs|::FrameStoreState = push_n_frames(parked.state, @mutable slots_16[..], 0u64, 2u64, 300u64);
+    assert_true(full_state.len == 16u64 && full_state.current == 15u64);
+
+    // Negative twin: pushing a 17th frame into a 16-slot slice fails closed.
+    let overflow_push: |fs|::PushSliceResult = |entry|::push_frame_slice(full_state, @mutable slots_16[..], 999u64);
+    assert_true(!overflow_push.ok && overflow_push.state.len == 16u64);
+
+    // Re-enter parked chain [6..=13] from current slot 15.
+    let entered: |fs|::PopSliceResult = |entry|::enter_parked_frames_slice(full_state, @mutable slots_16[..], 888u64, parked.parked);
+    assert_true(entered.ok && entered.saved_tag == 777u64 && entered.state.current == 13u64);
+    assert_true(|fs|::get_frame_slot_slice(@slots_16[..], 15u64).saved_tag == 888u64);
+
+    // Negative twin: re-entering already-attached chain fails closed.
+    let bad_reenter: |fs|::PopSliceResult = |entry|::enter_parked_frames_slice(entered.state, @mutable slots_16[..], 999u64, parked.parked);
+    assert_true(!bad_reenter.ok);
+}
