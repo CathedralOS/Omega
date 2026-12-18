@@ -1,0 +1,300 @@
+use encoding.omg as enc;
+use binding.omg as bnd;
+use isa_riscv64_entrypoints.omg as entry;
+
+public trait IsaRiscv64Tests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_rv64im_and_rv64fd_instruction_encodings()
+    satisfies IsaRiscv64Tests::run
+    crashes? Trap
+{
+    // RV64IM ALU words (rd=a0=10, rs1=a1=11, rs2=a2=12).
+    require_true(|entry|::riscv64_binary_word(|enc|::ALU_ADD, |enc|::RV_A0, 11u8, 12u8) == 12944691u32);
+    require_true(|entry|::riscv64_binary_word(|enc|::ALU_SUB, |enc|::RV_A0, 11u8, 12u8) == 1086686515u32);
+    require_true(|entry|::riscv64_binary_word(|enc|::ALU_MUL, |enc|::RV_A0, 11u8, 12u8) == 46499123u32);
+    require_true(|entry|::riscv64_binary_word(|enc|::ALU_DIV, |enc|::RV_A0, 11u8, 12u8) == 46515507u32);
+    require_true(|entry|::riscv64_binary_word(|enc|::ALU_DIVU, |enc|::RV_A0, 11u8, 12u8) == 46519603u32);
+    require_true(|entry|::riscv64_binary_word(|enc|::ALU_REM, |enc|::RV_A0, 11u8, 12u8) == 46523699u32);
+    require_true(|entry|::riscv64_binary_word(|enc|::ALU_REMU, |enc|::RV_A0, 11u8, 12u8) == 46527795u32);
+    require_true(|entry|::riscv64_binary_word(|enc|::ALU_SRA, |enc|::RV_A0, 11u8, 12u8) == 1086706995u32);
+    require_true(|entry|::riscv64_binary_word(|enc|::ALU_SLL, |enc|::RV_A0, 11u8, 12u8) == 12948787u32);
+    require_true(|entry|::riscv64_binary_word(|enc|::ALU_XOR, |enc|::RV_A0, 11u8, 12u8) == 12961075u32);
+    require_true(|entry|::riscv64_binary_word(|enc|::ALU_OR, |enc|::RV_A0, 11u8, 12u8) == 12969267u32);
+    require_true(|entry|::riscv64_binary_word(|enc|::ALU_AND, |enc|::RV_A0, 11u8, 12u8) == 12973363u32);
+
+    // Load/store/control words.
+    require_true(|enc|::rv_load(|enc|::ACCESS_DOUBLE, |enc|::RV_A0, |enc|::RV_SP, -8i64) == 4286657795u32);
+    require_true(|enc|::rv_store(|enc|::ACCESS_DOUBLE, |enc|::RV_SP, |enc|::RV_A0, -8i64) == 4271979555u32);
+    require_true(|enc|::rv_load(|enc|::ACCESS_BYTE, |enc|::RV_A0, |enc|::RV_SP, 0i64) == 83203u32);
+    require_true(|enc|::rv_store(|enc|::ACCESS_BYTE, |enc|::RV_SP, |enc|::RV_A0, 0i64) == 10551331u32);
+    require_true(|enc|::rv_return_word() == 32871u32);
+    require_true(|enc|::rv_ecall_word() == 115u32);
+
+    // RV64FD float encodings.
+    require_true(|entry|::riscv64_float_binary_word(|enc|::FP_SINGLE, |enc|::FP_BIN_ADD, |enc|::RM_NEAREST_EVEN, |enc|::RV_FA0, 11u8, 12u8) == 12944723u32);
+    require_true(|entry|::riscv64_float_binary_word(|enc|::FP_DOUBLE, |enc|::FP_BIN_ADD, |enc|::RM_NEAREST_EVEN, |enc|::RV_FA0, 11u8, 12u8) == 46499155u32);
+    require_true(|entry|::riscv64_float_binary_word(|enc|::FP_DOUBLE, |enc|::FP_BIN_SUB, |enc|::RM_NEAREST_EVEN, |enc|::RV_FA0, 11u8, 12u8) == 180716883u32);
+    require_true(|entry|::riscv64_float_binary_word(|enc|::FP_DOUBLE, |enc|::FP_BIN_MUL, |enc|::RM_NEAREST_EVEN, |enc|::RV_FA0, 11u8, 12u8) == 314934611u32);
+    require_true(|entry|::riscv64_float_binary_word(|enc|::FP_DOUBLE, |enc|::FP_BIN_DIV, |enc|::RM_NEAREST_EVEN, |enc|::RV_FA0, 11u8, 12u8) == 449152339u32);
+    require_true(|enc|::rv_float_sqrt(|enc|::FP_DOUBLE, |enc|::RM_NEAREST_EVEN, |enc|::RV_FA0, 11u8) == 1510311251u32);
+    require_true(|enc|::rv_float_fma(|enc|::FP_DOUBLE, |enc|::RM_NEAREST_EVEN, |enc|::RV_FA0, 11u8, 12u8, 13u8) == 1791329603u32);
+    require_true(|enc|::rv_float_compare(|enc|::FP_DOUBLE, |enc|::FP_CMP_EQ, |enc|::RV_A0, 11u8, 12u8) == 2730861907u32);
+    require_true(|enc|::rv_float_compare(|enc|::FP_DOUBLE, |enc|::FP_CMP_LT, |enc|::RV_A0, 11u8, 12u8) == 2730857811u32);
+    require_true(|enc|::rv_float_compare(|enc|::FP_DOUBLE, |enc|::FP_CMP_LE, |enc|::RV_A0, 11u8, 12u8) == 2730853715u32);
+    require_true(|enc|::rv_float_classify(|enc|::FP_DOUBLE, |enc|::RV_A0, 11u8) == 3792016723u32);
+    require_true(|enc|::rv_float_move(|enc|::FP_MV_X_D, |enc|::RV_A0, 11u8) == 3792012627u32);
+    require_true(|enc|::rv_float_move(|enc|::FP_MV_D_X, |enc|::RV_FA0, 11u8) == 4060448083u32);
+    require_true(|enc|::rv_float_convert(|enc|::FP_CVT_D_S, |enc|::RM_NEAREST_EVEN, |enc|::RV_FA0, 11u8) == 1107658067u32);
+    require_true(|enc|::rv_float_convert(|enc|::FP_CVT_L_D, |enc|::RM_TOWARD_ZERO, |enc|::RV_A0, 11u8) == 3257242963u32);
+    require_true(|enc|::rv_float_load(|enc|::FP_SINGLE, |enc|::RV_FA0, |enc|::RV_SP, 4i64) == 4269319u32);
+    require_true(|enc|::rv_float_load(|enc|::FP_DOUBLE, |enc|::RV_FA0, |enc|::RV_SP, -8i64) == 4286657799u32);
+    require_true(|enc|::rv_float_store(|enc|::FP_SINGLE, |enc|::RV_SP, |enc|::RV_FA0, 4i64) == 10560039u32);
+    require_true(|enc|::rv_float_store(|enc|::FP_DOUBLE, |enc|::RV_SP, |enc|::RV_FA0, -8i64) == 4271979559u32);
+}
+
+machine decode_imm12_sext(
+    word: u32
+) -> i64 {
+    let raw: u32 = word >> 20u32;
+    transition raw >= 2048u32 {
+        true -> (raw as i64) - 4096i64,
+        _ -> raw as i64
+    }
+}
+
+machine sext32(
+    bits: u64
+) -> i64 {
+    let low32: u64 = bits & 4294967295u64;
+    transition low32 >= 2147483648u64 {
+        true -> (low32 as i64) - 4294967296i64,
+        _ -> low32 as i64
+    }
+}
+
+machine wrap_add_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    let au: u64 = |enc|::rv_i64_to_bits(a);
+    let bu: u64 = |enc|::rv_i64_to_bits(b);
+    let rem: u64 = 18446744073709551615u64 - au;
+    transition bu > rem {
+        true -> |enc|::rv_bits_to_i64(bu - rem - 1u64),
+        _ -> |enc|::rv_bits_to_i64(au + bu)
+    }
+}
+
+machine wrap_shl_i64(
+    a: i64,
+    shift_raw: i64
+) -> i64 {
+    let shift: u64 = |enc|::rv_i64_to_bits(shift_raw) & 63u64;
+    let bits: u64 = |enc|::rv_i64_to_bits(a);
+    transition shift == 12u64 {
+        true -> {
+            let low52: u64 = bits & 4503599627370495u64;
+            |enc|::rv_bits_to_i64(low52 * 4096u64)
+        },
+        _ -> a
+    }
+}
+
+machine step_constant_word(
+    word: u32,
+    acc: i64
+) -> i64 {
+    let op: u32 = word & 127u32;
+    let imm: i64 = decode_imm12_sext(word);
+    match op {
+        55u32 -> sext32((word & 4294963200u32) as u64),
+        27u32 -> sext32(|enc|::rv_i64_to_bits(wrap_add_i64(acc, imm))),
+        19u32 ->
+            match (word & 28672u32) == 4096u32 {
+                true -> wrap_shl_i64(acc, imm),
+                false -> wrap_add_i64(acc, imm)
+            },
+        _ -> acc
+    }
+}
+
+machine sim_constant_words_loop(
+    words: @[u32],
+    count: u64,
+    idx: u64,
+    acc: i64
+) -> i64
+    requires count <= words.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> acc,
+        _ -> sim_constant_words_loop(words, count, idx + 1u64, step_constant_word(words[idx], acc))
+    }
+}
+
+machine check_constant_value(
+    expected: i64
+)
+    crashes? Trap
+{
+    mutable words: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let n: u64 = |entry|::riscv64_constant_into(@mutable words[..], 0u64, |enc|::RV_A0, expected);
+    require_true(n >= 1u64 && n <= 8u64);
+    let actual: i64 = sim_constant_words_loop(@words[..], n, 0u64, 0i64);
+    require_true(actual == expected);
+}
+
+public machine test_rv64_branches_relocations_and_constants()
+    satisfies IsaRiscv64Tests::run
+    crashes? Trap
+{
+    // Scattered B-type branches (-4 bytes) and boundaries.
+    require_true(|entry|::riscv64_branch_word(|enc|::COND_EQ, |enc|::RV_A0, 11u8, -4i64).word == 4273278691u32);
+    require_true(|entry|::riscv64_branch_word(|enc|::COND_NE, |enc|::RV_A0, 11u8, -4i64).word == 4273282787u32);
+    require_true(|entry|::riscv64_branch_word(|enc|::COND_LT, |enc|::RV_A0, 11u8, -4i64).word == 4273295075u32);
+    require_true(|entry|::riscv64_branch_word(|enc|::COND_GE, |enc|::RV_A0, 11u8, -4i64).word == 4273299171u32);
+    require_true(|entry|::riscv64_branch_word(|enc|::COND_LTU, |enc|::RV_A0, 11u8, -4i64).word == 4273303267u32);
+    require_true(|entry|::riscv64_branch_word(|enc|::COND_GEU, |enc|::RV_A0, 11u8, -4i64).word == 4273307363u32);
+    require_true(|entry|::riscv64_branch_word(|enc|::COND_EQ, 0u8, 0u8, -4096i64).word == 2147483747u32);
+    require_true(|entry|::riscv64_branch_word(|enc|::COND_EQ, 0u8, 0u8, 4094i64).word == 2113933283u32);
+    require_true(!|entry|::riscv64_branch_word(|enc|::COND_EQ, 0u8, 0u8, -4098i64).ok);
+    require_true(!|entry|::riscv64_branch_word(|enc|::COND_EQ, 0u8, 0u8, 1i64).ok);
+    require_true(!|entry|::riscv64_branch_word(|enc|::COND_EQ, 0u8, 0u8, 4096i64).ok);
+
+    // Scattered J-type JAL and boundaries.
+    require_true(|entry|::riscv64_jal_word(|enc|::RV_RA, -4i64).word == 4292866287u32);
+    require_true(|entry|::riscv64_jal_word(|enc|::RV_ZERO, -1048576i64).word == 2147483759u32);
+    require_true(|entry|::riscv64_jal_word(|enc|::RV_ZERO, 1048574i64).word == 2147479663u32);
+    require_true(!|entry|::riscv64_jal_word(|enc|::RV_RA, -1048578i64).ok);
+    require_true(!|entry|::riscv64_jal_word(|enc|::RV_RA, 1i64).ok);
+    require_true(!|entry|::riscv64_jal_word(|enc|::RV_RA, 1048576i64).ok);
+
+    // AUIPC+JALR call boundary at +2048 bytes (signed low rounds high word up by 0x1000).
+    let call_pair: |enc|::EncodePairResult = |entry|::riscv64_patch_call_pair(2048i64);
+    require_true(call_pair.ok && call_pair.word0 == 4247u32 && call_pair.word1 == 2147516647u32);
+    // AUIPC+ADDI rodata pair at +16 bytes and 8-byte rodata alignment.
+    require_true(|enc|::rv_align_up_8(12u64) == 16u64);
+    let data_pair: |enc|::EncodePairResult = |entry|::riscv64_patch_data_address_pair(|enc|::RV_A0, 16i64);
+    require_true(data_pair.ok && data_pair.word0 == |enc|::rv_fields(23u32, 0u32, |enc|::RV_A0, 0u8, 0u8));
+    require_true(data_pair.word1 == |enc|::rv_immediate(|enc|::rv_fields(19u32, 0u32, |enc|::RV_A0, |enc|::RV_A0, 0u8), 16i64));
+
+    // Constant materialization across signed-low carries and XLEN extremes.
+    check_constant_value(-9223372036854775807i64 - 1i64);
+    check_constant_value(9223372036854775807i64);
+    check_constant_value(-2147483649i64);
+    check_constant_value(-2049i64);
+    check_constant_value(-2048i64);
+    check_constant_value(-1i64);
+    check_constant_value(0i64);
+    check_constant_value(2047i64);
+    check_constant_value(2048i64);
+    check_constant_value(2147483647i64);
+    check_constant_value(2147483648i64);
+    check_constant_value(81985529216486895i64);
+}
+
+public machine test_rv64_binding_mask_noops_offsets_and_frame()
+    satisfies IsaRiscv64Tests::run
+    crashes? Trap
+{
+    // 1. 32-bit saved-register mask drains in ascending order without duplicates.
+    mutable regs: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let mask: u32 = (1u32 << 27u32) | (1u32 << 9u32) | (1u32 << 18u32) | (1u32 << 9u32);
+    let rcount: u64 = |entry|::riscv64_collect_reg_mask_into(mask, @mutable regs[..]);
+    require_true(rcount == 3u64 && regs[0u64] == 9u8 && regs[1u64] == 18u8 && regs[2u64] == 27u8);
+
+    // 2. No-op elision and large-offset expansion into x31 (t6).
+    let blank: |bnd|::RvBoundInst = |bnd|::RvBoundInst {
+        imm: 0i64,
+        op: 0u8,
+        aux0: 0u8,
+        aux1: 0u8,
+        aux2: 0u8,
+        dest: 0u8,
+        left: 0u8,
+        right: 0u8,
+        third: 0u8
+    };
+    mutable code: [|bnd|::RvBoundInst; 8] = [blank, blank, blank, blank, blank, blank, blank, blank];
+    let c0: u64 = |bnd|::rv_emit_bound_into(
+        @mutable code[..],
+        0u64,
+        |bnd|::RvBoundInst {
+            imm: 0i64,
+            op: |bnd|::OP_ADD_IMM,
+            aux0: 0u8,
+            aux1: 0u8,
+            aux2: 0u8,
+            dest: |enc|::RV_A0,
+            left: |enc|::RV_A0,
+            right: |enc|::RV_ZERO,
+            third: |enc|::RV_ZERO
+        }
+    );
+    let c1: u64 = |bnd|::rv_emit_bound_into(
+        @mutable code[..],
+        c0,
+        |bnd|::RvBoundInst {
+            imm: 0i64,
+            op: |bnd|::OP_FLOAT_BINARY,
+            aux0: |enc|::FP_DOUBLE,
+            aux1: |enc|::FP_BIN_SGNJ,
+            aux2: |enc|::RM_NEAREST_EVEN,
+            dest: |enc|::RV_FA0,
+            left: |enc|::RV_FA0,
+            right: |enc|::RV_FA0,
+            third: |enc|::RV_ZERO
+        }
+    );
+    require_true(c0 == 0u64 && c1 == 0u64);
+
+    let small_addr: |bnd|::RvAddressResult = |entry|::riscv64_bind_address_into(@mutable code[..], 0u64, |enc|::RV_FP, -16i64);
+    require_true(small_addr.base == |enc|::RV_FP && small_addr.offset == -16i64 && small_addr.emitted_count == 0u64);
+    let big_addr: |bnd|::RvAddressResult = |entry|::riscv64_bind_address_into(@mutable code[..], 0u64, |enc|::RV_FP, 4096i64);
+    require_true(big_addr.base == |enc|::RV_T6 && big_addr.offset == 0i64 && big_addr.emitted_count == 2u64);
+    require_true(code[0u64].op == |bnd|::OP_CONSTANT && code[0u64].imm == 4096i64 && code[0u64].dest == |enc|::RV_T6);
+    require_true(code[1u64].op == |bnd|::OP_BINARY_ADD && code[1u64].left == |enc|::RV_FP && code[1u64].right == |enc|::RV_T6);
+
+    // 3. Binary-searched home lookup + frame Enter/Leave prologue/epilogue expansion.
+    let homes: [|bnd|::RvHomeEntry; 2] = [
+        |bnd|::RvHomeEntry {
+            value_id: 4u64,
+            location: |bnd|::RvLocation { slot_index: 0u64, kind: |bnd|::LOC_INT_REG, reg_num: 9u8 }
+        },
+        |bnd|::RvHomeEntry {
+            value_id: 9u64,
+            location: |bnd|::RvLocation { slot_index: 2u64, kind: |bnd|::LOC_FLOAT_SPILL, reg_num: 0u8 }
+        }
+    ];
+    let found9: |bnd|::RvHomeLookup = |bnd|::rv_lookup_home(@homes[..], 2u64, |bnd|::RvRegSpec { value_id: 9u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 });
+    require_true(found9.found && found9.location.kind == |bnd|::LOC_FLOAT_SPILL && found9.location.slot_index == 2u64);
+    let miss7: |bnd|::RvHomeLookup = |bnd|::rv_lookup_home(@homes[..], 2u64, |bnd|::RvRegSpec { value_id: 7u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 });
+    require_true(!miss7.found);
+
+    let saved_int: [|bnd|::RvSavedSlot; 2] = [
+        |bnd|::RvSavedSlot { offset: 24i64, reg_num: |enc|::RV_RA },
+        |bnd|::RvSavedSlot { offset: 16i64, reg_num: |enc|::RV_FP }
+    ];
+    let saved_float: [|bnd|::RvSavedSlot; 1] = [|bnd|::RvSavedSlot { offset: 8i64, reg_num: 8u8 }];
+    let enter_len: u64 = |entry|::riscv64_bind_enter_leave_into(@mutable code[..], 0u64, true, 32i64, @saved_int[..], @saved_float[..]);
+    require_true(enter_len == 5u64 && code[0u64].op == |bnd|::OP_ADD_IMM && code[0u64].imm == -32i64);
+    require_true(code[1u64].op == |bnd|::OP_STORE && code[3u64].op == |bnd|::OP_FLOAT_STORE);
+    require_true(code[4u64].op == |bnd|::OP_ADD_IMM && code[4u64].dest == |enc|::RV_FP && code[4u64].imm == 32i64);
+}

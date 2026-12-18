@@ -1,0 +1,101 @@
+// Unified public facade for the `backend_isa_riscv64` package wiring
+// `encoding.omg` and `binding.omg`.
+
+use encoding.omg as enc;
+use binding.omg as bnd;
+
+public machine riscv64_binary_word(
+    operator: u8,
+    destination: u8,
+    left: u8,
+    right: u8
+) -> u32 {
+    |enc|::rv_binary(operator, destination, left, right)
+}
+
+public machine riscv64_float_binary_word(
+    precision: u8,
+    operator: u8,
+    rounding: u8,
+    destination: u8,
+    left: u8,
+    right: u8
+) -> u32 {
+    |enc|::rv_float_binary(precision, operator, rounding, destination, left, right)
+}
+
+public machine riscv64_branch_word(
+    condition: u8,
+    left: u8,
+    right: u8,
+    offset: i64
+) -> |enc|::EncodeWordResult {
+    |enc|::rv_branch(condition, left, right, offset)
+}
+
+public machine riscv64_jal_word(
+    destination: u8,
+    offset: i64
+) -> |enc|::EncodeWordResult {
+    |enc|::rv_jal(destination, offset)
+}
+
+public machine riscv64_constant_into(
+    out: @mutable [u32],
+    count: u64,
+    destination: u8,
+    value: i64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |enc|::rv_constant_into(out, count, destination, value)
+}
+
+public machine riscv64_patch_call_pair(
+    offset: i64
+) -> |enc|::EncodePairResult {
+    |enc|::rv_patch_call_pair(offset)
+}
+
+public machine riscv64_patch_data_address_pair(
+    destination: u8,
+    offset: i64
+) -> |enc|::EncodePairResult {
+    |enc|::rv_patch_data_address_pair(destination, offset)
+}
+
+public machine riscv64_collect_reg_mask_into(
+    mask: u32,
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length
+{
+    |bnd|::rv_collect_reg_mask_into(mask, out)
+}
+
+public machine riscv64_bind_address_into(
+    out: @mutable [|bnd|::RvBoundInst],
+    count: u64,
+    base: u8,
+    offset: i64
+) -> |bnd|::RvAddressResult
+    requires count <= out.length
+    ensures result.emitted_count <= out.length
+{
+    |bnd|::rv_bind_address_into(out, count, base, offset)
+}
+
+public machine riscv64_bind_enter_leave_into(
+    out: @mutable [|bnd|::RvBoundInst],
+    count: u64,
+    entering: bool,
+    frame_size: i64,
+    saved_int: @[|bnd|::RvSavedSlot],
+    saved_float: @[|bnd|::RvSavedSlot]
+) -> u64
+    requires count <= out.length && frame_size >= 0i64 && frame_size <= 1073741824i64
+    ensures result <= out.length
+{
+    |bnd|::rv_bind_enter_leave_into(out, count, entering, frame_size, saved_int, saved_float)
+}

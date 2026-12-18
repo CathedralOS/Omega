@@ -1,0 +1,8 @@
+use isa_riscv64_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_isa_riscv64" };
+    _ = builder.tests.group::<|test|::IsaRiscv64Tests::run>();
+}

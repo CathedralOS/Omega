@@ -237,7 +237,6 @@ impl Text {
     }
 
     fn finish(mut self, data: Vec<Vec<u8>>) -> Result<Vec<u8>, String> {
-        let mut bytes: Vec<u8> = Vec::with_capacity(self.words.len() * 4);
         // Place 8-byte-aligned read-only data blobs immediately after the text.
         let mut data_byte_offsets = Vec::with_capacity(data.len());
         let mut cursor = self.words.len() * 4;
@@ -246,7 +245,10 @@ impl Text {
             data_byte_offsets.push(cursor);
             cursor += blob.len();
         }
-        self.definitions.sort_unstable_by_key(|&(label, _)| label);
+        let mut bytes: Vec<u8> = Vec::with_capacity(cursor);
+        if !self.definitions.is_sorted_by_key(|&(label, _)| label) {
+            self.definitions.sort_unstable_by_key(|&(label, _)| label);
+        }
         if self
             .definitions
             .windows(2)
@@ -727,5 +729,26 @@ mod tests {
             }
             assert_eq!(value, expected);
         }
+    }
+
+    #[test]
+    fn data_address_relocation_aligns_rodata_and_rejects_duplicate_labels() {
+        let mut text = Text::default();
+        text.reference(Label::Data(0), Relocation::DataAddress(A0));
+        // Add one padding word so text is 12 bytes (not 8-byte aligned); rodata must align to 16.
+        text.words.push(0x0000_0013);
+        let bytes = text.finish(vec![vec![0xaa, 0xbb, 0xcc]]).unwrap();
+        assert_eq!(bytes.len(), 19);
+        assert_eq!(&bytes[16..19], &[0xaa, 0xbb, 0xcc]);
+        let auipc = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
+        let addi = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+        assert_eq!(auipc, fields(0x17, 0, A0, 0, 0));
+        assert_eq!(addi, immediate(fields(0x13, 0, A0, A0, 0), 16));
+
+        let label = Label::Function(MachineId::new(2).unwrap());
+        let mut duplicate = Text::default();
+        duplicate.definitions.push((label, 0));
+        duplicate.definitions.push((label, 1));
+        assert!(duplicate.finish(Vec::new()).is_err());
     }
 }

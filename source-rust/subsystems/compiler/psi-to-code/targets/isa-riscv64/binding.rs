@@ -46,6 +46,16 @@ struct Binder<'code> {
     homes: Vec<(ValueId, Location)>,
 }
 
+fn collect_register_mask(mut mask: u32) -> Vec<u8> {
+    let mut registers = Vec::with_capacity(mask.count_ones() as usize);
+    while mask != 0 {
+        let register = mask.trailing_zeros() as u8;
+        registers.push(register);
+        mask &= mask - 1;
+    }
+    registers
+}
+
 pub(crate) fn bind(program: Program) -> Result<(FramedProgram, u64), String> {
     let physical_model = register_environment::validated_riscv64_physical_register_model();
     let mut code = Vec::new();
@@ -74,35 +84,35 @@ pub(crate) fn bind(program: Program) -> Result<(FramedProgram, u64), String> {
             allocation::assign_scalar_homes_for_class(machine, &float_graph, physical_model, 1)?
         };
 
-        let mut saved_int = Vec::new();
+        let mut saved_int_mask = 0u32;
         let mut int_slots = 0usize;
         let mut locations = Vec::with_capacity(int_homes.len() + float_homes.len());
         for (value, home) in int_homes {
             let location = physical_int(home)?;
             match location {
-                Location::IntRegister(number) => saved_int.push(number),
+                Location::IntRegister(number) => saved_int_mask |= 1u32 << number,
                 Location::IntSpill(index) => int_slots = int_slots.max(index + 1),
                 Location::FloatRegister(_) | Location::FloatSpill(_) => unreachable!(),
             }
             locations.push((value, location));
         }
 
-        let mut saved_float = Vec::new();
+        let mut saved_float_mask = 0u32;
         let mut total_slots = int_slots;
         for (value, home) in float_homes {
             let location = physical_float(home, int_slots)?;
             match location {
-                Location::FloatRegister(number) => saved_float.push(number),
+                Location::FloatRegister(number) => saved_float_mask |= 1u32 << number,
                 Location::FloatSpill(index) => total_slots = total_slots.max(index + 1),
                 Location::IntRegister(_) | Location::IntSpill(_) => unreachable!(),
             }
             locations.push((value, location));
         }
-        locations.sort_unstable_by_key(|&(value, _)| value);
-        saved_int.sort_unstable();
-        saved_int.dedup();
-        saved_float.sort_unstable();
-        saved_float.dedup();
+        if !locations.is_sorted_by_key(|&(value, _)| value) {
+            locations.sort_unstable_by_key(|&(value, _)| value);
+        }
+        let saved_int = collect_register_mask(saved_int_mask);
+        let saved_float = collect_register_mask(saved_float_mask);
 
         let frame = allocation::plan_riscv64_frame_extended(
             &local_layouts,
@@ -362,5 +372,51 @@ impl Binder<'_> {
             Location::IntRegister(_) | Location::FloatRegister(_) => {}
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collect_register_mask_returns_sorted_unique_registers() {
+        assert!(collect_register_mask(0).is_empty());
+        let mask = (1u32 << 27) | (1u32 << 9) | (1u32 << 18) | (1u32 << 9);
+        assert_eq!(collect_register_mask(mask), vec![9, 18, 27]);
+    }
+
+    #[test]
+    fn binder_elides_noop_moves_and_expands_large_offsets() {
+        let mut code = Vec::new();
+        let frame = allocation::plan_riscv64_frame_extended(&[], 0, &[], &[]).unwrap();
+        let mut binder = Binder {
+            code: &mut code,
+            frame,
+            homes: Vec::new(),
+        };
+        binder.emit(Operation::AddImmediate(0), 10, 10, ZERO, ZERO);
+        binder.emit(
+            Operation::FloatBinary(
+                FloatPrecision::Double,
+                FloatBinaryOp::SignInject,
+                RoundingMode::NearestEven,
+            ),
+            10,
+            10,
+            10,
+            ZERO,
+        );
+        assert!(binder.code.is_empty());
+
+        assert_eq!(binder.address(FP, -16), (FP, -16));
+        assert_eq!(binder.address(FP, 4096), (31, 0));
+        assert_eq!(binder.code.len(), 2);
+        assert_eq!(binder.code[0].operation, Operation::Constant(4096));
+        assert_eq!(binder.code[0].destination, 31);
+        assert_eq!(binder.code[1].operation, Operation::Binary(Alu::Add));
+        assert_eq!(binder.code[1].destination, 31);
+        assert_eq!(binder.code[1].left, FP);
+        assert_eq!(binder.code[1].right, 31);
     }
 }
