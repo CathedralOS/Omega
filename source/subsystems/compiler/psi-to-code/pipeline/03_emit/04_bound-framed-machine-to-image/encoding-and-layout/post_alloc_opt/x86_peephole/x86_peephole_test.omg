@@ -5,6 +5,14 @@ public trait X86PeepholeTests {
         crashes? Trap;
 }
 
+public data X86PeepholeTestFn = machine() crashes? Trap;
+
+public machine run_x86_peephole_test<const Test: X86PeepholeTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

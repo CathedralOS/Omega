@@ -24,5 +24,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "layout/text_placement_validation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "layout/text_section_and_imports" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "post_alloc_opt/x86_peephole" }));
-    _ = builder.tests.group::<|test|::EncodingAndLayoutTests::run>();
+    _ = builder.tests.group::<|test|::EncodingAndLayoutTests::run, |test|::run_encoding_and_layout_test>();
 }
