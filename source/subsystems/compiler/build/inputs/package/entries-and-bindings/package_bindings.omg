@@ -123,7 +123,7 @@ machine heapsort_suppliers(
         requires parent_index < heap_size
         terminates by parent_index
     {
-        sift_suppliers_heap_down(heap, heap_size, parent_index, 64u64);
+        sift_suppliers_heap_down(heap, heap_size, parent_index);
         transition parent_index == 0u64 {
             true -> {},
             false -> build_suppliers_max_heap(heap, heap_size, parent_index - 1u64)
@@ -144,7 +144,7 @@ machine heapsort_suppliers(
                 let largest_value: u64 = heap[0u64];
                 heap[0u64] = heap[swap_index];
                 heap[swap_index] = largest_value;
-                sift_suppliers_heap_down(heap, swap_index, 0u64, 64u64);
+                sift_suppliers_heap_down(heap, swap_index, 0u64);
                 drain_suppliers_max_heap(heap, swap_index)
             }
         }
@@ -153,41 +153,35 @@ machine heapsort_suppliers(
     machine sift_suppliers_heap_down(
         heap: @mutable [u64],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap.length
         requires root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth == 0u64 {
-            true -> {},
-            false -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                transition root_index < remaining_after_root {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
+            false -> {},
+            true -> {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match heap[left_child] < heap[right_child] {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap[root_index] < heap[largest_child] {
                     false -> {},
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match heap[left_child] < heap[right_child] {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
-                            false -> left_child
-                        };
-                        transition heap[root_index] < heap[largest_child] {
-                            false -> {},
-                            true -> {
-                                let root_value: u64 = heap[root_index];
-                                heap[root_index] = heap[largest_child];
-                                heap[largest_child] = root_value;
-                                sift_suppliers_heap_down(heap, heap_size, largest_child, remaining_depth - 1u64)
-                            }
-                        }
+                        let root_value: u64 = heap[root_index];
+                        heap[root_index] = heap[largest_child];
+                        heap[largest_child] = root_value;
+                        sift_suppliers_heap_down(heap, heap_size, largest_child)
                     }
                 }
             }
