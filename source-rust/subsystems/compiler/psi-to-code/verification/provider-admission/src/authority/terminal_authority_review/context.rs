@@ -30,13 +30,91 @@ struct AdmittedMechanismRow<'a> {
     )>,
 }
 
+enum BoundaryIndex<'a, T = terminal_psi::BoundaryMachineDeclaration> {
+    Direct(&'a [T]),
+    Sorted(Vec<(BoundaryMachineId, &'a T)>),
+}
+
+impl<'a, T> BoundaryIndex<'a, T> {
+    fn build(
+        boundaries: &'a [T],
+        id_of: impl Fn(&T) -> BoundaryMachineId,
+        identity_of: impl Fn(&T) -> terminal_psi::TerminalIdentityIndex,
+    ) -> Result<Self, String> {
+        let mut prev_id: Option<BoundaryMachineId> = None;
+        let mut prev_identity: Option<terminal_psi::TerminalIdentityIndex> = None;
+        let mut ids_strictly_ascending = true;
+        let mut identities_strictly_ascending = true;
+        for boundary in boundaries {
+            let identity = identity_of(boundary);
+            if identity == terminal_psi::TerminalIdentityIndex::ABSENT {
+                return Err(
+                    "abstract operation plan has duplicate or empty boundary identity".into(),
+                );
+            }
+            if let Some(prev) = prev_identity
+                && identity <= prev
+            {
+                identities_strictly_ascending = false;
+            }
+            prev_identity = Some(identity);
+            let id = id_of(boundary);
+            if let Some(prev) = prev_id
+                && id <= prev
+            {
+                ids_strictly_ascending = false;
+            }
+            prev_id = Some(id);
+        }
+        if !identities_strictly_ascending {
+            let mut boundary_identities: Vec<terminal_psi::TerminalIdentityIndex> =
+                boundaries.iter().map(&identity_of).collect();
+            boundary_identities.sort_unstable();
+            if boundary_identities
+                .windows(2)
+                .any(|pair| pair[0] == pair[1])
+            {
+                return Err(
+                    "abstract operation plan has duplicate or empty boundary identity".into(),
+                );
+            }
+        }
+        if ids_strictly_ascending {
+            return Ok(Self::Direct(boundaries));
+        }
+        let mut indexed: Vec<(BoundaryMachineId, &'a T)> = boundaries
+            .iter()
+            .map(|boundary| (id_of(boundary), boundary))
+            .collect();
+        indexed.sort_unstable_by_key(|(id, _)| *id);
+        if indexed.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err("abstract operation plan has duplicate or empty boundary identity".into());
+        }
+        Ok(Self::Sorted(indexed))
+    }
+
+    fn get(
+        &self,
+        boundary: BoundaryMachineId,
+        id_of: impl Fn(&T) -> BoundaryMachineId,
+    ) -> Option<&'a T> {
+        match self {
+            Self::Direct(slice) => slice
+                .binary_search_by_key(&boundary, id_of)
+                .ok()
+                .map(|index| &slice[index]),
+            Self::Sorted(rows) => rows
+                .binary_search_by_key(&boundary, |(id, _)| *id)
+                .ok()
+                .map(|index| rows[index].1),
+        }
+    }
+}
+
 pub(super) struct ReviewContext<'a> {
     pub(super) input: &'a crate::AdmissionSource<'a>,
     pub(super) graph: AuthorityGraph<'a>,
-    pub(super) boundaries: Vec<(
-        BoundaryMachineId,
-        &'a terminal_psi::BoundaryMachineDeclaration,
-    )>,
+    boundaries: BoundaryIndex<'a>,
     pub(super) selected: &'a SelectedProviderPlanFacts,
     pub(super) physical_policy: Cow<'a, TerminalAuthorityPolicy>,
     /// The explicitly supplied receiving permission policy, or `None` when the
@@ -76,46 +154,11 @@ impl<'a> ReviewContext<'a> {
         installed_interrupts: &'a crate::AdmittedInstalledInterruptCohort,
     ) -> Result<Self, String> {
         let plan = input.plan();
-        let mut boundaries = Vec::with_capacity(plan.boundary_machines.len());
-        let mut boundary_identities = if plan.boundary_machines.len() > 1 {
-            Vec::with_capacity(plan.boundary_machines.len())
-        } else {
-            Vec::new()
-        };
-        for boundary in &plan.boundary_machines {
-            if boundary.identity == terminal_psi::TerminalIdentityIndex::ABSENT {
-                return Err(
-                    "abstract operation plan has duplicate or empty boundary identity".into(),
-                );
-            }
-            if plan.boundary_machines.len() > 1 {
-                boundary_identities.push(boundary.identity);
-            }
-            boundaries.push((boundary.id, boundary));
-        }
-        if boundary_identities.len() > 1 {
-            if !boundary_identities.is_sorted() {
-                boundary_identities.sort_unstable();
-            }
-            if boundary_identities
-                .windows(2)
-                .any(|pair| pair[0] == pair[1])
-            {
-                return Err(
-                    "abstract operation plan has duplicate or empty boundary identity".into(),
-                );
-            }
-        }
-        if boundaries.len() > 1 {
-            if !boundaries.is_sorted_by_key(|(id, _)| *id) {
-                boundaries.sort_unstable_by_key(|(id, _)| *id);
-            }
-            if boundaries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-                return Err(
-                    "abstract operation plan has duplicate or empty boundary identity".into(),
-                );
-            }
-        }
+        let boundaries = BoundaryIndex::build(
+            &plan.boundary_machines,
+            |boundary| boundary.id,
+            |boundary| boundary.identity,
+        )?;
         let mut mechanism_map = Vec::with_capacity(mechanisms.len());
         for admitted in mechanisms {
             mechanism_map.push((
@@ -139,21 +182,18 @@ impl<'a> ReviewContext<'a> {
             }
         }
         let mut components_by_boundary = Vec::new();
-        if !components.is_empty() {
-            components_by_boundary.reserve(components.len());
-            for settlement in components {
-                if let crate::NativeBoundaryRealization::Component {
-                    call, authority, ..
-                } = settlement.realization
-                {
-                    components_by_boundary.push((call.selection().receiving_boundary(), authority));
-                }
-            }
-            if components_by_boundary.len() > 1
-                && !components_by_boundary.is_sorted_by_key(|(boundary, _)| *boundary)
+        for settlement in components {
+            if let crate::NativeBoundaryRealization::Component {
+                call, authority, ..
+            } = settlement.realization
             {
-                components_by_boundary.sort_unstable_by_key(|(boundary, _)| *boundary);
+                components_by_boundary.push((call.selection().receiving_boundary(), authority));
             }
+        }
+        if components_by_boundary.len() > 1
+            && !components_by_boundary.is_sorted_by_key(|(boundary, _)| *boundary)
+        {
+            components_by_boundary.sort_unstable_by_key(|(boundary, _)| *boundary);
         }
         // The settlement belongs to the already indexed admitted mechanism.
         // Carry that association on its row instead of allocating a second
@@ -283,10 +323,7 @@ impl<'a> ReviewContext<'a> {
         &self,
         boundary: BoundaryMachineId,
     ) -> Option<&'a terminal_psi::BoundaryMachineDeclaration> {
-        self.boundaries
-            .binary_search_by_key(&boundary, |(id, _)| *id)
-            .ok()
-            .map(|index| self.boundaries[index].1)
+        self.boundaries.get(boundary, |decl| decl.id)
     }
 
     pub(super) fn mechanism(
@@ -437,13 +474,12 @@ impl<'a> ReviewContext<'a> {
 
     fn missing_requirement(&self, requirement: &str) -> String {
         let target = self.target_profile.target_name();
-        let arity = self
-            .boundaries
+        let plan = self.input.plan();
+        let arity = plan
+            .boundary_machines
             .iter()
-            .find(|(_, boundary)| {
-                self.input.plan().identities.text(boundary.identity) == Some(requirement)
-            })
-            .map(|(_, boundary)| boundary.parameter_order.len());
+            .find(|boundary| plan.identities.text(boundary.identity) == Some(requirement))
+            .map(|boundary| boundary.parameter_order.len());
         let mut message = format!(
             "reachable requirement `{requirement}` resolves to 0 selected provider rows on target `{target}`"
         );
@@ -510,5 +546,95 @@ impl<'a> ReviewContext<'a> {
             ));
         }
         Ok(mechanism)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BoundaryIndex;
+    use semantic_vocabulary::BoundaryMachineId;
+    use terminal_psi::TerminalIdentityIndex;
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct TestBoundary {
+        id: BoundaryMachineId,
+        identity: TerminalIdentityIndex,
+    }
+
+    fn bid(value: u64) -> BoundaryMachineId {
+        BoundaryMachineId::new(value).expect("non-zero boundary id")
+    }
+
+    #[test]
+    fn boundary_index_uses_direct_and_sorted_modes_and_refuses_duplicates() {
+        let sorted_rows = [
+            TestBoundary {
+                id: bid(10),
+                identity: TerminalIdentityIndex(1),
+            },
+            TestBoundary {
+                id: bid(20),
+                identity: TerminalIdentityIndex(2),
+            },
+            TestBoundary {
+                id: bid(30),
+                identity: TerminalIdentityIndex(3),
+            },
+        ];
+        let direct = BoundaryIndex::build(&sorted_rows, |b| b.id, |b| b.identity)
+            .expect("strictly sorted boundaries succeed");
+        assert!(matches!(direct, BoundaryIndex::Direct(_)));
+        assert_eq!(direct.get(bid(20), |b| b.id), Some(&sorted_rows[1]));
+        assert_eq!(direct.get(bid(25), |b| b.id), None);
+
+        let unsorted_rows = [
+            TestBoundary {
+                id: bid(30),
+                identity: TerminalIdentityIndex(30),
+            },
+            TestBoundary {
+                id: bid(10),
+                identity: TerminalIdentityIndex(10),
+            },
+            TestBoundary {
+                id: bid(20),
+                identity: TerminalIdentityIndex(20),
+            },
+        ];
+        let sorted = BoundaryIndex::build(&unsorted_rows, |b| b.id, |b| b.identity)
+            .expect("unsorted unique boundaries succeed");
+        assert!(matches!(sorted, BoundaryIndex::Sorted(_)));
+        assert_eq!(sorted.get(bid(10), |b| b.id), Some(&unsorted_rows[1]));
+        assert_eq!(sorted.get(bid(99), |b| b.id), None);
+
+        let absent_identity = [TestBoundary {
+            id: bid(10),
+            identity: TerminalIdentityIndex::ABSENT,
+        }];
+        assert!(BoundaryIndex::build(&absent_identity, |b| b.id, |b| b.identity).is_err());
+
+        let duplicate_identity = [
+            TestBoundary {
+                id: bid(10),
+                identity: TerminalIdentityIndex(5),
+            },
+            TestBoundary {
+                id: bid(20),
+                identity: TerminalIdentityIndex(5),
+            },
+        ];
+        assert!(BoundaryIndex::build(&duplicate_identity, |b| b.id, |b| b.identity).is_err());
+
+        let duplicate_id = [
+            TestBoundary {
+                id: bid(10),
+                identity: TerminalIdentityIndex(5),
+            },
+            TestBoundary {
+                id: bid(10),
+                identity: TerminalIdentityIndex(6),
+            },
+        ];
+        assert!(BoundaryIndex::build(&duplicate_id, |b| b.id, |b| b.identity).is_err());
     }
 }
