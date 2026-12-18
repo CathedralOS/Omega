@@ -1,0 +1,1129 @@
+//! Program reachability, closed call-edge CSR, builtin atomic preregistration, and symbol/generic scans.
+
+use super::*;
+
+/// Collects all `MachineSource`s transitively reachable from `entry_specialization` so
+/// preloaded bundled `core/` proof-only machines (e.g. `core/math/nat.omg` lemmas) are not
+/// lowered into the user module.
+pub(super) struct ReachableProgramInfo {
+    pub(super) inactive_specs: Vec<bool>,
+    pub(super) sources: Vec<MachineSource>,
+    pub(super) symbols: Vec<u32>,
+}
+
+/// Only an operator trait bound to the selected const argument can justify
+/// an index equality. Reachability and index matching must agree on its owner.
+pub(in crate::side_table_lowering) fn operator_supplier<'syntax>(
+    context: &SideTableContext<'syntax>,
+    parameter: &syntax_trees::item::TypeParameter,
+    argument: u32,
+) -> Option<(ItemHandle, &'syntax syntax_trees::item::TraitDefinition)> {
+    let syntax = context.syntax;
+    let syntax_trees::item::TypeParameterKind::Const { type_reference } = parameter.kind else {
+        return None;
+    };
+    let bound = context
+        .resolved
+        .type_symbol(context.dense_index, type_reference)?;
+    let Item::Trait(definition) = syntax.items.item(context.item_for_symbol(bound.raw())?) else {
+        return None;
+    };
+    if !syntax
+        .items
+        .state_signatures(definition.machines)
+        .iter()
+        .any(|&method| syntax.items.state_signature(method).spelling.is_some())
+    {
+        return None;
+    }
+    let conformance = context.static_conformance(argument)?;
+    context
+        .conformance_satisfies_trait(conformance, bound)
+        .then_some((conformance, definition))
+}
+
+pub(super) fn collect_reachable_machine_sources(
+    context: &SideTableContext<'_>,
+    entry_spec: Option<SpecId>,
+    primary_source_id: Option<source_text::SourceId>,
+    all_sources: &[(u32, MachineSource)],
+    extra_root_symbols: &[u32],
+    provider_conformance_symbols: &[(u32, bool)],
+    calling_policy_specs: &[super::super::SideTableCallingPolicySpec],
+    seed_primary_file: bool,
+) -> ReachableProgramInfo {
+    let mut reachable: Vec<MachineSource> = Vec::new();
+    let mut worklist: Vec<MachineSource> = Vec::new();
+    let mut all_symbols: Vec<u32> = Vec::new();
+
+    let mut seed_source_id = primary_source_id;
+    if let Some(spec) = entry_spec
+        && let Some(entry_row) = context.prepared.specs.get(spec.zero_based_index())
+        && let Some(entry_source) =
+            context.machine_source_for_symbol(entry_row.declaration_symbol_id)
+    {
+        reachable.push(entry_source);
+        worklist.push(entry_source);
+        if seed_source_id.is_none()
+            && let Some(entry_decl) = context.machine_decl(entry_source)
+        {
+            seed_source_id = Some(entry_decl.name.source_span().source_id);
+        }
+        for &argument in context.prepared.specialization_type_args(spec) {
+            if let Some(candidate) = context.static_machine_source(argument)
+                && !reachable.contains(&candidate)
+            {
+                reachable.push(candidate);
+                worklist.push(candidate);
+            }
+        }
+    }
+    // Seed all machines declared in the primary user file so every authored user machine
+    // (including uncalled helpers and negative-test targets without `main`) stays checked.
+    // For explicit compile-time entry invocations (`entry_spec.is_some()`), keep reachability
+    // rooted strictly at `entry_spec` and its transitive callees/callbacks.
+    if seed_primary_file && let Some(entry_source_id) = seed_source_id {
+        for &(_, candidate) in all_sources {
+            if let Some(cand_decl) = context.machine_decl(candidate)
+                && cand_decl.name.source_span().source_id == entry_source_id
+                && !reachable.contains(&candidate)
+            {
+                reachable.push(candidate);
+                worklist.push(candidate);
+            }
+        }
+    }
+    // Seed any explicitly requested extra root symbols (e.g. target entry calling policies).
+    for &extra_symbol in extra_root_symbols {
+        if let Some(extra_source) = context.machine_source_for_symbol(extra_symbol)
+            && !reachable.contains(&extra_source)
+        {
+            reachable.push(extra_source);
+            worklist.push(extra_source);
+        }
+    }
+    for spec in calling_policy_specs {
+        if let Some(policy_source) =
+            context.machine_source_for_symbol(spec.policy_member_symbol.raw())
+            && !reachable.contains(&policy_source)
+        {
+            reachable.push(policy_source);
+            worklist.push(policy_source);
+        }
+    }
+    // Explicit providers are roots. A dependency default enters the worklist
+    // when its service is used, including from another provider.
+    let mut default_methods = Vec::new();
+    let mut register =
+        |explicit: bool,
+         candidate: MachineSource,
+         requirement: Option<super::super::BoundaryRequirement>| {
+            if explicit {
+                if !reachable.contains(&candidate) {
+                    reachable.push(candidate);
+                    worklist.push(candidate);
+                }
+            } else if let Some(requirement) = requirement
+                && let Some(member) = context.resolved.boundary_member(requirement.signature)
+            {
+                default_methods.push((member.raw(), candidate));
+            }
+        };
+    for method in &context.selected_provider_methods {
+        register(
+            method.explicit,
+            MachineSource::Item(method.implementation),
+            Some(method.requirement),
+        );
+    }
+    for &(conformance_symbol, explicit) in provider_conformance_symbols {
+        let Some(item) = context.item_for_symbol(conformance_symbol) else {
+            continue;
+        };
+        for &(_, candidate) in all_sources {
+            if candidate.conformance() != Some(item) {
+                continue;
+            }
+            let requirement = context.machine_decl(candidate).and_then(|machine| {
+                context.boundary_requirement(item, machine.name.as_str(context.syntax))
+            });
+            register(explicit, candidate, requirement);
+        }
+    }
+    // Seed monomorphic operator machines (`machine == ...`) and data cleanup machines
+    // (`data T dropped by drop_t`) so they are not pruned as unreachable when lowering
+    // from an explicit entry specialization.
+    let cleanup_symbols: Vec<_> = context
+        .syntax
+        .root_items()
+        .filter_map(|item| {
+            let Item::Data(definition) = item else {
+                return None;
+            };
+            let member = definition.cleanup_selection.as_ref()?.path.last()?;
+            context
+                .resolved
+                .static_machine_argument(member.source_span())
+        })
+        .collect();
+    for &(symbol, candidate) in all_sources {
+        if let Some(cand_decl) = context.machine_decl(candidate)
+            && cand_decl.type_parameters.is_empty()
+            && !reachable.contains(&candidate)
+        {
+            let is_operator_in_primary = cand_decl.spelling.is_some()
+                && seed_source_id.is_none_or(|sid| cand_decl.name.source_span().source_id == sid);
+            let is_cleanup = cleanup_symbols
+                .iter()
+                .any(|cleanup| cleanup.raw() == symbol);
+            if is_operator_in_primary || is_cleanup {
+                reachable.push(candidate);
+                worklist.push(candidate);
+            }
+        }
+    }
+
+    if reachable.is_empty() {
+        return ReachableProgramInfo {
+            inactive_specs: Vec::new(),
+            sources: all_sources.iter().map(|&(_, src)| src).collect(),
+            symbols: Vec::new(),
+        };
+    }
+
+    let enqueue = |src: MachineSource,
+                   reachable: &mut Vec<MachineSource>,
+                   worklist: &mut Vec<MachineSource>| {
+        if !reachable.contains(&src) {
+            reachable.push(src);
+            worklist.push(src);
+        }
+    };
+
+    // A primary helper retained for checking may have received an imported
+    // callback only through a now-folded initializer.
+    if seed_primary_file {
+        let selected_source = |spec| {
+            let declaration = context.prepared.specialization(spec)?;
+            context.machine_source_for_symbol(declaration.declaration_symbol_id)
+        };
+        for &(callee, _, callback) in &context.prepared.initializer_callbacks {
+            if let Some(helper) = selected_source(callee)
+                && reachable.contains(&helper)
+                && let Some(target) = selected_source(callback)
+            {
+                enqueue(target, &mut reachable, &mut worklist);
+            }
+        }
+    }
+
+    // A closed generic call names its specialization even when there are no
+    // default providers. Follow that edge instead of guessing a callee by name.
+    let count = if context.prepared.closed_calls.is_empty() {
+        0
+    } else {
+        context.prepared.specialization_count()
+    };
+    let mut visited = vec![false; count];
+    let mut inactive_specs = vec![false; count];
+    let edges = ClosedCallEdges::from_edges(
+        count,
+        context.prepared.closed_calls.iter().filter_map(|call| {
+            let prepared_source::side_table::PreparedCallTarget::Machine { spec_id } = call.target
+            else {
+                return None;
+            };
+            Some((
+                call.caller_spec.zero_based_index(),
+                spec_id.zero_based_index(),
+            ))
+        }),
+        &mut inactive_specs,
+    );
+    let mut pending: Vec<usize> = Vec::new();
+    let mut referenced_symbols: Vec<u32> = Vec::new();
+    while let Some(source) = worklist.pop() {
+        let Some(machine_decl) = context.machine_decl(source) else {
+            continue;
+        };
+        // Only follow concrete dispatch edges from a live application. In
+        // particular, a shared generic helper may have other specializations
+        // for defaults selected by entirely different target packages.
+        pending.clear();
+        if !inactive_specs.is_empty() {
+            for (slot, spec) in context.prepared.specs.iter().enumerate() {
+                // Only a default-provider roster splits one source across
+                // competing targets. Otherwise every prepared application of
+                // the reachable source contributes its closed calls.
+                if (default_methods.is_empty()
+                    || spec.type_args.is_empty()
+                    || !inactive_specs[slot]
+                    || Some(SpecId::from_zero_based(slot)) == entry_spec)
+                    && context.machine_source_for_symbol(spec.declaration_symbol_id) == Some(source)
+                {
+                    pending.push(slot);
+                }
+            }
+        }
+        // Any static callback machine passed by symbol in a specialization of this
+        // reachable machine (e.g. `scalar_bound::<inspect>`, `compact_length_field::<Measure, Write>`)
+        // is reachable from this machine.
+        for spec_slot in 0..context.prepared.specialization_count() {
+            let spec_id = SpecId::from_zero_based(spec_slot);
+            let spec_entry = context.prepared.specs[spec_slot];
+            if context.machine_source_for_symbol(spec_entry.declaration_symbol_id) != Some(source) {
+                continue;
+            }
+            // A generic call through an implementation binder names a trait
+            // requirement in the syntax. Preparation knows the selected member
+            // separately for each specialization of the reachable caller.
+            if !spec_entry.type_args.is_empty() {
+                for local_index in 0..spec_entry.body_expression_count {
+                    if let Some(prepared_source::side_table::PreparedCallTarget::Machine {
+                        spec_id: target,
+                    }) = context.prepared.closed_call_target(spec_id, local_index)
+                        && let Some(target) = context.prepared.specialization(target)
+                        && let Some(
+                            member @ (MachineSource::ConformanceMember { .. }
+                            | MachineSource::TraitDefault { .. }),
+                        ) = context.machine_source_for_symbol(target.declaration_symbol_id)
+                    {
+                        enqueue(member, &mut reachable, &mut worklist);
+                    }
+                }
+            }
+            let parameters = context
+                .syntax
+                .items
+                .type_parameters(machine_decl.type_parameters);
+            for (position, &raw_arg) in context
+                .prepared
+                .specialization_type_args(spec_id)
+                .iter()
+                .enumerate()
+            {
+                // Even erased operator calls need the selected supplier's law checked.
+                if let Some((selected, _)) = parameters
+                    .get(position)
+                    .and_then(|parameter| operator_supplier(context, parameter, raw_arg))
+                {
+                    for &(_, candidate) in all_sources {
+                        if matches!(candidate, MachineSource::ConformanceMember { conformance_item, .. }
+                            if conformance_item == selected)
+                        {
+                            enqueue(candidate, &mut reachable, &mut worklist);
+                        }
+                    }
+                }
+                if let Some(candidate) = context.static_machine_source(raw_arg) {
+                    enqueue(candidate, &mut reachable, &mut worklist);
+                }
+            }
+        }
+        // Any nested machine declared directly inside a reachable machine is potentially reachable.
+        for nested_handle in machine_decl.nested_machines.handles() {
+            if matches!(context.syntax.items.item(nested_handle), Item::Machine(_)) {
+                enqueue(
+                    MachineSource::Item(nested_handle),
+                    &mut reachable,
+                    &mut worklist,
+                );
+            }
+        }
+        referenced_symbols.clear();
+
+        for state in (0..).map_while(|index| context.machine_state(source, index)) {
+            for &stmt_handle in context.syntax.items.statements(state.statements) {
+                collect_machine_refs_in_stmt(context, stmt_handle, &mut referenced_symbols);
+            }
+        }
+
+        // Lowering unfolds non-folded constants at their uses. Follow those
+        // dependencies once, including a constant referenced by another one.
+        let mut cursor = 0;
+        while let Some(&sym) = referenced_symbols.get(cursor) {
+            cursor += 1;
+            if all_symbols.contains(&sym) {
+                continue;
+            }
+            all_symbols.push(sym);
+            for &(member, implementation) in &default_methods {
+                if member == sym {
+                    enqueue(implementation, &mut reachable, &mut worklist);
+                }
+            }
+            if let Some(target) = context.machine_source_for_symbol(sym) {
+                enqueue(target, &mut reachable, &mut worklist);
+            } else if let Some(item) = context.item_for_symbol(sym)
+                && let Item::Const(constant) = context.syntax.items.item(item)
+                && context.prepared.symbol_const_value(sym).is_none()
+            {
+                let value = constant.value();
+                if !inactive_specs.is_empty() {
+                    pending.extend(
+                        context
+                            .prepared
+                            .initializer_callees(sym)
+                            .map(SpecId::zero_based_index),
+                    );
+                }
+                // The initializer has its own lexical scope. Only carry
+                // resolved symbols into the referencing machine's closure.
+                collect_machine_refs_in_expr(context, value, &mut referenced_symbols);
+            }
+        }
+        while let Some(slot) = pending.pop() {
+            if std::mem::replace(&mut visited[slot], true) {
+                continue;
+            }
+            inactive_specs[slot] = false;
+            for &next_raw in edges.targets_for(slot) {
+                let next = next_raw as usize;
+                pending.push(next);
+                let symbol = context.prepared.specs[next].declaration_symbol_id;
+                if let Some(target) = context.machine_source_for_symbol(symbol) {
+                    enqueue(target, &mut reachable, &mut worklist);
+                }
+            }
+        }
+    }
+
+    ReachableProgramInfo {
+        inactive_specs,
+        sources: reachable,
+        symbols: all_symbols,
+    }
+}
+
+pub(super) struct ClosedCallEdges {
+    offsets: Vec<u32>,
+    targets: Vec<u32>,
+}
+
+impl ClosedCallEdges {
+    pub(super) fn from_edges<I>(spec_count: usize, edges: I, inactive_specs: &mut [bool]) -> Self
+    where
+        I: Iterator<Item = (usize, usize)> + Clone,
+    {
+        if spec_count == 0 {
+            return Self {
+                offsets: Vec::new(),
+                targets: Vec::new(),
+            };
+        }
+        let mut offsets = vec![0u32; spec_count + 1];
+        for (caller, next) in edges.clone() {
+            if caller < spec_count {
+                offsets[caller + 1] += 1;
+            }
+            if let Some(slot) = inactive_specs.get_mut(next) {
+                *slot = true;
+            }
+        }
+        let mut total = 0u32;
+        for count in &mut offsets[1..] {
+            total += *count;
+            *count = total;
+        }
+        let mut targets = vec![0u32; total as usize];
+        for (caller, next) in edges {
+            if caller < spec_count {
+                let pos = offsets[caller] as usize;
+                targets[pos] = next as u32;
+                offsets[caller] = (pos + 1) as u32;
+            }
+        }
+        offsets.copy_within(0..spec_count, 1);
+        offsets[0] = 0;
+        Self { offsets, targets }
+    }
+
+    pub(super) fn targets_for(&self, slot: usize) -> &[u32] {
+        let Some(&start) = self.offsets.get(slot) else {
+            return &[];
+        };
+        let Some(&end) = self.offsets.get(slot + 1) else {
+            return &[];
+        };
+        &self.targets[start as usize..end as usize]
+    }
+}
+
+pub(super) fn collect_machine_refs_in_stmt(
+    context: &SideTableContext<'_>,
+    stmt_handle: syntax_trees::statement::StatementHandle,
+    symbols: &mut Vec<u32>,
+) {
+    use syntax_trees::statement::{StatementNode, TransitionGuardNode};
+    if !stmt_handle.is_valid() {
+        return;
+    }
+    match context.syntax.statements.statement(stmt_handle) {
+        StatementNode::LocalData(local) => {
+            collect_machine_refs_in_expr(context, local.initial_value, symbols);
+        }
+        StatementNode::Assignment(assignment) => {
+            collect_machine_refs_in_expr(context, assignment.target, symbols);
+            collect_machine_refs_in_expr(context, assignment.value, symbols);
+        }
+        StatementNode::Call(call) => {
+            collect_machine_refs_in_expr(context, call.expression, symbols);
+        }
+        StatementNode::ProofOutputBindingStatement(proof_stmt) => {
+            collect_machine_refs_in_expr(context, proof_stmt.call, symbols);
+        }
+        StatementNode::Expression(expr) => {
+            collect_machine_refs_in_expr(context, *expr, symbols);
+        }
+        StatementNode::Transition(transition) => {
+            if let TransitionGuardNode::When(expr) = transition.guard {
+                collect_machine_refs_in_expr(context, expr, symbols);
+            }
+            if let Some(expr) = context
+                .syntax
+                .statements
+                .transition_target(transition.target)
+                .expression()
+            {
+                collect_machine_refs_in_expr(context, expr, symbols);
+            }
+        }
+        StatementNode::Dispatch(dispatch_handle) => {
+            let dispatch = context.syntax.statements.dispatch(*dispatch_handle);
+            for &subject in context
+                .syntax
+                .statements
+                .expression_handles(dispatch.subjects)
+            {
+                collect_machine_refs_in_expr(context, subject, symbols);
+            }
+            for arm in &dispatch.arms {
+                for pattern in &arm.patterns {
+                    collect_machine_refs_in_pattern(context, pattern.pattern, symbols);
+                }
+                if let TransitionGuardNode::When(expr) = arm.guard {
+                    collect_machine_refs_in_expr(context, expr, symbols);
+                }
+                if let Some(expr) = context
+                    .syntax
+                    .statements
+                    .transition_target(arm.target)
+                    .expression()
+                {
+                    collect_machine_refs_in_expr(context, expr, symbols);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn collect_machine_refs_in_pattern(
+    context: &SideTableContext<'_>,
+    pattern: syntax_trees::expression::MatchPattern,
+    symbols: &mut Vec<u32>,
+) {
+    use syntax_trees::expression::{MatchFieldAction, MatchPattern};
+    match pattern {
+        MatchPattern::Wildcard => {}
+        MatchPattern::Value(value) => {
+            collect_machine_refs_in_expr(context, value, symbols);
+        }
+        MatchPattern::Destructure(pattern) => {
+            for field in context.syntax.expressions.match_fields(pattern.fields) {
+                if let MatchFieldAction::Equal(value) = field.action {
+                    collect_machine_refs_in_expr(context, value, symbols);
+                }
+            }
+            collect_machine_refs_in_expr(context, pattern.guard, symbols);
+        }
+    }
+}
+
+pub(super) fn collect_machine_refs_in_expr(
+    context: &SideTableContext<'_>,
+    expr_handle: syntax_trees::expression::ExpressionHandle,
+    symbols: &mut Vec<u32>,
+) {
+    use syntax_trees::expression::ExpressionNode;
+    if !expr_handle.is_valid() {
+        return;
+    }
+    // These routes consume a declaration or feature case directly. There
+    // is no executable call to the core signature or to its operand.
+    if matches!(
+        context
+            .resolved
+            .call_route_for_expression(context.dense_index, expr_handle)
+            .map(|route| route.kind),
+        Some(
+            symbol_resolved_trees::side_table::CallRouteKind::InstalledBuild(_)
+                | symbol_resolved_trees::side_table::CallRouteKind::CpuSupports(_)
+        )
+    ) {
+        return;
+    }
+    if let Some(slot) = context.dense_index.expression_slot(expr_handle)
+        && let Some(default) = context.typed.trait_default_call(slot)
+    {
+        symbols.push(
+            prepared_source::side_table::encode_conformance_method_symbol(
+                default.conformance_symbol,
+                default.member_index as usize,
+            ),
+        );
+    } else if let Some(slot) = context.dense_index.expression_slot(expr_handle)
+        && let Some(call_sym) = context.typed.call_target_for_expression(slot)
+    {
+        symbols.push(call_sym);
+    } else if let Some(sym) = context.effective_expression_symbol(None, expr_handle) {
+        symbols.push(sym.raw());
+    }
+    match context.syntax.expressions.expression(expr_handle) {
+        ExpressionNode::Call(call) => {
+            if super::super::build_ops::designated_call(context, expr_handle).is_some() {
+                // Designated `Build::*` operations name product declarations as
+                // Build metadata (`scoped_execution.md`); never pull product
+                // machines into Build-time reachability.
+                if let Some(&builder_arg) = context
+                    .syntax
+                    .expressions
+                    .expression_handles(call.arguments)
+                    .first()
+                {
+                    collect_machine_refs_in_expr(context, builder_arg, symbols);
+                }
+                return;
+            }
+            let mut record_static_arg =
+                |argument: &syntax_trees::expression::StaticMachineArgument| {
+                    if let Some(name) = argument.path.last()
+                        && let Some(machine) =
+                            context.resolved.static_machine_argument(name.source_span())
+                    {
+                        symbols.push(machine.raw());
+                    }
+                };
+            for arg in &call.machine_arguments {
+                record_static_arg(arg);
+            }
+            if call.callee.is_valid()
+                && let ExpressionNode::Name {
+                    application: Some(app),
+                    ..
+                } = context.syntax.expressions.expression(call.callee)
+            {
+                for arg in &app.arguments {
+                    record_static_arg(arg);
+                }
+            }
+            collect_machine_refs_in_expr(context, call.receiver, symbols);
+            collect_machine_refs_in_expr(context, call.callee, symbols);
+            for &arg in context
+                .syntax
+                .expressions
+                .expression_handles(call.arguments)
+            {
+                collect_machine_refs_in_expr(context, arg, symbols);
+            }
+        }
+        ExpressionNode::Binary(bin) => {
+            collect_machine_refs_in_expr(context, bin.left, symbols);
+            collect_machine_refs_in_expr(context, bin.right, symbols);
+        }
+        ExpressionNode::Unary(unary) => {
+            collect_machine_refs_in_expr(context, unary.operand, symbols);
+        }
+        ExpressionNode::Cast(cast) => {
+            use numerics::intrinsics::{NumericIntrinsic, NumericType};
+            let numeric = |id| match id {
+                TypeId::F32 => Some(NumericType::F32),
+                TypeId::F64 => Some(NumericType::F64),
+                _ => semantic_vocabulary::fixed_integer_type(context.integer_type(id)?)
+                    .ok()
+                    .map(NumericType::Integer),
+            };
+            if let Some(source) = context
+                .effective_expression_type(None, cast.value)
+                .and_then(numeric)
+                && let Some(target) = context
+                    .effective_expression_type(None, expr_handle)
+                    .and_then(numeric)
+                && (source.is_float() || target.is_float())
+                && let Ok(path) = terminal_semantics::numeric_primitives::declaration_path(
+                    NumericIntrinsic::Conversion {
+                        source,
+                        target,
+                        domain: numerics::arithmetic::ArithmeticDomain::Exact,
+                    },
+                )
+            {
+                let mut declarations =
+                    context
+                        .syntax
+                        .root_item_handles()
+                        .iter()
+                        .filter_map(|&item| {
+                            let Item::Machine(machine) = context.syntax.root_item(item) else {
+                                return None;
+                            };
+                            (machine.boundary
+                                && context
+                                    .resolved
+                                    .core_float_operation_sources
+                                    .contains(&machine.name.source_span().source_id)
+                                && machine.name.as_str(context.syntax) == path)
+                                .then(|| context.resolved.item_symbol(context.dense_index, item))
+                                .flatten()
+                        });
+                if let (Some(declaration), None) = (declarations.next(), declarations.next()) {
+                    symbols.push(declaration.raw());
+                }
+            }
+            collect_machine_refs_in_expr(context, cast.value, symbols);
+        }
+        ExpressionNode::Borrow(borrow) => {
+            collect_machine_refs_in_expr(context, borrow.target, symbols);
+        }
+        ExpressionNode::Member(member) => {
+            collect_machine_refs_in_expr(context, member.receiver, symbols);
+        }
+        ExpressionNode::Indexed(indexed) => {
+            collect_machine_refs_in_expr(context, indexed.collection, symbols);
+            collect_machine_refs_in_expr(context, indexed.index, symbols);
+        }
+        ExpressionNode::ArrayLiteral(elements) => {
+            for &elem in context.syntax.expressions.expression_handles(*elements) {
+                collect_machine_refs_in_expr(context, elem, symbols);
+            }
+        }
+        ExpressionNode::StructLiteral(lit) => {
+            for field in context.syntax.expressions.struct_fields(lit.fields) {
+                collect_machine_refs_in_expr(context, field.value, symbols);
+            }
+        }
+        ExpressionNode::Block(block) => {
+            for &stmt in context.syntax.statements.block_statements(block.statements) {
+                collect_machine_refs_in_stmt(context, stmt, symbols);
+            }
+            collect_machine_refs_in_expr(context, block.tail, symbols);
+        }
+        ExpressionNode::Match(match_expr) => {
+            for &capture_handle in context.syntax.expressions.match_captures(*match_expr) {
+                let capture = context.syntax.expressions.match_subject(capture_handle);
+                collect_machine_refs_in_expr(context, capture.subject, symbols);
+            }
+            for arm in context.syntax.expressions.match_arms(match_expr.arms) {
+                for &pattern in context.syntax.expressions.match_patterns(arm.patterns) {
+                    collect_machine_refs_in_pattern(context, pattern, symbols);
+                }
+                collect_machine_refs_in_expr(context, arm.guard, symbols);
+                collect_machine_refs_in_expr(context, arm.value, symbols);
+            }
+        }
+        ExpressionNode::Membership(membership) => {
+            collect_machine_refs_in_expr(context, membership.value, symbols);
+        }
+        ExpressionNode::Range(range) => {
+            collect_machine_refs_in_expr(context, range.start, symbols);
+            collect_machine_refs_in_expr(context, range.end, symbols);
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn boundary_trait_method_reaches(
+    context: &SideTableContext<'_>,
+    conformance_item: ItemHandle,
+    method_name: &str,
+) -> Option<arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>> {
+    let requirement = context.boundary_requirement(conformance_item, method_name)?;
+    Some(
+        context
+            .syntax
+            .items
+            .state_signature(requirement.signature)
+            .service_reaches,
+    )
+}
+
+pub(super) fn restrict_conformance_member_crash_ceiling(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    conformance_item: ItemHandle,
+    method_name: &str,
+    member_crashes: &mut CrashCeiling,
+    source: crate::SourceOrigin,
+) -> Checked<()> {
+    let CrashCeiling::Authored(routes) = member_crashes else {
+        return Ok(());
+    };
+    let member_allows_abort = routes
+        .iter()
+        .any(|bucket| bucket.cause == semantic_vocabulary::CrashCause::Abort);
+    if !member_allows_abort {
+        return Ok(());
+    }
+    let owner = context
+        .conformance_owner(conformance_item)
+        .and_then(|symbol| context.item_for_symbol(symbol.raw()))
+        .ok_or_else(|| crate::reject(machine_id, source, "missing trait for crash ceiling"))?;
+    let Item::Trait(trait_def) = context.syntax.items.item(owner) else {
+        return Err(crate::reject(
+            machine_id,
+            source,
+            "invalid trait for crash ceiling",
+        ));
+    };
+    for &sig_handle in context.syntax.items.state_signatures(trait_def.machines) {
+        let state_sig = context.syntax.items.state_signature(sig_handle);
+        if state_sig.name.as_str(context.syntax) != method_name {
+            continue;
+        }
+        let req_allows_abort = context
+            .syntax
+            .items
+            .capability_contracts(state_sig.contracts)
+            .iter()
+            .any(|contract| {
+                matches!(
+                    contract.kind,
+                    syntax_trees::item::CapabilityContractKind::Crashes {
+                        cause: syntax_trees::item::CrashCause::Abort,
+                        ..
+                    }
+                )
+            });
+        if !req_allows_abort {
+            routes.retain(|bucket| bucket.cause != semantic_vocabulary::CrashCause::Abort);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn builtin_atomic_cell_for_name(name: &str) -> Option<AtomicCellType> {
+    use semantic_vocabulary::{IntegerSign, IntegerType};
+    match name {
+        "AtomicBool" => Some(AtomicCellType::Boolean),
+        "AtomicI8" => IntegerType::new(IntegerSign::Signed, 8)
+            .ok()
+            .map(AtomicCellType::Integer),
+        "AtomicI16" => IntegerType::new(IntegerSign::Signed, 16)
+            .ok()
+            .map(AtomicCellType::Integer),
+        "AtomicI32" => IntegerType::new(IntegerSign::Signed, 32)
+            .ok()
+            .map(AtomicCellType::Integer),
+        "AtomicI64" => IntegerType::new(IntegerSign::Signed, 64)
+            .ok()
+            .map(AtomicCellType::Integer),
+        "AtomicU8" => IntegerType::new(IntegerSign::Unsigned, 8)
+            .ok()
+            .map(AtomicCellType::Integer),
+        "AtomicU16" => IntegerType::new(IntegerSign::Unsigned, 16)
+            .ok()
+            .map(AtomicCellType::Integer),
+        "AtomicU32" => IntegerType::new(IntegerSign::Unsigned, 32)
+            .ok()
+            .map(AtomicCellType::Integer),
+        "AtomicU64" => IntegerType::new(IntegerSign::Unsigned, 64)
+            .ok()
+            .map(AtomicCellType::Integer),
+        "AtomicU128" => IntegerType::new(IntegerSign::Unsigned, 128)
+            .ok()
+            .map(AtomicCellType::Integer),
+        _ => None,
+    }
+}
+
+pub(super) fn preregister_builtin_atomic_in_type_ref(
+    context: &mut SideTableContext<'_>,
+    type_ref: syntax_trees::types::TypeReferenceHandle,
+    data_items: &[(u32, ItemHandle)],
+) {
+    if !type_ref.is_valid() {
+        return;
+    }
+    match context.syntax.type_references.type_reference(type_ref) {
+        syntax_trees::types::TypeReferenceNode::Named(ident) => {
+            let name = ident.as_str(context.syntax);
+            let Some(cell) = builtin_atomic_cell_for_name(name) else {
+                return;
+            };
+            let Some(type_id) = context.type_reference_type(type_ref) else {
+                return;
+            };
+            let Some(row) = context.typed.type_pool.row(type_id) else {
+                return;
+            };
+            if row.kind != typed_trees::side_table::TypeKind::Data {
+                return;
+            }
+            let symbol_id = row.data_first;
+            if context.record_for_symbol(symbol_id).is_some()
+                || data_items.iter().any(|&(sym, _)| sym == symbol_id)
+            {
+                return;
+            }
+            let record_id = context.records.push(RecordType {
+                multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+                cleanup: None,
+                identity: name.to_owned(),
+                shape: StorageShape::AtomicCell(cell, crate::body::Qualification::NONE),
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            });
+            context.bind_symbol_record(symbol_id, record_id);
+            context.record_metadata.push(LoweredRecordMetadata {
+                owner: None,
+                field_names: Vec::new(),
+                case_names: Vec::new(),
+                case_field_names: Default::default(),
+            });
+        }
+        syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
+            let inner = *referee;
+            preregister_builtin_atomic_in_type_ref(context, inner, data_items);
+        }
+        syntax_trees::types::TypeReferenceNode::Slice { element_type, .. }
+        | syntax_trees::types::TypeReferenceNode::FixedArray { element_type, .. } => {
+            let inner = *element_type;
+            preregister_builtin_atomic_in_type_ref(context, inner, data_items);
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn preregister_builtin_atomic_records(
+    context: &mut SideTableContext<'_>,
+    data_items: &[(u32, ItemHandle)],
+    machine_sources: &[(u32, MachineSource)],
+) {
+    let mut type_refs: Vec<syntax_trees::types::TypeReferenceHandle> = Vec::new();
+    for &(_, item_handle) in data_items {
+        let Item::Data(definition) = context.syntax.items.item(item_handle) else {
+            continue;
+        };
+        for member in context.syntax.items.data_members(definition.members) {
+            match member {
+                syntax_trees::item::DataMember::Field(field) => {
+                    type_refs.push(field.type_reference);
+                }
+                syntax_trees::item::DataMember::Variant(variant) => {
+                    for field in context.syntax.items.data_payload_fields(variant.payload) {
+                        type_refs.push(field.type_reference);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for &(_, source) in machine_sources {
+        let Some(decl) = context.machine_decl(source) else {
+            continue;
+        };
+        for &state_handle in context.syntax.items.state_handles(decl.states) {
+            let state = context.syntax.items.state(state_handle);
+            for &param_handle in context.syntax.items.state_parameters(state.parameters) {
+                type_refs.push(
+                    context
+                        .syntax
+                        .items
+                        .state_parameter(param_handle)
+                        .type_reference,
+                );
+            }
+            if state.return_type.is_valid() {
+                type_refs.push(state.return_type);
+            }
+        }
+    }
+    for type_ref in type_refs {
+        preregister_builtin_atomic_in_type_ref(context, type_ref, data_items);
+    }
+    // Also scan generic type references to record builtin generic owner symbols
+    // (`Atomic<T>`, `u<N>`, `i<N>`) that have no user `Item::Data` declaration.
+    use symbol_resolved_trees::side_table::IntrinsicDeclaration as Intrinsic;
+    for &(owner, kind) in &context.resolved.intrinsics {
+        match kind {
+            Intrinsic::Atomic => context.register_builtin_atomic_generic_symbol(owner.raw()),
+            Intrinsic::Unsigned => context.register_builtin_unsigned_width_symbol(owner.raw()),
+            Intrinsic::Signed => context.register_builtin_signed_width_symbol(owner.raw()),
+            _ => {}
+        }
+    }
+}
+
+pub(super) fn type_id_references_any_symbol(
+    context: &SideTableContext<'_>,
+    type_id: TypeId,
+    symbols: &[u32],
+) -> bool {
+    type_id_references_any_symbol_depth(context, type_id, symbols, 0)
+}
+
+pub(super) fn type_id_references_any_symbol_depth(
+    context: &SideTableContext<'_>,
+    type_id: TypeId,
+    symbols: &[u32],
+    depth: usize,
+) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    let Some(row) = context.typed.type_pool.row(type_id) else {
+        return false;
+    };
+    match row.kind {
+        typed_trees::side_table::TypeKind::Data => symbols.contains(&row.data_first),
+        typed_trees::side_table::TypeKind::Reference
+        | typed_trees::side_table::TypeKind::Slice
+        | typed_trees::side_table::TypeKind::Array => {
+            TypeId::new(row.data_first).is_some_and(|inner| {
+                type_id_references_any_symbol_depth(context, inner, symbols, depth + 1)
+            })
+        }
+        typed_trees::side_table::TypeKind::Tuple => context
+            .typed
+            .type_pool
+            .arguments_slice(row.data_first, row.data_second)
+            .iter()
+            .filter_map(|&raw| TypeId::new(raw))
+            .any(|inner| type_id_references_any_symbol_depth(context, inner, symbols, depth + 1)),
+        typed_trees::side_table::TypeKind::GenericInstance => {
+            symbols.contains(&row.data_first)
+                || context
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_second, row.data_third)
+                    .iter()
+                    .filter_map(|&raw| TypeId::new(raw))
+                    .any(|inner| {
+                        type_id_references_any_symbol_depth(context, inner, symbols, depth + 1)
+                    })
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn machine_references_skipped_data(
+    context: &SideTableContext<'_>,
+    machine_decl: &Machine,
+    skipped_data_symbols: &[u32],
+) -> bool {
+    for &state_handle in context.syntax.items.state_handles(machine_decl.states) {
+        let state = context.syntax.items.state(state_handle);
+        for &param_handle in context.syntax.items.state_parameters(state.parameters) {
+            let param = context.syntax.items.state_parameter(param_handle);
+            if let Some(ty) = context.type_reference_type(param.type_reference)
+                && type_id_references_any_symbol(context, ty, skipped_data_symbols)
+            {
+                return true;
+            }
+        }
+        if state.return_type.is_valid()
+            && let Some(ty) = context.type_reference_type(state.return_type)
+            && type_id_references_any_symbol(context, ty, skipped_data_symbols)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub(super) fn type_id_has_uninstantiated_generic_param(
+    context: &SideTableContext<'_>,
+    type_id: TypeId,
+    spec_type_args: &[u32],
+) -> bool {
+    type_id_has_uninstantiated_generic_param_depth(context, type_id, spec_type_args, 0)
+}
+
+pub(super) fn type_id_has_uninstantiated_generic_param_depth(
+    context: &SideTableContext<'_>,
+    type_id: TypeId,
+    spec_type_args: &[u32],
+    depth: usize,
+) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    let Some(row) = context.typed.type_pool.row(type_id) else {
+        return false;
+    };
+    match row.kind {
+        typed_trees::side_table::TypeKind::GenericParam => spec_type_args
+            .get(row.data_second as usize)
+            .copied()
+            .and_then(TypeId::new)
+            .is_none(),
+        typed_trees::side_table::TypeKind::Reference
+        | typed_trees::side_table::TypeKind::Slice
+        | typed_trees::side_table::TypeKind::Array => {
+            TypeId::new(row.data_first).is_some_and(|inner| {
+                type_id_has_uninstantiated_generic_param_depth(
+                    context,
+                    inner,
+                    spec_type_args,
+                    depth + 1,
+                )
+            })
+        }
+        typed_trees::side_table::TypeKind::Tuple => context
+            .typed
+            .type_pool
+            .arguments_slice(row.data_first, row.data_second)
+            .iter()
+            .filter_map(|&raw| TypeId::new(raw))
+            .any(|inner| {
+                type_id_has_uninstantiated_generic_param_depth(
+                    context,
+                    inner,
+                    spec_type_args,
+                    depth + 1,
+                )
+            }),
+        typed_trees::side_table::TypeKind::GenericInstance => context
+            .typed
+            .type_pool
+            .arguments_slice(row.data_second, row.data_third)
+            .iter()
+            .filter_map(|&raw| TypeId::new(raw))
+            .any(|inner| {
+                type_id_has_uninstantiated_generic_param_depth(
+                    context,
+                    inner,
+                    spec_type_args,
+                    depth + 1,
+                )
+            }),
+        _ => false,
+    }
+}
+
+pub(super) fn machine_has_uninstantiated_generic_param(
+    context: &SideTableContext<'_>,
+    machine_decl: &Machine,
+    spec_type_args: &[u32],
+) -> bool {
+    for &state_handle in context.syntax.items.state_handles(machine_decl.states) {
+        let state = context.syntax.items.state(state_handle);
+        for &param_handle in context.syntax.items.state_parameters(state.parameters) {
+            let param = context.syntax.items.state_parameter(param_handle);
+            if let Some(ty) = context.type_reference_type(param.type_reference)
+                && type_id_has_uninstantiated_generic_param(context, ty, spec_type_args)
+            {
+                return true;
+            }
+        }
+        if state.return_type.is_valid()
+            && let Some(ty) = context.type_reference_type(state.return_type)
+            && type_id_has_uninstantiated_generic_param(context, ty, spec_type_args)
+        {
+            return true;
+        }
+    }
+    false
+}
