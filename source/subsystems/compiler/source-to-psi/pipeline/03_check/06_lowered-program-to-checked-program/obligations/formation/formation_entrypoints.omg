@@ -6,10 +6,81 @@ public machine formation_empty_checkpoint(
     |clauses|::empty_checkpoint()
 }
 
+public machine formation_empty_checkpoint_header(
+) -> |clauses|::ClauseCheckpointHeader {
+    |clauses|::empty_checkpoint_header()
+}
+
+public machine formation_check_clause_applications(
+    calls: @[|clauses|::ClauseCallRow],
+    call_count: u64,
+    pool: @[u64],
+    checkpoints: @mutable [|clauses|::CheckpointRow]
+) -> |clauses|::ClauseCheckOut
+    requires call_count <= calls.length
+{
+    |clauses|::check_clause_applications(calls, call_count, pool, checkpoints)
+}
+
+public machine formation_check_clause_applications_slices(
+    calls: @[|clauses|::ClauseCallRow],
+    call_count: u64,
+    pool: @[u64],
+    completion_only_min: u64,
+    words_per_checkpoint: u64,
+    active_words: @mutable [u64],
+    checkpoints: @mutable [|clauses|::ClauseCheckpointHeader],
+    checkpoint_words: @mutable [u64]
+) -> |clauses|::ClauseCheckOut
+    requires call_count <= calls.length
+{
+    |clauses|::check_clause_applications_slices(calls, call_count, pool, completion_only_min, words_per_checkpoint, active_words, checkpoints, checkpoint_words)
+}
+
+public machine formation_validate_projection_header(
+    row: |proj|::ProjectionHeaderRow
+) -> u64 {
+    |proj|::validate_projection_header(row)
+}
+
+public machine formation_check_expression_depth(
+    depth: u64
+) -> u64 {
+    |proj|::check_expression_depth(depth)
+}
+
 public machine formation_is_valid_embedded_scalar(
     is_address: bool,
     is_unsigned: bool,
     bit_width: u64
 ) -> bool {
     |proj|::is_valid_embedded_scalar(is_address, is_unsigned, bit_width)
+}
+
+public machine formation_validate_embedded_scalar(
+    is_address: bool,
+    is_unsigned: bool,
+    bit_width: u64
+) -> u64 {
+    |proj|::validate_embedded_scalar(is_address, is_unsigned, bit_width)
+}
+
+public machine formation_parse_decimal_natural(
+    bytes: @[u8],
+    start: u64,
+    len: u64
+) -> |proj|::DecimalParseOut
+    requires start <= bytes.length
+    requires len <= bytes.length - start
+{
+    |proj|::parse_decimal_natural(bytes, start, len)
+}
+
+public machine formation_validate_interval_set(
+    intervals: @[|proj|::IntervalPair],
+    count: u64
+) -> u64
+    requires count <= intervals.length
+{
+    |proj|::validate_interval_set(intervals, count)
 }
