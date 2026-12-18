@@ -43,36 +43,36 @@ machine u64_asc_is_sorted_loop(
 machine u64_asc_sift_down(
     values: @mutable [u64],
     root: u64,
-    heap_len: u64,
-    steps_remaining: u64
+    heap_len: u64
 )
     requires heap_len <= values.length && root < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_len - root) - 1u64;
+    transition root < remaining_after_root {
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            let right: u64 = left + 1u64;
-            let best_left: u64 = match left < heap_len {
-                true -> match values[root] < values[left] {
-                    true -> left,
-                    false -> root
-                },
+            let tail_count: u64 = remaining_after_root - root;
+            let left: u64 = heap_len - tail_count;
+            let best_left: u64 = match values[root] < values[left] {
+                true -> left,
                 false -> root
             };
-            let best: u64 = match right < heap_len {
-                true -> match values[best_left] < values[right] {
-                    true -> right,
-                    false -> best_left
+            let best: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right: u64 = heap_len - (tail_count - 1u64);
+                    match values[best_left] < values[right] {
+                        true -> right,
+                        false -> best_left
+                    }
                 },
                 false -> best_left
             };
-            match best != root {
+            match best != root && best < heap_len && heap_len - best < heap_len - root {
                 true -> {
                     let tmp: u64 = values[root];
                     values[root] = values[best];
                     values[best] = tmp;
-                    u64_asc_sift_down(values, best, heap_len, steps_remaining - 1u64)
+                    u64_asc_sift_down(values, best, heap_len)
                 },
                 false -> {}
             }
@@ -92,7 +92,7 @@ machine u64_asc_heapify_loop(
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
-            u64_asc_sift_down(values, parent, count, 64u64);
+            u64_asc_sift_down(values, parent, count);
             u64_asc_heapify_loop(values, parent, count)
         },
         false -> {}
@@ -112,7 +112,7 @@ machine u64_asc_extract_loop(
             let tmp: u64 = values[0u64];
             values[0u64] = values[last];
             values[last] = tmp;
-            u64_asc_sift_down(values, 0u64, last, 64u64);
+            u64_asc_sift_down(values, 0u64, last);
             u64_asc_extract_loop(values, last)
         },
         false -> {}
@@ -2341,24 +2341,33 @@ machine provider_partition_point_step(
     providers: @[ProviderBindingRow],
     slot: u64,
     lower_bound: u64,
-    upper_bound: u64,
-    budget: u64
+    remaining_span: u64
 ) -> u64
-    requires lower_bound <= upper_bound && upper_bound <= providers.length
+    requires lower_bound <= providers.length
+    requires remaining_span <= providers.length - lower_bound
     ensures result <= providers.length
-    terminates by budget
+    terminates by remaining_span
 {
-    match lower_bound >= upper_bound || budget == 0u64 {
+    match remaining_span == 0u64 {
         true -> lower_bound,
         false -> {
-            let midpoint: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
-            match midpoint >= lower_bound && midpoint < upper_bound {
-                true ->
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= providers.length - lower_bound {
+                false -> lower_bound,
+                true -> {
+                    let midpoint: u64 = lower_bound + half_span;
                     match providers[midpoint].boundary_slot < slot {
-                        true -> provider_partition_point_step(providers, slot, midpoint + 1u64, upper_bound, budget - 1u64),
-                        false -> provider_partition_point_step(providers, slot, lower_bound, midpoint, budget - 1u64)
-                    },
-                false -> lower_bound
+                        true -> {
+                            let next_low: u64 = midpoint + 1u64;
+                            let next_span: u64 = (remaining_span - half_span) - 1u64;
+                            match next_low <= providers.length && next_span <= providers.length - next_low && next_span < remaining_span {
+                                true -> provider_partition_point_step(providers, slot, next_low, next_span),
+                                false -> next_low
+                            }
+                        },
+                        false -> provider_partition_point_step(providers, slot, lower_bound, half_span)
+                    }
+                }
             }
         }
     }
@@ -2391,7 +2400,7 @@ public machine resolve_sync_boundary(
     slot: u64
 ) -> SelectedCallResult {
     let provider_count: u64 = providers.length;
-    let first_index: u64 = provider_partition_point_step(providers, slot, 0u64, provider_count, provider_count);
+    let first_index: u64 = provider_partition_point_step(providers, slot, 0u64, provider_count);
     match first_index < providers.length {
         true -> {
             let matched: ProviderBindingRow = providers[first_index];
