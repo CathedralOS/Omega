@@ -5,6 +5,7 @@
 use abstraction.omg;
 use rearrangement.omg;
 use declarations_and_search.omg as equality_core;
+use equality_entrypoints.omg as eq_ep;
 
 public trait DeclarationsAndSearchTests {
     machine run()
@@ -1763,7 +1764,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
     mutable args_out: [u64; 40];
     mutable bound_flags: [bool; 40];
     fill_bool_flags_step(@mutable bound_flags[..], true, 0u64);
-    let cited_40: |equality_core|::LawCitationResult = |equality_core|::validate_and_instantiate_law_citation_slice(
+    let cited_40: |equality_core|::LawCitationResult = |eq_ep|::equality_validate_and_instantiate_law_citation_slice(
         @mutable cite_nodes[..],
         2u64,
         true,
@@ -1786,7 +1787,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
 
     // Fail-closed negative twin: undersized 32-slot bound_flags rejects 40 binders.
     mutable small_bound_flags: [bool; 32];
-    let cited_overflow: |equality_core|::LawCitationResult = |equality_core|::validate_and_instantiate_law_citation_slice(
+    let cited_overflow: |equality_core|::LawCitationResult = |eq_ep|::equality_validate_and_instantiate_law_citation_slice(
         @mutable cite_nodes[..],
         2u64,
         true,
@@ -1816,7 +1817,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
     mutable admitted: [u64; 80];
     mutable used_flags: [bool; 70];
     fill_bool_flags_step(@mutable used_flags[..], true, 0u64);
-    let closed_70: |equality_core|::ScalarClosureResult = |equality_core|::collect_connected_scalar_equalities_slice(
+    let closed_70: |equality_core|::ScalarClosureResult = |eq_ep|::equality_collect_connected_scalar_equalities_slice(
         @premises[..],
         70u64,
         @mutable connected[..],
@@ -1829,7 +1830,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
 
     // Fail-closed negative twin: undersized 64-slot used_flags admits 0 premises for 70-premise input.
     mutable small_used_flags: [bool; 64];
-    let closed_small: |equality_core|::ScalarClosureResult = |equality_core|::collect_connected_scalar_equalities_slice(
+    let closed_small: |equality_core|::ScalarClosureResult = |eq_ep|::equality_collect_connected_scalar_equalities_slice(
         @premises[..],
         70u64,
         @mutable connected[..],
@@ -1846,9 +1847,9 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
     rw_nodes[1u64] = make_constant_node(2u64);
     rw_nodes[2u64] = make_constant_node(3u64);
     mutable order_stack: [|equality_core|::OrderPair; 80];
-    assert_true(|equality_core|::compare_term_order_slice(@rw_nodes[..], 3u64, 0u64, 1u64, @mutable order_stack[..]) == |equality_core|::ORDER_LESS);
-    assert_true(|equality_core|::is_larger_term_slice(@rw_nodes[..], 3u64, 1u64, 0u64, @mutable order_stack[..]));
-    assert_true(!|equality_core|::is_larger_term_slice(@rw_nodes[..], 3u64, 0u64, 1u64, @mutable order_stack[..]));
+    assert_true(|eq_ep|::equality_compare_term_order_slice(@rw_nodes[..], 3u64, 0u64, 1u64, @mutable order_stack[..]) == |equality_core|::ORDER_LESS);
+    assert_true(|eq_ep|::equality_is_larger_term_slice(@rw_nodes[..], 3u64, 1u64, 0u64, @mutable order_stack[..]));
+    assert_true(!|eq_ep|::equality_is_larger_term_slice(@rw_nodes[..], 3u64, 0u64, 1u64, @mutable order_stack[..]));
 
     // Build a 10-deep right-apply chain for find_first_rewrite_slice (rule: const(2) -> const(3)).
     mutable short_slots: [u8; 10];
@@ -1862,7 +1863,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
     };
     mutable matched_slots: [u8; 16];
     mutable walk_stack: [|equality_core|::RewriteWalkFrame; 80];
-    let rw_hit: |equality_core|::RewriteMatch = |equality_core|::find_first_rewrite_slice(
+    let rw_hit: |equality_core|::RewriteMatch = |eq_ep|::equality_find_first_rewrite_slice(
         @rw_nodes[..],
         13u64,
         @rules[..],
@@ -1877,7 +1878,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
     mutable deep_slots: [u8; 36];
     let root_36: u64 = build_right_apply_chain_step(@mutable rw_nodes[..], 13u64, 0u64, 1u64, @mutable deep_slots[..], 36u64, 0u64);
     mutable path_40: [|equality_core|::SurroundingFrame; 40];
-    let rewritten_36: |abstraction|::ArenaWriteResult = |equality_core|::apply_slot_rewrite_slice(
+    let rewritten_36: |abstraction|::ArenaWriteResult = |eq_ep|::equality_apply_slot_rewrite_slice(
         @mutable rw_nodes[..],
         49u64,
         root_36,
@@ -2008,7 +2009,7 @@ public machine test_unbounded_slice_search_equality()
     mutable path: [|equality_core|::SurroundingFrame; 32];
     mutable operands_buffer: [u64; 32];
 
-    let searched_70: |equality_core|::EqualitySearchResult = |equality_core|::search_equality_bounded_slice(
+    let searched_70: |equality_core|::EqualitySearchResult = |eq_ep|::equality_search_equality_bounded_slice(
         @mutable nodes[..],
         71u64,
         0u64,
@@ -2032,7 +2033,7 @@ public machine test_unbounded_slice_search_equality()
 
     // Fail-closed negative twins: waiting slice of length 1 (< 2) and legacy 64-rule cap return NO_PROOF.
     mutable tiny_waiting: [|equality_core|::WaitingEntry; 1];
-    let searched_fail: |equality_core|::EqualitySearchResult = |equality_core|::search_equality_bounded_slice(
+    let searched_fail: |equality_core|::EqualitySearchResult = |eq_ep|::equality_search_equality_bounded_slice(
         @mutable nodes[..],
         71u64,
         0u64,
@@ -2085,7 +2086,7 @@ public machine test_unbounded_slice_settle_and_completion()
     mutable order_stack: [|equality_core|::OrderPair; 32];
     mutable operands_buffer: [u64; 32];
 
-    let settled_70: |equality_core|::EqualitySearchResult = |equality_core|::settle_term_with_rules_slice(
+    let settled_70: |equality_core|::EqualitySearchResult = |eq_ep|::equality_settle_term_with_rules_slice(
         @mutable nodes[..],
         71u64,
         @chain_rules[..],
@@ -2105,7 +2106,7 @@ public machine test_unbounded_slice_settle_and_completion()
 
     mutable kb_queue: [|equality_core|::EqualityRule; 160];
     mutable kb_rules: [|equality_core|::EqualityRule; 80];
-    let completed_70: |equality_core|::EqualitySearchResult = |equality_core|::complete_equality_bounded_slice(
+    let completed_70: |equality_core|::EqualitySearchResult = |eq_ep|::equality_complete_equality_bounded_slice(
         @mutable nodes[..],
         71u64,
         0u64,
@@ -2128,7 +2129,7 @@ public machine test_unbounded_slice_settle_and_completion()
 
     // Fail-closed negative twin: undersized queue (60 < 70) returns SEARCH_STATUS_NO_PROOF instead of dropping rules.
     mutable small_queue: [|equality_core|::EqualityRule; 60];
-    let completed_fail: |equality_core|::EqualitySearchResult = |equality_core|::complete_equality_bounded_slice(
+    let completed_fail: |equality_core|::EqualitySearchResult = |eq_ep|::equality_complete_equality_bounded_slice(
         @mutable nodes[..],
         71u64,
         0u64,
@@ -2165,7 +2166,7 @@ public machine test_unbounded_slice_licensed_equality()
     mutable entries: [u64; 256];
     mutable one_way: [u64; 40];
     mutable dirs: [u64; 40];
-    let licensed_ok: |equality_core|::EqualitySearchResult = |equality_core|::prove_equality_licensed_slice(
+    let licensed_ok: |equality_core|::EqualitySearchResult = |eq_ep|::equality_prove_equality_licensed_slice(
         @mutable nodes[..],
         4u64,
         0u64,
@@ -2187,7 +2188,7 @@ public machine test_unbounded_slice_licensed_equality()
     assert_true(licensed_ok.status == |equality_core|::SEARCH_STATUS_PROVED);
 
     mutable tiny_offsets: [u64; 1];
-    let licensed_fail: |equality_core|::EqualitySearchResult = |equality_core|::prove_equality_licensed_slice(
+    let licensed_fail: |equality_core|::EqualitySearchResult = |eq_ep|::equality_prove_equality_licensed_slice(
         @mutable nodes[..],
         4u64,
         0u64,
@@ -2229,7 +2230,7 @@ public machine test_unbounded_slice_product_decomposition()
     mutable decomp_stack: [|equality_core|::ProductDecomposeFrame; 24];
     let outer_carrier: |equality_core|::FieldCarrierSpec = make_structural_carrier(2000u64);
 
-    let decomp_18: |equality_core|::IdentityProveResult = |equality_core|::prove_identity_with_decomposition_slice(
+    let decomp_18: |equality_core|::IdentityProveResult = |eq_ep|::equality_prove_identity_with_decomposition_slice(
         @mutable deep_nodes[..],
         2u64,
         outer_carrier,

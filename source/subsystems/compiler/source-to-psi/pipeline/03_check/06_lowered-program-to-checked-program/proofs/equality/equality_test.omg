@@ -418,14 +418,14 @@ public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
     assert_true(!|rear|::build_expansion_attempts(@laws[..], @mutable offsets[..], @mutable entries[..]).ok);
 
     // Negative twins: undersized one_way_scratch (39) and undersized dirs_scratch (1) fail closed.
-    assert_true(!|rear|::build_expansion_attempts_with_scratch(
+    assert_true(!|ep|::equality_build_expansion_attempts_with_scratch(
         @laws[..],
         @mutable offsets[..],
         @mutable entries[..],
         @mutable one_way_scratch[0u64..39u64],
         @mutable dirs_scratch[..]
     ).ok);
-    assert_true(!|rear|::build_expansion_attempts_with_scratch(
+    assert_true(!|ep|::equality_build_expansion_attempts_with_scratch(
         @laws[..],
         @mutable offsets[..],
         @mutable entries[..],
@@ -434,7 +434,7 @@ public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
     ).ok);
 
     // Positive run: 40 one-way + 2 mutual directions produce 3 attempts (0, 41, 41 => 82 entries).
-    let built: |rear|::ExpansionAttemptsResult = |rear|::build_expansion_attempts_with_scratch(
+    let built: |rear|::ExpansionAttemptsResult = |ep|::equality_build_expansion_attempts_with_scratch(
         @laws[..],
         @mutable offsets[..],
         @mutable entries[..],
@@ -459,7 +459,7 @@ public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
 
     mutable summand_stack: [|rear|::SummandFrame; 16];
     mutable summand_results: [u64; 16];
-    assert_true(!|rear|::count_summands_with_scratch(
+    assert_true(!|ep|::equality_count_summands_with_scratch(
         @nodes[..],
         9u64,
         4u64,
@@ -469,7 +469,7 @@ public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
         @mutable summand_stack[0u64..0u64],
         @mutable summand_results[..]
     ).ok);
-    assert_true(!|rear|::count_summands_with_scratch(
+    assert_true(!|ep|::equality_count_summands_with_scratch(
         @nodes[..],
         9u64,
         4u64,
@@ -479,7 +479,7 @@ public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
         @mutable summand_stack[..],
         @mutable summand_results[0u64..0u64]
     ).ok);
-    let counted: |rear|::SummandCountResult = |rear|::count_summands_with_scratch(
+    let counted: |rear|::SummandCountResult = |ep|::equality_count_summands_with_scratch(
         @nodes[..],
         9u64,
         4u64,
@@ -496,7 +496,7 @@ public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
     nodes[10u64] = make_app(9u64, 0u64);
     mutable operands_out: [u64; 8];
     mutable flatten_stack: [|rear|::FlattenFrame; 16];
-    assert_true(!|rear|::canonicalize_ac_operands_with_scratch(
+    assert_true(!|ep|::equality_canonicalize_ac_operands_with_scratch(
         @mutable nodes[..],
         11u64,
         3u64,
@@ -505,7 +505,7 @@ public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
         @mutable operands_out[..],
         @mutable flatten_stack[0u64..0u64]
     ).ok);
-    let canonical: |rear|::AcCanonicalResult = |rear|::canonicalize_ac_operands_with_scratch(
+    let canonical: |rear|::AcCanonicalResult = |ep|::equality_canonicalize_ac_operands_with_scratch(
         @mutable nodes[..],
         11u64,
         3u64,
@@ -605,16 +605,25 @@ public machine test_unbounded_deep_term_equality_mentions_shift_and_abstraction(
     dirty_bool_buf_loop(@mutable visited[..], 0u64);
 
     // term_size_with_scratch: 50 Apply + 50 Const(f) + 1 Var(0) = 101.
-    assert_true(|abs|::term_size_with_scratch(@nodes[..], 53u64, 51u64, @mutable depth_stack[..]) == 101u64);
+    assert_true(|ep|::equality_term_size_with_scratch(@nodes[..], 53u64, 51u64, @mutable depth_stack[..]) == 101u64);
+    assert_true(!|ep|::equality_operands_of_with_scratch(@nodes[..], 53u64, 0u64, 51u64, @mutable eq_stack[..]).found);
 
     // mentions_with_scratch finds Var(0) at depth 50 and rejects absent Const(999).
-    assert_true(|abs|::mentions_with_scratch(@nodes[..], 53u64, 1u64, 51u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[..]));
-    assert_true(!|abs|::mentions_with_scratch(@nodes[..], 53u64, 52u64, 51u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[..]));
+    assert_true(|ep|::equality_mentions_with_scratch(@nodes[..], 53u64, 1u64, 51u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[..]));
+    assert_true(!|ep|::equality_mentions_with_scratch(@nodes[..], 53u64, 52u64, 51u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[..]));
     // Negative twin: undersized visited fails closed.
-    assert_true(!|abs|::mentions_with_scratch(@nodes[..], 53u64, 1u64, 51u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[0u64..52u64]));
+    assert_true(!|ep|::equality_mentions_with_scratch(
+        @nodes[..],
+        53u64,
+        1u64,
+        51u64,
+        @mutable depth_stack[..],
+        @mutable eq_stack[..],
+        @mutable visited[0u64..52u64]
+    ));
 
     // shift_term_with_scratch: delta == 0 fast path allocates zero nodes.
-    let zero_shift: |abs|::ArenaWriteResult = |abs|::shift_term_with_scratch(
+    let zero_shift: |abs|::ArenaWriteResult = |ep|::equality_shift_term_with_scratch(
         @mutable nodes[..],
         53u64,
         51u64,
@@ -626,7 +635,7 @@ public machine test_unbounded_deep_term_equality_mentions_shift_and_abstraction(
     assert_true(zero_shift.ok && zero_shift.handle == 51u64 && zero_shift.next_len == 53u64);
 
     // shift_term_with_scratch by +2 at depth 50 -> structurally equal under shift +2, not +1.
-    let shifted: |abs|::ArenaWriteResult = |abs|::shift_term_with_scratch(
+    let shifted: |abs|::ArenaWriteResult = |ep|::equality_shift_term_with_scratch(
         @mutable nodes[..],
         53u64,
         51u64,
@@ -636,14 +645,21 @@ public machine test_unbounded_deep_term_equality_mentions_shift_and_abstraction(
         @mutable walk_results[..]
     );
     assert_true(shifted.ok && shifted.next_len <= 256u64);
-    assert_true(|abs|::structurally_equal_shifted_with_scratch(@nodes[..], shifted.next_len, 51u64, shifted.handle, 2u64, @mutable eq_stack[..]));
-    assert_true(!|abs|::structurally_equal_shifted_with_scratch(@nodes[..], shifted.next_len, 51u64, shifted.handle, 1u64, @mutable eq_stack[..]));
+    assert_true(|ep|::equality_structurally_equal_shifted_with_scratch(@nodes[..], shifted.next_len, 51u64, shifted.handle, 2u64, @mutable eq_stack[..]));
+    assert_true(!|ep|::equality_structurally_equal_shifted_with_scratch(@nodes[..], shifted.next_len, 51u64, shifted.handle, 1u64, @mutable eq_stack[..]));
     // Negative twin: undersized eq_stack (10 for depth 50) fails closed.
-    assert_true(!|abs|::structurally_equal_shifted_with_scratch(@nodes[..], shifted.next_len, 51u64, shifted.handle, 2u64, @mutable eq_stack[0u64..10u64]));
+    assert_true(!|ep|::equality_structurally_equal_shifted_with_scratch(
+        @nodes[..],
+        shifted.next_len,
+        51u64,
+        shifted.handle,
+        2u64,
+        @mutable eq_stack[0u64..10u64]
+    ));
 
     // abstracted_with_scratch on a 45-level chain (depth > 30): abstracting Var(0) replaces the
     // shifted Var(1) leaf back with Var(0), producing a term structurally equal to the original 45-level chain!
-    let abs_res: |abs|::ArenaWriteResult = |abs|::abstracted_with_scratch(
+    let abs_res: |abs|::ArenaWriteResult = |ep|::equality_abstracted_with_scratch(
         @mutable nodes[..],
         53u64,
         46u64,
@@ -653,9 +669,9 @@ public machine test_unbounded_deep_term_equality_mentions_shift_and_abstraction(
         @mutable eq_stack[..]
     );
     assert_true(abs_res.ok && abs_res.next_len <= 256u64);
-    assert_true(|abs|::structurally_equal_shifted_with_scratch(@nodes[..], abs_res.next_len, 46u64, abs_res.handle, 0u64, @mutable eq_stack[..]));
+    assert_true(|ep|::equality_structurally_equal_shifted_with_scratch(@nodes[..], abs_res.next_len, 46u64, abs_res.handle, 0u64, @mutable eq_stack[..]));
     // Negative twin: undersized walk_stack (10 for depth 45) fails closed.
-    assert_true(!|abs|::abstracted_with_scratch(
+    assert_true(!|ep|::equality_abstracted_with_scratch(
         @mutable nodes[..],
         53u64,
         46u64,
@@ -670,8 +686,8 @@ public machine test_unbounded_deep_term_equality_mentions_shift_and_abstraction(
     dag[0u64] = make_const(5u64);
     fill_diamond_term_dag_loop(@mutable dag[..], 1u64, 41u64);
     dag[41u64] = make_const(999u64);
-    assert_true(!|abs|::mentions_with_scratch(@dag[..], 42u64, 41u64, 40u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[..]));
-    assert_true(|abs|::mentions_with_scratch(@dag[..], 42u64, 0u64, 40u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[..]));
+    assert_true(!|ep|::equality_mentions_with_scratch(@dag[..], 42u64, 41u64, 40u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[..]));
+    assert_true(|ep|::equality_mentions_with_scratch(@dag[..], 42u64, 0u64, 40u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[..]));
 }
 
 public machine test_canonicalize_ac_operands_sorted_fast_path_and_reverse_swaps()
@@ -766,7 +782,7 @@ public machine test_canonicalize_ac_operands_sorted_fast_path_and_reverse_swaps(
     mutable stack: [|rear|::FlattenFrame; 16];
 
     // Sorted fast path: 0 swaps, operands [1, 2, 3, 4].
-    let r_sorted: |rear|::AcCanonicalResult = |rear|::canonicalize_ac_operands_with_scratch(
+    let r_sorted: |rear|::AcCanonicalResult = |ep|::equality_canonicalize_ac_operands_with_scratch(
         @mutable nodes[..],
         17u64,
         0u64,
@@ -779,7 +795,7 @@ public machine test_canonicalize_ac_operands_sorted_fast_path_and_reverse_swaps(
     assert_true(ops[0u64] == 1u64 && ops[1u64] == 2u64 && ops[2u64] == 3u64 && ops[3u64] == 4u64);
 
     // Reverse input: exact 6 swaps, sorted operands [1, 2, 3, 4].
-    let r_rev: |rear|::AcCanonicalResult = |rear|::canonicalize_ac_operands_with_scratch(
+    let r_rev: |rear|::AcCanonicalResult = |ep|::equality_canonicalize_ac_operands_with_scratch(
         @mutable nodes[..],
         r_sorted.next_len,
         0u64,
