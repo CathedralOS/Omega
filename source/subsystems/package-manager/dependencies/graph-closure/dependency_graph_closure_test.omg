@@ -691,3 +691,136 @@ public machine test_long_dependency_chain(
         }
     }
 }
+
+public machine test_unbounded_slice_closure_and_reachability(
+    bufs: @mutable ClosureTestBufs
+)
+    satisfies DependencyGraphClosureTests::run
+    crashes? Trap
+{
+    // Exercise 2100 nodes (> MAX_CLOSURE_NODES = 2048) and a 2101-key cycle (> MAX_CYCLE_KEYS = 2049).
+    mutable nodes: [|cg|::ClosureNode; 2100];
+    mutable edges: [|cg|::ClosureEdge; 2100];
+    mutable resolved_targets: [u64; 2100];
+    mutable reachable: [bool; 2100];
+    mutable queue: [u64; 2100];
+    mutable color: [u8; 2100];
+    mutable stack_node: [u64; 2100];
+    mutable stack_edge: [u64; 2100];
+    mutable cycle_out: [u32; 2101];
+    mutable reach_out: [u32; 2100];
+
+    fill_chain(@mutable nodes[..], @mutable edges[..], 0u64);
+    // Make the final edge (2099 -> 2100) a Build dependency so Product reachability stops at 2099.
+    edges[2098u64].purpose = |cg|::PURPOSE_BUILD;
+
+    // Pre-dirty scratch buffers to verify slice entrypoints reset them cleanly.
+    reachable[2099u64] = true;
+    color[0u64] = 2u8;
+
+    let dag_result: |cg|::ClosureValidationResult = |cg|::validate_package_closure_slices(
+        1u32,
+        |cg|::ROLE_APPLICATION,
+        @nodes[..],
+        2100u64,
+        @edges[0u64..2099u64],
+        @mutable resolved_targets[..],
+        @mutable reachable[..],
+        @mutable queue[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..],
+        @mutable cycle_out[..]
+    );
+    require_true(dag_result.error_mask == 0u32 && dag_result.cycle_len == 0u64);
+
+    let product_count: u64 = |cg|::reachable_packages_slices(
+        1u32,
+        @nodes[..],
+        2100u64,
+        @edges[0u64..2099u64],
+        |cg|::PURPOSE_PRODUCT,
+        @mutable resolved_targets[..],
+        @mutable reachable[..],
+        @mutable queue[..],
+        @mutable reach_out[..]
+    );
+    require_true(product_count == 2099u64 && reach_out[0u64] == 1u32 && reach_out[2098u64] == 2099u32);
+
+    let all_count: u64 = |cg|::reachable_packages_slices(
+        1u32,
+        @nodes[..],
+        2100u64,
+        @edges[0u64..2099u64],
+        |cg|::PURPOSE_ANY,
+        @mutable resolved_targets[..],
+        @mutable reachable[..],
+        @mutable queue[..],
+        @mutable reach_out[..]
+    );
+    require_true(all_count == 2100u64 && reach_out[2099u64] == 2100u32);
+
+    // Close the 2100-node cycle (2100 -> 1) producing a 2101-key cycle (> MAX_CYCLE_KEYS = 2049).
+    edges[2099u64] = |cg|::ClosureEdge {
+        purpose: |cg|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 1u32,
+        target_key: 1u32
+    };
+    nodes[2099u64].edges_start = 2099u64;
+    nodes[2099u64].edges_len = 1u64;
+
+    let cyclic_result: |cg|::ClosureValidationResult = |cg|::validate_package_closure_slices(
+        1u32,
+        |cg|::ROLE_APPLICATION,
+        @nodes[..],
+        2100u64,
+        @edges[0u64..2100u64],
+        @mutable resolved_targets[..],
+        @mutable reachable[..],
+        @mutable queue[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..],
+        @mutable cycle_out[..]
+    );
+    require_true(cyclic_result.error_mask == |cg|::ERR_BIT_DEPENDENCY_CYCLE && cyclic_result.cycle_len == 2101u64);
+    require_true(cycle_out[0u64] == 1u32 && cycle_out[2099u64] == 2100u32 && cycle_out[2100u64] == 1u32);
+
+    machine fill_chain(
+        nodes: @mutable [|cg|::ClosureNode],
+        edges: @mutable [|cg|::ClosureEdge],
+        node_index: u64
+    )
+        requires nodes.length >= 2100u64 && edges.length >= 2100u64 && node_index <= 2100u64
+        terminates by 2100u64 - node_index
+    {
+        transition node_index < 2100u64 {
+            false -> {},
+            true -> {
+                let has_next: bool = node_index < 2099u64;
+                nodes[node_index] = |cg|::ClosureNode {
+                    key_id: (node_index + 1u64) as u32,
+                    resolution_hash: node_index,
+                    edges_start: node_index,
+                    edges_len: match has_next {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+                };
+                match has_next {
+                    true -> {
+                        edges[node_index] = |cg|::ClosureEdge {
+                            purpose: |cg|::PURPOSE_PRODUCT,
+                            dependency_index: 0u64,
+                            alias_id: 1u32,
+                            target_key: (node_index + 2u64) as u32
+                        };
+                    },
+                    false -> {}
+                };
+                fill_chain(nodes, edges, node_index + 1u64)
+            }
+        }
+    }
+}
