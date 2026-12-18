@@ -106,9 +106,87 @@ pub(super) fn reduce_rational(numerator: i128, denominator: i128) -> Option<(i12
     Some((num / divisor, den / divisor))
 }
 
+// Anonymous decimal arithmetic has a single rounding boundary. A named
+// operand, suffix or cast selects its own arithmetic and must go through
+// ordinary typed evaluation instead.
+pub(super) fn anonymous_float_value(
+    syntax: &SyntaxTrees,
+    expression: ExpressionHandle,
+) -> Option<bignum::ExactFloat> {
+    use bignum::{BigRational, ExactFloat};
+    match syntax.expressions.expression(expression) {
+        ExpressionNode::Float(spelling) => {
+            let literal = spelling.literal(syntax)?;
+            if literal.landing().is_some() {
+                return None;
+            }
+            ExactFloat::from_decimal_str(literal.text())
+        }
+        ExpressionNode::Integer(literal) if literal.landing().is_none() => Some(
+            ExactFloat::Finite(BigRational::from_integer(literal.value_bignum()?)),
+        ),
+        ExpressionNode::Block(block) if block.statements.is_empty() && block.tail.is_valid() => {
+            anonymous_float_value(syntax, block.tail)
+        }
+        ExpressionNode::Binary(binary) if binary.policy == ArithmeticDomain::Exact => {
+            let left = anonymous_float_value(syntax, binary.left)?;
+            let right = anonymous_float_value(syntax, binary.right)?;
+            match binary.operator {
+                BinaryOperator::Add => Some(left.add(&right)),
+                BinaryOperator::Subtract => Some(left.sub(&right)),
+                BinaryOperator::Multiply => Some(left.mul(&right)),
+                BinaryOperator::Divide if !matches!(&right, ExactFloat::Finite(r) if r.is_zero()) => {
+                    Some(left.div(&right))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+// Only the final value must fit the carrier, but an implicit integer
+// conversion also requires every intermediate quotient to be integral.
+pub(super) fn integer_landing_refusal(
+    typed: &TypedSideTable,
+    slot: u32,
+    value: i128,
+    fractional: bool,
+) -> Option<(PrepareRefusalKind, String)> {
+    use numerics::integer_carrier::FixedInteger;
+    let coercion = typed.coercion_for_expression(slot)?;
+    if coercion.kind != typed_trees::side_table::CoercionKind::UntypedIntMaterialize {
+        return None;
+    }
+    let width = u64::from(integer_carrier_bit_width(coercion.target_type, typed)?);
+    if fractional {
+        return Some((
+            PrepareRefusalKind::NonConstExpression,
+            "implicit integer conversion requires integral arithmetic at every step. Use an explicit cast for an integral final value.".to_owned(),
+        ));
+    }
+    let row = unwrap_carrier_type_row(coercion.target_type, typed)?;
+    let carrier = if row.data_first == 1 {
+        FixedInteger::signed(width)
+    } else {
+        FixedInteger::unsigned(width)
+    };
+    let fits = match carrier.bounds_i128() {
+        Some((minimum, maximum)) => (minimum..=maximum).contains(&value),
+        None => carrier.admits(&bignum::BigInt::from_i128(value)),
+    };
+    (!fits).then(|| {
+        (
+            PrepareRefusalKind::ConstOverflow,
+            format!("integer expression evaluates to {value}, outside the range of {carrier}"),
+        )
+    })
+}
+
 pub(super) fn evaluate_exact_rational_const(
     syntax: &SyntaxTrees,
     expression: ExpressionHandle,
+    fractional: &mut bool,
 ) -> Option<(i128, i128)> {
     match syntax.expressions.expression(expression) {
         ExpressionNode::Integer(literal) => {
@@ -119,11 +197,11 @@ pub(super) fn evaluate_exact_rational_const(
             Some((value, 1))
         }
         ExpressionNode::Block(block) if block.statements.is_empty() && block.tail.is_valid() => {
-            evaluate_exact_rational_const(syntax, block.tail)
+            evaluate_exact_rational_const(syntax, block.tail, fractional)
         }
         ExpressionNode::Binary(binary) if binary.policy == ArithmeticDomain::Exact => {
-            let (l_num, l_den) = evaluate_exact_rational_const(syntax, binary.left)?;
-            let (r_num, r_den) = evaluate_exact_rational_const(syntax, binary.right)?;
+            let (l_num, l_den) = evaluate_exact_rational_const(syntax, binary.left, fractional)?;
+            let (r_num, r_den) = evaluate_exact_rational_const(syntax, binary.right, fractional)?;
             match binary.operator {
                 BinaryOperator::Add => {
                     let num = l_num
@@ -150,7 +228,9 @@ pub(super) fn evaluate_exact_rational_const(
                     }
                     let num = l_num.checked_mul(r_den)?;
                     let den = l_den.checked_mul(r_num)?;
-                    reduce_rational(num, den)
+                    let reduced = reduce_rational(num, den)?;
+                    *fractional |= reduced.1 != 1;
+                    Some(reduced)
                 }
                 _ => None,
             }

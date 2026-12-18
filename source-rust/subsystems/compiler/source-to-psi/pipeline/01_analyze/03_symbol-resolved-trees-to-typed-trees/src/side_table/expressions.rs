@@ -78,6 +78,44 @@ impl<'input> SideTableTyper<'input> {
         true
     }
 
+    // A binary peer can supply the first concrete destination only after
+    // the entire match has been typed. Land each normal predecessor too.
+    fn land_numeric_arms(&mut self, expression: ExpressionHandle, expected: TypeId) {
+        use syntax_trees::expression::BinaryOperator;
+        let ast = self.ast;
+        let mut land = |value: ExpressionHandle| {
+            if let Some(actual) = self
+                .dense_index
+                .expression_slot(value)
+                .and_then(|slot| self.typed.expression_type(slot))
+            {
+                self.apply_expected_type(value, expected, actual);
+            }
+        };
+        match ast.expressions.expression(expression) {
+            ExpressionNode::Match(branch) => {
+                for arm in ast.expressions.match_arms(branch.arms) {
+                    land(arm.value);
+                }
+            }
+            ExpressionNode::Block(block) if block.tail.is_valid() => land(block.tail),
+            // Both sides of a bitwise join share one carrier. Unlike exact
+            // arithmetic, this has no intermediate rational rounding boundary.
+            ExpressionNode::Binary(binary)
+                if matches!(
+                    binary.operator,
+                    BinaryOperator::BitwiseOr
+                        | BinaryOperator::BitwiseAnd
+                        | BinaryOperator::BitwiseXor
+                ) =>
+            {
+                land(binary.left);
+                land(binary.right);
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn apply_at_destination(
         &mut self,
         expression: ExpressionHandle,
@@ -113,6 +151,7 @@ impl<'input> SideTableTyper<'input> {
                         source_type: actual,
                         target_type: expected,
                     });
+                    self.land_numeric_arms(expression, expected);
                 }
                 return Some(expected);
             }
@@ -125,6 +164,7 @@ impl<'input> SideTableTyper<'input> {
                         source_type: actual,
                         target_type: expected,
                     });
+                    self.land_numeric_arms(expression, expected);
                 }
                 return Some(expected);
             }
@@ -1410,9 +1450,11 @@ impl<'input> SideTableTyper<'input> {
                 // A case equation may justify an arm locally without constraining
                 // the next arm. Keep the first concrete witness for diagnostics only.
                 let mut arm_witness = None;
-                // A leading uninhabited arm cannot choose the expected type for
-                // its peers. Keep its declared type until the join is known.
+                // Neither an uninhabited arm nor an anonymous number chooses a
+                // carrier for its peers. Keep the first number as a fallback
+                // when no arm supplies a concrete result.
                 let mut deferred_arms = Vec::new();
+                let mut anonymous_result = None;
                 for arm in self.ast.expressions.match_arms(match_expression.arms) {
                     let saved_scope_depth = self.local_bindings.len();
                     let saved_equations = self.active_type_equations.len();
@@ -1436,7 +1478,12 @@ impl<'input> SideTableTyper<'input> {
                     if let Some(arm_type) =
                         self.type_at_destination(arm.value, unified_result, destination)
                     {
-                        if unified_result.is_none() && self.is_never_type(arm_type) {
+                        if unified_result.is_none()
+                            && matches!(arm_type, TypeId::UNTYPED_INT | TypeId::UNTYPED_FLOAT)
+                        {
+                            anonymous_result.get_or_insert(arm_type);
+                            deferred_arms.push((arm.value, arm_type));
+                        } else if unified_result.is_none() && self.is_never_type(arm_type) {
                             deferred_arms.push((arm.value, arm_type));
                         } else {
                             if let Some(common) = unified_result {
@@ -1461,9 +1508,14 @@ impl<'input> SideTableTyper<'input> {
                     self.active_type_equations.truncate(saved_equations);
                     self.local_bindings.truncate(saved_scope_depth);
                 }
-                if let Some(result) = unified_result {
+                if let Some(result) = unified_result.or(anonymous_result) {
                     for (expression, actual) in deferred_arms {
-                        self.apply_expected_type(expression, result, actual);
+                        self.apply_at_destination(
+                            expression,
+                            result,
+                            actual,
+                            Destination::Arm(None),
+                        );
                     }
                     Some(result)
                 } else {

@@ -1298,6 +1298,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     ) -> bool {
         match node {
             ExpressionNode::Name { .. } => true,
+            // Anonymous arithmetic has no runtime carrier until its destination.
+            // Use the once-rounded value from preparation, or nested literals
+            // can create binary64 edges entering a binary32 match result.
+            ExpressionNode::Binary(_) => self
+                .context
+                .dense_index
+                .expression_slot(handle)
+                .and_then(|slot| self.context.typed.coercion_for_expression(slot))
+                .is_some_and(|entry| {
+                    matches!(
+                        entry.kind,
+                        typed_trees::side_table::CoercionKind::UntypedFloatMaterialize
+                            | typed_trees::side_table::CoercionKind::UntypedIntMaterialize
+                    )
+                }),
             ExpressionNode::Call(_) => matches!(
                 self.context
                     .resolved
