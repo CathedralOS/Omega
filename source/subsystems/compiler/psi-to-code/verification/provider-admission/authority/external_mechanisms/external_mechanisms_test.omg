@@ -231,3 +231,229 @@ public machine test_posix_checked_calls_and_classification()
     decls[0].structurals[0].has_root_quals = 2;
     require_true(|em|::conservative_syscall_terminal_mechanism(|em|::TARGET_LINUX_X64, 1, 42, 42, 10, @decls[..], 1, @calls[..], 1, @types[..], 1).status == |em|::ERR_QUALIFICATIONS_UNSUPPORTED);
 }
+
+machine fill_unbounded_posix_pairs(
+    pairs: @mutable [|em|::PosixCallPair],
+    index: u64
+)
+    requires index <= 24 && pairs.length >= 24
+    terminates by 24 - index
+{
+    transition index < 24 {
+        true -> {
+            pairs[index] = |em|::PosixCallPair {
+                machine_id: 1u64 + index,
+                block_id: 2u64 + index,
+                selected_site: 100u64 + index,
+                original_site: 100u64 + index,
+                selected_structural_count: 0u64,
+                original_structural_count: 0u64,
+                args_admitted: 1u64
+            };
+            fill_unbounded_posix_pairs(pairs, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_posix_leaves(
+    leaves: @mutable [|em|::PosixLeaf],
+    index: u64
+)
+    requires index <= 16 && leaves.length >= 16
+    terminates by 16 - index
+{
+    transition index < 16 {
+        true -> {
+            leaves[index] = |em|::PosixLeaf {
+                boundary: 10u64 + index,
+                arg_contract_kind: |em|::FOREIGN_ARG_ADMITTED_PLAN,
+                has_contract: 1u64,
+                supplied_classified: 0u64,
+                locator_digest: 11u64 + index,
+                impl_contract_digest: 22u64 + index,
+                checked_contract_digest: 0u64,
+                disposition_mask: 4u64
+            };
+            fill_unbounded_posix_leaves(leaves, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_csr_params(
+    orders: @mutable [u64],
+    scalars: @mutable [|em|::ScalarParamDesc],
+    structurals: @mutable [|em|::StructuralParamDesc],
+    accesses: @mutable [u64],
+    index: u64
+)
+    requires index <= 10 && orders.length >= 20 && scalars.length >= 10 && structurals.length >= 10 && accesses.length >= 10
+    terminates by 10 - index
+{
+    transition index < 10 {
+        true -> {
+            orders[index] = |em|::LANE_SCALAR;
+            orders[10u64 + index] = |em|::LANE_STRUCTURAL;
+            scalars[index] = |em|::ScalarParamDesc { kind: |em|::SCALAR_INT_FIXED, signed: 0u64, bits: 64u64 };
+            structurals[index] = |em|::StructuralParamDesc {
+                position: index,
+                structural_type: 41u64,
+                multiplicity: 1u64,
+                access: 2u64,
+                has_root_quals: 0u64,
+                has_projected_quals: 0u64
+            };
+            accesses[index] = 2u64;
+            fill_unbounded_csr_params(orders, scalars, structurals, accesses, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_types_and_decls(
+    types: @mutable [|em|::StructuralTypeDecl],
+    decls: @mutable [|em|::FlatBoundaryDecl],
+    index: u64
+)
+    requires index <= 12 && types.length >= 12 && decls.length >= 12
+    terminates by 12 - index
+{
+    transition index < 12 {
+        true -> {
+            types[index] = |em|::StructuralTypeDecl { id: 30u64 + index, identity: 900u64 + index };
+            decls[index] = |em|::FlatBoundaryDecl {
+                id: 100u64 + index,
+                identity: 500u64 + index,
+                requires_count: 0u64,
+                order_start: 0u64,
+                order_len: 20u64,
+                scalar_start: 0u64,
+                scalar_count: 10u64,
+                structural_start: 0u64,
+                structural_count: 10u64
+            };
+            fill_unbounded_types_and_decls(types, decls, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_flat_calls(
+    calls: @mutable [|em|::FlatSyscallCallSite],
+    index: u64
+)
+    requires index <= 20 && calls.length >= 20
+    terminates by 20 - index
+{
+    transition index < 20 {
+        true -> {
+            let bid: u64 = match index == 19u64 {
+                true -> 111u64,
+                _ -> 100u64
+            };
+            calls[index] = |em|::FlatSyscallCallSite {
+                boundary: bid,
+                scalar_arg_count: 10u64,
+                structural_access_start: 0u64,
+                structural_arg_count: 10u64
+            };
+            fill_unbounded_flat_calls(calls, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_external_mechanisms_and_posix()
+    satisfies ExternalMechanismsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. POSIX checked mechanism with 24 pairs (> MAX_CALLS = 16) and 16 leaves (> MAX_LEAVES = 8).
+    mutable pairs: [|em|::PosixCallPair; 24];
+    fill_unbounded_posix_pairs(@mutable pairs[..], 0u64);
+    let chk_ok: |em|::PosixCheckResult = |em|::verify_posix_checked_mechanism(55u64, 55u64, 1u64, 1u64, 1u64, 0u64, 1000u64, 1u64, 10u64, @pairs[..], 24u64);
+    require_true(chk_ok.status == |em|::EM_OK && chk_ok.checked_contract_digest != 0u64);
+
+    // Negative twin: mismatch at index 23 (> MAX_CALLS = 16) fails closed.
+    pairs[23].original_site = 999u64;
+    require_true(|em|::verify_posix_checked_mechanism(55u64, 55u64, 1u64, 1u64, 1u64, 0u64, 1000u64, 1u64, 10u64, @pairs[..], 24u64).status == |em|::ERR_POSIX_CONTRACT_REFUSED);
+
+    mutable leaves: [|em|::PosixLeaf; 16];
+    fill_unbounded_posix_leaves(@mutable leaves[..], 0u64);
+    let upgraded: u64 = |em|::classify_checked_posix_calls(@mutable leaves[..], 16u64, chk_ok.checked_contract_digest, 1u64);
+    require_true(upgraded == 16u64 && leaves[15].arg_contract_kind == |em|::FOREIGN_ARG_CHECKED && leaves[15].checked_contract_digest == chk_ok.checked_contract_digest);
+
+    // 2. CSR conservative syscall mechanism with 12 decls (> 8), 20 calls (> 16), 12 types (> 8), and 20 params (> 8).
+    mutable orders: [u64; 20];
+    mutable scalars: [|em|::ScalarParamDesc; 10];
+    mutable structurals: [|em|::StructuralParamDesc; 10];
+    mutable accesses: [u64; 10];
+    mutable types: [|em|::StructuralTypeDecl; 12];
+    mutable decls: [|em|::FlatBoundaryDecl; 12];
+    mutable calls: [|em|::FlatSyscallCallSite; 20];
+
+    fill_unbounded_csr_params(@mutable orders[..], @mutable scalars[..], @mutable structurals[..], @mutable accesses[..], 0u64);
+    fill_unbounded_types_and_decls(@mutable types[..], @mutable decls[..], 0u64);
+    fill_unbounded_flat_calls(@mutable calls[..], 0u64);
+
+    let csr_ok: |em|::SyscallMechanismResult = |em|::conservative_syscall_terminal_mechanism_csr(
+        |em|::TARGET_LINUX_ARM64,
+        64u64,
+        42u64,
+        42u64,
+        111u64,
+        @decls[..],
+        12u64,
+        @orders[..],
+        @scalars[..],
+        @structurals[..],
+        @calls[..],
+        20u64,
+        @accesses[..],
+        @types[..],
+        12u64
+    );
+    require_true(csr_ok.status == |em|::EM_OK && csr_ok.syscall_number == 64u64 && csr_ok.contract_commitment != 0u64);
+
+    // Negative twin: mismatched access at param index 9 (> MAX_PARAMS = 8) fails closed.
+    accesses[9] = 1u64;
+    require_true(|em|::conservative_syscall_terminal_mechanism_csr(
+        |em|::TARGET_LINUX_ARM64,
+        64u64,
+        42u64,
+        42u64,
+        111u64,
+        @decls[..],
+        12u64,
+        @orders[..],
+        @scalars[..],
+        @structurals[..],
+        @calls[..],
+        20u64,
+        @accesses[..],
+        @types[..],
+        12u64
+    ).status == |em|::ERR_CALL_CONTRACT_MISMATCH);
+    accesses[9] = 2u64;
+
+    // Negative twin: out-of-bounds parameter order span refuses fail-closed with ERR_CAPACITY.
+    decls[11].order_len = 25u64;
+    require_true(|em|::conservative_syscall_terminal_mechanism_csr(
+        |em|::TARGET_LINUX_ARM64,
+        64u64,
+        42u64,
+        42u64,
+        111u64,
+        @decls[..],
+        12u64,
+        @orders[..],
+        @scalars[..],
+        @structurals[..],
+        @calls[..],
+        20u64,
+        @accesses[..],
+        @types[..],
+        12u64
+    ).status == |em|::ERR_CAPACITY);
+}
