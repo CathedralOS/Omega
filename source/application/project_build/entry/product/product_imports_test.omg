@@ -111,7 +111,7 @@ public machine test_only_the_executed_alias_selects_a_deferred_local_file()
     refused(source, @items[..], @members[..], @roots, @mutable output);
     roots.rows[0].implementation = |symbols|::intern_name(@mutable roots.names, "|old|::entry");
     check(|product|::select_local(source, 0, 1, @items[..], @members[..], @roots, @mutable output) in |product|::Selection::Local);
-    check(output.used == 7 && |bytes|::bytes_equal(@output.paths[..7], "old.omg"));
+    check(|bytes|::bytes_equal(|product|::selected_path(@output), "old.omg"));
     roots.count = 0;
     refused(source, @items[..], @members[..], @roots, @mutable output);
 }
@@ -241,4 +241,46 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
     operand.subject.name = |symbols|::intern_name(@mutable names, "|old|::Ops::run::this");
     check(|product|::select_query(source, 0, 1, @items[..], @members[..], operand, @names, @mutable output) in |product|::Selection::Refused);
     check(output.count == 0 && output.local_count == 0 && output.used == 0);
+}
+
+public machine test_child_uses_installed_path_from_the_issuing_import()
+    satisfies ProductImportTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "use old.omg; use {omega}/language/core/process/process_exit.omg as proc;";
+    mutable output: |authored|::EntryImports;
+    let members: [|ids|::Identifier; 5] = [
+        name(4, 7),
+        name(25, 33),
+        name(34, 38),
+        name(39, 46),
+        name(47, 59)
+    ];
+    mutable items: [|imports|::UseItem; 2];
+    items[0] = |imports|::UseItem {
+        components: |rel|::page_handle_span(0, 1, 1),
+        alias: name(4, 7),
+        span: span(0, 11),
+        ..
+    };
+    items[1] = |imports|::UseItem {
+        root: name(18, 23),
+        components: |rel|::page_handle_span(1, 5, 1),
+        alias: name(67, 71),
+        span: span(13, 71),
+        ..
+    };
+    let path: @[u8] = "|proc|::ProcessExit";
+    check(|product|::request_operand(source, 0, 1, @items[..], @members[..], path, true, @mutable output));
+    check(output.count == 1 && output.local_count == 0 && output.edges[0].ordinal == 1);
+    check(output.edges[0].target in |authored|::Target::Installed);
+    check(|bytes|::bytes_equal(|product|::selected_path(@output), "language/core/process/process_exit.omg"));
+    check(|product|::select_operand(source, 0, 1, @items[..], @members[..], path, @mutable output) in |product|::Selection::Refused);
+    check(!|product|::request_operand(source, 0, 2, @items[..], @members[..], path, true, @mutable output));
+    check(!|product|::request_operand(source, 1, 1, @items[..], @members[..], path, true, @mutable output));
+    check(!|product|::request_operand(source, 0, 1, @items[..], @members[..], "|other|::ProcessExit", true, @mutable output));
+    check(output.count == 0 && |product|::selected_path(@output).length == 0);
+    check(|product|::request_operand(source, 0, 1, @items[..], @members[..], "|old|::Ops::run", true, @mutable output));
+    check(output.local_count == 1 && output.count == 1 && output.edges[0].ordinal == 0);
+    check(|bytes|::bytes_equal(|product|::selected_path(@output), "old.omg"));
 }

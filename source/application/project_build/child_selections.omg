@@ -16,9 +16,7 @@ use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as res
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {source_admission}/custody.omg;
-use {stage01_data_and_domain_declarations}/imports.omg as syntax_imports;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/names/identifiers.omg as syntax_ids;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/record_views.omg as views;
@@ -145,94 +143,6 @@ machine resolve_operand_path(
     }
 }
 
-machine resolve_omega_package_import(
-    source: @[u8],
-    items: @[|syntax_imports|::UseItem],
-    members: @[|syntax_ids|::Identifier],
-    written: @[u8],
-    retained: @mutable Retained,
-    out_file: @mutable |views|::FieldSpan,
-    out_member: @mutable |views|::FieldSpan,
-    item_index: u64
-) -> bool
-    requires item_index <= items.length
-    terminates by items.length - item_index
-{
-    transition {
-        item_index == items.length -> false,
-        _ -> {
-            let item: |syntax_imports|::UseItem = items[item_index];
-            let root_start: u64 = item.root.source_span.span.start;
-            let root_end: u64 = item.root.source_span.span.end;
-            let alias_start: u64 = item.alias.source_span.span.start;
-            let alias_end: u64 = item.alias.source_span.span.end;
-            let is_omega: bool = root_start < root_end && root_end <= source.length && |targets|::bytes_eq(@source[root_start..root_end], "omega");
-            let alias_ok: bool = alias_start < alias_end && alias_end <= source.length;
-            let member_text: @[u8] = match is_omega && alias_ok {
-                true -> |deferred|::member(written, @source[alias_start..alias_end]),
-                false -> ""
-            };
-            transition member_text.length == 0u64 {
-                true -> resolve_omega_package_import(source, items, members, written, retained, out_file, out_member, item_index + 1u64),
-                false -> {
-                    let comp_start: u64 = item.components.start.arena_index as u64;
-                    let comp_count: u64 = item.components.count as u64;
-                    let file_start: u64 = retained.used;
-                    transition {
-                        comp_count == 0u64 || comp_start > members.length || comp_count > members.length - comp_start -> false,
-                        !append_components(source, @members[comp_start..comp_start + comp_count], retained, 0u64) -> false,
-                        _ -> {
-                            let ext: |views|::FieldSpan = store_text(retained, ".omg");
-                            let file_end: u64 = retained.used;
-                            let stored_member: |views|::FieldSpan = store_text(retained, member_text);
-                            transition span_ok(retained, ext) && file_end > file_start && span_ok(retained, stored_member) {
-                                true -> {
-                                    $out_file = |views|::FieldSpan { offset: file_start, length: file_end - file_start };
-                                    $out_member = stored_member;
-                                    true
-                                },
-                                false -> false
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine append_components(
-        source: @[u8],
-        components: @[|syntax_ids|::Identifier],
-        retained: @mutable Retained,
-        comp_index: u64
-    ) -> bool
-        requires comp_index <= components.length
-        terminates by components.length - comp_index
-    {
-        transition {
-            comp_index == components.length -> true,
-            _ -> {
-                let start: u64 = components[comp_index].source_span.span.start;
-                let end: u64 = components[comp_index].source_span.span.end;
-                transition start >= end || end > source.length {
-                    true -> false,
-                    false -> {
-                        let sep_ok: bool = match comp_index > 0u64 {
-                            true -> span_ok(retained, store_text(retained, "/")),
-                            false -> true
-                        };
-                        let part_ok: bool = sep_ok && span_ok(retained, store_text(retained, @source[start..end]));
-                        transition part_ok {
-                            true -> append_components(source, components, retained, comp_index + 1u64),
-                            false -> false
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine resolve_operand_in_roots(
     inputs: @|sources|::Workspace,
     roots: @|parser|::ParsedRootItems,
@@ -255,6 +165,7 @@ machine resolve_operand_in_roots(
             let member_count: u64 = roots.used as u64;
             transition {
                 start > inputs.pool.length || size == 0u64 || size > inputs.pool.length - start -> false,
+                file.source_id.index != source_id || roots.tables.text.count != 1 -> false,
                 import_count > roots.imports.length || member_count > roots.members.length -> false,
                 _ -> {
                     let source: @[u8] = @inputs.pool[start..start + size];
@@ -263,69 +174,42 @@ machine resolve_operand_in_roots(
                         false -> |deferred|::spelling(source, operand, names)
                     };
                     mutable selected: |authored|::EntryImports;
-                    |authored|::reset(@mutable selected);
-                    let resolution_result: |deferred|::Selection = |deferred|::select_operand(
+                    let resolved: bool = |deferred|::request_operand(
                         source,
                         source_id,
                         roots.tables.text.sources[0].generation,
                         @roots.imports[..import_count],
                         @roots.members[..member_count],
                         written,
+                        true,
                         @mutable selected
                     );
-                    transition resolution_result {
-                        |deferred|::Selection::Local { ordinal } -> {
+                    let ordinal: u64 = match resolved {
+                        true -> selected.edges[0].ordinal,
+                        false -> import_count
+                    };
+                    transition {
+                        ordinal >= import_count || ordinal >= roots.imports.length -> false,
+                        _ -> {
+                            let begin: u64 = roots.imports[ordinal].alias.source_span.span.start;
+                            let end: u64 = roots.imports[ordinal].alias.source_span.span.end;
                             transition {
-                                ordinal >= import_count || selected.local_count != 1u64 -> false,
+                                begin >= end || end > source.length -> false,
                                 _ -> {
-                                    let alias_start: u64 = roots.imports[ordinal].alias.source_span.span.start;
-                                    let alias_end: u64 = roots.imports[ordinal].alias.source_span.span.end;
-                                    let path_span: |custody|::TextSpan = selected.local_paths[0];
+                                    let suffix: @[u8] = |deferred|::member(written, @source[begin..end]);
+                                    let path: @[u8] = |deferred|::selected_path(@selected);
                                     transition {
-                                        alias_start >= alias_end || alias_end > source.length -> false,
-                                        path_span.len == 0u64 || path_span.start > selected.used || path_span.len > selected.used - path_span.start || selected.used > selected.paths.length ->
-                                            false,
+                                        suffix.length == 0 || path.length == 0 -> false,
                                         _ -> {
-                                            let alias_text: @[u8] = @source[alias_start..alias_end];
-                                            let member_text: @[u8] = |deferred|::member(written, alias_text);
-                                            let file_text: @[u8] = @selected.paths[path_span.start..path_span.start + path_span.len];
-                                            transition member_text.length == 0u64 {
-                                                true -> false,
-                                                false -> {
-                                                    let stored_file: |views|::FieldSpan = store_text(retained, file_text);
-                                                    let stored_member: |views|::FieldSpan = store_text(retained, member_text);
-                                                    transition span_ok(retained, stored_file) && span_ok(retained, stored_member) {
-                                                        true -> {
-                                                            $out_file = stored_file;
-                                                            $out_member = stored_member;
-                                                            $out_toolchain = false;
-                                                            true
-                                                        },
-                                                        false -> false
-                                                    }
-                                                }
-                                            }
+                                            let saved_file: |views|::FieldSpan = store_text(retained, path);
+                                            let saved_member: |views|::FieldSpan = store_text(retained, suffix);
+                                            $out_file = saved_file;
+                                            $out_member = saved_member;
+                                            $out_toolchain = selected.edges[0].target in |authored|::Target::Installed;
+                                            span_ok(retained, saved_file) && span_ok(retained, saved_member)
                                         }
                                     }
                                 }
-                            }
-                        },
-                        _ -> {
-                            transition resolve_omega_package_import(
-                                    source,
-                                    @roots.imports[..import_count],
-                                    @roots.members[..member_count],
-                                    written,
-                                    retained,
-                                    out_file,
-                                    out_member,
-                                    0u64
-                                ) {
-                                true -> {
-                                    $out_toolchain = true;
-                                    true
-                                },
-                                false -> false
                             }
                         }
                     }
@@ -637,7 +521,7 @@ machine find_loaded_page(
             let start: u64 = file.path.start;
             let len: u64 = file.path.len;
             let owner_matches: bool = match is_toolchain {
-                true -> !file.has_package_identity,
+                true -> !file.has_package_identity && file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN,
                 false -> file.has_package_identity && |provenance|::package_key_eq(file.package_identity, package_key)
             };
             let matches: bool = owner_matches && start <= pages.pool.length && len <= pages.pool.length - start && |targets|::bytes_eq(
