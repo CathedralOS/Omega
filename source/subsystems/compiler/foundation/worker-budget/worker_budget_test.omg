@@ -482,3 +482,170 @@ public machine test_lineage_descendant_stealing_epoch_skip_and_join_slot(
     |wb|::join_slot_worker_finish(@mutable bufs.join_slot);
     require_ok(bufs.join_slot.done);
 }
+
+machine fill_even_events_64(
+    rows: @mutable [|wb|::EventCountRow],
+    len: @mutable u64,
+    idx: u64
+) -> bool
+    requires idx <= 64u64 && rows.length >= 64u64
+    terminates by 64u64 - idx
+{
+    match idx < 64u64 {
+        false -> true,
+        true ->
+            match |wb|::event_table_add_slice(rows, len, 1u64, idx * 2u64, 3u64) {
+                false -> false,
+                true -> fill_even_events_64(rows, len, idx + 1u64)
+            }
+    }
+}
+
+machine fill_shifted_events_64(
+    rows: @mutable [|wb|::EventCountRow],
+    len: @mutable u64,
+    idx: u64
+) -> bool
+    requires idx <= 64u64 && rows.length >= 64u64
+    terminates by 64u64 - idx
+{
+    match idx < 64u64 {
+        false -> true,
+        true -> {
+            // 32 overlapping even tags (64..126) + 32 odd tags (1..63) inserted in ascending key order (64..126, then 1..63 -> exercises both tail & binary search!).
+            let tag: u64 = match idx < 32u64 {
+                true -> (idx + 32u64) * 2u64,
+                false -> (idx - 32u64) * 2u64 + 1u64
+            };
+            match |wb|::event_table_add_slice(rows, len, 1u64, tag, 5u64) {
+                false -> false,
+                true -> fill_shifted_events_64(rows, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine spawn_lineage_chain_80(
+    state: @mutable |wb|::LineageArenaState,
+    nodes: @mutable [|wb|::LineageNode],
+    idx: u64
+) -> bool
+    requires idx <= 80u64 && nodes.length >= 80u64
+    terminates by 80u64 - idx
+{
+    match idx < 80u64 {
+        false -> true,
+        true -> {
+            let has_parent: bool = idx > 0u64;
+            let parent_idx: u64 = match idx > 0u64 {
+                true -> idx - 1u64,
+                false -> 0u64
+            };
+            let res: |wb|::LineageSpawnResult = |wb|::lineage_spawn_child_slice(state, nodes, has_parent, parent_idx);
+            match res.ok {
+                false -> false,
+                true -> spawn_lineage_chain_80(state, nodes, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_worker_budget_unbounded_slices_over_64(
+    bufs: @mutable BudgetTestBufs
+)
+    satisfies WorkerBudgetTests::run
+    crashes? Trap
+{
+    // Keep parameter live cleanly.
+    |wb|::join_slot_init(@mutable bufs.join_slot);
+
+    // 1. EventCountRow slices > 64 cap: merge 64 even tags (0..126) with 32 overlapping + 32 odd tags = 96 unique sorted rows.
+    mutable left_rows: [|wb|::EventCountRow; 64];
+    mutable left_len: u64 = 0u64;
+    require_ok(fill_even_events_64(@mutable left_rows[..], @mutable left_len, 0u64));
+    require_ok(left_len == 64u64);
+
+    mutable right_rows: [|wb|::EventCountRow; 64];
+    mutable right_len: u64 = 0u64;
+    require_ok(fill_shifted_events_64(@mutable right_rows[..], @mutable right_len, 0u64));
+    require_ok(right_len == 64u64);
+
+    mutable merged_rows: [|wb|::EventCountRow; 96];
+    mutable merged_len: u64 = 0u64;
+    require_ok(|wb|::event_table_merge_slices(@left_rows[..], 64u64, @right_rows[..], 64u64, @mutable merged_rows[..], @mutable merged_len));
+    require_ok(merged_len == 96u64);
+    require_ok(|wb|::event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 0u64) == 3u64);
+    require_ok(|wb|::event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 1u64) == 5u64);
+    require_ok(|wb|::event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 64u64) == 8u64);
+    require_ok(|wb|::event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 126u64) == 8u64);
+    require_ok(|wb|::event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 127u64) == 0u64);
+
+    // Negative twin: undersized output slice (95 < 96) fails closed.
+    mutable small_out: [|wb|::EventCountRow; 95];
+    mutable small_len: u64 = 0u64;
+    require_ok(!|wb|::event_table_merge_slices(@left_rows[..], 64u64, @right_rows[..], 64u64, @mutable small_out[..], @mutable small_len));
+
+    // 2. Unbounded 80-node lineage chain (> legacy 64 cap) + 80-entry work queue (> legacy 64 cap).
+    mutable arena_state: |wb|::LineageArenaState = |wb|::lineage_arena_state_new();
+    mutable lineage_nodes: [|wb|::LineageNode; 80];
+    require_ok(spawn_lineage_chain_80(@mutable arena_state, @mutable lineage_nodes[..], 0u64));
+    require_ok(arena_state.len == 80u64);
+    require_ok(|wb|::lineage_is_descendant_of_slice(@lineage_nodes[..], 80u64, 79u64, 1u64));
+    require_ok(|wb|::lineage_is_descendant_of_slice(@lineage_nodes[..], 80u64, 79u64, 65u64));
+    require_ok(!|wb|::lineage_is_descendant_of_slice(@lineage_nodes[..], 80u64, 64u64, 66u64));
+
+    // Negative twin: spawning 81st node into 80-slot slice fails closed.
+    let overflow_spawn: |wb|::LineageSpawnResult = |wb|::lineage_spawn_child_slice(@mutable arena_state, @mutable lineage_nodes[..], true, 79u64);
+    require_ok(!overflow_spawn.ok);
+
+    mutable q_state: |wb|::LineageQueueState = |wb|::lineage_queue_state_new();
+    mutable q_entries: [|wb|::LineageTaskEntry; 80];
+    let batch_78: |wb|::PushManyResult = |wb|::lineage_queue_push_many_slice(@mutable q_state, @mutable q_entries[..], 1000u64, 78u64, false, 0u64);
+    require_ok(batch_78.pushed == 78u64 && batch_78.notify_all);
+    require_ok(|wb|::lineage_queue_push_one_slice(@mutable q_state, @mutable q_entries[..], 2001u64, true, 79u64));
+    require_ok(|wb|::lineage_queue_push_one_slice(@mutable q_state, @mutable q_entries[..], 2002u64, true, 79u64));
+    require_ok(q_state.len == 80u64);
+    // Negative twin: 81st push fails closed.
+    require_ok(!|wb|::lineage_queue_push_one_slice(@mutable q_state, @mutable q_entries[..], 2003u64, false, 0u64));
+
+    // LIFO descendant stealing reaches depth 79 descendant of lineage id 65, then misses with epoch skip.
+    let pop1: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of_slice(
+        @mutable q_state,
+        @mutable q_entries[..],
+        @lineage_nodes[..],
+        80u64,
+        65u64,
+        0u64
+    );
+    require_ok(pop1.found && pop1.task_id == 2002u64);
+    let pop2: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of_slice(
+        @mutable q_state,
+        @mutable q_entries[..],
+        @lineage_nodes[..],
+        80u64,
+        65u64,
+        0u64
+    );
+    require_ok(pop2.found && pop2.task_id == 2001u64);
+    let miss: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of_slice(
+        @mutable q_state,
+        @mutable q_entries[..],
+        @lineage_nodes[..],
+        80u64,
+        65u64,
+        0u64
+    );
+    require_ok(!miss.found && !miss.skipped_by_epoch && miss.next_missed_epoch == q_state.push_epoch);
+    let skipped: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of_slice(
+        @mutable q_state,
+        @mutable q_entries[..],
+        @lineage_nodes[..],
+        80u64,
+        65u64,
+        miss.next_missed_epoch
+    );
+    require_ok(!skipped.found && skipped.skipped_by_epoch);
+
+    let front: |wb|::PopLineageTaskResult = |wb|::lineage_queue_pop_front_slice(@mutable q_state, @mutable q_entries[..]);
+    require_ok(front.found && front.task_id == 1000u64 && q_state.len == 77u64);
+}

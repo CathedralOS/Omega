@@ -585,31 +585,308 @@ machine event_key_lt(
     a_machine < b_machine || (a_machine == b_machine && a_tag < b_tag)
 }
 
-machine event_table_search_step(
-    table: @EventCountTable,
+machine event_table_search_slice_step(
+    rows: @[EventCountRow],
+    len: u64,
     machine_id: u64,
     event_tag: u64,
     lo: u64,
     hi: u64,
     remaining_steps: u64
 ) -> EventLookup
-    requires lo <= hi && hi <= table.len && table.len <= EVENT_TABLE_CAP
+    requires lo <= hi && hi <= len && len <= rows.length
+    ensures result.index <= len
     terminates by remaining_steps
 {
     match lo == hi || remaining_steps == 0u64 {
         true -> EventLookup { found: false, index: lo },
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let row: EventCountRow = table.rows[mid];
-            match row.machine_id == machine_id && row.event_tag == event_tag {
-                true -> EventLookup { found: true, index: mid },
-                false ->
-                    match event_key_lt(row.machine_id, row.event_tag, machine_id, event_tag) {
-                        true -> event_table_search_step(table, machine_id, event_tag, mid + 1u64, hi, remaining_steps - 1u64),
-                        false -> event_table_search_step(table, machine_id, event_tag, lo, mid, remaining_steps - 1u64)
+            let diff: u64 = hi - lo;
+            let half: u64 = diff / 2u64;
+            match half < diff {
+                false -> EventLookup { found: false, index: lo },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let row: EventCountRow = rows[mid];
+                    match row.machine_id == machine_id && row.event_tag == event_tag {
+                        true -> EventLookup { found: true, index: mid },
+                        false ->
+                            match event_key_lt(row.machine_id, row.event_tag, machine_id, event_tag) {
+                                true -> event_table_search_slice_step(rows, len, machine_id, event_tag, mid + 1u64, hi, remaining_steps - 1u64),
+                                false -> event_table_search_slice_step(rows, len, machine_id, event_tag, lo, mid, remaining_steps - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine event_table_lookup_slice(
+    rows: @[EventCountRow],
+    len: u64,
+    machine_id: u64,
+    event_tag: u64
+) -> EventLookup
+    requires len <= rows.length
+    ensures result.index <= len
+{
+    event_table_search_slice_step(rows, len, machine_id, event_tag, 0u64, len, 64u64)
+}
+
+public machine event_table_get_count_slice(
+    rows: @[EventCountRow],
+    len: u64,
+    machine_id: u64,
+    event_tag: u64
+) -> u64
+    requires len <= rows.length
+{
+    let hit: EventLookup = event_table_lookup_slice(rows, len, machine_id, event_tag);
+    match hit.found && hit.index < len {
+        true -> rows[hit.index].count,
+        false -> 0u64
+    }
+}
+
+machine event_table_shift_right_slice(
+    rows: @mutable [EventCountRow],
+    insert_idx: u64,
+    pos: u64
+)
+    requires insert_idx <= pos && pos < rows.length
+    terminates by pos - insert_idx
+{
+    transition pos == insert_idx {
+        true -> {},
+        false -> {
+            let prev: EventCountRow = rows[pos - 1u64];
+            rows[pos] = prev;
+            event_table_shift_right_slice(rows, insert_idx, pos - 1u64)
+        }
+    }
+}
+
+public machine event_table_add_slice(
+    rows: @mutable [EventCountRow],
+    len: @mutable u64,
+    machine_id: u64,
+    event_tag: u64,
+    delta: u64
+) -> bool {
+    match delta == 0u64 {
+        true -> true,
+        false -> {
+            let cur_len: u64 = $len;
+            match cur_len <= rows.length {
+                false -> false,
+                true ->
+                    match cur_len == 0u64 {
+                        true ->
+                            match rows.length > 0u64 {
+                                false -> false,
+                                true -> {
+                                    rows[0u64] = EventCountRow { machine_id: machine_id, event_tag: event_tag, count: delta };
+                                    $len = 1u64;
+                                    true
+                                }
+                            },
+                        false -> {
+                            let last_idx: u64 = cur_len - 1u64;
+                            let last: EventCountRow = rows[last_idx];
+                            match last.machine_id == machine_id && last.event_tag == event_tag {
+                                true -> {
+                                    let sum: CheckedAddU64 = checked_add_u64(last.count, delta);
+                                    match sum.ok {
+                                        true -> {
+                                            rows[last_idx].count = sum.value;
+                                            true
+                                        },
+                                        false -> false
+                                    }
+                                },
+                                false ->
+                                    match event_key_lt(last.machine_id, last.event_tag, machine_id, event_tag) {
+                                        true ->
+                                            match cur_len < rows.length {
+                                                false -> false,
+                                                true -> {
+                                                    rows[cur_len] = EventCountRow { machine_id: machine_id, event_tag: event_tag, count: delta };
+                                                    $len = cur_len + 1u64;
+                                                    true
+                                                }
+                                            },
+                                        false -> {
+                                            let hit: EventLookup = event_table_search_slice_step(
+                                                @rows[..],
+                                                cur_len,
+                                                machine_id,
+                                                event_tag,
+                                                0u64,
+                                                cur_len,
+                                                64u64
+                                            );
+                                            match hit.found && hit.index < cur_len {
+                                                true -> {
+                                                    let sum: CheckedAddU64 = checked_add_u64(rows[hit.index].count, delta);
+                                                    match sum.ok {
+                                                        true -> {
+                                                            rows[hit.index].count = sum.value;
+                                                            true
+                                                        },
+                                                        false -> false
+                                                    }
+                                                },
+                                                false ->
+                                                    match cur_len < rows.length && hit.index <= cur_len {
+                                                        false -> false,
+                                                        true -> {
+                                                            event_table_shift_right_slice(rows, hit.index, cur_len);
+                                                            rows[hit.index] = EventCountRow { machine_id: machine_id, event_tag: event_tag, count: delta };
+                                                            $len = cur_len + 1u64;
+                                                            true
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
                     }
             }
         }
+    }
+}
+
+machine event_table_merge_two_pointer(
+    left: @[EventCountRow],
+    left_len: u64,
+    right: @[EventCountRow],
+    right_len: u64,
+    li: u64,
+    ri: u64,
+    out: @mutable [EventCountRow],
+    out_len: @mutable u64,
+    steps: u64
+) -> bool
+    requires left_len <= left.length && right_len <= right.length
+    requires li <= left_len && ri <= right_len
+    terminates by steps
+{
+    match li < left_len || ri < right_len {
+        false -> true,
+        true ->
+            match steps == 0u64 {
+                true -> false,
+                false -> {
+                    let w: u64 = $out_len;
+                    match li < left_len && ri < right_len {
+                        true -> {
+                            let lrow: EventCountRow = left[li];
+                            let rrow: EventCountRow = right[ri];
+                            match lrow.machine_id == rrow.machine_id && lrow.event_tag == rrow.event_tag {
+                                true -> {
+                                    let sum: CheckedAddU64 = checked_add_u64(lrow.count, rrow.count);
+                                    match sum.ok && w < out.length {
+                                        false -> false,
+                                        true -> {
+                                            out[w] = EventCountRow {
+                                                machine_id: lrow.machine_id,
+                                                event_tag: lrow.event_tag,
+                                                count: sum.value
+                                            };
+                                            $out_len = w + 1u64;
+                                            event_table_merge_two_pointer(left, left_len, right, right_len, li + 1u64, ri + 1u64, out, out_len, steps - 1u64)
+                                        }
+                                    }
+                                },
+                                false ->
+                                    match event_key_lt(lrow.machine_id, lrow.event_tag, rrow.machine_id, rrow.event_tag) {
+                                        true ->
+                                            match w < out.length {
+                                                false -> false,
+                                                true -> {
+                                                    out[w] = lrow;
+                                                    $out_len = w + 1u64;
+                                                    event_table_merge_two_pointer(left, left_len, right, right_len, li + 1u64, ri, out, out_len, steps - 1u64)
+                                                }
+                                            },
+                                        false ->
+                                            match rrow.count == 0u64 {
+                                                true ->
+                                                    event_table_merge_two_pointer(left, left_len, right, right_len, li, ri + 1u64, out, out_len, steps - 1u64),
+                                                false ->
+                                                    match w < out.length {
+                                                        false -> false,
+                                                        true -> {
+                                                            out[w] = rrow;
+                                                            $out_len = w + 1u64;
+                                                            event_table_merge_two_pointer(
+                                                                left,
+                                                                left_len,
+                                                                right,
+                                                                right_len,
+                                                                li,
+                                                                ri + 1u64,
+                                                                out,
+                                                                out_len,
+                                                                steps - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                        },
+                        false ->
+                            match li < left_len {
+                                true ->
+                                    match w < out.length {
+                                        false -> false,
+                                        true -> {
+                                            out[w] = left[li];
+                                            $out_len = w + 1u64;
+                                            event_table_merge_two_pointer(left, left_len, right, right_len, li + 1u64, ri, out, out_len, steps - 1u64)
+                                        }
+                                    },
+                                false ->
+                                    match right[ri].count == 0u64 {
+                                        true -> event_table_merge_two_pointer(left, left_len, right, right_len, li, ri + 1u64, out, out_len, steps - 1u64),
+                                        false ->
+                                            match w < out.length {
+                                                false -> false,
+                                                true -> {
+                                                    out[w] = right[ri];
+                                                    $out_len = w + 1u64;
+                                                    event_table_merge_two_pointer(left, left_len, right, right_len, li, ri + 1u64, out, out_len, steps - 1u64)
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// O(N + M) sorted two-pointer merge of two ascending `EventCountRow` slices
+// into caller-owned `out`, summing matching `(machine_id, event_tag)` keys
+// with checked u64 addition and failing closed on arithmetic or capacity overflow.
+public machine event_table_merge_slices(
+    left: @[EventCountRow],
+    left_len: u64,
+    right: @[EventCountRow],
+    right_len: u64,
+    out: @mutable [EventCountRow],
+    out_len: @mutable u64
+) -> bool
+    requires left_len <= left.length && right_len <= right.length
+{
+    $out_len = 0u64;
+    let total_cap: CheckedAddU64 = checked_add_u64(left_len, right_len);
+    match total_cap.ok {
+        false -> false,
+        true -> event_table_merge_two_pointer(left, left_len, right, right_len, 0u64, 0u64, out, out_len, total_cap.value)
     }
 }
 
@@ -619,7 +896,7 @@ public machine event_table_lookup(
     event_tag: u64
 ) -> EventLookup {
     match table.len <= EVENT_TABLE_CAP {
-        true -> event_table_search_step(table, machine_id, event_tag, 0u64, table.len, 64u64),
+        true -> event_table_lookup_slice(@table.rows[..], table.len, machine_id, event_tag),
         false -> EventLookup { found: false, index: 0u64 }
     }
 }
@@ -633,24 +910,6 @@ public machine event_table_get_count(
     match hit.found && hit.index < EVENT_TABLE_CAP {
         true -> table.rows[hit.index].count,
         false -> 0u64
-    }
-}
-
-machine event_table_shift_right(
-    table: @mutable EventCountTable,
-    insert_idx: u64,
-    pos: u64
-)
-    requires insert_idx <= pos && pos < EVENT_TABLE_CAP
-    terminates by pos - insert_idx
-{
-    transition pos == insert_idx {
-        true -> {},
-        false -> {
-            let prev: EventCountRow = table.rows[pos - 1u64];
-            table.rows[pos] = prev;
-            event_table_shift_right(table, insert_idx, pos - 1u64)
-        }
     }
 }
 
@@ -676,62 +935,14 @@ public machine event_table_add(
     event_tag: u64,
     delta: u64
 ) -> bool {
-    match delta == 0u64 {
-        true -> true,
-        false ->
-            match table.len <= EVENT_TABLE_CAP {
-                false -> false,
-                true -> {
-                    let hit: EventLookup = event_table_search_step(table, machine_id, event_tag, 0u64, table.len, 64u64);
-                    match hit.found {
-                        true ->
-                            match hit.index < EVENT_TABLE_CAP {
-                                true -> {
-                                    let sum: CheckedAddU64 = checked_add_u64(table.rows[hit.index].count, delta);
-                                    match sum.ok {
-                                        true -> {
-                                            table.rows[hit.index].count = sum.value;
-                                            true
-                                        },
-                                        false -> false
-                                    }
-                                },
-                                false -> false
-                            },
-                        false ->
-                            match table.len < EVENT_TABLE_CAP && hit.index <= table.len {
-                                true -> {
-                                    let cur_len: u64 = table.len;
-                                    event_table_shift_right(table, hit.index, cur_len);
-                                    table.rows[hit.index] = EventCountRow { machine_id: machine_id, event_tag: event_tag, count: delta };
-                                    table.len = cur_len + 1u64;
-                                    true
-                                },
-                                false -> false
-                            }
-                    }
-                }
-            }
-    }
-}
-
-machine event_table_merge_step(
-    dst: @mutable EventCountTable,
-    src: @EventCountTable,
-    idx: u64
-) -> bool
-    requires idx <= src.len && src.len <= EVENT_TABLE_CAP
-    terminates by src.len - idx
-{
-    match idx == src.len {
-        true -> true,
-        false -> {
-            let row: EventCountRow = src.rows[idx];
-            match event_table_add(dst, row.machine_id, row.event_tag, row.count) {
-                true -> event_table_merge_step(dst, src, idx + 1u64),
-                false -> false
-            }
-        }
+    mutable cur_len: u64 = table.len;
+    let ok: bool = event_table_add_slice(@mutable table.rows[..], @mutable cur_len, machine_id, event_tag, delta);
+    match ok {
+        true -> {
+            table.len = cur_len;
+            true
+        },
+        false -> false
     }
 }
 
@@ -739,9 +950,21 @@ public machine event_table_merge(
     dst: @mutable EventCountTable,
     src: @EventCountTable
 ) -> bool {
-    match src.len <= EVENT_TABLE_CAP {
-        true -> event_table_merge_step(dst, src, 0u64),
-        false -> false
+    match dst.len <= EVENT_TABLE_CAP && src.len <= EVENT_TABLE_CAP {
+        false -> false,
+        true -> {
+            mutable merged: EventCountTable;
+            mutable merged_len: u64 = 0u64;
+            let ok: bool = event_table_merge_slices(@dst.rows[..], dst.len, @src.rows[..], src.len, @mutable merged.rows[..], @mutable merged_len);
+            match ok && merged_len <= EVENT_TABLE_CAP {
+                false -> false,
+                true -> {
+                    merged.len = merged_len;
+                    event_table_copy(dst, @merged);
+                    true
+                }
+            }
+        }
     }
 }
 
@@ -1334,4 +1557,292 @@ public machine join_slot_worker_finish(
     slot: @mutable JoinSlotState
 ) {
     slot.done = true;
+}
+
+// ---- Unbounded caller-owned slice lineage arena & work queue (no 64-entry cap) ----
+
+public data LineageArenaState [copy] {
+    len: u64;
+    next_id: u64;
+}
+
+public data LineageQueueState [copy] {
+    len: u64;
+    push_epoch: u64;
+}
+
+public machine lineage_arena_state_new(
+) -> LineageArenaState {
+    LineageArenaState { len: 0u64, next_id: 1u64 }
+}
+
+public machine lineage_spawn_child_slice(
+    state: @mutable LineageArenaState,
+    nodes: @mutable [LineageNode],
+    has_parent: bool,
+    parent_index: u64
+) -> LineageSpawnResult {
+    let parent_valid: bool = !has_parent || parent_index < state.len;
+    match state.len < nodes.length && state.next_id < 18446744073709551615u64 && parent_valid {
+        false -> LineageSpawnResult { ok: false, node_index: 0u64, lineage_id: 0u64 },
+        true -> {
+            let idx: u64 = state.len;
+            let id: u64 = state.next_id;
+            nodes[idx] = LineageNode {
+                id: id,
+                parent_index: match has_parent {
+                    true -> parent_index,
+                    false -> 0u64
+                },
+                has_parent: has_parent
+            };
+            state.len = idx + 1u64;
+            state.next_id = id + 1u64;
+            LineageSpawnResult { ok: true, node_index: idx, lineage_id: id }
+        }
+    }
+}
+
+machine lineage_ancestor_walk_slice(
+    nodes: @[LineageNode],
+    node_len: u64,
+    cursor_index: u64,
+    ancestor_id: u64,
+    remaining_steps: u64
+) -> bool
+    requires node_len <= nodes.length
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || cursor_index >= node_len {
+        true -> false,
+        false -> {
+            let node: LineageNode = nodes[cursor_index];
+            match node.id == ancestor_id {
+                true -> true,
+                false ->
+                    match node.has_parent {
+                        true -> lineage_ancestor_walk_slice(nodes, node_len, node.parent_index, ancestor_id, remaining_steps - 1u64),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+public machine lineage_is_descendant_of_slice(
+    nodes: @[LineageNode],
+    node_len: u64,
+    node_index: u64,
+    ancestor_id: u64
+) -> bool {
+    match node_len <= nodes.length && node_index < node_len {
+        true -> lineage_ancestor_walk_slice(nodes, node_len, node_index, ancestor_id, node_len),
+        false -> false
+    }
+}
+
+public machine lineage_queue_state_new(
+) -> LineageQueueState {
+    LineageQueueState { len: 0u64, push_epoch: 1u64 }
+}
+
+public machine lineage_queue_push_one_slice(
+    state: @mutable LineageQueueState,
+    entries: @mutable [LineageTaskEntry],
+    task_id: u64,
+    has_lineage: bool,
+    lineage_node_index: u64
+) -> bool {
+    match state.len < entries.length && state.push_epoch < 18446744073709551615u64 {
+        false -> false,
+        true -> {
+            entries[state.len] = LineageTaskEntry {
+                task_id: task_id,
+                has_lineage: has_lineage,
+                lineage_node_index: lineage_node_index
+            };
+            state.len = state.len + 1u64;
+            state.push_epoch = state.push_epoch + 1u64;
+            true
+        }
+    }
+}
+
+machine push_many_entries_slice_loop(
+    state: @mutable LineageQueueState,
+    entries: @mutable [LineageTaskEntry],
+    current_task_id: u64,
+    has_lineage: bool,
+    lineage_node_index: u64,
+    remaining: u64
+)
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {},
+        false -> {
+            let slot: u64 = state.len;
+            match slot < entries.length {
+                true -> {
+                    entries[slot] = LineageTaskEntry {
+                        task_id: current_task_id,
+                        has_lineage: has_lineage,
+                        lineage_node_index: lineage_node_index
+                    };
+                    state.len = slot + 1u64;
+                    let next_task_id: u64 = match current_task_id < 18446744073709551615u64 {
+                        true -> current_task_id + 1u64,
+                        false -> current_task_id
+                    };
+                    push_many_entries_slice_loop(state, entries, next_task_id, has_lineage, lineage_node_index, remaining - 1u64)
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine lineage_queue_push_many_slice(
+    state: @mutable LineageQueueState,
+    entries: @mutable [LineageTaskEntry],
+    first_task_id: u64,
+    count: u64,
+    has_lineage: bool,
+    lineage_node_index: u64
+) -> PushManyResult {
+    match count == 0u64 {
+        true -> PushManyResult { pushed: 0u64, notify_all: false },
+        false ->
+            match state.len <= entries.length && count <= entries.length - state.len && state.push_epoch < 18446744073709551615u64 {
+                false -> PushManyResult { pushed: 0u64, notify_all: false },
+                true -> {
+                    let next_epoch: u64 = state.push_epoch + 1u64;
+                    push_many_entries_slice_loop(state, entries, first_task_id, has_lineage, lineage_node_index, count);
+                    state.push_epoch = next_epoch;
+                    PushManyResult { pushed: count, notify_all: count > 1u64 }
+                }
+            }
+    }
+}
+
+machine shift_lineage_slice_left(
+    entries: @mutable [LineageTaskEntry],
+    pos: u64,
+    last_index: u64
+)
+    requires last_index < entries.length && pos <= last_index
+    terminates by last_index - pos
+{
+    match pos >= last_index {
+        true -> {},
+        false -> {
+            entries[pos] = entries[pos + 1u64];
+            shift_lineage_slice_left(entries, pos + 1u64, last_index)
+        }
+    }
+}
+
+public machine lineage_queue_pop_front_slice(
+    state: @mutable LineageQueueState,
+    entries: @mutable [LineageTaskEntry]
+) -> PopLineageTaskResult {
+    match state.len > 0u64 && state.len <= entries.length {
+        false -> PopLineageTaskResult {
+                found: false,
+                task_id: 0u64,
+                has_lineage: false,
+                lineage_node_index: 0u64
+            },
+        true -> {
+            let entry: LineageTaskEntry = entries[0u64];
+            let last_index: u64 = state.len - 1u64;
+            shift_lineage_slice_left(entries, 0u64, last_index);
+            state.len = last_index;
+            PopLineageTaskResult {
+                found: true,
+                task_id: entry.task_id,
+                has_lineage: entry.has_lineage,
+                lineage_node_index: entry.lineage_node_index
+            }
+        }
+    }
+}
+
+machine find_lifo_descendant_slice_loop(
+    entries: @[LineageTaskEntry],
+    nodes: @[LineageNode],
+    node_len: u64,
+    ancestor_id: u64,
+    remaining_count: u64
+) -> EventLookup
+    requires remaining_count <= entries.length && node_len <= nodes.length
+    terminates by remaining_count
+{
+    match remaining_count == 0u64 {
+        true -> EventLookup { found: false, index: 0u64 },
+        false -> {
+            let idx: u64 = remaining_count - 1u64;
+            let entry: LineageTaskEntry = entries[idx];
+            match entry.has_lineage && lineage_is_descendant_of_slice(nodes, node_len, entry.lineage_node_index, ancestor_id) {
+                true -> EventLookup { found: true, index: idx },
+                false -> find_lifo_descendant_slice_loop(entries, nodes, node_len, ancestor_id, idx)
+            }
+        }
+    }
+}
+
+public machine lineage_queue_try_pop_descendant_of_slice(
+    state: @mutable LineageQueueState,
+    entries: @mutable [LineageTaskEntry],
+    nodes: @[LineageNode],
+    node_len: u64,
+    ancestor_id: u64,
+    last_missed_epoch: u64
+) -> DescendantPopResult {
+    match state.len == 0u64 || state.len > entries.length || node_len > nodes.length {
+        true -> DescendantPopResult {
+                found: false,
+                task_id: 0u64,
+                lineage_node_index: 0u64,
+                next_missed_epoch: last_missed_epoch,
+                skipped_by_epoch: false
+            },
+        false ->
+            match state.push_epoch == last_missed_epoch {
+                true ->
+                    DescendantPopResult {
+                        found: false,
+                        task_id: 0u64,
+                        lineage_node_index: 0u64,
+                        next_missed_epoch: last_missed_epoch,
+                        skipped_by_epoch: true
+                    },
+                false -> {
+                    let hit: EventLookup = find_lifo_descendant_slice_loop(@entries[..], nodes, node_len, ancestor_id, state.len);
+                    match hit.found && hit.index < state.len {
+                        false ->
+                            DescendantPopResult {
+                                found: false,
+                                task_id: 0u64,
+                                lineage_node_index: 0u64,
+                                next_missed_epoch: state.push_epoch,
+                                skipped_by_epoch: false
+                            },
+                        true -> {
+                            let entry: LineageTaskEntry = entries[hit.index];
+                            let last_index: u64 = state.len - 1u64;
+                            shift_lineage_slice_left(entries, hit.index, last_index);
+                            state.len = last_index;
+                            DescendantPopResult {
+                                found: true,
+                                task_id: entry.task_id,
+                                lineage_node_index: entry.lineage_node_index,
+                                next_missed_epoch: last_missed_epoch,
+                                skipped_by_epoch: false
+                            }
+                        }
+                    }
+                }
+            }
+    }
 }

@@ -427,6 +427,58 @@ public machine fe_default_host_workers(
     |wbud|::default_host_workers(available)
 }
 
+public machine fe_event_table_add_slice(
+    rows: @mutable [|wbud|::EventCountRow],
+    len: @mutable u64,
+    machine_id: u64,
+    event_tag: u64,
+    delta: u64
+) -> bool {
+    |wbud|::event_table_add_slice(rows, len, machine_id, event_tag, delta)
+}
+
+public machine fe_event_table_merge_slices(
+    left: @[|wbud|::EventCountRow],
+    left_len: u64,
+    right: @[|wbud|::EventCountRow],
+    right_len: u64,
+    out: @mutable [|wbud|::EventCountRow],
+    out_len: @mutable u64
+) -> bool
+    requires left_len <= left.length && right_len <= right.length
+{
+    |wbud|::event_table_merge_slices(left, left_len, right, right_len, out, out_len)
+}
+
+public machine fe_lineage_spawn_child_slice(
+    state: @mutable |wbud|::LineageArenaState,
+    nodes: @mutable [|wbud|::LineageNode],
+    has_parent: bool,
+    parent_index: u64
+) -> |wbud|::LineageSpawnResult {
+    |wbud|::lineage_spawn_child_slice(state, nodes, has_parent, parent_index)
+}
+
+public machine fe_lineage_is_descendant_of_slice(
+    nodes: @[|wbud|::LineageNode],
+    node_len: u64,
+    node_index: u64,
+    ancestor_id: u64
+) -> bool {
+    |wbud|::lineage_is_descendant_of_slice(nodes, node_len, node_index, ancestor_id)
+}
+
+public machine fe_lineage_queue_try_pop_descendant_of_slice(
+    state: @mutable |wbud|::LineageQueueState,
+    entries: @mutable [|wbud|::LineageTaskEntry],
+    nodes: @[|wbud|::LineageNode],
+    node_len: u64,
+    ancestor_id: u64,
+    last_missed_epoch: u64
+) -> |wbud|::DescendantPopResult {
+    |wbud|::lineage_queue_try_pop_descendant_of_slice(state, entries, nodes, node_len, ancestor_id, last_missed_epoch)
+}
+
 // 37. foundation_wiring.omg
 public machine fe_foundation_wiring_clamp_budget_workers(
     requested: u64
