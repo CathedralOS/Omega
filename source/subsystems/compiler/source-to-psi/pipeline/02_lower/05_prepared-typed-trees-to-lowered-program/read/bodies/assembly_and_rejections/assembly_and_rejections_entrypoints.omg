@@ -36,6 +36,53 @@ public machine classify_msr_entry_stub(
     |asm|::classify_msr_entry_stub(is_name_node, symbol_valid, symbol_class, has_static_app, has_machine_decl)
 }
 
+public machine find_first_unranked_cyclic_block_scc_into(
+    block_count: u64,
+    reachable: @[bool],
+    has_ranking: @[bool],
+    succ_offsets: @[u32],
+    succ_targets: @[u32],
+    disc: @mutable [u64],
+    low: @mutable [u64],
+    on_stack: @mutable [bool],
+    on_cycle: @mutable [bool],
+    tarjan_stack: @mutable [u64],
+    dfs_nodes: @mutable [u64],
+    dfs_edges: @mutable [u64],
+    scc_members: @mutable [u64]
+) -> u64
+    requires block_count <= |asm|::MAX_ASSEMBLY_BLOCKS
+    requires block_count <= reachable.length
+    requires block_count <= has_ranking.length
+    requires block_count + 1u64 <= succ_offsets.length
+    requires succ_targets.length <= |asm|::MAX_ASSEMBLY_EDGES
+    requires block_count <= disc.length
+    requires block_count <= low.length
+    requires block_count <= on_stack.length
+    requires block_count <= on_cycle.length
+    requires block_count <= tarjan_stack.length
+    requires block_count <= dfs_nodes.length
+    requires block_count <= dfs_edges.length
+    requires block_count <= scc_members.length
+    ensures result <= block_count
+{
+    |asm|::find_first_unranked_cyclic_block_scc_into(
+        block_count,
+        reachable,
+        has_ranking,
+        succ_offsets,
+        succ_targets,
+        disc,
+        low,
+        on_stack,
+        on_cycle,
+        tarjan_stack,
+        dfs_nodes,
+        dfs_edges,
+        scc_members
+    )
+}
+
 public machine find_first_unranked_cyclic_block_scc(
     block_count: u64,
     reachable: @[bool],
@@ -68,7 +115,7 @@ public machine solve_assembly_must_init_worklist(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires block_count <= 64u64
+    requires block_count <= |asm|::MAX_ASSEMBLY_BLOCKS
     requires block_count <= reachable.length
     requires block_count <= block_gen.length
     requires block_count <= block_kill.length

@@ -297,3 +297,190 @@ public machine test_wired_all_assembly_and_rejections_entrypoints()
     assert_true(|ep|::classify_mistyped(exp_scalar, found_scalar, false, @empty_regs[..], @empty_regs[..]) == |rej|::REJ_SCALAR_CARRIER);
     assert_true(|ep|::classify_mistyped(exp_scalar, found_scalar, true, @empty_regs[..], @empty_regs[..]) == |rej|::REJ_OPEN_PARAM);
 }
+
+machine init_80_block_assembly_cfg_loop(
+    reachable: @mutable [bool],
+    has_ranking: @mutable [bool],
+    block_gen: @mutable [u64],
+    block_kill: @mutable [u64],
+    succ_offsets: @mutable [u32],
+    succ_targets: @mutable [u32],
+    pred_offsets: @mutable [u32],
+    pred_sources: @mutable [u32],
+    idx: u64
+)
+    requires reachable.length == 80u64 && has_ranking.length == 80u64 && block_gen.length == 80u64 && block_kill.length == 80u64
+    requires succ_offsets.length == 81u64 && succ_targets.length == 80u64 && pred_offsets.length == 81u64 && pred_sources.length == 80u64
+    requires idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> {
+            succ_offsets[80u64] = 80u32;
+            pred_offsets[80u64] = 80u32;
+        },
+        true -> {
+            // Chain 0 -> 1 -> ... -> 78 -> 79 -> 78 (blocks 78 and 79 form a 2-block SCC cycle).
+            reachable[idx] = true;
+            has_ranking[idx] = false;
+            block_gen[idx] = match idx == 0u64 {
+                true -> 1u64,
+                false ->
+                    match idx == 50u64 {
+                        true -> 2u64,
+                        false -> 0u64
+                    }
+            };
+            block_kill[idx] = 0u64;
+            succ_offsets[idx] = idx as u32;
+            succ_targets[idx] = match idx < 79u64 {
+                true -> (idx + 1u64) as u32,
+                false -> 78u32
+            };
+            // Predecessors:
+            //   block 0: [] (0..0)
+            //   block 1..77: [idx - 1] (idx-1..idx)
+            //   block 78: [77, 79] (77..79)
+            //   block 79: [78] (79..80)
+            match idx == 0u64 {
+                true -> {
+                    pred_offsets[0u64] = 0u32;
+                },
+                false ->
+                    match idx < 78u64 {
+                        true -> {
+                            pred_offsets[idx] = (idx - 1u64) as u32;
+                            pred_sources[idx - 1u64] = (idx - 1u64) as u32;
+                        },
+                        false ->
+                            match idx == 78u64 {
+                                true -> {
+                                    pred_offsets[78u64] = 77u32;
+                                    pred_sources[77u64] = 77u32;
+                                    pred_sources[78u64] = 79u32;
+                                },
+                                false -> {
+                                    pred_offsets[79u64] = 79u32;
+                                    pred_sources[79u64] = 78u32;
+                                }
+                            }
+                    }
+            };
+            init_80_block_assembly_cfg_loop(reachable, has_ranking, block_gen, block_kill, succ_offsets, succ_targets, pred_offsets, pred_sources, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_assembly_scc_and_must_init_80_blocks()
+    satisfies Stage05AssemblyAndRejectionsTests::run
+    crashes? Trap
+{
+    // 80-block CFG (> legacy 64-block cap) with 2-block cycle {78, 79}.
+    mutable reachable: [bool; 80];
+    mutable has_ranking: [bool; 80];
+    mutable block_gen: [u64; 80];
+    mutable block_kill: [u64; 80];
+    mutable succ_offsets: [u32; 81];
+    mutable succ_targets: [u32; 80];
+    mutable pred_offsets: [u32; 81];
+    mutable pred_sources: [u32; 80];
+    init_80_block_assembly_cfg_loop(
+        @mutable reachable[..],
+        @mutable has_ranking[..],
+        @mutable block_gen[..],
+        @mutable block_kill[..],
+        @mutable succ_offsets[..],
+        @mutable succ_targets[..],
+        @mutable pred_offsets[..],
+        @mutable pred_sources[..],
+        0u64
+    );
+
+    mutable disc: [u64; 80];
+    mutable low: [u64; 80];
+    mutable on_stack: [bool; 80];
+    mutable on_cycle: [bool; 80];
+    mutable tarjan_stack: [u64; 80];
+    mutable dfs_nodes: [u64; 80];
+    mutable dfs_edges: [u64; 80];
+    mutable scc_members: [u64; 80];
+
+    // 1. Neither cyclic block ranked -> first unranked cyclic block is 78.
+    let first0: u64 = |ep|::find_first_unranked_cyclic_block_scc_into(
+        80u64,
+        @reachable[..],
+        @has_ranking[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable on_cycle[..],
+        @mutable tarjan_stack[..],
+        @mutable dfs_nodes[..],
+        @mutable dfs_edges[..],
+        @mutable scc_members[..]
+    );
+    assert_true(first0 == 78u64);
+
+    // 2. Rank block 78 (reusing dirty scratch buffers) -> first unranked cyclic block advances to 79.
+    has_ranking[78u64] = true;
+    let first1: u64 = |ep|::find_first_unranked_cyclic_block_scc_into(
+        80u64,
+        @reachable[..],
+        @has_ranking[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable on_cycle[..],
+        @mutable tarjan_stack[..],
+        @mutable dfs_nodes[..],
+        @mutable dfs_edges[..],
+        @mutable scc_members[..]
+    );
+    assert_true(first1 == 79u64);
+
+    // 3. Rank both 78 and 79 -> returns block_count (80).
+    has_ranking[79u64] = true;
+    let first2: u64 = |ep|::find_first_unranked_cyclic_block_scc_into(
+        80u64,
+        @reachable[..],
+        @has_ranking[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable on_cycle[..],
+        @mutable tarjan_stack[..],
+        @mutable dfs_nodes[..],
+        @mutable dfs_edges[..],
+        @mutable scc_members[..]
+    );
+    assert_true(first2 == 80u64);
+
+    // 4. Forward must-init worklist across all 80 blocks propagates gen[0]=1 and gen[50]=2 through cycle {78, 79}.
+    mutable in_init: [u64; 80];
+    mutable out_init: [u64; 80];
+    mutable in_worklist: [bool; 80];
+    mutable worklist: [u32; 80];
+    let leftover: u64 = |ep|::solve_assembly_must_init_worklist(
+        80u64,
+        3u64,
+        @reachable[..],
+        @block_gen[..],
+        @block_kill[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @pred_offsets[..],
+        @pred_sources[..],
+        @mutable in_init[..],
+        @mutable out_init[..],
+        @mutable in_worklist[..],
+        @mutable worklist[..]
+    );
+    assert_true(leftover == 0u64);
+    assert_true(in_init[0u64] == 0u64 && in_init[1u64] == 1u64 && in_init[50u64] == 1u64 && in_init[51u64] == 3u64 && in_init[78u64] == 3u64 && in_init[79u64] == 3u64);
+}

@@ -241,8 +241,13 @@ data AssemblySccPopResult [copy] {
     member_count: u64;
 }
 
+public const MAX_ASSEMBLY_BLOCKS: u64 = 1048576u64;
+public const MAX_ASSEMBLY_EDGES: u64 = 16777216u64;
+const MAX_TARJAN_TIME: u64 = 2097152u64;
+
 machine pop_assembly_scc_members(
     budget: u64,
+    block_count: u64,
     root_block: u64,
     tarjan_length: u64,
     member_count: u64,
@@ -250,13 +255,14 @@ machine pop_assembly_scc_members(
     on_stack: @mutable [bool],
     scc_members: @mutable [u64]
 ) -> AssemblySccPopResult
-    requires tarjan_stack.length >= 64u64
-    requires on_stack.length >= 64u64
-    requires scc_members.length >= 64u64
-    requires tarjan_length <= 64u64
-    requires member_count <= 64u64
-    ensures result.tarjan_length <= 64u64
-    ensures result.member_count <= 64u64
+    requires block_count <= MAX_ASSEMBLY_BLOCKS
+    requires tarjan_stack.length >= block_count
+    requires on_stack.length >= block_count
+    requires scc_members.length >= block_count
+    requires tarjan_length <= block_count
+    requires member_count <= block_count
+    ensures result.tarjan_length <= block_count
+    ensures result.member_count <= block_count
     terminates by budget
 {
     transition budget == 0u64 || tarjan_length == 0u64 {
@@ -264,13 +270,13 @@ machine pop_assembly_scc_members(
         false -> {
             let next_tarjan_length: u64 = tarjan_length - 1u64;
             let member_block: u64 = tarjan_stack[next_tarjan_length];
-            match member_block < 64u64 {
+            match member_block < block_count {
                 true -> {
                     on_stack[member_block] = false;
                 },
                 false -> {}
             };
-            let next_member_count: u64 = match member_count < 64u64 {
+            let next_member_count: u64 = match member_count < block_count {
                 true -> {
                     scc_members[member_count] = member_block;
                     member_count + 1u64
@@ -282,7 +288,8 @@ machine pop_assembly_scc_members(
                         tarjan_length: next_tarjan_length,
                         member_count: next_member_count
                     },
-                false -> pop_assembly_scc_members(budget - 1u64, root_block, next_tarjan_length, next_member_count, tarjan_stack, on_stack, scc_members)
+                false ->
+                    pop_assembly_scc_members(budget - 1u64, block_count, root_block, next_tarjan_length, next_member_count, tarjan_stack, on_stack, scc_members)
             }
         }
     }
@@ -290,13 +297,15 @@ machine pop_assembly_scc_members(
 
 machine mark_assembly_scc_cycle_members(
     member_index: u64,
+    block_count: u64,
     member_count: u64,
     scc_members: @[u64],
     on_cycle: @mutable [bool]
 ) -> u64
-    requires scc_members.length >= 64u64
-    requires on_cycle.length >= 64u64
-    requires member_count <= 64u64
+    requires block_count <= MAX_ASSEMBLY_BLOCKS
+    requires scc_members.length >= block_count
+    requires on_cycle.length >= block_count
+    requires member_count <= block_count
     requires member_index <= member_count
     terminates by member_count - member_index
 {
@@ -304,13 +313,13 @@ machine mark_assembly_scc_cycle_members(
         true -> member_count,
         false -> {
             let member_block: u64 = scc_members[member_index];
-            match member_block < 64u64 {
+            match member_block < block_count {
                 true -> {
                     on_cycle[member_block] = true;
                 },
                 false -> {}
             };
-            mark_assembly_scc_cycle_members(member_index + 1u64, member_count, scc_members, on_cycle)
+            mark_assembly_scc_cycle_members(member_index + 1u64, block_count, member_count, scc_members, on_cycle)
         }
     }
 }
@@ -333,20 +342,20 @@ machine run_assembly_tarjan_dfs(
     dfs_edges: @mutable [u64],
     scc_members: @mutable [u64]
 ) -> u64
-    requires disc.length >= 64u64
-    requires low.length >= 64u64
-    requires on_stack.length >= 64u64
-    requires on_cycle.length >= 64u64
-    requires tarjan_stack.length >= 64u64
-    requires dfs_nodes.length >= 64u64
-    requires dfs_edges.length >= 64u64
-    requires scc_members.length >= 64u64
-    requires block_count <= 64u64
+    requires block_count <= MAX_ASSEMBLY_BLOCKS
+    requires disc.length >= block_count
+    requires low.length >= block_count
+    requires on_stack.length >= block_count
+    requires on_cycle.length >= block_count
+    requires tarjan_stack.length >= block_count
+    requires dfs_nodes.length >= block_count
+    requires dfs_edges.length >= block_count
+    requires scc_members.length >= block_count
     requires block_count <= reachable.length
     requires block_count + 1u64 <= succ_offsets.length
-    requires dfs_length <= 64u64
-    requires tarjan_length <= 64u64
-    requires next_time <= 1024u64
+    requires dfs_length <= block_count
+    requires tarjan_length <= block_count
+    requires next_time <= MAX_TARJAN_TIME
     terminates by budget
 {
     transition budget == 0u64 || dfs_length == 0u64 {
@@ -355,7 +364,7 @@ machine run_assembly_tarjan_dfs(
             let top_index: u64 = dfs_length - 1u64;
             let block_index: u64 = dfs_nodes[top_index];
             let edge_index: u64 = dfs_edges[top_index];
-            match block_index < block_count && block_index < 64u64 && block_index + 1u64 < succ_offsets.length {
+            match block_index < block_count && block_index + 1u64 < succ_offsets.length {
                 false ->
                     run_assembly_tarjan_dfs(
                         budget - 1u64,
@@ -381,7 +390,7 @@ machine run_assembly_tarjan_dfs(
                         true -> {
                             dfs_edges[top_index] = edge_index + 1u64;
                             let target_block: u64 = succ_targets[edge_index] as u64;
-                            match target_block < block_count && target_block < 64u64 && target_block < reachable.length && target_block < succ_offsets.length {
+                            match target_block < block_count && target_block < reachable.length && target_block < succ_offsets.length {
                                 false ->
                                     run_assembly_tarjan_dfs(
                                         budget - 1u64,
@@ -431,7 +440,7 @@ machine run_assembly_tarjan_dfs(
                                             };
                                             match disc[target_block] == 0u64 {
                                                 true ->
-                                                    match dfs_length < 64u64 && tarjan_length < 64u64 && next_time < 1024u64 {
+                                                    match dfs_length < block_count && tarjan_length < block_count && next_time < MAX_TARJAN_TIME {
                                                         true -> {
                                                             disc[target_block] = next_time;
                                                             low[target_block] = next_time;
@@ -497,7 +506,7 @@ machine run_assembly_tarjan_dfs(
                             match top_index > 0u64 {
                                 true -> {
                                     let parent_block: u64 = dfs_nodes[top_index - 1u64];
-                                    match parent_block < 64u64 {
+                                    match parent_block < block_count {
                                         true -> {
                                             let child_low: u64 = low[block_index];
                                             let parent_low: u64 = low[parent_block];
@@ -517,7 +526,8 @@ machine run_assembly_tarjan_dfs(
                                 false -> tarjan_length,
                                 true -> {
                                     let popped: AssemblySccPopResult = pop_assembly_scc_members(
-                                        64u64,
+                                        block_count,
+                                        block_count,
                                         block_index,
                                         tarjan_length,
                                         0u64,
@@ -527,12 +537,16 @@ machine run_assembly_tarjan_dfs(
                                     );
                                     match popped.member_count > 1u64 {
                                         true -> {
-                                            _ = mark_assembly_scc_cycle_members(0u64, popped.member_count, @scc_members[..], on_cycle);
+                                            _ = mark_assembly_scc_cycle_members(0u64, block_count, popped.member_count, @scc_members[..], on_cycle);
                                         },
                                         false -> {}
                                     };
                                     popped.tarjan_length
                                 }
+                            };
+                            let bounded_tarjan_length: u64 = match next_tarjan_length <= block_count {
+                                true -> next_tarjan_length,
+                                false -> block_count
                             };
                             run_assembly_tarjan_dfs(
                                 budget - 1u64,
@@ -541,7 +555,7 @@ machine run_assembly_tarjan_dfs(
                                 succ_offsets,
                                 succ_targets,
                                 top_index,
-                                next_tarjan_length,
+                                bounded_tarjan_length,
                                 next_time,
                                 disc,
                                 low,
@@ -576,26 +590,27 @@ machine scan_assembly_scc_roots(
     dfs_edges: @mutable [u64],
     scc_members: @mutable [u64]
 ) -> u64
-    requires disc.length >= 64u64
-    requires low.length >= 64u64
-    requires on_stack.length >= 64u64
-    requires on_cycle.length >= 64u64
-    requires tarjan_stack.length >= 64u64
-    requires dfs_nodes.length >= 64u64
-    requires dfs_edges.length >= 64u64
-    requires scc_members.length >= 64u64
-    requires block_count <= 64u64
+    requires block_count <= MAX_ASSEMBLY_BLOCKS
+    requires disc.length >= block_count
+    requires low.length >= block_count
+    requires on_stack.length >= block_count
+    requires on_cycle.length >= block_count
+    requires tarjan_stack.length >= block_count
+    requires dfs_nodes.length >= block_count
+    requires dfs_edges.length >= block_count
+    requires scc_members.length >= block_count
     requires block_count <= reachable.length
     requires block_count + 1u64 <= succ_offsets.length
-    requires succ_targets.length <= 4096u64
+    requires succ_targets.length <= MAX_ASSEMBLY_EDGES
     requires start_block <= block_count
-    requires next_time <= 1024u64
+    requires next_time <= MAX_TARJAN_TIME
     terminates by block_count - start_block
 {
     transition start_block == block_count {
         true -> next_time,
         false ->
-            match !reachable[start_block] || disc[start_block] != 0u64 || next_time >= 1024u64 {
+            match !reachable[start_block] || disc[start_block] != 0u64 || next_time >= MAX_TARJAN_TIME || tarjan_stack.length == 0u64 || dfs_nodes.length == 0u64
+                    || dfs_edges.length == 0u64 {
                 true ->
                     scan_assembly_scc_roots(
                         start_block + 1u64,
@@ -639,9 +654,9 @@ machine scan_assembly_scc_roots(
                         dfs_edges,
                         scc_members
                     );
-                    let bounded_time: u64 = match updated_time <= 1024u64 {
+                    let bounded_time: u64 = match updated_time <= MAX_TARJAN_TIME {
                         true -> updated_time,
-                        false -> 1024u64
+                        false -> MAX_TARJAN_TIME
                     };
                     scan_assembly_scc_roots(
                         start_block + 1u64,
@@ -671,8 +686,7 @@ machine find_first_unranked_cyclic_step(
     has_ranking: @[bool],
     on_cycle: @[bool]
 ) -> u64
-    requires on_cycle.length >= 64u64
-    requires block_count <= 64u64
+    requires block_count <= on_cycle.length
     requires block_count <= reachable.length
     requires block_count <= has_ranking.length
     requires block_index <= block_count
@@ -689,10 +703,87 @@ machine find_first_unranked_cyclic_step(
     }
 }
 
+machine zero_assembly_scc_scratch_step(
+    block_index: u64,
+    block_count: u64,
+    disc: @mutable [u64],
+    low: @mutable [u64],
+    on_stack: @mutable [bool],
+    on_cycle: @mutable [bool]
+)
+    requires block_count <= disc.length
+    requires block_count <= low.length
+    requires block_count <= on_stack.length
+    requires block_count <= on_cycle.length
+    requires block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index == block_count {
+        true -> {},
+        false -> {
+            disc[block_index] = 0u64;
+            low[block_index] = 0u64;
+            on_stack[block_index] = false;
+            on_cycle[block_index] = false;
+            zero_assembly_scc_scratch_step(block_index + 1u64, block_count, disc, low, on_stack, on_cycle)
+        }
+    }
+}
+
 // Mirrors `assembly_graph::mark_cyclic_reachable_blocks_scc`: finds the first
 // reachable cyclic assembly block lacking a `terminates by` ranking in O(B + E)
-// via single-pass iterative Tarjan SCC. Returns `block_count` if all cyclic
-// reachable blocks are ranked.
+// via single-pass iterative Tarjan SCC over caller-owned scratch slices.
+// Returns `block_count` if all cyclic reachable blocks are ranked.
+public machine find_first_unranked_cyclic_block_scc_into(
+    block_count: u64,
+    reachable: @[bool],
+    has_ranking: @[bool],
+    succ_offsets: @[u32],
+    succ_targets: @[u32],
+    disc: @mutable [u64],
+    low: @mutable [u64],
+    on_stack: @mutable [bool],
+    on_cycle: @mutable [bool],
+    tarjan_stack: @mutable [u64],
+    dfs_nodes: @mutable [u64],
+    dfs_edges: @mutable [u64],
+    scc_members: @mutable [u64]
+) -> u64
+    requires block_count <= MAX_ASSEMBLY_BLOCKS
+    requires block_count <= reachable.length
+    requires block_count <= has_ranking.length
+    requires block_count + 1u64 <= succ_offsets.length
+    requires succ_targets.length <= MAX_ASSEMBLY_EDGES
+    requires block_count <= disc.length
+    requires block_count <= low.length
+    requires block_count <= on_stack.length
+    requires block_count <= on_cycle.length
+    requires block_count <= tarjan_stack.length
+    requires block_count <= dfs_nodes.length
+    requires block_count <= dfs_edges.length
+    requires block_count <= scc_members.length
+    ensures result <= block_count
+{
+    zero_assembly_scc_scratch_step(0u64, block_count, disc, low, on_stack, on_cycle);
+    _ = scan_assembly_scc_roots(
+        0u64,
+        block_count,
+        reachable,
+        succ_offsets,
+        succ_targets,
+        1u64,
+        disc,
+        low,
+        on_stack,
+        on_cycle,
+        tarjan_stack,
+        dfs_nodes,
+        dfs_edges,
+        scc_members
+    );
+    find_first_unranked_cyclic_step(0u64, block_count, reachable, has_ranking, @on_cycle[..])
+}
+
 public machine find_first_unranked_cyclic_block_scc(
     block_count: u64,
     reachable: @[bool],
@@ -707,541 +798,20 @@ public machine find_first_unranked_cyclic_block_scc(
     requires succ_targets.length <= 4096u64
     ensures result <= block_count
 {
-    mutable disc: [u64; 64] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable low: [u64; 64] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable on_stack: [bool; 64] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-    ];
-    mutable on_cycle: [bool; 64] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-    ];
-    mutable tarjan_stack: [u64; 64] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable dfs_nodes: [u64; 64] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable dfs_edges: [u64; 64] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable scc_members: [u64; 64] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    _ = scan_assembly_scc_roots(
-        0u64,
+    mutable disc: [u64; 64];
+    mutable low: [u64; 64];
+    mutable on_stack: [bool; 64];
+    mutable on_cycle: [bool; 64];
+    mutable tarjan_stack: [u64; 64];
+    mutable dfs_nodes: [u64; 64];
+    mutable dfs_edges: [u64; 64];
+    mutable scc_members: [u64; 64];
+    find_first_unranked_cyclic_block_scc_into(
         block_count,
         reachable,
+        has_ranking,
         succ_offsets,
         succ_targets,
-        1u64,
         @mutable disc[..],
         @mutable low[..],
         @mutable on_stack[..],
@@ -1250,8 +820,7 @@ public machine find_first_unranked_cyclic_block_scc(
         @mutable dfs_nodes[..],
         @mutable dfs_edges[..],
         @mutable scc_members[..]
-    );
-    find_first_unranked_cyclic_step(0u64, block_count, reachable, has_ranking, @on_cycle[..])
+    )
 }
 
 machine init_assembly_must_init_step(
@@ -1426,7 +995,7 @@ machine assembly_must_init_worklist_loop(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires block_count <= 64u64
+    requires block_count <= MAX_ASSEMBLY_BLOCKS
     requires block_count <= reachable.length
     requires block_count <= block_gen.length
     requires block_count <= block_kill.length
@@ -1540,7 +1109,7 @@ public machine solve_assembly_must_init_worklist(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires block_count <= 64u64
+    requires block_count <= MAX_ASSEMBLY_BLOCKS
     requires block_count <= reachable.length
     requires block_count <= block_gen.length
     requires block_count <= block_kill.length
