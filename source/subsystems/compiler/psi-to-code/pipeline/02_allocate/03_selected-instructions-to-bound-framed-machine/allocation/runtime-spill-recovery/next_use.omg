@@ -233,37 +233,32 @@ machine domains_disjoint_sorted(
 machine find_block_domain_for_point_sorted(
     domains: @[BlockPointDomain],
     pt: u32,
-    lo: u64,
-    hi: u64,
-    depth_remaining: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> |cb|::OptU64
-    requires lo <= hi && hi <= domains.length
-    terminates by depth_remaining
+    requires low_index <= domains.length && remaining_span <= domains.length - low_index
+    terminates by remaining_span
 {
-    transition depth_remaining > 0u64 {
-        true -> {
-            transition lo < hi {
+    transition remaining_span == 0u64 {
+        true -> |cb|::OptU64 { some: false, value: 0u64 },
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= domains.length - low_index {
+                false -> |cb|::OptU64 { some: false, value: 0u64 },
                 true -> {
-                    let mid: u64 = lo + (hi - lo) / 2u64;
-                    transition mid >= lo && mid < hi {
-                        true -> {
-                            let d: BlockPointDomain = domains[mid];
-                            match pt < d.start {
-                                true -> find_block_domain_for_point_sorted(domains, pt, lo, mid, depth_remaining - 1u64),
-                                false ->
-                                    match pt >= d.end {
-                                        true -> find_block_domain_for_point_sorted(domains, pt, mid + 1u64, hi, depth_remaining - 1u64),
-                                        false -> |cb|::OptU64 { some: true, value: mid }
-                                    }
+                    let mid_index: u64 = low_index + half_span;
+                    let d: BlockPointDomain = domains[mid_index];
+                    match pt < d.start {
+                        true -> find_block_domain_for_point_sorted(domains, pt, low_index, half_span),
+                        false ->
+                            match pt >= d.end {
+                                true -> find_block_domain_for_point_sorted(domains, pt, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> |cb|::OptU64 { some: true, value: mid_index }
                             }
-                        },
-                        false -> |cb|::OptU64 { some: false, value: 0u64 }
                     }
-                },
-                false -> |cb|::OptU64 { some: false, value: 0u64 }
+                }
             }
-        },
-        false -> |cb|::OptU64 { some: false, value: 0u64 }
+        }
     }
 }
 
@@ -325,37 +320,32 @@ machine exits_on_edge_sorted(
     edges: @[LoopExitEdge],
     src: u32,
     tgt: u32,
-    lo: u64,
-    hi: u64,
-    depth_remaining: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u32
-    requires lo <= hi && hi <= edges.length
-    terminates by depth_remaining
+    requires low_index <= edges.length && remaining_span <= edges.length - low_index
+    terminates by remaining_span
 {
-    transition depth_remaining > 0u64 {
-        true -> {
-            transition lo < hi {
+    transition remaining_span == 0u64 {
+        true -> 0u32,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= edges.length - low_index {
+                false -> 0u32,
                 true -> {
-                    let mid: u64 = lo + (hi - lo) / 2u64;
-                    transition mid >= lo && mid < hi {
-                        true -> {
-                            let e: LoopExitEdge = edges[mid];
-                            match e.source == src && e.target == tgt {
-                                true -> e.exits,
-                                false ->
-                                    match edge_pair_less(e.source, e.target, src, tgt) {
-                                        true -> exits_on_edge_sorted(edges, src, tgt, mid + 1u64, hi, depth_remaining - 1u64),
-                                        false -> exits_on_edge_sorted(edges, src, tgt, lo, mid, depth_remaining - 1u64)
-                                    }
+                    let mid_index: u64 = low_index + half_span;
+                    let e: LoopExitEdge = edges[mid_index];
+                    match e.source == src && e.target == tgt {
+                        true -> e.exits,
+                        false ->
+                            match edge_pair_less(e.source, e.target, src, tgt) {
+                                true -> exits_on_edge_sorted(edges, src, tgt, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> exits_on_edge_sorted(edges, src, tgt, low_index, half_span)
                             }
-                        },
-                        false -> 0u32
                     }
-                },
-                false -> 0u32
+                }
             }
-        },
-        false -> 0u32
+        }
     }
 }
 
@@ -398,7 +388,7 @@ machine lookup_edge_exits(
         true -> 0u32,
         false ->
             match exits_sorted {
-                true -> exits_on_edge_sorted(loop_exits, source, target, 0u64, loop_exits.length, 64u64),
+                true -> exits_on_edge_sorted(loop_exits, source, target, 0u64, loop_exits.length),
                 false -> exits_on_edge(loop_exits, source, target)
             }
     }
@@ -439,7 +429,7 @@ public machine pressure_site_at_definition(
                 match access_writes(occ.access) {
                     true -> {
                         let dom_opt: |cb|::OptU64 = match is_sorted {
-                            true -> find_block_domain_for_point_sorted(domains, occ.point, 0u64, domains.length, 64u64),
+                            true -> find_block_domain_for_point_sorted(domains, occ.point, 0u64, domains.length),
                             false -> find_block_domain_for_point(domains, occ.point)
                         };
                         transition dom_opt.some && dom_opt.value < domains.length {
@@ -520,32 +510,28 @@ machine occurrences_sorted_by_point(
 machine lower_bound_occurrence(
     occurrences: @[|cand|::RegOccurrence],
     target_point: u32,
-    lo: u64,
-    hi: u64,
-    depth_remaining: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
-    requires lo <= hi && hi <= occurrences.length
+    requires low_index <= occurrences.length && remaining_span <= occurrences.length - low_index
     ensures result <= occurrences.length
-    terminates by depth_remaining
+    terminates by remaining_span
 {
-    transition depth_remaining > 0u64 {
-        true -> {
-            transition lo < hi {
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= occurrences.length - low_index {
+                false -> low_index,
                 true -> {
-                    let mid: u64 = lo + (hi - lo) / 2u64;
-                    transition mid >= lo && mid < hi {
-                        true ->
-                            match occurrences[mid].point < target_point {
-                                true -> lower_bound_occurrence(occurrences, target_point, mid + 1u64, hi, depth_remaining - 1u64),
-                                false -> lower_bound_occurrence(occurrences, target_point, lo, mid, depth_remaining - 1u64)
-                            },
-                        false -> lo
+                    let mid_index: u64 = low_index + half_span;
+                    match occurrences[mid_index].point < target_point {
+                        true -> lower_bound_occurrence(occurrences, target_point, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                        false -> lower_bound_occurrence(occurrences, target_point, low_index, half_span)
                     }
-                },
-                false -> lo
+                }
             }
-        },
-        false -> lo
+        }
     }
 }
 
@@ -629,7 +615,7 @@ machine lookup_next_occurrence(
     let empty: NextOcc = NextOcc { point: 0u32, found: false, reads: false };
     match occs_sorted {
         true -> {
-            let first_idx: u64 = lower_bound_occurrence(occurrences, start, 0u64, occurrences.length, 64u64);
+            let first_idx: u64 = lower_bound_occurrence(occurrences, start, 0u64, occurrences.length);
             scan_sorted_occurrences_from(occurrences, domain_end, is_initial_step, site_point, first_idx, empty)
         },
         false -> find_next_occurrence(occurrences, start, domain_end, is_initial_step, site_point, 0u64, empty)
@@ -809,79 +795,47 @@ machine heap_sift_up(
     }
 }
 
-machine pick_smaller_heap_child(
-    entries: @[DistanceEntry],
-    heap: @[u64],
-    dom_len: u64,
-    best_after_left: u64,
-    best_node_1: u64,
-    right: u64,
-    heap_len: u64
-) -> u64
-    requires dom_len <= entries.length && heap_len <= heap.length
-{
-    transition right < heap_len {
-        true -> {
-            let right_node: u64 = heap[right];
-            match best_node_1 < entries.length && right_node < entries.length && entry_less_by_index(entries, right_node, best_node_1) {
-                true -> right,
-                false -> best_after_left
-            }
-        },
-        false -> best_after_left
-    }
-}
-
 machine heap_sift_down(
     entries: @[DistanceEntry],
     heap: @mutable [u64],
     heap_pos: @mutable [u64],
     dom_len: u64,
     heap_len: u64,
-    pos: u64,
-    depth_remaining: u64
+    pos: u64
 )
     requires dom_len <= entries.length && heap_len <= dom_len && dom_len <= heap.length && dom_len <= heap_pos.length && pos < heap_len
-    terminates by depth_remaining
+    terminates by heap_len - pos
 {
-    transition depth_remaining > 0u64 {
+    let remaining_after_root: u64 = (heap_len - pos) - 1u64;
+    transition pos < remaining_after_root {
         true -> {
-            transition pos <= 4611686018427387903u64 {
+            let tail_count: u64 = remaining_after_root - pos;
+            let left_child: u64 = heap_len - tail_count;
+            let left_node: u64 = heap[left_child];
+            let smallest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let left: u64 = pos + pos + 1u64;
-                    transition left < heap_len && left < heap.length {
-                        true -> {
-                            let right: u64 = left + 1u64;
-                            let cur_node: u64 = heap[pos];
-                            let left_node: u64 = heap[left];
-                            let best_after_left: u64 = match cur_node < dom_len && left_node < dom_len && entry_less_by_index(entries, left_node, cur_node) {
-                                true -> left,
-                                false -> pos
-                            };
-                            let best_node_1: u64 = match best_after_left == left {
-                                true -> left_node,
-                                false -> cur_node
-                            };
-                            let smallest: u64 = pick_smaller_heap_child(entries, @heap[..], dom_len, best_after_left, best_node_1, right, heap_len);
-                            transition smallest > pos && smallest < heap_len {
-                                true -> {
-                                    let smallest_node: u64 = heap[smallest];
-                                    match cur_node < dom_len && smallest_node < dom_len {
-                                        true -> {
-                                            heap[pos] = smallest_node;
-                                            heap[smallest] = cur_node;
-                                            heap_pos[smallest_node] = pos;
-                                            heap_pos[cur_node] = smallest;
-                                            heap_sift_down(entries, heap, heap_pos, dom_len, heap_len, smallest, depth_remaining - 1u64)
-                                        },
-                                        false -> {}
-                                    }
-                                },
-                                false -> {}
-                            }
-                        },
-                        false -> {}
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    let right_node: u64 = heap[right_child];
+                    match left_node < dom_len && right_node < dom_len && entry_less_by_index(entries, right_node, left_node) {
+                        true -> right_child,
+                        false -> left_child
                     }
+                },
+                false -> left_child
+            };
+            let cur_node: u64 = heap[pos];
+            let smallest_node: u64 = heap[smallest_child];
+            transition heap_len - smallest_child < heap_len - pos && cur_node < dom_len && smallest_node < dom_len && entry_less_by_index(
+                    entries,
+                    smallest_node,
+                    cur_node
+                ) {
+                true -> {
+                    heap[pos] = smallest_node;
+                    heap[smallest_child] = cur_node;
+                    heap_pos[smallest_node] = pos;
+                    heap_pos[cur_node] = smallest_child;
+                    heap_sift_down(entries, heap, heap_pos, dom_len, heap_len, smallest_child)
                 },
                 false -> {}
             }
@@ -1085,7 +1039,7 @@ machine dijkstra_heap_loop(
                                         },
                                         false -> {}
                                     };
-                                    heap_sift_down(@entries[..], heap, heap_pos, dom_len, popped_len, 0u64, 64u64);
+                                    heap_sift_down(@entries[..], heap, heap_pos, dom_len, popped_len, 0u64);
                                 },
                                 false -> {}
                             };
