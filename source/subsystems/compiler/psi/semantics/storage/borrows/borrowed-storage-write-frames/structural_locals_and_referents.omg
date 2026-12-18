@@ -327,7 +327,7 @@ machine type_may_reach_sum_loop(
     }
 }
 
-// Mirrors `borrowed_storage::type_may_reach_sum`.
+// Mirrors `borrowed_storage::type_may_reach_sum` (64-word / 4096-row stack fast path).
 public machine type_may_reach_sum(
     decls: @[TypeDeclRow],
     root: u64
@@ -337,6 +337,171 @@ public machine type_may_reach_sum(
     transition resolved {
         false -> true,
         true -> type_may_reach_sum_loop(decls, @mutable work, decls.length)
+    }
+}
+
+data SumScheduleResult [copy] {
+    ok: bool;
+    next_top: u64;
+}
+
+machine clear_seen_slice_loop(
+    seen: @mutable [bool],
+    idx: u64,
+    len: u64
+)
+    requires len <= seen.length && idx <= len
+    terminates by len - idx
+{
+    transition idx >= len {
+        true -> {},
+        false -> {
+            seen[idx] = false;
+            clear_seen_slice_loop(seen, idx + 1u64, len)
+        }
+    }
+}
+
+machine resolve_sum_type_slice(
+    declarations: @[TypeDeclRow],
+    identity: u64,
+    dense_prefix: @mutable u64,
+    position: u64
+) -> TypeLookup
+    requires position <= declarations.length
+    terminates by declarations.length - position
+{
+    transition {
+        identity == 0u64 -> TypeLookup { .. },
+        identity <= position -> TypeLookup { count: 1u64, idx: identity - 1u64 },
+        position == declarations.length -> TypeLookup { .. },
+        declarations[position].type_id != position + 1u64 -> find_type_idx_loop(declarations, identity, position),
+        _ -> {
+            $dense_prefix = position + 1u64;
+            resolve_sum_type_slice(declarations, identity, dense_prefix, position + 1u64)
+        }
+    }
+}
+
+machine schedule_sum_type_slice(
+    declarations: @[TypeDeclRow],
+    identity: u64,
+    dense_prefix: @mutable u64,
+    seen: @mutable [bool],
+    worklist: @mutable [u64],
+    stack_top: u64
+) -> SumScheduleResult
+    requires declarations.length <= seen.length && declarations.length <= worklist.length
+    requires stack_top <= worklist.length
+    ensures result.next_top <= worklist.length
+{
+    let prefix: u64 = $dense_prefix;
+    let found: TypeLookup = match prefix <= declarations.length {
+        true -> resolve_sum_type_slice(declarations, identity, dense_prefix, prefix),
+        false -> TypeLookup { .. }
+    };
+    transition found.count == 0u64 || found.idx >= declarations.length {
+        true -> SumScheduleResult { ok: false, next_top: stack_top },
+        false -> {
+            transition seen[found.idx] {
+                true -> SumScheduleResult { ok: true, next_top: stack_top },
+                false -> {
+                    transition stack_top >= worklist.length {
+                        true -> SumScheduleResult { ok: false, next_top: stack_top },
+                        false -> {
+                            seen[found.idx] = true;
+                            worklist[stack_top] = found.idx;
+                            SumScheduleResult { ok: true, next_top: stack_top + 1u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine schedule_sum_children_slice(
+    declarations: @[TypeDeclRow],
+    row: TypeDeclRow,
+    dense_prefix: @mutable u64,
+    seen: @mutable [bool],
+    worklist: @mutable [u64],
+    stack_top: u64
+) -> SumScheduleResult
+    requires declarations.length <= seen.length && declarations.length <= worklist.length
+    requires stack_top <= worklist.length
+    ensures result.next_top <= worklist.length
+{
+    transition {
+        row.shape_kind == 0u64 -> {
+            let r1: SumScheduleResult = match row.child_a == 0u64 {
+                true -> SumScheduleResult { ok: true, next_top: stack_top },
+                false -> schedule_sum_type_slice(declarations, row.child_a, dense_prefix, seen, worklist, stack_top)
+            };
+            transition {
+                !r1.ok -> r1,
+                row.child_b == 0u64 || row.child_b == row.child_a -> r1,
+                _ -> schedule_sum_type_slice(declarations, row.child_b, dense_prefix, seen, worklist, r1.next_top)
+            }
+        },
+        row.shape_kind == 2u64 || row.shape_kind == 3u64 || row.shape_kind == 4u64 ->
+            schedule_sum_type_slice(declarations, row.target_type, dense_prefix, seen, worklist, stack_top),
+        row.shape_kind == 5u64 || row.shape_kind == 6u64 -> SumScheduleResult { ok: true, next_top: stack_top },
+        _ -> SumScheduleResult { ok: false, next_top: stack_top }
+    }
+}
+
+machine type_may_reach_sum_slice_loop(
+    declarations: @[TypeDeclRow],
+    dense_prefix: @mutable u64,
+    seen: @mutable [bool],
+    worklist: @mutable [u64],
+    stack_top: u64,
+    remaining: u64
+) -> bool
+    requires declarations.length <= seen.length && declarations.length <= worklist.length
+    requires stack_top <= worklist.length
+    terminates by remaining
+{
+    transition {
+        stack_top == 0u64 -> false,
+        remaining == 0u64 -> true,
+        _ -> {
+            let next_top: u64 = stack_top - 1u64;
+            let slot: u64 = worklist[next_top];
+            transition slot < declarations.length {
+                false -> true,
+                true -> {
+                    let res: SumScheduleResult = schedule_sum_children_slice(declarations, declarations[slot], dense_prefix, seen, worklist, next_top);
+                    transition res.ok {
+                        false -> true,
+                        true -> type_may_reach_sum_slice_loop(declarations, dense_prefix, seen, worklist, res.next_top, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Caller-owned unbounded slice variant of `type_may_reach_sum` lifting the 64-word (4096-row) cap.
+// Clears `seen[0..decls.length]` on entry; conservatively fails closed (`true`) on undersized slices.
+public machine type_may_reach_sum_slice(
+    decls: @[TypeDeclRow],
+    root: u64,
+    seen: @mutable [bool],
+    worklist: @mutable [u64]
+) -> bool {
+    transition decls.length == 0u64 || seen.length < decls.length || worklist.length < decls.length {
+        true -> true,
+        false -> {
+            clear_seen_slice_loop(seen, 0u64, decls.length);
+            mutable dense_prefix: u64 = 0u64;
+            let seeded: SumScheduleResult = schedule_sum_type_slice(decls, root, @mutable dense_prefix, seen, worklist, 0u64);
+            transition seeded.ok {
+                false -> true,
+                true -> type_may_reach_sum_slice_loop(decls, @mutable dense_prefix, seen, worklist, seeded.next_top, decls.length)
+            }
+        }
     }
 }
 
@@ -350,7 +515,7 @@ public data CarriedWritableSummary [copy] {
 // A zero multiplier validates the subtree without counting its paths.
 // An open or excessive extent only matters if a writable path reaches it.
 // A nested empty array cuts off that obligation, but still checks its element.
-data WritableScale [copy] {
+public data WritableScale [copy] {
     copies: u64;
     invalid: bool;
 }
@@ -374,61 +539,61 @@ machine scale_elements(
     }
 }
 
-data WritableFrame [copy] {
+public data WritableFrame [copy] {
     type_id: u64;
     sibling: u64;
     scale: WritableScale;
 }
 
-data WritableWalk {
-    frames: [WritableFrame; 65];
+data WritableSliceCounts [copy] {
     exact_count: u64;
     element_view_count: u64;
 }
 
-machine on_writable_branch(
-    work: @WritableWalk,
+machine on_writable_branch_slice(
+    frames: @[WritableFrame],
     identity: u64,
     depth: u64
 ) -> bool
-    requires depth <= 65u64
+    requires depth <= frames.length
     terminates by depth
 {
     transition {
         depth == 0u64 -> false,
-        work.frames[depth - 1u64].type_id == identity -> true,
-        _ -> on_writable_branch(work, identity, depth - 1u64)
+        frames[depth - 1u64].type_id == identity -> true,
+        _ -> on_writable_branch_slice(frames, identity, depth - 1u64)
     }
 }
 
 // Zero denotes a completed branch. Required targets are checked before
 // descent, while absent record fields need no work.
-machine carried_walk_loop(
+machine carried_walk_slice_loop(
     declarations: @[TypeDeclRow],
     upgrade: bool,
-    work: @mutable WritableWalk,
+    frames: @mutable [WritableFrame],
+    counts: @mutable WritableSliceCounts,
     identity: u64,
     scale: WritableScale,
     depth: u64,
     remaining: u64
 ) -> bool
-    requires depth <= 65u64
+    requires depth <= frames.length
     terminates by remaining
 {
     transition {
         identity == 0u64 && depth == 0u64 -> true,
         remaining == 0u64 -> false,
         identity == 0u64 && depth > 0u64 -> {
-            let parent: WritableFrame = work.frames[depth - 1u64];
+            let parent: WritableFrame = frames[depth - 1u64];
             transition parent.sibling == 0u64 {
-                true -> carried_walk_loop(declarations, upgrade, work, 0u64, parent.scale, depth - 1u64, remaining - 1u64),
+                true -> carried_walk_slice_loop(declarations, upgrade, frames, counts, 0u64, parent.scale, depth - 1u64, remaining - 1u64),
                 false -> {
-                    work.frames[depth - 1u64].sibling = 0u64;
-                    carried_walk_loop(declarations, upgrade, work, parent.sibling, parent.scale, depth, remaining - 1u64)
+                    frames[depth - 1u64].sibling = 0u64;
+                    carried_walk_slice_loop(declarations, upgrade, frames, counts, parent.sibling, parent.scale, depth, remaining - 1u64)
                 }
             }
         },
-        depth >= 65u64 || on_writable_branch(work, identity, depth) -> false,
+        depth >= frames.length || on_writable_branch_slice(@frames[..], identity, depth) -> false,
         _ -> {
             let found: TypeLookup = find_type_idx_loop(declarations, identity, 0u64);
             transition found.count == 1u64 && found.idx < declarations.length {
@@ -444,18 +609,18 @@ machine carried_walk_loop(
                     let limit: u64 = 18446744073709551615u64 - scale.copies;
                     transition {
                         target_required && row.target_type == 0u64 -> false,
-                        exact && (scale.invalid || work.exact_count > limit) -> false,
-                        view && (scale.invalid || work.element_view_count > limit) -> false,
+                        exact && (scale.invalid || counts.exact_count > limit) -> false,
+                        view && (scale.invalid || counts.element_view_count > limit) -> false,
                         _ -> {
                             match exact {
                                 true -> {
-                                    work.exact_count = work.exact_count +% scale.copies;
+                                    counts.exact_count = counts.exact_count +% scale.copies;
                                 },
                                 false -> {}
                             };
                             match view {
                                 true -> {
-                                    work.element_view_count = work.element_view_count +% scale.copies;
+                                    counts.element_view_count = counts.element_view_count +% scale.copies;
                                 },
                                 false -> {}
                             };
@@ -476,8 +641,8 @@ machine carried_walk_loop(
                                 view -> WritableScale { .. },
                                 _ -> scale
                             };
-                            work.frames[depth] = WritableFrame { type_id: identity, sibling: sibling, scale: scale };
-                            carried_walk_loop(declarations, upgrade, work, child, child_scale, depth + 1u64, remaining - 1u64)
+                            frames[depth] = WritableFrame { type_id: identity, sibling: sibling, scale: scale };
+                            carried_walk_slice_loop(declarations, upgrade, frames, counts, child, child_scale, depth + 1u64, remaining - 1u64)
                         }
                     }
                 }
@@ -486,29 +651,42 @@ machine carried_walk_loop(
     }
 }
 
-// Mirrors `borrowed_storage::carried_writable_referents_indexed`.
-public machine carried_writable_referents(
+// Caller-owned unbounded stack variant of `carried_writable_referents` lifting the 65-frame cap.
+// Fails closed (`finite: false`) if `frames` overflows or a cycle/unbounded array is encountered.
+public machine carried_writable_referents_slice(
     decls: @[TypeDeclRow],
     structural_type: u64,
     access: u64,
-    upgrade: bool
+    upgrade: bool,
+    frames: @mutable [WritableFrame]
 ) -> CarriedWritableSummary {
     let grants_walk: bool = access == 0u64 || access == 1u64 || (upgrade && access == 2u64);
     transition {
         !grants_walk -> CarriedWritableSummary { finite: true, .. },
         structural_type == 0u64 -> CarriedWritableSummary { .. },
         _ -> {
-            mutable work: WritableWalk = WritableWalk { .. };
+            mutable counts: WritableSliceCounts = WritableSliceCounts { .. };
             let scale: WritableScale = WritableScale { copies: 1u64, .. };
-            let finite: bool = carried_walk_loop(decls, upgrade, @mutable work, structural_type, scale, 0u64, 18446744073709551615u64);
+            let finite: bool = carried_walk_slice_loop(decls, upgrade, frames, @mutable counts, structural_type, scale, 0u64, 18446744073709551615u64);
             transition finite {
                 false -> CarriedWritableSummary { .. },
                 true -> CarriedWritableSummary {
                         finite: true,
-                        exact_count: work.exact_count,
-                        element_view_count: work.element_view_count
+                        exact_count: counts.exact_count,
+                        element_view_count: counts.element_view_count
                     }
             }
         }
     }
+}
+
+// Mirrors `borrowed_storage::carried_writable_referents_indexed` (65-frame stack wrapper).
+public machine carried_writable_referents(
+    decls: @[TypeDeclRow],
+    structural_type: u64,
+    access: u64,
+    upgrade: bool
+) -> CarriedWritableSummary {
+    mutable frames: [WritableFrame; 65] = zero_value::<[WritableFrame; 65]>();
+    carried_writable_referents_slice(decls, structural_type, access, upgrade, @mutable frames[..])
 }

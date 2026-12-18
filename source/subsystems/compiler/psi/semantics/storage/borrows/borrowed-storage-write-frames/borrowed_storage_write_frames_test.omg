@@ -862,3 +862,107 @@ public machine test_claims_and_alias_tables_unbounded_scratch_past_16_cap()
     ));
     assert_true(tiny_state.len == 8u64 && !tiny_state.using_open_slots);
 }
+
+public machine test_structural_locals_and_referents_unbounded_slices()
+    satisfies BorrowedStorageWriteFramesTests::run
+    crashes? Trap
+{
+    // Build a 75-deep chain (> 65-frame legacy stack cap):
+    //   1..=73: Record -> child_a = id + 1
+    //   74:     MutableBorrow Ref -> target_type = 75
+    //   75:     Scalar leaf
+    mutable decls: [|slr|::TypeDeclRow; 75] = zero_value::<[|slr|::TypeDeclRow; 75]>();
+    init_deep_record_chain(@mutable decls[..], 0u64, 73u64);
+    decls[73u64] = |slr|::TypeDeclRow {
+        type_id: 74u64,
+        shape_kind: 2u64,
+        ref_or_elem_access: 1u64,
+        has_ref_or_elem_access: true,
+        target_type: 75u64,
+        array_has_literal_len: false,
+        array_literal_len: 0u64,
+        child_a: 0u64,
+        child_b: 0u64
+    };
+    decls[74u64] = |slr|::TypeDeclRow {
+        type_id: 75u64,
+        shape_kind: 6u64,
+        ref_or_elem_access: 0u64,
+        has_ref_or_elem_access: false,
+        target_type: 0u64,
+        array_has_literal_len: false,
+        array_literal_len: 0u64,
+        child_a: 0u64,
+        child_b: 0u64
+    };
+
+    // Legacy 65-frame wrapper fails closed on depth 75.
+    let legacy_res: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@decls[..], 1u64, 0u64, false);
+    assert_true(!legacy_res.finite);
+
+    // Caller-owned 80-frame slice succeeds past depth 65 and counts the deep mutable ref.
+    mutable frames: [|slr|::WritableFrame; 80] = zero_value::<[|slr|::WritableFrame; 80]>();
+    let deep_res: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents_slice(@decls[..], 1u64, 0u64, false, @mutable frames[..]);
+    assert_true(deep_res.finite && deep_res.exact_count == 1u64 && deep_res.element_view_count == 0u64);
+
+    // Undersized 65-frame slice fails closed.
+    let tight_res: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents_slice(@decls[..], 1u64, 0u64, false, @mutable frames[..65u64]);
+    assert_true(!tight_res.finite);
+
+    // Unbounded slice `type_may_reach_sum_slice` with dirty `seen` buffer pre-filled with true.
+    mutable seen: [bool; 75] = zero_value::<[bool; 75]>();
+    fill_bools_true(@mutable seen[..], 0u64);
+    mutable worklist: [u64; 75] = zero_value::<[u64; 75]>();
+    assert_true(!|slr|::type_may_reach_sum_slice(@decls[..], 1u64, @mutable seen[..], @mutable worklist[..]));
+
+    // Undersized scratch slices conservatively fail closed (`true`).
+    assert_true(|slr|::type_may_reach_sum_slice(@decls[..], 1u64, @mutable seen[..74u64], @mutable worklist[..]));
+    assert_true(|slr|::type_may_reach_sum_slice(@decls[..], 1u64, @mutable seen[..], @mutable worklist[..74u64]));
+
+    // Flipping leaf 75 to Sum (shape_kind = 1) reports reachable sum (`true`).
+    decls[74u64].shape_kind = 1u64;
+    assert_true(|slr|::type_may_reach_sum_slice(@decls[..], 1u64, @mutable seen[..], @mutable worklist[..]));
+
+    machine init_deep_record_chain(
+        decls: @mutable [|slr|::TypeDeclRow],
+        idx: u64,
+        count: u64
+    )
+        requires count <= decls.length && idx <= count && count <= 100u64
+        terminates by count - idx
+    {
+        match idx >= count {
+            true -> {},
+            false -> {
+                decls[idx] = |slr|::TypeDeclRow {
+                    type_id: idx + 1u64,
+                    shape_kind: 0u64,
+                    ref_or_elem_access: 0u64,
+                    has_ref_or_elem_access: false,
+                    target_type: 0u64,
+                    array_has_literal_len: false,
+                    array_literal_len: 0u64,
+                    child_a: idx + 2u64,
+                    child_b: 0u64
+                };
+                init_deep_record_chain(decls, idx + 1u64, count)
+            }
+        }
+    }
+
+    machine fill_bools_true(
+        buf: @mutable [bool],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        match idx >= buf.length {
+            true -> {},
+            false -> {
+                buf[idx] = true;
+                fill_bools_true(buf, idx + 1u64)
+            }
+        }
+    }
+}
