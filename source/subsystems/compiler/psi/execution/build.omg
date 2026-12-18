@@ -1,6 +1,6 @@
 use psi_execution_test.omg as test;
 use execution_runtime_test.omg as rtest;
-use static_reach_and_activation_test.omg as sratest;
+use reach/static_reach_and_activation_test.omg as sratest;
 
 machine build(
     builder: @mutable BuildPlan

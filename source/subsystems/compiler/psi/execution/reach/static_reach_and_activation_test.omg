@@ -1,5 +1,5 @@
-use static_reach_and_activation.omg as sra;
-use psi_execution_entrypoints.omg as ep;
+use reach/static_reach_and_activation.omg as sra;
+use execution.omg as ep;
 
 public trait StaticReachAndActivationTests {
     machine run()

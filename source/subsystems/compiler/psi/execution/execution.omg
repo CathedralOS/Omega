@@ -1,15 +1,21 @@
-// Package facade wiring all 8 canonical `psi_execution` modules:
-// `callable_reach`, `callable_values`, `contracts`, `packages`, `roots`,
-// `static_reach_and_activation`, `suspension`, and `unoptimized_behavior`.
+// Entrypoint for `source/subsystems/compiler/psi/execution` (`psi_execution`).
+//
+// Directory map:
+// - `reach/`: callable reach (`callable_reach.omg`), callable values
+//   (`callable_values.omg`), execution roots (`roots.omg`), and static
+//   reach/activation (`static_reach_and_activation.omg`)
+// - `semantics/`: execution contracts (`contracts.omg`), package execution
+//   (`packages.omg`), coroutine suspension (`suspension.omg`), and unoptimized
+//   semantics (`unoptimized_behavior.omg`)
 
-use callable_reach.omg as cr;
-use callable_values.omg as cv;
-use contracts.omg as ct;
-use packages.omg as pkg;
-use roots.omg as rt;
-use static_reach_and_activation.omg as sra;
-use suspension.omg as susp;
-use unoptimized_behavior.omg as unob;
+use reach/callable_reach.omg as cr;
+use reach/callable_values.omg as cv;
+use semantics/contracts.omg as ct;
+use semantics/packages.omg as pkg;
+use reach/roots.omg as rt;
+use reach/static_reach_and_activation.omg as sra;
+use semantics/suspension.omg as susp;
+use semantics/unoptimized_behavior.omg as unob;
 
 public machine exec_possibilities_empty(
 ) -> |cr|::CallableValuePossibilities {
