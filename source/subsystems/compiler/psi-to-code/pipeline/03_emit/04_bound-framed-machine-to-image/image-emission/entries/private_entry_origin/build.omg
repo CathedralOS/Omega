@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "image_emission_private_entry_origin" };
-    _ = builder.tests.group::<|peotest|::PrivateEntryOriginTests::run>();
+    _ = builder.tests.group::<|peotest|::PrivateEntryOriginTests::run, |peotest|::run_private_entry_origin_test>();
 }

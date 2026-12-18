@@ -364,3 +364,160 @@ public machine verify_private_entry_origin(
         }
     }
 }
+
+public const SCOPE_LOOKUP_MISSING: u8 = 0u8;
+public const SCOPE_LOOKUP_UNIQUE: u8 = 1u8;
+public const SCOPE_LOOKUP_DUPLICATE: u8 = 2u8;
+
+public data ScopeLookupResult [copy] {
+    status: u8;
+    index: u64;
+}
+
+machine scope_key_lt(
+    left_machine: u64,
+    left_op: u64,
+    right_machine: u64,
+    right_op: u64
+) -> bool {
+    left_machine < right_machine || (left_machine == right_machine && left_op < right_op)
+}
+
+machine scope_key_le(
+    left_machine: u64,
+    left_op: u64,
+    right_machine: u64,
+    right_op: u64
+) -> bool {
+    left_machine < right_machine || (left_machine == right_machine && left_op <= right_op)
+}
+
+// Returns true when `(machines[i], operations[i])` is sorted in non-decreasing
+// lexicographic order so `find_unique_scope_soa` can resolve scopes in O(log S).
+public machine scope_keys_sorted(
+    machines: @[u64],
+    operations: @[u64]
+) -> bool
+    requires machines.length == operations.length
+{
+    match machines.length <= 1u64 {
+        true -> true,
+        false -> scan_sorted(machines, operations, 1u64)
+    }
+
+    machine scan_sorted(
+        machines: @[u64],
+        operations: @[u64],
+        idx: u64
+    ) -> bool
+        requires machines.length == operations.length && idx >= 1u64 && idx <= machines.length
+        terminates by machines.length - idx
+    {
+        transition idx < machines.length {
+            false -> true,
+            true ->
+                match scope_key_le(machines[idx - 1u64], operations[idx - 1u64], machines[idx], operations[idx]) {
+                    false -> false,
+                    true -> scan_sorted(machines, operations, idx + 1u64)
+                }
+        }
+    }
+}
+
+// Dense SoA unique interrupt-scope lookup mirroring `private_entry_origin.rs::ScopeLookup::unique`:
+// resolves in O(log S) via lower-bound binary search when `is_sorted`, or linear scan otherwise,
+// rejecting duplicates with `SCOPE_LOOKUP_DUPLICATE`.
+public machine find_unique_scope_soa(
+    machines: @[u64],
+    operations: @[u64],
+    target_machine: u64,
+    target_operation: u64,
+    is_sorted: bool
+) -> ScopeLookupResult
+    requires machines.length == operations.length
+    ensures result.index <= machines.length
+{
+    match is_sorted {
+        true -> {
+            let idx: u64 = lower_bound(machines, operations, 0u64, machines.length, target_machine, target_operation);
+            match idx < machines.length {
+                false -> ScopeLookupResult { status: SCOPE_LOOKUP_MISSING, index: machines.length },
+                true ->
+                    match machines[idx] == target_machine && operations[idx] == target_operation {
+                        false -> ScopeLookupResult { status: SCOPE_LOOKUP_MISSING, index: machines.length },
+                        true ->
+                            match idx + 1u64 < machines.length {
+                                true ->
+                                    match machines[idx + 1u64] == target_machine && operations[idx + 1u64] == target_operation {
+                                        true -> ScopeLookupResult { status: SCOPE_LOOKUP_DUPLICATE, index: machines.length },
+                                        false -> ScopeLookupResult { status: SCOPE_LOOKUP_UNIQUE, index: idx }
+                                    },
+                                false -> ScopeLookupResult { status: SCOPE_LOOKUP_UNIQUE, index: idx }
+                            }
+                    }
+            }
+        },
+        false -> scan_linear(machines, operations, target_machine, target_operation, 0u64, false, machines.length)
+    }
+
+    machine lower_bound(
+        machines: @[u64],
+        operations: @[u64],
+        lo: u64,
+        len: u64,
+        target_machine: u64,
+        target_operation: u64
+    ) -> u64
+        requires machines.length == operations.length && lo <= machines.length && len <= machines.length - lo
+        ensures result <= machines.length
+        terminates by len
+    {
+        transition len == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = len / 2u64;
+                match half < len && half < machines.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match scope_key_lt(machines[mid], operations[mid], target_machine, target_operation) {
+                            true -> lower_bound(machines, operations, mid + 1u64, len - half - 1u64, target_machine, target_operation),
+                            false -> lower_bound(machines, operations, lo, half, target_machine, target_operation)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_linear(
+        machines: @[u64],
+        operations: @[u64],
+        target_machine: u64,
+        target_operation: u64,
+        idx: u64,
+        found: bool,
+        found_idx: u64
+    ) -> ScopeLookupResult
+        requires machines.length == operations.length && idx <= machines.length && found_idx <= machines.length
+        ensures result.index <= machines.length
+        terminates by machines.length - idx
+    {
+        transition idx < machines.length {
+            false ->
+                match found {
+                    true -> ScopeLookupResult { status: SCOPE_LOOKUP_UNIQUE, index: found_idx },
+                    false -> ScopeLookupResult { status: SCOPE_LOOKUP_MISSING, index: machines.length }
+                },
+            true ->
+                match machines[idx] == target_machine && operations[idx] == target_operation {
+                    false -> scan_linear(machines, operations, target_machine, target_operation, idx + 1u64, found, found_idx),
+                    true ->
+                        match found {
+                            true -> ScopeLookupResult { status: SCOPE_LOOKUP_DUPLICATE, index: machines.length },
+                            false -> scan_linear(machines, operations, target_machine, target_operation, idx + 1u64, true, idx)
+                        }
+                }
+        }
+    }
+}
