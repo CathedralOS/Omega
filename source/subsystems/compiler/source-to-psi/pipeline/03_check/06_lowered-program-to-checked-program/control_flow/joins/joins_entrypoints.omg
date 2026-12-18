@@ -8,6 +8,42 @@ public machine joins_propagate_edge_view_root(
     |inf|::propagate_edge_view_root(source_root, edge_exact)
 }
 
+public machine joins_solve_forwarded_view_roots_worklist(
+    place_count: u64,
+    edge_offsets: @[u32],
+    edge_targets: @[u32],
+    edge_exacts: @[bool],
+    roots: @mutable [|inf|::ViewRootState],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires place_count <= 4294967295u64
+    requires place_count + 1u64 <= edge_offsets.length
+    requires place_count <= roots.length
+    requires place_count <= in_worklist.length
+    requires place_count <= worklist.length
+{
+    |inf|::solve_forwarded_view_roots_worklist(place_count, edge_offsets, edge_targets, edge_exacts, roots, in_worklist, worklist)
+}
+
+public machine joins_solve_monotone_bound_drops_worklist(
+    value_count: u64,
+    dep_offsets: @[u32],
+    dep_targets: @[u32],
+    dep_preserve_masks: @[u8],
+    bound_masks: @mutable [u8],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires value_count <= 4294967295u64
+    requires value_count + 1u64 <= dep_offsets.length
+    requires value_count <= bound_masks.length
+    requires value_count <= in_worklist.length
+    requires value_count <= worklist.length
+{
+    |inf|::solve_monotone_bound_drops_worklist(value_count, dep_offsets, dep_targets, dep_preserve_masks, bound_masks, in_worklist, worklist)
+}
+
 public machine joins_collect_dominating_rows_intrusive_csr(
     used_block: u32,
     used_position: u32,

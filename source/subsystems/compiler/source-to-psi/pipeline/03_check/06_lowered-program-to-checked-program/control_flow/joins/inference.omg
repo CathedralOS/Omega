@@ -202,7 +202,7 @@ machine forwarded_view_roots_worklist_loop(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires place_count <= 4096u64
+    requires place_count <= 4294967295u64
     requires place_count + 1u64 <= edge_offsets.length
     requires place_count <= roots.length
     requires place_count <= in_worklist.length
@@ -272,7 +272,7 @@ public machine solve_forwarded_view_roots_worklist(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires place_count <= 4096u64
+    requires place_count <= 4294967295u64
     requires place_count + 1u64 <= edge_offsets.length
     requires place_count <= roots.length
     requires place_count <= in_worklist.length
@@ -430,7 +430,7 @@ machine monotone_bound_drop_worklist_loop(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires value_count <= 4096u64
+    requires value_count <= 4294967295u64
     requires value_count + 1u64 <= dep_offsets.length
     requires value_count <= bound_masks.length
     requires value_count <= in_worklist.length
@@ -499,7 +499,7 @@ public machine solve_monotone_bound_drops_worklist(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires value_count <= 4096u64
+    requires value_count <= 4294967295u64
     requires value_count + 1u64 <= dep_offsets.length
     requires value_count <= bound_masks.length
     requires value_count <= in_worklist.length

@@ -1183,3 +1183,137 @@ public machine test_normalize_connective_reverse_leaves_heapsort()
     assert_true(res2.kind == |sc|::PROP_CONJUNCTION && res2.child_count == 48u64);
     assert_true(verify_sorted_u64_48_step(@flat2[..], 0u64));
 }
+
+data LargeJoinsWorklistScratch {
+    offsets: [u32; 4201];
+    targets: [u32; 4199];
+    exacts: [bool; 4199];
+    preserves: [u8; 4199];
+    roots: [|inf|::ViewRootState; 4200];
+    bound_masks: [u8; 4200];
+    in_worklist: [bool; 4200];
+    worklist: [u32; 4200];
+}
+
+public machine test_lifted_4096_worklist_caps_forwarded_roots_and_monotone_bounds()
+    satisfies JoinsScopeTests::run
+    crashes? Trap
+{
+    mutable scratch: LargeJoinsWorklistScratch;
+    fill_4200_chain(
+        @mutable scratch.offsets[..],
+        @mutable scratch.targets[..],
+        @mutable scratch.exacts[..],
+        @mutable scratch.preserves[..],
+        @mutable scratch.roots[..],
+        @mutable scratch.bound_masks[..],
+        @mutable scratch.in_worklist[..],
+        0u64
+    );
+    scratch.offsets[4200u64] = 4199u32;
+
+    // 1. Forwarded view-root worklist over 4,200 places (> old 4096 cap) with dirty in_worklist.
+    let vr_res: u64 = |ep|::joins_solve_forwarded_view_roots_worklist(
+        4200u64,
+        @scratch.offsets[..],
+        @scratch.targets[..],
+        @scratch.exacts[..],
+        @mutable scratch.roots[..],
+        @mutable scratch.in_worklist[..],
+        @mutable scratch.worklist[..]
+    );
+    assert_true(vr_res == 0u64);
+    assert_true(scratch.roots[2100u64].kind == |inf|::VIEW_ROOT_FORMAL && scratch.roots[2100u64].formal_place == 77u64 && scratch.roots[2100u64].exact);
+    assert_true(scratch.roots[4199u64].kind == |inf|::VIEW_ROOT_FORMAL && scratch.roots[4199u64].formal_place == 77u64 && !scratch.roots[4199u64].exact);
+
+    // Negative twin: OOB edge target fails closed with non-zero status.
+    scratch.targets[4198u64] = 9999u32;
+    let vr_oob: u64 = |ep|::joins_solve_forwarded_view_roots_worklist(
+        4200u64,
+        @scratch.offsets[..],
+        @scratch.targets[..],
+        @scratch.exacts[..],
+        @mutable scratch.roots[..],
+        @mutable scratch.in_worklist[..],
+        @mutable scratch.worklist[..]
+    );
+    assert_true(vr_oob != 0u64);
+
+    // 2. Monotone bound-drop worklist over 4,200 values (> old 4096 cap) with dirty in_worklist.
+    scratch.targets[4198u64] = 4199u32;
+    let mb_res: u64 = |ep|::joins_solve_monotone_bound_drops_worklist(
+        4200u64,
+        @scratch.offsets[..],
+        @scratch.targets[..],
+        @scratch.preserves[..],
+        @mutable scratch.bound_masks[..],
+        @mutable scratch.in_worklist[..],
+        @mutable scratch.worklist[..]
+    );
+    assert_true(mb_res == 0u64 && scratch.bound_masks[0u64] == 1u8 && scratch.bound_masks[4199u64] == 1u8);
+
+    // Negative twin: inverted CSR offsets fail closed with non-zero status.
+    scratch.offsets[0u64] = 5u32;
+    scratch.offsets[1u64] = 1u32;
+    let mb_bad: u64 = |ep|::joins_solve_monotone_bound_drops_worklist(
+        4200u64,
+        @scratch.offsets[..],
+        @scratch.targets[..],
+        @scratch.preserves[..],
+        @mutable scratch.bound_masks[..],
+        @mutable scratch.in_worklist[..],
+        @mutable scratch.worklist[..]
+    );
+    assert_true(mb_bad != 0u64);
+
+    machine fill_4200_chain(
+        offsets: @mutable [u32],
+        targets: @mutable [u32],
+        exacts: @mutable [bool],
+        preserves: @mutable [u8],
+        roots: @mutable [|inf|::ViewRootState],
+        bound_masks: @mutable [u8],
+        in_worklist: @mutable [bool],
+        idx: u64
+    )
+        requires offsets.length == 4201u64 && targets.length == 4199u64 && exacts.length == 4199u64 && preserves.length == 4199u64
+        requires roots.length == 4200u64 && bound_masks.length == 4200u64 && in_worklist.length == 4200u64 && idx <= 4200u64
+        terminates by 4200u64 - idx
+    {
+        transition idx < 4200u64 {
+            false -> {},
+            true -> {
+                in_worklist[idx] = true;
+                roots[idx] = match idx == 0u64 {
+                    true -> |inf|::ViewRootState {
+                            kind: |inf|::VIEW_ROOT_FORMAL,
+                            formal_place: 77u64,
+                            exact: true
+                        },
+                    false -> |inf|::ViewRootState {
+                            kind: |inf|::VIEW_ROOT_UNKNOWN,
+                            formal_place: 0u64,
+                            exact: false
+                        }
+                };
+                bound_masks[idx] = match idx == 0u64 {
+                    true -> 1u8,
+                    false -> 3u8
+                };
+                offsets[idx] = match idx < 4199u64 {
+                    true -> idx as u32,
+                    false -> 4199u32
+                };
+                match idx < 4199u64 {
+                    false -> {},
+                    true -> {
+                        targets[idx] = (idx + 1u64) as u32;
+                        exacts[idx] = idx != 2100u64;
+                        preserves[idx] = 3u8;
+                    }
+                };
+                fill_4200_chain(offsets, targets, exacts, preserves, roots, bound_masks, in_worklist, idx + 1u64)
+            }
+        }
+    }
+}
