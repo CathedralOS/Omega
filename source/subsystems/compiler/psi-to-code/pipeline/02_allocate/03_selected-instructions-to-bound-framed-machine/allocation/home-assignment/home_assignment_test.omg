@@ -3147,3 +3147,186 @@ public machine test_unbounded_consecutive_tuples_and_two_address_hints()
     );
     require_ok(chosen_legacy == 15u64);
 }
+
+machine init_80_cliques_csr_loop(
+    specs: @mutable [|pl|::DomainSpec],
+    offsets: @mutable [u32],
+    neighbors: @mutable [u32],
+    idx: u64
+)
+    requires specs.length == 80u64 && offsets.length == 81u64 && neighbors.length == 240u64 && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> {
+            offsets[80u64] = 240u32;
+        },
+        true -> {
+            let clique_base: u64 = (idx / 4u64) * 4u64;
+            let member: u64 = idx % 4u64;
+            let aff: u32 = match member == 0u64 && clique_base >= 4u64 {
+                true -> (clique_base - 4u64) as u32,
+                false -> |pl|::NO_PARTNER
+            };
+            specs[idx] = |pl|::DomainSpec {
+                viable_mask: 15u64,
+                conflict_mask: 0u64,
+                first_point: idx as u32,
+                affinity_partner: aff
+            };
+            let base_edge: u64 = idx * 3u64;
+            offsets[idx] = base_edge as u32;
+            let n0: u64 = clique_base + ((member + 1u64) % 4u64);
+            let n1: u64 = clique_base + ((member + 2u64) % 4u64);
+            let n2: u64 = clique_base + ((member + 3u64) % 4u64);
+            neighbors[base_edge] = n0 as u32;
+            neighbors[base_edge + 1u64] = n1 as u32;
+            neighbors[base_edge + 2u64] = n2 as u32;
+            init_80_cliques_csr_loop(specs, offsets, neighbors, idx + 1u64)
+        }
+    }
+}
+
+machine verify_80_cliques_homes_loop(
+    offsets: @[u32],
+    neighbors: @[u32],
+    homes: @[u16],
+    idx: u64
+) -> bool
+    requires offsets.length == 81u64 && neighbors.length == 240u64 && homes.length == 80u64 && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> true,
+        true -> {
+            let h: u16 = homes[idx];
+            let base_edge: u64 = idx * 3u64;
+            let n0: u64 = neighbors[base_edge] as u64;
+            let n1: u64 = neighbors[base_edge + 1u64] as u64;
+            let n2: u64 = neighbors[base_edge + 2u64] as u64;
+            match h < 4u16 && n0 < 80u64 && n1 < 80u64 && n2 < 80u64 && homes[n0] != h && homes[n1] != h && homes[n2] != h {
+                false -> false,
+                true -> verify_80_cliques_homes_loop(offsets, neighbors, homes, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_unbounded_placement_csr_and_two_address_into()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // 80 domains = 20 disjoint 4-cliques (> legacy 16-domain placement cap and > 64-bit mask).
+    mutable specs: [|pl|::DomainSpec; 80];
+    mutable offsets: [u32; 81];
+    mutable neighbors: [u32; 240];
+    init_80_cliques_csr_loop(@mutable specs[..], @mutable offsets[..], @mutable neighbors[..], 0u64);
+
+    let views: [|pl|::PhysicalViewUnit; 4] = [
+        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 0u16 },
+        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 1u16 },
+        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 2u16 },
+        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 3u16 }
+    ];
+    mutable active_scratch: [bool; 80];
+    mutable viable_scratch: [u64; 80];
+    mutable degrees_scratch: [u16; 80];
+    mutable init_keys_scratch: [u64; 80];
+    mutable tree_scratch: [u64; 256];
+    mutable homes_out: [u16; 80];
+
+    // Positive: 80-domain CSR coloring succeeds with tree_base = 128 and every 4-clique gets distinct colors.
+    let status: u32 = |hae|::ha_assign_homes_packed_csr_into(
+        @specs[..],
+        @offsets[..],
+        @neighbors[..],
+        @views[..],
+        0u64,
+        128u64,
+        @mutable active_scratch[..],
+        @mutable viable_scratch[..],
+        @mutable degrees_scratch[..],
+        @mutable init_keys_scratch[..],
+        @mutable tree_scratch[..],
+        @mutable homes_out[..]
+    );
+    require_ok(status == |pl|::ASSIGN_OK);
+    require_ok(verify_80_cliques_homes_loop(@offsets[..], @neighbors[..], @homes_out[..], 0u64));
+
+    // Negative twin 1: undersized tree_scratch (< 2 * tree_base) fails closed.
+    let bad_tree: u32 = |hae|::ha_assign_homes_packed_csr_into(
+        @specs[..],
+        @offsets[..],
+        @neighbors[..],
+        @views[..],
+        0u64,
+        128u64,
+        @mutable active_scratch[..],
+        @mutable viable_scratch[..],
+        @mutable degrees_scratch[..],
+        @mutable init_keys_scratch[..],
+        @mutable tree_scratch[0u64..128u64],
+        @mutable homes_out[..]
+    );
+    require_ok(bad_tree == |pl|::ASSIGN_NO_COMPATIBLE_HOME);
+
+    // Negative twin 2: non-power-of-two tree_base (96) fails closed.
+    let bad_base: u32 = |hae|::ha_assign_homes_packed_csr_into(
+        @specs[..],
+        @offsets[..],
+        @neighbors[..],
+        @views[..],
+        0u64,
+        96u64,
+        @mutable active_scratch[..],
+        @mutable viable_scratch[..],
+        @mutable degrees_scratch[..],
+        @mutable init_keys_scratch[..],
+        @mutable tree_scratch[..],
+        @mutable homes_out[..]
+    );
+    require_ok(bad_base == |pl|::ASSIGN_NO_COMPATIBLE_HOME);
+
+    // Negative twin 3: asymmetric CSR conflict list (edge 0 -> 79 without 79 -> 0) fails closed.
+    let saved_edge: u32 = neighbors[0u64];
+    neighbors[0u64] = 79u32;
+    let bad_asym: u32 = |hae|::ha_assign_homes_packed_csr_into(
+        @specs[..],
+        @offsets[..],
+        @neighbors[..],
+        @views[..],
+        0u64,
+        128u64,
+        @mutable active_scratch[..],
+        @mutable viable_scratch[..],
+        @mutable degrees_scratch[..],
+        @mutable init_keys_scratch[..],
+        @mutable tree_scratch[..],
+        @mutable homes_out[..]
+    );
+    require_ok(bad_asym == |pl|::ASSIGN_NO_COMPATIBLE_HOME);
+    neighbors[0u64] = saved_edge;
+
+    // 2. Two-address preference collection over 80-domain CSR (> 64-bit mask cap).
+    // Domain 79 conflicts with 76, 77, 78, and does not conflict with 68, 72, or 75.
+    let insts: [|pl|::TwoAddressInst; 2] = [
+        |pl|::TwoAddressInst {
+            kind: |pl|::TWO_ADDR_KIND_SELECT_I64,
+            first_source_domain: 72u32,
+            second_source_domain: 76u32,
+            destination_domain: 79u32
+        },
+        |pl|::TwoAddressInst {
+            kind: |pl|::TWO_ADDR_KIND_COMMUTATIVE_INT,
+            first_source_domain: 68u32,
+            second_source_domain: 75u32,
+            destination_domain: 79u32
+        }
+    ];
+    mutable edges_out: [|pl|::TwoAddressPreferenceEdge; 8];
+    let emitted: u64 = |hae|::ha_collect_x86_64_two_address_preferences_csr(@insts[..], @offsets[..], @neighbors[..], @mutable edges_out[..]);
+    require_ok(emitted == 3u64);
+    require_ok(edges_out[0u64].source_domain == 72u32 && edges_out[0u64].destination_domain == 79u32 && edges_out[0u64].weight == 2u32);
+    require_ok(edges_out[1u64].source_domain == 68u32 && edges_out[1u64].destination_domain == 79u32 && edges_out[1u64].weight == 1u32);
+    require_ok(edges_out[2u64].source_domain == 75u32 && edges_out[2u64].destination_domain == 79u32 && edges_out[2u64].weight == 1u32);
+}
