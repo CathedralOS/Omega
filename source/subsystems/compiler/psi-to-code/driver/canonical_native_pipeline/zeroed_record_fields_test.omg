@@ -1731,10 +1731,9 @@ public machine test_explicit_array_projects_the_ordered_scalar_values(
     require_ok(!admit(bufs));
 }
 
-public machine test_array_field_projects_the_original_element_value(
+machine prepare_record_with_array(
     bufs: @mutable RecordFieldTestBufs
 )
-    satisfies RecordFieldTests::run
     crashes? Trap
 {
     prepare_array_storage(bufs, |scalar_body|::unsigned_type(64), true);
@@ -1775,6 +1774,43 @@ public machine test_array_field_projects_the_original_element_value(
     bufs.publish_input.path_segs[1] = bufs.publish_input.path_segs[0];
     bufs.publish_input.path_segs[0] = |canonical_publish|::PublishedPathSeg { tag: |selectors|::SEG_FIELD, u64_a: 1, .. };
     bufs.publish_input.path_seg_count = 2;
+}
+
+public machine test_copy_of_an_array_field_preserves_its_element_order(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_record_with_array(bufs);
+    let result_value: |scalar_body|::ScalarValue = bufs.publish_input.machines[0].result;
+    require_ok(|canonical_publish|::push_field_copy(@mutable bufs.publish_input, 5, 2, 2, 0, 1, 1) == 3);
+    require_ok(|canonical_publish|::push_indexed_scalar_read(@mutable bufs.publish_input, 6, 3, 1, result_value));
+    bufs.publish_input.blocks.rows[0].op_count = 6;
+    bufs.publish_input.machines[0].structural_place_count = 3;
+    // Source publication interns the field name for the operand path.
+    require_ok(|canonical_publish|::publish_source_psiart_v4(@mutable bufs.publish_input, @mutable bufs.publish_scratch, @mutable bufs.psiart_bytes[..]).ok);
+    require_ok(admit_published(bufs, true));
+    require_ok(bufs.bridge_workspace.input_program.operations[2].left_value_id == 1);
+    bufs.publish_input.path_segs[1].u64_a = 0;
+    require_ok(admit(bufs));
+    require_ok(bufs.bridge_workspace.input_program.operations[2].left_value_id == 2);
+    bufs.publish_input.path_segs[1].u64_a = 2;
+    require_ok(!admit(bufs));
+    bufs.publish_input.path_segs[1].u64_a = 0;
+    // A record of the same flattened width cannot stand in for the array.
+    bufs.publish_input.structural_places[2].kind.id_b = 3;
+    bufs.publish_input.struct_op_results[2].structural_type = 3;
+    require_ok(!admit(bufs));
+}
+
+public machine test_array_field_projects_the_original_element_value(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_record_with_array(bufs);
     let result_value: |scalar_body|::ScalarValue = bufs.publish_input.machines[0].result;
     require_ok(|canonical_publish|::push_indexed_scalar_read(@mutable bufs.publish_input, 5, 2, 0, result_value));
     bufs.publish_input.blocks.rows[0].op_count = 5;

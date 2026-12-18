@@ -2010,21 +2010,32 @@ machine read_operands(
             let source_id: u64 = |local_records|::local_id(locals, source.value);
             mutable path: |places|::StructuralPathList;
             let status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
-            let offset: u64 = |local_records|::record_offset(locals, source_id, @path);
+            let field: bool = path.len != 0 && path.segments[0].tag == |places|::SEG_FIELD;
             transition {
-                source.status != |err|::CODEC_OK || status != |err|::CODEC_OK || offset >= locals.scalars.length -> false,
+                source.status != |err|::CODEC_OK || status != |err|::CODEC_OK || source_id == produced.prefix.slot_id -> false,
                 // A live slot alone can belong to a sibling branch.
-                // Require the source on every edge reaching this block.
                 !entry && !|local_records|::stable_record(locals, source_id) && !|local_records|::live_sum(locals, source_id) -> false,
                 _ -> {
                     locals.ordered = locals.ordered || !entry;
-                    let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
                     pos.offset = reader.offset;
                     op.left = produced.prefix.slot_id;
                     op.right = source_id;
-                    op.constant = home.count;
-                    op.constant_high = offset;
-                    |local_records|::bind_copy(locals, source_id, produced.prefix.slot_id, home)
+                    let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
+                    transition field {
+                        false -> {
+                            op.constant = home.count;
+                            op.constant_high = |local_records|::record_offset(locals, source_id, @path);
+                            op.constant_high < locals.scalars.length && |local_records|::bind_copy(locals, source_id, op.left, home)
+                        },
+                        true -> {
+                            let member: |local_records|::Member = |local_records|::copy_member(locals, source_id, @path);
+                            let fields: |inputs|::RecordResult = record_result(layout, op.left, op.left, home);
+                            op.constant = fields.count;
+                            op.constant_high = member.first;
+                            home.live && home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && fields.storage != 0 && fields.storage == member.storage
+                                && fields.count == member.width && (home.case_count == 0 || |local_records|::bind_sum(locals, op.left))
+                        }
+                    }
                 }
             }
         },
@@ -3949,7 +3960,10 @@ machine check_array_reads(
             let observation: bool = storage_observation(operation.kind) && place > 0 && place <= body.layout.array_elements.length && body.layout.array_elements[place - 1].tag != 0;
             let view: bool = operation.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW;
             let read: bool = view || measure || observation || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
-            let output: u64 = operation.record_result.place;
+            let output: u64 = match operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY {
+                true -> place,
+                false -> operation.record_result.place
+            };
             let result: bool = output > 0 && output <= body.layout.array_elements.length && body.layout.array_elements[output - 1].tag != 0;
             let construct: bool = scalar_array_constructor(@operation) || result;
             let slot: u64 = match read || construct || call {

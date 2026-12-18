@@ -1,3 +1,4 @@
+use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/machines/scalar_intervals.omg as ranges;
 use codecs/sections/structure/structural_catalog.omg as catalog;
 use codecs/sections/structure/layout_catalog.omg as layout;
@@ -580,6 +581,54 @@ public machine test_sum_payload_needs_one_surviving_case_on_every_incoming_edge(
     require_true(|homes|::enter_branch(@mutable locals, 6));
     require_true(|homes|::field_position(@locals, 1, @path, 83, false) == absent);
     require_true(!|homes|::record_arrival(@mutable locals, 5, empty));
+}
+
+public machine test_field_copy_cannot_escape_the_selected_member()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        first: 4,
+        count: 4,
+        storage: 1,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.first_member[4] = 0;
+    locals.member_count = 3;
+    locals.members[0] = |homes|::Member {
+        identity: 7,
+        storage: 2,
+        first: 4,
+        width: 3,
+        nested: true,
+        child: 1,
+        next: 2,
+        ..
+    };
+    locals.members[1] = |homes|::Member { identity: 9, storage: 3, first: 5, width: 2, next: 2, .. };
+    locals.members[2] = |homes|::Member { identity: 11, storage: 4, first: 7, width: 1, next: 3, .. };
+    mutable path: |places|::StructuralPathList;
+    path.len = 2;
+    path.segments[0].tag = |places|::SEG_FIELD;
+    path.segments[0].field_index = 7;
+    path.segments[1].tag = |places|::SEG_FIELD;
+    path.segments[1].field_index = 9;
+    let member: |homes|::Member = |homes|::copy_member(@locals, 1, @path);
+    require_true(member.storage == 3 && member.first == 1 && member.width == 2);
+    path.segments[1].field_index = 11;
+    require_true(|homes|::copy_member(@locals, 1, @path).storage == 0);
+    path.segments[1].field_index = 9;
+    // A sum has no addressable children without case evidence.
+    locals.members[0].child = locals.members.length;
+    require_true(|homes|::copy_member(@locals, 1, @path).storage == 0);
+    path.len = 1;
+    require_true(|homes|::copy_member(@locals, 1, @path).storage == 2);
+    locals.slots[0].live = false;
+    require_true(|homes|::copy_member(@locals, 1, @path).storage == 0);
 }
 
 public machine test_copy_retains_the_selected_sum_and_keeps_distinct_case_rows()
