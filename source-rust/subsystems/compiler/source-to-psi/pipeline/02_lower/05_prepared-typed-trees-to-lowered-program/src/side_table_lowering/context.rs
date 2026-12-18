@@ -480,6 +480,9 @@ pub(crate) struct SideTableContext<'a> {
     type_to_callable_contract: Vec<Option<CallableContractId>>,
     /// Flat lookup from `(MachineId, CallableContractId)` to `MachineDescriptorId`.
     machine_to_descriptor: Vec<(MachineId, CallableContractId, MachineDescriptorId)>,
+    /// Flat lookup from `CallableContractId` to its authored `StateSignatureHandle`.
+    pub(super) contract_signatures:
+        Vec<(CallableContractId, syntax_trees::item::StateSignatureHandle)>,
     /// Each member of a source overload set shares its declared group symbol.
     boundary_groups: Vec<(BoundaryMachineId, SymbolId)>,
     pub(super) lowered_requirements: Vec<super::LoweredRequirement>,
@@ -635,6 +638,7 @@ impl<'a> SideTableContext<'a> {
             selection_to_call: Vec::new(),
             type_to_callable_contract: vec![None; initial_type_capacity],
             machine_to_descriptor: Vec::new(),
+            contract_signatures: Vec::new(),
             boundary_groups: Vec::new(),
             lowered_requirements: Vec::new(),
             build_requests: Vec::new(),
@@ -1070,6 +1074,51 @@ impl<'a> SideTableContext<'a> {
     pub(super) fn conformance_owner(&self, handle: ItemHandle) -> Option<SymbolId> {
         self.resolved
             .conformance_trait(self.resolved.item_symbol(self.dense_index, handle)?)
+    }
+
+    pub(super) fn trait_satisfies(&self, supplied: SymbolId, required: SymbolId) -> bool {
+        if supplied == required {
+            return true;
+        }
+        let mut pending = vec![(supplied, required)];
+        let mut cursor = 0;
+        while let Some(&(implementation, requirement)) = pending.get(cursor) {
+            cursor += 1;
+            if implementation == requirement {
+                return true;
+            }
+            if let Some(definition) = self.trait_definition(implementation) {
+                let parents = self
+                    .syntax
+                    .type_references
+                    .type_reference_handles(definition.parents);
+                for parent in parents.iter().copied().chain(definition.refines) {
+                    if let Some(symbol) = self.resolved.type_symbol(self.dense_index, parent)
+                        && !pending.contains(&(symbol, requirement))
+                    {
+                        pending.push((symbol, requirement));
+                    }
+                }
+            }
+            if let Some(base) = self
+                .trait_definition(requirement)
+                .and_then(|definition| definition.refines)
+                && let Some(symbol) = self.resolved.type_symbol(self.dense_index, base)
+                && !pending.contains(&(implementation, symbol))
+            {
+                pending.push((implementation, symbol));
+            }
+        }
+        false
+    }
+
+    pub(super) fn conformance_satisfies_trait(
+        &self,
+        handle: ItemHandle,
+        required: SymbolId,
+    ) -> bool {
+        self.conformance_owner(handle)
+            .is_some_and(|owner| self.trait_satisfies(owner, required))
     }
 
     pub(super) fn boundary_requirement(
@@ -4671,38 +4720,81 @@ impl<'a> SideTableContext<'a> {
             .type_pool
             .arguments_slice(row.data_first, row.data_second)
             .to_vec();
+        let sig_param_refs: Vec<TypeReferenceHandle> =
+            if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
+                let state_sig = self.syntax.items.state_signature(sig_handle);
+                self.syntax
+                    .items
+                    .state_parameters(state_sig.parameters)
+                    .iter()
+                    .map(|&handle| self.syntax.items.state_parameter(handle))
+                    .filter(|param| param.relevance != language_core::BindingRelevance::Erased)
+                    .map(|param| param.type_reference)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        let sig_return_ref = self
+            .callable_signature_for_type(type_id)
+            .map(|sig_handle| self.syntax.items.state_signature(sig_handle).return_type)
+            .filter(|reference| reference.is_valid());
         let mut parameters = Vec::with_capacity(raw_params.len());
         let mut borrowed = Vec::new();
-        for raw_param_id in raw_params {
-            if let Some(param_type_id) = TypeId::new(raw_param_id)
-                && let Some(value_type) =
-                    self.lower_type(machine_id, param_type_id, spec_type_args)?
-            {
-                let position = parameters.len();
-                if let Some(access) = self.reference_access(param_type_id) {
-                    let home = match value_type {
-                        ValueType::Scalar(scalar, qualification) => {
-                            if qualification.policy.is_some() {
-                                self.intern_scalar_element_record(scalar, qualification);
+        for (raw_index, raw_param_id) in raw_params.into_iter().enumerate() {
+            if let Some(param_type_id) = TypeId::new(raw_param_id) {
+                let carrier_type_id = self.parameter_carrier_type(param_type_id);
+                let lowered = if let Some(&param_type_ref) = sig_param_refs.get(raw_index)
+                    && param_type_ref.is_valid()
+                {
+                    self.lower_type_for_reference(
+                        machine_id,
+                        param_type_ref,
+                        carrier_type_id,
+                        spec_type_args,
+                    )?
+                } else {
+                    self.lower_type(machine_id, carrier_type_id, spec_type_args)?
+                };
+                if let Some(value_type) = lowered {
+                    let position = parameters.len();
+                    if let Some((access, referent)) = self.borrowed_parameter_info(param_type_id) {
+                        let home = if referent == BorrowedReferent::Slice {
+                            None
+                        } else {
+                            match value_type {
+                                ValueType::Scalar(scalar, qualification) => {
+                                    if qualification.policy.is_some() {
+                                        self.intern_scalar_element_record(scalar, qualification);
+                                    }
+                                    Some(self.scalar_home_identity(scalar, qualification))
+                                }
+                                ValueType::Record(..) | ValueType::Rigid(_) => None,
                             }
-                            Some(self.scalar_home_identity(scalar, qualification))
-                        }
-                        ValueType::Record(..) | ValueType::Rigid(_) => None,
-                    };
-                    borrowed.push(Borrowed {
-                        position,
-                        proof_fields: Vec::new(),
-                        access,
-                        referent: BorrowedReferent::Value,
-                        regions: Regions::NONE,
-                        home,
-                    });
+                        };
+                        borrowed.push(Borrowed {
+                            position,
+                            proof_fields: Vec::new(),
+                            access,
+                            referent,
+                            regions: Regions::NONE,
+                            home,
+                        });
+                    }
+                    parameters.push(value_type);
                 }
-                parameters.push(value_type);
             }
         }
         let result = if let Some(ret_type_id) = TypeId::new(row.data_third) {
-            self.lower_type(machine_id, ret_type_id, spec_type_args)?
+            if let Some(return_type_ref) = sig_return_ref {
+                self.lower_type_for_reference(
+                    machine_id,
+                    return_type_ref,
+                    ret_type_id,
+                    spec_type_args,
+                )?
+            } else {
+                self.lower_type(machine_id, ret_type_id, spec_type_args)?
+            }
         } else {
             None
         };
@@ -4787,37 +4879,37 @@ impl<'a> SideTableContext<'a> {
         let mut lifetime_inputs = Vec::new();
         if let Some(handle) = self.callable_signature_for_type(type_id) {
             let signature = self.syntax.items.state_signature(handle);
-            let lifetime = |reference: TypeReferenceHandle| {
-                if reference.is_valid()
-                    && let syntax_trees::types::TypeReferenceNode::Generic {
-                        lifetime_arguments,
-                        ..
-                    } = self.syntax.type_references.type_reference(reference)
-                    && let [name] = lifetime_arguments.as_slice()
-                {
-                    Some(name.as_str(self.syntax))
-                } else {
-                    None
-                }
-            };
-            if let Some(result_lifetime) = lifetime(signature.return_type) {
-                let mut lane = 0;
-                for (position, &parameter) in self
-                    .syntax
-                    .items
-                    .state_parameters(signature.parameters)
-                    .iter()
-                    .enumerate()
-                {
-                    if contract_sig.is_place(position) {
-                        let ty = self.syntax.items.state_parameter(parameter).type_reference;
-                        if lifetime(ty) == Some(result_lifetime)
-                            && contract_sig.borrowed(position).is_none()
+            let mut result_lifetimes = Vec::new();
+            super::declarations::written_lifetimes(
+                self.syntax,
+                signature.return_type,
+                &mut result_lifetimes,
+            );
+            if !result_lifetimes.is_empty() {
+                let mut lane = 0u32;
+                let mut runtime_position = 0usize;
+                let mut param_lifetimes = Vec::new();
+                for &parameter_handle in self.syntax.items.state_parameters(signature.parameters) {
+                    let parameter = self.syntax.items.state_parameter(parameter_handle);
+                    if parameter.relevance == language_core::BindingRelevance::Erased {
+                        continue;
+                    }
+                    if contract_sig.is_place(runtime_position) {
+                        param_lifetimes.clear();
+                        super::declarations::written_lifetimes(
+                            self.syntax,
+                            parameter.type_reference,
+                            &mut param_lifetimes,
+                        );
+                        if param_lifetimes
+                            .iter()
+                            .any(|name| result_lifetimes.contains(name))
                         {
                             lifetime_inputs.push(lane);
                         }
                         lane += 1;
                     }
+                    runtime_position += 1;
                 }
             }
         }
@@ -4826,6 +4918,9 @@ impl<'a> SideTableContext<'a> {
             contract_sig,
             requires_origins,
         );
+        if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
+            self.contract_signatures.push((contract_id, sig_handle));
+        }
         if !lifetime_inputs.is_empty() {
             self.callables
                 .stored_result_sources
@@ -6262,23 +6357,33 @@ impl<'a> SideTableContext<'a> {
                                 Unserved::Type("trait machine parameter missing TypeId"),
                             )
                         })?;
-                if let Some(value_type) = self.lower_type(machine_id, param_type_id, &[])? {
+                let carrier_type_id = self.parameter_carrier_type(param_type_id);
+                if let Some(value_type) = self.lower_type_for_reference(
+                    machine_id,
+                    param.type_reference,
+                    carrier_type_id,
+                    &[],
+                )? {
                     let position = parameters.len();
-                    if let Some(access) = self.reference_access(param_type_id) {
-                        let home = match value_type {
-                            ValueType::Scalar(scalar, qualification) => {
-                                if qualification.policy.is_some() {
-                                    self.intern_scalar_element_record(scalar, qualification);
+                    if let Some((access, referent)) = self.borrowed_parameter_info(param_type_id) {
+                        let home = if referent == BorrowedReferent::Slice {
+                            None
+                        } else {
+                            match value_type {
+                                ValueType::Scalar(scalar, qualification) => {
+                                    if qualification.policy.is_some() {
+                                        self.intern_scalar_element_record(scalar, qualification);
+                                    }
+                                    Some(self.scalar_home_identity(scalar, qualification))
                                 }
-                                Some(self.scalar_home_identity(scalar, qualification))
+                                ValueType::Record(..) | ValueType::Rigid(_) => None,
                             }
-                            ValueType::Record(..) | ValueType::Rigid(_) => None,
                         };
                         borrowed.push(Borrowed {
                             position,
                             proof_fields: Vec::new(),
                             access,
-                            referent: BorrowedReferent::Value,
+                            referent,
                             regions: Regions::NONE,
                             home,
                         });
@@ -6296,7 +6401,7 @@ impl<'a> SideTableContext<'a> {
                                 Unserved::Type("trait machine return type missing TypeId"),
                             )
                         })?;
-                self.lower_type(machine_id, ret_type_id, &[])?
+                self.lower_type_for_reference(machine_id, state_sig.return_type, ret_type_id, &[])?
             } else {
                 None
             };
@@ -6851,6 +6956,30 @@ impl<'a> SideTableContext<'a> {
         } else {
             Some(language_core::ReferenceAccess::Shared)
         }
+    }
+
+    pub(crate) fn parameter_carrier_type(&self, concrete_type_id: TypeId) -> TypeId {
+        if self.slice_reference_access(concrete_type_id)
+            == Some(language_core::ReferenceAccess::Mutable)
+            && let Some(ref_row) = self.typed.type_pool.row(concrete_type_id)
+            && let Some(inner_slice_id) = TypeId::new(ref_row.data_first)
+        {
+            inner_slice_id
+        } else {
+            concrete_type_id
+        }
+    }
+
+    pub(crate) fn borrowed_parameter_info(
+        &self,
+        type_id: TypeId,
+    ) -> Option<(language_core::ReferenceAccess, BorrowedReferent)> {
+        self.reference_access(type_id)
+            .map(|access| (access, BorrowedReferent::Value))
+            .or_else(|| {
+                self.slice_reference_access(type_id)
+                    .map(|access| (access, BorrowedReferent::Slice))
+            })
     }
 }
 

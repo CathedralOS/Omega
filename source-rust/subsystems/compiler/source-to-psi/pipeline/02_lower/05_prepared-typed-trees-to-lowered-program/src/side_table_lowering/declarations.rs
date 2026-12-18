@@ -2470,7 +2470,9 @@ pub(super) fn operator_supplier<'syntax>(
         return None;
     }
     let conformance = context.static_conformance(argument)?;
-    (context.conformance_owner(conformance)? == bound).then_some((conformance, definition))
+    context
+        .conformance_satisfies_trait(conformance, bound)
+        .then_some((conformance, definition))
 }
 
 fn collect_reachable_machine_sources(
@@ -3862,7 +3864,7 @@ pub(super) fn register_boundary_trait_method(
 
 /// Lifetime names written anywhere in a declared type: reference lifetimes and
 /// the lifetime arguments of data applications, through nested type arguments.
-fn written_lifetimes(
+pub(super) fn written_lifetimes(
     syntax: &syntax_trees::SyntaxTrees,
     reference: syntax_trees::types::TypeReferenceHandle,
     lifetimes: &mut Vec<String>,

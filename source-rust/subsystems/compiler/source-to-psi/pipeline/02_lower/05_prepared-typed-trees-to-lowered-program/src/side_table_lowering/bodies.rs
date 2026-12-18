@@ -6272,17 +6272,147 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if let Some((parameters, _)) = &callee_sig_info {
                     for (argument, parameter) in arguments.iter().zip(parameters) {
                         if let (
-                            Some(ValueType::Record(actual, ..)),
-                            ValueType::Record(expected, ..),
+                            Some(ValueType::Record(actual, actual_qual, _)),
+                            ValueType::Record(expected, expected_qual, _),
                         ) = (argument.result, *parameter)
-                            && actual != expected
-                            && self.context.conflicting_applications(actual, expected)
                         {
-                            return Err(crate::reject(
-                                self.machine_id,
-                                argument.source,
-                                "call argument differs from the parameter's generic application",
-                            ));
+                            if actual != expected
+                                && self.context.conflicting_applications(actual, expected)
+                            {
+                                return Err(crate::reject(
+                                    self.machine_id,
+                                    argument.source,
+                                    "call argument differs from the parameter's generic application",
+                                ));
+                            }
+                            let direct_boundary_conformer_call = matches!(
+                                argument.kind,
+                                ExpressionKind::Call {
+                                    callee: CallTarget::Machine(callee_id),
+                                    ..
+                                } if self.context.is_boundary_conformer_machine(callee_id)
+                            );
+                            if !direct_boundary_conformer_call
+                                && actual == expected
+                                && !expected_qual.domains.is_empty()
+                                && actual_qual.domains != expected_qual.domains
+                            {
+                                let body_owner = &self.names.machine;
+                                let detail = if actual_qual.domains.is_empty() {
+                                    format!(
+                                        "this value's type carries no domain and the parameter it is passed for declares {} while reading the body of `{body_owner}`",
+                                        self.context
+                                            .format_domain_set(expected_qual.domains, "value"),
+                                    )
+                                } else {
+                                    format!(
+                                        "this value's type carries {} and the parameter it is passed for declares {} while reading the body of `{body_owner}`",
+                                        self.context
+                                            .format_domain_set(actual_qual.domains, "value"),
+                                        self.context
+                                            .format_domain_set(expected_qual.domains, "value"),
+                                    )
+                                };
+                                return Err(crate::reject(
+                                    self.machine_id,
+                                    argument.source,
+                                    detail,
+                                ));
+                            }
+                        }
+                    }
+                }
+                if let CallTarget::Machine(target_id) = callee
+                    && let Some(target_plan) = self
+                        .context
+                        .machine_plans
+                        .iter()
+                        .find(|plan| plan.machine_id == target_id)
+                    && let Some(target_decl) = self.context.machine_decl(target_plan.source)
+                    && let Some(&state_handle) = self
+                        .context
+                        .syntax
+                        .items
+                        .state_handles(target_decl.states)
+                        .get(target_plan.state_index)
+                {
+                    let state = self.context.syntax.items.state(state_handle);
+                    let formal_handles: Vec<_> = self
+                        .context
+                        .syntax
+                        .items
+                        .state_parameters(state.parameters)
+                        .iter()
+                        .copied()
+                        .filter(|&handle| {
+                            self.context.syntax.items.state_parameter(handle).relevance
+                                != language_core::BindingRelevance::Erased
+                        })
+                        .collect();
+                    for (argument, formal_handle) in arguments.iter().zip(formal_handles) {
+                        let formal = self.context.syntax.items.state_parameter(formal_handle);
+                        let Some(expected_domain) = self
+                            .context
+                            .semantic_domain_for_type_reference(formal.type_reference)
+                        else {
+                            continue;
+                        };
+                        let mut unwrapped = argument;
+                        loop {
+                            match &unwrapped.kind {
+                                ExpressionKind::Borrow { place, .. } => unwrapped = place,
+                                ExpressionKind::Referent(inner) => unwrapped = inner,
+                                _ => break,
+                            }
+                        }
+                        let known_actual = match &unwrapped.kind {
+                            ExpressionKind::Call {
+                                callee: CallTarget::Selected { contract, .. },
+                                ..
+                            } => self
+                                .context
+                                .contract_signatures
+                                .iter()
+                                .find(|(id, _)| id == contract)
+                                .map(|&(_, sig_handle)| {
+                                    let ret = self
+                                        .context
+                                        .syntax
+                                        .items
+                                        .state_signature(sig_handle)
+                                        .return_type;
+                                    self.context.semantic_domain_for_type_reference(ret)
+                                }),
+                            _ => None,
+                        };
+                        if let Some(actual_domain) = known_actual
+                            && actual_domain != Some(expected_domain)
+                        {
+                            let carrier = super::contracts::carrier_name_for_type_reference(
+                                self.context,
+                                formal.type_reference,
+                            )
+                            .unwrap_or_else(|| "value".to_owned());
+                            let expected_name = self
+                                .context
+                                .domain_name_for_symbol(expected_domain.raw())
+                                .unwrap_or("<unknown>");
+                            let body_owner = &self.names.machine;
+                            let detail = match actual_domain {
+                                None => format!(
+                                    "this value's type carries no domain and the parameter it is passed for declares `{carrier}::{expected_name}` while reading the body of `{body_owner}`"
+                                ),
+                                Some(actual_symbol) => {
+                                    let actual_name = self
+                                        .context
+                                        .domain_name_for_symbol(actual_symbol.raw())
+                                        .unwrap_or("<unknown>");
+                                    format!(
+                                        "this value's type carries `{carrier}::{actual_name}` and the parameter it is passed for declares `{carrier}::{expected_name}` while reading the body of `{body_owner}`"
+                                    )
+                                }
+                            };
+                            return Err(crate::reject(self.machine_id, argument.source, detail));
                         }
                     }
                 }

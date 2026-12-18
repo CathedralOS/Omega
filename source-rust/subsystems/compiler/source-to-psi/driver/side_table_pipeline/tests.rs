@@ -5813,6 +5813,7 @@ fn synthetic_conformance_body_resolves_nested_generic_boundary_calls() {
             &sources,
             &[],
             &provider_conformances,
+            &[],
             prepared_typed_trees_to_lowered_program::SideTableTarget::default(),
         )
     };
@@ -6237,5 +6238,149 @@ public machine main() -> u64 in PositiveSmall {
                     .contains("domain `u64::PositiveSmall` requires `self > 0 && self < 8`")
         }),
         "expected qualified domain + requires diagnostic, got: {errors:?}"
+    );
+}
+
+#[test]
+fn dynamic_returned_view_membership_twins() {
+    let positive = r#"
+public domain [u8]::NonEmpty requires self.length > 0u64;
+data Window = machine<'input>(first: @'input [u8] in NonEmpty, second: @'input [u8] in NonEmpty) -> @'input [u8] in NonEmpty reaches none;
+trait Selector {
+    machine pick<'input>(first: @'input [u8] in NonEmpty, second: @'input [u8] in NonEmpty) -> @'input [u8] in NonEmpty;
+}
+First satisfies Selector {
+    machine pick<'input>(first: @'input [u8] in NonEmpty, second: @'input [u8] in NonEmpty) -> @'input [u8] in NonEmpty {
+        let bytes: @'input [u8] in NonEmpty = first;
+        bytes
+    }
+}
+machine inspect(bytes: @[u8] in NonEmpty) -> u64 {
+    (bytes as -NonEmpty).length
+}
+public machine main() -> u64 {
+    let first: @[u8] in NonEmpty = "a" as +NonEmpty;
+    let second: @[u8] in NonEmpty = "bc" as +NonEmpty;
+    let chosen: Window = First::pick;
+    inspect(chosen(first, second))
+}
+"#;
+    check_additive_pipeline(positive).unwrap_or_else(|errors| {
+        panic!("dynamic returned view with matching domain must pass: {errors:?}")
+    });
+
+    let negative = r#"
+public domain [u8]::NonEmpty requires self.length > 0u64;
+data Window = machine<'input>(first: @'input [u8] in NonEmpty, second: @'input [u8] in NonEmpty) -> @'input [u8] reaches none;
+trait Selector {
+    machine pick<'input>(first: @'input [u8] in NonEmpty, second: @'input [u8] in NonEmpty) -> @'input [u8];
+}
+First satisfies Selector {
+    machine pick<'input>(first: @'input [u8] in NonEmpty, second: @'input [u8] in NonEmpty) -> @'input [u8] {
+        let bytes: @'input [u8] in NonEmpty = first;
+        bytes as -NonEmpty
+    }
+}
+machine inspect(bytes: @[u8] in NonEmpty) -> u64 {
+    (bytes as -NonEmpty).length
+}
+public machine main() -> u64 {
+    let first: @[u8] in NonEmpty = "a" as +NonEmpty;
+    let second: @[u8] in NonEmpty = "bc" as +NonEmpty;
+    let chosen: Window = First::pick;
+    inspect(chosen(first, second))
+}
+"#;
+    let Err(errors) = check_additive_pipeline(negative) else {
+        panic!("dynamic returned view without declared domain must be rejected");
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("carries no domain")),
+        "expected 'carries no domain' rejection, got: {errors:?}"
+    );
+}
+
+#[test]
+fn subtrait_conformance_static_bound_and_member_name_twins() {
+    let positive = r#"
+trait Base {
+    machine run(value: u64) -> u64;
+}
+trait Refined : Base {
+    machine run_checked(value: u64) -> u64
+    requires value >= 3u64;
+}
+Impl satisfies Refined {
+    machine run(value: u64) -> u64 {
+        transition value >= 3u64 {
+            true -> emit(value),
+            false -> 0u64
+        }
+        machine emit(value: u64) -> u64
+        requires value >= 3u64
+        {
+            value
+        }
+    }
+    machine run_checked(value: u64) -> u64
+    requires value >= 3u64
+    {
+        run(value)
+    }
+}
+machine invoke<const Selected: Base>(value: u64) -> u64 {
+    Selected::run(value)
+}
+public machine main() -> u64 {
+    invoke::<Impl>(5u64)
+}
+"#;
+    check_additive_pipeline(positive).unwrap_or_else(|errors| {
+        panic!("subtrait conformance must satisfy supertrait static bound: {errors:?}")
+    });
+
+    let negative = r#"
+trait Base {
+    machine run(value: u64) -> u64;
+}
+trait Refined : Base {
+    machine run_checked(value: u64) -> u64
+    requires value >= 3u64;
+}
+Impl satisfies Refined {
+    machine run(value: u64) -> u64 {
+        transition value >= 2u64 {
+            true -> emit(value),
+            false -> 0u64
+        }
+        machine emit(value: u64) -> u64
+        requires value >= 3u64
+        {
+            value
+        }
+    }
+    machine run_checked(value: u64) -> u64
+    requires value >= 3u64
+    {
+        run(value)
+    }
+}
+machine invoke<const Selected: Base>(value: u64) -> u64 {
+    Selected::run(value)
+}
+public machine main() -> u64 {
+    invoke::<Impl>(5u64)
+}
+"#;
+    let Err(errors) = check_additive_pipeline(negative) else {
+        panic!("weakened guard before nested emit call must be rejected");
+    };
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("requires contract for call emit from Impl::run")),
+        "expected qualified conformance member name in rejection, got: {errors:?}"
     );
 }
