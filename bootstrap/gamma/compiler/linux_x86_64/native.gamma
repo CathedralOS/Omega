@@ -1,30 +1,37 @@
 ; Direct Linux x86-64 assembler for the Gamma compiler.
 ; r14 owns 256 word registers on the process stack; r15 owns the anonymous
-; 128-GiB Gamma memory reservation. Scratch host registers never hold language
-; values across instructions. Native calls use the separately bounded stack.
+; 128-GiB Gamma memory reservation. r12 holds the value stack offset (register
+; 246) and r13 caches the current frame base (r15 + register 247) while a
+; function body executes. Scratch host registers never hold language values
+; across instructions. Native calls use the separately bounded stack.
 ; Byte constants below are little-endian x86 instructions, not an Alpha VM.
 
 ; Each register access uses [r14] (reg=0, 3B), [r14+disp8] (1<=reg<16, 4B),
 ; or [r14+disp32] (reg>=16, 7B). opcode carries ModRM mod=10 (0x86/0x9e).
+; Register 246 lives only in r12 from initial i_imm through GC and return.
 (def n_register ((s Int) (opcode Int) (reg Int)) Int
   (if (eq reg 0)
     (i_field s 3 (- opcode 8388608))
     (if (lt reg 16)
       (i_field s 4 (+ (- opcode 4194304) (* 16777216 (* reg 8))))
       (i_field s 7 (+ opcode (* 16777216 (* reg 8)))))))
-(def n_load_a ((s Int) (reg Int)) Int (n_register s 8817481 reg)) ; 49 8b 86
-(def n_load_b ((s Int) (reg Int)) Int (n_register s 10390345 reg)) ; 49 8b 9e
-(def n_store ((s Int) (reg Int)) Int (n_register s 8816969 reg)) ; 49 89 86
+(def n_load_a ((s Int) (reg Int)) Int
+  (if (eq reg 246) (i_field s 3 14715212) ; 4c 89 e0  mov rax, r12
+    (n_register s 8817481 reg))) ; 49 8b 86
+(def n_load_b ((s Int) (reg Int)) Int
+  (if (eq reg 246) (i_field s 3 14911820) ; 4c 89 e3  mov rbx, r12
+    (n_register s 10390345 reg))) ; 49 8b 9e
+(def n_store ((s Int) (reg Int)) Int
+  (if (eq reg 246) (i_field s 3 12880201) ; 49 89 c4  mov r12, rax
+    (n_register s 8816969 reg))) ; 49 89 86
 
 ; A native call takes five bytes. Share the checked bodies of frequent
 ; operations across call sites. These helpers use native return addresses
-; without entering a Gamma frame. Register 11 carries a byte offset for a
-; frame access or the word count for a tail-call argument move.
-(def e_primitive ((s Int) (kind Int)) Int (i_call s (+ 20 kind)))
-(def e_slot ((s Int) (offset Int) (store Int)) Int
-  (i_call (i_imm s 11 (* offset 16)) (+ 40 store)))
-(def e_move_args ((s Int) (words Int)) Int
-  (i_call (i_imm s 11 words) 42))
+; without entering a Gamma frame.
+(def e_primitive ((s Int) (kind Int)) Int
+  (if (+ (eq kind 17) (eq kind 18)) (n_project_body s kind)
+    (if (+ (+ (eq kind 7) (eq kind 8)) (+ (eq kind 12) (eq kind 13))) (n_binary_body s kind)
+      (i_call s (+ 20 kind)))))
 
 ; Load unsigned 32-bit or signed/64-bit immediates into host scratch rax/rbx
 ; for immediate handoff to the shared runtime helpers below.
@@ -45,16 +52,21 @@
       (n_load_u32_a s value)
       (i_field (i_field s 2 47176) 8 value)))) ; movabs rax, imm64
 
+; Direct labels -64..-33 load slots 0..31; -32..-1 store slots 0..31.
 (def e_push_imm ((s Int) (value Int)) Int
   (i_call (n_load_imm_a s value) 56))
 (def e_load_local ((s Int) (slot Int)) Int
-  (i_call (n_load_u32_a s (* slot 16)) 57))
+  (if (lt slot 32) (i_call s (- slot 64))
+    (i_call (n_load_u32_a s (* slot 16)) 57)))
 (def e_store_local ((s Int) (slot Int)) Int
-  (i_call (n_load_u32_a s (* slot 16)) 58))
+  (if (lt slot 32) (i_call s (- slot 32))
+    (i_call (n_load_u32_a s (* slot 16)) 58)))
 (def e_branch_if_zero ((s Int) (label Int)) Int
-  (i_address (i_field (i_call s 59) 2 33807) label)) ; call 59; je rel32
+  (let ((b0 Int (i_field (i_field s 4 283935561) 6 35022209867)) ; sub r12,16; cmp [r15+r12+8],0
+        (b1 Int (i_address (i_field b0 2 34063) 1))) ; jne label_1
+    (i_address (i_field b1 7 37171190258500427) label))) ; cmp [r15+r12],0; je label
 (def e_call_direct ((s Int) (id Int)) Int
-  (e_push (i_call (i_call s 60) id)))
+  (i_call (i_call s 60) id))
 (def e_call_tail ((s Int) (id Int) (argc Int) (parameters Int)) Int
   (i_jmp (i_call (n_load_u32_b (n_load_u32_a s (* parameters 16)) argc) 61) id))
 (def e_enter_frame ((s Int) (parameters Int) (locals Int)) Int
@@ -69,33 +81,10 @@
 (def n_young_size () Int 8388608)
 (def n_young_end () Int (+ (e_pair_heap_base) (n_young_size)))
 
-; Copy both tagged values before installing the forwarding address. r15 is
-; the memory base, rax the source offset and rbx the checked destination.
-; MOVUPS needs no alignment beyond the existing Gamma layout.
-(def n_copy_pair ((s Int) (source Int) (top Int)) Int
-  (let ((offsets Int (n_operands s source top))
-        (left Int (i_field offsets 5 30132932417)) ; 41 0f 10 04 07  movups xmm0,[r15+rax]
-        (right Int (i_field left 6 17623526936385)) ; 41 0f 10 4c 07 10  movups xmm1,[r15+rax+16]
-        (first_store Int (i_field right 5 133212213057)) ; 41 0f 11 04 1f  movups [r15+rbx],xmm0
-        (second_store Int (i_field first_store 6 17726606217025))) ; 41 0f 11 4c 1f 10  movups [r15+rbx+16],xmm1
-    (e_add second_store top 32)))
-
 ; The old first tag becomes -1 so shared children are copied only once.
 (def n_forward_cell ((s Int) (top Int) (cell Int) (source_end Int) (forward_tag Int)) Int
-  (let ((object Int 183) (tag_address Int 184) (from Int 185) (dest Int 186) (tag Int 188)
-        (entry Int (s_mark s 44))
-        (tag_slot Int (e_add (i_mov entry from cell) from 8))
-        (pair_only Int (i_jz (i_load tag_slot tag from) tag 45))
-        (loaded Int (i_load pair_only object cell))
-        (from_region Int (i_jlt loaded object source_end 46))
-        (unchanged Int (i_ret (s_mark from_region 45)))
-        (object_tag Int (e_add (i_mov (s_mark unchanged 46) tag_address object) tag_address 8))
-        (forwarded Int (i_jeq (i_load object_tag tag tag_address) tag forward_tag 47))
-        (save_dest Int (i_mov (n_promotion_room forwarded top) dest top))
-        (copied Int (n_copy_pair save_dest object top))
-        (record Int (i_store (i_store copied object dest) tag_address forward_tag))
-        (address Int (i_load (s_mark record 47) dest object)))
-    (i_ret (i_store address cell dest))))
+  (let ((p1 Int (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (s_mark s 44) 7 24436968265) 7 32651131917992777) 7 16687352475502877) 7 4641038581231750) 7 33212982225568585) 7 38642366701848841) 7 51939319920922396) 3 5)))
+    (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (n_promotion_room p1 top) 7 24570661705) 7 24169581385) 7 4293623039397697) 7 4801846720285712) 7 8809360432111364) 7 38642474998908944) 7 38642336158556310) 7 2259791796307740) 7 40122596636753919) 7 8032245973517744) 2 49935)))
 
 ; Evacuate reachable pairs into the region starting at top. Each stack or
 ; copied child cell is visited once. Label 44 forwards shared references.
@@ -144,7 +133,7 @@
 (def n_collect_pairs ((s Int) (top Int) (cell Int) (young_end Int) (forward_tag Int)) Int
   (let ((walk Int (n_trace_pairs s top cell))
         (compact Int (n_collect_old_pairs walk top young_end))
-        (initialized Int (i_jnz (n_start_refill (s_mark compact 48)) top 50))
+        (initialized Int (i_jnz (n_start_refill (i_imm (s_mark compact 48) young_end (n_young_end))) top 50))
         (initial_top Int (i_mov initialized top young_end))
         (marker Int (i_imm (s_mark initial_top 50) forward_tag -1))
         (collected Int (n_evacuate_nursery marker top))
@@ -156,48 +145,107 @@
     (n_collect_pairs (n_forward_cell s top cell young_end forward_tag)
       top cell young_end forward_tag)))
 
-; Labels 27..39 implement the primitive kinds 7..19. The primitive body
-; applies the ordinary tag, arithmetic, input and output checks.
+; Check r12 + 16 <= 134217728 (0x8000000); leaves next stack offset in r9.
+(def n_stack_check ((s Int)) Int
+  (let ((next Int (i_field s 5 69328473421)) ; 4d 8d 4c 24 10  lea r9, [r12+16]
+        (cmp Int (i_field next 7 2251799830036809))) ; 49 81 f9 00 00 00 08  cmp r9, 0x8000000
+    (i_address (i_field cmp 2 36623) 2))) ; 0f 8f rel32  jg label_2
+
+; Native value-stack push/pop helpers (labels 14..16), 8-byte GP moves to avoid
+; 16-byte XMM -> 8-byte GP store-to-load forwarding stalls on stack slots.
+(def n_stack_helpers ((s Int)) Int
+  (let ((p0 Int (n_stack_check (s_mark s 14)))
+        (p1 Int (i_field (i_field (i_field p0 7 2346956039818057) 7 23794853914380619) 6 215283244271655))
+        (l1 Int (i_field (i_field (i_field (s_mark p1 15) 7 3530854243271497) 7 20556638315039527) 7 54896788222054025)))
+    (i_field (i_field (i_field (i_field (s_mark l1 16) 7 3530854243271497) 7 20556638315039527) 7 6850547077369481) 1 195)))
+
+; Direct local slot load (-64..-33) and store (-32..-1) helpers for slots 0..31.
+(def n_local_slots ((s Int) (slot Int)) Int
+  (if (lt slot 32)
+    (let ((off Int (* slot 16))
+          (ld0 Int (n_stack_check (s_mark s (- slot 64))))
+          (ld1 Int (if (lt slot 8)
+            (i_field (i_field ld0 4 (+ 5081929 (* 16777216 off))) 4 (+ 5606217 (* 16777216 (+ off 8))))
+            (i_field (i_field ld0 7 (+ 9276233 (* 16777216 off))) 7 (+ 9800521 (* 16777216 (+ off 8))))))
+          (ld2 Int (i_field (i_field ld1 7 23794853914380619) 6 215283244271655))
+          (st0 Int (i_field (i_field (s_mark ld2 (- slot 32)) 7 3530854243271497) 6 8965015161639))
+          (st1 Int (if (lt slot 8)
+            (i_field (i_field st0 4 (+ 5081417 (* 16777216 off))) 4 (+ 5605705 (* 16777216 (+ off 8))))
+            (i_field (i_field st0 7 (+ 9275721 (* 16777216 off))) 7 (+ 9800009 (* 16777216 (+ off 8)))))))
+      (n_local_slots (i_ret st1) (+ slot 1)))
+    s))
+
+; Native first (17) and second (18): replace top-of-stack pair slot in place.
+(def n_project_body ((s Int) (kind Int)) Int
+  (let ((c0 Int (i_address (i_field (i_field s 6 1065814360907) 2 33807) 1)) ; cmp [r15+r12-8],0; je label_1
+        (p0 Int (i_field c0 5 1031450954571))) ; 4b 8b 44 27 f0  mov rax, [r15+r12-16]
+    (if (eq kind 18)
+      (i_field (i_field (i_field p0 7 39205354953542473) 7 11061676645812052) 6 272847805697008)
+      (i_field (i_field (i_field p0 7 23797043810831177) 7 67597204084951047) 5 1065811741003))))
+(def n_project ((s Int) (kind Int)) Int (i_ret (n_project_body s kind)))
+
+; Native pair (14): fast-path nursery bump allocation, out-of-line GC at label 48.
+; Both pending operands remain on the value stack below r12 if GC triggers.
+(def n_pair_slots ((s Int)) Int
+  (let ((p0 Int (i_field (s_mark s 55) 7 33294814025)) ; 49 8b 86 c0 07 00 00  mov rax, [r14+248*8]
+        (p1 Int (i_field (i_field p0 2 15688) 4 (n_young_end))) ; 48 3d imm32  cmp rax, n_young_end
+        (p2 Int (i_address (i_field p1 2 33807) 48))) ; 0f 84 rel32  je label_48
+    (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field p2 7 21545252752753481) 7 69849038291988519) 7 35056052008684363) 7 20555423724144679) 7 32802044058752137) 7 6763630901661703) 7 56097015188457803) 7 33040196) 7 37868594054333256) 5 837518624704)))
+
+; Native binary integer ops (+, -, *, eq, lt) directly on top two stack slots.
+(def n_binary_body ((s Int) (kind Int)) Int
+  (let ((b0 Int (i_field s 4 283935561)) ; 49 83 ec 10  sub r12, 16
+        (b1 Int (i_field b0 5 1065811217227)) ; 4b 8b 4c 27 f8  mov rcx, [r15+r12-8]
+        (b2 Int (i_field b1 5 35019033419)) ; 4b 0b 4c 27 08  or rcx, [r15+r12+8]
+        (b3 Int (i_address (i_field b2 2 34063) 1)) ; 0f 85 rel32  jne label_1
+        (b4 Int (i_field b3 5 1031450954571)) ; 4b 8b 44 27 f0  mov rax, [r15+r12-16]
+        (b5 Int (if (eq kind 7) (i_field b4 4 654574411) ; add rax, [r15+r12]
+          (if (eq kind 8) (i_field b4 4 654584651) ; sub rax, [r15+r12]
+            (if (eq kind 9) (i_field b4 5 167582306123) ; imul rax, [r15+r12]
+              (let ((cmp Int (i_field b4 4 654588747))) ; cmp rax, [r15+r12]
+                (if (eq kind 12) (i_field cmp 6 211888180859919) ; sete al; movzx eax, al
+                  (i_field cmp 6 211888180861967)))))))) ; setl al; movzx eax, al
+    (i_field b5 5 1031450954059))) ; 4b 89 44 27 f0  mov [r15+r12-16], rax
+(def n_binary_slots ((s Int) (kind Int)) Int (i_ret (n_binary_body s kind)))
+
+; Labels 27..39 implement primitive kinds 7..19.
+(def n_primitive_helper ((s Int) (kind Int)) Int
+  (if (+ (lt kind 10) (+ (eq kind 12) (eq kind 13))) (n_binary_slots s kind)
+    (if (eq kind 14) (n_pair_slots s)
+      (if (+ (eq kind 17) (eq kind 18)) (n_project s kind)
+        (i_ret (e_primitive_body s kind))))))
+
 (def n_primitive_helpers ((s Int) (kind Int)) Int
   (if (eq kind 20) s
-    (let ((entry Int (s_mark s (+ 20 kind)))
-          (space Int (if (eq kind 14)
-            (s_mark (i_jeq (i_imm entry 190 (n_young_end)) 248 190 48) 55) entry))
-          (body Int (e_primitive_body space kind)))
-      (n_primitive_helpers (i_ret body) (+ kind 1)))))
-
-(def n_slot_helper ((s Int) (store Int)) Int
-  (let address Int (i_add (i_mov (s_mark s (+ 40 store)) 10 247) 10 11)
-    (i_ret (e_slot_at address store))))
+    (n_primitive_helpers (n_primitive_helper (s_mark s (+ 20 kind)) kind) (+ kind 1))))
 
 ; Labels 56..63 share literal push, local slot access, boolean branch test,
 ; call-depth check, tail-call frame transfer, function entry, and return.
 (def n_frame_helpers ((s Int)) Int
-  (let ((h56 Int (i_jmp (i_imm (n_store (s_mark s 56) 0) 1 0) 14))
-        (h57 Int (i_jmp (e_slot_at (n_store (n_register (s_mark h56 57) 8782665 247) 10) 0) 14))
-        (h58 Int (i_jmp (e_pop (n_store (s_mark h57 58) 11) 0) 41))
-        (h59 Int (i_ret (i_field (i_jnz (e_pop (s_mark h58 59) 0) 1 1) 4 4096841)))
-        (h60 Int (i_ret (e_bound (e_add (s_mark h59 60) 243 1) 243 131072 2)))
-        (t0 Int (n_store (i_field (n_store (s_mark h60 61) 11) 3 14190920) 13))
-        (t1 Int (i_mov (i_call t0 40) 14 0))
-        (t2 Int (i_mov (i_mov t1 8 246) 11 13))
-        (t3 Int (i_add (i_mul (i_imm t2 12 -16) 11 12) 8 11))
-        (t4 Int (i_add (i_mov (i_mov t3 9 247) 11 13) 11 13))
-        (h61 Int (i_ret (i_mov (i_mov (i_call t4 42) 246 9) 247 14)))
-        (p0 Int (n_store (i_field (n_store (s_mark h61 62) 11) 3 14190920) 14))
-        (p1 Int (i_sub (i_mov (i_imm (i_mov p0 0 247) 1 0) 247 246) 247 11))
-        (h62 Int (i_ret (e_bound (i_add (e_push p1) 246 14) 246 134217728 2)))
-        (r0 Int (i_mov (i_mov (e_pop (n_store (s_mark h62 63) 11) 0) 6 0) 7 1))
-        (r1 Int (i_mov (i_mov (i_call r0 40) 246 247) 247 0)))
-    (i_ret (e_add (i_mov (i_mov r1 0 6) 1 7) 243 -1))))
+  (let ((h56_0 Int (n_stack_check (s_mark s 56)))
+        (h56_1 Int (i_field (i_field h56_0 4 654608715) 7 35018557259)) ; mov [r15+r12],rax; mov qword [r15+r12+8],0
+        (h56 Int (i_field h56_1 6 215283244269568)) ; ...; mov r12, r9; ret
+        (h57_0 Int (n_stack_check (s_mark h56 57)))
+        (h57 Int (i_field (i_field (i_field (i_field h57_0 7 39205286200511305) 7 10991307900585300) 7 38646769224288587) 2 50124))
+        (h58 Int (i_field (i_field (i_field (i_field (s_mark h57 58) 7 3530854243271497) 7 20556638315039527) 7 23794844669660297) 3 12781573))
+        (h59_0 Int (i_field (i_field (s_mark h58 59) 4 283935561) 6 35022209867)) ; sub r12,16; cmp [r15+r12+8],0
+        (h59 Int (i_field (i_address (i_field h59_0 2 34063) 1) 6 214405425693515)) ; jne 1; cmp [r15+r12],0; ret
+        (h60_0 Int (i_field (i_field (s_mark h59 60) 7 32623755081) 7 32627392841)) ; inc [r14+0x798]; cmp [r14+0x798],0x20000
+        (h60 Int (i_ret (i_address (i_field h60_0 6 157294587412480) 2))) ; ... jg 2; ret
+        (h61 Int (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (s_mark h60 61) 7 38642336247089993) 7 54403835342862478) 7 11620611848406243) 7 38645734358993370) 7 32889937355944431) 7 39208644852272152) 7 4227112383286860) 7 36952421402708300) 7 71821529279303873) 5 838041111884))
+        (p0 Int (i_field (i_field (s_mark h61 62) 7 33161120585) 6 213482572253516)) ; mov rcx,[r14+0x7b8]; mov rdx,r12; sub rdx,rax
+        (p1 Int (i_field (i_field p0 5 69193731405) 7 2251799829971273)) ; lea r8,[r12+rbx+16]; cmp r8,0x8000000
+        (p2 Int (i_address (i_field p1 2 36623) 2)) ; jg 2
+        (p3 Int (i_field (i_field p2 4 655133003) 7 35018557259)) ; mov [r15+r12],rcx; mov qword [r15+r12+8],0
+        (p4 Int (i_field (i_field p3 7 2173281524842496) 6 25480116633600)) ; mov [r14+0x7b8],rdx; lea r13,[r15+rdx]
+        (h62 Int (i_field p4 4 3284437325)) ; mov r12,r8; ret
+        (h63 Int (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (s_mark h62 63) 7 39208516586343243) 7 1482739982804820) 7 24357794866612480) 7 8489649523976) 7 38644702895491840) 7 4719667772401492) 7 33160595789) 7 40250135810968911) 5 837518624664)))
+    h63))
 
 (def i_stack_runtime ((s Int)) Int
-  (let ((primitives Int (n_primitive_helpers (e_stack_helpers s) 7))
-        (slots Int (n_slot_helper (n_slot_helper primitives 0) 1))
-        (loop Int (s_mark slots 42))
-        (copy Int (e_move_arg_word (i_jz loop 11 43)))
-        (next Int (e_add copy 11 -1)))
-    (n_frame_helpers (n_pair_helpers (i_ret (s_mark (i_jmp next 42) 43))))))
+  (let ((primitives Int (n_primitive_helpers (n_stack_helpers s) 7))
+        (locals Int (n_local_slots primitives 0)))
+    (n_frame_helpers (n_pair_helpers locals))))
 
 ; x86 adds the signed displacement to the address after its four-byte field.
 ; The target's suffix and the bytes following the field share the same code end.
@@ -249,13 +297,15 @@
 (def n_fits_i32 ((value Int)) Int
   (if (lt value -2147483648) 0 (lt value 2147483648)))
 (def i_imm ((s Int) (reg Int) (value Int)) Int
-  (if (n_fits_i32 value)
-    (if (eq reg 0)
-      (i_field s 7 (+ 444233 (* 16777216 value))) ; 49 c7 06 imm32
-      (if (lt reg 16)
-        (i_field s 8 (+ (+ 4638537 (* 16777216 (* reg 8))) (* 4294967296 value))) ; 49 c7 46 disp8 imm32
-        (i_field (i_field s 7 (+ 8832841 (* 16777216 (* reg 8)))) 4 value))) ; 49 c7 86 disp32 imm32
-    (n_store (i_field (i_field s 2 47176) 8 value) reg))) ; 48 b8 imm64
+  (if (eq reg 246)
+    (n_store (n_load_imm_a s value) 246)
+    (if (n_fits_i32 value)
+      (if (eq reg 0)
+        (i_field s 7 (+ 444233 (* 16777216 value))) ; 49 c7 06 imm32
+        (if (lt reg 16)
+          (i_field s 8 (+ (+ 4638537 (* 16777216 (* reg 8))) (* 4294967296 value))) ; 49 c7 46 disp8 imm32
+          (i_field (i_field s 7 (+ 8832841 (* 16777216 (* reg 8)))) 4 value))) ; 49 c7 86 disp32 imm32
+      (n_store (i_field (i_field s 2 47176) 8 value) reg)))) ; 48 b8 imm64
 (def i_mov ((s Int) (dst Int) (src Int)) Int
   (n_store (n_load_a s src) dst))
 
@@ -263,9 +313,13 @@
 (def n_operands ((s Int) (a Int) (b Int)) Int
   (n_load_b (n_load_a s a) b))
 (def i_add ((s Int) (a Int) (b Int)) Int
-  (n_register (n_load_a s b) 8782153 a)) ; 49 01 86 (add [r14+a*8], rax)
+  (if (eq a 246)
+    (i_field (n_load_a s b) 3 12845385) ; 49 01 c4  add r12, rax
+    (n_register (n_load_a s b) 8782153 a))) ; 49 01 86 (add [r14+a*8], rax)
 (def i_sub ((s Int) (a Int) (b Int)) Int
-  (n_register (n_load_a s b) 8792393 a)) ; 49 29 86 (sub [r14+a*8], rax)
+  (if (eq a 246)
+    (i_field (n_load_a s b) 3 12855625) ; 49 29 c4  sub r12, rax
+    (n_register (n_load_a s b) 8792393 a))) ; 49 29 86 (sub [r14+a*8], rax)
 (def i_mul ((s Int) (a Int) (b Int)) Int
   (n_store (i_field (n_operands s a b) 4 3283029832) a)) ; 48 0f af c3
 
@@ -294,7 +348,9 @@
       (i_address (i_field s 7 (+ (+ 8291145 (* 16777216 (* reg 8))) (* 1099511627776 jcc))) label) ; 49 83 7e disp8 00 0f 8x
       (i_address (i_field (i_field s 8 (+ 12485449 (* 16777216 (* reg 8)))) 2 jcc) label)))) ; 49 83 be disp32 00 0f 8x
 (def n_compare ((s Int) (a Int) (b Int)) Int
-  (n_register (n_load_a s a) 8797001 b)) ; 49 3b 86 (cmp rax, [r14+b*8])
+  (if (eq b 246)
+    (i_field (n_load_a s a) 3 14694732) ; 4c 39 e0  cmp rax, r12
+    (n_register (n_load_a s a) 8797001 b))) ; 49 3b 86 (cmp rax, [r14+b*8])
 (def i_jz ((s Int) (reg Int) (label Int)) Int
   (n_branch_zero s reg 33807 label)) ; 0f 84 rel32
 (def i_jnz ((s Int) (reg Int) (label Int)) Int
