@@ -26,6 +26,7 @@ use codecs/sections/contracts/prelude_and_proof_scope_catalog_test.omg as prelud
 use codecs/sections/structure/module_catalog_test.omg as module_catalog_tests;
 use codecs/structural/structural_operation_encode_test.omg as structural_op_encode_tests;
 use wire_subpackages_test.omg as wire_sub_tests;
+use debug_map_test.omg as dbg_map_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -112,4 +113,5 @@ machine build(
     _ = builder.tests.group::<|module_catalog_tests|::ModuleCatalogTests::run, |module_catalog_tests|::with_module_catalog_bufs>();
     _ = builder.tests.group::<|structural_op_encode_tests|::StructuralOperationEncodeTests::run>();
     _ = builder.tests.group::<|wire_sub_tests|::WireSubpackagesTests::run>();
+    _ = builder.tests.group::<|dbg_map_tests|::DebugMapTests::run, |dbg_map_tests|::with_debug_map_bufs>();
 }

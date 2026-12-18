@@ -1,0 +1,700 @@
+// Canonical `PSIDBG\0\0` debug map wire codec and structural validator.
+// Mirrors `source-rust/subsystems/compiler/psi/artifact/wire/src/sections/debug_map.rs` 1:1
+// in the self-host Omega subset with zero heap allocations.
+
+use {psi_declaration_encoding}/error.omg as err;
+use {psi_declaration_encoding}/wire.omg as records;
+use {wire}/codec_bytes.omg as cb;
+use loading_and_sections.omg as loading;
+
+public const DEBUG_MAP_MAGIC: [u8; 8] = [80u8, 83u8, 73u8, 68u8, 66u8, 71u8, 0u8, 0u8];
+public const DEBUG_MAP_HEADER_BYTES: u64 = 44u64;
+public const DEBUG_FILE_MIN_WIRE_BYTES: u64 = 49u64;
+public const DEBUG_SITE_MIN_WIRE_BYTES: u64 = 29u64;
+
+public const DEBUG_MAP_OK: u8 = 0u8;
+public const DEBUG_MAP_ERR_INVALID_MAGIC: u8 = 1u8;
+public const DEBUG_MAP_ERR_UNSUPPORTED_FORMAT: u8 = 2u8;
+public const DEBUG_MAP_ERR_UNSUPPORTED_VOCABULARY: u8 = 3u8;
+public const DEBUG_MAP_ERR_TRUNCATED: u8 = 4u8;
+public const DEBUG_MAP_ERR_TRAILING_BYTES: u8 = 5u8;
+public const DEBUG_MAP_ERR_ZERO_FILE_ID: u8 = 6u8;
+public const DEBUG_MAP_ERR_ZERO_SUBJECT_ID: u8 = 7u8;
+public const DEBUG_MAP_ERR_INVALID_ORIGIN_TAG: u8 = 8u8;
+public const DEBUG_MAP_ERR_INVALID_SUBJECT_TAG: u8 = 9u8;
+public const DEBUG_MAP_ERR_INVALID_UTF8_PATH: u8 = 10u8;
+public const DEBUG_MAP_ERR_NON_CANONICAL_FILES: u8 = 11u8;
+public const DEBUG_MAP_ERR_NON_CANONICAL_SITES: u8 = 12u8;
+public const DEBUG_MAP_ERR_UNKNOWN_FILE: u8 = 13u8;
+public const DEBUG_MAP_ERR_INVALID_SPAN: u8 = 14u8;
+public const DEBUG_MAP_ERR_SEMANTIC_MISMATCH: u8 = 15u8;
+public const DEBUG_MAP_ERR_OUTPUT_TOO_SMALL: u8 = 16u8;
+
+public data DebugSourceFileRecord [copy] {
+    id: u32;
+    origin: u8;
+    byte_len: u64;
+    digest: [u8; 32];
+    path_start: u64;
+    path_len: u64;
+}
+
+public data DebugSubjectRecord [copy] {
+    tag: u8;
+    primary_id: u64;
+    claim_id: u64;
+}
+
+public data DebugSiteRecord [copy] {
+    subject: DebugSubjectRecord;
+    span: |loading|::DebugSourceSpan;
+}
+
+public data DebugMapEncodeResult [copy] {
+    status: u8;
+    written_bytes: u64;
+}
+
+public data DebugMapDecodeResult [copy] {
+    status: u8;
+    detail_u16: u16;
+    detail_u8: u8;
+    trailing_bytes: u64;
+    semantic: |loading|::TerminalPsiIdentity;
+    files_written: u64;
+    sites_written: u64;
+    path_bytes_written: u64;
+}
+
+public machine debug_source_file_zero(
+) -> DebugSourceFileRecord {
+    DebugSourceFileRecord {
+        id: 0u32,
+        origin: 0u8,
+        byte_len: 0u64,
+        digest: |loading|::bytes32_zero(),
+        path_start: 0u64,
+        path_len: 0u64
+    }
+}
+
+public machine debug_site_zero(
+) -> DebugSiteRecord {
+    DebugSiteRecord {
+        subject: DebugSubjectRecord { tag: 0u8, primary_id: 0u64, claim_id: 0u64 },
+        span: |loading|::DebugSourceSpan { file: 0u32, start: 0u64, end: 0u64 }
+    }
+}
+
+public machine debug_subject_less_than(
+    left: DebugSubjectRecord,
+    right: DebugSubjectRecord
+) -> bool {
+    transition {
+        left.tag != right.tag -> left.tag < right.tag,
+        left.primary_id != right.primary_id -> left.primary_id < right.primary_id,
+        left.tag == |loading|::DEBUG_SUBJECT_CLAIM -> left.claim_id < right.claim_id,
+        _ -> false
+    }
+}
+
+machine debug_subject_valid(
+    subject: DebugSubjectRecord
+) -> u8 {
+    transition {
+        !|loading|::debug_subject_tag_valid(subject.tag) -> DEBUG_MAP_ERR_INVALID_SUBJECT_TAG,
+        subject.primary_id == 0u64 -> DEBUG_MAP_ERR_ZERO_SUBJECT_ID,
+        subject.tag == |loading|::DEBUG_SUBJECT_CLAIM && subject.claim_id == 0u64 -> DEBUG_MAP_ERR_ZERO_SUBJECT_ID,
+        _ -> DEBUG_MAP_OK
+    }
+}
+
+machine find_file_record(
+    files: @[DebugSourceFileRecord],
+    target_id: u32
+) -> |loading|::DebugFileLookupResult {
+    search_loop(files, target_id, 0u64, files.length)
+
+    machine search_loop(
+        files: @[DebugSourceFileRecord],
+        target_id: u32,
+        low_index: u64,
+        remaining_span: u64
+    ) -> |loading|::DebugFileLookupResult
+        requires low_index <= files.length && remaining_span <= files.length - low_index
+        terminates by remaining_span
+    {
+        transition remaining_span > 0u64 {
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= files.length - low_index {
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        transition mid_index < files.length {
+                            true -> {
+                                let mid_id: u32 = files[mid_index].id;
+                                match mid_id == target_id {
+                                    true -> |loading|::DebugFileLookupResult { found: true, index: mid_index },
+                                    _ ->
+                                        match mid_id < target_id {
+                                            true -> {
+                                                let consumed_span: u64 = half_span + 1u64;
+                                                let right_span: u64 = remaining_span - consumed_span;
+                                                search_loop(files, target_id, mid_index + 1u64, right_span)
+                                            },
+                                            _ -> search_loop(files, target_id, low_index, half_span)
+                                        }
+                                }
+                            },
+                            _ -> |loading|::DebugFileLookupResult { found: false, index: 0u64 }
+                        }
+                    },
+                    _ -> |loading|::DebugFileLookupResult { found: false, index: 0u64 }
+                }
+            },
+            _ -> |loading|::DebugFileLookupResult { found: false, index: 0u64 }
+        }
+    }
+}
+
+machine validate_file_records(
+    files: @[DebugSourceFileRecord],
+    path_pool: @[u8]
+) -> u8 {
+    check_loop(files, path_pool, 0u64, 0u32)
+
+    machine check_loop(
+        files: @[DebugSourceFileRecord],
+        path_pool: @[u8],
+        file_index: u64,
+        prev_id: u32
+    ) -> u8
+        requires file_index <= files.length
+        terminates by files.length - file_index
+    {
+        transition file_index < files.length {
+            true -> {
+                let file: DebugSourceFileRecord = files[file_index];
+                transition {
+                    file.id == 0u32 -> DEBUG_MAP_ERR_ZERO_FILE_ID,
+                    file_index > 0u64 && file.id <= prev_id -> DEBUG_MAP_ERR_NON_CANONICAL_FILES,
+                    !|loading|::debug_origin_tag_valid(file.origin) -> DEBUG_MAP_ERR_INVALID_ORIGIN_TAG,
+                    file.path_start > path_pool.length || file.path_len > path_pool.length - file.path_start -> DEBUG_MAP_ERR_INVALID_UTF8_PATH,
+                    !|records|::is_valid_utf8_slice(@path_pool[file.path_start..(file.path_start + file.path_len)]) -> DEBUG_MAP_ERR_INVALID_UTF8_PATH,
+                    _ -> check_loop(files, path_pool, file_index + 1u64, file.id)
+                }
+            },
+            _ -> DEBUG_MAP_OK
+        }
+    }
+}
+
+machine validate_site_records(
+    files: @[DebugSourceFileRecord],
+    sites: @[DebugSiteRecord]
+) -> u8 {
+    let empty_subject: DebugSubjectRecord = DebugSubjectRecord { tag: 0u8, primary_id: 0u64, claim_id: 0u64 };
+    check_loop(files, sites, 0u64, empty_subject)
+
+    machine check_loop(
+        files: @[DebugSourceFileRecord],
+        sites: @[DebugSiteRecord],
+        site_index: u64,
+        prev_subject: DebugSubjectRecord
+    ) -> u8
+        requires site_index <= sites.length
+        terminates by sites.length - site_index
+    {
+        transition site_index < sites.length {
+            true -> {
+                let site: DebugSiteRecord = sites[site_index];
+                let subject_status: u8 = debug_subject_valid(site.subject);
+                transition {
+                    subject_status != DEBUG_MAP_OK -> subject_status,
+                    site_index > 0u64 && !debug_subject_less_than(prev_subject, site.subject) -> DEBUG_MAP_ERR_NON_CANONICAL_SITES,
+                    site.span.file == 0u32 -> DEBUG_MAP_ERR_ZERO_FILE_ID,
+                    _ -> {
+                        let lookup: |loading|::DebugFileLookupResult = find_file_record(files, site.span.file);
+                        transition {
+                            !lookup.found || lookup.index >= files.length -> DEBUG_MAP_ERR_UNKNOWN_FILE,
+                            site.span.start > site.span.end || site.span.end > files[lookup.index].byte_len -> DEBUG_MAP_ERR_INVALID_SPAN,
+                            _ -> check_loop(files, sites, site_index + 1u64, site.subject)
+                        }
+                    }
+                }
+            },
+            _ -> DEBUG_MAP_OK
+        }
+    }
+}
+
+public machine encode_debug_map(
+    semantic: |loading|::TerminalPsiIdentity,
+    files: @[DebugSourceFileRecord],
+    path_pool: @[u8],
+    sites: @[DebugSiteRecord],
+    out: @mutable [u8]
+) -> DebugMapEncodeResult {
+    let file_status: u8 = validate_file_records(files, path_pool);
+    let site_status: u8 = match file_status == DEBUG_MAP_OK {
+        true -> validate_site_records(files, sites),
+        _ -> file_status
+    };
+    transition {
+        semantic.vocabulary_marker != |loading|::CURRENT_VOCABULARY_MARKER ->
+            DebugMapEncodeResult {
+                status: DEBUG_MAP_ERR_UNSUPPORTED_VOCABULARY,
+                written_bytes: 0u64
+            },
+        site_status != DEBUG_MAP_OK -> DebugMapEncodeResult { status: site_status, written_bytes: 0u64 },
+        files.length > |records|::U32_MAX_U64 || sites.length > |records|::U32_MAX_U64 ->
+            DebugMapEncodeResult { status: DEBUG_MAP_ERR_OUTPUT_TOO_SMALL, written_bytes: 0u64 },
+        _ -> {
+            mutable writer: |records|::WireWriter = |records|::writer_new();
+            let header_ok: bool = |records|::write_bytes(@mutable writer, out, @DEBUG_MAP_MAGIC[..]) == |err|::CODEC_OK && |records|::write_u16(
+                @mutable writer,
+                out,
+                |loading|::DEBUG_MAP_FORMAT_MARKER
+            ) == |err|::CODEC_OK && |records|::write_u16(@mutable writer, out, semantic.vocabulary_marker) == |err|::CODEC_OK && |records|::write_bytes(
+                @mutable writer,
+                out,
+                @semantic.program_fingerprint[..]
+            ) == |err|::CODEC_OK && |records|::write_len(@mutable writer, out, files.length) == |err|::CODEC_OK;
+            transition !header_ok {
+                true -> DebugMapEncodeResult { status: DEBUG_MAP_ERR_OUTPUT_TOO_SMALL, written_bytes: 0u64 },
+                _ -> {
+                    let files_ok: bool = write_files(@mutable writer, out, files, path_pool, 0u64);
+                    transition !files_ok || |records|::write_len(@mutable writer, out, sites.length) != |err|::CODEC_OK {
+                        true -> DebugMapEncodeResult { status: DEBUG_MAP_ERR_OUTPUT_TOO_SMALL, written_bytes: 0u64 },
+                        _ -> {
+                            let sites_ok: bool = write_sites(@mutable writer, out, sites, 0u64);
+                            match sites_ok {
+                                true -> DebugMapEncodeResult { status: DEBUG_MAP_OK, written_bytes: writer.offset },
+                                _ -> DebugMapEncodeResult { status: DEBUG_MAP_ERR_OUTPUT_TOO_SMALL, written_bytes: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_files(
+        writer: @mutable |records|::WireWriter,
+        out: @mutable [u8],
+        files: @[DebugSourceFileRecord],
+        path_pool: @[u8],
+        file_index: u64
+    ) -> bool
+        requires file_index <= files.length
+        terminates by files.length - file_index
+    {
+        transition file_index < files.length {
+            true -> {
+                let file: DebugSourceFileRecord = files[file_index];
+                transition file.path_start <= path_pool.length && file.path_len <= path_pool.length - file.path_start {
+                    true -> {
+                        let path_slice: @[u8] = @path_pool[file.path_start..(file.path_start + file.path_len)];
+                        let row_ok: bool = |records|::write_u32(writer, out, file.id) == |err|::CODEC_OK && |records|::write_u8(writer, out, file.origin) == |err|::CODEC_OK
+                            && |records|::write_u64(writer, out, file.byte_len) == |err|::CODEC_OK && |records|::write_bytes(writer, out, @file.digest[..]) == |err|::CODEC_OK
+                            && |records|::write_len(writer, out, path_slice.length) == |err|::CODEC_OK && |records|::write_bytes(writer, out, path_slice) == |err|::CODEC_OK;
+                        match row_ok {
+                            true -> write_files(writer, out, files, path_pool, file_index + 1u64),
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine write_sites(
+        writer: @mutable |records|::WireWriter,
+        out: @mutable [u8],
+        sites: @[DebugSiteRecord],
+        site_index: u64
+    ) -> bool
+        requires site_index <= sites.length
+        terminates by sites.length - site_index
+    {
+        transition site_index < sites.length {
+            true -> {
+                let site: DebugSiteRecord = sites[site_index];
+                let subject_ok: bool = |records|::write_u8(writer, out, site.subject.tag) == |err|::CODEC_OK && |records|::write_u64(
+                    writer,
+                    out,
+                    site.subject.primary_id
+                ) == |err|::CODEC_OK && (site.subject.tag != |loading|::DEBUG_SUBJECT_CLAIM || |records|::write_u64(writer, out, site.subject.claim_id) == |err|::CODEC_OK);
+                let span_ok: bool = subject_ok && |records|::write_u32(writer, out, site.span.file) == |err|::CODEC_OK && |records|::write_u64(
+                    writer,
+                    out,
+                    site.span.start
+                ) == |err|::CODEC_OK && |records|::write_u64(writer, out, site.span.end) == |err|::CODEC_OK;
+                match span_ok {
+                    true -> write_sites(writer, out, sites, site_index + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine decode_err_result(
+    status: u8,
+    detail_u16: u16,
+    detail_u8: u8,
+    trailing_bytes: u64
+) -> DebugMapDecodeResult {
+    DebugMapDecodeResult {
+        status: status,
+        detail_u16: detail_u16,
+        detail_u8: detail_u8,
+        trailing_bytes: trailing_bytes,
+        semantic: |loading|::TerminalPsiIdentity {
+            vocabulary_marker: 0u16,
+            program_fingerprint: |loading|::bytes32_zero()
+        },
+        files_written: 0u64,
+        sites_written: 0u64,
+        path_bytes_written: 0u64
+    }
+}
+
+machine copy_bytes_slice(
+    dst: @mutable [u8],
+    dst_start: u64,
+    src: @[u8],
+    byte_index: u64
+)
+    requires dst_start <= dst.length && src.length <= dst.length - dst_start && byte_index <= src.length
+    terminates by src.length - byte_index
+{
+    transition byte_index < src.length {
+        true -> {
+            dst[dst_start + byte_index] = src[byte_index];
+            copy_bytes_slice(dst, dst_start, src, byte_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine read_fixed32(
+    src: @[u8],
+    start: u64
+) -> [u8; 32]
+    requires start <= src.length && src.length - start >= 32u64
+{
+    mutable out: [u8; 32] = |loading|::bytes32_zero();
+    copy_loop(@src[start..(start + 32u64)], @mutable out, 0u64);
+    out
+
+    machine copy_loop(
+        slice: @[u8],
+        out: @mutable [u8; 32],
+        byte_index: u64
+    )
+        requires slice.length == 32u64 && byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            true -> {
+                out[byte_index] = slice[byte_index];
+                copy_loop(slice, out, byte_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+data PathCursor [copy] {
+    written: u64;
+}
+
+public machine decode_debug_map(
+    expected_semantic: |loading|::TerminalPsiIdentity,
+    require_semantic_match: bool,
+    encoded: @[u8],
+    files_out: @mutable [DebugSourceFileRecord],
+    path_pool_out: @mutable [u8],
+    sites_out: @mutable [DebugSiteRecord]
+) -> DebugMapDecodeResult {
+    transition encoded.length < DEBUG_MAP_HEADER_BYTES {
+        true -> decode_err_result(DEBUG_MAP_ERR_TRUNCATED, 0u16, 0u8, 0u64),
+        _ -> decode_after_len(expected_semantic, require_semantic_match, encoded, files_out, path_pool_out, sites_out)
+    }
+
+    machine decode_after_len(
+        expected_semantic: |loading|::TerminalPsiIdentity,
+        require_semantic_match: bool,
+        encoded: @[u8],
+        files_out: @mutable [DebugSourceFileRecord],
+        path_pool_out: @mutable [u8],
+        sites_out: @mutable [DebugSiteRecord]
+    ) -> DebugMapDecodeResult
+        requires encoded.length >= DEBUG_MAP_HEADER_BYTES
+    {
+        let magic_ok: bool = encoded[0u64] == DEBUG_MAP_MAGIC[0] && encoded[1u64] == DEBUG_MAP_MAGIC[1] && encoded[2u64] == DEBUG_MAP_MAGIC[2]
+            && encoded[3u64] == DEBUG_MAP_MAGIC[3] && encoded[4u64] == DEBUG_MAP_MAGIC[4] && encoded[5u64] == DEBUG_MAP_MAGIC[5] && encoded[6u64] == DEBUG_MAP_MAGIC[6]
+            && encoded[7u64] == DEBUG_MAP_MAGIC[7];
+        let format_marker: u16 = |cb|::u16_from_le_bytes(encoded[8u64], encoded[9u64]);
+        let vocab_marker: u16 = |cb|::u16_from_le_bytes(encoded[10u64], encoded[11u64]);
+        let fingerprint: [u8; 32] = read_fixed32(encoded, 12u64);
+        let semantic: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
+            vocabulary_marker: vocab_marker,
+            program_fingerprint: fingerprint
+        };
+        transition {
+            !magic_ok -> decode_err_result(DEBUG_MAP_ERR_INVALID_MAGIC, 0u16, 0u8, 0u64),
+            format_marker != |loading|::DEBUG_MAP_FORMAT_MARKER -> decode_err_result(DEBUG_MAP_ERR_UNSUPPORTED_FORMAT, format_marker, 0u8, 0u64),
+            vocab_marker != |loading|::CURRENT_VOCABULARY_MARKER -> decode_err_result(DEBUG_MAP_ERR_UNSUPPORTED_VOCABULARY, vocab_marker, 0u8, 0u64),
+            _ -> {
+                mutable reader: |records|::WireReader = |records|::WireReader { offset: DEBUG_MAP_HEADER_BYTES };
+                let file_count_res: |records|::ReadU32Result = |records|::read_u32(@mutable reader, encoded);
+                transition file_count_res.status != |err|::CODEC_OK {
+                    true -> decode_err_result(DEBUG_MAP_ERR_TRUNCATED, 0u16, 0u8, 0u64),
+                    _ -> {
+                        let file_count: u64 = file_count_res.value as u64;
+                        let rem_files: u64 = |records|::reader_remaining(@reader, encoded);
+                        transition {
+                            file_count > rem_files / DEBUG_FILE_MIN_WIRE_BYTES -> decode_err_result(DEBUG_MAP_ERR_TRUNCATED, 0u16, 0u8, 0u64),
+                            file_count > files_out.length -> decode_err_result(DEBUG_MAP_ERR_OUTPUT_TOO_SMALL, 0u16, 0u8, 0u64),
+                            _ ->
+                                decode_files_and_sites(
+                                    expected_semantic,
+                                    require_semantic_match,
+                                    semantic,
+                                    @mutable reader,
+                                    encoded,
+                                    file_count,
+                                    files_out,
+                                    path_pool_out,
+                                    sites_out
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine decode_files_and_sites(
+        expected_semantic: |loading|::TerminalPsiIdentity,
+        require_semantic_match: bool,
+        semantic: |loading|::TerminalPsiIdentity,
+        reader: @mutable |records|::WireReader,
+        encoded: @[u8],
+        file_count: u64,
+        files_out: @mutable [DebugSourceFileRecord],
+        path_pool_out: @mutable [u8],
+        sites_out: @mutable [DebugSiteRecord]
+    ) -> DebugMapDecodeResult
+        requires file_count <= files_out.length
+    {
+        mutable path_cursor: PathCursor = PathCursor { written: 0u64 };
+        let files_status: u8 = read_files_loop(reader, encoded, file_count, 0u64, files_out, path_pool_out, @mutable path_cursor);
+        transition files_status != DEBUG_MAP_OK {
+            true -> decode_err_result(files_status, 0u16, 0u8, 0u64),
+            _ -> {
+                let site_count_res: |records|::ReadU32Result = |records|::read_u32(reader, encoded);
+                transition site_count_res.status != |err|::CODEC_OK {
+                    true -> decode_err_result(DEBUG_MAP_ERR_TRUNCATED, 0u16, 0u8, 0u64),
+                    _ -> {
+                        let site_count: u64 = site_count_res.value as u64;
+                        let rem_sites: u64 = |records|::reader_remaining(reader, encoded);
+                        transition {
+                            site_count > rem_sites / DEBUG_SITE_MIN_WIRE_BYTES -> decode_err_result(DEBUG_MAP_ERR_TRUNCATED, 0u16, 0u8, 0u64),
+                            site_count > sites_out.length -> decode_err_result(DEBUG_MAP_ERR_OUTPUT_TOO_SMALL, 0u16, 0u8, 0u64),
+                            _ -> {
+                                let sites_status: u8 = read_sites_loop(reader, encoded, site_count, 0u64, sites_out);
+                                let trailing: u64 = |records|::reader_remaining(reader, encoded);
+                                transition {
+                                    sites_status != DEBUG_MAP_OK -> decode_err_result(sites_status, 0u16, 0u8, 0u64),
+                                    trailing != 0u64 -> decode_err_result(DEBUG_MAP_ERR_TRAILING_BYTES, 0u16, 0u8, trailing),
+                                    require_semantic_match && !|loading|::terminal_psi_identity_eq(semantic, expected_semantic) ->
+                                        decode_err_result(DEBUG_MAP_ERR_SEMANTIC_MISMATCH, 0u16, 0u8, 0u64),
+                                    _ -> {
+                                        let pool_end: u64 = match path_cursor.written <= path_pool_out.length {
+                                            true -> path_cursor.written,
+                                            _ -> path_pool_out.length
+                                        };
+                                        let fv: u8 = validate_file_records(@files_out[0u64..file_count], @path_pool_out[0u64..pool_end]);
+                                        let sv: u8 = match fv == DEBUG_MAP_OK {
+                                            true -> validate_site_records(@files_out[0u64..file_count], @sites_out[0u64..site_count]),
+                                            _ -> fv
+                                        };
+                                        match sv != DEBUG_MAP_OK {
+                                            true -> decode_err_result(sv, 0u16, 0u8, 0u64),
+                                            _ ->
+                                                DebugMapDecodeResult {
+                                                    status: DEBUG_MAP_OK,
+                                                    detail_u16: 0u16,
+                                                    detail_u8: 0u8,
+                                                    trailing_bytes: 0u64,
+                                                    semantic: semantic,
+                                                    files_written: file_count,
+                                                    sites_written: site_count,
+                                                    path_bytes_written: pool_end
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_files_loop(
+        reader: @mutable |records|::WireReader,
+        encoded: @[u8],
+        file_count: u64,
+        file_index: u64,
+        files_out: @mutable [DebugSourceFileRecord],
+        path_pool_out: @mutable [u8],
+        path_cursor: @mutable PathCursor
+    ) -> u8
+        requires file_index <= file_count && file_count <= files_out.length
+        terminates by file_count - file_index
+    {
+        transition file_index < file_count {
+            true -> {
+                let id_res: |records|::ReadU32Result = |records|::read_u32(reader, encoded);
+                let orig_res: |records|::ReadU8Result = |records|::read_u8(reader, encoded);
+                let len_res: |records|::ReadU64Result = |records|::read_u64(reader, encoded);
+                let rem_dig: u64 = |records|::reader_remaining(reader, encoded);
+                transition {
+                    id_res.status != |err|::CODEC_OK || orig_res.status != |err|::CODEC_OK || len_res.status != |err|::CODEC_OK || rem_dig < 32u64 ->
+                        DEBUG_MAP_ERR_TRUNCATED,
+                    id_res.value == 0u32 -> DEBUG_MAP_ERR_ZERO_FILE_ID,
+                    !|loading|::debug_origin_tag_valid(orig_res.value) -> DEBUG_MAP_ERR_INVALID_ORIGIN_TAG,
+                    _ -> {
+                        let dig_start: u64 = reader.offset;
+                        transition dig_start <= encoded.length && encoded.length - dig_start >= 32u64 {
+                            true -> {
+                                let digest: [u8; 32] = read_fixed32(encoded, dig_start);
+                                reader.offset = dig_start + 32u64;
+                                let path_len_res: |records|::ReadU32Result = |records|::read_u32(reader, encoded);
+                                transition path_len_res.status != |err|::CODEC_OK {
+                                    true -> DEBUG_MAP_ERR_TRUNCATED,
+                                    _ -> {
+                                        let path_len: u64 = path_len_res.value as u64;
+                                        let path_src_start: u64 = reader.offset;
+                                        transition path_src_start <= encoded.length && path_len <= encoded.length - path_src_start && path_src_start <= 18446744073709551615u64 - path_len {
+                                            false -> DEBUG_MAP_ERR_TRUNCATED,
+                                            true -> {
+                                                let path_src_end: u64 = path_src_start + path_len;
+                                                transition !|records|::is_valid_utf8_slice(@encoded[path_src_start..path_src_end]) {
+                                                    true -> DEBUG_MAP_ERR_INVALID_UTF8_PATH,
+                                                    _ -> {
+                                                        let dst_start: u64 = path_cursor.written;
+                                                        transition dst_start <= path_pool_out.length && path_len <= path_pool_out.length - dst_start
+                                                                && dst_start <= 18446744073709551615u64 - path_len {
+                                                            false -> DEBUG_MAP_ERR_OUTPUT_TOO_SMALL,
+                                                            true -> {
+                                                                copy_bytes_slice(path_pool_out, dst_start, @encoded[path_src_start..path_src_end], 0u64);
+                                                                path_cursor.written = dst_start + path_len;
+                                                                reader.offset = path_src_end;
+                                                                files_out[file_index] = DebugSourceFileRecord {
+                                                                    id: id_res.value,
+                                                                    origin: orig_res.value,
+                                                                    byte_len: len_res.value,
+                                                                    digest: digest,
+                                                                    path_start: dst_start,
+                                                                    path_len: path_len
+                                                                };
+                                                                read_files_loop(
+                                                                    reader,
+                                                                    encoded,
+                                                                    file_count,
+                                                                    file_index + 1u64,
+                                                                    files_out,
+                                                                    path_pool_out,
+                                                                    path_cursor
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> DEBUG_MAP_ERR_TRUNCATED
+                        }
+                    }
+                }
+            },
+            _ -> DEBUG_MAP_OK
+        }
+    }
+
+    machine read_sites_loop(
+        reader: @mutable |records|::WireReader,
+        encoded: @[u8],
+        site_count: u64,
+        site_index: u64,
+        sites_out: @mutable [DebugSiteRecord]
+    ) -> u8
+        requires site_index <= site_count && site_count <= sites_out.length
+        terminates by site_count - site_index
+    {
+        transition site_index < site_count {
+            true -> {
+                let tag_res: |records|::ReadU8Result = |records|::read_u8(reader, encoded);
+                transition {
+                    tag_res.status != |err|::CODEC_OK -> DEBUG_MAP_ERR_TRUNCATED,
+                    !|loading|::debug_subject_tag_valid(tag_res.value) -> DEBUG_MAP_ERR_INVALID_SUBJECT_TAG,
+                    _ -> {
+                        let id_res: |records|::ReadU64Result = |records|::read_u64(reader, encoded);
+                        transition {
+                            id_res.status != |err|::CODEC_OK -> DEBUG_MAP_ERR_TRUNCATED,
+                            id_res.value == 0u64 -> DEBUG_MAP_ERR_ZERO_SUBJECT_ID,
+                            _ -> {
+                                let claim_res: |records|::ReadU64Result = match tag_res.value == |loading|::DEBUG_SUBJECT_CLAIM {
+                                    true -> |records|::read_u64(reader, encoded),
+                                    _ -> |records|::ReadU64Result { status: |err|::CODEC_OK, value: 0u64 }
+                                };
+                                transition {
+                                    claim_res.status != |err|::CODEC_OK -> DEBUG_MAP_ERR_TRUNCATED,
+                                    tag_res.value == |loading|::DEBUG_SUBJECT_CLAIM && claim_res.value == 0u64 -> DEBUG_MAP_ERR_ZERO_SUBJECT_ID,
+                                    _ -> {
+                                        let file_res: |records|::ReadU32Result = |records|::read_u32(reader, encoded);
+                                        let start_res: |records|::ReadU64Result = |records|::read_u64(reader, encoded);
+                                        let end_res: |records|::ReadU64Result = |records|::read_u64(reader, encoded);
+                                        transition {
+                                            file_res.status != |err|::CODEC_OK || start_res.status != |err|::CODEC_OK || end_res.status != |err|::CODEC_OK ->
+                                                DEBUG_MAP_ERR_TRUNCATED,
+                                            file_res.value == 0u32 -> DEBUG_MAP_ERR_ZERO_FILE_ID,
+                                            _ -> {
+                                                sites_out[site_index] = DebugSiteRecord {
+                                                    subject: DebugSubjectRecord {
+                                                        tag: tag_res.value,
+                                                        primary_id: id_res.value,
+                                                        claim_id: claim_res.value
+                                                    },
+                                                    span: |loading|::DebugSourceSpan {
+                                                        file: file_res.value,
+                                                        start: start_res.value,
+                                                        end: end_res.value
+                                                    }
+                                                };
+                                                read_sites_loop(reader, encoded, site_count, site_index + 1u64, sites_out)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> DEBUG_MAP_OK
+        }
+    }
+}

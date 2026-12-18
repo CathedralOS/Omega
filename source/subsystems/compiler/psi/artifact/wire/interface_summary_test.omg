@@ -508,3 +508,151 @@ public machine test_stage_trust_admission_gates(
     let dig_refused: |sec6|::SummaryAdmissionResult = |sec6|::admit_interface_summary(encoded.header, dig_policy);
     require_true(!dig_refused.admitted && dig_refused.status == |sec6|::ADMIT_ERR_DIGEST_MISMATCH);
 }
+
+public machine test_aligned_machine_summaries_roundtrip_and_refusals(
+    bufs: @mutable InterfaceSummaryTestBufs
+)
+    satisfies InterfaceSummaryTests::run
+    crashes? Trap
+{
+    let semantic: |loading|::TerminalPsiIdentity = sample_semantic(91u8);
+    let content_sha: [u8; 32] = make_fingerprint(92u8);
+    let machines: [|sec6|::MachineSummary; 2] = [
+        |sec6|::MachineSummary {
+            machine_id: 10u64,
+            abi_hash: 0x1122_3344_5566_7788u64,
+            reaches_mask: 0x0000_0000_0000_0005u64,
+            write_frame: 0x0000_0000_0000_0003u64,
+            ret_lo: -128i64,
+            ret_hi: 1024i64,
+            crashes_mask: |sec6|::CRASH_ROUTE_TRAP,
+            flags: |sec6|::MACHINE_FLAG_CAN_RETURN_NORMALLY | |sec6|::MACHINE_FLAG_HAS_CONTRACT | |sec6|::MACHINE_FLAG_HAS_EFFECTS,
+            frame_bytes: 96u32,
+            code_offset: 256u32
+        },
+        |sec6|::MachineSummary {
+            machine_id: 42u64,
+            abi_hash: 0x99aa_bbcc_ddee_ff00u64,
+            reaches_mask: 0u64,
+            write_frame: 0u64,
+            ret_lo: 0i64,
+            ret_hi: 65535i64,
+            crashes_mask: 0u32,
+            flags: |sec6|::MACHINE_FLAG_CAN_RETURN_NORMALLY | |sec6|::MACHINE_FLAG_IS_MATH_ONLY,
+            frame_bytes: 0u32,
+            code_offset: 512u32
+        }
+    ];
+    let expected_len: u64 = |sec6|::encoded_aligned_machine_summaries_len(2u64);
+    require_true(expected_len == 256u64);
+
+    let encoded: |sec6|::AlignedMachineSummaryEncodeResult = |sec6|::encode_aligned_machine_summaries(
+        @mutable bufs.digest_enc,
+        semantic,
+        content_sha,
+        @machines[..],
+        @mutable bufs.section_buf[..]
+    );
+    require_true(encoded.status == |sec6|::SUMMARY_OK && encoded.written_bytes == 256u64);
+    require_true(bufs.section_buf[0u64] == 80u8 && bufs.section_buf[1u64] == 83u8 && bufs.section_buf[2u64] == 73u8 && bufs.section_buf[3u64] == 65u8
+        && bufs.section_buf[4u64] == 76u8 && bufs.section_buf[5u64] == 78u8 && bufs.section_buf[6u64] == 0u8 && bufs.section_buf[7u64] == 0u8);
+    // Verify Rust `#[repr(C)]` field layout: `abi_hash` sits at offset 40..48 inside the 64-byte row.
+    let row0_abi: u64 = |cb|::u64_from_le_bytes(
+        bufs.section_buf[168u64],
+        bufs.section_buf[169u64],
+        bufs.section_buf[170u64],
+        bufs.section_buf[171u64],
+        bufs.section_buf[172u64],
+        bufs.section_buf[173u64],
+        bufs.section_buf[174u64],
+        bufs.section_buf[175u64]
+    );
+    require_true(row0_abi == 0x1122_3344_5566_7788u64);
+
+    mutable acct: |loading|::LoadAccount = |loading|::LoadAccount { limit: 4096u64, used: 0u64 };
+    let decoded: |sec6|::AlignedMachineSummaryDecodeResult = |sec6|::decode_aligned_machine_summaries(
+        @mutable bufs.digest_enc,
+        @bufs.section_buf[0u64..256u64],
+        @mutable acct,
+        @mutable bufs.machines_out[..]
+    );
+    require_true(decoded.status == |sec6|::SUMMARY_OK && decoded.machines_written == 2u64);
+    require_true(decoded.header.machine_count == 2u32 && decoded.header.table_byte_len == 128u64);
+    require_true(bufs.machines_out[0u64].machine_id == 10u64 && bufs.machines_out[0u64].abi_hash == 0x1122_3344_5566_7788u64);
+    require_true((bufs.machines_out[0u64].flags & |sec6|::MACHINE_FLAG_HAS_CONTRACT) != 0u32);
+    require_true((bufs.machines_out[0u64].flags & |sec6|::MACHINE_FLAG_HAS_EFFECTS) != 0u32);
+    require_true(bufs.machines_out[1u64].machine_id == 42u64 && bufs.machines_out[1u64].code_offset == 512u32);
+
+    // Explicit host trust admission gates.
+    let untrusted: |sec6|::SummaryAdmissionResult = |sec6|::admit_aligned_machine_summaries(
+        decoded.header,
+        |sec6|::HostSummaryTrustPolicy {
+            host_explicitly_trusts_producer: false,
+            expected_semantic: semantic,
+            expected_package_id: 0u64,
+            require_abi_match: true,
+            expected_abi_hash: encoded.header.abi_hash,
+            require_exact_section_digest: false,
+            expected_section_digest: |loading|::bytes32_zero()
+        }
+    );
+    require_true(!untrusted.admitted && untrusted.status == |sec6|::ADMIT_ERR_UNTRUSTED_PRODUCER);
+
+    let trusted: |sec6|::SummaryAdmissionResult = |sec6|::admit_aligned_machine_summaries(
+        decoded.header,
+        |sec6|::HostSummaryTrustPolicy {
+            host_explicitly_trusts_producer: true,
+            expected_semantic: semantic,
+            expected_package_id: 0u64,
+            require_abi_match: true,
+            expected_abi_hash: encoded.header.abi_hash,
+            require_exact_section_digest: false,
+            expected_section_digest: |loading|::bytes32_zero()
+        }
+    );
+    require_true(trusted.admitted && trusted.status == |sec6|::ADMIT_OK);
+
+    // Non-zero reserved byte must refuse with INVALID_ALIGNED_HEADER.
+    bufs.section_buf[120u64] = 1u8;
+    mutable acct_res: |loading|::LoadAccount = |loading|::LoadAccount { limit: 4096u64, used: 0u64 };
+    let bad_res: |sec6|::AlignedMachineSummaryDecodeResult = |sec6|::decode_aligned_machine_summaries(
+        @mutable bufs.digest_enc,
+        @bufs.section_buf[0u64..256u64],
+        @mutable acct_res,
+        @mutable bufs.machines_out[..]
+    );
+    require_true(bad_res.status == |sec6|::SUMMARY_ERR_INVALID_ALIGNED_HEADER);
+    bufs.section_buf[120u64] = 0u8;
+
+    // Corrupted table byte must refuse with ABI_HASH_MISMATCH.
+    bufs.section_buf[128u64] = bufs.section_buf[128u64] ^ 1u8;
+    mutable acct_abi: |loading|::LoadAccount = |loading|::LoadAccount { limit: 4096u64, used: 0u64 };
+    let bad_abi: |sec6|::AlignedMachineSummaryDecodeResult = |sec6|::decode_aligned_machine_summaries(
+        @mutable bufs.digest_enc,
+        @bufs.section_buf[0u64..256u64],
+        @mutable acct_abi,
+        @mutable bufs.machines_out[..]
+    );
+    require_true(bad_abi.status == |sec6|::SUMMARY_ERR_ABI_HASH_MISMATCH);
+    bufs.section_buf[128u64] = bufs.section_buf[128u64] ^ 1u8;
+
+    // Trailing byte must refuse.
+    mutable acct_trail: |loading|::LoadAccount = |loading|::LoadAccount { limit: 4096u64, used: 0u64 };
+    let bad_trail: |sec6|::AlignedMachineSummaryDecodeResult = |sec6|::decode_aligned_machine_summaries(
+        @mutable bufs.digest_enc,
+        @bufs.section_buf[0u64..257u64],
+        @mutable acct_trail,
+        @mutable bufs.machines_out[..]
+    );
+    require_true(bad_trail.status == |sec6|::SUMMARY_ERR_TRAILING_BYTES);
+
+    // Truncated input must refuse.
+    mutable acct_trunc: |loading|::LoadAccount = |loading|::LoadAccount { limit: 4096u64, used: 0u64 };
+    let bad_trunc: |sec6|::AlignedMachineSummaryDecodeResult = |sec6|::decode_aligned_machine_summaries(
+        @mutable bufs.digest_enc,
+        @bufs.section_buf[0u64..200u64],
+        @mutable acct_trunc,
+        @mutable bufs.machines_out[..]
+    );
+    require_true(bad_trunc.status == |sec6|::SUMMARY_ERR_TRUNCATED);
+}

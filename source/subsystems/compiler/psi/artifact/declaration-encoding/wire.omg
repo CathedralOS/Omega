@@ -518,7 +518,7 @@ public machine read_bounded_count(
     }
 }
 
-machine is_valid_utf8_slice(
+public machine is_valid_utf8_slice(
     bytes: @[u8]
 ) -> bool {
     scan(bytes, 0u64)
