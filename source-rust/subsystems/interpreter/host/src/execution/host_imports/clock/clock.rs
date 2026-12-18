@@ -191,10 +191,14 @@ pub(super) struct ClockImport {
 }
 
 impl ClockImport {
-    // A timer poll can neither wait on a descriptor nor request an
-    // indefinite delay. Other clock operations need separate review.
-    pub(super) fn is_timer_poll(&self) -> bool {
-        matches!(self.operation, ClockOperation::Poll)
+    // A timer poll or finite Windows Sleep can neither wait on a descriptor
+    // nor request an indefinite delay, and refuses a busy clock. Other clock
+    // operations need separate review.
+    pub(super) fn is_timer_wait(&self) -> bool {
+        matches!(
+            self.operation,
+            ClockOperation::Poll | ClockOperation::WindowsSleep
+        )
     }
 
     pub(super) fn admit(
@@ -311,6 +315,20 @@ fn wait(
     Ok(result)
 }
 
+fn wait_timer(
+    clock: &Arc<Mutex<TerminalClockEnvironment>>,
+    signature: &TerminalImportSignature,
+    nanoseconds: u64,
+) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+    // Never park this invocation behind another clock user.
+    let mut clock = clock
+        .try_lock()
+        .map_err(|_| TerminalEffectRejection::new("timer clock is unavailable"))?;
+    let result = status_result(signature, 0)?;
+    clock.wait(nanoseconds)?;
+    Ok(result)
+}
+
 // A snapshot is private modeled time. Live time serves contained execution
 // only under a wait ceiling the host granted.
 import_signature_via_clone!(ClockImport, contained: |adapter| adapter
@@ -419,7 +437,7 @@ impl TerminalEffectHandler for ClockImport {
                 else {
                     return Err(invalid());
                 };
-                wait(
+                wait_timer(
                     &self.clock,
                     &self.signature,
                     windows::sleep_nanoseconds(*milliseconds)?,
@@ -443,15 +461,11 @@ impl TerminalEffectHandler for ClockImport {
                 else {
                     return Err(invalid());
                 };
-                let nanoseconds = timer_duration(*count, *milliseconds)?;
-                // Never park this invocation behind another clock user.
-                let mut clock = self
-                    .clock
-                    .try_lock()
-                    .map_err(|_| TerminalEffectRejection::new("timer clock is unavailable"))?;
-                let result = status_result(&self.signature, 0)?;
-                clock.wait(nanoseconds)?;
-                Ok(result)
+                wait_timer(
+                    &self.clock,
+                    &self.signature,
+                    timer_duration(*count, *milliseconds)?,
+                )
             }
         }
     }
@@ -575,5 +589,59 @@ mod tests {
             })
             .serves_contained_execution()
         );
+    }
+
+    #[test]
+    fn windows_sleep_and_poll_are_the_only_serial_timer_waits() {
+        let unsigned = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let make = |namespace, operation| ClockImport {
+            signature: signature(unsigned),
+            namespace,
+            operation,
+            clock: Arc::new(Mutex::new(TerminalClockEnvironment::Snapshot(
+                TerminalClockSnapshot {
+                    monotonic_nanoseconds: 0,
+                    unix_nanoseconds: 0,
+                },
+            ))),
+        };
+        assert!(make(ClockNamespace::Linux, ClockOperation::Poll).is_timer_wait());
+        assert!(make(ClockNamespace::Windows, ClockOperation::WindowsSleep).is_timer_wait());
+        assert!(!make(ClockNamespace::Darwin, ClockOperation::Read).is_timer_wait());
+        assert!(
+            !make(
+                ClockNamespace::Windows,
+                ClockOperation::WindowsWord(windows::WindowsWord::Counter),
+            )
+            .is_timer_wait()
+        );
+    }
+
+    #[test]
+    fn timer_wait_advances_snapshot_and_refuses_busy_clock() {
+        let unsigned = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let sig = signature(unsigned);
+        let clock = Arc::new(Mutex::new(TerminalClockEnvironment::Snapshot(
+            TerminalClockSnapshot {
+                monotonic_nanoseconds: 10,
+                unix_nanoseconds: 20,
+            },
+        )));
+        assert_eq!(
+            wait_timer(&clock, &sig, windows::sleep_nanoseconds(5).unwrap()),
+            Ok(TerminalEffectResult::Unit)
+        );
+        {
+            let guard = clock.lock().unwrap();
+            assert!(matches!(
+                *guard,
+                TerminalClockEnvironment::Snapshot(TerminalClockSnapshot {
+                    monotonic_nanoseconds: 5_000_010,
+                    unix_nanoseconds: 5_000_020,
+                })
+            ));
+            let busy = wait_timer(&clock, &sig, windows::sleep_nanoseconds(1).unwrap());
+            assert!(busy.is_err());
+        }
     }
 }
