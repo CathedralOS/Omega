@@ -2633,6 +2633,29 @@ machine accept_child(
                                         |scope|::Step::Capacity -> fail_child(command, name, "nested dependencies exceed hosted storage"),
                                         |scope|::Step::Invalid -> fail_child(command, name, "invalid nested package return"),
                                         |scope|::Step::Entered -> {
+                                            match child.execution.dependencies.host.roots.deferred_count != 0 {
+                                                true -> {
+                                                    let import_count: u64 = child.frontend_workspace.parsed.roots.import_count;
+                                                    let member_count: u64 = child.frontend_workspace.parsed.roots.used as u64;
+                                                    let annotated: bool = child.inputs.source_length <= child.inputs.pool.length && child.frontend_workspace.parsed.roots.tables.text.count == 1
+                                                        && import_count <= child.frontend_workspace.parsed.roots.imports.length && member_count <= child.frontend_workspace.parsed.roots.members.length
+                                                        && |packages|::annotate_deferred_ceilings(
+                                                        @mutable child.query.inputs.packages.ceilings,
+                                                        @child.inputs.pool[..child.inputs.source_length],
+                                                        0u64,
+                                                        child.frontend_workspace.parsed.roots.tables.text.sources[0].generation,
+                                                        @child.frontend_workspace.parsed.roots.imports[..import_count],
+                                                        @child.frontend_workspace.parsed.roots.members[..member_count]
+                                                    );
+                                                    match !annotated {
+                                                        true -> {
+                                                            child.query.inputs.packages.requires_admission = true;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
                                             transition |scope|::project(@child.scopes, @mutable child.nested) {
                                                 false -> fail_child(command, path, "invalid nested dependency registrations"),
                                                 true -> true
@@ -3268,6 +3291,29 @@ public machine prepare_application(
                         @mutable product.planning.validated
                     ),
                 false -> |packages|::Status::Unavailable
+            };
+            match closure_status in |packages|::Status::Closed && child.query.inputs.packages.ceilings.deferred_count != 0 {
+                true -> {
+                    let import_count: u64 = parsed.roots.import_count;
+                    let member_count: u64 = parsed.roots.used as u64;
+                    let annotated_root: bool = inputs.source_length <= inputs.pool.length && parsed.roots.tables.text.count == 1 && import_count <= parsed.roots.imports.length
+                        && member_count <= parsed.roots.members.length && |packages|::annotate_deferred_ceilings(
+                        @mutable child.query.inputs.packages.ceilings,
+                        @inputs.pool[..inputs.source_length],
+                        0u64,
+                        parsed.roots.tables.text.sources[0].generation,
+                        @parsed.roots.imports[..import_count],
+                        @parsed.roots.members[..member_count]
+                    );
+                    let resolved_deferred: bool = annotated_root && |packages|::resolve_deferred_ceilings(@mutable child.query.inputs.packages);
+                    match !resolved_deferred {
+                        true -> {
+                            child.query.inputs.packages.requires_admission = true;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
             };
             // Only a closed ordinary registration graph may supply
             // dependency roots during the selected Product's capture.

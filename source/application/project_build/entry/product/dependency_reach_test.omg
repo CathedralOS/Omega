@@ -106,6 +106,9 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
     graph.ceilings.services[1].alias_offset = 4;
     graph.ceilings.count = 2;
     graph.ceilings.bound = 2;
+    graph.ceilings.deferred_count = 1;
+    expect(|reach|::check(@graph, true, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
+    graph.ceilings.deferred_count = 0;
     expect(|reach|::check(@graph, true, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     // Only a reached body needs a backing. The checked graph already
     // contains the selected body edge, including its service use.

@@ -46,7 +46,7 @@ public machine check(
     transition {
         !verdict.admitted || verdict.checked_machine_count != program.machine_count || (registered && !|packages|::readable(closure)) -> Result::Unresolved,
         entry == 0 || entry > count || count > walk.queue.length || length > verdict.calls.edges.length -> Result::Unresolved,
-        registered && (closure.ceilings.count > closure.ceilings.services.length || closure.ceilings.count != closure.ceilings.bound || closure.ceilings.used > closure.ceilings.names.length) ->
+        registered && (closure.ceilings.count > closure.ceilings.services.length || closure.ceilings.count != closure.ceilings.bound || closure.ceilings.deferred_count != 0 || closure.ceilings.used > closure.ceilings.names.length) ->
             Result::Unresolved,
         program.boundary_provider_selection_count > program.boundary_provider_selections.length || program.native_binding_count > program.native_bindings.length || program.requirement_count > program.requirement_members.length ->
             Result::Unresolved,

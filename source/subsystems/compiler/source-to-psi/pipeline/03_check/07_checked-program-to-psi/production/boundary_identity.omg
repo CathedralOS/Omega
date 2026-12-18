@@ -66,6 +66,49 @@ public machine encode_service(
     package_application(input, first, key, true)
 }
 
+public machine format_service_identity(
+    key: @[u8; 32],
+    path: @[u8],
+    output: @mutable [u8],
+    position: u64
+) -> u64 {
+    transition path.length == 0 || position > output.length {
+        true -> 0,
+        false -> {
+            mutable declaration: Text;
+            declaration.writer = |encoding|::start();
+            |encoding|::nominal(@mutable declaration.bytes[..], @mutable declaration.writer, key, path);
+            mutable application: Text;
+            trait_application(text(@declaration), @mutable application);
+            let encoded: @[u8] = text(@application);
+            transition !declaration.writer.ok || !application.writer.ok || encoded.length == 0 || encoded.length > output.length - position {
+                true -> 0,
+                false -> {
+                    copy_bytes(@mutable output[position..position + encoded.length], encoded, 0);
+                    encoded.length
+                }
+            }
+        }
+    }
+
+    machine copy_bytes(
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
+    )
+        requires index <= source.length && destination.length == source.length
+        terminates by source.length - index
+    {
+        transition index < source.length {
+            true -> {
+                destination[index] = source[index];
+                copy_bytes(destination, source, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine encode_storage(
     input: @mutable |codec|::CanonicalPublishInput,
     first: u64,
