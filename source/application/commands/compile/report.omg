@@ -1,6 +1,7 @@
-// Native publication evidence from the same successful target rows used by
-// compile_batch. Do not infer an executable from the working directory or
-// reopen an image after releasing its directory lease.
+// Compile report evidence from the same successful target rows used by
+// compile_batch across native, check, and portable Psi modes. Do not infer an
+// executable from the working directory or reopen an image after releasing its
+// directory lease.
 use project_build/build_directory.omg as output;
 use project_build/build_lease.omg as files;
 use {backend_target}/target_profile.omg as profile;
@@ -19,7 +20,11 @@ use {system}/stderr.omg as err;
 
 public machine write(
     index: u64,
+    entry: @[u8],
     rows: @[|output|::Directory],
+    portable_manifest: @[u8],
+    floor_only: bool,
+    verify: bool,
     windows: bool
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
@@ -31,7 +36,7 @@ public machine write(
         |argv|::ArgumentRead::Ok { length } -> {
             transition length > 0 && length <= buffer.length {
                 false -> refused(""),
-                true -> blocks? write_path(@buffer[..length], rows, windows)
+                true -> blocks? write_path(@buffer[..length], entry, rows, portable_manifest, floor_only, verify, windows)
             }
         },
         _ -> refused("")
@@ -65,7 +70,11 @@ machine report_error(
 
 machine write_path(
     path: @[u8],
+    entry: @[u8],
     rows: @[|output|::Directory],
+    portable_manifest: @[u8],
+    floor_only: bool,
+    verify: bool,
     windows: bool
 ) -> bool
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
@@ -78,7 +87,7 @@ machine write_path(
         parts.parent_end != 0 && !(blocks? |output|::ensure_parent(@path[..parts.parent_end])) -> refused(path),
         _ -> {
             transition |bytes|::no_nul(path) {
-                true -> blocks? publish(path, rows, windows),
+                true -> blocks? publish(path, entry, rows, portable_manifest, floor_only, verify, windows),
                 false -> refused(path)
             }
         }
@@ -87,7 +96,11 @@ machine write_path(
 
 machine publish(
     path: @[u8],
+    entry: @[u8],
     rows: @[|output|::Directory],
+    portable_manifest: @[u8],
+    floor_only: bool,
+    verify: bool,
     windows: bool
 ) -> bool
     reaches |process|::StandardError + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
@@ -98,7 +111,7 @@ machine publish(
     transition blocks? |fs|::Filesystem::create(path as + |paths|::Path) {
         |fs|::OpenResult::Error { kind } -> report_error(path, |errors|::message(kind, "could not write file")),
         |fs|::OpenResult::Ok { file } -> {
-            let written: bool = blocks? write_rows(file, rows, windows, 0);
+            let written: bool = blocks? write_rows(file, entry, rows, portable_manifest, floor_only, verify, windows, 0);
             let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
             match written && closed in |fs|::UnitResult::Ok {
                 true -> true,
@@ -110,7 +123,11 @@ machine publish(
 
 machine write_rows(
     file: |fs|::File,
+    entry: @[u8],
     rows: @[|output|::Directory],
+    portable_manifest: @[u8],
+    floor_only: bool,
+    verify: bool,
     windows: bool,
     index: u64
 ) -> bool
@@ -122,8 +139,8 @@ machine write_rows(
     transition index == rows.length {
         true -> true,
         false -> {
-            transition blocks? write_row(file, @rows[index], windows) {
-                true -> blocks? write_rows(file, rows, windows, index + 1),
+            transition blocks? write_row(file, entry, @rows[index], portable_manifest, floor_only, verify, windows) {
+                true -> blocks? write_rows(file, entry, rows, portable_manifest, floor_only, verify, windows, index + 1),
                 false -> false
             }
         }
@@ -132,7 +149,11 @@ machine write_rows(
 
 machine write_row(
     file: |fs|::File,
+    entry: @[u8],
     row: @|output|::Directory,
+    portable_manifest: @[u8],
+    floor_only: bool,
+    verify: bool,
     windows: bool
 ) -> bool
     reaches |auth|::FilesystemContentWrite
@@ -145,7 +166,120 @@ machine write_row(
                 true -> blocks? write_native(file, @row.storage[..directory_end], row.target, windows),
                 false -> false
             },
+        |output|::Destination::Check -> blocks? write_check(file, entry, row.target, floor_only, verify),
+        |output|::Destination::Psi { length } ->
+            match length > 0 && length <= row.storage.length {
+                true -> blocks? write_psi(file, entry, @row.storage[..length], row.target, portable_manifest),
+                false -> false
+            },
         _ -> false
+    }
+}
+
+machine write_check(
+    file: |fs|::File,
+    entry: @[u8],
+    target: u8,
+    floor_only: bool,
+    verify: bool
+) -> bool
+    reaches |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    let target_name: @[u8] = |profile|::profile_target_name(target);
+    transition target_name.length <= 128 && entry.length <= 4096 {
+        false -> false,
+        true -> {
+            mutable text: [u8; 4608];
+            let a: u64 = |src|::append_bytes(@mutable text[..], 0, "validation subject: ");
+            let b: u64 = |src|::append_bytes(@mutable text[..], a, entry);
+            let c: u64 = |src|::append_bytes(@mutable text[..], b, "\nproduct: check\ntarget: ");
+            let d: u64 = |src|::append_bytes(@mutable text[..], c, target_name);
+            let e: u64 = match floor_only {
+                true -> |src|::append_bytes(@mutable text[..], d, "\ndischarge-mode: floor-only"),
+                false -> d
+            };
+            let f: u64 = match verify {
+                true -> |src|::append_bytes(@mutable text[..], e, "\nsource-verification: locked"),
+                false -> e
+            };
+            let g: u64 = |src|::append_bytes(@mutable text[..], f, "\ncompiled source from ");
+            let h: u64 = |src|::append_bytes(@mutable text[..], g, entry);
+            let length: u64 = |src|::append_bytes(@mutable text[..], h, "; wrote_output=false\n");
+            transition length < text.length {
+                true -> blocks? |files|::write_all(file, @text[..length], 0),
+                false -> false
+            }
+        }
+    }
+}
+
+machine append_hex_digest(
+    text: @mutable [u8],
+    start: u64,
+    digest: @[u8],
+    index: u64
+) -> u64
+    requires start <= text.length
+    requires index <= digest.length
+    ensures result <= text.length
+    terminates by digest.length - index
+{
+    transition index == digest.length || start + 2 > text.length {
+        true -> start,
+        false -> {
+            let digits: @[u8] = "0123456789abcdef";
+            let byte: u64 = digest[index] as u64;
+            let high: u64 = byte / 16;
+            let low: u64 = byte % 16;
+            match high < digits.length && low < digits.length {
+                true -> {
+                    text[start] = digits[high];
+                    text[start + 1] = digits[low];
+                    append_hex_digest(text, start + 2, digest, index + 1)
+                },
+                false -> start
+            }
+        }
+    }
+}
+
+machine write_psi(
+    file: |fs|::File,
+    entry: @[u8],
+    psi_path: @[u8],
+    target: u8,
+    portable_manifest: @[u8]
+) -> bool
+    reaches |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    let target_name: @[u8] = |profile|::profile_target_name(target);
+    transition target_name.length <= 128 && entry.length <= 4096 && psi_path.length <= 4096 {
+        false -> false,
+        true -> {
+            mutable text: [u8; 9216];
+            let a: u64 = |src|::append_bytes(@mutable text[..], 0, "product: Psi\ntarget: ");
+            let b: u64 = |src|::append_bytes(@mutable text[..], a, target_name);
+            let c: u64 = |src|::append_bytes(@mutable text[..], b, "\ncompiled source from ");
+            let d: u64 = |src|::append_bytes(@mutable text[..], c, entry);
+            let e: u64 = |src|::append_bytes(@mutable text[..], d, "\npublished Psi output to ");
+            let f: u64 = |src|::append_bytes(@mutable text[..], e, psi_path);
+            let g: u64 = match portable_manifest.length == 32 {
+                true -> {
+                    let prefix: u64 = |src|::append_bytes(@mutable text[..], f, "\nPsi manifest ");
+                    append_hex_digest(@mutable text[..], prefix, portable_manifest, 0)
+                },
+                false -> f
+            };
+            let length: u64 = |src|::append_bytes(@mutable text[..], g, "\n");
+            transition length < text.length {
+                true -> blocks? |files|::write_all(file, @text[..length], 0),
+                false -> false
+            }
+        }
     }
 }
 
