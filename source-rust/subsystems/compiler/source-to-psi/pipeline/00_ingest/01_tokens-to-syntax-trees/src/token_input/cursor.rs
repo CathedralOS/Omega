@@ -19,6 +19,7 @@ use tokens::{CompactTokenKind, KeywordKind, PunctuationKind, TokenKind, TokenStr
 pub(crate) type ParseResult<'tokens, 'source, T> = Result<(T, Input<'tokens, 'source>), ParseError>;
 
 pub(crate) const MAX_NESTING_DEPTH: u16 = 1024;
+pub(crate) const MAX_CALL_DEPTH: u16 = 64;
 
 /// Value view of a single token at `index` in a [`TokenStream`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +50,7 @@ pub(crate) struct Input<'tokens, 'source> {
     pub(crate) file: Option<&'tokens crate::FileContext<'tokens, 'source>>, // Present for full-file parses so `|alias|::` qualifiers are recorded; `None` in standalone sub-parses.
     source_owner: Handle<syntax_trees::RetainedSource>, // Retained `Arc<str>` handle so parsed identifiers and floats outlive `TokenStream`.
     depth: u16, // Current nesting depth; capped at `MAX_NESTING_DEPTH` by `deepen`.
+    call_depth: u16, // Current Rust call-stack recursion depth; capped at `MAX_CALL_DEPTH` by `deepen_call`.
     /// Set while parsing a constant initializer or a constant integer
     /// expression. Those are folded before any operand is typed, so
     /// a suffixed policy operator rejects there at its own token.
@@ -91,6 +93,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             file: None,
             source_owner,
             depth: 0,
+            call_depth: 0,
             constant_position: false,
         }
     }
@@ -162,7 +165,6 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         let next = self.start.saturating_add(1).min(self.end);
         Self {
             start: skip_trivia_compact(self.stream.kinds_raw(), next, self.end),
-            depth: 0,
             ..self
         }
     }
@@ -172,7 +174,6 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         let next = self.start.saturating_add(offset as u32).min(self.end);
         Self {
             start: skip_trivia_compact(self.stream.kinds_raw(), next, self.end),
-            depth: 0,
             ..self
         }
     }
@@ -264,6 +265,23 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
     pub(crate) fn with_depth(self, depth: u16) -> Self {
         Self { depth, ..self }
+    }
+
+    pub(crate) fn call_depth(&self) -> u16 {
+        self.call_depth
+    }
+
+    pub(crate) fn deepen_call(self) -> Result<Self, ParseError> {
+        if self.call_depth >= MAX_CALL_DEPTH {
+            return Err(self.error_here(format!(
+                "syntax nesting is too deep (exceeds the maximum of {MAX_CALL_DEPTH} call-stack levels)"
+            )));
+        }
+        Ok(self.with_call_depth(self.call_depth + 1))
+    }
+
+    pub(crate) fn with_call_depth(self, call_depth: u16) -> Self {
+        Self { call_depth, ..self }
     }
 
     pub(crate) fn constant_position(&self) -> bool {

@@ -65,9 +65,11 @@ pub(crate) fn parse_block_value<'tokens, 'source>(
 ) -> ParseResult<'tokens, 'source, ExpressionHandle> {
     let block_start_cursor = input;
     let block_start_depth = input.depth();
+    let block_start_call_depth = input.call_depth();
     let mut input = input
         .take_punctuation(PunctuationKind::LeftBrace, "{")?
-        .deepen()?;
+        .deepen()?
+        .deepen_call()?;
     // `parse_statement_handles` appends into `items.statements`, so we record the
     // frontier here and drain those handles into the block's own table at `}`.
     let statement_handle_frontier = syntax_trees.items.statement_handle_frontier();
@@ -111,7 +113,8 @@ pub(crate) fn parse_block_value<'tokens, 'source>(
     }
     let input = input
         .take_punctuation(PunctuationKind::RightBrace, "}")?
-        .with_depth(block_start_depth);
+        .with_depth(block_start_depth)
+        .with_call_depth(block_start_call_depth);
     let tables = &mut syntax_trees.tables;
     let finish_block_value = |pending: &[StatementHandle]| {
         // A bare value is one transition immediately before the closing brace.

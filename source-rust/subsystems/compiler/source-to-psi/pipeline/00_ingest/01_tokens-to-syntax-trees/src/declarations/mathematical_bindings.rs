@@ -192,9 +192,14 @@ pub(crate) fn parse_mathematical_type<'tokens, 'source>(
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, MathematicalTypeHandle> {
     let outer_depth = input.depth();
-    let input = input.deepen()?;
+    let outer_call_depth = input.call_depth();
+    let input = input.deepen()?.deepen_call()?;
     let (handle, rest) = parse_mathematical_type_inner(syntax_trees, input)?;
-    Ok((handle, rest.with_depth(outer_depth)))
+    Ok((
+        handle,
+        rest.with_depth(outer_depth)
+            .with_call_depth(outer_call_depth),
+    ))
 }
 
 fn parse_mathematical_type_inner<'tokens, 'source>(

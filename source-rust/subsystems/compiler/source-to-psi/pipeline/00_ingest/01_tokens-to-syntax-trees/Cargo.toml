@@ -42,3 +42,7 @@ path = "tests/positional_patterns.rs"
 [[test]]
 name = "parsing_sample_files"
 path = "tests/sample_files.rs"
+
+[[test]]
+name = "parsing_adversarial_dos"
+path = "tests/adversarial_parser_dos.rs"

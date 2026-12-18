@@ -976,6 +976,20 @@ fn resolve_machine_body(
     machine_scope: SymbolId,
     machine: &Machine,
 ) {
+    if !sink.enter_depth(machine.name.source_span()) {
+        return;
+    }
+    resolve_machine_body_inner(ast, sink, symbols, machine_scope, machine);
+    sink.leave_depth();
+}
+
+fn resolve_machine_body_inner(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    machine_scope: SymbolId,
+    machine: &Machine,
+) {
     let source_id = machine.name.source_span().source_id;
     resolve_type_parameter_types(
         ast,
@@ -1577,6 +1591,21 @@ fn resolve_mathematical_type(
     if !handle.is_valid() {
         return;
     }
+    if !sink.enter_depth(SourceSpan::new(source_id, source_text::Span::new(0, 0))) {
+        return;
+    }
+    resolve_mathematical_type_inner(ast, sink, symbols, scope, source_id, handle);
+    sink.leave_depth();
+}
+
+fn resolve_mathematical_type_inner(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    scope: SymbolId,
+    source_id: SourceId,
+    handle: MathematicalTypeHandle,
+) {
     match ast.items.mathematical_type(handle) {
         MathematicalTypeNode::Ordinary(type_ref) => {
             if type_ref.is_valid() {
@@ -1775,6 +1804,23 @@ fn resolve_reference(
     if let Some(existing) = sink.type_symbol(handle) {
         return Some(existing);
     }
+    if !sink.enter_depth(SourceSpan::new(source_id, source_text::Span::new(0, 0))) {
+        return None;
+    }
+    let resolved = resolve_reference_inner(ast, sink, symbols, scope, source_id, handle, position);
+    sink.leave_depth();
+    resolved
+}
+
+fn resolve_reference_inner(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    scope: SymbolId,
+    source_id: SourceId,
+    handle: TypeReferenceHandle,
+    position: TypePosition,
+) -> Option<SymbolId> {
     let node = ast.type_references.type_reference(handle);
     match node {
         TypeReferenceNode::Named(name)
@@ -2312,6 +2358,21 @@ fn resolve_statement(
     if !handle.is_valid() {
         return;
     }
+    if !sink.enter_depth(SourceSpan::new(source_id, source_text::Span::new(0, 0))) {
+        return;
+    }
+    resolve_statement_inner(ast, sink, symbols, scope, source_id, handle);
+    sink.leave_depth();
+}
+
+fn resolve_statement_inner(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    scope: SymbolId,
+    source_id: SourceId,
+    handle: StatementHandle,
+) {
     match ast.statements.statement(handle) {
         StatementNode::LocalData(local) => {
             // Resolve type and initializer BEFORE introducing the local into scope.
@@ -2730,6 +2791,31 @@ fn resolve_expression(
     if !handle.is_valid() {
         return None;
     }
+    if !sink.enter_depth(ast.expressions.source_span(handle)) {
+        return None;
+    }
+    let resolved = resolve_expression_inner(
+        ast,
+        sink,
+        symbols,
+        scope,
+        source_id,
+        handle,
+        in_call_callee_position,
+    );
+    sink.leave_depth();
+    resolved
+}
+
+fn resolve_expression_inner(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    scope: SymbolId,
+    source_id: SourceId,
+    handle: ExpressionHandle,
+    in_call_callee_position: bool,
+) -> Option<SymbolId> {
     match ast.expressions.expression(handle) {
         ExpressionNode::Name {
             members,
