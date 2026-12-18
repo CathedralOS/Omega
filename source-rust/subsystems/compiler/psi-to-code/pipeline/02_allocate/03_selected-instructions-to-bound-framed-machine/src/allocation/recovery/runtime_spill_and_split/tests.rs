@@ -9150,3 +9150,272 @@ fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
         Err(RuntimeSpillError::UnsupportedUse)
     ));
 }
+
+#[test]
+fn multi_def_instruction_result_with_pre_origin_use_admits_spill_and_refuses_undefined_path() {
+    let env = baseline_target_register_environment(NativeTarget::macos_arm64()).unwrap();
+    let keys = env.selected_keys();
+    let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+    let jump_row = env.constraint(keys.jump).unwrap();
+    let ret_row = env.constraint(keys.return_unit).unwrap();
+
+    // CFG:
+    //   b0 (entry/preheader): optionally defines v0 via CopyI64(v1 -> v0), jumps to b1
+    //   b1 (sibling block): uses v0 (CopyI64(v0 -> v2)), jumps to b2
+    //   b2 (origin block): uses v0 BEFORE origin def (CopyI64(v0 -> v3)),
+    //                      redefines v0 at origin instruction (CopyI64(v4 -> v0)),
+    //                      uses v0 AFTER origin def (CopyI64(v0 -> v5)), returns.
+    // v0 has origin InstructionResult { instruction: origin_def_in_b2 }.
+    // Positive: b0 defines v0 -> every path to b1 and b2 passes through b0's def.
+    // Negative: b0 omits the def -> path entry -> b1/b2 reaches use before def -> UnsupportedUse.
+    let build_program = |define_in_preheader: bool| {
+        let mut next_id = 1u32;
+        let mut make_inst = |kind: SelectedInstructionKind,
+                             key: register_model::RegisterConstraintKey,
+                             ops: &[u32]| {
+            let row = env.constraint(key).unwrap();
+            let id = SelectedInstructionId(next_id);
+            next_id += 1;
+            SelectedInstruction {
+                id,
+                kind,
+                constraint: row.key,
+                operands: row
+                    .operands
+                    .iter()
+                    .zip(ops)
+                    .map(|(spec, &reg)| selected_instructions::SelectedOperand {
+                        operand: spec.operand,
+                        virtual_register: VirtualRegisterId(reg),
+                        access: spec.access,
+                        class: spec.class,
+                        fixed_view: spec.fixed_view,
+                        tied_to: spec.tied_to,
+                        early_clobber: spec.early_clobber,
+                    })
+                    .collect(),
+                implicit_uses: row.implicit_uses.clone(),
+                implicit_defs: row.implicit_defs.clone(),
+                clobbers: row.clobbers.clone(),
+                provenance: Default::default(),
+            }
+        };
+
+        let mut b0_insts = vec![
+            make_inst(
+                SelectedInstructionKind::MaterializeI64 {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(11),
+                },
+                keys.materialize_i64,
+                &[1],
+            ),
+            make_inst(
+                SelectedInstructionKind::MaterializeI64 {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(22),
+                },
+                keys.materialize_i64,
+                &[4],
+            ),
+        ];
+        if define_in_preheader {
+            b0_insts.push(make_inst(
+                SelectedInstructionKind::CopyI64,
+                keys.copy_i64,
+                &[1, 0],
+            ));
+        }
+
+        let b1_insts = vec![make_inst(
+            SelectedInstructionKind::CopyI64,
+            keys.copy_i64,
+            &[0, 2],
+        )];
+
+        let use_before_origin = make_inst(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 3]);
+        let origin_def = make_inst(SelectedInstructionKind::CopyI64, keys.copy_i64, &[4, 0]);
+        let origin_def_id = origin_def.id;
+        let use_after_origin = make_inst(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 5]);
+        let b2_insts = vec![use_before_origin, origin_def, use_after_origin];
+
+        let regs = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: origin_def_id,
+                    source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(1, gpr_class, unsigned(64)),
+            scratch(2, gpr_class, unsigned(64)),
+            scratch(3, gpr_class, unsigned(64)),
+            scratch(4, gpr_class, unsigned(64)),
+            scratch(5, gpr_class, unsigned(64)),
+        ];
+
+        let dummy_body = Body {
+            environment: &env,
+            instructions: Vec::new(),
+        };
+        let mut selected = program(&env, Vec::new(), regs, dummy_body, Vec::new());
+        let plan = Arc::make_mut(&mut selected.plan);
+        let func = &mut plan.functions[0];
+        let b1_source = BlockId::new(2).unwrap();
+        let b2_source = BlockId::new(3).unwrap();
+        func.blocks = vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: b0_insts,
+                terminator: SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(100),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: jump_row.key,
+                        operands: Vec::new(),
+                        implicit_uses: jump_row.implicit_uses.clone(),
+                        implicit_defs: jump_row.implicit_defs.clone(),
+                        clobbers: jump_row.clobbers.clone(),
+                        provenance: Default::default(),
+                    },
+                    successor: SelectedSuccessor {
+                        block: SelectedBlockId(1),
+                        psi_edge: Some(EdgeId::new(1).unwrap()),
+                        source_target: b1_source,
+                        role: SelectedSuccessorRole::Semantic,
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(b1_source),
+                instructions: b1_insts,
+                terminator: SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(101),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: jump_row.key,
+                        operands: Vec::new(),
+                        implicit_uses: jump_row.implicit_uses.clone(),
+                        implicit_defs: jump_row.implicit_defs.clone(),
+                        clobbers: jump_row.clobbers.clone(),
+                        provenance: Default::default(),
+                    },
+                    successor: SelectedSuccessor {
+                        block: SelectedBlockId(2),
+                        psi_edge: Some(EdgeId::new(2).unwrap()),
+                        source_target: b2_source,
+                        role: SelectedSuccessorRole::Semantic,
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::Source(b2_source),
+                instructions: b2_insts,
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(102),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: ret_row.key,
+                        operands: Vec::new(),
+                        implicit_uses: ret_row.implicit_uses.clone(),
+                        implicit_defs: ret_row.implicit_defs.clone(),
+                        clobbers: ret_row.clobbers.clone(),
+                        provenance: Default::default(),
+                    },
+                    psi_return_edge: EdgeId::new(3).unwrap(),
+                },
+            },
+        ]
+        .into();
+        selected
+    };
+
+    // Positive: preheader defines v0 before any use in b1 or b2.
+    let valid = build_program(true);
+    let spilled = spill_selected_runtime_value(
+        &valid,
+        0,
+        VirtualRegisterId(0),
+        &env,
+        budget(),
+        &dominance(&valid),
+    )
+    .expect("multi-def InstructionResult defined on all paths must admit spill");
+    assign(&env, &spilled).expect("home assignment succeeds after multi-def spill");
+
+    // Verify both preheader def (b0) and origin def (b2) emitted spill stores,
+    // and b2 reloaded before the origin def without leaking across it.
+    let transformed_fn = &spilled.transformed().functions[0];
+    let is_spill_store = |inst: &SelectedInstruction| {
+        matches!(
+            inst.kind,
+            SelectedInstructionKind::Store64 {
+                slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+                ..
+            }
+        )
+    };
+    let is_spill_load = |inst: &SelectedInstruction| {
+        matches!(
+            inst.kind,
+            SelectedInstructionKind::Load64Frame {
+                slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+                ..
+            }
+        )
+    };
+    assert_eq!(
+        transformed_fn.blocks[0]
+            .instructions
+            .iter()
+            .filter(|inst| is_spill_store(inst))
+            .count(),
+        1,
+        "preheader def must emit a spill store"
+    );
+    assert_eq!(
+        transformed_fn.blocks[2]
+            .instructions
+            .iter()
+            .filter(|inst| is_spill_store(inst))
+            .count(),
+        1,
+        "origin def in b2 must emit a spill store"
+    );
+    assert!(
+        transformed_fn.blocks[2]
+            .instructions
+            .iter()
+            .any(is_spill_load),
+        "pre-origin use in b2 must reload from the spill slot"
+    );
+
+    // Negative twin: without the preheader def, b1 and b2 use v0 before any definition.
+    let invalid = build_program(false);
+    assert_eq!(
+        spill_selected_runtime_value(
+            &invalid,
+            0,
+            VirtualRegisterId(0),
+            &env,
+            budget(),
+            &dominance(&invalid),
+        )
+        .err(),
+        Some(RuntimeSpillError::UnsupportedUse),
+        "single-def InstructionResult with use-before-def must still fail closed"
+    );
+}

@@ -24,6 +24,7 @@ pub(super) struct VictimUses<'source> {
     pub width: SpillWidth,
     pub scalar_float_scratch_def: bool,
     pub block_index: usize,
+    pub has_pre_origin_use_in_def_block: bool,
     pub definitions: Vec<StorageDefinition>,
     pub self_pass_edges: Vec<SelfPassBackEdge>,
     pub redefinitions: SparseBlockLists<usize>,
@@ -313,6 +314,7 @@ pub(super) fn collect_victim_uses<'source>(
     let mut redefinitions: SparseBlockLists<usize> = SparseBlockLists::empty();
     let mut dedicated_tie_uses: SparseBlockLists<(usize, u16)> = SparseBlockLists::empty();
     let mut defined = definition.is_none();
+    let mut has_pre_origin_use_in_def_block = false;
     let mut uses = 0usize;
     let mut use_blocks = Vec::new();
     let mut flexible_uses = vec![false; function.blocks.len()];
@@ -618,6 +620,7 @@ pub(super) fn collect_victim_uses<'source>(
                         return Ok(());
                     }
                     let mut instruction_has_usedef = false;
+                    let mut saw_origin_def = false;
                     for operand in &instruction.operands {
                         if operand.virtual_register != register {
                             continue;
@@ -626,13 +629,14 @@ pub(super) fn collect_victim_uses<'source>(
                             RegisterOperandAccess::Def
                                 if !defined
                                     && current_block_index == block_index
-                                    && Some(instruction.id) == definition =>
+                                    && Some(instruction.id) == definition
+                                    && operand.class == victim.class =>
                             {
                                 defined = true;
+                                saw_origin_def = true;
                             }
                             RegisterOperandAccess::Def
-                                if (defined || current_block_index != block_index)
-                                    && Some(instruction.id) != definition
+                                if Some(instruction.id) != definition
                                     && operand.class == victim.class =>
                             {
                                 if redefinitions.current_block_last(redef_block_start)
@@ -649,12 +653,15 @@ pub(super) fn collect_victim_uses<'source>(
                                 }
                             }
                             RegisterOperandAccess::Use
-                                if (defined || current_block_index != block_index)
-                                    && Some(instruction.id) != definition
-                                    && operand.tied_to.is_none()
+                                if operand.tied_to.is_none()
                                     && !operand.early_clobber
                                     && operand.class == victim.class =>
                             {
+                                if current_block_index == block_index
+                                    && (!defined || Some(instruction.id) == definition)
+                                {
+                                    has_pre_origin_use_in_def_block = true;
+                                }
                                 if !established_stores.is_empty()
                                     && established_stores.binary_search(&instruction.id).is_ok()
                                 {
@@ -732,12 +739,14 @@ pub(super) fn collect_victim_uses<'source>(
                                     .ok_or(RuntimeSpillError::IdentityOverflow)?;
                             }
                             RegisterOperandAccess::UseDef
-                                if (defined || current_block_index != block_index)
-                                    && Some(instruction.id) != definition
+                                if Some(instruction.id) != definition
                                     && operand.tied_to.is_none()
                                     && !operand.early_clobber
                                     && operand.class == victim.class =>
                             {
+                                if current_block_index == block_index && !defined {
+                                    has_pre_origin_use_in_def_block = true;
+                                }
                                 if (!established_stores.is_empty()
                                     && established_stores.binary_search(&instruction.id).is_ok())
                                     || instruction
@@ -770,6 +779,14 @@ pub(super) fn collect_victim_uses<'source>(
                             }
                             _ => return Err(RuntimeSpillError::UnsupportedUse),
                         }
+                    }
+                    if saw_origin_def
+                        && (uses != previous_uses
+                            || redefinitions
+                                .current_block_last(redef_block_start)
+                                .is_some())
+                    {
+                        redefinitions.push_item(instruction_index);
                     }
                     Ok(())
                 };
@@ -810,6 +827,7 @@ pub(super) fn collect_victim_uses<'source>(
         width,
         scalar_float_scratch_def,
         block_index,
+        has_pre_origin_use_in_def_block,
         definitions,
         self_pass_edges,
         redefinitions,
