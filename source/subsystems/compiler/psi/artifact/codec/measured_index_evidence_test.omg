@@ -1,7 +1,10 @@
 use publication/canonical_publish.omg as publish;
+use codec_entrypoints.omg as entry;
 use codec_test.omg as fixtures;
+use envelope.omg as env;
 use integer_evidence.omg as integer;
 use measured_index_evidence.omg as measured;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {compiler_foundation}/semantic-records/scalars/integer_types.omg as integers;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
@@ -134,4 +137,38 @@ public machine test_refuse_missing_measurement_or_unproved_separation(
     index.lo_neg = 1;
     |fixtures|::require_ok(!|measured|::push(@mutable buffers.input, 9, goal(8), index, length));
     |fixtures|::require_ok(buffers.input.evidence_seal_count == 0 && buffers.input.evidence_payload_len == 0);
+}
+
+public machine test_codec_root_entrypoints_wiring(
+    buffers: @mutable |fixtures|::PublishTestBufs
+)
+    satisfies MeasuredIndexTests::run
+    crashes? Trap
+{
+    // 1. envelope: resource refusal predicate and encoded length.
+    |fixtures|::require_ok(|entry|::envelope_is_resource_refusal(|env|::ENV_INPUT_TOO_LARGE));
+    |fixtures|::require_ok(!|entry|::envelope_is_resource_refusal(|env|::ENV_OK));
+    |fixtures|::require_ok(|entry|::envelope_encoded_len(16u64, 8u64, false, 0u64, false, 0u64) >= 24u64);
+
+    // 2. integer_evidence: u8 scalar carrier range is [0, 255]; unknown type fails closed.
+    let u8_range: |integer|::CarrierRange = |entry|::scalar_carrier_range(|scalar|::unsigned_type(8u16));
+    |fixtures|::require_ok(u8_range.valid && u8_range.minimum == 0i128 && u8_range.maximum == 255i128);
+    let bad_range: |integer|::CarrierRange = |entry|::scalar_carrier_range(|scalar|::unknown_type());
+    |fixtures|::require_ok(!bad_range.valid);
+
+    // 3. measured_index_evidence: valid proof pushes 1 seal; unknown bound fails closed.
+    let length: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 4, hi_mag: 18446744073709551615, .. };
+    let bounded: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, hi_mag: 3, .. };
+    let unknown: |integer|::OperandFact = |publish|::operand_fact_unknown();
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |fixtures|::require_ok(|entry|::push_measured_index_evidence(@mutable buffers.input, 9, goal(8), bounded, length));
+    |fixtures|::require_ok(buffers.input.evidence_seal_count == 1u64);
+    |fixtures|::require_ok(!|entry|::push_measured_index_evidence(@mutable buffers.input, 9, goal(8), unknown, length));
+
+    // 4. subslice_evidence: valid offset <= extent pushes 1 seal; start == length fails closed.
+    let offset: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 2, .. };
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |fixtures|::require_ok(|entry|::push_subslice_suffix_evidence(@mutable buffers.input, 9, 17, 100, 101, offset, length));
+    |fixtures|::require_ok(buffers.input.evidence_seal_count == 1u64);
+    |fixtures|::require_ok(!|entry|::push_subslice_suffix_evidence(@mutable buffers.input, 9, 17, 100, 100, offset, length));
 }
