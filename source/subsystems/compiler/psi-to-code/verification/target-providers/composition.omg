@@ -1100,6 +1100,7 @@ machine derive_inventory_dfs_loop(
     receivers: @[|si|::ReceiverApplicationSpec],
     visited: @mutable [u8],
     stack: @mutable [u64],
+    stack_stride: u64,
     stack_top: @mutable u64,
     out_slots: @mutable [u64],
     out_slot_count: @mutable u64,
@@ -1110,73 +1111,90 @@ machine derive_inventory_dfs_loop(
 ) -> u8
     requires m_start <= machines.length && m_len <= machines.length - m_start
     requires bdecl_start <= boundaries.length && bdecl_len <= boundaries.length - bdecl_start
-    requires stack.length <= 128u64 && rem_unvisited <= 128u64 && cur_top <= 128u64
-    terminates by 129u64 * rem_unvisited + cur_top
+    requires stack.length <= INVENTORY_DFS_MAX_STACK && stack_stride == stack.length + 1u64
+    requires rem_unvisited <= INVENTORY_DFS_MAX_NODES && cur_top <= stack.length
+    terminates by stack_stride * rem_unvisited + cur_top
 {
     transition cur_top == 0u64 {
         true -> COMP_OK,
         _ -> {
-            transition cur_top > stack.length {
+            let next_top: u64 = cur_top - 1u64;
+            let local_idx: u64 = stack[next_top];
+            $stack_top = next_top;
+            transition local_idx >= m_len || local_idx >= visited.length {
                 true -> COMP_ERR_CAPACITY,
                 _ -> {
-                    let next_top: u64 = cur_top - 1u64;
-                    let local_idx: u64 = stack[next_top];
-                    $stack_top = next_top;
-                    transition local_idx >= m_len || local_idx >= visited.length {
-                        true -> COMP_ERR_CAPACITY,
+                    transition visited[local_idx] != 0u8 {
+                        true ->
+                            derive_inventory_dfs_loop(
+                                machines,
+                                m_start,
+                                m_len,
+                                callee_ids,
+                                boundary_call_ids,
+                                sync_service_ids,
+                                boundaries,
+                                bdecl_start,
+                                bdecl_len,
+                                services,
+                                svc_start,
+                                svc_len,
+                                schemas,
+                                sch_start,
+                                sch_len,
+                                receivers,
+                                visited,
+                                stack,
+                                stack_stride,
+                                stack_top,
+                                out_slots,
+                                out_slot_count,
+                                out_entries,
+                                out_entry_count,
+                                rem_unvisited,
+                                next_top
+                            ),
                         _ -> {
-                            transition visited[local_idx] != 0u8 {
-                                true ->
-                                    derive_inventory_dfs_loop(
-                                        machines,
-                                        m_start,
-                                        m_len,
-                                        callee_ids,
-                                        boundary_call_ids,
-                                        sync_service_ids,
-                                        boundaries,
-                                        bdecl_start,
-                                        bdecl_len,
-                                        services,
-                                        svc_start,
-                                        svc_len,
-                                        schemas,
-                                        sch_start,
-                                        sch_len,
-                                        receivers,
-                                        visited,
-                                        stack,
-                                        stack_top,
-                                        out_slots,
-                                        out_slot_count,
-                                        out_entries,
-                                        out_entry_count,
-                                        rem_unvisited,
-                                        next_top
-                                    ),
+                            visited[local_idx] = 1u8;
+                            let m: MachineCallNode = machines[m_start + local_idx];
+                            let m_se_s: u64 = m.sync_entries_start;
+                            let m_se_l: u64 = m.sync_entries_len;
+                            let m_cb_s: u64 = m.callback_entries_start;
+                            let m_cb_l: u64 = m.callback_entries_len;
+                            let m_bd_s: u64 = m.boundaries_start;
+                            let m_bd_l: u64 = m.boundaries_len;
+                            let m_cl_s: u64 = m.callees_start;
+                            let m_cl_l: u64 = m.callees_len;
+                            transition m_se_s > sync_service_ids.length || m_cb_s > sync_service_ids.length || m_bd_s > boundary_call_ids.length
+                                    || m_cl_s > callee_ids.length {
+                                true -> COMP_ERR_CAPACITY,
                                 _ -> {
-                                    visited[local_idx] = 1u8;
-                                    let m: MachineCallNode = machines[m_start + local_idx];
-                                    let m_se_s: u64 = m.sync_entries_start;
-                                    let m_se_l: u64 = m.sync_entries_len;
-                                    let m_cb_s: u64 = m.callback_entries_start;
-                                    let m_cb_l: u64 = m.callback_entries_len;
-                                    let m_bd_s: u64 = m.boundaries_start;
-                                    let m_bd_l: u64 = m.boundaries_len;
-                                    let m_cl_s: u64 = m.callees_start;
-                                    let m_cl_l: u64 = m.callees_len;
-                                    transition m_se_s > sync_service_ids.length || m_cb_s > sync_service_ids.length || m_bd_s > boundary_call_ids.length
-                                            || m_cl_s > callee_ids.length {
+                                    transition m_se_l > sync_service_ids.length - m_se_s || m_cb_l > sync_service_ids.length - m_cb_s || m_bd_l > boundary_call_ids.length - m_bd_s
+                                            || m_cl_l > callee_ids.length - m_cl_s {
                                         true -> COMP_ERR_CAPACITY,
                                         _ -> {
-                                            transition m_se_l > sync_service_ids.length - m_se_s || m_cb_l > sync_service_ids.length - m_cb_s
-                                                    || m_bd_l > boundary_call_ids.length - m_bd_s || m_cl_l > callee_ids.length - m_cl_s {
-                                                true -> COMP_ERR_CAPACITY,
+                                            let st1: u8 = collect_service_entries_loop(
+                                                sync_service_ids,
+                                                m_se_s,
+                                                m_se_l,
+                                                0u64,
+                                                services,
+                                                svc_start,
+                                                svc_len,
+                                                schemas,
+                                                sch_start,
+                                                sch_len,
+                                                receivers,
+                                                out_entries,
+                                                out_entry_count
+                                            );
+                                            transition st1 != COMP_OK {
+                                                true -> st1,
                                                 _ -> {
-                                                    let st1: u8 = collect_service_entries_loop(
+                                                    let st2: u8 = collect_service_entries_loop(
                                                         sync_service_ids,
-                                                        m_se_s,
-                                                        m_se_l,
+                                                        m_cb_s,
+                                                        m_cb_l,
                                                         0u64,
                                                         services,
                                                         svc_start,
@@ -1188,14 +1206,18 @@ machine derive_inventory_dfs_loop(
                                                         out_entries,
                                                         out_entry_count
                                                     );
-                                                    transition st1 != COMP_OK {
-                                                        true -> st1,
+                                                    transition st2 != COMP_OK {
+                                                        true -> st2,
                                                         _ -> {
-                                                            let st2: u8 = collect_service_entries_loop(
-                                                                sync_service_ids,
-                                                                m_cb_s,
-                                                                m_cb_l,
+                                                            let st3: u8 = collect_machine_boundaries_loop(
+                                                                boundary_call_ids,
+                                                                m_bd_s,
+                                                                m_bd_l,
                                                                 0u64,
+                                                                boundaries,
+                                                                bdecl_start,
+                                                                bdecl_len,
+                                                                sync_service_ids,
                                                                 services,
                                                                 svc_start,
                                                                 svc_len,
@@ -1203,83 +1225,60 @@ machine derive_inventory_dfs_loop(
                                                                 sch_start,
                                                                 sch_len,
                                                                 receivers,
+                                                                out_slots,
+                                                                out_slot_count,
                                                                 out_entries,
                                                                 out_entry_count
                                                             );
-                                                            transition st2 != COMP_OK {
-                                                                true -> st2,
+                                                            transition st3 != COMP_OK {
+                                                                true -> st3,
                                                                 _ -> {
-                                                                    let st3: u8 = collect_machine_boundaries_loop(
-                                                                        boundary_call_ids,
-                                                                        m_bd_s,
-                                                                        m_bd_l,
+                                                                    let push_ok: bool = push_callees_loop(
+                                                                        callee_ids,
+                                                                        m_cl_s,
+                                                                        m_cl_l,
                                                                         0u64,
-                                                                        boundaries,
-                                                                        bdecl_start,
-                                                                        bdecl_len,
-                                                                        sync_service_ids,
-                                                                        services,
-                                                                        svc_start,
-                                                                        svc_len,
-                                                                        schemas,
-                                                                        sch_start,
-                                                                        sch_len,
-                                                                        receivers,
-                                                                        out_slots,
-                                                                        out_slot_count,
-                                                                        out_entries,
-                                                                        out_entry_count
+                                                                        machines,
+                                                                        m_start,
+                                                                        m_len,
+                                                                        stack,
+                                                                        stack_top
                                                                     );
-                                                                    transition st3 != COMP_OK {
-                                                                        true -> st3,
+                                                                    let pushed_top: u64 = $stack_top;
+                                                                    transition !push_ok {
+                                                                        true -> COMP_ERR_CAPACITY,
                                                                         _ -> {
-                                                                            let push_ok: bool = push_callees_loop(
-                                                                                callee_ids,
-                                                                                m_cl_s,
-                                                                                m_cl_l,
-                                                                                0u64,
-                                                                                machines,
-                                                                                m_start,
-                                                                                m_len,
-                                                                                stack,
-                                                                                stack_top
-                                                                            );
-                                                                            let pushed_top: u64 = $stack_top;
-                                                                            transition !push_ok {
-                                                                                true -> COMP_ERR_CAPACITY,
-                                                                                _ -> {
-                                                                                    transition rem_unvisited > 0u64 && pushed_top <= 128u64 && (129u64 * (rem_unvisited - 1u64) + pushed_top) < (129u64 * rem_unvisited + cur_top) {
-                                                                                        true ->
-                                                                                            derive_inventory_dfs_loop(
-                                                                                                machines,
-                                                                                                m_start,
-                                                                                                m_len,
-                                                                                                callee_ids,
-                                                                                                boundary_call_ids,
-                                                                                                sync_service_ids,
-                                                                                                boundaries,
-                                                                                                bdecl_start,
-                                                                                                bdecl_len,
-                                                                                                services,
-                                                                                                svc_start,
-                                                                                                svc_len,
-                                                                                                schemas,
-                                                                                                sch_start,
-                                                                                                sch_len,
-                                                                                                receivers,
-                                                                                                visited,
-                                                                                                stack,
-                                                                                                stack_top,
-                                                                                                out_slots,
-                                                                                                out_slot_count,
-                                                                                                out_entries,
-                                                                                                out_entry_count,
-                                                                                                rem_unvisited - 1u64,
-                                                                                                pushed_top
-                                                                                            ),
-                                                                                        _ -> COMP_ERR_CAPACITY
-                                                                                    }
-                                                                                }
+                                                                            transition rem_unvisited > 0u64 && pushed_top <= stack.length && (stack_stride * (rem_unvisited - 1u64) + pushed_top) < (stack_stride * rem_unvisited + cur_top) {
+                                                                                true ->
+                                                                                    derive_inventory_dfs_loop(
+                                                                                        machines,
+                                                                                        m_start,
+                                                                                        m_len,
+                                                                                        callee_ids,
+                                                                                        boundary_call_ids,
+                                                                                        sync_service_ids,
+                                                                                        boundaries,
+                                                                                        bdecl_start,
+                                                                                        bdecl_len,
+                                                                                        services,
+                                                                                        svc_start,
+                                                                                        svc_len,
+                                                                                        schemas,
+                                                                                        sch_start,
+                                                                                        sch_len,
+                                                                                        receivers,
+                                                                                        visited,
+                                                                                        stack,
+                                                                                        stack_stride,
+                                                                                        stack_top,
+                                                                                        out_slots,
+                                                                                        out_slot_count,
+                                                                                        out_entries,
+                                                                                        out_entry_count,
+                                                                                        rem_unvisited - 1u64,
+                                                                                        pushed_top
+                                                                                    ),
+                                                                                _ -> COMP_ERR_CAPACITY
                                                                             }
                                                                         }
                                                                     }
@@ -1301,11 +1300,99 @@ machine derive_inventory_dfs_loop(
     }
 }
 
+public const INVENTORY_DFS_MAX_NODES: u64 = 1048576u64;
+public const INVENTORY_DFS_MAX_STACK: u64 = 1048576u64;
+
 public data InventoryScratch {
     visited: [u8; 128];
     stack: [u64; 128];
     slots: [u64; 64];
     entries: [|si|::SynchronousEntryIdentity; 64];
+}
+
+// Unbounded caller-slice provider realization inventory derivation without `InventoryScratch` 128-machine / 64-slot caps.
+public machine derive_provider_realization_inventory_slices(
+    candidate_machine_id: u64,
+    machines: @[MachineCallNode],
+    m_start: u64,
+    m_len: u64,
+    callee_ids: @[u64],
+    boundary_call_ids: @[u64],
+    sync_service_ids: @[u64],
+    boundaries: @[BoundaryDeclSpec],
+    bdecl_start: u64,
+    bdecl_len: u64,
+    services: @[ServiceDeclSpec],
+    svc_start: u64,
+    svc_len: u64,
+    schemas: @[ServiceSchemaEntry],
+    sch_start: u64,
+    sch_len: u64,
+    receivers: @[|si|::ReceiverApplicationSpec],
+    visited_scratch: @mutable [u8],
+    stack_scratch: @mutable [u64],
+    out_slots: @mutable [u64],
+    out_slot_count: @mutable u64,
+    out_entries: @mutable [|si|::SynchronousEntryIdentity],
+    out_entry_count: @mutable u64
+) -> u8 {
+    $out_slot_count = 0u64;
+    $out_entry_count = 0u64;
+    transition m_start > machines.length || m_len > machines.length - m_start || bdecl_start > boundaries.length || bdecl_len > boundaries.length - bdecl_start
+            || m_len > visited_scratch.length || m_len > INVENTORY_DFS_MAX_NODES || stack_scratch.length == 0u64 || stack_scratch.length > INVENTORY_DFS_MAX_STACK {
+        true -> COMP_ERR_CAPACITY,
+        _ -> {
+            let root_local: u64 = find_machine_node_loop(machines, m_start, m_len, candidate_machine_id, 0u64);
+            transition root_local >= m_len {
+                true -> COMP_OK,
+                _ -> {
+                    init_zero_u8_loop(visited_scratch, m_len, 0u64);
+                    stack_scratch[0u64] = root_local;
+                    mutable stack_top: u64 = 1u64;
+                    let dfs_st: u8 = derive_inventory_dfs_loop(
+                        machines,
+                        m_start,
+                        m_len,
+                        callee_ids,
+                        boundary_call_ids,
+                        sync_service_ids,
+                        boundaries,
+                        bdecl_start,
+                        bdecl_len,
+                        services,
+                        svc_start,
+                        svc_len,
+                        schemas,
+                        sch_start,
+                        sch_len,
+                        receivers,
+                        visited_scratch,
+                        stack_scratch,
+                        stack_scratch.length + 1u64,
+                        @mutable stack_top,
+                        out_slots,
+                        out_slot_count,
+                        out_entries,
+                        out_entry_count,
+                        m_len,
+                        1u64
+                    );
+                    transition dfs_st != COMP_OK {
+                        true -> {
+                            $out_slot_count = 0u64;
+                            $out_entry_count = 0u64;
+                            dfs_st
+                        },
+                        _ -> {
+                            sort_and_dedup_u64(out_slots, out_slot_count);
+                            sort_and_dedup_entries(out_entries, out_entry_count);
+                            dfs_st
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine derive_provider_realization_inventory(
@@ -1330,62 +1417,31 @@ public machine derive_provider_realization_inventory(
     out_slot_count: @mutable u64,
     out_entry_count: @mutable u64
 ) -> u8 {
-    $out_slot_count = 0u64;
-    $out_entry_count = 0u64;
-    transition m_start > machines.length || m_len > machines.length - m_start || bdecl_start > boundaries.length || bdecl_len > boundaries.length - bdecl_start
-            || m_len > scratch.visited.length {
-        true -> COMP_ERR_CAPACITY,
-        _ -> {
-            let root_local: u64 = find_machine_node_loop(machines, m_start, m_len, candidate_machine_id, 0u64);
-            transition root_local >= m_len {
-                true -> COMP_OK,
-                _ -> {
-                    init_zero_u8_loop(@mutable scratch.visited[..], m_len, 0u64);
-                    scratch.stack[0u64] = root_local;
-                    mutable stack_top: u64 = 1u64;
-                    let dfs_st: u8 = derive_inventory_dfs_loop(
-                        machines,
-                        m_start,
-                        m_len,
-                        callee_ids,
-                        boundary_call_ids,
-                        sync_service_ids,
-                        boundaries,
-                        bdecl_start,
-                        bdecl_len,
-                        services,
-                        svc_start,
-                        svc_len,
-                        schemas,
-                        sch_start,
-                        sch_len,
-                        receivers,
-                        @mutable scratch.visited[..],
-                        @mutable scratch.stack[..],
-                        @mutable stack_top,
-                        @mutable scratch.slots[..],
-                        out_slot_count,
-                        @mutable scratch.entries[..],
-                        out_entry_count,
-                        m_len,
-                        1u64
-                    );
-                    transition dfs_st != COMP_OK {
-                        true -> {
-                            $out_slot_count = 0u64;
-                            $out_entry_count = 0u64;
-                            dfs_st
-                        },
-                        _ -> {
-                            sort_and_dedup_u64(@mutable scratch.slots[..], out_slot_count);
-                            sort_and_dedup_entries(@mutable scratch.entries[..], out_entry_count);
-                            dfs_st
-                        }
-                    }
-                }
-            }
-        }
-    }
+    derive_provider_realization_inventory_slices(
+        candidate_machine_id,
+        machines,
+        m_start,
+        m_len,
+        callee_ids,
+        boundary_call_ids,
+        sync_service_ids,
+        boundaries,
+        bdecl_start,
+        bdecl_len,
+        services,
+        svc_start,
+        svc_len,
+        schemas,
+        sch_start,
+        sch_len,
+        receivers,
+        @mutable scratch.visited[..],
+        @mutable scratch.stack[..],
+        @mutable scratch.slots[..],
+        out_slot_count,
+        @mutable scratch.entries[..],
+        out_entry_count
+    )
 }
 
 public data RequirementSlot [copy] {
@@ -1928,7 +1984,8 @@ machine index_all_plans_slots_loop(
     independent: @[IndependentProviderModuleSpec],
     ind_cands: @[IndependentCandidatePair],
     pi: u64,
-    sel_scratch: @mutable |sel|::SelectionScratch,
+    sel_proj_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    sel_proj_positions_scratch: @mutable [u64],
     fused_row_pos_starts: @mutable [u64],
     fused_row_pos_lens: @mutable [u64],
     fused_row_has_proj: @mutable [u8],
@@ -1970,7 +2027,8 @@ machine index_all_plans_slots_loop(
                                                 independent,
                                                 ind_cands,
                                                 pi + 1u64,
-                                                sel_scratch,
+                                                sel_proj_rows_scratch,
+                                                sel_proj_positions_scratch,
                                                 fused_row_pos_starts,
                                                 fused_row_pos_lens,
                                                 fused_row_has_proj,
@@ -2000,7 +2058,8 @@ machine index_all_plans_slots_loop(
                                 independent,
                                 ind_cands,
                                 pi + 1u64,
-                                sel_scratch,
+                                sel_proj_rows_scratch,
+                                sel_proj_positions_scratch,
                                 fused_row_pos_starts,
                                 fused_row_pos_lens,
                                 fused_row_has_proj,
@@ -2020,24 +2079,24 @@ machine index_all_plans_slots_loop(
                                 candidates,
                                 req_groups,
                                 req_instances,
-                                @mutable sel_scratch.proj_rows[..],
+                                sel_proj_rows_scratch,
                                 @mutable proj_row_count,
-                                @mutable sel_scratch.proj_positions[..],
+                                sel_proj_positions_scratch,
                                 @mutable proj_pos_count
                             );
                             transition p_st != |sel|::SEL_OK {
                                 true -> COMP_ERR_SELECTION_FAILED,
                                 _ -> {
-                                    transition proj_row_count > sel_scratch.proj_rows.length {
+                                    transition proj_row_count > sel_proj_rows_scratch.length {
                                         true -> COMP_ERR_CAPACITY,
                                         _ -> {
                                             let i_st: u8 = index_fused_proj_rows_loop(
                                                 pi,
                                                 candidates,
-                                                @sel_scratch.proj_rows[..],
+                                                @sel_proj_rows_scratch[..],
                                                 proj_row_count,
                                                 0u64,
-                                                @sel_scratch.proj_positions[..],
+                                                @sel_proj_positions_scratch[..],
                                                 fused_row_pos_starts,
                                                 fused_row_pos_lens,
                                                 fused_row_has_proj,
@@ -2060,7 +2119,8 @@ machine index_all_plans_slots_loop(
                                                         independent,
                                                         ind_cands,
                                                         pi + 1u64,
-                                                        sel_scratch,
+                                                        sel_proj_rows_scratch,
+                                                        sel_proj_positions_scratch,
                                                         fused_row_pos_starts,
                                                         fused_row_pos_lens,
                                                         fused_row_has_proj,
@@ -2124,7 +2184,10 @@ machine build_independent_row_facts_loop(
     receivers: @[|si|::ReceiverApplicationSpec],
     req_slots: @[RequirementSlot],
     req_slot_count: u64,
-    inv_scratch: @mutable InventoryScratch,
+    inv_visited_scratch: @mutable [u8],
+    inv_stack_scratch: @mutable [u64],
+    inv_slots_scratch: @mutable [u64],
+    inv_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
     out_targets: @mutable [|si|::SynchronousBoundaryTarget],
     out_target_count: @mutable u64,
     out_entries: @mutable [|si|::SynchronousEntryIdentity],
@@ -2161,7 +2224,10 @@ machine build_independent_row_facts_loop(
                         receivers,
                         req_slots,
                         req_slot_count,
-                        inv_scratch,
+                        inv_visited_scratch,
+                        inv_stack_scratch,
+                        inv_slots_scratch,
+                        inv_entries_scratch,
                         out_targets,
                         out_target_count,
                         out_entries,
@@ -2170,7 +2236,7 @@ machine build_independent_row_facts_loop(
                 _ -> {
                     mutable slot_count: u64 = 0u64;
                     mutable entry_count: u64 = 0u64;
-                    let d_st: u8 = derive_provider_realization_inventory(
+                    let d_st: u8 = derive_provider_realization_inventory_slices(
                         pair.machine_id,
                         machines,
                         ind.machines_start,
@@ -2188,18 +2254,21 @@ machine build_independent_row_facts_loop(
                         ind.schemas_start,
                         ind.schemas_len,
                         receivers,
-                        inv_scratch,
+                        inv_visited_scratch,
+                        inv_stack_scratch,
+                        inv_slots_scratch,
                         @mutable slot_count,
+                        inv_entries_scratch,
                         @mutable entry_count
                     );
                     transition d_st != COMP_OK {
                         true -> comp_err(d_st, |si|::SYNC_OK, pair.machine_id),
                         _ -> {
-                            transition slot_count > inv_scratch.slots.length || entry_count > inv_scratch.entries.length {
+                            transition slot_count > inv_slots_scratch.length || entry_count > inv_entries_scratch.length {
                                 true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, pair.machine_id),
                                 _ -> {
                                     let s_res: CompositionResult = append_inventory_slots_as_targets_loop(
-                                        @inv_scratch.slots[..],
+                                        @inv_slots_scratch[..],
                                         slot_count,
                                         0u64,
                                         true,
@@ -2217,7 +2286,7 @@ machine build_independent_row_facts_loop(
                                         true -> s_res,
                                         _ -> {
                                             let e_st: u8 = append_inventory_entries_loop(
-                                                @inv_scratch.entries[..],
+                                                @inv_entries_scratch[..],
                                                 entry_count,
                                                 0u64,
                                                 out_targets,
@@ -2249,7 +2318,10 @@ machine build_independent_row_facts_loop(
                                                         receivers,
                                                         req_slots,
                                                         req_slot_count,
-                                                        inv_scratch,
+                                                        inv_visited_scratch,
+                                                        inv_stack_scratch,
+                                                        inv_slots_scratch,
+                                                        inv_entries_scratch,
                                                         out_targets,
                                                         out_target_count,
                                                         out_entries,
@@ -2299,7 +2371,10 @@ machine build_fused_row_facts_loop(
     receivers: @[|si|::ReceiverApplicationSpec],
     req_slots: @[RequirementSlot],
     req_slot_count: u64,
-    inv_scratch: @mutable InventoryScratch,
+    inv_visited_scratch: @mutable [u8],
+    inv_stack_scratch: @mutable [u64],
+    inv_slots_scratch: @mutable [u64],
+    inv_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
     out_targets: @mutable [|si|::SynchronousBoundaryTarget],
     out_target_count: @mutable u64,
     out_entries: @mutable [|si|::SynchronousEntryIdentity],
@@ -2318,7 +2393,7 @@ machine build_fused_row_facts_loop(
                     let cand: |sel|::ProviderCandidateConformance = candidates[c_idx];
                     mutable slot_count: u64 = 0u64;
                     mutable entry_count: u64 = 0u64;
-                    let d_st: u8 = derive_provider_realization_inventory(
+                    let d_st: u8 = derive_provider_realization_inventory_slices(
                         cand.candidate_machine_id,
                         machines,
                         m_start,
@@ -2336,18 +2411,21 @@ machine build_fused_row_facts_loop(
                         sch_start,
                         sch_len,
                         receivers,
-                        inv_scratch,
+                        inv_visited_scratch,
+                        inv_stack_scratch,
+                        inv_slots_scratch,
                         @mutable slot_count,
+                        inv_entries_scratch,
                         @mutable entry_count
                     );
                     transition d_st != COMP_OK {
                         true -> comp_err(d_st, |si|::SYNC_OK, cand.candidate_machine_id),
                         _ -> {
-                            transition slot_count > inv_scratch.slots.length || entry_count > inv_scratch.entries.length {
+                            transition slot_count > inv_slots_scratch.length || entry_count > inv_entries_scratch.length {
                                 true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, cand.candidate_machine_id),
                                 _ -> {
                                     let s_res: CompositionResult = append_inventory_slots_as_targets_loop(
-                                        @inv_scratch.slots[..],
+                                        @inv_slots_scratch[..],
                                         slot_count,
                                         0u64,
                                         false,
@@ -2365,7 +2443,7 @@ machine build_fused_row_facts_loop(
                                         true -> s_res,
                                         _ -> {
                                             let e_st: u8 = append_inventory_entries_loop(
-                                                @inv_scratch.entries[..],
+                                                @inv_entries_scratch[..],
                                                 entry_count,
                                                 0u64,
                                                 out_targets,
@@ -2402,7 +2480,10 @@ machine build_fused_row_facts_loop(
                                                         receivers,
                                                         req_slots,
                                                         req_slot_count,
-                                                        inv_scratch,
+                                                        inv_visited_scratch,
+                                                        inv_stack_scratch,
+                                                        inv_slots_scratch,
+                                                        inv_entries_scratch,
                                                         out_targets,
                                                         out_target_count,
                                                         out_entries,
@@ -2454,7 +2535,10 @@ machine build_single_checked_row_facts(
     fused_row_pos_lens: @[u64],
     fused_row_has_proj: @[u8],
     fused_positions: @[u64],
-    inv_scratch: @mutable InventoryScratch,
+    inv_visited_scratch: @mutable [u8],
+    inv_stack_scratch: @mutable [u64],
+    inv_slots_scratch: @mutable [u64],
+    inv_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
     out_targets: @mutable [|si|::SynchronousBoundaryTarget],
     out_target_count: @mutable u64,
     out_entries: @mutable [|si|::SynchronousEntryIdentity],
@@ -2493,7 +2577,10 @@ machine build_single_checked_row_facts(
                                 receivers,
                                 req_slots,
                                 req_slot_count,
-                                inv_scratch,
+                                inv_visited_scratch,
+                                inv_stack_scratch,
+                                inv_slots_scratch,
+                                inv_entries_scratch,
                                 out_targets,
                                 out_target_count,
                                 out_entries,
@@ -2539,7 +2626,10 @@ machine build_single_checked_row_facts(
                                 receivers,
                                 req_slots,
                                 req_slot_count,
-                                inv_scratch,
+                                inv_visited_scratch,
+                                inv_stack_scratch,
+                                inv_slots_scratch,
+                                inv_entries_scratch,
                                 out_targets,
                                 out_target_count,
                                 out_entries,
@@ -2587,7 +2677,10 @@ machine build_checked_facts_plan_rows_loop(
     fused_row_pos_lens: @[u64],
     fused_row_has_proj: @[u8],
     fused_positions: @[u64],
-    inv_scratch: @mutable InventoryScratch,
+    inv_visited_scratch: @mutable [u8],
+    inv_stack_scratch: @mutable [u64],
+    inv_slots_scratch: @mutable [u64],
+    inv_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
     row_facts: @mutable [|si|::RowFactsSlice],
     out_targets: @mutable [|si|::SynchronousBoundaryTarget],
     out_target_count: @mutable u64,
@@ -2637,7 +2730,10 @@ machine build_checked_facts_plan_rows_loop(
                         fused_row_pos_lens,
                         fused_row_has_proj,
                         fused_positions,
-                        inv_scratch,
+                        inv_visited_scratch,
+                        inv_stack_scratch,
+                        inv_slots_scratch,
+                        inv_entries_scratch,
                         row_facts,
                         out_targets,
                         out_target_count,
@@ -2682,7 +2778,10 @@ machine build_checked_facts_plan_rows_loop(
                                 fused_row_pos_lens,
                                 fused_row_has_proj,
                                 fused_positions,
-                                inv_scratch,
+                                inv_visited_scratch,
+                                inv_stack_scratch,
+                                inv_slots_scratch,
+                                inv_entries_scratch,
                                 out_targets,
                                 out_target_count,
                                 out_entries,
@@ -2735,7 +2834,10 @@ machine build_checked_facts_plan_rows_loop(
                                                 fused_row_pos_lens,
                                                 fused_row_has_proj,
                                                 fused_positions,
-                                                inv_scratch,
+                                                inv_visited_scratch,
+                                                inv_stack_scratch,
+                                                inv_slots_scratch,
+                                                inv_entries_scratch,
                                                 row_facts,
                                                 out_targets,
                                                 out_target_count,
@@ -2785,7 +2887,10 @@ machine build_checked_facts_all_plans_loop(
     fused_row_has_proj: @[u8],
     fused_positions: @[u64],
     pi: u64,
-    inv_scratch: @mutable InventoryScratch,
+    inv_visited_scratch: @mutable [u8],
+    inv_stack_scratch: @mutable [u64],
+    inv_slots_scratch: @mutable [u64],
+    inv_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
     row_facts: @mutable [|si|::RowFactsSlice],
     out_targets: @mutable [|si|::SynchronousBoundaryTarget],
     out_target_count: @mutable u64,
@@ -2834,7 +2939,10 @@ machine build_checked_facts_all_plans_loop(
                         fused_row_pos_lens,
                         fused_row_has_proj,
                         fused_positions,
-                        inv_scratch,
+                        inv_visited_scratch,
+                        inv_stack_scratch,
+                        inv_slots_scratch,
+                        inv_entries_scratch,
                         row_facts,
                         out_targets,
                         out_target_count,
@@ -2874,7 +2982,10 @@ machine build_checked_facts_all_plans_loop(
                                 fused_row_has_proj,
                                 fused_positions,
                                 pi + 1u64,
-                                inv_scratch,
+                                inv_visited_scratch,
+                                inv_stack_scratch,
+                                inv_slots_scratch,
+                                inv_entries_scratch,
                                 row_facts,
                                 out_targets,
                                 out_target_count,
@@ -2909,6 +3020,184 @@ machine validate_plan_row_spans_loop(
     }
 }
 
+// Unbounded caller-slice provider composition validation without `CompositionScratch` fixed limits.
+public machine validate_provider_composition_slices(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    methods: @[|si|::ServiceMethodSpec],
+    invocations: @[|si|::ServiceSynchronousInvocation],
+    candidates: @[|sel|::ProviderCandidateConformance],
+    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
+    req_instances: @[|sel|::RequiredProviderInstance],
+    machines: @[MachineCallNode],
+    root_m_start: u64,
+    root_m_len: u64,
+    callee_ids: @[u64],
+    boundary_call_ids: @[u64],
+    sync_service_ids: @[u64],
+    boundaries: @[BoundaryDeclSpec],
+    root_b_start: u64,
+    root_b_len: u64,
+    services: @[ServiceDeclSpec],
+    root_svc_start: u64,
+    root_svc_len: u64,
+    schemas: @[ServiceSchemaEntry],
+    root_sch_start: u64,
+    root_sch_len: u64,
+    independent: @[IndependentProviderModuleSpec],
+    ind_cands: @[IndependentCandidatePair],
+    ind_outgoing: @[u64],
+    sel_proj_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    sel_proj_positions_scratch: @mutable [u64],
+    inv_visited_scratch: @mutable [u8],
+    inv_stack_scratch: @mutable [u64],
+    inv_slots_scratch: @mutable [u64],
+    inv_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    req_slots_scratch: @mutable [RequirementSlot],
+    row_facts_scratch: @mutable [|si|::RowFactsSlice],
+    checked_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
+    checked_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    fused_row_pos_starts_scratch: @mutable [u64],
+    fused_row_pos_lens_scratch: @mutable [u64],
+    fused_row_has_proj_scratch: @mutable [u8],
+    fused_positions_scratch: @mutable [u64],
+    sync_plan_edge_starts_scratch: @mutable [u64],
+    sync_plan_edge_lens_scratch: @mutable [u64],
+    sync_plan_edges_scratch: @mutable [u64],
+    sync_plan_row_node_starts_scratch: @mutable [u64],
+    sync_plan_row_node_lens_scratch: @mutable [u64],
+    sync_row_edges_scratch: @mutable [|si|::RowEdge],
+    sync_authored_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
+    sync_authored_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    sync_row_nodes_scratch: @mutable [|si|::RowCompositionNode],
+    sync_color_scratch: @mutable [u8],
+    sync_dfs_nodes_scratch: @mutable [u64],
+    sync_dfs_edge_pos_scratch: @mutable [u64],
+    sync_visited_scratch: @mutable [u8],
+    sync_stack_scratch: @mutable [u64]
+) -> CompositionResult {
+    transition rows.length > fused_row_has_proj_scratch.length {
+        true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, rows.length),
+        _ -> {
+            init_zero_u8_loop(fused_row_has_proj_scratch, rows.length, 0u64);
+            mutable fused_pos_count: u64 = 0u64;
+            mutable req_slot_count: u64 = 0u64;
+            let idx_st: u8 = match validate_plan_row_spans_loop(plans, rows, 0u64) {
+                false -> COMP_ERR_INVALID_SPAN,
+                true ->
+                    index_all_plans_slots_loop(
+                        plans,
+                        rows,
+                        receivers,
+                        receiver_reqs,
+                        candidates,
+                        req_groups,
+                        req_instances,
+                        independent,
+                        ind_cands,
+                        0u64,
+                        sel_proj_rows_scratch,
+                        sel_proj_positions_scratch,
+                        fused_row_pos_starts_scratch,
+                        fused_row_pos_lens_scratch,
+                        fused_row_has_proj_scratch,
+                        fused_positions_scratch,
+                        @mutable fused_pos_count,
+                        req_slots_scratch,
+                        @mutable req_slot_count
+                    )
+            };
+            transition idx_st != COMP_OK {
+                true -> comp_err(idx_st, |si|::SYNC_OK, 0u64),
+                _ -> {
+                    transition req_slot_count > req_slots_scratch.length {
+                        true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, req_slot_count),
+                        _ -> {
+                            mutable target_count: u64 = 0u64;
+                            mutable entry_count: u64 = 0u64;
+                            let facts_res: CompositionResult = build_checked_facts_all_plans_loop(
+                                plans,
+                                rows,
+                                candidates,
+                                independent,
+                                ind_cands,
+                                ind_outgoing,
+                                machines,
+                                root_m_start,
+                                root_m_len,
+                                callee_ids,
+                                boundary_call_ids,
+                                sync_service_ids,
+                                boundaries,
+                                root_b_start,
+                                root_b_len,
+                                services,
+                                root_svc_start,
+                                root_svc_len,
+                                schemas,
+                                root_sch_start,
+                                root_sch_len,
+                                receivers,
+                                @req_slots_scratch[..],
+                                req_slot_count,
+                                @fused_row_pos_starts_scratch[..],
+                                @fused_row_pos_lens_scratch[..],
+                                @fused_row_has_proj_scratch[..],
+                                @fused_positions_scratch[..],
+                                0u64,
+                                inv_visited_scratch,
+                                inv_stack_scratch,
+                                inv_slots_scratch,
+                                inv_entries_scratch,
+                                row_facts_scratch,
+                                checked_targets_scratch,
+                                @mutable target_count,
+                                checked_entries_scratch,
+                                @mutable entry_count
+                            );
+                            transition facts_res.status != COMP_OK {
+                                true -> facts_res,
+                                _ -> {
+                                    let sync_res: |si|::SyncValidationResult = |si|::validate_selected_synchronous_composition_slices(
+                                        plans,
+                                        receivers,
+                                        methods,
+                                        invocations,
+                                        rows,
+                                        @row_facts_scratch[..],
+                                        @checked_targets_scratch[..],
+                                        @checked_entries_scratch[..],
+                                        sync_plan_edge_starts_scratch,
+                                        sync_plan_edge_lens_scratch,
+                                        sync_plan_edges_scratch,
+                                        sync_plan_row_node_starts_scratch,
+                                        sync_plan_row_node_lens_scratch,
+                                        sync_row_edges_scratch,
+                                        sync_authored_targets_scratch,
+                                        sync_authored_entries_scratch,
+                                        sync_row_nodes_scratch,
+                                        sync_color_scratch,
+                                        sync_dfs_nodes_scratch,
+                                        sync_dfs_edge_pos_scratch,
+                                        sync_visited_scratch,
+                                        sync_stack_scratch
+                                    );
+                                    transition sync_res.status != |si|::SYNC_OK {
+                                        true -> comp_err(COMP_ERR_SYNC_COMPOSITION, sync_res.status, sync_res.detail_id),
+                                        _ -> comp_ok()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine validate_provider_composition(
     plans: @[|si|::ProviderPlanSpec],
     rows: @[|si|::PlanRowSpec],
@@ -2939,107 +3228,63 @@ public machine validate_provider_composition(
     ind_outgoing: @[u64],
     scratch: @mutable CompositionScratch
 ) -> CompositionResult {
-    transition rows.length > scratch.fused_row_has_proj.length {
-        true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, rows.length),
-        _ -> {
-            init_zero_u8_loop(@mutable scratch.fused_row_has_proj[..], rows.length, 0u64);
-            mutable fused_pos_count: u64 = 0u64;
-            mutable req_slot_count: u64 = 0u64;
-            let idx_st: u8 = match validate_plan_row_spans_loop(plans, rows, 0u64) {
-                false -> COMP_ERR_INVALID_SPAN,
-                true ->
-                    index_all_plans_slots_loop(
-                        plans,
-                        rows,
-                        receivers,
-                        receiver_reqs,
-                        candidates,
-                        req_groups,
-                        req_instances,
-                        independent,
-                        ind_cands,
-                        0u64,
-                        @mutable scratch.sel_scratch,
-                        @mutable scratch.fused_row_pos_starts[..],
-                        @mutable scratch.fused_row_pos_lens[..],
-                        @mutable scratch.fused_row_has_proj[..],
-                        @mutable scratch.fused_positions[..],
-                        @mutable fused_pos_count,
-                        @mutable scratch.req_slots[..],
-                        @mutable req_slot_count
-                    )
-            };
-            transition idx_st != COMP_OK {
-                true -> comp_err(idx_st, |si|::SYNC_OK, 0u64),
-                _ -> {
-                    transition req_slot_count > scratch.req_slots.length {
-                        true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, req_slot_count),
-                        _ -> {
-                            mutable target_count: u64 = 0u64;
-                            mutable entry_count: u64 = 0u64;
-                            let facts_res: CompositionResult = build_checked_facts_all_plans_loop(
-                                plans,
-                                rows,
-                                candidates,
-                                independent,
-                                ind_cands,
-                                ind_outgoing,
-                                machines,
-                                root_m_start,
-                                root_m_len,
-                                callee_ids,
-                                boundary_call_ids,
-                                sync_service_ids,
-                                boundaries,
-                                root_b_start,
-                                root_b_len,
-                                services,
-                                root_svc_start,
-                                root_svc_len,
-                                schemas,
-                                root_sch_start,
-                                root_sch_len,
-                                receivers,
-                                @scratch.req_slots[..],
-                                req_slot_count,
-                                @scratch.fused_row_pos_starts[..],
-                                @scratch.fused_row_pos_lens[..],
-                                @scratch.fused_row_has_proj[..],
-                                @scratch.fused_positions[..],
-                                0u64,
-                                @mutable scratch.inv_scratch,
-                                @mutable scratch.row_facts[..],
-                                @mutable scratch.checked_targets[..],
-                                @mutable target_count,
-                                @mutable scratch.checked_entries[..],
-                                @mutable entry_count
-                            );
-                            transition facts_res.status != COMP_OK {
-                                true -> facts_res,
-                                _ -> {
-                                    let sync_res: |si|::SyncValidationResult = |si|::validate_selected_synchronous_composition(
-                                        plans,
-                                        receivers,
-                                        methods,
-                                        invocations,
-                                        rows,
-                                        @scratch.row_facts[..],
-                                        @scratch.checked_targets[..],
-                                        @scratch.checked_entries[..],
-                                        @mutable scratch.sync_scratch
-                                    );
-                                    transition sync_res.status != |si|::SYNC_OK {
-                                        true -> comp_err(COMP_ERR_SYNC_COMPOSITION, sync_res.status, sync_res.detail_id),
-                                        _ -> comp_ok()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    validate_provider_composition_slices(
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        methods,
+        invocations,
+        candidates,
+        req_groups,
+        req_instances,
+        machines,
+        root_m_start,
+        root_m_len,
+        callee_ids,
+        boundary_call_ids,
+        sync_service_ids,
+        boundaries,
+        root_b_start,
+        root_b_len,
+        services,
+        root_svc_start,
+        root_svc_len,
+        schemas,
+        root_sch_start,
+        root_sch_len,
+        independent,
+        ind_cands,
+        ind_outgoing,
+        @mutable scratch.sel_scratch.proj_rows[..],
+        @mutable scratch.sel_scratch.proj_positions[..],
+        @mutable scratch.inv_scratch.visited[..],
+        @mutable scratch.inv_scratch.stack[..],
+        @mutable scratch.inv_scratch.slots[..],
+        @mutable scratch.inv_scratch.entries[..],
+        @mutable scratch.req_slots[..],
+        @mutable scratch.row_facts[..],
+        @mutable scratch.checked_targets[..],
+        @mutable scratch.checked_entries[..],
+        @mutable scratch.fused_row_pos_starts[..],
+        @mutable scratch.fused_row_pos_lens[..],
+        @mutable scratch.fused_row_has_proj[..],
+        @mutable scratch.fused_positions[..],
+        @mutable scratch.sync_scratch.plan_edge_starts[..],
+        @mutable scratch.sync_scratch.plan_edge_lens[..],
+        @mutable scratch.sync_scratch.plan_edges[..],
+        @mutable scratch.sync_scratch.plan_row_node_starts[..],
+        @mutable scratch.sync_scratch.plan_row_node_lens[..],
+        @mutable scratch.sync_scratch.row_edges[..],
+        @mutable scratch.sync_scratch.authored_targets[..],
+        @mutable scratch.sync_scratch.authored_entries[..],
+        @mutable scratch.sync_scratch.row_nodes[..],
+        @mutable scratch.sync_scratch.color[..],
+        @mutable scratch.sync_scratch.dfs_nodes[..],
+        @mutable scratch.sync_scratch.dfs_edge_pos[..],
+        @mutable scratch.sync_scratch.visited[..],
+        @mutable scratch.sync_scratch.stack[..]
+    )
 }
 
 // Folded-constant dependency matching.

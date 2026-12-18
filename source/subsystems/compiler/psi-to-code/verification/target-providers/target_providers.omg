@@ -221,6 +221,47 @@ machine check_catalog_installations_loop(
     }
 }
 
+public machine selection_from_plans_slices(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    provider_selections: @[|comp|::ModuleProviderSelectionSpec],
+    schemas: @[|comp|::ServiceSchemaEntry],
+    candidates: @[|sel|::ProviderCandidateConformance],
+    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
+    req_instances: @[|sel|::RequiredProviderInstance],
+    projected_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    projected_positions_scratch: @mutable [u64],
+    out_roster: @mutable [|sel|::ProviderInstallationSelection],
+    out_roster_count: @mutable u64
+) -> TargetProviderAdmitResult {
+    $out_roster_count = 0u64;
+    let schema_status: u8 = |comp|::validate_selected_service_schemas(plans, provider_selections, schemas);
+    transition schema_status != |comp|::COMP_OK {
+        true -> tp_err(TP_ERR_SCHEMA_INVALID, schema_status),
+        _ -> {
+            let roster_status: u8 = |sel|::checked_candidate_roster_slices(
+                plans,
+                rows,
+                receivers,
+                receiver_reqs,
+                candidates,
+                req_groups,
+                req_instances,
+                projected_rows_scratch,
+                projected_positions_scratch,
+                out_roster,
+                out_roster_count
+            );
+            transition roster_status != |sel|::SEL_OK {
+                true -> tp_err(TP_ERR_ROSTER_BUILD, roster_status),
+                _ -> tp_ok($out_roster_count, 0u64)
+            }
+        }
+    }
+}
+
 public machine selection_from_plans(
     plans: @[|si|::ProviderPlanSpec],
     rows: @[|si|::PlanRowSpec],
@@ -235,26 +276,175 @@ public machine selection_from_plans(
     out_roster: @mutable [|sel|::ProviderInstallationSelection],
     out_roster_count: @mutable u64
 ) -> TargetProviderAdmitResult {
-    $out_roster_count = 0u64;
-    let sch_st: u8 = |comp|::validate_selected_service_schemas(plans, provider_selections, schemas);
-    transition sch_st != |comp|::COMP_OK {
-        true -> tp_err(TP_ERR_SCHEMA_INVALID, sch_st),
+    selection_from_plans_slices(
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        provider_selections,
+        schemas,
+        candidates,
+        req_groups,
+        req_instances,
+        @mutable scratch.proj_rows[..],
+        @mutable scratch.proj_positions[..],
+        out_roster,
+        out_roster_count
+    )
+}
+
+public machine admit_checked_roster_slices(
+    target_id: u64,
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    methods: @[|si|::ServiceMethodSpec],
+    invocations: @[|si|::ServiceSynchronousInvocation],
+    candidates: @[|sel|::ProviderCandidateConformance],
+    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
+    req_instances: @[|sel|::RequiredProviderInstance],
+    machines: @[|comp|::MachineCallNode],
+    boundaries: @[|comp|::BoundaryDeclSpec],
+    services: @[|comp|::ServiceDeclSpec],
+    schemas: @[|comp|::ServiceSchemaEntry],
+    callee_ids: @[u64],
+    boundary_call_ids: @[u64],
+    sync_service_ids: @[u64],
+    closure_has_target: bool,
+    closure_target_id: u64,
+    folded_deps: @[|comp|::FoldedConstantDependencySpec],
+    supplied: @[|sel|::ProviderInstallationSelection],
+    supplied_len: u64,
+    projected_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    projected_positions_scratch: @mutable [u64],
+    inventory_visited_scratch: @mutable [u8],
+    inventory_stack_scratch: @mutable [u64],
+    inventory_slots_scratch: @mutable [u64],
+    inventory_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    requirement_slots_scratch: @mutable [|comp|::RequirementSlot],
+    row_facts_scratch: @mutable [|si|::RowFactsSlice],
+    checked_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
+    checked_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    fused_row_position_starts_scratch: @mutable [u64],
+    fused_row_position_lengths_scratch: @mutable [u64],
+    fused_row_has_projection_scratch: @mutable [u8],
+    fused_positions_scratch: @mutable [u64],
+    sync_plan_edge_starts_scratch: @mutable [u64],
+    sync_plan_edge_lengths_scratch: @mutable [u64],
+    sync_plan_edges_scratch: @mutable [u64],
+    sync_plan_row_node_starts_scratch: @mutable [u64],
+    sync_plan_row_node_lengths_scratch: @mutable [u64],
+    sync_row_edges_scratch: @mutable [|si|::RowEdge],
+    sync_authored_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
+    sync_authored_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    sync_row_nodes_scratch: @mutable [|si|::RowCompositionNode],
+    sync_color_scratch: @mutable [u8],
+    sync_dfs_nodes_scratch: @mutable [u64],
+    sync_dfs_edge_positions_scratch: @mutable [u64],
+    sync_visited_scratch: @mutable [u8],
+    sync_stack_scratch: @mutable [u64],
+    folded_preimages: @mutable [|si|::Digest32]
+) -> TargetProviderAdmitResult {
+    let target_status: u8 = check_plans_target_loop(plans, target_id, 0u64);
+    transition target_status != TP_OK {
+        true -> tp_err(target_status, 0u8),
         _ -> {
-            let r_st: u8 = |sel|::checked_candidate_roster(
+            mutable dependency_count: u64 = 0u64;
+            let dependency_status: u8 = |comp|::matching_folded_constant_dependencies(
+                target_id,
+                closure_has_target,
+                closure_target_id,
+                folded_deps,
                 plans,
                 rows,
-                receivers,
-                receiver_reqs,
                 candidates,
-                req_groups,
-                req_instances,
-                scratch,
-                out_roster,
-                out_roster_count
+                folded_preimages,
+                @mutable dependency_count
             );
-            transition r_st != |sel|::SEL_OK {
-                true -> tp_err(TP_ERR_ROSTER_BUILD, r_st),
-                _ -> tp_ok($out_roster_count, 0u64)
+            transition dependency_status != |comp|::COMP_OK {
+                true -> tp_err(TP_ERR_FOLDED_DEPS, dependency_status),
+                _ -> {
+                    transition supplied_len > supplied.length {
+                        true -> tp_err(TP_ERR_CAPACITY, 0u8),
+                        _ -> {
+                            let sorted_by_boundary: bool = match supplied_len <= 1u64 {
+                                true -> true,
+                                _ -> supplied_nondecreasing_by_boundary_loop(supplied, supplied_len, 1u64)
+                            };
+                            let catalog_ok: bool = check_catalog_installations_loop(supplied, supplied_len, 0u64, sorted_by_boundary, candidates);
+                            transition !catalog_ok {
+                                true -> tp_err(TP_ERR_CATALOG_ADMISSION, 0u8),
+                                _ -> {
+                                    let empty_independent: [|comp|::IndependentProviderModuleSpec; 0] = [];
+                                    let empty_independent_candidates: [|comp|::IndependentCandidatePair; 0] = [];
+                                    let empty_outgoing: [u64; 0] = [];
+                                    let composition_result: |comp|::CompositionResult = |comp|::validate_provider_composition_slices(
+                                        plans,
+                                        rows,
+                                        receivers,
+                                        receiver_reqs,
+                                        methods,
+                                        invocations,
+                                        candidates,
+                                        req_groups,
+                                        req_instances,
+                                        machines,
+                                        0u64,
+                                        machines.length,
+                                        callee_ids,
+                                        boundary_call_ids,
+                                        sync_service_ids,
+                                        boundaries,
+                                        0u64,
+                                        boundaries.length,
+                                        services,
+                                        0u64,
+                                        services.length,
+                                        schemas,
+                                        0u64,
+                                        schemas.length,
+                                        @empty_independent[..],
+                                        @empty_independent_candidates[..],
+                                        @empty_outgoing[..],
+                                        projected_rows_scratch,
+                                        projected_positions_scratch,
+                                        inventory_visited_scratch,
+                                        inventory_stack_scratch,
+                                        inventory_slots_scratch,
+                                        inventory_entries_scratch,
+                                        requirement_slots_scratch,
+                                        row_facts_scratch,
+                                        checked_targets_scratch,
+                                        checked_entries_scratch,
+                                        fused_row_position_starts_scratch,
+                                        fused_row_position_lengths_scratch,
+                                        fused_row_has_projection_scratch,
+                                        fused_positions_scratch,
+                                        sync_plan_edge_starts_scratch,
+                                        sync_plan_edge_lengths_scratch,
+                                        sync_plan_edges_scratch,
+                                        sync_plan_row_node_starts_scratch,
+                                        sync_plan_row_node_lengths_scratch,
+                                        sync_row_edges_scratch,
+                                        sync_authored_targets_scratch,
+                                        sync_authored_entries_scratch,
+                                        sync_row_nodes_scratch,
+                                        sync_color_scratch,
+                                        sync_dfs_nodes_scratch,
+                                        sync_dfs_edge_positions_scratch,
+                                        sync_visited_scratch,
+                                        sync_stack_scratch
+                                    );
+                                    transition composition_result.status != |comp|::COMP_OK {
+                                        true -> tp_err(TP_ERR_COMPOSITION, composition_result.sync_status),
+                                        _ -> tp_ok(supplied_len, dependency_count)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -286,40 +476,146 @@ public machine admit_checked_roster(
     comp_scratch: @mutable |comp|::CompositionScratch,
     folded_preimages: @mutable [|si|::Digest32]
 ) -> TargetProviderAdmitResult {
-    let tgt_st: u8 = check_plans_target_loop(plans, target_id, 0u64);
-    transition tgt_st != TP_OK {
-        true -> tp_err(tgt_st, 0u8),
+    admit_checked_roster_slices(
+        target_id,
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        methods,
+        invocations,
+        candidates,
+        req_groups,
+        req_instances,
+        machines,
+        boundaries,
+        services,
+        schemas,
+        callee_ids,
+        boundary_call_ids,
+        sync_service_ids,
+        closure_has_target,
+        closure_target_id,
+        folded_deps,
+        supplied,
+        supplied_len,
+        @mutable comp_scratch.sel_scratch.proj_rows[..],
+        @mutable comp_scratch.sel_scratch.proj_positions[..],
+        @mutable comp_scratch.inv_scratch.visited[..],
+        @mutable comp_scratch.inv_scratch.stack[..],
+        @mutable comp_scratch.inv_scratch.slots[..],
+        @mutable comp_scratch.inv_scratch.entries[..],
+        @mutable comp_scratch.req_slots[..],
+        @mutable comp_scratch.row_facts[..],
+        @mutable comp_scratch.checked_targets[..],
+        @mutable comp_scratch.checked_entries[..],
+        @mutable comp_scratch.fused_row_pos_starts[..],
+        @mutable comp_scratch.fused_row_pos_lens[..],
+        @mutable comp_scratch.fused_row_has_proj[..],
+        @mutable comp_scratch.fused_positions[..],
+        @mutable comp_scratch.sync_scratch.plan_edge_starts[..],
+        @mutable comp_scratch.sync_scratch.plan_edge_lens[..],
+        @mutable comp_scratch.sync_scratch.plan_edges[..],
+        @mutable comp_scratch.sync_scratch.plan_row_node_starts[..],
+        @mutable comp_scratch.sync_scratch.plan_row_node_lens[..],
+        @mutable comp_scratch.sync_scratch.row_edges[..],
+        @mutable comp_scratch.sync_scratch.authored_targets[..],
+        @mutable comp_scratch.sync_scratch.authored_entries[..],
+        @mutable comp_scratch.sync_scratch.row_nodes[..],
+        @mutable comp_scratch.sync_scratch.color[..],
+        @mutable comp_scratch.sync_scratch.dfs_nodes[..],
+        @mutable comp_scratch.sync_scratch.dfs_edge_pos[..],
+        @mutable comp_scratch.sync_scratch.visited[..],
+        @mutable comp_scratch.sync_scratch.stack[..],
+        folded_preimages
+    )
+}
+
+public machine admit_selection_slices(
+    target_id: u64,
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    methods: @[|si|::ServiceMethodSpec],
+    invocations: @[|si|::ServiceSynchronousInvocation],
+    provider_selections: @[|comp|::ModuleProviderSelectionSpec],
+    schemas: @[|comp|::ServiceSchemaEntry],
+    candidates: @[|sel|::ProviderCandidateConformance],
+    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
+    req_instances: @[|sel|::RequiredProviderInstance],
+    machines: @[|comp|::MachineCallNode],
+    boundaries: @[|comp|::BoundaryDeclSpec],
+    services: @[|comp|::ServiceDeclSpec],
+    callee_ids: @[u64],
+    boundary_call_ids: @[u64],
+    sync_service_ids: @[u64],
+    closure_has_target: bool,
+    closure_target_id: u64,
+    folded_deps: @[|comp|::FoldedConstantDependencySpec],
+    supplied_candidates: @[|sel|::ProviderInstallationSelection],
+    expected_roster_scratch: @mutable [|sel|::ProviderInstallationSelection],
+    sorted_supplied_scratch: @mutable [|sel|::ProviderInstallationSelection],
+    folded_preimages_scratch: @mutable [|si|::Digest32],
+    projected_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    projected_positions_scratch: @mutable [u64],
+    inventory_visited_scratch: @mutable [u8],
+    inventory_stack_scratch: @mutable [u64],
+    inventory_slots_scratch: @mutable [u64],
+    inventory_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    requirement_slots_scratch: @mutable [|comp|::RequirementSlot],
+    row_facts_scratch: @mutable [|si|::RowFactsSlice],
+    checked_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
+    checked_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    fused_row_position_starts_scratch: @mutable [u64],
+    fused_row_position_lengths_scratch: @mutable [u64],
+    fused_row_has_projection_scratch: @mutable [u8],
+    fused_positions_scratch: @mutable [u64],
+    sync_plan_edge_starts_scratch: @mutable [u64],
+    sync_plan_edge_lengths_scratch: @mutable [u64],
+    sync_plan_edges_scratch: @mutable [u64],
+    sync_plan_row_node_starts_scratch: @mutable [u64],
+    sync_plan_row_node_lengths_scratch: @mutable [u64],
+    sync_row_edges_scratch: @mutable [|si|::RowEdge],
+    sync_authored_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
+    sync_authored_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    sync_row_nodes_scratch: @mutable [|si|::RowCompositionNode],
+    sync_color_scratch: @mutable [u8],
+    sync_dfs_nodes_scratch: @mutable [u64],
+    sync_dfs_edge_positions_scratch: @mutable [u64],
+    sync_visited_scratch: @mutable [u8],
+    sync_stack_scratch: @mutable [u64]
+) -> TargetProviderAdmitResult {
+    let schema_status: u8 = |comp|::validate_selected_service_schemas(plans, provider_selections, schemas);
+    transition schema_status != |comp|::COMP_OK {
+        true -> tp_err(TP_ERR_SCHEMA_INVALID, schema_status),
         _ -> {
-            mutable dep_count: u64 = 0u64;
-            let dep_st: u8 = |comp|::matching_folded_constant_dependencies(
-                target_id,
-                closure_has_target,
-                closure_target_id,
-                folded_deps,
+            mutable expected_count: u64 = 0u64;
+            let roster_status: u8 = |sel|::checked_candidate_roster_slices(
                 plans,
                 rows,
+                receivers,
+                receiver_reqs,
                 candidates,
-                folded_preimages,
-                @mutable dep_count
+                req_groups,
+                req_instances,
+                projected_rows_scratch,
+                projected_positions_scratch,
+                expected_roster_scratch,
+                @mutable expected_count
             );
-            transition dep_st != |comp|::COMP_OK {
-                true -> tp_err(TP_ERR_FOLDED_DEPS, dep_st),
+            transition roster_status != |sel|::SEL_OK {
+                true -> tp_err(TP_ERR_ROSTER_BUILD, roster_status),
                 _ -> {
-                    transition supplied_len > supplied.length {
-                        true -> tp_err(TP_ERR_CAPACITY, 0u8),
+                    transition supplied_candidates.length != expected_count || expected_count > expected_roster_scratch.length {
+                        true -> tp_err(TP_ERR_ROSTER_DIFFERS, 0u8),
                         _ -> {
-                            let sorted_by_boundary: bool = match supplied_len <= 1u64 {
-                                true -> true,
-                                _ -> supplied_nondecreasing_by_boundary_loop(supplied, supplied_len, 1u64)
-                            };
-                            let cat_ok: bool = check_catalog_installations_loop(supplied, supplied_len, 0u64, sorted_by_boundary, candidates);
-                            transition !cat_ok {
-                                true -> tp_err(TP_ERR_CATALOG_ADMISSION, 0u8),
-                                _ -> {
-                                    let empty_ind: [|comp|::IndependentProviderModuleSpec; 0] = [];
-                                    let empty_ind_cands: [|comp|::IndependentCandidatePair; 0] = [];
-                                    let empty_out: [u64; 0] = [];
-                                    let comp_res: |comp|::CompositionResult = |comp|::validate_provider_composition(
+                            // Fast path: check direct equality first without sorting.
+                            let direct_equal: bool = rosters_equal_loop(supplied_candidates, @expected_roster_scratch[..], expected_count, 0u64);
+                            transition direct_equal {
+                                true ->
+                                    admit_checked_roster_slices(
+                                        target_id,
                                         plans,
                                         rows,
                                         receivers,
@@ -330,28 +626,122 @@ public machine admit_checked_roster(
                                         req_groups,
                                         req_instances,
                                         machines,
-                                        0u64,
-                                        machines.length,
+                                        boundaries,
+                                        services,
+                                        schemas,
                                         callee_ids,
                                         boundary_call_ids,
                                         sync_service_ids,
-                                        boundaries,
-                                        0u64,
-                                        boundaries.length,
-                                        services,
-                                        0u64,
-                                        services.length,
-                                        schemas,
-                                        0u64,
-                                        schemas.length,
-                                        @empty_ind[..],
-                                        @empty_ind_cands[..],
-                                        @empty_out[..],
-                                        comp_scratch
-                                    );
-                                    transition comp_res.status != |comp|::COMP_OK {
-                                        true -> tp_err(TP_ERR_COMPOSITION, comp_res.sync_status),
-                                        _ -> tp_ok(supplied_len, dep_count)
+                                        closure_has_target,
+                                        closure_target_id,
+                                        folded_deps,
+                                        @expected_roster_scratch[..],
+                                        expected_count,
+                                        projected_rows_scratch,
+                                        projected_positions_scratch,
+                                        inventory_visited_scratch,
+                                        inventory_stack_scratch,
+                                        inventory_slots_scratch,
+                                        inventory_entries_scratch,
+                                        requirement_slots_scratch,
+                                        row_facts_scratch,
+                                        checked_targets_scratch,
+                                        checked_entries_scratch,
+                                        fused_row_position_starts_scratch,
+                                        fused_row_position_lengths_scratch,
+                                        fused_row_has_projection_scratch,
+                                        fused_positions_scratch,
+                                        sync_plan_edge_starts_scratch,
+                                        sync_plan_edge_lengths_scratch,
+                                        sync_plan_edges_scratch,
+                                        sync_plan_row_node_starts_scratch,
+                                        sync_plan_row_node_lengths_scratch,
+                                        sync_row_edges_scratch,
+                                        sync_authored_targets_scratch,
+                                        sync_authored_entries_scratch,
+                                        sync_row_nodes_scratch,
+                                        sync_color_scratch,
+                                        sync_dfs_nodes_scratch,
+                                        sync_dfs_edge_positions_scratch,
+                                        sync_visited_scratch,
+                                        sync_stack_scratch,
+                                        folded_preimages_scratch
+                                    ),
+                                _ -> {
+                                    // If supplied is already sorted (or <= 1) and didn't equal expected, skip copying and sorting.
+                                    let already_sorted: bool = match expected_count <= 1u64 {
+                                        true -> true,
+                                        _ -> |sel|::installations_nondecreasing_loop(supplied_candidates, expected_count, 1u64)
+                                    };
+                                    transition already_sorted || expected_count > sorted_supplied_scratch.length {
+                                        true -> tp_err(TP_ERR_ROSTER_DIFFERS, 0u8),
+                                        _ -> {
+                                            copy_installations_loop(supplied_candidates, sorted_supplied_scratch, expected_count, 0u64);
+                                            |sel|::heapsort_installations(sorted_supplied_scratch, expected_count);
+                                            let sorted_equal: bool = rosters_equal_loop(
+                                                @sorted_supplied_scratch[..],
+                                                @expected_roster_scratch[..],
+                                                expected_count,
+                                                0u64
+                                            );
+                                            transition !sorted_equal {
+                                                true -> tp_err(TP_ERR_ROSTER_DIFFERS, 0u8),
+                                                _ ->
+                                                    admit_checked_roster_slices(
+                                                        target_id,
+                                                        plans,
+                                                        rows,
+                                                        receivers,
+                                                        receiver_reqs,
+                                                        methods,
+                                                        invocations,
+                                                        candidates,
+                                                        req_groups,
+                                                        req_instances,
+                                                        machines,
+                                                        boundaries,
+                                                        services,
+                                                        schemas,
+                                                        callee_ids,
+                                                        boundary_call_ids,
+                                                        sync_service_ids,
+                                                        closure_has_target,
+                                                        closure_target_id,
+                                                        folded_deps,
+                                                        @expected_roster_scratch[..],
+                                                        expected_count,
+                                                        projected_rows_scratch,
+                                                        projected_positions_scratch,
+                                                        inventory_visited_scratch,
+                                                        inventory_stack_scratch,
+                                                        inventory_slots_scratch,
+                                                        inventory_entries_scratch,
+                                                        requirement_slots_scratch,
+                                                        row_facts_scratch,
+                                                        checked_targets_scratch,
+                                                        checked_entries_scratch,
+                                                        fused_row_position_starts_scratch,
+                                                        fused_row_position_lengths_scratch,
+                                                        fused_row_has_projection_scratch,
+                                                        fused_positions_scratch,
+                                                        sync_plan_edge_starts_scratch,
+                                                        sync_plan_edge_lengths_scratch,
+                                                        sync_plan_edges_scratch,
+                                                        sync_plan_row_node_starts_scratch,
+                                                        sync_plan_row_node_lengths_scratch,
+                                                        sync_row_edges_scratch,
+                                                        sync_authored_targets_scratch,
+                                                        sync_authored_entries_scratch,
+                                                        sync_row_nodes_scratch,
+                                                        sync_color_scratch,
+                                                        sync_dfs_nodes_scratch,
+                                                        sync_dfs_edge_positions_scratch,
+                                                        sync_visited_scratch,
+                                                        sync_stack_scratch,
+                                                        folded_preimages_scratch
+                                                    )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -388,115 +778,185 @@ public machine admit_selection(
     supplied_candidates: @[|sel|::ProviderInstallationSelection],
     scratch: @mutable TargetProviderScratch
 ) -> TargetProviderAdmitResult {
-    let sch_st: u8 = |comp|::validate_selected_service_schemas(plans, provider_selections, schemas);
-    transition sch_st != |comp|::COMP_OK {
-        true -> tp_err(TP_ERR_SCHEMA_INVALID, sch_st),
-        _ -> {
-            mutable expected_count: u64 = 0u64;
-            let r_st: u8 = |sel|::checked_candidate_roster(
+    admit_selection_slices(
+        target_id,
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        methods,
+        invocations,
+        provider_selections,
+        schemas,
+        candidates,
+        req_groups,
+        req_instances,
+        machines,
+        boundaries,
+        services,
+        callee_ids,
+        boundary_call_ids,
+        sync_service_ids,
+        closure_has_target,
+        closure_target_id,
+        folded_deps,
+        supplied_candidates,
+        @mutable scratch.expected_roster[..],
+        @mutable scratch.sorted_supplied[..],
+        @mutable scratch.folded_preimages[..],
+        @mutable scratch.comp_scratch.sel_scratch.proj_rows[..],
+        @mutable scratch.comp_scratch.sel_scratch.proj_positions[..],
+        @mutable scratch.comp_scratch.inv_scratch.visited[..],
+        @mutable scratch.comp_scratch.inv_scratch.stack[..],
+        @mutable scratch.comp_scratch.inv_scratch.slots[..],
+        @mutable scratch.comp_scratch.inv_scratch.entries[..],
+        @mutable scratch.comp_scratch.req_slots[..],
+        @mutable scratch.comp_scratch.row_facts[..],
+        @mutable scratch.comp_scratch.checked_targets[..],
+        @mutable scratch.comp_scratch.checked_entries[..],
+        @mutable scratch.comp_scratch.fused_row_pos_starts[..],
+        @mutable scratch.comp_scratch.fused_row_pos_lens[..],
+        @mutable scratch.comp_scratch.fused_row_has_proj[..],
+        @mutable scratch.comp_scratch.fused_positions[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_edge_starts[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_edge_lens[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_edges[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_row_node_starts[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_row_node_lens[..],
+        @mutable scratch.comp_scratch.sync_scratch.row_edges[..],
+        @mutable scratch.comp_scratch.sync_scratch.authored_targets[..],
+        @mutable scratch.comp_scratch.sync_scratch.authored_entries[..],
+        @mutable scratch.comp_scratch.sync_scratch.row_nodes[..],
+        @mutable scratch.comp_scratch.sync_scratch.color[..],
+        @mutable scratch.comp_scratch.sync_scratch.dfs_nodes[..],
+        @mutable scratch.comp_scratch.sync_scratch.dfs_edge_pos[..],
+        @mutable scratch.comp_scratch.sync_scratch.visited[..],
+        @mutable scratch.comp_scratch.sync_scratch.stack[..]
+    )
+}
+
+public machine admit_selected_checked_providers_slices(
+    target_id: u64,
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    methods: @[|si|::ServiceMethodSpec],
+    invocations: @[|si|::ServiceSynchronousInvocation],
+    candidates: @[|sel|::ProviderCandidateConformance],
+    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
+    req_instances: @[|sel|::RequiredProviderInstance],
+    machines: @[|comp|::MachineCallNode],
+    boundaries: @[|comp|::BoundaryDeclSpec],
+    services: @[|comp|::ServiceDeclSpec],
+    schemas: @[|comp|::ServiceSchemaEntry],
+    callee_ids: @[u64],
+    boundary_call_ids: @[u64],
+    sync_service_ids: @[u64],
+    closure_has_target: bool,
+    closure_target_id: u64,
+    folded_deps: @[|comp|::FoldedConstantDependencySpec],
+    expected_roster_scratch: @mutable [|sel|::ProviderInstallationSelection],
+    folded_preimages_scratch: @mutable [|si|::Digest32],
+    projected_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    projected_positions_scratch: @mutable [u64],
+    inventory_visited_scratch: @mutable [u8],
+    inventory_stack_scratch: @mutable [u64],
+    inventory_slots_scratch: @mutable [u64],
+    inventory_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    requirement_slots_scratch: @mutable [|comp|::RequirementSlot],
+    row_facts_scratch: @mutable [|si|::RowFactsSlice],
+    checked_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
+    checked_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    fused_row_position_starts_scratch: @mutable [u64],
+    fused_row_position_lengths_scratch: @mutable [u64],
+    fused_row_has_projection_scratch: @mutable [u8],
+    fused_positions_scratch: @mutable [u64],
+    sync_plan_edge_starts_scratch: @mutable [u64],
+    sync_plan_edge_lengths_scratch: @mutable [u64],
+    sync_plan_edges_scratch: @mutable [u64],
+    sync_plan_row_node_starts_scratch: @mutable [u64],
+    sync_plan_row_node_lengths_scratch: @mutable [u64],
+    sync_row_edges_scratch: @mutable [|si|::RowEdge],
+    sync_authored_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
+    sync_authored_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    sync_row_nodes_scratch: @mutable [|si|::RowCompositionNode],
+    sync_color_scratch: @mutable [u8],
+    sync_dfs_nodes_scratch: @mutable [u64],
+    sync_dfs_edge_positions_scratch: @mutable [u64],
+    sync_visited_scratch: @mutable [u8],
+    sync_stack_scratch: @mutable [u64]
+) -> TargetProviderAdmitResult {
+    mutable roster_count: u64 = 0u64;
+    let roster_status: u8 = |sel|::selected_checked_installations_slices(
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        candidates,
+        req_groups,
+        req_instances,
+        projected_rows_scratch,
+        projected_positions_scratch,
+        expected_roster_scratch,
+        @mutable roster_count
+    );
+    transition roster_status != |sel|::SEL_OK {
+        true -> tp_err(TP_ERR_ROSTER_BUILD, roster_status),
+        _ ->
+            admit_checked_roster_slices(
+                target_id,
                 plans,
                 rows,
                 receivers,
                 receiver_reqs,
+                methods,
+                invocations,
                 candidates,
                 req_groups,
                 req_instances,
-                @mutable scratch.comp_scratch.sel_scratch,
-                @mutable scratch.expected_roster[..],
-                @mutable expected_count
-            );
-            transition r_st != |sel|::SEL_OK {
-                true -> tp_err(TP_ERR_ROSTER_BUILD, r_st),
-                _ -> {
-                    transition supplied_candidates.length != expected_count || expected_count > scratch.expected_roster.length {
-                        true -> tp_err(TP_ERR_ROSTER_DIFFERS, 0u8),
-                        _ -> {
-                            // Fast path: check direct equality first without sorting.
-                            let direct_eq: bool = rosters_equal_loop(supplied_candidates, @scratch.expected_roster[..], expected_count, 0u64);
-                            transition direct_eq {
-                                true ->
-                                    admit_checked_roster(
-                                        target_id,
-                                        plans,
-                                        rows,
-                                        receivers,
-                                        receiver_reqs,
-                                        methods,
-                                        invocations,
-                                        candidates,
-                                        req_groups,
-                                        req_instances,
-                                        machines,
-                                        boundaries,
-                                        services,
-                                        schemas,
-                                        callee_ids,
-                                        boundary_call_ids,
-                                        sync_service_ids,
-                                        closure_has_target,
-                                        closure_target_id,
-                                        folded_deps,
-                                        @scratch.expected_roster[..],
-                                        expected_count,
-                                        @mutable scratch.comp_scratch,
-                                        @mutable scratch.folded_preimages[..]
-                                    ),
-                                _ -> {
-                                    // If supplied is already sorted (or <= 1) and didn't equal expected, skip copying and sorting.
-                                    let already_sorted: bool = match expected_count <= 1u64 {
-                                        true -> true,
-                                        _ -> |sel|::installations_nondecreasing_loop(supplied_candidates, expected_count, 1u64)
-                                    };
-                                    transition already_sorted || expected_count > scratch.sorted_supplied.length {
-                                        true -> tp_err(TP_ERR_ROSTER_DIFFERS, 0u8),
-                                        _ -> {
-                                            copy_installations_loop(supplied_candidates, @mutable scratch.sorted_supplied[..], expected_count, 0u64);
-                                            |sel|::heapsort_installations(@mutable scratch.sorted_supplied[..], expected_count);
-                                            let eq_sorted: bool = rosters_equal_loop(
-                                                @scratch.sorted_supplied[..],
-                                                @scratch.expected_roster[..],
-                                                expected_count,
-                                                0u64
-                                            );
-                                            transition !eq_sorted {
-                                                true -> tp_err(TP_ERR_ROSTER_DIFFERS, 0u8),
-                                                _ ->
-                                                    admit_checked_roster(
-                                                        target_id,
-                                                        plans,
-                                                        rows,
-                                                        receivers,
-                                                        receiver_reqs,
-                                                        methods,
-                                                        invocations,
-                                                        candidates,
-                                                        req_groups,
-                                                        req_instances,
-                                                        machines,
-                                                        boundaries,
-                                                        services,
-                                                        schemas,
-                                                        callee_ids,
-                                                        boundary_call_ids,
-                                                        sync_service_ids,
-                                                        closure_has_target,
-                                                        closure_target_id,
-                                                        folded_deps,
-                                                        @scratch.expected_roster[..],
-                                                        expected_count,
-                                                        @mutable scratch.comp_scratch,
-                                                        @mutable scratch.folded_preimages[..]
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+                machines,
+                boundaries,
+                services,
+                schemas,
+                callee_ids,
+                boundary_call_ids,
+                sync_service_ids,
+                closure_has_target,
+                closure_target_id,
+                folded_deps,
+                @expected_roster_scratch[..],
+                roster_count,
+                projected_rows_scratch,
+                projected_positions_scratch,
+                inventory_visited_scratch,
+                inventory_stack_scratch,
+                inventory_slots_scratch,
+                inventory_entries_scratch,
+                requirement_slots_scratch,
+                row_facts_scratch,
+                checked_targets_scratch,
+                checked_entries_scratch,
+                fused_row_position_starts_scratch,
+                fused_row_position_lengths_scratch,
+                fused_row_has_projection_scratch,
+                fused_positions_scratch,
+                sync_plan_edge_starts_scratch,
+                sync_plan_edge_lengths_scratch,
+                sync_plan_edges_scratch,
+                sync_plan_row_node_starts_scratch,
+                sync_plan_row_node_lengths_scratch,
+                sync_row_edges_scratch,
+                sync_authored_targets_scratch,
+                sync_authored_entries_scratch,
+                sync_row_nodes_scratch,
+                sync_color_scratch,
+                sync_dfs_nodes_scratch,
+                sync_dfs_edge_positions_scratch,
+                sync_visited_scratch,
+                sync_stack_scratch,
+                folded_preimages_scratch
+            )
     }
 }
 
@@ -523,47 +983,56 @@ public machine admit_selected_checked_providers(
     folded_deps: @[|comp|::FoldedConstantDependencySpec],
     scratch: @mutable TargetProviderScratch
 ) -> TargetProviderAdmitResult {
-    mutable roster_count: u64 = 0u64;
-    let r_st: u8 = |sel|::selected_checked_installations(
+    admit_selected_checked_providers_slices(
+        target_id,
         plans,
         rows,
         receivers,
         receiver_reqs,
+        methods,
+        invocations,
         candidates,
         req_groups,
         req_instances,
-        @mutable scratch.comp_scratch.sel_scratch,
+        machines,
+        boundaries,
+        services,
+        schemas,
+        callee_ids,
+        boundary_call_ids,
+        sync_service_ids,
+        closure_has_target,
+        closure_target_id,
+        folded_deps,
         @mutable scratch.expected_roster[..],
-        @mutable roster_count
-    );
-    transition r_st != |sel|::SEL_OK {
-        true -> tp_err(TP_ERR_ROSTER_BUILD, r_st),
-        _ ->
-            admit_checked_roster(
-                target_id,
-                plans,
-                rows,
-                receivers,
-                receiver_reqs,
-                methods,
-                invocations,
-                candidates,
-                req_groups,
-                req_instances,
-                machines,
-                boundaries,
-                services,
-                schemas,
-                callee_ids,
-                boundary_call_ids,
-                sync_service_ids,
-                closure_has_target,
-                closure_target_id,
-                folded_deps,
-                @scratch.expected_roster[..],
-                roster_count,
-                @mutable scratch.comp_scratch,
-                @mutable scratch.folded_preimages[..]
-            )
-    }
+        @mutable scratch.folded_preimages[..],
+        @mutable scratch.comp_scratch.sel_scratch.proj_rows[..],
+        @mutable scratch.comp_scratch.sel_scratch.proj_positions[..],
+        @mutable scratch.comp_scratch.inv_scratch.visited[..],
+        @mutable scratch.comp_scratch.inv_scratch.stack[..],
+        @mutable scratch.comp_scratch.inv_scratch.slots[..],
+        @mutable scratch.comp_scratch.inv_scratch.entries[..],
+        @mutable scratch.comp_scratch.req_slots[..],
+        @mutable scratch.comp_scratch.row_facts[..],
+        @mutable scratch.comp_scratch.checked_targets[..],
+        @mutable scratch.comp_scratch.checked_entries[..],
+        @mutable scratch.comp_scratch.fused_row_pos_starts[..],
+        @mutable scratch.comp_scratch.fused_row_pos_lens[..],
+        @mutable scratch.comp_scratch.fused_row_has_proj[..],
+        @mutable scratch.comp_scratch.fused_positions[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_edge_starts[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_edge_lens[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_edges[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_row_node_starts[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_row_node_lens[..],
+        @mutable scratch.comp_scratch.sync_scratch.row_edges[..],
+        @mutable scratch.comp_scratch.sync_scratch.authored_targets[..],
+        @mutable scratch.comp_scratch.sync_scratch.authored_entries[..],
+        @mutable scratch.comp_scratch.sync_scratch.row_nodes[..],
+        @mutable scratch.comp_scratch.sync_scratch.color[..],
+        @mutable scratch.comp_scratch.sync_scratch.dfs_nodes[..],
+        @mutable scratch.comp_scratch.sync_scratch.dfs_edge_pos[..],
+        @mutable scratch.comp_scratch.sync_scratch.visited[..],
+        @mutable scratch.comp_scratch.sync_scratch.stack[..]
+    )
 }

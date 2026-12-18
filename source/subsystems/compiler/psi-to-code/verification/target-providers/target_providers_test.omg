@@ -2766,3 +2766,310 @@ public machine test_unbounded_synchronous_composition_slices(
     );
     require_true(cycle_res.status == |si|::SYNC_ERR_CYCLE);
 }
+
+machine fill_unbounded_inventory_chain(
+    machines: @mutable [|comp|::MachineCallNode],
+    callee_ids: @mutable [u64],
+    boundaries: @mutable [|comp|::BoundaryDeclSpec],
+    boundary_calls: @mutable [u64],
+    services: @mutable [|comp|::ServiceDeclSpec],
+    sync_service_calls: @mutable [u64],
+    machine_index: u64
+)
+    requires machines.length >= 160u64 && callee_ids.length >= 160u64
+    requires boundaries.length >= 80u64 && boundary_calls.length >= 80u64
+    requires services.length >= 80u64 && sync_service_calls.length >= 80u64
+    requires machine_index <= 160u64
+    terminates by 160u64 - machine_index
+{
+    transition machine_index < 160u64 {
+        false -> {},
+        true -> {
+            let next_callees_len: u64 = match machine_index < 159u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            callee_ids[machine_index] = 1001u64 + machine_index + 1u64;
+            match machine_index < 80u64 {
+                true -> {
+                    let rev_slot: u64 = 79u64 - machine_index;
+                    boundaries[machine_index] = |comp|::BoundaryDeclSpec {
+                        boundary_id: 2001u64 + machine_index,
+                        identity_id: 50000u64 + rev_slot,
+                        sync_entries_start: 0u64,
+                        sync_entries_len: 0u64
+                    };
+                    boundary_calls[machine_index] = 2001u64 + machine_index;
+                    services[machine_index] = |comp|::ServiceDeclSpec {
+                        service_id: 3001u64 + machine_index,
+                        identity_id: 60000u64 + rev_slot
+                    };
+                    sync_service_calls[machine_index] = 3001u64 + machine_index;
+                    machines[machine_index] = |comp|::MachineCallNode {
+                        machine_id: 1001u64 + machine_index,
+                        callees_start: machine_index,
+                        callees_len: next_callees_len,
+                        boundaries_start: machine_index,
+                        boundaries_len: 1u64,
+                        sync_entries_start: machine_index,
+                        sync_entries_len: 1u64,
+                        callback_entries_start: 0u64,
+                        callback_entries_len: 0u64
+                    };
+                },
+                false -> {
+                    machines[machine_index] = |comp|::MachineCallNode {
+                        machine_id: 1001u64 + machine_index,
+                        callees_start: machine_index,
+                        callees_len: next_callees_len,
+                        boundaries_start: 0u64,
+                        boundaries_len: 0u64,
+                        sync_entries_start: 0u64,
+                        sync_entries_len: 0u64,
+                        callback_entries_start: 0u64,
+                        callback_entries_len: 0u64
+                    };
+                }
+            };
+            fill_unbounded_inventory_chain(machines, callee_ids, boundaries, boundary_calls, services, sync_service_calls, machine_index + 1u64)
+        }
+    }
+}
+
+machine verify_unbounded_inventory_80(
+    slots: @[u64],
+    entries: @[|si|::SynchronousEntryIdentity],
+    slot_index: u64
+)
+    requires slots.length >= 80u64 && entries.length >= 80u64 && slot_index <= 80u64
+    terminates by 80u64 - slot_index
+    crashes? Trap
+{
+    transition slot_index < 80u64 {
+        false -> {},
+        true -> {
+            require_true(slots[slot_index] == 50000u64 + slot_index);
+            require_true(entries[slot_index].application_id == 60000u64 + slot_index);
+            verify_unbounded_inventory_80(slots, entries, slot_index + 1u64)
+        }
+    }
+}
+
+machine fill_unbounded_selection_rows(
+    rows: @mutable [|si|::PlanRowSpec],
+    receiver_reqs: @mutable [u64],
+    candidates: @mutable [|sel|::ProviderCandidateConformance],
+    callables: @mutable [|sel|::ProofCallableAssociation],
+    headers: @mutable [|sel|::ProofCallableHeader],
+    row_index: u64
+)
+    requires rows.length >= 140u64 && receiver_reqs.length >= 140u64 && candidates.length >= 140u64 && callables.length >= 140u64 && headers.length >= 140u64
+    requires row_index <= 140u64
+    terminates by 140u64 - row_index
+{
+    transition row_index < 140u64 {
+        false -> {},
+        true -> {
+            let requirement_id: u64 = 70000u64 + row_index;
+            let machine_identity: u64 = 80000u64 + row_index;
+            let specialized_requirement_id: u64 = 90000u64 + row_index;
+            let specialized_machine_identity: u64 = 95000u64 + row_index;
+            let declaration_id_u32: u32 = 1000u32 + (row_index as u32);
+            receiver_reqs[row_index] = requirement_id;
+            rows[row_index] = |si|::PlanRowSpec {
+                method_name_id: 75000u64 + row_index,
+                requirement_identity: requirement_id,
+                declared_requirement_identity: requirement_id,
+                binding_kind: |si|::BINDING_CHECKED_ADAPTER,
+                machine_identity: machine_identity,
+                has_machine_package: false,
+                machine_package_key: |si|::digest_zero()
+            };
+            candidates[row_index] = |sel|::ProviderCandidateConformance {
+                boundary_id: 140u64 - row_index,
+                requirement_identity: specialized_requirement_id,
+                source_requirement_identity: requirement_id,
+                declaration_application_id: 0u64,
+                receiving_application_id: 0u64,
+                provider_identity: ID_PROVIDER_A,
+                provider_declaration_id: ID_MAP_A,
+                candidate_identity: specialized_machine_identity,
+                source_candidate_identity: machine_identity,
+                has_source_candidate_package: false,
+                source_candidate_package_key: |si|::digest_zero(),
+                candidate_machine_id: 85000u64 + row_index
+            };
+            callables[row_index] = |sel|::ProofCallableAssociation {
+                declaration_id: declaration_id_u32,
+                machine_id: 85000u64 + row_index
+            };
+            headers[row_index] = |sel|::ProofCallableHeader {
+                declaration_id: declaration_id_u32,
+                callable_ok: true,
+                callable_id: specialized_machine_identity,
+                has_package: false,
+                package_key: |si|::digest_zero(),
+                product_eligible: true,
+                supplies_checked_body: true,
+                type_parameter_count: 0u32
+            };
+            fill_unbounded_selection_rows(rows, receiver_reqs, candidates, callables, headers, row_index + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_target_providers_selections_and_inventory_slices(
+    bufs: @mutable TargetProvidersTestBufs
+)
+    satisfies TargetProvidersTests::run
+    crashes? Trap
+{
+    require_true(bufs.preimages.length == 16u64);
+
+    // 1. Inventory DFS over 160 machines (> 128 legacy cap) collecting 80 unique boundary slots & services (> 64 legacy cap).
+    mutable machines: [|comp|::MachineCallNode; 160];
+    mutable callee_ids: [u64; 160];
+    mutable boundaries: [|comp|::BoundaryDeclSpec; 80];
+    mutable boundary_calls: [u64; 80];
+    mutable services: [|comp|::ServiceDeclSpec; 80];
+    mutable sync_service_calls: [u64; 80];
+    fill_unbounded_inventory_chain(
+        @mutable machines[..],
+        @mutable callee_ids[..],
+        @mutable boundaries[..],
+        @mutable boundary_calls[..],
+        @mutable services[..],
+        @mutable sync_service_calls[..],
+        0u64
+    );
+    let empty_schemas: [|comp|::ServiceSchemaEntry; 0] = [];
+    let empty_receivers: [|si|::ReceiverApplicationSpec; 0] = [];
+    mutable visited_scratch: [u8; 160];
+    mutable stack_scratch: [u64; 160];
+    mutable slots_out: [u64; 80];
+    mutable entries_out: [|si|::SynchronousEntryIdentity; 80];
+    mutable slot_count: u64 = 0u64;
+    mutable entry_count: u64 = 0u64;
+    let inventory_status: u8 = |ep|::target_providers_derive_provider_realization_inventory_slices(
+        1001u64,
+        @machines[..],
+        0u64,
+        160u64,
+        @callee_ids[..],
+        @boundary_calls[..],
+        @sync_service_calls[..],
+        @boundaries[..],
+        0u64,
+        80u64,
+        @services[..],
+        0u64,
+        80u64,
+        @empty_schemas[..],
+        0u64,
+        0u64,
+        @empty_receivers[..],
+        @mutable visited_scratch[..],
+        @mutable stack_scratch[..],
+        @mutable slots_out[..],
+        @mutable slot_count,
+        @mutable entries_out[..],
+        @mutable entry_count
+    );
+    require_true(inventory_status == |comp|::COMP_OK && slot_count == 80u64 && entry_count == 80u64);
+    verify_unbounded_inventory_80(@slots_out[..], @entries_out[..], 0u64);
+
+    // 2. Selection projection, roster, invocation rows, and specializations over 140 rows (> 128 legacy SelectionScratch cap).
+    mutable rows: [|si|::PlanRowSpec; 140];
+    mutable receiver_reqs: [u64; 140];
+    mutable candidates: [|sel|::ProviderCandidateConformance; 140];
+    mutable callables: [|sel|::ProofCallableAssociation; 140];
+    mutable headers: [|sel|::ProofCallableHeader; 140];
+    fill_unbounded_selection_rows(@mutable rows[..], @mutable receiver_reqs[..], @mutable candidates[..], @mutable callables[..], @mutable headers[..], 0u64);
+
+    let receivers: [|si|::ReceiverApplicationSpec; 1] = [|si|::ReceiverApplicationSpec { application_id: ID_SERVICE_A, trait_name_id: ID_SERVICE_A, has_trait_package: false, trait_package_key: |si|::digest_zero(), arg_count: 0u64, lifetime_arg_count: 0u64, req_start: 0u64, req_len: 140u64 }];
+    let surface_digest: |si|::Digest32 = |si|::digest_from_u64(9991u64);
+    let plan_digest: |si|::Digest32 = |si|::digest_from_u64(9992u64);
+    let plans: [|si|::ProviderPlanSpec; 1] = [|si|::ProviderPlanSpec { name_id: ID_PLAN_A_NAME, target_id: TGT_LINUX_X86_64, provider_type_id: ID_PROVIDER_A, has_provider_declaration: true, provider_declaration_id: ID_MAP_A, has_provider_type_package: false, provider_type_package_key: |si|::digest_zero(), has_application_identity: false, application_identity: 0u64, has_origin_package: false, origin_package_key: |si|::digest_zero(), plan_digest: plan_digest, report_fingerprint: plan_digest, plan_identity_preimage: plan_digest, schema_trait_name_id: ID_SERVICE_A, has_schema_trait_package: false, schema_trait_package_key: |si|::digest_zero(), schema_slot_digest: surface_digest, schema_surface_digest: surface_digest, receivers_start: 0u64, receivers_len: 1u64, methods_start: 0u64, methods_len: 0u64, rows_start: 0u64, rows_len: 140u64 }];
+    let provider_selections: [|comp|::ModuleProviderSelectionSpec; 1] = [|comp|::ModuleProviderSelectionSpec { target_id: TGT_LINUX_X86_64, has_provider_package: false, provider_package_key: |si|::digest_zero(), provider_declaration_id: ID_MAP_A, provider_identity: ID_PROVIDER_A, provider_application_unresolved: false, has_provider_application: false, provider_application_id: 0u64, schema_declaration_id: ID_SERVICE_A, schema_application_id: 0u64 }];
+    let schemas: [|comp|::ServiceSchemaEntry; 1] = [|comp|::ServiceSchemaEntry { schema_declaration_id: ID_SERVICE_A, schema_application_id: 0u64, application_id: 0u64, trait_name_id: ID_SERVICE_A, has_trait_package: false, trait_package_key: |si|::digest_zero(), surface_digest: surface_digest, receivers_start: 0u64, receivers_len: 1u64 }];
+    let empty_groups: [|sel|::ProviderInstanceRequirementGroup; 0] = [];
+    let empty_instances: [|sel|::RequiredProviderInstance; 0] = [];
+
+    mutable projected_rows_scratch: [|sel|::ProjectedRowSlice; 140];
+    mutable projected_positions_scratch: [u64; 140];
+    mutable out_roster: [|sel|::ProviderInstallationSelection; 140];
+    mutable out_roster_count: u64 = 0u64;
+    let selection_result: |tp|::TargetProviderAdmitResult = |ep|::target_providers_selection_from_plans_slices(
+        @plans[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @provider_selections[..],
+        @schemas[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_instances[..],
+        @mutable projected_rows_scratch[..],
+        @mutable projected_positions_scratch[..],
+        @mutable out_roster[..],
+        @mutable out_roster_count
+    );
+    require_true(selection_result.status == |tp|::TP_OK && out_roster_count == 140u64);
+    require_true(out_roster[0u64].boundary_id == 1u64 && out_roster[139u64].boundary_id == 140u64);
+
+    mutable direct_roster_count: u64 = 0u64;
+    let direct_roster_status: u8 = |ep|::target_providers_checked_candidate_roster_slices(
+        @plans[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_instances[..],
+        @mutable projected_rows_scratch[..],
+        @mutable projected_positions_scratch[..],
+        @mutable out_roster[..],
+        @mutable direct_roster_count
+    );
+    require_true(direct_roster_status == |sel|::SEL_OK && direct_roster_count == 140u64);
+
+    mutable out_inv_rows: [|sel|::SelectedCheckedInvocationRow; 140];
+    mutable out_inv_row_count: u64 = 0u64;
+    mutable out_inv_cands: [|sel|::SelectedCheckedInvocationCandidate; 140];
+    mutable out_inv_cand_count: u64 = 0u64;
+    let inv_status: u8 = |sel|::selected_checked_invocation_rows_slices(
+        @plans[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_instances[..],
+        @callables[..],
+        @headers[..],
+        @mutable projected_rows_scratch[..],
+        @mutable projected_positions_scratch[..],
+        @mutable out_inv_rows[..],
+        @mutable out_inv_row_count,
+        @mutable out_inv_cands[..],
+        @mutable out_inv_cand_count
+    );
+    require_true(inv_status == |sel|::SEL_OK && out_inv_row_count == 140u64 && out_inv_cand_count == 140u64);
+
+    mutable out_specs: [|sel|::SelectedRequirementSpecialization; 140];
+    mutable out_spec_count: u64 = 0u64;
+    let spec_status: u8 = |sel|::close_checked_provider_specializations_slices(
+        @plans[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_instances[..],
+        @mutable projected_rows_scratch[..],
+        @mutable projected_positions_scratch[..],
+        @mutable out_specs[..],
+        @mutable out_spec_count
+    );
+    require_true(spec_status == |sel|::SEL_OK && out_spec_count == 140u64);
+}

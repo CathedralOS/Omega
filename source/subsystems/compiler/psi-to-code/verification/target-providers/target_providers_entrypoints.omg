@@ -77,3 +77,115 @@ public machine target_providers_validate_selected_synchronous_composition_slices
         stack_scratch
     )
 }
+
+public machine target_providers_checked_candidate_roster_slices(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    candidates: @[|sel|::ProviderCandidateConformance],
+    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
+    req_instances: @[|sel|::RequiredProviderInstance],
+    projected_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    projected_positions_scratch: @mutable [u64],
+    out_roster: @mutable [|sel|::ProviderInstallationSelection],
+    out_count: @mutable u64
+) -> u8 {
+    |sel|::checked_candidate_roster_slices(
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        candidates,
+        req_groups,
+        req_instances,
+        projected_rows_scratch,
+        projected_positions_scratch,
+        out_roster,
+        out_count
+    )
+}
+
+public machine target_providers_derive_provider_realization_inventory_slices(
+    candidate_machine_id: u64,
+    machines: @[|comp|::MachineCallNode],
+    machines_start: u64,
+    machines_len: u64,
+    callee_ids: @[u64],
+    boundary_call_ids: @[u64],
+    sync_service_ids: @[u64],
+    boundaries: @[|comp|::BoundaryDeclSpec],
+    boundaries_start: u64,
+    boundaries_len: u64,
+    services: @[|comp|::ServiceDeclSpec],
+    services_start: u64,
+    services_len: u64,
+    schemas: @[|comp|::ServiceSchemaEntry],
+    schemas_start: u64,
+    schemas_len: u64,
+    receivers: @[|si|::ReceiverApplicationSpec],
+    visited_scratch: @mutable [u8],
+    stack_scratch: @mutable [u64],
+    slots_out: @mutable [u64],
+    out_slot_count: @mutable u64,
+    entries_out: @mutable [|si|::SynchronousEntryIdentity],
+    out_entry_count: @mutable u64
+) -> u8 {
+    |comp|::derive_provider_realization_inventory_slices(
+        candidate_machine_id,
+        machines,
+        machines_start,
+        machines_len,
+        callee_ids,
+        boundary_call_ids,
+        sync_service_ids,
+        boundaries,
+        boundaries_start,
+        boundaries_len,
+        services,
+        services_start,
+        services_len,
+        schemas,
+        schemas_start,
+        schemas_len,
+        receivers,
+        visited_scratch,
+        stack_scratch,
+        slots_out,
+        out_slot_count,
+        entries_out,
+        out_entry_count
+    )
+}
+
+public machine target_providers_selection_from_plans_slices(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    provider_selections: @[|comp|::ModuleProviderSelectionSpec],
+    schemas: @[|comp|::ServiceSchemaEntry],
+    candidates: @[|sel|::ProviderCandidateConformance],
+    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
+    req_instances: @[|sel|::RequiredProviderInstance],
+    projected_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    projected_positions_scratch: @mutable [u64],
+    out_roster: @mutable [|sel|::ProviderInstallationSelection],
+    out_roster_count: @mutable u64
+) -> |tp|::TargetProviderAdmitResult {
+    |tp|::selection_from_plans_slices(
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        provider_selections,
+        schemas,
+        candidates,
+        req_groups,
+        req_instances,
+        projected_rows_scratch,
+        projected_positions_scratch,
+        out_roster,
+        out_roster_count
+    )
+}
