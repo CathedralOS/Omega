@@ -8540,6 +8540,119 @@ public machine test_alpha_relocatable_forward_call_patching()
     }
 }
 
+public machine test_alpha_console_read_slice_service()
+    crashes? Trap
+{
+    // Allocate 8 bytes on heap, read up to 6 bytes from 4-byte stdin "OMEG",
+    // echo the `n` bytes read back via CONSOLE_WRITE_SLICE, and exit with `n` (4).
+    mutable prog: |bound|::BoundFramedMachineProgram;
+    prog.admitted = true;
+    prog.target_arch = |bound|::BOUND_ARCH_ALPHA;
+    prog.entry_machine_id = 1u64;
+    prog.function_count = 1u64;
+    prog.block_count = 1u64;
+    prog.instruction_count = 6u64;
+    prog.arguments.count = 6u64;
+    prog.functions[0u64] = |bound|::BoundFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 0u64,
+        has_calls: true,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    prog.blocks[0u64] = |bound|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 6u64
+    };
+    // R16 = 8; R24 = HEAP_ALLOC(8)
+    prog.instructions[0u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 16u8,
+        immediate_value: 8u64,
+        ..
+    };
+    prog.arguments.rows[0u64] = |bound|::CallArgument { preg: 16u8, .. };
+    prog.instructions[1u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        destination_preg: 24u8,
+        call_target_id: |encoding|::ALPHA_SERVICE_HEAP_ALLOC,
+        call_arg_start: 0u64,
+        call_arg_count: 1u64,
+        ..
+    };
+    // R17 = 6; R25 = CONSOLE_READ_SLICE(R24, 6)
+    prog.instructions[2u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 17u8,
+        immediate_value: 6u64,
+        ..
+    };
+    prog.arguments.rows[1u64] = |bound|::CallArgument { preg: 24u8, .. };
+    prog.arguments.rows[2u64] = |bound|::CallArgument { preg: 17u8, .. };
+    prog.instructions[3u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        destination_preg: 25u8,
+        call_target_id: |encoding|::ALPHA_SERVICE_CONSOLE_READ_SLICE,
+        call_arg_start: 1u64,
+        call_arg_count: 2u64,
+        ..
+    };
+    // CONSOLE_WRITE_SLICE(R24, R25)
+    prog.arguments.rows[3u64] = |bound|::CallArgument { preg: 24u8, .. };
+    prog.arguments.rows[4u64] = |bound|::CallArgument { preg: 25u8, .. };
+    prog.instructions[4u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        call_target_id: |encoding|::ALPHA_SERVICE_CONSOLE_WRITE_SLICE,
+        call_arg_start: 3u64,
+        call_arg_count: 2u64,
+        ..
+    };
+    // PROCESS_EXIT(R25)
+    prog.arguments.rows[5u64] = |bound|::CallArgument { preg: 25u8, .. };
+    prog.instructions[5u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        call_target_id: |encoding|::ALPHA_SERVICE_PROCESS_EXIT,
+        call_arg_start: 5u64,
+        call_arg_count: 1u64,
+        ..
+    };
+    prog.terminators[0u64].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
+
+    mutable code: [u8; 2048];
+    match |encoding|::encode(@prog, @mutable code[..]) {
+        |encoding|::Outcome::Ready { length } -> {
+            transition length > 0u64 && length <= 2048u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let stdin_bytes: [u8; 4] = [79u8, 77u8, 69u8, 71u8];
+                    let run: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], length, @stdin_bytes[..]);
+                    require_true(run.halted && !run.trapped && run.exit_code == 4u64 && run.stdout_len == 4u64);
+                    require_true(run.stdout[0u64] == 79u8 && run.stdout[1u64] == 77u8 && run.stdout[2u64] == 69u8 && run.stdout[3u64] == 71u8);
+                    let empty_in: [u8; 0] = [];
+                    let empty_run: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], length, @empty_in[..]);
+                    require_true(empty_run.halted && !empty_run.trapped && empty_run.exit_code == 0u64 && empty_run.stdout_len == 0u64);
+                    // Negative check: unit destination or wrong arity fails closed.
+                    prog.instructions[3u64].destination_preg = |bound|::PHYS_REG_NONE;
+                    require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
+                    prog.instructions[3u64].destination_preg = 25u8;
+                    prog.instructions[3u64].call_arg_count = 1u64;
+                    require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine test_alpha_frame_cases()
     satisfies AlphaFrameTests::run
     crashes? Trap
@@ -8583,4 +8696,5 @@ public machine test_alpha_frame_cases()
     test_alpha_runtime_services_and_rejections();
     test_alpha_package_builds_and_linking();
     test_alpha_relocatable_forward_call_patching();
+    test_alpha_console_read_slice_service();
 }

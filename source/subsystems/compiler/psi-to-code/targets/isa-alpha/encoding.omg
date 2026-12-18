@@ -51,6 +51,7 @@ public const ALPHA_SERVICE_CONSOLE_WRITE_SLICE: u64 = 3u64;
 public const ALPHA_SERVICE_PROCESS_EXIT: u64 = 4u64;
 public const ALPHA_SERVICE_ABORT: u64 = 5u64;
 public const ALPHA_SERVICE_HEAP_ALLOC: u64 = 6u64;
+public const ALPHA_SERVICE_CONSOLE_READ_SLICE: u64 = 7u64;
 
 const ALPHA_MAX_HEAP_ALLOC_BYTES: u64 = 1073741824u64;
 
@@ -951,6 +952,49 @@ machine emit_external_service(
                                     |tape|::pair(t, out, |tape|::MOV, 6u8, 0u8);
                                     |tape|::pair(t, out, |tape|::ADD, 6u8, 5u8);
                                     |tape|::pair(t, out, |tape|::STORE, 4u8, 6u8);
+                                    |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 0u8)
+                                }
+                            }
+                        }
+                    }
+                },
+                op.call_target_id == ALPHA_SERVICE_CONSOLE_READ_SLICE -> {
+                    transition args.length == 2u64 && !unit {
+                        false -> false,
+                        true -> {
+                            let arg0: |bound|::CallArgument = args[0u64];
+                            let arg1: |bound|::CallArgument = args[1u64];
+                            transition |frame|::read_home(t, out, func, arg0.preg, arg0.spill_slot, 5u8) && |frame|::read_home(
+                                    t,
+                                    out,
+                                    func,
+                                    arg1.preg,
+                                    arg1.spill_slot,
+                                    6u8
+                                ) {
+                                false -> false,
+                                true -> {
+                                    // R5 = dst_ptr, R6 = remaining, R0 = bytes_read (returned).
+                                    // Stops early on EOF (R7 < 0, since READ returns -1 at EOF).
+                                    |tape|::immediate(t, out, 0u8, 0u64);
+                                    let loop_head: u64 = t.length;
+                                    |tape|::byte(t, out, |tape|::JZ);
+                                    |tape|::byte(t, out, 6u8);
+                                    let done_len_patch: u64 = |tape|::forward(t, out);
+                                    |tape|::byte(t, out, |tape|::READ);
+                                    |tape|::byte(t, out, 7u8);
+                                    |tape|::immediate(t, out, 3u8, 0u64);
+                                    |tape|::pair(t, out, |tape|::JLT, 7u8, 3u8);
+                                    let done_eof_patch: u64 = |tape|::forward(t, out);
+                                    |tape|::pair(t, out, |tape|::STOREB, 5u8, 7u8);
+                                    |tape|::immediate(t, out, 3u8, 1u64);
+                                    |tape|::pair(t, out, |tape|::ADD, 5u8, 3u8);
+                                    |tape|::pair(t, out, |tape|::SUB, 6u8, 3u8);
+                                    |tape|::pair(t, out, |tape|::ADD, 0u8, 3u8);
+                                    |tape|::byte(t, out, |tape|::JMP);
+                                    |tape|::word(t, out, loop_head);
+                                    |tape|::resolve(t, out, done_len_patch);
+                                    |tape|::resolve(t, out, done_eof_patch);
                                     |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 0u8)
                                 }
                             }

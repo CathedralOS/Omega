@@ -60,3 +60,12 @@ public MacosArm64 satisfies HostTarget {
         |targets|::PROFILE_MACOS_ARM64
     }
 }
+
+public AlphaBootstrap satisfies HostTarget {
+    machine profile(
+    ) -> u8
+        reaches none
+    {
+        |targets|::PROFILE_ALPHA_BOOTSTRAP
+    }
+}
