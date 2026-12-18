@@ -94,7 +94,8 @@ def run(work, vm, producer, realize, seconds):
     assert vm.execute(work / "omega-program", timeout=seconds) == (expected_exit, b"")
 
     # Compare byte-for-byte with the fresh interpreted native Epsilon evaluator on program.omg.
-    evaluator_exe = work.parent / ("epsilon" + exe_ext)
+    evaluator_p2 = work.parent / ("epsilon-p2" + exe_ext)
+    evaluator_exe = evaluator_p2 if evaluator_p2.exists() else work.parent / ("epsilon" + exe_ext)
     ref_obs = observe(evaluator_exe, epsilon_request(evaluator_delta, source, valid_req))
     assert actual_obs == ref_obs, ("program.omg mismatch", actual_obs.hex(), ref_obs.hex())
 
