@@ -5253,3 +5253,196 @@ public machine test_only_shared_view_lengths_survive_unrelated_operations()
     table.records.rows[0].access = |tags|::ACCESS_MUTABLE_BORROW;
     require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0) in |conditions|::Term::Invalid);
 }
+
+// Rust copied_call_argument_snapshot: the output is zero and the
+// borrowed parameter holds nine. Both guarantees can use ID one.
+public machine test_current_parameter_value_uses_the_last_store_on_each_exit()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable wire: [u8; 50] = [
+        1,
+        0,
+        0,
+        0,
+        4,
+        1,
+        0,
+        0,
+        0,
+        3,
+        2,
+        64,
+        0,
+        2,
+        9,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        35,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        64,
+        0
+    ];
+    let word: |body|::ScalarType = |body|::unsigned_type(64);
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.parameter_fields = 1;
+    locals.slots[0] = |homes|::Place { count: 1, primitive: true, .. };
+    locals.scalars[0] = |body|::scalar_type_to_wire(word);
+    locals.readable_parameters = |sets|::single(1);
+    locals.writable_parameters = |sets|::single(1);
+    let clause: |conditions|::Comparison = read(@wire[..], @locals);
+    require_true(clause.relation == 4 && |conditions|::same(clause.right, |conditions|::Term::Field { place: 1, slot: 0 }));
+    wire[34] = 43;
+    require_true(read(@wire[..], @locals).relation == 0);
+    wire[34] = 35;
+    locals.slots[0].primitive = false;
+    require_true(read(@wire[..], @locals).relation == 0);
+
+    mutable row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        entry_block: 1,
+        block_count: 3,
+        operation_count: 6,
+        result: |body|::ScalarValue { id: 1, scalar_type: word },
+        result_bound: |body|::ResultBound {
+            present: true,
+            count: 2,
+            range: |ranges|::ScalarInterval { valid: true, ty: word, .. },
+            ..
+        },
+        ..
+    };
+    row.result_bound.writes.count = 1;
+    row.result_bound.writes.rows[0] = clause;
+    mutable ops: [|body|::ScalarOperation; 6];
+    ops[0] = |body|::ScalarOperation {
+        id: 1,
+        kind: |body|::INTEGER_CONSTANT,
+        result: |body|::ScalarValue { id: 2, scalar_type: word },
+        result_interval: |ranges|::ScalarInterval { valid: true, ty: word, .. },
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        id: 2,
+        kind: |body|::INTEGER_CONSTANT,
+        result: |body|::ScalarValue { id: 3, scalar_type: word },
+        constant: 9,
+        result_interval: |ranges|::ScalarInterval { valid: true, ty: word, lo: 9, hi: 9, .. },
+        ..
+    };
+    ops[2] = |body|::ScalarOperation {
+        id: 3,
+        kind: |body|::BOOLEAN_CONSTANT,
+        result: |body|::ScalarValue { id: 4, scalar_type: |body|::boolean_type() },
+        ..
+    };
+    ops[3] = |body|::ScalarOperation {
+        id: 4,
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 1,
+        right: 2,
+        ..
+    };
+    ops[4] = |body|::ScalarOperation {
+        id: 5,
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 1,
+        right: 3,
+        ..
+    };
+    ops[5] = |body|::ScalarOperation {
+        id: 6,
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 1,
+        right: 3,
+        ..
+    };
+    mutable table: |body|::ScalarBlocks;
+    table.count = 3;
+    table.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 3,
+        exit: |body|::ScalarExit::Conditional {
+            condition: 4,
+            when_true: |body|::ScalarSuccessor { edge: 1, target: 2, .. },
+            when_false: |body|::ScalarSuccessor { edge: 2, target: 3, .. }
+        },
+        ..
+    };
+    table.rows[1] = |body|::ScalarBlock {
+        id: 2,
+        first_op: 3,
+        op_count: 2,
+        exit: |body|::ScalarExit::Return { edge: 3, value: 2 },
+        ..
+    };
+    table.rows[2] = |body|::ScalarBlock {
+        id: 3,
+        first_op: 5,
+        op_count: 1,
+        exit: |body|::ScalarExit::Return { edge: 4, value: 2 },
+        ..
+    };
+    require_true(proves(@row, @table, @ops[..]));
+    // A callee-local SSA ID cannot stand in for an entry formal.
+    row.result_bound.writes.rows[0].left = |conditions|::Term::Value { id: 3 };
+    require_true(!proves(@row, @table, @ops[..]));
+    row.result_bound.writes.rows[0] = clause;
+    ops[5].right = 2;
+    require_true(!proves(@row, @table, @ops[..]));
+    ops[5].right = 3;
+    ops[4].right = 2;
+    require_true(!proves(@row, @table, @ops[..]));
+    ops[4].right = 3;
+    table.rows[2].exit = |body|::ScalarExit::Return { edge: 4, value: 3 };
+    require_true(!proves(@row, @table, @ops[..]));
+    table.rows[2].exit = |body|::ScalarExit::Return { edge: 4, value: 2 };
+    ops[4].kind = |body|::UNIT_CALL;
+    require_true(!proves(@row, @table, @ops[..]));
+    machine read(
+        bytes: @[u8],
+        locals: @|homes|::Locals
+    ) -> |conditions|::Comparison {
+        mutable pos: |cursor|::Cursor;
+        |conditions|::read(bytes, locals, 1, @mutable pos)
+    }
+    machine proves(
+        row: @|body|::ScalarBodyResult,
+        table: @|body|::ScalarBlocks,
+        ops: @[|body|::ScalarOperation]
+    ) -> bool {
+        mutable bytes_in: [u8; 0];
+        mutable args: [u64; 0];
+        mutable params: [|body|::ScalarValue; 0];
+        |body|::proves_normal_bound(@bytes_in[..], row, table, @params[..], ops, @args[..])
+    }
+}

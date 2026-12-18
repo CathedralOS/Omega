@@ -3370,9 +3370,12 @@ machine crash_promise(
     flag.ok && flag.value <= 1
 }
 
-// All result clauses constrain the same declared binder. Intersect them
-// once so every return and every caller sees the whole contract.
+// Intersect clauses on the result binder once. Guarantees on borrowed
+// places are evaluated separately at each normal exit.
 public data ResultBound [copy] {
+    // Current formal contents are exit obligations. Only the scalar
+    // result range can be attached to the SSA result of a call.
+    writes: |conditions|::Conditions;
     fields: |returns|::Span;
     // Nonzero when the result must be this formal, not merely a value in its range.
     forwarded: u64;
@@ -3415,7 +3418,7 @@ machine normal_clauses(
             local_ranges(bytes, body, table, arguments, params, ops, 0);
             structural_returns(bytes, pos, locals, table, arguments, params, ops, body, start, 0, false)
         },
-        !body.declared_must_crash && (result.id == 0 || !full.valid) -> false,
+        !body.declared_must_crash && result.id != 0 && !full.valid -> false,
         _ -> {
             mutable bound: ResultBound = ResultBound { present: true, count: count, range: full, .. };
             transition {
@@ -3429,7 +3432,7 @@ machine normal_clauses(
                         false -> {}
                     };
                     body.result_bound = bound;
-                    body.declared_must_crash || (bound.range.valid && bound.range.lo <= bound.range.hi)
+                    body.declared_must_crash || (result.id == 0 && bound.writes.count == count) || (result.id != 0 && bound.range.valid && bound.range.lo <= bound.range.hi)
                 }
             }
         }
@@ -3462,6 +3465,22 @@ machine normal_clauses(
         }
     }
 
+    machine output_operand(
+        locals: @|local_records|::Locals,
+        term: |conditions|::Term
+    ) -> bool {
+        match term {
+            |conditions|::Term::Field { place, slot } ->
+                place > 0 && place <= locals.slots.length && slot == 0 && locals.slots[place - 1].primitive && |sets|::contains (
+                    locals.writable_parameters,
+                    place
+                ),
+            |conditions|::Term::Constant { .. } -> true,
+            |conditions|::Term::Value { .. } -> true,
+            _ -> false
+        }
+    }
+
     machine include(
         bytes: @[u8],
         row: |proposition|::Statement,
@@ -3471,7 +3490,8 @@ machine normal_clauses(
         bound: @mutable ResultBound
     ) -> bool {
         // prepare_flow checked every terminal edge before normal clauses.
-        let prop: |conditions|::Comparison = |conditions|::comparison(bytes, locals, 0, row);
+        let prop: |conditions|::Comparison = |conditions|::comparison(bytes, locals, locals.count, row);
+        // Field roots and scalar result IDs occupy separate namespaces.
         let upper: bool = |conditions|::value_id(prop.left) == result.id;
         let other: |conditions|::Term = match upper {
             true -> prop.right,
@@ -3479,6 +3499,18 @@ machine normal_clauses(
         };
         transition {
             row.rows == 1 && (row.tag == |proposition|::FALSEHOOD || row.tag == |proposition|::TRUTH) -> no_return,
+            prop.left in |conditions|::Term::Field || prop.right in |conditions|::Term::Field -> {
+                let index: u64 = bound.writes.count;
+                transition {
+                    prop.relation == 0 || index >= bound.writes.rows.length || no_return -> false,
+                    !output_operand(locals, prop.left) || !output_operand(locals, prop.right) -> false,
+                    _ -> {
+                        bound.writes.rows[index] = prop;
+                        bound.writes.count = index + 1;
+                        true
+                    }
+                }
+            },
             result.id == 0 || !bound.range.valid || prop.relation == 0 || !same_type(prop.ty, result.scalar_type) -> false,
             !upper && |conditions|::value_id(prop.right) != result.id -> false,
             _ ->
@@ -3587,8 +3619,10 @@ public machine proves_normal_bound(
         // places and must-crash guarantees with the checked exit graph.
         body.record_result.storage != 0 || body.declared_must_crash -> body.ok && body.result_bound.count != 0,
         body.block_count == 0 || body.first_block >= table.rows.length || body.block_count > table.rows.length - body.first_block -> false,
-        body.result.id != body.parameter_count +| 1 || body.parameter_count > params.length || body.operation_count > ops.length -> false,
-        parameter_type(params, body.parameter_count, body.result.id).tag != 0 -> false,
+        body.result.id == 0 && body.result_bound.writes.count != body.result_bound.count -> false,
+        (body.result.id != 0 && body.result.id != body.parameter_count +| 1) || body.parameter_count > params.length || body.operation_count > ops.length ->
+            false,
+        body.result.id != 0 && parameter_type(params, body.parameter_count, body.result.id).tag != 0 -> false,
         _ -> returns(bytes, body, table, arguments, @params[..body.parameter_count], @ops[..body.operation_count], 0, false)
     }
 
@@ -3610,7 +3644,24 @@ public machine proves_normal_bound(
             false -> {
                 let block: u64 = body.first_block + slot;
                 let row: ScalarBlock = table.rows[block];
+                let normal: bool = row.exit in ScalarExit::Return || row.exit in ScalarExit::ReturnUnit;
+                let end: u64 = row.first_op +| row.op_count;
+                let checked: bool = !normal || body.result_bound.writes.count == 0 || (end <= ops.length && writes(
+                    table,
+                    body,
+                    arguments,
+                    params,
+                    @ops[..end],
+                    block,
+                    body.result_bound.writes.count
+                ));
                 transition row.exit {
+                    ScalarExit::ReturnUnit { .. } -> {
+                        transition checked && body.result.id == 0 {
+                            false -> false,
+                            true -> returns(bytes, body, table, arguments, params, ops, slot + 1, true)
+                        }
+                    },
                     ScalarExit::Return { value,.. } -> {
                         let incoming: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, arguments, params, ops, value);
                         let required: |ranges|::ScalarInterval = body.result_bound.range;
@@ -3621,7 +3672,7 @@ public machine proves_normal_bound(
                             false -> incoming
                         };
                         transition {
-                            body.result_bound.forwarded != 0 && body.result_bound.forwarded != value -> false,
+                            !checked || (body.result_bound.forwarded != 0 && body.result_bound.forwarded != value) -> false,
                             value == 0 || value == body.result.id || !actual.valid || !same_type(actual.ty, required.ty) -> false,
                             actual.lo > actual.hi || actual.lo < required.lo || actual.hi > required.hi -> false,
                             _ -> returns(bytes, body, table, arguments, params, ops, slot + 1, true)
@@ -3630,6 +3681,54 @@ public machine proves_normal_bound(
                     _ -> returns(bytes, body, table, arguments, params, ops, slot + 1, witnessed)
                 }
             }
+        }
+    }
+
+    // Resolve every current field at the end of this block. A missing
+    // store, an alias barrier or ambiguous predecessors leave it unproved.
+    machine writes(
+        table: @ScalarBlocks,
+        body: @ScalarBodyResult,
+        arguments: @[u64],
+        params: @[ScalarValue],
+        prior: @[ScalarOperation],
+        block: u64,
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> true,
+            count > body.result_bound.writes.rows.length -> false,
+            _ -> {
+                mutable goal: |conditions|::Comparison = body.result_bound.writes.rows[count - 1];
+                goal.left = current(table, body, arguments, params, prior, block, goal.left);
+                goal.right = current(table, body, arguments, params, prior, block, goal.right);
+                transition satisfies_range(table, body, block, arguments, params, prior, goal) {
+                    false -> false,
+                    true -> writes(table, body, arguments, params, prior, block, count - 1)
+                }
+            }
+        }
+    }
+
+    machine current(
+        table: @ScalarBlocks,
+        body: @ScalarBodyResult,
+        arguments: @[u64],
+        params: @[ScalarValue],
+        prior: @[ScalarOperation],
+        block: u64,
+        term: |conditions|::Term
+    ) -> |conditions|::Term {
+        match term {
+            |conditions|::Term::Field { place, slot } -> |field_sources|::source(table, body, arguments, prior, place, slot, block),
+            |conditions|::Term::Value { id } ->
+                match parameter_type(params, body.parameter_count, id).tag != 0 {
+                    true -> term,
+                    false -> |conditions|::Term::Invalid
+                },
+            _ -> term
         }
     }
 }
