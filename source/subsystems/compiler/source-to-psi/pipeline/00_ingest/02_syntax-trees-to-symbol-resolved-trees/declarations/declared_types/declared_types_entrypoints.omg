@@ -22,6 +22,29 @@ public machine declared_types_contains_u64(
     |dt|::contains_u64(values, target)
 }
 
+public machine declared_types_insert_sorted_unique(
+    buf: @mutable [u64],
+    len: u64,
+    value: u64
+) -> u64
+    requires len <= buf.length
+    ensures result <= buf.length
+{
+    |dt|::insert_sorted_unique(buf, len, value)
+}
+
+public machine declared_types_mark_header_references_checked(
+    nodes: @[|dt|::TypeRefNode],
+    root_id: u64,
+    pending: @mutable [u64],
+    seen: @mutable [u64],
+    marked: @mutable [bool]
+) -> |dt|::HeaderMarkResult
+    ensures result.visited_count <= seen.length
+{
+    |dt|::mark_header_references_checked(nodes, root_id, pending, seen, marked)
+}
+
 public machine declared_types_predicate_alias_needs_expansion(
     has_aliases: bool,
     path_len: u64,
