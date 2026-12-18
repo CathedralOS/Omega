@@ -1,3 +1,4 @@
+use {application_source_to_native}/selected_sources.omg;
 use commands/compile/report.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use saved_program/identities.omg as index_pages;
@@ -782,7 +783,7 @@ machine prepare_snapshot(
                         true -> blocks? |staged|::prepare(parts, entry, windows, @mutable batch.path[..]),
                         false -> |staged|::Preparation::Unavailable
                     };
-                    let rows: @[|output|::Directory] = @batch.dirs.rows[..batch.dirs.count];
+                    let rows: @mutable [|output|::Directory] = @mutable batch.dirs.rows[..batch.dirs.count];
                     let admitted: |inventory|::Admission = blocks? |inventory|::admit(
                         inputs,
                         result,
@@ -813,7 +814,7 @@ machine prepare_snapshot(
                             blocks? |report|::write(
                                 request.report_arg_index,
                                 entry,
-                                rows,
+                                @rows[..],
                                 @batch.project.portable.manifest[..],
                                 request.floor_only,
                                 request.verify,
@@ -821,7 +822,7 @@ machine prepare_snapshot(
                             ),
                         false -> ok
                     };
-                    blocks? |output|::release(rows, 0);
+                    blocks? |output|::release(@rows[..], 0);
                     reported
                 }
             }
@@ -836,7 +837,7 @@ machine prepare_snapshot(
 machine compile_batch(
     artifact: @[u8],
     ids: @mutable [|prefix|::IdentitySlot],
-    rows: @[|output|::Directory],
+    rows: @mutable [|output|::Directory],
     batch: bool,
     result: |staged|::Preparation,
     entry: @[u8],
@@ -883,14 +884,14 @@ machine compile_batch(
                     |err|::ErrorConsole::write(" of ");
                     write_count(rows.length);
                     |err|::ErrorConsole::write(" targets failed: ");
-                    report_names(rows, @failed[..], 0, false);
+                    report_names(@rows[..], @failed[..], 0, false);
                     |err|::ErrorConsole::write_line("");
                 },
                 false -> {}
             };
             transition {
                 count > 0 -> false,
-                request.mode in |compile|::ProjectBuildModeKind::EmitPsi -> blocks? |build|::save_portable(project, rows, request.psi),
+                request.mode in |compile|::ProjectBuildModeKind::EmitPsi -> blocks? |build|::save_portable(project, @rows[..], request.psi),
                 _ -> true
             }
         }
@@ -926,10 +927,29 @@ machine report_names(
     }
 }
 
+// A free main is itself the Product. A named Build has a separate
+// capture for its selected child, with its own local file identities.
+machine selected_file_count(
+    project: @mutable |build|::Project
+) -> u64 {
+    transition project.roots.free_build_machine_count == 0 {
+        true ->
+            |selected_sources|::count(true, 0, project.build_inputs.retained, @project.build_inputs.requests, @project.bound.planning.validated.entry_contracts),
+        false ->
+            |selected_sources|::count(
+                false,
+                project.build_inputs.prepared.file_count,
+                project.child.query.inputs.retained,
+                @project.child.query.inputs.requests,
+                @project.bound.planning.validated.entry_contracts
+            )
+    }
+}
+
 machine plan_targets(
     artifact: @[u8],
     ids: @mutable [|prefix|::IdentitySlot],
-    rows: @[|output|::Directory],
+    rows: @mutable [|output|::Directory],
     batch: bool,
     result: |staged|::Preparation,
     entry: @[u8],
@@ -991,6 +1011,21 @@ machine plan_targets(
                             false
                         }
                     }
+            };
+            match ok && !request.input.saved && request.mode in |compile|::ProjectBuildModeKind::Check {
+                true -> {
+                    let selected: u64 = selected_file_count(project);
+                    match selected > 0 {
+                        true -> {
+                            rows[index].destination = |output|::Destination::Check { selected_files: selected };
+                            mutable text: [u8; 8384];
+                            let length: u64 = |report|::check_summary(@mutable text[..], entry, selected);
+                            |out|::Console::write(@text[..length]);
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
             };
             failed[index] = !ok;
             match batch && !request.input.saved && !ok {

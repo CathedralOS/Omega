@@ -166,7 +166,7 @@ machine write_row(
                 true -> blocks? write_native(file, @row.storage[..directory_end], row.target, windows),
                 false -> false
             },
-        |output|::Destination::Check -> blocks? write_check(file, entry, row.target, floor_only, verify),
+        |output|::Destination::Check { selected_files } -> blocks? write_check(file, entry, row.target, selected_files, floor_only, verify),
         |output|::Destination::Psi { length } ->
             match length > 0 && length <= row.storage.length {
                 true -> blocks? write_psi(file, entry, @row.storage[..length], row.target, portable_manifest),
@@ -176,10 +176,32 @@ machine write_row(
     }
 }
 
+// A successful source check uses the same summary on stdout and in
+// the report. A saved input has no selected source files to count.
+public machine check_summary(
+    output: @mutable [u8],
+    entry: @[u8],
+    selected: u64
+) -> u64
+    ensures result <= output.length
+{
+    let start: u64 = |src|::append_bytes(output, 0, "compiled ");
+    let label: u64 = match selected == 0 {
+        true -> |src|::append_bytes(output, start, "source from "),
+        false -> {
+            let digits: u64 = |src|::append_u64_decimal(output, start, selected);
+            |src|::append_bytes(output, digits, " source file(s) from ")
+        }
+    };
+    let path: u64 = |src|::append_bytes(output, label, entry);
+    |src|::append_bytes(output, path, "; wrote_output=false\n")
+}
+
 machine write_check(
     file: |fs|::File,
     entry: @[u8],
     target: u8,
+    selected_files: u64,
     floor_only: bool,
     verify: bool
 ) -> bool
@@ -204,12 +226,13 @@ machine write_check(
                 true -> |src|::append_bytes(@mutable text[..], e, "\nsource-verification: locked"),
                 false -> e
             };
-            let g: u64 = |src|::append_bytes(@mutable text[..], f, "\ncompiled source from ");
-            let h: u64 = |src|::append_bytes(@mutable text[..], g, entry);
-            let length: u64 = |src|::append_bytes(@mutable text[..], h, "; wrote_output=false\n");
-            transition length < text.length {
-                true -> blocks? |files|::write_all(file, @text[..length], 0),
-                false -> false
+            let end: u64 = |src|::append_bytes(@mutable text[..], f, "\n");
+            transition end < text.length && blocks? |files|::write_all(file, @text[..end], 0) {
+                false -> false,
+                true -> {
+                    let length: u64 = check_summary(@mutable text[..], entry, selected_files);
+                    length < text.length && blocks? |files|::write_all(file, @text[..length], 0)
+                }
             }
         }
     }

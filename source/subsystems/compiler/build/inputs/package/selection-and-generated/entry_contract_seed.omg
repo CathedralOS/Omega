@@ -38,6 +38,29 @@ machine required(
     }
 }
 
+// Count the same union as append_files without materializing a second
+// copy of the contract bytes for a check-only command.
+public machine selected_file_count(
+    mask: u16
+) -> u64 {
+    count(mask, 0, 0)
+
+    machine count(
+        mask: u16,
+        index: u64,
+        total: u64
+    ) -> u64
+        requires total <= index && index <= |installed|::CONTRACT_SOURCE_COUNT
+        terminates by |installed|::CONTRACT_SOURCE_COUNT - index
+    {
+        transition {
+            index == |installed|::CONTRACT_SOURCE_COUNT -> total,
+            required(mask, index) -> count(mask, index + 1, total + 1),
+            _ -> count(mask, index + 1, total)
+        }
+    }
+}
+
 // All spans address the caller's single byte arena. The active prefix is
 // unchanged on failure. first_source_id follows the caller's existing files.
 public machine seed_entry_contracts(

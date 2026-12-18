@@ -21,7 +21,7 @@ public data Destination [copy] {
     case Refused(length: u64);
     case Native(file: |fs|::File, directory_end: u64, marker_end: u64);
     case Psi(length: u64);
-    case Check;
+    case Check(selected_files: u64);
 }
 
 public data Directory {
@@ -100,7 +100,7 @@ machine prepare_all(
             dirs.rows[index].target = id;
             match {
                 mode in |compile|::ProjectBuildModeKind::Check && requested.length == 0 -> {
-                    dirs.rows[index].destination = Destination::Check;
+                    dirs.rows[index].destination = Destination::Check { selected_files: 0 };
                 },
                 mode in |compile|::ProjectBuildModeKind::EmitPsi -> {
                     let copied: |wire|::WriteResult = |wire|::write_bytes(@mutable dirs.rows[index].storage[..], 0, requested);
