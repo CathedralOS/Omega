@@ -16,6 +16,8 @@ use lowering/memory_layout.omg as mlay;
 use lowering/reductions.omg as red;
 use lowering/rotate.omg as rot;
 use lowering/vectorize_diff.omg as vdiff;
+use lowering/vectorize_schedule.omg as vsched;
+use simd/simd_emit.omg as semit;
 use {operation_operands}/integer_arithmetic.omg as int_op;
 use binary/module_codec.omg as mc;
 use simd/simd_v128.omg as simd;
@@ -3387,4 +3389,151 @@ public machine test_wasm_scalar_carrier_shift_and_checked_conversion(
     require_ok(bufs.ops[1u64].kind == |am|::OP_I64_CONST && bufs.ops[1u64].imm_u64 == 0xFFFFFFFFFFFFFF80u64);
     require_ok(bufs.ops[3u64].kind == |am|::OP_I64_CONST && bufs.ops[3u64].imm_u64 == 255u64 && bufs.ops[4u64].kind == |am|::OP_I64_GT_U);
     require_ok(bufs.ops[9u64].kind == |am|::OP_I32_WRAP_I64);
+}
+
+public machine test_wasm_vectorize_schedule(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    mutable nodes: [|vsched|::VectorNode; 8] = zero_value::<[|vsched|::VectorNode; 8]>();
+    mutable steps: [|vsched|::VectorScheduleStep; 16] = zero_value::<[|vsched|::VectorScheduleStep; 16]>();
+    mutable reused: [bool; 8] = zero_value::<[bool; 8]>();
+    mutable broadcasts: [|vsched|::VectorUniform; 8] = zero_value::<[|vsched|::VectorUniform; 8]>();
+
+    // 1. Shifted packed store: short range, bound > count, valid, and partial overlap.
+    let src_arr: |vsched|::VectorArray = |vsched|::VectorArray { base: 1u32, offset: 0u64, count: 20u64, stride: 4u64 };
+    let out_arr: |vsched|::VectorArray = |vsched|::VectorArray { base: 1u32, offset: 80u64, count: 20u64, stride: 2u64 };
+    let target_map: |vsched|::VectorLoopTarget = |vsched|::VectorLoopTarget { kind: |vsched|::TARGET_MAP, output: out_arr, acc_local: 0u32 };
+    nodes[0u64] = |vsched|::vector_node_load(src_arr, false, |vsched|::WIDENING_NONE);
+    nodes[1u64] = |vsched|::vector_node_unary(|vsched|::NODE_SHIFT, |semit|::SUBOP_I32X4_SHL, 0u64, 0u8);
+
+    let b_short: |vsched|::VectorUniform = |vsched|::vector_uniform_const(3u32);
+    let b_oob: |vsched|::VectorUniform = |vsched|::vector_uniform_const(21u32);
+    let b_16: |vsched|::VectorUniform = |vsched|::vector_uniform_const(16u32);
+    let b_7: |vsched|::VectorUniform = |vsched|::vector_uniform_const(7u32);
+    let b_dyn: |vsched|::VectorUniform = |vsched|::vector_uniform_local(4u32, 0u8);
+
+    require_ok(!|entry|::wasm_schedule_counted_loop(
+        @target_map,
+        @b_short,
+        4u64,
+        1u64,
+        @nodes[..],
+        2u64,
+        @mutable steps[..],
+        @mutable reused[..],
+        @mutable broadcasts[..]
+    ).valid);
+    require_ok(!|entry|::wasm_schedule_counted_loop(
+        @target_map,
+        @b_oob,
+        4u64,
+        1u64,
+        @nodes[..],
+        2u64,
+        @mutable steps[..],
+        @mutable reused[..],
+        @mutable broadcasts[..]
+    ).valid);
+
+    let ok_shift: |vsched|::VectorScheduleResult = |entry|::wasm_schedule_counted_loop(
+        @target_map,
+        @b_16,
+        4u64,
+        1u64,
+        @nodes[..],
+        2u64,
+        @mutable steps[..],
+        @mutable reused[..],
+        @mutable broadcasts[..]
+    );
+    require_ok(ok_shift.valid && ok_shift.lanes == 4u32 && ok_shift.capacity == 16u64 && ok_shift.width == 4u32);
+    require_ok(ok_shift.step_count == 2u64 && ok_shift.demand.loads == 1u16 && ok_shift.demand.other_arithmetic == 2u16);
+
+    let overlap_target: |vsched|::VectorLoopTarget = |vsched|::VectorLoopTarget {
+        kind: |vsched|::TARGET_MAP,
+        output: |vsched|::VectorArray { base: 1u32, offset: 78u64, count: 20u64, stride: 2u64 },
+        acc_local: 0u32
+    };
+    require_ok(!|entry|::wasm_schedule_counted_loop(
+        @overlap_target,
+        @b_16,
+        4u64,
+        1u64,
+        @nodes[..],
+        2u64,
+        @mutable steps[..],
+        @mutable reused[..],
+        @mutable broadcasts[..]
+    ).valid);
+
+    // 2. Shared load DAG: (x * 3) + x reuses node 0 once and emits Step::Broadcast(0).
+    nodes[1u64] = |vsched|::vector_node_broadcast(|vsched|::vector_uniform_const(3u32));
+    nodes[2u64] = |vsched|::vector_node_binary(|semit|::SUBOP_I32X4_MUL, 0u64, 1u64);
+    nodes[3u64] = |vsched|::vector_node_binary(|simd|::SUBOP_I32X4_ADD, 2u64, 0u64);
+    let ok_shared_load: |vsched|::VectorScheduleResult = |entry|::wasm_schedule_counted_loop(
+        @target_map,
+        @b_7,
+        4u64,
+        3u64,
+        @nodes[..],
+        4u64,
+        @mutable steps[..],
+        @mutable reused[..],
+        @mutable broadcasts[..]
+    );
+    require_ok(ok_shared_load.valid && ok_shared_load.reused_count == 1u16 && reused[0u64] && !reused[1u64]);
+    require_ok(ok_shared_load.broadcast_count == 1u64 && ok_shared_load.step_count == 5u64);
+    require_ok(steps[0u64].kind == |vsched|::STEP_COMPUTE && steps[0u64].index == 0u64);
+    require_ok(steps[1u64].kind == |vsched|::STEP_BROADCAST && steps[1u64].index == 0u64);
+    require_ok(steps[3u64].kind == |vsched|::STEP_REUSE && steps[3u64].index == 0u64);
+
+    // 3. Shared broadcast DAG: (x * 5) + 5 reuses broadcast slot 0 with zero saved v128 locals.
+    nodes[1u64] = |vsched|::vector_node_broadcast(|vsched|::vector_uniform_const(5u32));
+    nodes[2u64] = |vsched|::vector_node_binary(|semit|::SUBOP_I32X4_MUL, 0u64, 1u64);
+    nodes[3u64] = |vsched|::vector_node_binary(|simd|::SUBOP_I32X4_ADD, 2u64, 1u64);
+    let ok_shared_bcast: |vsched|::VectorScheduleResult = |entry|::wasm_schedule_counted_loop(
+        @target_map,
+        @b_7,
+        4u64,
+        3u64,
+        @nodes[..],
+        4u64,
+        @mutable steps[..],
+        @mutable reused[..],
+        @mutable broadcasts[..]
+    );
+    require_ok(ok_shared_bcast.valid && ok_shared_bcast.reused_count == 0u16 && !reused[1u64]);
+    require_ok(ok_shared_bcast.broadcast_count == 1u64 && ok_shared_bcast.demand.broadcasts == 1u16);
+    require_ok(ok_shared_bcast.step_count == 5u64 && steps[1u64].kind == |vsched|::STEP_BROADCAST && steps[3u64].kind == |vsched|::STEP_BROADCAST);
+
+    // 4. u8 SAD reduction: abs_diff + pairwise_sum -> i32 reduction with 16 lanes.
+    let arr_a: |vsched|::VectorArray = |vsched|::VectorArray { base: 1u32, offset: 0u64, count: 64u64, stride: 1u64 };
+    let arr_b: |vsched|::VectorArray = |vsched|::VectorArray { base: 2u32, offset: 0u64, count: 64u64, stride: 1u64 };
+    let target_red: |vsched|::VectorLoopTarget = |vsched|::VectorLoopTarget {
+        kind: |vsched|::TARGET_REDUCTION,
+        output: |vsched|::empty_vector_array(),
+        acc_local: 3u32
+    };
+    nodes[0u64] = |vsched|::vector_node_load(arr_a, false, |vsched|::WIDENING_NONE);
+    nodes[1u64] = |vsched|::vector_node_load(arr_b, false, |vsched|::WIDENING_NONE);
+    nodes[2u64] = |vsched|::vector_node_abs_diff(0u64, 1u64);
+    nodes[3u64] = |vsched|::vector_node_unary(|vsched|::NODE_PAIRWISE_SUM, 0u32, 2u64, |vsched|::PAIRWISE_U8_TO_I32);
+    let ok_sad: |vsched|::VectorScheduleResult = |entry|::wasm_schedule_counted_loop(
+        @target_red,
+        @b_dyn,
+        1u64,
+        3u64,
+        @nodes[..],
+        4u64,
+        @mutable steps[..],
+        @mutable reused[..],
+        @mutable broadcasts[..]
+    );
+    require_ok(ok_sad.valid && ok_sad.lanes == 16u32 && ok_sad.capacity == 64u64 && ok_sad.demand.reduction);
+    require_ok(ok_sad.demand.loads == 2u16 && ok_sad.demand.other_arithmetic == 6u16 && ok_sad.demand.peak_vectors == 3u16);
+    require_ok(ok_sad.width == 4u32);
+    bufs.bytes_buf[0u64] = 0u8;
 }

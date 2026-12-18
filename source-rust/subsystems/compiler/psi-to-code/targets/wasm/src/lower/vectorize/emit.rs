@@ -11,6 +11,7 @@ use semantic_vocabulary::IntegerSign;
 enum Step {
     Compute(usize),
     Reuse(usize),
+    Broadcast(usize),
 }
 
 pub(super) struct Schedule {
@@ -29,9 +30,12 @@ impl CountedLoop {
             return None;
         }
         let mut scheduled = vec![false; nodes.len()];
+        let mut scheduled_count = 0usize;
         let mut reused = vec![false; nodes.len()];
+        let mut reused_count = 0u16;
         let mut order = Vec::with_capacity(nodes.len());
-        let mut pending = vec![(self.root, false)];
+        let mut pending = Vec::with_capacity(nodes.len().saturating_mul(2));
+        pending.push((self.root, false));
         let mut capacity = match self.target {
             LoopTarget::Map { output } => output.count,
             LoopTarget::Reduction { .. } => u64::MAX,
@@ -43,15 +47,36 @@ impl CountedLoop {
         while let Some((index, ready)) = pending.pop() {
             let node = nodes[index];
             if !ready {
+                if let Node::Broadcast(source) = node {
+                    if !std::mem::replace(&mut scheduled[index], true) {
+                        scheduled_count += 1;
+                    }
+                    let slot = match broadcasts.iter().position(|&item| item == source) {
+                        Some(slot) => slot,
+                        None => {
+                            let slot = broadcasts.len();
+                            broadcasts.push(source);
+                            demand.broadcasts += 1;
+                            slot
+                        }
+                    };
+                    order.push(Step::Broadcast(slot));
+                    depth += 1;
+                    demand.peak_vectors = demand.peak_vectors.max(depth);
+                    continue;
+                }
                 if std::mem::replace(&mut scheduled[index], true) {
                     // The expression is acyclic. Its first use has already
                     // computed this value, even for a shared subtree.
-                    reused[index] = true;
+                    if !std::mem::replace(&mut reused[index], true) {
+                        reused_count += 1;
+                    }
                     order.push(Step::Reuse(index));
                     depth += 1;
                     demand.peak_vectors = demand.peak_vectors.max(depth);
                     continue;
                 }
+                scheduled_count += 1;
                 pending.push((index, true));
                 match node {
                     Node::Binary(_, left, right) | Node::AbsDiff(_, _, left, right) => {
@@ -91,12 +116,8 @@ impl CountedLoop {
                     capacity = capacity.min(array.count);
                     depth += 1;
                 }
-                Node::Broadcast(source) => {
-                    if !broadcasts.contains(&source) {
-                        broadcasts.push(source);
-                        demand.broadcasts += 1;
-                    }
-                    depth += 1;
+                Node::Broadcast(_) => {
+                    unreachable!("broadcasts are emitted directly as Step::Broadcast")
                 }
                 Node::Binary(opcode, ..) => {
                     depth -= 1;
@@ -122,10 +143,10 @@ impl CountedLoop {
             }
             demand.peak_vectors = demand.peak_vectors.max(depth);
         }
-        if scheduled.contains(&false) || demand.loads == 0 {
+        if scheduled_count != nodes.len() || demand.loads == 0 {
             return None;
         }
-        demand.peak_vectors += reused.iter().filter(|&&saved| saved).count() as u16;
+        demand.peak_vectors += reused_count;
         if has_abs_diff {
             demand.peak_vectors += 1;
         }
@@ -635,19 +656,17 @@ impl Group<'_> {
                     out.push(LocalGet(self.saved[index].expect("cached vector")));
                     continue;
                 }
+                Step::Broadcast(slot) => {
+                    out.push(LocalGet(self.splat_locals[slot]));
+                    continue;
+                }
             };
             match self.candidate.expression.nodes[index] {
                 Node::Load {
                     array, widening, ..
                 } => self.emit_load(index, array, widening, copy, width, out),
-                Node::Broadcast(source) => {
-                    let position = self
-                        .schedule
-                        .broadcasts
-                        .iter()
-                        .position(|&item| item == source)
-                        .expect("scheduled broadcast");
-                    out.push(LocalGet(self.splat_locals[position]));
+                Node::Broadcast(_) => {
+                    unreachable!("broadcasts are emitted directly as Step::Broadcast")
                 }
                 Node::Binary(opcode, ..) => out.push(simd_op(opcode)),
                 Node::Shift(opcode, _, count) => {

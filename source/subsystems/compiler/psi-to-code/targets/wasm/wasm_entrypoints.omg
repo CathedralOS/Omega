@@ -26,6 +26,7 @@ use lowering/peephole.omg as peep;
 use lowering/reductions.omg as red;
 use lowering/rotate.omg as rot;
 use lowering/vectorize_diff.omg as vdiff;
+use lowering/vectorize_schedule.omg as vsched;
 use simd/simd_emit.omg as semit;
 use simd/simd_v128.omg as sv128;
 use core_module.omg as coremod;
@@ -549,4 +550,21 @@ public machine wasm_emit_checked_int_conversion(
     ensures result.count <= out_ops.length
 {
     |lss|::emit_checked_int_conversion(out_ops, start_cursor, src_local, src_bits, src_signed, dst_bits, dst_signed)
+}
+
+public machine wasm_schedule_counted_loop(
+    target: @|vsched|::VectorLoopTarget,
+    bound: @|vsched|::VectorUniform,
+    lane_bytes: u64,
+    root: u64,
+    nodes: @[|vsched|::VectorNode],
+    node_count: u64,
+    out_steps: @mutable [|vsched|::VectorScheduleStep],
+    out_reused: @mutable [bool],
+    out_broadcasts: @mutable [|vsched|::VectorUniform]
+) -> |vsched|::VectorScheduleResult
+    requires node_count <= nodes.length && node_count <= out_reused.length
+    ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
+{
+    |vsched|::schedule_counted_loop(target, bound, lane_bytes, root, nodes, node_count, out_steps, out_reused, out_broadcasts)
 }

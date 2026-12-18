@@ -452,3 +452,44 @@ fn widening_i16_mac_and_u8_to_i32_share_paired_loads_and_validate() {
     assert!(body_u8.contains(&simd_op(SUBOP_I32X4_EXTEND_HIGH_I16X8_U)));
     validate_body(locals_u8.0, body_u8);
 }
+
+#[test]
+fn shared_broadcast_reuses_splat_local_without_extra_saved_v128() {
+    let mut candidate = shifted_store(7);
+    candidate.expression.nodes.truncate(1);
+    let factor = candidate
+        .expression
+        .push(Node::Broadcast(Uniform::Constant(5)));
+    let product = candidate
+        .expression
+        .push(Node::Binary(SUBOP_I32X4_MUL, 0, factor));
+    candidate.root = candidate
+        .expression
+        .push(Node::Binary(SUBOP_I32X4_ADD, product, factor));
+
+    let schedule = candidate.schedule().unwrap();
+    let mut locals = Locals(vec![ValType::I64, ValType::I32, ValType::I32]);
+    let mut body = Vec::new();
+    candidate.emit(schedule, &mut locals, &mut body);
+
+    // Only one splat should be emitted, and the shared broadcast must not
+    // allocate an extra saved v128 local via LocalTee inside the vector body.
+    assert_eq!(
+        body.iter()
+            .filter(|instruction| **instruction == simd_op(SUBOP_I32X4_SPLAT))
+            .count(),
+        1
+    );
+    assert!(body.windows(4).any(|window| matches!(
+        window,
+        [
+            Instruction::LocalGet(splat_a),
+            mul,
+            Instruction::LocalGet(splat_b),
+            add
+        ] if splat_a == splat_b
+            && *mul == simd_op(SUBOP_I32X4_MUL)
+            && *add == simd_op(SUBOP_I32X4_ADD)
+    )));
+    validate_body(locals.0, body);
+}
