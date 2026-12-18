@@ -351,27 +351,34 @@ machine lower_bound_package_name(
     packages: @[ClosurePackage],
     name_id: u64,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    remaining_span: u64
 ) -> u64
-    requires high_index <= packages.length, low_index <= high_index
+    requires low_index <= packages.length, remaining_span <= packages.length - low_index
     ensures result <= packages.length
-    terminates by remaining_steps
+    terminates by remaining_span
 {
-    transition low_index < high_index && remaining_steps > 0 {
-        true -> {
-            let middle_index: u64 = low_index + (high_index - low_index) / 2;
-            transition low_index <= middle_index && middle_index < high_index {
+    transition remaining_span == 0 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2;
+            transition half_span < remaining_span && half_span < packages.length - low_index {
                 true -> {
+                    let middle_index: u64 = low_index + half_span;
                     match packages[middle_index].name_id < name_id {
-                        true -> lower_bound_package_name(packages, name_id, middle_index + 1, high_index, remaining_steps - 1),
-                        false -> lower_bound_package_name(packages, name_id, low_index, middle_index, remaining_steps - 1)
+                        true -> {
+                            let next_low: u64 = middle_index + 1;
+                            let next_span: u64 = remaining_span - half_span - 1;
+                            transition next_low <= packages.length && next_span <= packages.length - next_low && next_span < remaining_span {
+                                true -> lower_bound_package_name(packages, name_id, next_low, next_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> lower_bound_package_name(packages, name_id, low_index, half_span)
                     }
                 },
                 false -> low_index
             }
-        },
-        false -> low_index
+        }
     }
 }
 
@@ -472,7 +479,7 @@ machine find_non_root_by_name(
 ) -> NameMatch {
     match packages_sorted {
         true -> {
-            let start_index: u64 = lower_bound_package_name(packages, name_id, 0, packages.length, packages.length);
+            let start_index: u64 = lower_bound_package_name(packages, name_id, 0, packages.length);
             scan_matching_package_name_run(root_pkg_id, packages, name_id, start_index, 0, 0)
         },
         false -> scan_all_matching_package_names(root_pkg_id, packages, name_id, 0, 0, 0)

@@ -78,28 +78,34 @@ public machine retain_revision_in_slice(
 
     machine lower_bound(
         rows: @[[u8; 32]],
-        lo: u64,
-        hi: u64,
+        low_index: u64,
+        upper_bound: u64,
         revision: [u8; 32],
-        remaining_steps: u64
+        remaining_span: u64
     ) -> u64
-        requires lo <= hi && hi <= rows.length
-        ensures result >= lo && result <= hi
-        terminates by remaining_steps
+        requires upper_bound <= rows.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+        ensures result >= low_index && result <= upper_bound
+        terminates by remaining_span
     {
-        transition remaining_steps == 0u64 || lo >= hi {
-            true -> lo,
+        transition remaining_span == 0u64 {
+            true -> low_index,
             false -> {
-                let span: u64 = hi - lo;
-                let half: u64 = span / 2u64;
-                match half < span {
-                    false -> lo,
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span < upper_bound - low_index {
+                    false -> low_index,
                     true -> {
-                        let mid: u64 = lo + half;
+                        let mid: u64 = low_index + half_span;
                         let order: i8 = |tree|::cmp_bytes(@rows[mid][..], @revision[..]);
                         match order < 0i8 {
-                            true -> lower_bound(rows, mid + 1u64, hi, revision, remaining_steps - 1u64),
-                            false -> lower_bound(rows, lo, mid, revision, remaining_steps - 1u64)
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                    true -> lower_bound(rows, next_low, upper_bound, revision, next_span),
+                                    false -> low_index
+                                }
+                            },
+                            false -> lower_bound(rows, low_index, upper_bound, revision, half_span)
                         }
                     }
                 }
