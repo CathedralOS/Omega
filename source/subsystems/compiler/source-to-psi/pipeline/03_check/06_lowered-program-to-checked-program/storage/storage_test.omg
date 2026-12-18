@@ -339,7 +339,7 @@ public machine test_flat_action_cohort_csr_and_call_arg_loan_tables()
     mutable action_keys: [|lt|::ActionCohortKey; 4] = [zkey, zkey, zkey, zkey];
     mutable action_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let key_count: u64 = |lt|::build_action_cohort_csr(@mutable cohort_rows[..], 4u64, @mutable action_keys[..], @mutable action_offsets[..]);
+    let key_count: u64 = |entrypoints|::storage_build_action_cohort_csr(@mutable cohort_rows[..], 4u64, @mutable action_keys[..], @mutable action_offsets[..]);
     fail_if(key_count != 2u64);
 
     let r_e2: |lt|::SliceRange = |lt|::lookup_action_cohort_range(@action_keys[..], @action_offsets[..], key_count, 2u64, 0u32);
@@ -380,13 +380,13 @@ public machine test_flat_action_cohort_csr_and_call_arg_loan_tables()
             loan_index: 5u64
         }
     ];
-    |lt|::sort_call_arg_loans(@mutable call_loans[..], 4u64);
+    |entrypoints|::storage_sort_call_arg_loans(@mutable call_loans[..], 4u64);
 
-    let c_hit: |lt|::SliceRange = |lt|::lookup_call_arg_loan_range(@call_loans[..], 4u64, 3u64, 2u32, 1u64);
+    let c_hit: |lt|::SliceRange = |entrypoints|::storage_lookup_call_arg_loan_range(@call_loans[..], 4u64, 3u64, 2u32, 1u64);
     fail_if(c_hit.start != 2u64 || c_hit.end != 4u64);
     fail_if(call_loans[2u64].loan_index != 2u64 || call_loans[3u64].loan_index != 7u64);
 
-    let c_miss: |lt|::SliceRange = |lt|::lookup_call_arg_loan_range(@call_loans[..], 4u64, 3u64, 2u32, 2u64);
+    let c_miss: |lt|::SliceRange = |entrypoints|::storage_lookup_call_arg_loan_range(@call_loans[..], 4u64, 3u64, 2u32, 2u64);
     fail_if(c_miss.start != c_miss.end);
 }
 
@@ -418,7 +418,7 @@ public machine test_propagate_exposed_regions_csr()
     let zemit: |lt|::TargetRegionEmission = |lt|::TargetRegionEmission { target_slot: 0u64, region_id: 0u64 };
     mutable emissions: [|lt|::TargetRegionEmission; 8] = [zemit, zemit, zemit, zemit, zemit, zemit, zemit, zemit];
 
-    let prop: |lt|::ExposedRegionPropagationResult = |lt|::propagate_exposed_regions_csr(
+    let prop: |lt|::ExposedRegionPropagationResult = |entrypoints|::storage_propagate_exposed_regions_csr(
         5u64,
         @mutable seeds[..],
         3u64,
@@ -457,7 +457,7 @@ public machine test_block_write_two_level_csr()
     mutable root_write_offsets: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable writes: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let meta: |lt|::BlockWriteMeta = |lt|::build_block_write_csr(
+    let meta: |lt|::BlockWriteMeta = |entrypoints|::storage_build_block_write_csr(
         3u64,
         @mutable rows[..],
         7u64,
@@ -468,14 +468,14 @@ public machine test_block_write_two_level_csr()
     );
     fail_if(meta.overflow || meta.root_count != 4u64 || meta.write_count != 6u64);
 
-    let r0_5: |lt|::SliceRange = |lt|::lookup_block_write_range(0u64, 3u64, 5u64, @block_root_offsets[..], @roots[..], @root_write_offsets[..]);
+    let r0_5: |lt|::SliceRange = |entrypoints|::storage_lookup_block_write_range(0u64, 3u64, 5u64, @block_root_offsets[..], @roots[..], @root_write_offsets[..]);
     fail_if(r0_5.start != 1u64 || r0_5.end != 3u64);
     fail_if(writes[1u64] != 10u64 || writes[2u64] != 100u64);
 
-    let r1_1: |lt|::SliceRange = |lt|::lookup_block_write_range(1u64, 3u64, 1u64, @block_root_offsets[..], @roots[..], @root_write_offsets[..]);
+    let r1_1: |lt|::SliceRange = |entrypoints|::storage_lookup_block_write_range(1u64, 3u64, 1u64, @block_root_offsets[..], @roots[..], @root_write_offsets[..]);
     fail_if(r1_1.start != r1_1.end);
 
-    let r2_4: |lt|::SliceRange = |lt|::lookup_block_write_range(2u64, 3u64, 4u64, @block_root_offsets[..], @roots[..], @root_write_offsets[..]);
+    let r2_4: |lt|::SliceRange = |entrypoints|::storage_lookup_block_write_range(2u64, 3u64, 4u64, @block_root_offsets[..], @roots[..], @root_write_offsets[..]);
     fail_if(r2_4.start != 4u64 || r2_4.end != 6u64);
     fail_if(writes[4u64] != 12u64 || writes[5u64] != 15u64);
 }
@@ -490,7 +490,7 @@ public machine test_block_observations_flat_csr()
         |lt|::BlockEntryObservation { place_key: 2u64, value_id: 2u64 },
         |lt|::BlockEntryObservation { place_key: 5u64, value_id: 3u64 }
     ];
-    let unique_entries: u64 = |lt|::finalize_block_entry_observations(@mutable entries[..], 3u64);
+    let unique_entries: u64 = |entrypoints|::storage_finalize_block_entry_observations(@mutable entries[..], 3u64);
     fail_if(unique_entries != 2u64);
     fail_if(entries[0u64].place_key != 2u64 || entries[0u64].value_id != 2u64);
     fail_if(entries[1u64].place_key != 5u64 || entries[1u64].value_id != 1u64);
@@ -504,18 +504,23 @@ public machine test_block_observations_flat_csr()
     ];
     mutable cells: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    let meta: |lt|::BlockReadObservationMeta = |lt|::build_block_read_observations_csr(@mutable reads[..], 4u64, @mutable cells[..], @mutable offsets[..]);
+    let meta: |lt|::BlockReadObservationMeta = |entrypoints|::storage_build_block_read_observations_csr(
+        @mutable reads[..],
+        4u64,
+        @mutable cells[..],
+        @mutable offsets[..]
+    );
     fail_if(meta.cell_count != 2u64 || meta.read_count != 4u64);
 
-    let r2: |lt|::SliceRange = |lt|::lookup_block_read_observations_range(@cells[..], @offsets[..], meta.cell_count, 2u64);
+    let r2: |lt|::SliceRange = |entrypoints|::storage_lookup_block_read_observations_range(@cells[..], @offsets[..], meta.cell_count, 2u64);
     fail_if(r2.start != 0u64 || r2.end != 2u64);
     fail_if(reads[0u64].read_position != 2u64 || reads[1u64].read_position != 7u64);
 
-    let r4: |lt|::SliceRange = |lt|::lookup_block_read_observations_range(@cells[..], @offsets[..], meta.cell_count, 4u64);
+    let r4: |lt|::SliceRange = |entrypoints|::storage_lookup_block_read_observations_range(@cells[..], @offsets[..], meta.cell_count, 4u64);
     fail_if(r4.start != 2u64 || r4.end != 4u64);
     fail_if(reads[2u64].read_position != 1u64 || reads[3u64].read_position != 5u64);
 
-    let rmiss: |lt|::SliceRange = |lt|::lookup_block_read_observations_range(@cells[..], @offsets[..], meta.cell_count, 9u64);
+    let rmiss: |lt|::SliceRange = |entrypoints|::storage_lookup_block_read_observations_range(@cells[..], @offsets[..], meta.cell_count, 9u64);
     fail_if(rmiss.start != rmiss.end);
 }
 
@@ -556,16 +561,17 @@ public machine test_reaching_key_open_table()
         has_window: true
     };
 
-    fail_if(!|lt|::insert_reaching_equation_open(@mutable occupied[..], @mutable keys[..], @mutable addresses[..], 8u64, k1, 7u64));
-    fail_if(!|lt|::insert_reaching_equation_open(@mutable occupied[..], @mutable keys[..], @mutable addresses[..], 8u64, k3, 19u64));
+    fail_if(|entrypoints|::storage_reaching_key_summary_hash(k1) == |entrypoints|::storage_reaching_key_summary_hash(k3));
+    fail_if(!|entrypoints|::storage_insert_reaching_equation_open(@mutable occupied[..], @mutable keys[..], @mutable addresses[..], 8u64, k1, 7u64));
+    fail_if(!|entrypoints|::storage_insert_reaching_equation_open(@mutable occupied[..], @mutable keys[..], @mutable addresses[..], 8u64, k3, 19u64));
 
-    let hit1: |lt|::ReachingKeyLookup = |lt|::lookup_reaching_equation_open(@occupied[..], @keys[..], @addresses[..], 8u64, k1);
+    let hit1: |lt|::ReachingKeyLookup = |entrypoints|::storage_lookup_reaching_equation_open(@occupied[..], @keys[..], @addresses[..], 8u64, k1);
     fail_if(!hit1.found || hit1.equation_address != 7u64);
 
-    let miss2: |lt|::ReachingKeyLookup = |lt|::lookup_reaching_equation_open(@occupied[..], @keys[..], @addresses[..], 8u64, k2);
+    let miss2: |lt|::ReachingKeyLookup = |entrypoints|::storage_lookup_reaching_equation_open(@occupied[..], @keys[..], @addresses[..], 8u64, k2);
     fail_if(miss2.found);
 
-    let hit3: |lt|::ReachingKeyLookup = |lt|::lookup_reaching_equation_open(@occupied[..], @keys[..], @addresses[..], 8u64, k3);
+    let hit3: |lt|::ReachingKeyLookup = |entrypoints|::storage_lookup_reaching_equation_open(@occupied[..], @keys[..], @addresses[..], 8u64, k3);
     fail_if(!hit3.found || hit3.equation_address != 19u64);
 }
 
@@ -585,7 +591,7 @@ public machine test_site_effects_position_bucket_csr_and_hash()
     mutable offsets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable indices: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let meta: |lt|::PositionBucketMeta = |lt|::build_position_bucket_csr(
+    let meta: |lt|::PositionBucketMeta = |entrypoints|::storage_build_position_bucket_csr(
         @mutable pairs[..],
         5u64,
         @mutable positions[..],
@@ -594,20 +600,20 @@ public machine test_site_effects_position_bucket_csr_and_hash()
     );
     fail_if(meta.position_count != 2u64 || meta.index_count != 4u64);
 
-    let r1: |lt|::SliceRange = |lt|::lookup_position_bucket_range(@positions[..], @offsets[..], meta.position_count, 1u64, 0u32);
+    let r1: |lt|::SliceRange = |entrypoints|::storage_lookup_position_bucket_range(@positions[..], @offsets[..], meta.position_count, 1u64, 0u32);
     fail_if(r1.start != 0u64 || r1.end != 2u64);
     fail_if(indices[0u64] != 0u64 || indices[1u64] != 2u64);
 
-    let r2: |lt|::SliceRange = |lt|::lookup_position_bucket_range(@positions[..], @offsets[..], meta.position_count, 2u64, 1u32);
+    let r2: |lt|::SliceRange = |entrypoints|::storage_lookup_position_bucket_range(@positions[..], @offsets[..], meta.position_count, 2u64, 1u32);
     fail_if(r2.start != 2u64 || r2.end != 4u64);
     fail_if(indices[2u64] != 1u64 || indices[3u64] != 4u64);
 
-    let rmiss: |lt|::SliceRange = |lt|::lookup_position_bucket_range(@positions[..], @offsets[..], meta.position_count, 1u64, 3u32);
+    let rmiss: |lt|::SliceRange = |entrypoints|::storage_lookup_position_bucket_range(@positions[..], @offsets[..], meta.position_count, 1u64, 3u32);
     fail_if(rmiss.start != rmiss.end);
 
     // Distinct cleanup site coordinates produce distinct hashes.
-    let h1: u64 = |lt|::cleanup_site_slot_hash(5u64, 0u32);
-    let h2: u64 = |lt|::cleanup_site_slot_hash(5u64, 2u32);
+    let h1: u64 = |entrypoints|::storage_cleanup_site_slot_hash(5u64, 0u32);
+    let h2: u64 = |entrypoints|::storage_cleanup_site_slot_hash(5u64, 2u32);
     fail_if(h1 == h2);
 }
 
@@ -629,8 +635,10 @@ machine insert_arrival_lineages_loop(
                 segment_count: segment_count,
                 segment_digest: segment_count * 100u64 + remaining
             };
-            fail_if(|lt|::seen_lineage_table_insert(table, overflow_slots, key) != |lt|::LINEAGE_INSERT_NEW);
-            fail_if(|lt|::seen_lineage_table_insert(table, overflow_slots, key) != |lt|::LINEAGE_INSERT_DUPLICATE);
+            fail_if(!|entrypoints|::storage_arrival_lineage_key_equal(key, key));
+            fail_if(|entrypoints|::storage_arrival_lineage_hash(key) != |entrypoints|::storage_arrival_lineage_hash(key));
+            fail_if(|entrypoints|::storage_seen_lineage_table_insert(table, overflow_slots, key) != |lt|::LINEAGE_INSERT_NEW);
+            fail_if(|entrypoints|::storage_seen_lineage_table_insert(table, overflow_slots, key) != |lt|::LINEAGE_INSERT_DUPLICATE);
             insert_arrival_lineages_loop(table, overflow_slots, segment_count, remaining - 1u64)
         }
     }
@@ -640,7 +648,7 @@ public machine test_arrivals_seen_lineage_inline_and_spill()
     satisfies Stage06StorageTests::run
     crashes? Trap
 {
-    mutable seen: |lt|::SeenLineageTable = |lt|::seen_lineage_table_new();
+    mutable seen: |lt|::SeenLineageTable = |entrypoints|::storage_seen_lineage_table_new();
     let empty_slot: |lt|::ArrivalLineageSlot = |lt|::ArrivalLineageSlot {
         occupied: false,
         key_hash: 0u64,
@@ -723,12 +731,12 @@ public machine test_arrivals_seen_lineage_inline_and_spill()
         segment_count: 0u64,
         segment_digest: 17u64
     };
-    fail_if(|lt|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], spill_key) != |lt|::LINEAGE_INSERT_NEW);
+    fail_if(|entrypoints|::storage_seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], spill_key) != |lt|::LINEAGE_INSERT_NEW);
     fail_if(!seen.spilled || seen.occupied_count != 17u64);
-    fail_if(|lt|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], spill_key) != |lt|::LINEAGE_INSERT_DUPLICATE);
+    fail_if(|entrypoints|::storage_seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], spill_key) != |lt|::LINEAGE_INSERT_DUPLICATE);
 
     let earlier_key: |lt|::ArrivalLineageKey = |lt|::ArrivalLineageKey { root_place: 5u64, segment_count: 0u64, segment_digest: 5u64 };
-    fail_if(|lt|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], earlier_key) != |lt|::LINEAGE_INSERT_DUPLICATE);
+    fail_if(|entrypoints|::storage_seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], earlier_key) != |lt|::LINEAGE_INSERT_DUPLICATE);
 
     // Same root_place with non-empty segments is distinct.
     let segmented_key: |lt|::ArrivalLineageKey = |lt|::ArrivalLineageKey {
@@ -736,7 +744,7 @@ public machine test_arrivals_seen_lineage_inline_and_spill()
         segment_count: 1u64,
         segment_digest: 105u64
     };
-    fail_if(|lt|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], segmented_key) != |lt|::LINEAGE_INSERT_NEW);
+    fail_if(|entrypoints|::storage_seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], segmented_key) != |lt|::LINEAGE_INSERT_NEW);
     fail_if(seen.occupied_count != 18u64);
 }
 
@@ -758,7 +766,7 @@ public machine test_loan_tables_fail_closed_on_overflow_and_corrupt_inputs()
     mutable ok_emissions: [|lt|::TargetRegionEmission; 4] = [zemit, zemit, zemit, zemit];
 
     // Stack too small for initial seed.
-    let r_stack: |lt|::ExposedRegionPropagationResult = |lt|::propagate_exposed_regions_csr(
+    let r_stack: |lt|::ExposedRegionPropagationResult = |entrypoints|::storage_propagate_exposed_regions_csr(
         3u64,
         @mutable seeds[..],
         1u64,
@@ -773,7 +781,7 @@ public machine test_loan_tables_fail_closed_on_overflow_and_corrupt_inputs()
     fail_if(!r_stack.overflow);
 
     // Output buffer too small for 3 emissions.
-    let r_out: |lt|::ExposedRegionPropagationResult = |lt|::propagate_exposed_regions_csr(
+    let r_out: |lt|::ExposedRegionPropagationResult = |entrypoints|::storage_propagate_exposed_regions_csr(
         3u64,
         @mutable seeds[..],
         1u64,
@@ -789,7 +797,7 @@ public machine test_loan_tables_fail_closed_on_overflow_and_corrupt_inputs()
 
     // Out-of-range successor target (99 >= flow_count).
     let oob_targets: [u64; 2] = [99u64, 2u64];
-    let r_oob: |lt|::ExposedRegionPropagationResult = |lt|::propagate_exposed_regions_csr(
+    let r_oob: |lt|::ExposedRegionPropagationResult = |entrypoints|::storage_propagate_exposed_regions_csr(
         3u64,
         @mutable seeds[..],
         1u64,
@@ -805,7 +813,7 @@ public machine test_loan_tables_fail_closed_on_overflow_and_corrupt_inputs()
 
     // Malformed CSR offsets (end > succ_targets.length).
     let bad_offsets: [u64; 4] = [0u64, 9u64, 9u64, 9u64];
-    let r_csr: |lt|::ExposedRegionPropagationResult = |lt|::propagate_exposed_regions_csr(
+    let r_csr: |lt|::ExposedRegionPropagationResult = |entrypoints|::storage_propagate_exposed_regions_csr(
         3u64,
         @mutable seeds[..],
         1u64,
@@ -828,7 +836,7 @@ public machine test_loan_tables_fail_closed_on_overflow_and_corrupt_inputs()
     mutable roots1: [u64; 1] = [0u64];
     mutable rwo2: [u64; 2] = [0u64, 0u64];
     mutable writes1: [u64; 1] = [0u64];
-    let bw_writes: |lt|::BlockWriteMeta = |lt|::build_block_write_csr(
+    let bw_writes: |lt|::BlockWriteMeta = |entrypoints|::storage_build_block_write_csr(
         1u64,
         @mutable rows[..],
         2u64,
@@ -841,7 +849,7 @@ public machine test_loan_tables_fail_closed_on_overflow_and_corrupt_inputs()
 
     mutable oob_rows: [|lt|::BlockWriteRow; 1] = [|lt|::BlockWriteRow { block_slot: 5u64, root_place: 1u64, log_index: 10u64 }];
     mutable writes2: [u64; 2] = [0u64, 0u64];
-    let bw_oob: |lt|::BlockWriteMeta = |lt|::build_block_write_csr(
+    let bw_oob: |lt|::BlockWriteMeta = |entrypoints|::storage_build_block_write_csr(
         1u64,
         @mutable oob_rows[..],
         1u64,
@@ -854,7 +862,7 @@ public machine test_loan_tables_fail_closed_on_overflow_and_corrupt_inputs()
 
     // 3. seen_lineage_table_insert: overflow_slots too small to spill must return LINEAGE_INSERT_FULL,
     //    not LINEAGE_INSERT_DUPLICATE.
-    mutable seen_small: |lt|::SeenLineageTable = |lt|::seen_lineage_table_new();
+    mutable seen_small: |lt|::SeenLineageTable = |entrypoints|::storage_seen_lineage_table_new();
     let empty_slot: |lt|::ArrivalLineageSlot = |lt|::ArrivalLineageSlot {
         occupied: false,
         key_hash: 0u64,
@@ -867,7 +875,7 @@ public machine test_loan_tables_fail_closed_on_overflow_and_corrupt_inputs()
         segment_count: 0u64,
         segment_digest: 99u64
     };
-    fail_if(|lt|::seen_lineage_table_insert(@mutable seen_small, @mutable tiny_overflow[..], spill_key) != |lt|::LINEAGE_INSERT_FULL);
+    fail_if(|entrypoints|::storage_seen_lineage_table_insert(@mutable seen_small, @mutable tiny_overflow[..], spill_key) != |lt|::LINEAGE_INSERT_FULL);
     fail_if(seen_small.spilled);
 }
 
@@ -933,7 +941,7 @@ public machine test_loan_tables_stable_heapsort_with_scratch_and_fail_closed()
     mutable order_scratch: [u64; 6];
     mutable cohort_copy: [|lt|::ActionCohortRow; 6];
     // Negative twin: 3 distinct keys into 2-slot action_keys must fail closed.
-    let too_small_keys: |lt|::ActionCohortCsrResult = |lt|::build_action_cohort_csr_with_scratch(
+    let too_small_keys: |lt|::ActionCohortCsrResult = |entrypoints|::storage_build_action_cohort_csr_with_scratch(
         @mutable cohorts[..],
         6u64,
         @mutable small_keys[..],
@@ -953,7 +961,7 @@ public machine test_loan_tables_stable_heapsort_with_scratch_and_fail_closed()
 
     mutable keys: [|lt|::ActionCohortKey; 6];
     mutable tiny_order: [u64; 2];
-    let bad_scratch: |lt|::ActionCohortCsrResult = |lt|::build_action_cohort_csr_with_scratch(
+    let bad_scratch: |lt|::ActionCohortCsrResult = |entrypoints|::storage_build_action_cohort_csr_with_scratch(
         @mutable cohorts[..],
         6u64,
         @mutable keys[..],
@@ -963,7 +971,7 @@ public machine test_loan_tables_stable_heapsort_with_scratch_and_fail_closed()
     );
     fail_if(bad_scratch.ok);
 
-    let csr: |lt|::ActionCohortCsrResult = |lt|::build_action_cohort_csr_with_scratch(
+    let csr: |lt|::ActionCohortCsrResult = |entrypoints|::storage_build_action_cohort_csr_with_scratch(
         @mutable cohorts[..],
         6u64,
         @mutable keys[..],
@@ -986,7 +994,7 @@ public machine test_loan_tables_stable_heapsort_with_scratch_and_fail_closed()
     entries[5u64] = |lt|::BlockEntryObservation { place_key: 20u64, value_id: 201u64 };
 
     mutable small_entry_copy: [|lt|::BlockEntryObservation; 2];
-    let bad_entry: |lt|::FinalizeEntryObservationsResult = |lt|::finalize_block_entry_observations_with_scratch(
+    let bad_entry: |lt|::FinalizeEntryObservationsResult = |entrypoints|::storage_finalize_block_entry_observations_with_scratch(
         @mutable entries[..],
         6u64,
         @mutable order_scratch[..],
@@ -995,7 +1003,7 @@ public machine test_loan_tables_stable_heapsort_with_scratch_and_fail_closed()
     fail_if(bad_entry.ok);
 
     mutable entry_copy: [|lt|::BlockEntryObservation; 6];
-    let fin: |lt|::FinalizeEntryObservationsResult = |lt|::finalize_block_entry_observations_with_scratch(
+    let fin: |lt|::FinalizeEntryObservationsResult = |entrypoints|::storage_finalize_block_entry_observations_with_scratch(
         @mutable entries[..],
         6u64,
         @mutable order_scratch[..],
@@ -1018,7 +1026,7 @@ public machine test_loan_tables_stable_heapsort_with_scratch_and_fail_closed()
     mutable out_cells: [u64; 6];
     mutable out_offsets: [u64; 7];
     mutable read_copy: [|lt|::BlockReadObservationRow; 6];
-    let bad_reads: |lt|::BlockReadObservationCheckedMeta = |lt|::build_block_read_observations_csr_with_scratch(
+    let bad_reads: |lt|::BlockReadObservationCheckedMeta = |entrypoints|::storage_build_block_read_observations_csr_with_scratch(
         @mutable reads[..],
         6u64,
         @mutable out_cells[..],
@@ -1028,7 +1036,7 @@ public machine test_loan_tables_stable_heapsort_with_scratch_and_fail_closed()
     );
     fail_if(bad_reads.ok);
 
-    let rmeta: |lt|::BlockReadObservationCheckedMeta = |lt|::build_block_read_observations_csr_with_scratch(
+    let rmeta: |lt|::BlockReadObservationCheckedMeta = |entrypoints|::storage_build_block_read_observations_csr_with_scratch(
         @mutable reads[..],
         6u64,
         @mutable out_cells[..],
