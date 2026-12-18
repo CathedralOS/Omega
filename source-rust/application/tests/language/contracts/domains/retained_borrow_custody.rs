@@ -1,4 +1,6 @@
-//! An owned result cannot retain content that only a borrowed parameter carries.
+// Verifies that an owned return value or struct field cannot retain content-bearing
+// domain custody sourced only from a borrowed parameter.
+
 use super::program;
 
 const PRELUDE: &str = r#"use {omega}/language/core/memory/content.omg;

@@ -1,4 +1,6 @@
-//! External users of the bundled system vector.
+// We test external callers of the bundled `system/vec.omg` capacity and length
+// queries, including struct padding, zero-sized elements, and borrowed-vector
+// contracts.
 #[path = "../support/project.rs"]
 mod project;
 #[path = "../support/mod.rs"]

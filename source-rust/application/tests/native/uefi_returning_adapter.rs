@@ -1,17 +1,7 @@
-//! End-to-end tests for the checked returning UEFI x86-64 adapter
-//! (`source/library/system/targets/uefi_x86_64/application.omg`) and its target
-//! contract (`source/library/system/targets/uefi_x86_64/entry.omg`).
-//!
-//! Verifies:
-//! 1. Published `reaches` and `invokes` ceilings on the returning adapter,
-//!    `ProgramImageNativeProvider` selection, PE32+ emission (subsystem 10),
-//!    and byte-identical saved-Psi replay without the source library.
-//! 2. Runtime bounds, `retained_suffix_start` binding, disjointness, live-stack
-//!    exclusion, retained system-table exclusion, arrival rejection, and
-//!    console-output forwarding in both Psi (`omega run`) and native execution.
-//! 3. Compile-time negative twins: missing reach/invokes declarations,
-//!    ungranted `Extent` arguments to `UefiApplicationEntry::enter`, and
-//!    exceeding `UefiPhysicalEntry`'s published ceiling.
+// We verify the checked returning UEFI x86-64 adapter
+// (`source/library/system/targets/uefi_x86_64/application.omg`), its published
+// `reaches`/`invokes` ceilings, runtime grant validation in Psi and native, and
+// compile-time negative twins.
 
 #[path = "../support/program.rs"]
 mod program;

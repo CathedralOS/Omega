@@ -1,10 +1,5 @@
-//! A constant keeps the domains its declared type puts on each element, but
-//! it grants no authority (`wiki/spec/language/constants.md`). The evaluated
-//! value holds only the elements' fields, so materialization rebuilds each
-//! qualified element as `value as +D`, and the cast reader owes that domain's
-//! ordinary issuer and predicate checks. A domain anyone may issue survives
-//! the constant. A domain whose plan names an issuer is refused at the
-//! constant, while the same `make()` called directly still runs.
+// Verifies that constants preserve unrestricted element domains and unit quantities
+// while refusing domains whose access plan restricts issuance (`wiki/spec/language/constants.md`).
 
 use super::{program, support};
 

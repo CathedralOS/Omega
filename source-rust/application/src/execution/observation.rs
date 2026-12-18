@@ -1,5 +1,4 @@
-//! Files produced by a single `omega run --outputs <new-dir>`.
-//! Write the termination record last so a partial stream write cannot certify a run.
+// Writes the per-run observation directory (`stdout`, `stderr`, entry RAM, and `termination.tsv`) for `omega run --outputs <new-dir>`.
 
 #[path = "termination.rs"]
 mod termination;
@@ -23,6 +22,8 @@ pub fn write(directory: &Path, outcome: &TerminalOutcome) -> io::Result<bool> {
     } else {
         format!("psi\t{kind}\t{detail}\n")
     };
+    // Write the termination record last so a partial stream write cannot leave
+    // a directory that looks like a certified run.
     fs::write(directory.join("termination.tsv"), record)?;
     Ok(termination.complete())
 }

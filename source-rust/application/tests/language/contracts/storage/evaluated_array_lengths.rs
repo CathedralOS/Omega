@@ -1,4 +1,5 @@
-//! Fixed-array length evaluates the receiver and checks its ordinary obligations.
+// We verify that `.length` on a fixed array still evaluates its receiver once, checks its preconditions, and runs temporary-owner cleanup.
+
 use super::program;
 
 const COUNTER: &str = r#"data Counter { value: u64; }

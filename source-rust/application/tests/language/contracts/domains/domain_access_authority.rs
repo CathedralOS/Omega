@@ -1,13 +1,5 @@
-//! End-to-end verification of `DOMAIN-ACCESS-AUTHORITY`:
-//! 1. Carrier-exact membership for record, generic, and indexed carriers (positive + negative twins).
-//! 2. `[u8; N] in D` fixed byte array qualification, `.length`, and `-D` removal.
-//! 3. Domain `access Policy` (`allow_readers`/`allow_writers` on `TypeSchema`/`FieldInfo`/`[FieldInfo]`,
-//!    and `IssuedBy` establishment through a selected checked requirement).
-//! 4. Invariant repair facts (`p1`/`p2` and `a5` qualified + unqualified owner repair composition).
-//! 5. Bullet 1: Record/case casts and selected requirement establishment.
-//! 6. Bullet 2: Carrier predicates preserved through borrowed formals, case payloads, array elements,
-//!    exclusive reference formation, and casts lent directly to a formal.
-//! 7. Bullet 3: Incoming parameter default domains, child domains, aliases, and indexed families.
+// Verifies end-to-end carrier-exact domain membership, fixed byte-array domains,
+// `IssuedBy` requirement establishment, predicate preservation, and invariant repair.
 
 #[path = "../../../support/project.rs"]
 mod project;

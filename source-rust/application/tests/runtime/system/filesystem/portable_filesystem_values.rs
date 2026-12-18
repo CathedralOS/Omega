@@ -1,6 +1,6 @@
-//! Native count fields and filename encodings must fit the portable API while
-//! preserving valid buffers and complete names. Check the actual adapter
-//! operations, then the selected filesystem service on this host.
+// End-to-end tests verifying that native filesystem adapters preserve counts,
+// timestamps, long/surrogate paths, positioned I/O, and directory enumeration
+// across Psi and native builds.
 
 #[path = "../../../support/project.rs"]
 mod project;
@@ -62,7 +62,9 @@ fn check_program(project: &Project, build: impl AsRef<Path>, psi_work_budget: Op
     }
 }
 
-// An adapter edit must change the code this test runs.
+// @Robustness: We extract declarations by counting `{`/`}` bytes from the
+// heading so edits to the real stdlib adapter flow straight into this test;
+// unbalanced braces inside string literals or comments would confuse this scan.
 fn declaration(source: &str, heading: &str) -> String {
     let start = source.find(heading).unwrap();
     let body = start + source[start..].find('{').unwrap();

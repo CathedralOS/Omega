@@ -1,10 +1,6 @@
-//! End-to-end verification of Prism M2.1 runtime & stdlib features:
-//! 1. `OsPageMemory` + `VirtualMemoryHost` + `Run::{initialize_zeroed_bytes, as_slice, as_mut_slice, retire_byte_run}`
-//!    (positive 6-target cross-build, native/Psi execution parity, and negative proof twins)
-//! 2. `CommandLine::read_command_line_slice` (>4 KiB and bounded command lines)
-//! 3. Bulk streaming `Console::read_stdin_bytes`, `Console::write_stdout_bytes`, `ErrorConsole::write_stderr_bytes`
-//! 4. Scoped `WorkerPool` dispatch (`parallel_for_ranges`, `scoped_parallel_for_ranges`, `range_for_ticket`,
-//!    `partition_for_worker`, `--threads 1` inline path and `--threads 4` native execution)
+// End-to-end tests for Prism M2.1 runtime and stdlib services: `OsPageMemory` /
+// `Run` extents, long/indexed command-line arguments, bulk stdio pipes, and
+// scoped `WorkerPool` range dispatch across Psi and all six hosted targets.
 #![cfg(all(
     any(target_os = "linux", target_os = "macos", windows),
     any(target_arch = "x86_64", target_arch = "aarch64")

@@ -1,6 +1,6 @@
-//! Package review reports each reviewed domain's effective issuance and uses,
-//! highlights unrestricted issuance at boundaries or services as an advisory
-//! finding (not an error), and highlights restricted-to-unrestricted changes.
+// We verify that package audit reports each reviewed domain's effective issuance
+// and uses, flags unrestricted boundary issuance as an advisory finding, and
+// highlights restricted-to-unrestricted regressions.
 use super::project;
 
 use platform_custody::temporary_directory::TemporaryDirectory;

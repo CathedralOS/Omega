@@ -1,3 +1,6 @@
+// Standalone integration test verifying that returning an incoming shared record
+// reference reaches the caller's original record in both Psi and native execution.
+
 #[path = "../../../support/declared_exit.rs"]
 mod declared_exit;
 #[path = "../../../support/mod.rs"]

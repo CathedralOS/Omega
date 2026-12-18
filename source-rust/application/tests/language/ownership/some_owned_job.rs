@@ -1,5 +1,6 @@
-//! The provider supplies an established resident. The stored operation accepts
-//! the complete owner by value and returns it in a new closed package.
+// We test owning existential packages (`some S`) carrying linear resources
+// across Psi artifact round-trips, native/Psi execution, suspension boundaries,
+// and pool or linearity rejections.
 #[path = "../../support/program.rs"]
 mod program;
 #[path = "../../support/mod.rs"]
@@ -36,6 +37,8 @@ fn saved_complete(source: &str, expected_sites: usize) -> terminal_psi::Terminal
     module.clone()
 }
 
+// We re-encode a mutated module and decode it as a closed artifact so we test
+// the wire verifier's own refusal rather than compiler-side checks.
 fn refused(module: &terminal_psi::TerminalModule) -> bool {
     terminal_codec::encode_module(module)
         .and_then(|bytes| terminal_codec::ClosedTerminalModule::from_semantic_bytes(&bytes))
@@ -442,6 +445,7 @@ machine main() {}
     assert!(report.contains("requires a [linear] package"), "{report}");
 }
 
+// @Incomplete: Only Linux x86_64 gnu and macOS arm64 foreign bindings are wired here; Windows and Linux arm64 hosts skip this runtime test.
 #[cfg(any(
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
     all(target_os = "macos", target_arch = "aarch64")

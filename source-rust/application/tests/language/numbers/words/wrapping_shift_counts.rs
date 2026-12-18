@@ -1,4 +1,6 @@
-//! Wrapping shifts reduce the entire count modulo the width of the value.
+// Tests that wrapping shifts reduce the full signed or unsigned count modulo the
+// value's bit width, while unproved exact shifts remain refused.
+
 use super::program;
 
 #[test]

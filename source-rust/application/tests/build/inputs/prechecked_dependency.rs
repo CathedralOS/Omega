@@ -1,5 +1,5 @@
-//! An embedding host explicitly supplies a checked leaf package to an edited application.
-//! Both invocations resolve source, execute Build and admit the receiving native Product.
+// End-to-end check that an embedding host can supply an explicitly exported, prechecked leaf Psi artifact to an edited receiver without weakening admission or lock checks.
+
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 #[path = "../../support/project.rs"]
@@ -24,15 +24,15 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 const TARGET: TargetProfile = TargetProfile::LinuxX64;
 
-// This deliberately handles only a leaf explicitly validated by its receiving Build.
-// The resolver supplies the immutable revision in the validation subject's package inputs.
-// Build still executes for each occurrence. The caller has no network, program or file grants.
+// We deliberately handle only a leaf explicitly validated by its receiving Build.
+// The resolver supplies the immutable revision in the validation subject's package inputs;
+// Build still executes for each occurrence with no network, program, or file grants.
 struct SupplierInputs {
-    validated: DependencyValidationSubject,
-    request: PackageDependencyAcquisition,
-    handoff: PackageBuildHandoff,
-    library: String,
-    receiving_build: Arc<ComputedBuildConfig>,
+    validated: DependencyValidationSubject, // Receiver-side validation record and exact package-input digest for the leaf.
+    request: PackageDependencyAcquisition, // Resolved acquisition request, including dependency reach grants.
+    handoff: PackageBuildHandoff, // Target-specific checked handoff; must name only the single leaf package.
+    library: String, // Active toolchain library identity; any mismatch invalidates reuse.
+    receiving_build: Arc<ComputedBuildConfig>, // Receiver Build settings and provider selections that govern leaf admission.
 }
 
 impl SupplierInputs {
@@ -93,13 +93,13 @@ impl SupplierInputs {
 }
 
 // The caller owns the exact producer-issued artifact and its authorization. Native compilation
-// still receives the edited root, performs provider verification and enforces receiver policy.
+// still receives the edited root, performs provider verification, and enforces receiver policy.
 struct DeclaredSupplier<'a> {
-    producer: &'a SupplierInputs,
-    receiver: &'a SupplierInputs,
-    path: &'a Path,
-    expected_bytes: [u8; 32],
-    publication: RefCell<Option<ComponentSourcePublication>>,
+    producer: &'a SupplierInputs, // Inputs captured when the leaf artifact was originally published.
+    receiver: &'a SupplierInputs, // Inputs from the edited receiver; must agree with `producer` before reuse.
+    path: &'a Path,               // On-disk path to the exported `.psi` artifact bytes.
+    expected_bytes: [u8; 32], // BLAKE3 digest pinned by the host at export time; guards against tampering.
+    publication: RefCell<Option<ComponentSourcePublication>>, // Single-use slot taken on successful publish; stays `Some` if an earlier check rejects.
 }
 
 impl ComponentSuppliers for DeclaredSupplier<'_> {

@@ -1,10 +1,4 @@
-//! Console adapter for `omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>`.
-//!
-//! Opens the project under its declared checking context, runs checked semantic
-//! analysis (`compiler::analyze_source_rewrites`), plans non-overlapping
-//! token-exact edits via `omega_source`, re-checks the full edited source set
-//! in staging before touching any original file, and either reports proposed
-//! edits (`--check`, exit 1) or commits them durably as one transaction.
+// Support submodule for `commands`: runs `omega source rewrite` — analyzes rewrite findings, plans token-exact edits, re-checks staged sources in memory, and reports (`--check`) or commits atomically.
 
 use crate::arguments::RewriteSourceArguments;
 use crate::diagnostic_output::DiagnosticOutput;
@@ -22,9 +16,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use target::TargetProfile;
 
-/// Exit status for analysis, recheck, conflict, journal, or I/O failures —
-/// kept strictly distinct from exit `1` (CI `--check` edits-available status)
-/// and exit `2` (invalid CLI usage).
+// Exit status for analysis, recheck, conflict, journal, or I/O failures —
+// kept strictly distinct from exit `1` (CI `--check` edits-available status)
+// and exit `2` (invalid CLI usage).
 const REWRITE_FAILURE_EXIT: i32 = 200;
 
 pub(crate) fn run(arguments: RewriteSourceArguments, output: DiagnosticOutput) {
@@ -42,6 +36,8 @@ fn execute(arguments: RewriteSourceArguments, output: DiagnosticOutput) -> i32 {
         .unwrap_or(Path::new("."))
         .to_path_buf();
 
+    // Refuse to start a new mutating rewrite while a prior recovery journal is
+    // still present, so an interrupted transaction is never overwritten.
     if !arguments.check
         && let Some(journal) = pending_recovery_journal(&writable_root)
     {
@@ -299,6 +295,8 @@ fn report_compiler_failure(diagnostics: &[Diagnostic], output: DiagnosticOutput)
     }
 }
 
+// Advance linearly through `snapshots` sorted by `source_id`, checking the
+// first and last elements before falling back to binary search on the middle.
 fn find_by_usize_key_from<T>(
     items: &[T],
     start: usize,

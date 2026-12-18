@@ -1,7 +1,6 @@
-//! A machine returns a reference to a field of a runtime-selected array
-//! element, and its caller writes through it. The array it came from
-//! stays borrowed while that reference is live; the record's other fields
-//! do not.
+// We verify that returning a reference to a field of a runtime-indexed array
+// element keeps the source array borrowed and preserves its reader policy while
+// leaving sibling fields free.
 
 use super::{program, support};
 

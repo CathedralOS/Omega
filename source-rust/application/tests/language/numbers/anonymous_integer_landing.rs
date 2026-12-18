@@ -1,22 +1,6 @@
-//! A wholly anonymous calculation keeps exact rational intermediates, and `as`
-//! to an integer type lands its complete value: `((5 / 2) * 2) as u8` is 5.
-//!
-//! The program returns three such values (`((5 / 2) * 2) as u8`,
-//! `(7 / 2 + 7 / 2) as i32` and the decimal literal `1.0e0` landing in `u8`)
-//! and proves a fourth in a contract (`ensures result == ((9 / 2) * 2) as u8`),
-//! and it exits 0 only when each is the exact value. Its twin drops the `as` from
-//! the first, so the calculation reaches `u8` with a fractional intermediate
-//! that nothing acknowledges, and the compiler rejects it at `5 / 2`.
-//!
-//! `wiki/spec/language/numeric_values.md`, "Literal landing and destinations"
-//! ("Anonymous integer-literal division is rational division, not
-//! truncation") and "Fractional-intermediate diagnostics" ("`as T` applied to
-//! an anonymous expression, with a computational integer destination `T`,
-//! explicitly lands its complete operand"; "An authored anonymous calculation
-//! with a fractional intermediate rejects at an implicit computational integer
-//! landing"). Lowering's own test is
-//! `wholly_anonymous_arithmetic_lands_exactly_or_is_refused` in
-//! `pipeline/05_prepared-typed-trees-to-lowered-program/src/read/read.rs`.
+// We verify that wholly anonymous calculations keep exact rational intermediates and land into
+// computational integers only via explicit `as` casts (`wiki/spec/language/numeric_values.md`),
+// rejecting implicit fractional landings and out-of-range results.
 
 use super::{program, support};
 

@@ -1,3 +1,5 @@
+// We check that forwarding an extent keeps its runtime fields and that opening a grant without a partition law diagnoses the consumed value.
+
 use super::program;
 
 #[test]

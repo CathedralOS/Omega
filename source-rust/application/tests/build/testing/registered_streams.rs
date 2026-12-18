@@ -1,4 +1,4 @@
-//! Each engine must satisfy the authored expectation even when its peer agrees.
+// Verifies that registered tests receive independent snapshotted stdin copies and judge stdout/stderr expectations independently on both engines.
 #![cfg(any(
     all(
         target_os = "linux",

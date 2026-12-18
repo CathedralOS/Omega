@@ -1,4 +1,6 @@
-//! Either of two mixed-width chains establishes the same strict order.
+// Tests disjunctive mixed-width order premises where either branch establishes
+// the callee's strict order requirement and dropping one bound refuses the call.
+
 use super::program;
 
 const SOURCE: &str = r#"machine require_order(low: i8, high: i32) requires low < high {}

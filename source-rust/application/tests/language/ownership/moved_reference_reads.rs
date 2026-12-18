@@ -1,9 +1,5 @@
-//! A read through a moved-from reference is refused as a use after move.
-//!
-//! The value the read would come from was transferred, so the reference
-//! analysis has no origin for it. The affine check still names that use as a
-//! definite error, and the program is refused for it rather than as a
-//! construct the checker does not support yet.
+// Tests that accessing a moved-from reference or unselected sum payload is refused
+// as a definite use-after-move rather than as an unsupported reference origin.
 
 use super::program;
 

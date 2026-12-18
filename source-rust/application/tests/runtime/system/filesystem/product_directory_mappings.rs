@@ -1,4 +1,5 @@
-//! The Build and its interpreted Product receive independent guest directories.
+// Linux integration test verifying that a preparing Build and its interpreted
+// Psi Product receive independent guest directory mounts.
 #![cfg(all(
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")

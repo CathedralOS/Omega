@@ -1,18 +1,5 @@
-//! An array's length can name a constant that a call computes:
-//! `const N: u64 = extent();` and `let values: [u8; N];`. The compiler has to
-//! run `extent` before it knows how long the array is, and that length then
-//! has to reach the checker, the Psi interpreter and native code unchanged.
-//!
-//! The program stores two bytes in the array and passes it to a machine that
-//! requires `@[u8; 2]`. It exits 0 only when the bytes read back as stored.
-//! Its twin differs in one line: `extent` returns 3, so the same call passes
-//! three bytes where two are required and the program is refused.
-//!
-//! `wiki/spec/language/constants.md`, "Evaluation": "A constant position
-//! requests semantic evaluation." The stages this length crosses are tested
-//! one at a time in the source compiler's
-//! `pipeline/04_typed-trees-to-prepared-typed-trees/tests/computed_array_extents.rs`
-//! and `pipeline/05_prepared-typed-trees-to-lowered-program/tests/preparation/prepared_array_extents.rs`.
+// Verifies that call-computed and target-layout (`size_of`) constant array extents
+// reach the checker, Psi interpreter, and native codegen with exact bounds checking.
 
 use super::{program, support};
 use program::invoke;

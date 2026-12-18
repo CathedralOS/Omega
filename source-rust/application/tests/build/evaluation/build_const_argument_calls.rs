@@ -1,28 +1,4 @@
-/*
-
-End-to-end CLI check of a const argument written as a machine call, in a
-Build (`omega --check`).
-
-A type can take a number known while compiling, `Buffer<4>`, and the number
-may be computed: `Buffer<capacity()>` asks the compiler to run `capacity()`
-and apply `Buffer` at its value. generics.md, "Transparent type aliases":
-"Closed argument expressions may execute ordinary admitted compile-time code.
-A computed const value retains its declared carrier and canonical value".
-
-The first program is the Build of `samples/spec/build/build_const_storage`
-without its record literals: a field of type `Buffer<outer()>`, where `outer`
-itself holds a `Buffer<leaf()>`, so one evaluation waits for another. The
-Build lends its `Buffer<outer()>` to a machine that takes a `Buffer<4>`, which
-only the same type satisfies. Its twin makes `leaf` return 5, and the loan is
-no longer of the type the machine takes.
-
-Each other program writes such an argument in its Build and is wrong in one
-way, so the compiler must reach the call and say what is wrong with it: a
-call returning another integer type than the parameter declares, a call
-whose value is negative where the value is an array length, and a call of a
-machine that reaches a runtime service and so has no compile-time value.
-
-*/
+// Integration tests checking compile-time machine calls used as const type arguments inside a Build (`omega --check`), covering nested evaluation, value mismatches, wrong integer carriers, negative array lengths, and runtime-service rejections.
 
 use super::project;
 

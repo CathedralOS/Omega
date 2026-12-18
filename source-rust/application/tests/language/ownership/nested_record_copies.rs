@@ -1,7 +1,5 @@
-//! Nested states pass a copyable record on unchanged without copying it natively.
-//!
-//! Native selection keeps the record in the first state's parameter; a state
-//! that changes its own copy still gets one.
+// Tests that nested states pass an unchanged copyable record without redundant
+// native copies while still copying when a state mutates its own parameter.
 
 use super::{program, support};
 

@@ -1,4 +1,5 @@
-//! Exercise file-qualified declarations in calls and conformance member selections.
+// End-to-end checks for file-qualified calls, conformance requirement selections, and carrier-disambiguated domain imports.
+
 use super::{project, support};
 
 #[test]

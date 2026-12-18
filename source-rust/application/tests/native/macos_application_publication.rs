@@ -1,6 +1,6 @@
-//! End-to-end qualification of macOS `.app` application bundle publication
-//! (`wiki/spec/build/macos_application.md`) across `macos_x86_64` and `macos_arm64`,
-//! alongside flat deliverables on non-macOS targets and negative controls.
+// We qualify deterministic macOS `.app` bundle publication, ad-hoc `CodeDirectory`
+// identifiers, flat non-macOS deliverables, and identifier/subsystem negative
+// controls (`wiki/spec/build/macos_application.md`).
 
 #[path = "../support/project.rs"]
 mod project;
@@ -25,8 +25,9 @@ fn be_u32(bytes: &[u8], offset: usize) -> Option<u32> {
     ))
 }
 
-/// Independently parse the embedded Mach-O `LC_CODE_SIGNATURE` (`0x1d`)
-/// `CodeDirectory` identifier from raw executable bytes.
+// We parse `LC_CODE_SIGNATURE` (`0x1d`) -> `CSMAGIC_EMBEDDED_SIGNATURE` (`0xfade_0cc0`)
+// -> `CSMAGIC_CODEDIRECTORY` (`0xfade_0c02`) directly from raw bytes so cross-compiling
+// hosts can verify the embedded identifier without macOS `codesign`.
 fn macho_code_directory_identifier(bytes: &[u8]) -> Option<String> {
     if le_u32(bytes, 0)? != MACHO_64_MAGIC {
         return None;

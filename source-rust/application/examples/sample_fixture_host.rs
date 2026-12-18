@@ -1,4 +1,19 @@
-//! Interpret a sample with the shared libraries explicitly supplied by its test host.
+// Standalone sample-gate fixture host for interpreting a Build project with
+// explicitly allow-listed host native libraries.
+//
+// We parse positional arguments from the test harness (project path,
+// observation directory, fixture library names, filesystem mode, boolean
+// grants for system `memset`, host audio, and retained native images, Psi work
+// budget, and optional required Build source inputs), compile the project to a
+// runtime or retained-native product, filter its published native adapters
+// against the requested allow-list, and execute it through
+// `terminal_runtime::retained_image::execute` using a spawned copy of this
+// binary as the native-provider worker. Finally we write the execution
+// observation to the requested directory.
+//
+// Scope boundary: this binary is only for sample-gate test fixtures. Production
+// `omega run` never attaches a host native provider or allows host-library
+// symbol allow-lists.
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -9,6 +24,8 @@ use terminal_runtime::{
 };
 
 fn main() -> ExitCode {
+    // When this binary spawns itself as the native-provider worker process,
+    // handle the worker loop and exit before parsing host CLI arguments.
     terminal_runtime::run_native_provider_worker_if_requested();
     match worker_budget::within_budget(run) {
         Ok(true) => ExitCode::SUCCESS,
@@ -191,6 +208,8 @@ fn run() -> Result<bool, String> {
     omega::observation::write(&directory, &result.into()).map_err(|e| e.to_string())
 }
 
+// Target-specific allow-list for the standard C `memset` symbol used by
+// fixtures that opt into system memory-fill grants.
 fn is_system_memset(target: &str, locator: &ForeignLocatorCandidate) -> bool {
     match (target, locator) {
         (
@@ -223,6 +242,8 @@ fn is_system_memset(target: &str, locator: &ForeignLocatorCandidate) -> bool {
     }
 }
 
+// Target-specific allow-list for host audio output symbols (macOS
+// AudioToolbox + libSystem helpers, Windows winmm.dll) used by audio fixtures.
 fn is_host_audio_symbol(target: &str, locator: &ForeignLocatorCandidate) -> bool {
     match (target, locator) {
         (
@@ -260,6 +281,8 @@ fn is_host_audio_symbol(target: &str, locator: &ForeignLocatorCandidate) -> bool
     }
 }
 
+// Host OS libraries that back the scratch-directory filesystem delegation on
+// macOS and Windows when a fixture requests `scratch-directory`.
 fn is_host_filesystem_library(target: &str, locator: &ForeignLocatorCandidate) -> bool {
     match (target, locator) {
         (

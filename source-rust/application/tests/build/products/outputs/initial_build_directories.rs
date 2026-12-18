@@ -1,4 +1,5 @@
-//! The invoker supplies the package, its reach ceiling and its live directory independently.
+// End-to-end checks that invoker-supplied Build directory grants enforce read-only/read-write isolation without affecting Product publication or `--run-directories-*`.
+
 use super::{project, support};
 
 use package_compilation::BuildSnapshotRequest;

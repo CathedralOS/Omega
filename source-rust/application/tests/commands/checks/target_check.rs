@@ -1,4 +1,4 @@
-//! A successful check of an application covers the obligations of its selected entry.
+// Verifies target-scoped `omega --check` behavior including lockfile section verification, layout-dependent bounds, unbound application entries, entryless packages, and missing target providers.
 
 use super::{project, support};
 

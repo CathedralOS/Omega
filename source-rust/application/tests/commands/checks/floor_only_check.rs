@@ -1,6 +1,4 @@
-//! End-to-end CLI tests for `omega --check --floor-only`
-//! (`wiki/spec/build/command_line.md#checker-conformance`,
-//! `wiki/spec/proofs/contracts.md#required-automatic-discharge`).
+// Verifies `omega --check --floor-only` conformance, counterexample reporting, beyond-floor rejections, and synchronization-floor checks (`wiki/spec/build/command_line.md#checker-conformance`).
 
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};

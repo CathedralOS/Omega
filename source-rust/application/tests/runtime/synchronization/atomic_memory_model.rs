@@ -1,11 +1,6 @@
-//! End-to-end atomic memory-model and fence verification (`wiki/spec/language/concurrency.md`):
-//! - All 9 builtin atomic cell types (`AtomicBool`, `AtomicI8`, `AtomicI16`, `AtomicI32`,
-//!   `AtomicI64`, `AtomicU8`, `AtomicU16`, `AtomicU32`, `AtomicU64`) across load, store, swap,
-//!   RMW, decisive & single-attempt observing/non-observing exchanges in Psi and native.
-//! - Portable fences (`Receive`, `Publish`, `ReceivePublish`) paired with `NoOrdering` atomic
-//!   stores/loads across cooperative fixed activations (`prepare` + `step_fixed`) in Psi and native,
-//!   plus cross-target compilation across all five hosted targets.
-//! - Negative checks for illegal orderings and `AtomicBool` arithmetic RMW.
+// End-to-end tests verifying all nine builtin atomic cell types, portable
+// fences across cooperative fixed activations, cross-target builds, and
+// negative memory-ordering checks against `wiki/spec/language/concurrency.md`.
 
 #[path = "../../support/program.rs"]
 mod program;

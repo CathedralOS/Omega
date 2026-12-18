@@ -1,3 +1,6 @@
+// Tests signed and unsigned partial-width word arithmetic and confirms that
+// wrapping division (`/%`) still requires a proved nonzero divisor.
+
 use super::program;
 
 #[test]

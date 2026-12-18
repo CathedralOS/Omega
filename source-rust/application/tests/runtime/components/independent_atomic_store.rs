@@ -1,5 +1,7 @@
-//! A normal return carries the writes of the selected provider. Aliased
-//! arguments see the writes in the provider's execution order.
+// We verify that a selected provider's normal return carries its atomic writes
+// in execution order across aliased arguments and transports entry requirements
+// into the caller's next wait.
+
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use super::{components, project};

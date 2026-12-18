@@ -1,4 +1,4 @@
-//! Hold the project transaction through source discovery and every admitted target review.
+// Support submodule for `commands::packages`: drives `PackageCommandTransaction` and `PackageInspectionTransaction` across source discovery and per-target reviews.
 use package_manager::operations::{
     PackageInspectionError, PackageInspectionOptions, PackageInspectionOutcome,
     PackageInspectionTransaction,
@@ -45,6 +45,9 @@ pub(super) fn inspect_packages(
             PackageInspectionError::from(format!("cannot prepare package audit workspace: {error}"))
         })?;
     let mut session = PackageBuildSession::create(scratch.path())?;
+    // Keep the transaction and `PackageBuildSession` open across source
+    // acquisition and all target reviews so `session.dispose` cleans up on
+    // both success and error paths.
     let result = (|| {
         let mut inspection = transaction.prepare(None)?;
         let sources = (|| {

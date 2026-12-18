@@ -1,5 +1,6 @@
-//! A declared foreign service follows the same Product and dependency gates
-//! as a core native operation. The accepted Linux program reads its process id.
+// We verify on Linux x86_64 gnu that a declared foreign service
+// (`ForeignCodeExecution`) requires every Product and dependency edge along
+// the call chain to admit it before native execution.
 #![cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 
 #[path = "../../support/project.rs"]

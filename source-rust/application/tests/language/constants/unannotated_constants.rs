@@ -1,17 +1,5 @@
-//! A constant may show its type through its initializer instead of an
-//! annotation: `const LIMIT = 7u8;` means `const LIMIT: u8 = 7u8;`, and an
-//! initializer whose type only typing can find (`const second = flag();`,
-//! `const first = second;`, `const mask = 2u8 + 3;`) takes that inferred type.
-//!
-//! Later uses never choose the declaration's type. Both positive programs run
-//! natively and in Psi and exit 0 only when every value reads back as written.
-//! Each negative twin changes one line and must be refused: a mismatched suffix
-//! or inferred type at a use site, a cyclic unannotated constant, conflicting
-//! typed operands, or a wholly anonymous initializer.
-//!
-//! `wiki/spec/language/numeric_values.md#literal-landing-and-destinations`.
-//! The parser's own test is
-//! `pipeline/01_tokens-to-syntax-trees/tests/unit/unannotated_constants.rs`.
+// Verifies that unannotated constants infer their carrier from their initializer
+// alone and reject anonymous, cyclic, conflicting, or use-site-mismatched forms.
 
 use super::{program, support};
 
@@ -27,9 +15,8 @@ fn fixture(tier: &str, case: &str) -> String {
     std::fs::read_to_string(path).unwrap()
 }
 
-/// The report from the first `error:` line on, with the temporary directory
-/// removed from any path and the byte offsets in generated names (`#261.0`)
-/// removed, so two runs whose sources differ before the refusal compare.
+// Strips temporary directory prefixes and generated `#<offset>` byte offsets so
+// refusals from unannotated and explicitly annotated sources compare directly.
 fn refusal(report: &str) -> String {
     let from_error = &report[report.find("error:").expect("a refusal")..];
     let mut without_offsets = String::with_capacity(from_error.len());

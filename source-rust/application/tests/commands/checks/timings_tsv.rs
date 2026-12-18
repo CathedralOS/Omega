@@ -1,4 +1,4 @@
-//! Machine-readable `--timings-tsv` and human `--timings` stage telemetry.
+// Verifies machine-readable `--timings-tsv` and human `--timings` stage telemetry, unit continuity across Psi and native stages, spill trial reporting, and standalone side-table execution.
 
 use super::support;
 use std::path::PathBuf;
@@ -13,10 +13,10 @@ struct TsvRow {
     scope: String,
     stage: String,
     elapsed_us: u128,
-    measurements: u64,
-    input_units: Option<u64>,
+    measurements: u64,        // Always >= 1; enforced when parsing TSV rows.
+    input_units: Option<u64>, // Paired with `input_kind`: both `Some` or both `None` ("-").
     input_kind: Option<String>,
-    output_units: Option<u64>,
+    output_units: Option<u64>, // Paired with `output_kind`: both `Some` or both `None` ("-").
     output_kind: Option<String>,
 }
 

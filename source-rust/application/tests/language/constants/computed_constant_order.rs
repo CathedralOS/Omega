@@ -1,20 +1,5 @@
-//! A compile-time value can need another of a different kind. `[u8; width()]`
-//! needs the constant `width` returns, and a constant computed through
-//! `Buffer<capacity()>` needs that argument first. The compiler evaluates
-//! each value once the values it reads have theirs, so all three programs
-//! here compile and agree natively and in Psi. Each one stores bytes in an
-//! array whose length was computed, passes it where a fixed length is
-//! required and exits 0 only when the bytes read back as stored.
-//!
-//! Two twins differ from a program in one line. In one, `capacity` reads the
-//! constant whose initializer holds `Buffer<capacity()>`, so neither can be
-//! evaluated first. In the other, the extent's call may crash, so it is not a
-//! value the compiler can compute.
-//!
-//! `wiki/spec/language/constants.md`, "Evaluation", and
-//! `wiki/spec/language/evaluation.md`. The order itself is tested in the
-//! source compiler's `compile_time_invocations/demand_order.rs` and
-//! `constants/tests.rs`.
+// Verifies demand-ordered evaluation across interdependent constants, array extents,
+// and const arguments, rejecting cyclic dependencies and potentially crashing calls.
 
 use super::{program, support};
 
@@ -41,8 +26,8 @@ fn runs_when_interpreted_and_built(case: &str) {
     program::assert_silent_return(&fixture("run", case));
 }
 
-/// The twin differs from its program in exactly `line`, and is refused with
-/// its expected message at `position`.
+// Checks that the negative twin differs from its positive program in exactly `line`
+// and fails with the expected diagnostic at `position`.
 fn twin_is_refused(run: &str, fail: &str, line: (&str, &str), position: &str) {
     let program = fixture("run", run);
     let twin = fixture("fail", fail);

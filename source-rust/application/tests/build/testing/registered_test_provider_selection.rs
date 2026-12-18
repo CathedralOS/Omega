@@ -1,4 +1,4 @@
-//! Exercise provider selection and receiving authority through ordinary registered test builds.
+// Verifies per-group provider selection isolation, ungranted host-binding refusals, and Build-activation ownership checks in registered test builds.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 #[path = "../../support/mod.rs"]

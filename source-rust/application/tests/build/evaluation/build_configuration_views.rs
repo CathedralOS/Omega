@@ -1,4 +1,4 @@
-//! A Build returns byte views through its plan; preparation validates their values.
+// Integration tests verifying that byte-view fields on `BuildPlan` accept valid literals and copied invocation storage while rejecting retired fields, non-views, and dangling locals.
 
 use super::project;
 

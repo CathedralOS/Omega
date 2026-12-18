@@ -1,9 +1,6 @@
-//! End-to-end verification of scalar floating-point (`f32`/`f64`) and 128-bit
-//! SIMD (`i32x4`/`f32x4`) runtime register spilling under high live-register
-//! pressure (40+ simultaneously live FP registers, 40+ simultaneously live
-//! 128-bit SIMD vectors, and mixed FP spills inside a >12-parameter function
-//! with `SelectedAcyclicCallInlining`), verifying `--every-validator` on both
-//! `macos_arm64` and `linux_x86_64` and native/Psi agreement.
+// We verify scalar floating-point (`f32`/`f64`) and 128-bit SIMD (`i32x4`/`f32x4`)
+// register spilling under 40+ live-register pressure and wide inlined calls
+// across `--every-validator` on `macos_arm64` and `linux_x86_64`, native, and Psi.
 
 #[path = "../../support/project.rs"]
 mod project;

@@ -1,4 +1,5 @@
-//! Select an authored entry before evaluation, then exercise both argument recipients.
+// End-to-end checks for Build profile discovery, profile-argument separation from program arguments, and successor-stage isolation.
+
 use super::project;
 use std::process::{Command, Output, Stdio};
 

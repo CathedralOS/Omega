@@ -1,5 +1,6 @@
-//! The outer operation borrows a slot holding a reference. Loading that slot
-//! recovers the inner reference and its own backing.
+// We verify nested references (`@@T`), raw reads and writes of reference slots,
+// view reborrowing across matches and loops, and explicit reference-layer
+// preservation at calls, bindings, fields, and returns.
 use super::{Program, READ, UPGRADE};
 
 const INDEXED_LABEL: &str = r#"

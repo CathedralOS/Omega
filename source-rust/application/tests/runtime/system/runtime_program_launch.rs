@@ -1,6 +1,6 @@
-//! End-to-end verification of runtime `ProgramLauncher` grants, OS-measured
-//! child metrics (`elapsed_ns`, `cpu_ns`, `peak_rss_bytes`), Build/runtime
-//! isolation, saved `.psi` execution, and guest CLI arguments in `omega run`.
+// End-to-end tests verifying runtime `ProgramLauncher` grants, child resource
+// metrics, Build/runtime isolation, saved `.psi` execution, artifact-store env
+// gating, and forwarded guest CLI arguments in `omega run`.
 #![cfg(all(
     any(target_os = "linux", target_os = "macos", windows),
     any(target_arch = "x86_64", target_arch = "aarch64")

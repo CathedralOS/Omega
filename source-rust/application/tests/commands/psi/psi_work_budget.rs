@@ -1,4 +1,5 @@
-//! A Psi work limit can stop an invocation before it returns.
+// We check that `omega run` stays silent on normal completion and exits 200 with a
+// budget diagnostic when `--psi-work-budget` is exhausted.
 
 #[path = "../../support/mod.rs"]
 mod support;

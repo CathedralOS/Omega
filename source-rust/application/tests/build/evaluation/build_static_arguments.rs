@@ -1,23 +1,4 @@
-/*
-
-End-to-end CLI check that a Build helper may be given compile-time values
-(`omega --check`).
-
-A Build often keeps its choices in a helper and tells the helper what to do
-through values known while compiling: `configure<true, (8u64 + 9u64)>(builder)`
-passes a Boolean and a number written as a calculation. The helper is a
-generic machine, so the compiler makes the one machine that application
-selects, with `true` and `17` in place of the parameters, and the Build runs
-that machine.
-
-The first program does this and makes a provider choice inside the helper; it
-must compile, and the choice must count: a second, different choice for the
-same slot and target is then a conflict. The twins change one thing each. A
-helper that requires `Tag == 17u64` and is given `(8u64 + 8u64)` is rejected
-with the value the calculation has, `16`. A calculation that mixes two integer
-types has no single value and stays refused, never accepted.
-
-*/
+// Integration tests checking compile-time Boolean and arithmetic const arguments passed to generic Build helpers (`omega --check`), including provider-conflict propagation, contract checking, mixed-type rejection, and overflow rejection.
 
 use super::project;
 

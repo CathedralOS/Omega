@@ -1,4 +1,6 @@
-//! An unavailable output directory affects only its own target of a saved Psi build.
+// We verify multi-target saved Psi publication: isolated per-target output failures,
+// source-free consumption across all hosted targets, macOS foreign-import agreement,
+// and saved case predicates.
 #[path = "../../support/project.rs"]
 mod project;
 

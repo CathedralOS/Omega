@@ -1,4 +1,5 @@
-//! Follow the Build entry chosen by each executed plan, then run its final product.
+// End-to-end checks for multi-stage Build handoffs, successor admission, reflection identity, and per-stage dependency and unsafe ceilings.
+
 use super::project;
 
 use std::process::ExitStatus;

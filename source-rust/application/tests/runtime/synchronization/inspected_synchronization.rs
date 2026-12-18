@@ -1,5 +1,6 @@
-//! An inspected supplier can require an incoming cell to become ready.
-//! The runnable consumer has to establish progress for its actual cell.
+// Synchronization admission tests covering `psi inspect` external-wait
+// deferral, raw-entry progress checks, publication refusal on unsupported ops,
+// adapter review gates, and checked-assembly target boundaries.
 
 use super::program;
 
@@ -233,6 +234,7 @@ fn unsupported_synchronization_cannot_publish_or_replace_a_psi_image() {
         let before = std::fs::read(&output).ok();
         let (result, report) = program::invoke(source, arguments);
         assert!(!result.status.success(), "{report}");
+        // @Volatile: wire tag 76 is the Psi fence opcode; update if `encoding.md` renumbers it.
         assert!(
             report.contains("Psi synchronization admission refused machine")
                 && report.contains("tag 76"),
@@ -320,6 +322,7 @@ fn reviewed_synchronous_adapters_admit_while_unreviewed_host_adapters_refuse_at_
         "unreviewed clock read adapter must be refused:\nstdout:\n{}\nstderr:\n{stderr}",
         String::from_utf8_lossy(&negative.stdout),
     );
+    // @Volatile: wire tag 38 / fact 252 identifies the unreviewed host-adapter refusal.
     assert!(
         stderr.contains("tag 38") && stderr.contains("fact 252"),
         "expected tag 38, fact 252 refusal for unreviewed clock adapter, got:\n{stderr}"

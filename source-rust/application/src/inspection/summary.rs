@@ -1,7 +1,7 @@
-// Format a `TerminalModule` into the line-oriented text dump printed by `omega psi inspect`.
+// Formats a `TerminalModule` into the line-oriented text dump printed by `omega psi inspect`.
 //
-// In machine and block signatures (`proof_formals`), erased proof formals are
-// printed as `source:<position>:<type_identity>` in their own `erased_proofs=`
+// In machine and block signatures (`proof_formals`), we print erased proof
+// formals as `source:<position>:<type_identity>` in their own `erased_proofs=`
 // column so checked proof evidence is never confused with a runtime ABI slot.
 
 use semantic_vocabulary::{ServiceId, StructuralTypeId};

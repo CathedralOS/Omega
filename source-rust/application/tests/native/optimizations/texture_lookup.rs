@@ -1,5 +1,7 @@
-//! A nonzero field offset and sign extension must survive scaled addressing.
-//! Exercise the same source with each rule selected separately and together.
+// We verify that nonzero field offsets and sign extension survive
+// `X86ScaledIndexedLoad` and `UnsignedPowerOfTwoRemainderMask` both separately
+// and together on x86-64.
+
 #![cfg(all(
     target_arch = "x86_64",
     any(target_os = "linux", target_os = "windows")

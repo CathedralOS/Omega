@@ -1,24 +1,4 @@
-/*
-
-End-to-end CLI check that a package may choose a provider whose slot and
-implementation are applied to compile-time arguments, and hand that choice to
-the program that depends on it. Building the executable for Linux checks that
-the target has the method the consumer calls. The same package also names a
-different provider application for macOS.
-
-`Reading<const Tag: u64>` is one requirement per tag, and an implementation
-`FirstReading<T, const Tag: u64>` satisfies `Reading<Tag>` for whatever tag it
-is applied to. So a choice has to say which application it means:
-`Build::select_provider::<Reading<Tag>, FirstReading<[Holder<u64>; 2], Tag>>`,
-written once in a helper generic in `Tag` and called with `(8u64 + 9u64)`,
-chooses `FirstReading<[Holder<u64>; 2], 17>` for `Reading<17>` and for no
-other tag.
-
-The consumer calls the chosen method at tag 17. The controls change the
-requested tag, one argument of the packageâ€™s Build, or the providerâ€™s result
-at a different tag. The same public result bound applies to every tag.
-
-*/
+// End-to-end CLI checks that parameterized provider selections propagate their compile-time arguments, domain qualifications, and handoff cache invalidation to consumers.
 
 use super::project;
 
@@ -157,6 +137,10 @@ machine main() reaches |provider|::Reading<17u64> {
     );
 }
 
+// `Reading<const Tag: u64>` is a distinct requirement per tag, so a generic
+// Build helper called at `(8u64 + 9u64)` must bind `Reading<17>` (and only tag
+// 17) to `FirstReading<[Holder<u64>; 2], 17>` for Linux while selecting a
+// separate application for macOS.
 #[test]
 fn a_package_chooses_an_applied_provider_and_its_consumer_receives_the_choice() {
     let (compiled, stderr) = check(

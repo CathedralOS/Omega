@@ -1,6 +1,6 @@
-//! End-to-end checks for exact mathematical division `/` returning `Rat`
-//! (`wiki/spec/language/numeric_values.md#mathematical-division`,
-//! `wiki/drafts/designs/computational_and_mathematical_integers.md`).
+// We verify exact mathematical division `/` returning `Rat`
+// (`wiki/spec/language/numeric_values.md#mathematical-division`), rejecting truncation, unguarded
+// zero divisors, and implicit rational-to-integer narrowing.
 
 use std::path::Path;
 use std::process::{Command, Output};

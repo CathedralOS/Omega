@@ -1,4 +1,4 @@
-//! Package review and compilation share acquired sources. Compiler working state ends with the invocation.
+// Verifies on Linux that `omega packages update`, `run`, and `build` share acquired sources under `XDG_CACHE_HOME` while ignoring retired per-user compiler cache directories.
 #![cfg(target_os = "linux")]
 
 #[path = "../../support/project.rs"]

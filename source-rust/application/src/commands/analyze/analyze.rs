@@ -1,4 +1,12 @@
-//! The only command that requests source origins and constructs an analysis report.
+// Console adapter for `omega source analyze`.
+//
+// This is the only command that asks inspection for source-origin tables so
+// `omega_source::analysis` can attach file/line/column locations to findings
+// (saved `.psi` inputs pass `&()` as empty origins). We resolve the target
+// profile, run either `analyze` or `analyze_timed` depending on `--timings`,
+// validate `--finding <number>` bounds before writing any files, optionally
+// encode and write a new binary report via `RecordFileRoot::write_new` (never
+// overwriting an existing file), and finally render the chosen view to stdout.
 mod render;
 mod timings;
 
@@ -82,6 +90,8 @@ fn report(request: Request, output: DiagnosticOutput) -> Result<(), String> {
     Ok(())
 }
 
+// Write the binary wire report as a new file under its parent directory so
+// `--wire` never clobbers an existing report on disk.
 fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use platform_custody::record_file::{RecordFileLimits, RecordFileRoot};
     let directory = path

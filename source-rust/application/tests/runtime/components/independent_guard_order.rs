@@ -1,6 +1,7 @@
-//! The caller's two arguments can alias even when the separately checked
-//! provider declares distinct formals. Its first guard is live at the second
-//! acquisition, and the selected destructor determines when the cell clears.
+// We verify that independent guard providers track the caller's actual resource
+// identity when distinct formals alias, and that the selected destructor order
+// determines whether a second acquisition deadlocks.
+
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use super::project;

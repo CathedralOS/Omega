@@ -1,4 +1,5 @@
-//! Container growth with authorized selected allocators and explicit-instance bump allocators.
+// We verify allocated and bump-backed container growth, allocator authority and
+// reclamation matching, and linear accounting for retired or rejected storage.
 #[path = "../support/project.rs"]
 mod project;
 #[path = "../support/mod.rs"]

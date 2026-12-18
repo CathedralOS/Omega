@@ -1,4 +1,13 @@
-// Populate `OMEGA_VERSION`, `OMEGA_COMMIT`, and `OMEGA_HOST` at build time for `omega --version`.
+// Build script for the `omega` binary.
+//
+// We bake `OMEGA_VERSION`, `OMEGA_COMMIT`, and `OMEGA_HOST` into the compiled
+// executable at build time so `omega --version`, stage validator rosters, and
+// complexity measurement headers can report the exact build identity without
+// touching the filesystem or invoking git at runtime. Release builds supply
+// `OMEGA_RELEASE_VERSION` and `OMEGA_RELEASE_COMMIT`; local builds fall back
+// to `<CARGO_PKG_VERSION>-dev` and `"unrecorded"`. We also watch
+// `OMEGA_RELEASE_LIBRARY_SHA256` so release packaging rebuilds when the
+// bundled library digest changes.
 
 fn main() {
     for name in [

@@ -1,3 +1,14 @@
+// Integration test harness for Product-phase Build features: declaration queries,
+// optimization rollback policy, build output directories and installed files,
+// and target provider / native-binding selection. Each submodule stages temporary
+// projects via `support/project.rs` and exercises the compiled `omega` CLI or
+// the `omega::build` driver API.
+
+// Standalone suites in this directory (`entry_rows_every_target.rs` and
+// `release_project_build.rs`) remain separate integration test binaries because
+// they test multi-target CLI checking and multi-producer `build_project`
+// orchestration independently of the shared harness below.
+
 #[path = "../../support/project.rs"]
 mod project;
 #[path = "../../support/mod.rs"]

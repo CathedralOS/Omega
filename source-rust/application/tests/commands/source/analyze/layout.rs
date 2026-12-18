@@ -1,3 +1,5 @@
+// We check structure-padding reports across targets, attainable-reduction thresholds,
+// and suppression of unavoidable tail padding or constrained layouts.
 use super::analyze;
 
 const NESTED: &str = "layout/run/nested/main.omg";

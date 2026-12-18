@@ -1,4 +1,5 @@
-//! An established byte-view descriptor reaches the declared foreign output boundary.
+// We verify on Linux x86_64 that an established byte-view descriptor reaches a
+// declared foreign output boundary and agrees between Psi and native execution.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use platform_custody::temporary_directory::TemporaryDirectory;

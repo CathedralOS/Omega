@@ -1,4 +1,5 @@
-//! Each native import has one trust row in the lock for its supplying Build.
+// We test native binding ownership in package locks, custom calling policies across
+// Linux and Windows, closed native callbacks, and refusal of forged compiler intrinsics.
 use super::support;
 
 use platform_custody::temporary_directory::TemporaryDirectory;

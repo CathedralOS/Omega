@@ -1,6 +1,10 @@
+// Support submodule for `arguments`: parses repeatable `--group`, `--tag`, and `--exclude-tag` test selectors and gates them on test mode.
+
 use super::{Arguments, option_value};
 use compiler::TestSelection;
 
+// Deduplicate selector names in first-seen order so repeated flags do not run
+// or report the same filter twice.
 pub(super) fn push(
     selection: &mut TestSelection,
     flag: &str,

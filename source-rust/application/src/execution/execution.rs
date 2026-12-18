@@ -1,4 +1,18 @@
-//! Prepare and interpret a source or saved Psi program.
+// Project preparation and Psi interpretation orchestration for `omega run`.
+//
+// Execution is split into two phases — `prepare_project` and
+// `execute_prepared_project` — so callers can run compilation on the worker
+// pool and then interpret the prepared product on the OS main thread (required
+// by GUI hosts such as macOS AppKit).
+//
+// Trusted source runs default to an unbounded work budget (`u64::MAX`), while
+// saved `.psi` runs default to `DEFAULT_PSI_WORK_ALLOWANCE` (10,000,000 units)
+// unless `--psi-work-budget` overrides it. Scratch directories try the system
+// temp dir first and fall back to a private per-invocation directory in the
+// current working directory when confined environments (such as Windows
+// `ProgramLaunch`) deny access to `C:\Windows`. When `--keep` is set, we write
+// retained artifacts and observation files only after a completed run so
+// refused or failed installations do not leave misleading outputs behind.
 mod cases;
 mod compilation;
 mod contained;
@@ -19,7 +33,7 @@ static NEXT_LOCAL_RUN_SCRATCH: AtomicU64 = AtomicU64::new(0);
 
 enum RunScratchDirectory {
     Temp(TemporaryDirectory),
-    Local { path: PathBuf, keep: bool },
+    Local { path: PathBuf, keep: bool }, // Fallback inside cwd when `TemporaryDirectory::create` hits `PermissionDenied`; removed on drop unless `keep` is true.
 }
 
 impl RunScratchDirectory {
@@ -139,9 +153,9 @@ fn prepare_program(
 }
 
 pub struct PreparedProjectRun {
-    _output_directory: RunScratchDirectory,
+    _output_directory: RunScratchDirectory, // Held for RAII cleanup until `execute_prepared_project` finishes (unless `keep_artifacts`).
     build_dir: PathBuf,
-    report: Option<compilation::RunProduct>,
+    report: Option<compilation::RunProduct>, // `None` when `--tests` already executed registered tests during preparation.
     psi_work_budget: u64,
     run_directories: platform_custody::directory_mappings::DirectoryMappings,
     program_launch: terminal_runtime::TerminalProgramLaunchDelegation,

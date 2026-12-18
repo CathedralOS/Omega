@@ -1,4 +1,4 @@
-//! Compile a batch once, then interpret each named input.
+// Support submodule for `execution`: compiles a project once and interprets a batch of named stdin cases into an output directory and `results.tsv`.
 use super::{
     DEFAULT_PSI_WORK_ALLOWANCE, PsiTermination, RunError, TerminalOutcome, compilation,
     format_work_tsv, psi, retained_artifacts,
@@ -15,9 +15,9 @@ pub struct CaseRunRequest {
     pub build_snapshot: Option<BuildSnapshotRequest>,
     pub root_path: PathBuf,
     pub target_name: Option<String>,
-    pub psi_work_budget: Option<std::num::NonZeroU64>,
+    pub psi_work_budget: Option<std::num::NonZeroU64>, // Defaults to `DEFAULT_PSI_WORK_ALLOWANCE` per case when omitted.
     pub inputs: Vec<PathBuf>, // Run in order; each case is named by its file stem.
-    pub output_directory: PathBuf,
+    pub output_directory: PathBuf, // Must not already exist; created fresh via `create_dir`.
     pub keep_artifacts: bool,
 }
 
@@ -217,6 +217,8 @@ fn psi_cases(
     Ok((cases, table))
 }
 
+// Maintain a sorted index of seen case names in a flat `Vec<usize>` (avoiding
+// `HashSet`/`BTreeSet`) to reject duplicate stems before compiling or running.
 fn search_seen_case_name(
     seen_names: &[usize],
     inputs: &[InputCase],

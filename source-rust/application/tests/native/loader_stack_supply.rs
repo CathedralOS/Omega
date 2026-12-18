@@ -1,13 +1,6 @@
-//! A program that writes to the console runs its Omega frames on the loader's
-//! stack. On Windows a local record holding a 2 MB array used to compile and
-//! then die with STATUS_STACK_OVERFLOW, because the image always reserved
-//! 1 MiB. The image now reserves enough for the checked frames. macOS gives
-//! the main thread a fixed 8 MiB, so a larger frame there is refused at build
-//! time with its call path.
-//!
-//! The spec rule: `wiki/spec/build/entry_roots.md`, the WCSU paragraph
-//! (insufficient fixed supply reports the responsible call path), with
-//! `wiki/spec/resources/storage.md`, "Stack demand and backing".
+// We verify loader-stack reservation on Windows PE32+ images, fixed 8 MiB stack
+// overflow refusal on macOS, and owned-stack retention for Linux syscall-only
+// child launches (`wiki/spec/build/entry_roots.md`, `wiki/spec/resources/storage.md`).
 
 #[path = "../support/project.rs"]
 mod project;
@@ -79,13 +72,16 @@ public machine main() reaches |process_authority|::StandardOutput {{
     (output.status.code(), report, scratch)
 }
 
-/// The PE32+ optional header's `SizeOfStackReserve`.
+// Reads `SizeOfStackReserve` from the PE32+ optional header (offset +72).
 fn stack_reserve(image: &[u8]) -> u64 {
     let header = u32::from_le_bytes(image[0x3c..0x40].try_into().unwrap()) as usize;
     let field = header + 24 + 72;
     u64::from_le_bytes(image[field..field + 8].try_into().unwrap())
 }
 
+// Console output puts Omega frames on the loader stack; Windows used to hardcode
+// 1 MiB and die with `STATUS_STACK_OVERFLOW` on 2 MB local records, so the image
+// must now reserve enough for the checked frames.
 #[test]
 fn a_windows_image_reserves_the_stack_its_frames_need() {
     for (bytes, reserve) in [(2_000_000, 2_097_152), (512_000, 1_048_576)] {
@@ -96,8 +92,8 @@ fn a_windows_image_reserves_the_stack_its_frames_need() {
     }
 }
 
-/// Linux child-process calls only need syscalls. A libc import just to get
-/// an argument buffer address would force the caller onto the loader stack.
+// Linux child-process calls only need syscalls; a libc import just to obtain an
+// argument buffer address would force the caller onto the fixed loader stack.
 #[test]
 fn linux_child_process_calls_keep_the_owned_stack() {
     let build = r#"use main.omg as app;

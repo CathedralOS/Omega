@@ -1,3 +1,5 @@
+// End-to-end CLI check that `--build-dir` accepts a single destination and refuses duplicate flags before creating either directory.
+
 use super::project;
 
 use std::env::consts::EXE_SUFFIX;

@@ -1,4 +1,5 @@
-//! Package review keeps opaque declarations apart from physical representations.
+// We verify that package audit separates opaque boundary declarations from physical
+// representations, reports selections and calling demands, and refuses unbacked native calls.
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::{fs, process::Command};
 

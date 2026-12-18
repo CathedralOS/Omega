@@ -1,3 +1,6 @@
+// We test that `reflect::callable` resolves a single diamond-inherited boundary
+// requirement and refuses overloaded requirements.
+
 #[path = "../../support/program.rs"]
 mod program;
 

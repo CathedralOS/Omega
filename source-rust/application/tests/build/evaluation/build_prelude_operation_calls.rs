@@ -1,5 +1,4 @@
-//! Build prelude operations resolve to the compiler-owned machines. The selected
-//! program must satisfy the exclusions its Build actually runs.
+// Integration tests verifying that Build prelude operations resolve to compiler-owned machines and enforce crash, physical-authority, socket, and Darwin `poll` exclusions on the selected program.
 
 use super::project;
 

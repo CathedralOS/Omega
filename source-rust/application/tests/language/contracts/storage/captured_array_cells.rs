@@ -1,4 +1,5 @@
-//! A view's captured offset selects the current contents of its backing array.
+// We check that nested slice views track their captured offsets into the backing array so reads and writes through a tail update only the selected cell.
+
 use super::program;
 
 const SOURCE: &str = r"

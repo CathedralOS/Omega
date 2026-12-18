@@ -1,5 +1,6 @@
-//! A constant of an applied generic data type checks against its declared
-//! carrier. The canonical value spells the application (`Choice<u64>`).
+// Verifies that constants of applied generic data types and transparent aliases
+// check against their applied carrier and payload types.
+
 use super::program;
 
 const SOURCE: &str = "data Choice<T [copy]> [copy] {

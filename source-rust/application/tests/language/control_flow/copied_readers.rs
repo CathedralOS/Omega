@@ -1,3 +1,5 @@
+// We check that copied reader fields dispatch with their own reader's existential state and refuse repacking a callback from an unrelated reader.
+
 use super::program;
 
 const READERS: &str = include_str!("../../fixtures/callables/run/copied_reader_fields/main.omg");

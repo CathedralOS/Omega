@@ -1,7 +1,5 @@
-//! Named domain casts (`value as =Keep -Remove +Add`, `wiki/spec/language/domains.md#domain-casts`):
-//! end-to-end native and Psi agreement plus negative-twin rejections across all six acceptance groups
-//! (accounting & aliases, literals & implicit weakening, carrier casts & retired targets, ancestors,
-//! operators & contracts, and mutable/shared views).
+// Verifies named domain casts (`as =Keep -Remove +Add`), slice-element domain casts,
+// ancestor checks, and mutable/shared view repair across Psi and native (`wiki/spec/language/domains.md#domain-casts`).
 
 #[path = "../../../support/project.rs"]
 mod project;

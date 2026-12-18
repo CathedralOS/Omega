@@ -1,10 +1,5 @@
-//! Specialization preserves the loans carried by a type argument.
-//!
-//! A type argument names borrow-carrying data with its lifetime, as in
-//! `forward::<Loan<'lender>>` inside a machine that declares `'lender`.
-//! lifetimes.md, "Binders and source applications": named data applications
-//! "must match the declaration's lifetime arity", so a bare `forward::<Loan>`
-//! is refused for that rule.
+// Tests that generic specialization preserves loans carried by borrow-bearing type
+// arguments and refuses bare type arguments missing their lifetime arity (`lifetimes.md`).
 
 use super::{program, support};
 

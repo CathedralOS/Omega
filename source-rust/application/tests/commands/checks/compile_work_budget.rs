@@ -1,16 +1,4 @@
-//! Deterministic compile-work budgets for cold compilation of `public_values`.
-//!
-//! Wall-clock timings vary across hosts and background load, so this test pins
-//! exact integer work counts emitted by `omega build --timings` with an empty
-//! `OMEGA_CACHE_DIR`. Each ceiling guards a specific regression class that has
-//! caused multi-second cold-compile blowups on `main`:
-//! - `kernel_verifications`: proof-search / cyclic-join fact snowballing
-//! - `join_prepares` & `join_plan_discards`: whole-program cache invalidation
-//! - `result_summary_evals`: fixpoint oscillation in result summary inference
-//! - `compile_time_judgments`: dropped layout-policy or round-caller sharing
-//! - `lowered_machines`: uncalled-helper or witness lowering blowups
-//!
-//! When an optimization lowers a baseline, ratchet its ceiling down in the same PR.
+// Pins deterministic integer compile-work ceilings emitted by `omega build --timings` on a cold `public_values` build with an empty `OMEGA_CACHE_DIR` so multi-second cold-compile regressions fail regardless of host wall-clock variance.
 
 #[path = "../../support/mod.rs"]
 mod support;

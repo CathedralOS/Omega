@@ -1,8 +1,5 @@
-//! Explicit inherited fields in operation records: diamond inheritance yields
-//! one field per originating declaration, distinct origins with coinciding short
-//! names remain distinct and require qualification, and qualified initialization
-//! accepts already-bound selections without rebinding
-//! (`wiki/spec/language/conformances.md#construction-and-inherited-fields`).
+// We verify inherited operation-record fields under diamond inheritance and
+// coinciding short names, including origin-qualified initialization and projection.
 
 use crate::program;
 

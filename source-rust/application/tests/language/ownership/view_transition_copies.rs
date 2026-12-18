@@ -1,7 +1,5 @@
-//! Byte views passed across transitions keep their values natively.
-//!
-//! Native selection leaves a view descriptor that a state passes back to its
-//! own parameter in place, with no copy on the transition.
+// We check that byte views passed across state transitions keep their values in
+// both Psi and native execution without spurious copies on the transition edge.
 
 use super::{program, support};
 

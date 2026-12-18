@@ -1,4 +1,6 @@
-//! Core Content admits the two resource algebras declared in content.omg.
+// Verifies core `Content` resource algebras (`IntervalSet` and `CountedQuantity`),
+// conservation laws, residuals, and boundary content guarantees across Psi and checking.
+
 use super::program;
 
 const ARBITRARY_ALGEBRA: &str = r#"use {omega}/language/core/memory/content.omg as algebra;
@@ -493,8 +495,8 @@ machine main() {}"#;
     assert!(!output.status.success(), "{report}");
 }
 
-/// Machines that author their own interval laws over a package-local carrier.
-/// Nothing calls them from `main`, so each law is judged from its body alone.
+// Machines that author their own interval laws over a package-local carrier;
+// nothing calls them from `main`, so each law is checked from its body alone.
 const AUTHORED_INTERVAL_LAWS: &str = r#"use {omega}/language/core/memory/content.omg;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/math/nat.omg;
@@ -681,8 +683,8 @@ fn a_wrapper_composes_conserving_calls_and_reopens_their_result() {
     assert!(!accepted, "{report}");
 }
 
-/// Nested states state their own explicit conservation laws (`state_contracts.md`,
-/// "Explicit call contracts") so enclosing machines rely on the written law.
+// Nested states declare their own explicit conservation laws (`state_contracts.md`,
+// "Explicit call contracts") so enclosing machines rely on the written law.
 const NESTED_STATES: &str = r#"machine hand_over(left: Region in Owned, right: Region in Owned) -> Parts
 requires embed(left.base) + embed(left.length) == embed(right.base)
 ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
@@ -789,8 +791,8 @@ use {omega}/language/core/types/reflect.omg as reflect;";
     );
 }
 
-/// A cast never introduces content, even for a domain that declares no
-/// access policy or backing: the root must come from an admitted provider.
+// A cast never mints content, even for a domain with no access policy or backing:
+// the root must come from an admitted provider.
 #[test]
 fn a_cast_cannot_mint_the_root_of_a_content_domain() {
     let source = AUTHORED_INTERVAL_LAWS.replace(
@@ -843,8 +845,8 @@ ensures
 machine main() {}
 "#;
 
-/// Independent qualifications conserve separately: a split that states the
-/// law for `First` alone opens `Second` content no law accounts for.
+// Independent qualifications conserve separately, so a split stating a law for
+// `First` alone leaves `Second` content unaccounted for.
 #[test]
 fn opening_an_input_needs_a_law_for_each_independent_qualification() {
     let (output, report) = program::invoke(INDEPENDENT_PARTITION, &["--check"]);
@@ -886,8 +888,8 @@ ConservingTransfer satisfies Transfer<Payload> {
 }
 machine main() {}"#;
 
-/// A generic trait's content guarantee is read through each applied
-/// implementation, which must prove it even when it does not restate it.
+// A generic trait's content guarantee propagates to each applied implementation,
+// which must prove it even without restating it.
 #[test]
 fn a_generic_trait_carries_its_content_guarantee_to_each_implementation() {
     let (output, report) = program::invoke(GENERIC_TRANSFER, &["--check"]);
@@ -1248,13 +1250,8 @@ fn counted_exchange_preserves_the_total_and_the_distinct_claims() {
     assert!(!output.status.success(), "{report}");
 }
 
-/// A machine that forwards an `Extent` through a boundary call restates the
-/// boundary's interval law as its own: `extent.omg` declares
-/// `Identity(Granted::content(old(@storage)), Granted::content(@result))` on
-/// `VacantContentTransfer::transfer`, and the forwarder promises the same
-/// equation over its own input and result. The twin calls a boundary that
-/// keeps `Granted` but declares no content law; the forwarder's promise then
-/// has nothing to stand on and is refused.
+// A forwarder restates the interval law declared on `VacantContentTransfer::transfer`
+// or a user boundary; calling a lawless boundary leaves its own promise unproved.
 #[test]
 fn a_forwarder_restates_the_interval_law_its_boundary_call_declares() {
     let core = FORWARDER.replace("CALL", "|extent|::VacantContentTransfer::transfer");

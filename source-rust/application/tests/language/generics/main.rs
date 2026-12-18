@@ -1,3 +1,13 @@
+// We assemble the end-to-end generics integration test binary here from three focused submodule
+// groups: static argument passing and forwarding (`arguments/`), generic data shapes and layouts
+// (`data/`), and generic operations, casts, and carrier families (`operations/`). Each submodule
+// drives the compiled `omega` CLI through `program` and `support` so positive programs are
+// verified in both Psi interpretation and native execution, while negative twins are checked
+// against `--check` diagnostics.
+
+// This binary stays strictly on end-to-end CLI-level generics behavior; stage-internal unit
+// checks belong in the individual compiler crates under `source-rust/subsystems/compiler/`.
+
 #[path = "../../support/program.rs"]
 mod program;
 #[path = "../../support/mod.rs"]

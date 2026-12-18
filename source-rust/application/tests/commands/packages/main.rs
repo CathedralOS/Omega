@@ -1,3 +1,12 @@
+// Integration test suite for `omega packages` admission, lockfile review, and package boundary
+// enforcement.
+//
+// Each submodule stages a small package or consumer-dependency graph into a temporary directory
+// via `project` and runs `omega packages update` or `omega --check` offline against explicit
+// targets. We verify that package review preserves public contract definitions and facts,
+// enforces domain issuance and native-binding/service audits, isolates root custody, and
+// refuses broken or unreviewed dependency updates without overwriting the existing `omega.lock`.
+
 #[path = "../../support/project.rs"]
 mod project;
 #[path = "../../support/mod.rs"]

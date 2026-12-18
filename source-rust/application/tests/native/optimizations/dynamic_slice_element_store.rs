@@ -1,8 +1,7 @@
-//! Verify dynamic-slice element stores (`dst[i] = val` on `@mutable [i16]`,
-//! `@mutable [i32]`, `@mutable [f32]`, `@mutable [f64]`) and loads emit a
-//! single direct store/load instruction with zero runtime codec dispatch
-//! (`cmp #8`/`cmp #4` or byte-by-byte `strb` loop), pass `--every-validator`
-//! on both `macos_arm64` and `linux_x86_64`, and agree between Psi and native.
+// We verify that dynamic-slice element stores and loads (`i16`, `i32`, `f32`,
+// `f64`) emit single direct instructions without runtime codec dispatch
+// (`cmp #8`/`cmp #4` or byte-loop `strb`), pass `--every-validator` on
+// `macos_arm64` and `linux_x86_64`, and agree between Psi and native.
 
 #[path = "../../support/project.rs"]
 mod project;

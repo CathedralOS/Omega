@@ -1,5 +1,6 @@
-//! A public result may carry a borrow of storage containing an atomic word.
-//! Its boundary still owes the input lifetime of the returned field.
+// We verify that a returned borrow of atomic storage preserves its input
+// lifetime, lock-state aliasing, and destructor body across independent
+// package boundaries.
 
 use super::project;
 

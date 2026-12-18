@@ -1,3 +1,6 @@
+// Standalone integration test verifying that matching with a prebound reference
+// preserves the caller's record in both Psi and native execution.
+
 #[path = "../../../support/declared_exit.rs"]
 mod declared_exit;
 #[path = "../../../support/mod.rs"]

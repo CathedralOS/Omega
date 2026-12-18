@@ -1,3 +1,6 @@
+// We verify that applied record, alias, and sum-case constructors check their declared type
+// arguments and computed member indices against their receiving types.
+
 use super::program;
 
 const CONSTRUCTORS: &str =

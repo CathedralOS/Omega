@@ -1,8 +1,8 @@
-//! The observed end of one Psi execution. Single and batch output use the same record.
+// Classifies the observed end of a Psi execution into structured outcomes and TSV columns shared by single and batch runs.
 pub enum TerminalOutcome {
     Completed(terminal_runtime::TerminalRuntimeObservation),
-    Unavailable(String),
-    Failed(String),
+    Unavailable(String), // Refused before any guest effects ran.
+    Failed(String),      // Failed during or after execution.
 }
 use terminal_runtime::{
     TerminalExecutionResult, TerminalExecutionStatus, TerminalRuntimeError,
@@ -22,12 +22,12 @@ impl From<Result<TerminalRuntimeObservation, TerminalRuntimeError>> for Terminal
 }
 
 pub enum PsiTermination {
-    Returned,
-    Exited(i32),
-    Crashed(terminal_psi::CrashCause),
-    Incomplete(String),
-    Unavailable(String),
-    Failed(String),
+    Returned,                          // Complete: entry returned unit.
+    Exited(i32),                       // Complete: explicit external exit with status code.
+    Crashed(terminal_psi::CrashCause), // Complete: guest terminated with a checked crash cause.
+    Incomplete(String), // Stopped before completion (exhausted, awaiting effect, or non-unit return).
+    Unavailable(String), // Refused before guest effects.
+    Failed(String),     // Runtime failure outside guest semantics.
 }
 
 impl PsiTermination {

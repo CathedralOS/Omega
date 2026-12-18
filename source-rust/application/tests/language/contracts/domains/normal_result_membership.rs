@@ -1,4 +1,5 @@
-//! Calls retain the domain facts their normal-result contracts promise.
+// Verifies that normal-result contracts retain promised domain memberships, enforce
+// issuer and predicate rules, and refuse read-restricted hiding.
 
 #[path = "../../../support/observations.rs"]
 mod observations;

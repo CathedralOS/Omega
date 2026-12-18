@@ -1,4 +1,4 @@
-//! Proof arguments preserve the supplied implication without executing its source.
+// We verify that explicit theorem proof arguments supply their aliased implication without executing their source, and reject narrower or mismatched premises.
 
 #[path = "../../../support/observations.rs"]
 mod observations;

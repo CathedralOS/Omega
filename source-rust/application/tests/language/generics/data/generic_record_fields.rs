@@ -1,4 +1,5 @@
-//! Generic record construction and forwarding retain each field’s ownership.
+// We verify that generic record construction and forwarding preserve per-field ownership and refuse
+// unused records that would drop a linear field.
 
 use super::{program, support};
 

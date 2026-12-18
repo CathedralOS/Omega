@@ -1,13 +1,5 @@
-//! `Clock::sleep` holds the caller's worker for the whole wait, so the standard
-//! library declares it `blocks` and every caller must declare `blocks?` (or
-//! `blocks`) and write `blocks?` (or `blocks`) at the call
-//! (wiki/spec/language/effects.md, call-site acknowledgements). Before the
-//! declaration, system published the wait as never blocking and the checker
-//! accepted an unmarked call.
-//!
-//! The twins differ only in that marker. The positive still stops later, at a
-//! separate failure every system `Clock` program shares today, so it pins only
-//! that the acknowledgement check accepts the marked call.
+// Effect-acknowledgement twins verifying that `Clock::sleep` requires a
+// `blocks?`/`blocks` call-site marker (`wiki/spec/language/effects.md`).
 
 #[path = "../../support/project.rs"]
 mod project;
@@ -38,6 +30,9 @@ fn an_unmarked_clock_sleep_is_refused() {
     );
 }
 
+// @Note: The positive fixture still stops later at an unrelated `Clock` failure
+// shared by system `Clock` programs, so we only pin that the acknowledgement
+// check itself accepts the marked call.
 #[test]
 fn a_marked_clock_sleep_passes_the_acknowledgement_check() {
     let stderr = omega_check(&fixture(

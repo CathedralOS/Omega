@@ -1,4 +1,5 @@
-//! The preparing Build chooses which package implementation the next Build calls.
+// End-to-end checks that a preparing Build's interpreter providers, private staging, and directory grants govern only its immediate successor before entry.
+
 #[path = "../../support/project.rs"]
 mod project;
 #[path = "../../support/mod.rs"]
@@ -25,13 +26,13 @@ public machine trap() crashes? Trap { crash Trap; }"#;
 
 #[derive(Clone, Copy)]
 enum ProviderSource {
-    Dependency,
-    Local,
+    Dependency, // Provider lives in a sibling `meter` package registered by stage 1.
+    Local,      // Provider lives in the same `app` package as the staged Build.
 }
 
 enum ProductEntries {
-    Separate,
-    SharedWithBuild,
+    Separate, // Final product entry lives in `product.omg`, isolated from stage-1 Build imports.
+    SharedWithBuild, // Final product entry is defined inside `configure.omg` to test Build-scope leakage refusal.
 }
 
 fn project(

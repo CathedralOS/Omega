@@ -1,20 +1,4 @@
-//! A callable alias without `->`, such as `data Check = machine(value: u32)
-//! crashes Trap;`, can be the type of a static callable parameter:
-//! `machine apply<const F: Check>(value: u32) crashes Trap { F(value) }`.
-//!
-//! The program passes `expect_one`, which crashes unless it receives 1, and
-//! calls it through `apply` with 1, so it exits 0 only when the selected
-//! machine ran with the argument it was given. Its twin differs in one name:
-//! it passes `echo`, which returns a `u32`, and is refused because `Check`
-//! returns nothing.
-//!
-//! The compiler used to refuse the alias itself ("runtime callable has no
-//! complete structural type identity"): spelling the callable's identity read
-//! its result type, and a signature without `->` has none. It is now spelled
-//! as Unit, the same way for the alias and for the machine selected for it.
-//! `wiki/spec/language/generics.md#typed-static-parameters`: "Structural
-//! callable | `const F: Transform` | Static calls under the contract of the
-//! named callable alias."
+// We verify unit-returning callable aliases as static parameters (`generics.md#typed-static-parameters`) and check that known dynamic selections narrow service reach and suspension envelopes.
 
 use super::{program, support};
 use program::invoke;
@@ -27,6 +11,9 @@ fn fixture(tier: &str) -> String {
     std::fs::read_to_string(path).unwrap()
 }
 
+// Regression guard: spelling a callable alias's identity used to fail with
+// "runtime callable has no complete structural type identity" when `->` was omitted
+// because it had no result type; both the alias and the selected machine now spell Unit.
 #[test]
 fn a_callable_alias_without_a_result_selects_a_machine_natively_and_in_psi() {
     let source = fixture("run");

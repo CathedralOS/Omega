@@ -1,3 +1,7 @@
+// We verify on AArch64 targets (`macos_arm64` and `linux_arm64`) that foreign
+// record results retain both register fragments and computed float arguments
+// retain their exact producer width.
+
 #[path = "../../support/project.rs"]
 mod project;
 

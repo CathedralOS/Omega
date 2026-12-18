@@ -1,6 +1,5 @@
-//! Stage a scratch project from source text and run `omega` in it.
-//!
-//! Each test binary uses only some of these helpers.
+// Test-support harness for staging scratch projects, running `omega`, and
+// capturing compiler diagnostics separately from built executable outputs.
 #![allow(dead_code)]
 
 use platform_custody::temporary_directory::TemporaryDirectory;
@@ -80,9 +79,9 @@ pub fn observe_command(command: &mut Command) -> Output {
 }
 
 pub struct BuiltProgram {
-    pub compiler: Output,
-    pub report: String,
-    pub execution: Option<Output>,
+    pub compiler: Output,          // Raw stdout/stderr/status from `omega build`.
+    pub report: String,            // Build report text; empty when `compiler.status` failed.
+    pub execution: Option<Output>, // `None` when compilation failed; `Some` once the built binary ran.
 }
 
 /// Return compiler diagnostics separately from the executable's raw streams and status.

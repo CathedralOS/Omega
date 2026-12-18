@@ -1,7 +1,5 @@
-//! A required goal of a form the prover has no rule for leaves the request
-//! `Incomplete` at code 36, naming the obligation; a goal it has rules for
-//! that is left unproved rejects. `wiki/spec/build/compiler_request.md`,
-//! "Unproved goal form publication".
+// We verify that unruled proof goals report `Incomplete` at code 36 while ruled unproved goals reject (`wiki/spec/build/compiler_request.md`, "Unproved goal form publication").
+
 use super::program;
 
 /// `relay` is public, so its call to `gated` must prove the requirement from

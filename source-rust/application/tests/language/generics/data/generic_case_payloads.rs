@@ -1,4 +1,5 @@
-//! Generic cases retain active payloads without inventing contents in empty cases.
+// We verify that generic sum cases preserve active payloads and borrowed UTF-8 refinements while
+// rejecting empty-case paths that would discard a linear argument.
 
 use super::{program, support};
 

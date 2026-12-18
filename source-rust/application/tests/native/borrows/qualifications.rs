@@ -1,4 +1,6 @@
-//! A native borrow keeps the domain memberships its source can supply.
+// We test that `upgrade_mutability` preserves domain memberships and writer
+// policies on values, records, and slices, while raw address borrows cannot
+// issue a domain membership.
 use super::{Program, READ, UPGRADE, WRITE, report};
 
 const ISSUED_TOKEN: &str = r#"

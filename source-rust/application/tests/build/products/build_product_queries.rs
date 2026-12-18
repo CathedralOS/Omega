@@ -1,26 +1,4 @@
-/*
-
-End-to-end CLI check that a Build can ask for a Product declaration by path
-(`omega --check`).
-
-`BuildDeclarations::entry(@builder.declarations, "|setup|::launch", slot)` asks
-which machine a path names and hands back a description a root binding can
-use (`wiki/spec/build/scoped_execution.md`, "Selecting product declarations
-without executing them"). The path is read in the package of the Build
-source that asked: a path through a Product dependency alias names a public
-declaration of that dependency, and a Build-scope edge of the same alias
-grants nothing to the Product.
-
-The first two programs differ only in how `support` reaches the Build. As a
-Product dependency the Build registers, the entry is found and the program
-compiles. As a Build library supplied at invocation, the alias names no Product
-dependency, so the path names nothing and the Build is refused for it.
-
-The invoker can supply a different Build library under the Product alias.
-A query issued by a generated helper reads its file alias in its own package.
-The tests interpret the selected entry, then build and run its executable.
-
-*/
+// End-to-end checks that `BuildDeclarations` queries resolve Product paths in the issuing Build file's package scope and never leak Build-scope aliases.
 
 use super::{project, support};
 
@@ -60,6 +38,10 @@ machine build(builder: @mutable BuildPlan) {
     );
 }
 
+// `BuildDeclarations::entry` reads its path in the issuing Build source's
+// package scope (`wiki/spec/build/scoped_execution.md`): a Product dependency
+// alias names a public declaration there, while a Build-scope library under the
+// same alias grants nothing to the Product.
 #[test]
 fn an_entry_described_through_a_product_dependency_alias_compiles() {
     let (compiled, stderr) = check(

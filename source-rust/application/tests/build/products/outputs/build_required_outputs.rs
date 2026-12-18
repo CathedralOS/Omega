@@ -1,22 +1,4 @@
-/*
-
-End-to-end CLI check that a Build may lend the host a value the host issued
-(`omega --check`).
-
-`BuildOutput::require` hands the Build a `RequiredOutput`: a marker for an
-output file the Build has promised to write. The Build host knows that marker
-only by the identity it gave out. The Build keeps the marker in a local of
-its own and later passes it back, sometimes by value (`BuildOutput::fail`)
-and sometimes on loan: `RequiredOutput::path(@obligation)` asks where the
-promised file goes, and `BuildOutput::complete` lends the marker to the host's
-readiness check before it gives it up.
-
-The first program does both loans and must compile: it asks for the path,
-writes the file there and completes the output. The second lends a
-`RequiredOutput {}` it wrote itself. That has the right type and was never
-issued, so the host must still refuse it: lending is no way around the check.
-
-*/
+// End-to-end CLI check that `RequiredOutput` loans accept only host-issued markers and still refuse forged values on loan.
 
 use super::project;
 
@@ -62,6 +44,9 @@ fn a_build_lends_the_host_the_required_output_it_was_issued() {
     assert!(compiled, "{stderr}");
 }
 
+// A `RequiredOutput {}` literal has the right type but was never issued by the
+// Build host; lending it through `RequiredOutput::path(@forged)` must still
+// trip the host's issuance check rather than bypassing it via borrow.
 #[test]
 fn a_required_output_the_host_never_issued_is_refused_on_loan() {
     let (compiled, stderr) = check(

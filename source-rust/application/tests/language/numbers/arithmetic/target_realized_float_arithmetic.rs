@@ -1,3 +1,7 @@
+// We verify that target-realized floating-point operations, `FloatMeaning` helper contracts, and
+// optimized scalar float loops agree between native builds and Psi while rejecting wrong rounding
+// contracts and unsupported target operations.
+
 #[path = "../../../support/project.rs"]
 mod project;
 

@@ -1,7 +1,6 @@
-//! End-to-end checks for named mathematical integer quotient/remainder
-//! (`|integer|::quotient`, `|integer|::remainder`, mathematical `%`) and
-//! checked computational division/remainder bridges (`contracts.md#total-arithmetic`,
-//! `wiki/drafts/designs/computational_and_mathematical_integers.md`).
+// We verify named mathematical integer quotient/remainder (`|integer|::quotient`,
+// `|integer|::remainder`, `%`), bounded-remainder contract checks, and computational division
+// bridges (`wiki/spec/proofs/contracts.md#total-arithmetic`).
 
 use std::path::Path;
 use std::process::{Command, Output};

@@ -1,4 +1,6 @@
-//! Publish a named machine and select an independently published implementation by its exact identity.
+// Test-support helpers for publishing a named machine via `psi inspect` and
+// admitting an independently published component provider by exact identity.
+
 use super::project;
 use psi_provider_selections::{
     AdmittedComponentProvider, ProviderInstallationSelection, admit_component_provider,

@@ -1,4 +1,4 @@
-// Parse arguments for `omega packages install` and `omega packages update`, including `--resume`, `--discard-review`, and `--dangerously-accept-all`.
+// Support submodule for `arguments`: parses `omega packages install`, `update`, and `help`, including `--resume`, `--discard-review`, and `--dangerously-accept-all`.
 
 use super::{explicit_targets, parse_build_input, take_text, take_value};
 use package_compilation::BuildSourceCaptureRequest;
@@ -140,6 +140,9 @@ pub(super) fn parse_arguments(
     if discard_review && accept_all {
         return Err("--discard-review and --dangerously-accept-all cannot be combined".to_owned());
     }
+    // A pending review already recorded its package selection, target set, and
+    // Build input inventory on disk; disallow overriding them during resume or
+    // discard so the resumed transaction matches what the user reviewed.
     if (resume || discard_review)
         && (!positionals.is_empty()
             || revision.is_some()

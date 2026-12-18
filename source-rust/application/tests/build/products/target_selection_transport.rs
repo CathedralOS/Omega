@@ -1,14 +1,4 @@
-//! End-to-end tests for Build-owned target selection transport
-//! (`wiki/spec/build/provider_selection.md#build-owned-target-selection`):
-//!
-//! Verifies all five transport dimensions under target-keyed
-//! `Build::select_provider` in both Psi (`omega run`) and native execution,
-//! each paired with negative twins:
-//! 1. Requirement and implementation identities across distinct targets.
-//! 2. Lifetimes on selected boundary methods (and lifetime mismatch rejection).
-//! 3. Const and evidence telescopes on selected boundary requirements/methods.
-//! 4. Callbacks passed into target-selected providers with `invokes`.
-//! 5. `invokes` ceilings and cross-provider synchronous cycle rejection.
+// Verifies all five Build-owned target-selection transport dimensions (identities, lifetimes, const/evidence telescopes, callbacks, and invokes ceilings/cycles) with positive and negative twins on both Psi and native execution (`wiki/spec/build/provider_selection.md#build-owned-target-selection`).
 
 #[path = "../../support/program.rs"]
 mod program;

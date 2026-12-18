@@ -1,3 +1,6 @@
+// Tests saturating arithmetic bounds on partial fixed-width integers and confirms
+// that saturating division (`/|`) still requires a proved nonzero divisor.
+
 use super::program;
 
 #[test]

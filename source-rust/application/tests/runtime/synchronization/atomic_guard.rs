@@ -1,4 +1,6 @@
-//! A guard returns the original lock through its ordinary owned cleanup.
+// Synchronization tests verifying that owned lock guards release their exact
+// lock on ordinary cleanup and fail deadlock checking when release is omitted,
+// premature, or targets a different flag.
 
 use super::program;
 

@@ -1,14 +1,6 @@
-//! `ProcessExit::exit_process(code)` ends the process with the operand
-//! written, natively and in Psi, and nothing after it runs. Only the
-//! canonical requirement Core declares does this: a package's own boundary
-//! trait spelled `ProcessExit` is an ordinary boundary requirement, and with
-//! no provider the program is refused.
-//!
-//! The spec rules: `wiki/spec/language/process_exit.md` (the canonical
-//! requirement ends the process with its code), and
-//! `wiki/spec/language/effects.md`, "Process-exit reach". Each program stages
-//! a package that depends on the bundled `system`, which provides the exit, and
-//! checks both the interpreter outcome and the compiled program’s exit status.
+// End-to-end Psi and native tests verifying canonical `ProcessExit::exit_process`
+// operand propagation, unreachable continuations, linear abandonment, provider
+// forwarding, and authority/Drop restrictions (`wiki/spec/language/process_exit.md`).
 
 #[path = "../../support/project.rs"]
 mod project;

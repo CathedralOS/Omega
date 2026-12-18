@@ -1,4 +1,6 @@
-//! Exercise native Linux `NetworkService` over POSIX socket syscalls.
+// Linux native tests exercising `NetworkService` name resolution, UDP/TCP
+// loopback, refused connections, authority ceilings, and `Run`-backed receive
+// buffers over POSIX socket syscalls.
 #![cfg(target_os = "linux")]
 
 #[path = "../../support/project.rs"]

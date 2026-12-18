@@ -1,13 +1,12 @@
-//! End-to-end checks for provider-backed token-bearing boundary operations and
-//! provider-aware constant evaluation under the Build plan that selected them.
+// End-to-end checks for token-bearing boundary operators, provider-aware constant evaluation, and inherited boundary-receiver ownership across Psi and native builds.
 
 use super::project;
 use std::process::ExitStatus;
 
 #[derive(Clone, Copy)]
 enum Invocation {
-    Interpret,
-    BuildAndRun,
+    Interpret,   // Lower and execute through `omega run` (Psi interpreter).
+    BuildAndRun, // Compile a native executable and run it on the host.
 }
 
 fn run_fixture(

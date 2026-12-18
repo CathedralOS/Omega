@@ -1,20 +1,4 @@
-/*
-
-End-to-end CLI check that a Build script may read a constant whose value was
-recorded when the source was resolved (`omega --check`).
-
-A project's Build runs first, and the Product is then typed again with the
-Build source in it. Whatever the Build read has to mean the same thing
-there. A target constant such as `linux_x86_64` is a toolchain declaration
-with a recorded value: no stage ran anything to produce it, so the later
-frontier holds the same declaration at the same value and nothing is left to
-evaluate. We stage a project whose Build passes that constant to a helper
-machine and run `omega --check`: the project compiles.
-
-The control passes no constant, so a failure of the first project belongs to
-the constant and not to the staging.
-
-*/
+// Integration tests verifying that a Build can pass toolchain-settled target constants (`linux_x86_64`, `windows_x86_64`) to helpers without leaving unevaluated constants for Product typing.
 
 use super::project;
 

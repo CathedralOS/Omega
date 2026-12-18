@@ -1,4 +1,6 @@
-//! Sibling helpers retain their enclosing static arguments.
+// We verify that sibling helpers and copied trait defaults retain their enclosing static
+// arguments, enforce published service ceilings, and refuse runtime captures or shadowed static
+// value names.
 
 use super::{program, support};
 

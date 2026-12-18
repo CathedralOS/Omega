@@ -1,4 +1,6 @@
-//! Differential WebAssembly (`wasmtime`) vs Psi acceptance tests across all five Wasm target profiles.
+// Differential WebAssembly (`wasmtime`) vs. Psi integration tests covering all
+// five Wasm target profiles (`wasm32_wasi`, `wasm32_freestanding`,
+// `wasm32_wasi_p2`, `wasm64_wasi`, and `wasm64_freestanding`).
 
 #[path = "support/project.rs"]
 mod project;
@@ -1234,6 +1236,7 @@ public machine entry_act_main() blocks? crashes? Trap crashes? Abort terminates?
         }
         machine nested_worker<'slot>(w: Work<'slot>) -> u32 reaches none suspends? crashes? Trap {",
     );
+    // @Volatile: wire tag 122 marks the unsupported nested-suspension form on Wasm.
     assert_wasm_protocol_refused(act_build, &nested, "tag 122");
     assert_omega_run_agrees_with_wasmtime(
         "wasm32-fixed-activation-run",

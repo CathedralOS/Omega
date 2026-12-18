@@ -1,3 +1,5 @@
+// End-to-end checks that Product boundary contracts and export provider demands stay isolated from Build-scope declarations and source order.
+
 use super::project;
 
 const BUILD: &str = include_str!("../../fixtures/build_boundaries/run/declaration_scope/build.omg");

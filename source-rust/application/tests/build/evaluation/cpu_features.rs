@@ -1,3 +1,5 @@
+// Integration tests for per-target CPU feature policies (`Guaranteed`, `Runtime`, `Disabled`), guarded SIMD/assembly obligations, OS probe linking, native/Psi query agreement, and AArch64 auto-vectorization.
+
 use super::project;
 
 const MAIN: &str = include_str!("../../fixtures/cpu_features/positive/mixed_policies/main.omg");

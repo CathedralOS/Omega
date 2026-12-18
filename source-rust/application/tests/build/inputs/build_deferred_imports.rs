@@ -1,4 +1,4 @@
-//! Check which imports a Build and its Product receive before each program runs.
+// End-to-end checks that Build and Product imports stay scoped to their own stage and only resolve files needed by the active stage.
 
 use super::project;
 

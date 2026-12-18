@@ -1,5 +1,4 @@
-//! The invoker supplies a provider library before entering the Build. The Build
-//! waits for the implementation it named and calls the installed requirement.
+// End-to-end checks that `Build::await_provider` installs a named implementation from a supplied Build library, enforces visibility even in untaken arms, and survives dependency waits.
 
 use super::support;
 

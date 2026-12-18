@@ -1,4 +1,16 @@
-//! Exercise analysis and ordinary publication through the shipping entry point.
+// This file is the integration-test anchor for `omega source analyze`. We run the
+// shipping `omega` binary directly against `tests/fixtures/analyze` with stdin
+// closed, sharing `invoke`, `success`, and `analyze` with the `access`, `allocation`,
+// `layout`, and `timings` submodules. The tests here cover the cross-cutting CLI
+// contract: summary and `--finding` drill-down share one `.omanalysis` wire report
+// (without overwriting an existing wire file), `--artifact` analysis uses semantic
+// IDs while enforcing `--max-psi-input-bytes`, malformed flags exit 64 before
+// compilation, and invalid source reproduces `omega --check` stderr verbatim.
+
+// We intentionally keep this suite focused on CLI behavior, wire round-trips, rule
+// thresholds, and stderr counter structure rather than wall-clock speed or internal
+// analyzer state. Timing checks assert stage nesting and call counts, never clock
+// precision, and unit-level rule tests live in `omega-source`.
 mod access;
 mod allocation;
 mod layout;

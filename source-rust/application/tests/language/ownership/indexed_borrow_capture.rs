@@ -1,4 +1,5 @@
-//! Indexed borrows retain the actual byte address through a block edge.
+// Tests that indexed borrows retain their element address across block edges,
+// reject shared-to-mutable upgrades, and preserve bounds checks on computed stores.
 
 use super::{program, support};
 

@@ -1,5 +1,7 @@
-//! A local assembly label receives the state left by the preceding instruction.
-//! The same fact is required at the label on each engine.
+// We test checked `asm machine` blocks across x86-64 and AArch64: register
+// initialization and local-edge contracts, zero-overhead adjacent emission,
+// port I/O and software-interrupt authority, modeled Psi system registers, and
+// zero-prologue hardware entry images.
 #[path = "../support/observations.rs"]
 mod observations;
 use observations::project;

@@ -1,6 +1,6 @@
-//! Numeric policy signatures preserve operation meaning in code and contracts.
-//! Runtime results cover every value/count policy combination, while the twin
-//! changes only the Exact shift's qualified count from 31 to 32.
+// We test numeric policy domains and operators across Psi and native execution,
+// including shift pairs, record invariants, local-domain shadowing, arbitrary-width
+// carriers, and refusal of bare or mismatched policies.
 
 #[path = "../../support/declared_exit.rs"]
 mod declared_exit;

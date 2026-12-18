@@ -1,6 +1,4 @@
-//! A project that outgrows the hosted compiler's direct source pool must
-//! preserve the imported declarations used to prove its bodies.
-//! Set OMEGA_HOSTED_CLI to also run the independently built Omega CLI.
+// Verifies that projects exceeding the 256 KiB direct source pool preserve imported declarations used in termination and contract proofs, optionally cross-checking `OMEGA_HOSTED_CLI`.
 
 use super::{project, support};
 use std::path::Path;

@@ -1,17 +1,4 @@
-//! An arm of a `transition` without a subject is one guard, and the guard may
-//! start with a parenthesis: `(a + b) > a + 3 -> done()`.
-//!
-//! The parser used to read the leading `(a + b)` as a tuple pattern and then
-//! refuse the rest ("expected transition pattern"). The program takes the
-//! guarded arm only when `7 > 6`, and crashes in the other arm, so it exits 0
-//! only when the whole comparison was the guard. Its twin writes the
-//! parenthesized list `(a + b, a)`, a tuple pattern, which a transition
-//! without a subject cannot hold.
-//!
-//! `wiki/spec/language/patterns.md#bare-names-in-dispatch-arms`: "In a
-//! dispatch without a subject, an arm condition such as `ready -> 1` reads the
-//! existing value of `ready`." The parser's own test is
-//! `pipeline/01_tokens-to-syntax-trees/tests/unit/subjectless_guards.rs`.
+// We verify that a subjectless `transition` parses a parenthesized comparison guard (`(a + b) > a + 3 -> done()`) while refusing a parenthesized tuple pattern (`patterns.md#bare-names-in-dispatch-arms`).
 
 use super::{program, support};
 
@@ -23,6 +10,8 @@ fn fixture(tier: &str) -> String {
     std::fs::read_to_string(path).unwrap()
 }
 
+// Regression guard: the parser used to read `(a + b)` as a tuple pattern and reject
+// the comparison tail (unit coverage lives in `01_tokens-to-syntax-trees/tests/unit/subjectless_guards.rs`).
 #[test]
 fn a_guard_that_starts_with_a_parenthesis_runs_natively_and_in_psi() {
     program::assert_silent_return(&fixture("run"));

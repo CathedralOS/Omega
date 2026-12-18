@@ -1,6 +1,6 @@
-//! Owned sequence values preserve their elements across native and Psi calls.
-//! Runtime fields, two simultaneously live results, record containment and a
-//! shorter live length exercise backing that moves with the aggregate.
+// Standalone integration test verifying that owned record sequences, reborrowed
+// slices, and nested borrowed-element views preserve their backing and bounds
+// across Psi and native execution via `declared_exit`.
 
 #[path = "../../support/declared_exit.rs"]
 mod declared_exit;

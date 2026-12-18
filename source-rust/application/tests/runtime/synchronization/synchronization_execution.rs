@@ -1,10 +1,6 @@
-//! End-to-end cross-package synchronization checking and controlled-schedule
-//! native + Psi execution tests (`wiki/spec/language/concurrency.md`):
-//! - cross-package lock/signal providers (`sync_kit`) composed across `OwnedActivation::Prepare`
-//! - mutually dependent completion promises, AB-BA inversion, and reversed wait/release
-//!   replacement rejecting across packages
-//! - controlled-schedule lock acquire/release, owned guard drop/reacquire, and cooperative
-//!   wakeup/completion running in both Psi and native with identical results.
+// Cross-package synchronization protocol tests exercising lock/signal providers
+// across fixed activations, AB-BA and mutual-wait rejections, and controlled
+// guard release/reacquire agreement in Psi and native (`wiki/spec/language/concurrency.md`).
 
 #[path = "../../support/program.rs"]
 mod program;

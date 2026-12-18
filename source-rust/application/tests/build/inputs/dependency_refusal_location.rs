@@ -1,24 +1,11 @@
-/*
-
-End-to-end CLI check that a checker refusal inside a dependency package says
-which machine it is in and where that machine is written (`omega --check`).
-
-The lowered-form checker refuses a construct it cannot judge yet with a
-`terminal_check_tables::Refusal`, which holds the machine and, when the
-construct has one, its source span. The refusal used to reach the user with
-neither: the message named the machine only as text, and no span was set,
-so a refusal inside a dependency such as `system` printed no file at all and the
-author had to bisect the dependency's source to find it.
-
-We stage a program whose dependency `kit` (declared package `kernel`) holds
-one machine the checker refuses. The diagnostic must name that machine and
-place it in the dependency's own file, at the line and column of the
-machine's name.
-
-*/
+// End-to-end CLI check that checker refusals inside a dependency package report both the machine name and its source position in the dependency file.
 
 use super::project;
 
+// A `terminal_check_tables::Refusal` used to reach the CLI with no source span,
+// leaving refusals inside dependencies like `system` without a file path. When
+// the unsupported construct itself carries no span, we must still anchor the
+// diagnostic at the enclosing machine's name inside the dependency package.
 #[test]
 fn a_refusal_inside_a_dependency_names_its_machine_and_file_position() {
     let (success, stderr) = project::check(

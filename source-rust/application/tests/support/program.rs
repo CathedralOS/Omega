@@ -1,5 +1,5 @@
-//! Stage a source program, or a fixture's `build.omg` and `main.omg`, and run
-//! `omega` on it. Each test binary uses only some of these helpers.
+// Test-support harness for staging inline Omega programs or `build.omg`/`main.omg`
+// fixtures and running checks or silent-return assertions against `omega`.
 #![allow(dead_code)]
 
 use platform_custody::temporary_directory::TemporaryDirectory;

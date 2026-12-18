@@ -1,6 +1,7 @@
-//! End-to-end positive and negative twins for calling plans, opaque-by-value
-//! boundary ABI, foreign retained argument backing, and outbound custody on
-//! `macos_arm64`.
+// We verify positive and negative twins for opaque-by-value boundary ABIs,
+// retained foreign borrows, outbound custody transfers, and custom calling
+// policies on `macos_arm64`.
+
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
 #[path = "../../support/project.rs"]
@@ -100,6 +101,8 @@ fn check_project(directory: &Path) -> Output {
         .expect("omega --check runs")
 }
 
+// We set `-install_name` to the temporary dylib's full path so `dyld` resolves
+// it directly without requiring `DYLD_LIBRARY_PATH` overrides.
 fn compile_dylib(directory: &Path, source_name: &str, source: &str, dylib_name: &str) -> String {
     let src_path = directory.join(source_name);
     let dylib_path = directory.join(dylib_name);

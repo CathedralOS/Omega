@@ -1,4 +1,5 @@
-//! Contracts can inspect data produced by a machine call.
+// Verifies that contract clauses can inspect fields of machine call results while
+// still proving each callee's preconditions from prior conditions.
 
 use super::program;
 

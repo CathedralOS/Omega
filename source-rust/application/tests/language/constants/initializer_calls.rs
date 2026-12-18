@@ -1,4 +1,6 @@
-//! Importing a table consumer must retain its private initializer applications.
+// Verifies that importing a table consumer retains its private initializer
+// applications, distinct extents, and call contracts.
+
 use super::program;
 
 #[test]

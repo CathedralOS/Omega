@@ -1,42 +1,35 @@
-/*
+// Command-line parser for the `omega` binary.
+//
+// We parse the entire invocation into an `Invocation` value before any compiler
+// or package work starts. After any global flags, the first argument selects
+// the command surface (`packages`, `psi`, `source`, `build`, `run`, `--help`, or
+// `--version`). Any other first token goes back on the argument list for
+// `compile::parse_arguments`, which accepts explicit check, Psi emission, and
+// saved artifact requests. Source publication requires the `build` command.
+//
+// Every subcommand parser in `compile`, `run`, `inspect`, `packages`, and
+// `audit` returns `Result<Option<T>, String>`:
+// - `Ok(Some(request))` for a complete, validated request.
+// - `Ok(None)` when `--help` or `-h` was seen anywhere in the argument list.
+// - `Err(reason)` with the specific problem; `finish_subcommand` appends that
+//   subcommand's `USAGE` string so the caller gets both the exact mistake and
+//   the synopsis.
+//
+// A path read by `option_value` can start with a single dash. `take_value` and
+// its UTF-8 adapter `take_text` reject any leading dash. All three reject a
+// long option in the value position, so `--input --keep` reports the missing
+// path.
 
-Command-line parser for the `omega` binary.
-
-We parse the entire invocation into an `Invocation` value before any compiler
-or package work starts. After any global flags, the first argument selects
-the command surface (`packages`, `psi`, `source`, `build`, `run`, `--help`, or
-`--version`). Any other first token goes back on the argument list for
-`compile::parse_arguments`, which accepts explicit check, Psi emission and
-saved artifact requests. Source publication requires the build command.
-
-Every subcommand parser in `compile`, `run`, `inspect`, `packages`, and `audit`
-returns `Result<Option<T>, String>`:
-- `Ok(Some(request))` for a complete, validated request.
-- `Ok(None)` when `--help` or `-h` was seen anywhere in the argument list.
-- `Err(reason)` with the specific problem; `finish_subcommand` appends that
-  subcommand's `USAGE` string so the caller gets both the exact mistake and the
-  synopsis.
-
-A path read by `option_value` can start with a single dash. `take_value` and
-its UTF-8 adapter `take_text` reject any leading dash. All three reject a
-long option in the value position, so `--input --keep` reports the missing path.
-
-*/
-
-/*
-
-Why `USAGE_ERROR_EXIT` is 64:
-
-Exit codes 0 through 3 are reserved by the compiler request contract
-(`wiki/spec/build/compiler_request.md`), where 0 is `Complete`, 1 is `Reject`,
-2 is `Incomplete` (a proof search that hit a resource bound without
-refuting the program), and 3 is `InternalFailure` (the compiler caught a defect
-in itself). If argument errors exited with 1 through 3, a mistyped flag in a
-test harness or build script would be indistinguishable from a compiler
-verdict. We use BSD `EX_USAGE` (64) so CLI usage mistakes stay
-disjoint from compiler verdicts.
-
-*/
+// Why `USAGE_ERROR_EXIT` is 64:
+//
+// Exit codes 0 through 3 are reserved by the compiler request contract
+// (`wiki/spec/build/compiler_request.md`), where 0 is `Complete`, 1 is
+// `Reject`, 2 is `Incomplete` (a proof search that hit a resource bound
+// without refuting the program), and 3 is `InternalFailure` (the compiler
+// caught a defect in itself). If argument errors exited with 1 through 3, a
+// mistyped flag in a test harness or build script would be indistinguishable
+// from a compiler verdict. We use BSD `EX_USAGE` (64) so CLI usage mistakes
+// stay disjoint from compiler verdicts.
 
 pub(crate) mod analyze;
 pub(crate) mod audit;
@@ -99,7 +92,7 @@ pub(crate) enum Invocation {
 #[derive(Debug)]
 pub(crate) struct UsageError {
     pub message: String,
-    pub exit: u8,
+    pub exit: u8, // Normally USAGE_ERROR_EXIT (64); some `source` subcommands use 2.
 }
 
 impl From<String> for UsageError {
@@ -112,8 +105,8 @@ impl From<String> for UsageError {
 }
 
 struct Arguments {
-    remaining: VecDeque<OsString>,
-    verbose: bool,
+    remaining: VecDeque<OsString>, // Unconsumed CLI tokens; front is pushed back on fallback dispatch or `--`.
+    verbose: bool, // Captured globally whenever `--verbose` appears outside option values or forwarded sections.
 }
 
 impl Arguments {
@@ -463,6 +456,8 @@ fn parse_directory(
     };
     let mapping = option_value(arguments)
         .ok_or_else(|| format!("{flag} needs host-directory::/guest-directory"))?;
+    // Search from the right so Windows drive prefixes like `C:\dir::/guest`
+    // split at the mapping separator rather than an earlier colon in the host path.
     let separator = mapping
         .as_encoded_bytes()
         .windows(3)

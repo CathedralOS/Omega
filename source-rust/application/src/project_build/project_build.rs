@@ -1,11 +1,23 @@
-//! Project build runner shared by the `omega` CLI and Rust release callers.
-//!
-//! Each build resolves and reviews packages, validates the Build, selects
-//! targets, checks or compiles the product, settles dependency Build rechecks,
-//! and publishes staged outputs. Release callers receive committed outputs only
-//! after every target succeeds; a failing build returns diagnostics before any
-//! caller sees uncommitted files
-//! (`wiki/spec/build/declarations.md#releases-with-independent-products`).
+// Project build runner shared by the `omega` CLI and Rust release callers.
+//
+// `execute_project_build` drives the full lifecycle for both entry points:
+// validate optimization rollback scope, resolve target profiles, acquire
+// per-target output-directory leases (isolating `--check` and `--emit-psi` in a
+// temporary scratch directory unless `--build-dir` was pinned), pin Build
+// program bindings, open check subjects or products via `package_manager`,
+// deduplicate `ProductStage` preparation across targets (`preparation.rs`),
+// compile each target, settle dependency Build rechecks ahead of Product errors,
+// optionally save a shared portable `.psi` artifact, and release leases on
+// teardown. `build_project` wraps this with `CollectingObserver` inside
+// `worker_budget::within_budget` for Rust callers; the CLI supplies its own
+// streaming `BuildObserver`.
+
+// Scope boundary: this module owns build orchestration and publication
+// guarantees, not CLI presentation. Release callers receive `Ok(BuiltProject)`
+// only after every target succeeds, rechecks settle, and staged outputs commit
+// (`wiki/spec/build/declarations.md#releases-with-independent-products`);
+// terminal formatting, exit-code mapping, and interactive review prompts live
+// in `commands::compile`.
 
 mod memory;
 mod preparation;
@@ -333,7 +345,7 @@ impl std::error::Error for ProjectBuildFailure {}
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ExecutionOptions {
     pub timings: bool,
-    pub capture_process_evidence: bool,
+    pub capture_process_evidence: bool, // Computes exit-site and float-realization reports; off for ordinary builds.
     pub log_check_subjects_to_stderr: bool,
 }
 

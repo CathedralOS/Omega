@@ -1,3 +1,6 @@
+// We run the bundled core cryptography test-vector fixture under both Psi
+// interpretation and native compilation.
+
 #[path = "../support/project.rs"]
 mod project;
 #[path = "../support/mod.rs"]

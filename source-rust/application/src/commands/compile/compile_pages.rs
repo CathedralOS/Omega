@@ -1,8 +1,8 @@
-//! Linux x86-64 end-to-end compiler regression. Run alone with the production
-//! mimalloc allocator, one persistent worker and a heap that retains pages.
-//! Set OMEGA_PAGE_TEST_DIR to a fresh output path. Run with
-//! mbx test --release -p omega --bin omega
-//! --features compile-page-faults -- complete_compilation_pages --nocapture --test-threads=1
+// Support test submodule for `commands::compile`: Linux x86-64 steady-state page-fault regression (`OMEGA_PAGE_TEST_DIR`, `--features compile-page-faults`, `--test-threads=1`).
+//
+// Run alone with the production mimalloc allocator, one persistent worker, and
+// a heap that retains pages:
+//   mbx test --release -p omega --bin omega --features compile-page-faults -- complete_compilation_pages --nocapture --test-threads=1
 
 use artifacts::compile_timings::counters::compile_work_counters;
 use std::path::{Path, PathBuf};

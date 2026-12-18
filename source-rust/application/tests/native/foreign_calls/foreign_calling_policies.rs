@@ -1,8 +1,7 @@
-//! Verify that the Omega calling policies under `source/library/system/targets/`
-//! own foreign aggregate classification, register placement, stack layout,
-//! indirect copy reservation, and clobber rules for all six hosted targets,
-//! and agree with target primitives (`calling-conventions`) and clang ABI
-//! comparisons on both positive and negative twins.
+// We verify that the Omega calling policies under `source/library/system/targets/`
+// agree with the Rust `calling-conventions` oracle and clang ABI checks across
+// all six hosted targets on generated signatures, nested arrays, zero-sized
+// types, and rejection cases.
 
 #[path = "../../support/project.rs"]
 mod project;
@@ -34,8 +33,8 @@ const SEED: u64 = 0x4f6d_6567_6141_4249;
 #[derive(Clone, Copy)]
 struct TargetSpec {
     name: &'static str,
-    wrapper: &'static str,
-    policy: CallingPolicy,
+    wrapper: &'static str, // Public wrapper machine name in the staged harness that invokes this target's policy.
+    policy: CallingPolicy, // Rust target-primitive oracle used to cross-check the Omega policy's plan.
     clang_triple: &'static str,
 }
 
@@ -313,11 +312,11 @@ impl PolicySession<'_> {
 
 #[derive(Clone, Default)]
 struct RawBoundarySignature {
-    shapes: Vec<BoundaryValueShape>,
-    fields: Vec<BoundaryValueField>,
-    parameters: Vec<u16>,
+    shapes: Vec<BoundaryValueShape>, // Padded to 256 entries when encoded into the fixed-size Omega `BoundarySignature` array.
+    fields: Vec<BoundaryValueField>, // Padded to 256 entries on encode; indexed by `Record::first_field` + `field_count`.
+    parameters: Vec<u16>,            // Root shape indices, padded to 32 entries on encode.
     result: Option<u16>,
-    native_parameter_count_override: Option<usize>,
+    native_parameter_count_override: Option<usize>, // Defaults to `parameters.len()`; override only to test mismatched-count rejections.
     callback_binder_count: usize,
     callback_demand_count: usize,
 }
@@ -831,7 +830,7 @@ struct GeneratedValue {
     fields: Vec<Scalar>,
     byte_size: u16,
     alignment: u16,
-    leaves: Vec<(u16, u16, bool)>,
+    leaves: Vec<(u16, u16, bool)>, // Flattened `(byte_offset, byte_size, is_float)` tuples computed with natural C alignment.
 }
 
 impl GeneratedValue {

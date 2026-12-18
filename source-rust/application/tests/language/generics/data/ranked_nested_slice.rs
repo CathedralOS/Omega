@@ -1,4 +1,6 @@
-//! A nested helper retains the element index of the particular invocation.
+// We verify that ranked slice walks across nested and top-level generic machines preserve const
+// element arguments and reject non-shrinking or mismatched recursive calls.
+
 use super::program;
 
 const WALK: &str = include_str!("../../../fixtures/generics/run/ranked_nested_slice/main.omg");

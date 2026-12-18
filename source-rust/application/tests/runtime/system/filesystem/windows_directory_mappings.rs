@@ -1,18 +1,6 @@
-//! Standalone `omega run` directory grants and confinement on Windows.
-//!
-//! Covers:
-//! - Default working-directory grant at `/` (read/write) for source, contained
-//!   saved Psi, and trusted saved Psi runs, with confinement against `..`,
-//!   host-absolute paths, and NTFS directory junctions.
-//! - Mixed `--run-directories-readonly` and `--run-directories-readwrite`
-//!   mappings replacing the default mount, rejected writes on read-only mounts,
-//!   permitted writes updating the mapped host directory, and on-demand opens
-//!   observing host-side changes.
-//! - Build/Product isolation: a preparing Build cannot read a Product-only
-//!   `--run-directories-*` grant.
-//! - Pre-entry refusal before guest effects when a required provider cannot
-//!   honor the granted directories (unconfinable native DLL import or
-//!   cross-target filesystem binding).
+// Windows integration tests verifying `omega run` directory grants, NTFS
+// junction and parent-escape confinement, Build/Product mount isolation, and
+// pre-entry refusal of unconfinable or cross-target providers.
 
 #![cfg(all(target_os = "windows", target_arch = "x86_64"))]
 
@@ -289,11 +277,11 @@ crashes? Trap
 "#;
 
 struct SavedWindowsPsi {
-    _project: TemporaryDirectory,
-    consumer: PathBuf,
-    lock: PathBuf,
-    approval: String,
-    manifest: String,
+    _project: TemporaryDirectory, // Keeps the staged consumer dir and lockfile alive for the test.
+    consumer: PathBuf,            // Directory holding `app.psi` after source deletion.
+    lock: PathBuf,                // Approved `omega.lock` detached from the deleted source tree.
+    approval: String, // Hex BLAKE3 digest of `lock` for `OMEGA_HOST_PACKAGE_LOCK_BLAKE3`.
+    manifest: String, // Published Psi manifest string for `--trusted-artifact`.
 }
 
 impl SavedWindowsPsi {

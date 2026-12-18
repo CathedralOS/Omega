@@ -1,4 +1,7 @@
-//! A checked provider's normal return can determine a later private wait.
+// We verify that a checked independent provider's scalar return value
+// determines whether a caller's subsequent private wait makes progress or
+// deadlocks.
+
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use super::{components, project};

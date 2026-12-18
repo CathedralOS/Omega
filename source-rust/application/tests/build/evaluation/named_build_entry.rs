@@ -1,4 +1,4 @@
-//! The caller selects the first Build by naming a file. Its Product receives a checked entry.
+// Integration tests for selecting a Build entry by file path, preserving entry signature diagnostics, rejecting synthetic hosted arrival parameters, and ensuring copied prelude text cannot forge a `BuildPlan` receiver.
 use super::project;
 
 use platform_custody::temporary_directory::TemporaryDirectory;

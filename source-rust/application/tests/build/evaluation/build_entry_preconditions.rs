@@ -1,21 +1,4 @@
-/*
-
-End-to-end CLI check that the build evaluator owes a Build entry's `requires`
-clauses before it runs the Build (`omega --check`).
-
-A machine's `requires` is owed by its caller. A Build entry has no caller in
-source: the build evaluator starts it. The evaluator hands the entry a Build
-it promises nothing about, so the only clauses it can owe are ones true of
-the evaluator itself. The one programs write is the address width they were
-written for, `requires address::Bound == 18446744073709551616`.
-
-We stage a project whose entry states one clause and run `omega --check`. A
-clause that is true of the evaluator lets the Build run. A clause that is
-false stops it before its first statement: the twin states the bound of a
-32-bit address. A clause over the Build argument is refused by name, since
-the evaluator establishes nothing about it.
-
-*/
+// Integration tests verifying that the build evaluator discharges true evaluator-level `requires` clauses (such as 64-bit `address::Bound`) and refuses false or argument-dependent preconditions before entry.
 
 use super::project;
 

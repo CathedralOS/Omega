@@ -1,4 +1,4 @@
-//! Registered tests reopen their own files on both engines under an ordinary source boundary.
+// Verifies isolated per-test private filesystems, seeded/expected file assertions, and delegated filesystem providers across Psi and native engines.
 #![cfg(any(
     all(
         target_os = "linux",

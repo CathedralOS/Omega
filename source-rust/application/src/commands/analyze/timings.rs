@@ -1,11 +1,10 @@
-//! The start line survives a timeout. The nested analysis rows share one walk
-//! and are already included in the elapsed time of their parent.
+// Support submodule for `commands::analyze`: streams per-stage progress and rule scratch telemetry to stderr when `--timings` is enabled.
 use omega_source::analysis::{Config, Rule, Stage, Timings};
 use std::time::Instant;
 
 pub(super) struct Trace {
-    start: Option<Instant>,
-    current: Option<(&'static str, Instant)>,
+    start: Option<Instant>, // `None` disables all timing output without extra branches at call sites.
+    current: Option<(&'static str, Instant)>, // Active stage; its `analysis begin` line is printed immediately so it survives a timeout.
 }
 
 impl Trace {
@@ -37,6 +36,8 @@ impl Trace {
         self.end();
         if let Some(start) = self.start {
             let elapsed = start.elapsed();
+            // Nested `analysis part` rows share one walk and are already
+            // included in the elapsed time of their parent `inspect_psi` span.
             if let Some(times) = timings {
                 if config.padding || config.sparse {
                     row("layout", &times.layout, false);

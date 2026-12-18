@@ -1,4 +1,5 @@
-//! Package review checks the types of collection lengths in exported declarations.
+// We check that offline package review preserves collection-length operand types
+// and validates open fixed-array extents before application.
 use super::project;
 
 use std::process::{Command, Stdio};

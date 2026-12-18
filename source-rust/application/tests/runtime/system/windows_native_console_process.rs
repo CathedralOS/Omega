@@ -1,6 +1,5 @@
-//! Exercise native Windows `ConsoleProcessService` (`CreateProcessW`, piped
-//! `ReadFile`, custom child environment preserving essential Windows runtime
-//! variables such as `TEMP` unless explicitly overridden).
+// Windows native tests exercising `ConsoleProcessService` process spawning,
+// piped stdout reads, inherited `TEMP` preservation, and explicit env overrides.
 #![cfg(target_os = "windows")]
 
 #[path = "../../support/project.rs"]

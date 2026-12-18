@@ -1,5 +1,6 @@
-//! The same guarded scalar write must establish the same postcondition in
-//! the local caller and after receiving a separately compiled provider.
+// We verify that a guarded scalar store establishes the same postcondition in
+// a local caller and after admitting a separately compiled provider.
+
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use super::{components, project};

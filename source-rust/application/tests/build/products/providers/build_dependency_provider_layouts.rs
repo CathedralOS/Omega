@@ -1,24 +1,4 @@
-/*
-
-End-to-end CLI check that a dependency's provider default is laid out only for
-a target that chooses it (`wiki/spec/layouts/plans.md`, "Layout demand and
-validation").
-
-The kit package `source-rust/application/tests/fixtures/packages/layout-default-kit` declares target
-defaults for `Measure`. Its Windows default stores an `Overlapping` record
-whose layout policy places both fields at offset 0, which layout validation
-refuses. Before this repair, every program depending on the kit was refused on
-every target with that Windows overlap, even one that never calls `Measure`.
-
-The kept program reaches `Measure` and replaces the Windows default in its own
-Build, so the other targets choose the kit's `PairMeasure` default, whose Pair
-layout is prepared for them; its entry traps unless byte 8 holds 42, the value
-only the authored layout places there. Two variants drop the replacement: one
-never reaches `Measure` and runs, because no target chooses a default; the
-other reaches it, so Windows chooses the overlapping default and its layout
-refuses the program.
-
-*/
+// End-to-end CLI checks that dependency provider defaults and library layouts are demanded and validated only for targets that actually select them.
 
 use super::{project, support};
 
@@ -75,6 +55,11 @@ fn assert_runs_when_interpreted_and_built(root: &std::path::Path) {
     }
 }
 
+// `layout-default-kit` declares a Windows default for `Measure` whose
+// `Overlapping` record places both fields at offset 0. Per
+// `wiki/spec/layouts/plans.md` ("Layout demand and validation"), that layout
+// must be demanded only when a target actually chooses the default — the kept
+// fixture overrides Windows, so other targets lay out `PairMeasure` instead.
 #[test]
 fn a_chosen_dependency_default_is_laid_out_for_its_target_and_runs() {
     assert_runs_when_interpreted_and_built(&fixture());

@@ -1,6 +1,5 @@
-//! Exercise native Linux `ConsoleProcessService` (linear `ChildProcess` + opt-in
-//! `stdin`/`stdout`/`stderr` pipes, `try_wait`, `wait`, `terminate`, cwd/env, and
-//! reach-ceiling enforcement).
+// Linux native tests exercising `ConsoleProcessService` pipes, cwd/env,
+// `try_wait`/`terminate`, cross-target builds, and `ProgramLaunch` ceilings.
 #![cfg(target_os = "linux")]
 
 #[path = "../../support/project.rs"]

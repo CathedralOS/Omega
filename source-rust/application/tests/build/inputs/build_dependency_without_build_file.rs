@@ -1,21 +1,4 @@
-/*
-
-End-to-end CLI check of a dependency whose directory has no `build.omg`
-(`omega --check`).
-
-A package without a build file is given the compiler's default Build. For the
-program being compiled that is how a loose `main.omg` works. A dependency is
-admitted after the program's own sources, so its default Build is not the
-first source the compilation ever loaded; the parser's primary coordinate was
-left at that first source and the dependency's Build stopped with an internal
-message, "consumer cohort lost its parser's primary source coordinate".
-
-We stage a package that registers such a directory as a dependency. The
-dependency must be refused for what is wrong with it: its default Build names
-no package, so it has no named owner to be a dependency under. The twin gives
-the same directory a `build.omg` that names the package, and compiles.
-
-*/
+// End-to-end CLI check that a dependency directory lacking `build.omg` is refused for having no declared named owner rather than an internal parser error.
 
 use super::project;
 
@@ -52,6 +35,10 @@ fn a_dependency_with_a_build_file_compiles() {
     assert!(compiled, "{stderr}");
 }
 
+// A dependency without `build.omg` receives the compiler's default Build after
+// the root sources are already admitted. We used to leave the parser's primary
+// coordinate on the root source, tripping an internal "consumer cohort" error
+// instead of refusing the dependency for having no declared package name.
 #[test]
 fn a_dependency_without_a_build_file_is_refused_for_having_no_named_owner() {
     let (compiled, stderr) = check("undeclared", None);

@@ -1,8 +1,6 @@
-//! `size_of<T>()` and `align_of<T>()` report the layout the selected policy
-//! laid out for the target (layouts/plans.md, "Queries consume the same exact
-//! schema, target and layout-policy application as placement and ABI").
-//! The value form observes the borrowed location and can appear in the
-//! guarantee on the machine that returns its alignment.
+// We verify that `size_of`, `align_of`, `code_layout`, `address_of`, tagged sum layouts, and
+// untagged overlay storage observe the selected target layout policy across Psi, saved artifacts,
+// and native execution (`wiki/spec/layouts/plans.md`).
 
 #[path = "../../support/declared_exit.rs"]
 mod declared_exit;

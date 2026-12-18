@@ -1,29 +1,28 @@
-/*
-
-Console adapter for `omega packages install`, `omega packages update`, and `omega packages audit`.
-
-Package installation and update run inside a single retained `PackageBuildSession` at
-`<project_root>/build/package-manager`. That session owns the temporary work
-directory and resource grant across every requested target and across any
-automatic review rounds triggered by `--dangerously-accept-all`. A subsequent
-CLI invocation creates its own session and resource grant.
-
-When `execute_package_command` returns `PackageCommandStatus::ReviewRequired`,
-the normal workflow prints the review file paths and exits with code 3 so the
-user can inspect the findings, edit `decision ... pending` lines to `accept`,
-and run `omega packages install --resume` or `omega packages update --resume`.
-
-When `--dangerously-accept-all` is passed, `accept_pending_decisions` performs
-that exact text edit in place (`decision <subject> pending` ->
-`decision <subject> accept`) and resumes the command. Before resuming, we clear
-`options.targets` and `options.build_inputs` because the saved review proposal
-already owns its target roster and build-input inventory; automatic acceptance
-only supplies review decisions. Because accepting one round of decisions can
-expose a transitive dependency closure with fresh findings, we repeat up to
-`ACCEPT_ALL_ROUNDS` (4) times before giving up, preventing an unsettled review
-from spinning forever.
-
-*/
+// Console adapter for `omega packages install`, `omega packages update`, and
+// `omega packages audit`.
+//
+// Package installation and update run inside a single retained
+// `PackageBuildSession` at `<project_root>/build/package-manager`. That
+// session owns the temporary work directory and resource grant across every
+// requested target and across any automatic review rounds triggered by
+// `--dangerously-accept-all`. A subsequent CLI invocation creates its own
+// session and resource grant.
+//
+// When `execute_package_command` returns `PackageCommandStatus::ReviewRequired`,
+// the normal workflow prints the review file paths and exits with code 3 so
+// the user can inspect the findings, edit `decision ... pending` lines to
+// `accept`, and run `omega packages install --resume` or
+// `omega packages update --resume`.
+//
+// When `--dangerously-accept-all` is passed, `accept_pending_decisions`
+// performs that exact text edit in place (`decision <subject> pending` ->
+// `decision <subject> accept`) and resumes the command. Before resuming, we
+// clear `options.targets` and `options.build_inputs` because the saved review
+// proposal already owns its target roster and build-input inventory; automatic
+// acceptance only supplies review decisions. Because accepting one round of
+// decisions can expose a transitive dependency closure with fresh findings, we
+// repeat up to `ACCEPT_ALL_ROUNDS` (4) times before giving up, preventing an
+// unsettled review from spinning forever.
 
 use crate::arguments::USAGE_ERROR_EXIT;
 use crate::arguments::audit::SourceArguments;

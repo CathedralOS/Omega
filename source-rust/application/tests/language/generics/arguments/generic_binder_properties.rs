@@ -1,24 +1,4 @@
-/*
-
-End-to-end CLI check that a generic machine's `[copy]` or `[linear]` binder
-refuses a type argument without that property before execution.
-
-`machine keep<T [copy]>(item: T) -> T` promises its callers that `T` is
-copyable, and ownership.md says every use of `T` receives the property its
-binder declares. The compiler makes one machine for each application and then
-checks that copy as a closed machine; that check judges what the body does
-with the value, not the binder's contract, so `keep<Coin>` with an affine
-`Coin` used to compile. Each application now compares the supplied type's
-multiplicity with the binder's.
-
-The `[copy]` twins differ only in the property on `Coin`: the positive runs in
-the Psi interpreter and natively and exits 0; the negative is refused with the
-binder it violates. A `[linear]` binder is held to the same exact match, so an
-affine `Coin` is refused there too. Its positive twin is not run here: the
-checker does not yet accept linear data with a cleanup machine in a signature,
-an unrelated refusal.
-
-*/
+// We verify through the CLI that generic `[copy]` and `[linear]` binders check the supplied type argument's multiplicity rather than accepting affine types whose body happens to check.
 
 const COPY_BINDER: &str = "data Coin [copy] { value: u8; }
 machine keep<T [copy]>(item: T) -> T { item }
@@ -77,6 +57,8 @@ fn a_copy_binder_accepts_a_copy_type_and_refuses_an_affine_one() {
     );
 }
 
+// @Incomplete: we omit the `[linear]` positive twin here because the checker does not
+// yet accept linear data with a cleanup machine in a signature.
 #[test]
 fn a_linear_binder_refuses_an_affine_type() {
     let (result, output) = observations::run(

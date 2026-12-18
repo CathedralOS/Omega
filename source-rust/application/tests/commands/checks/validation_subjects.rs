@@ -1,19 +1,4 @@
-/*
-
-End-to-end checks that `omega --check` claims what the validation-subjects rule
-says it claims (wiki/spec/build/validation_subjects.md): every declaration of
-the package the request names, including unused ones, and of a dependency only
-what that package or the dependency's executed Build reaches.
-
-Each case is an application `app` with one path dependency `vendor`. The
-invalid declaration in every case is the same unproved `count + 1u64`, so a
-case differs from the valid program only by where that declaration sits and
-what reaches it. The packages are written under Cargo's per-test temporary
-directory because the defect must sit in an exact place of a two-package
-graph, which the corpus's single-directory fixtures cannot express within the
-repository's fixture budget.
-
-*/
+// Verifies validation-subject boundaries under `omega --check` and `Build::validate`, ensuring subject packages check all own declarations while dependencies check only reached or explicitly validated items (`wiki/spec/build/validation_subjects.md`).
 
 use super::project;
 

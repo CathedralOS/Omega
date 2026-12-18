@@ -1,3 +1,7 @@
+// We verify that `TryFrom`/`From` representation conversions, transparent `CLayout` aliases, and
+// `LayoutStorage` conversions agree across Psi and native execution while refusing unproved
+// totality, policy mismatches, and cyclic aliases.
+
 #[path = "../../support/project.rs"]
 mod project;
 

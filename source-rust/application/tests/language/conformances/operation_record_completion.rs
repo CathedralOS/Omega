@@ -1,10 +1,6 @@
-//! Operation-record implementation completion: callable selection binding
-//! expressions, structural callable widening without rebinding, ordinary
-//! typed/erased trait fields, trait schema `requires` constraints (construction
-//! and invariant-window mutation), open/closed contracts with transparent
-//! refinements, and single-schema static/runtime materialization
-//! (`wiki/spec/language/conformances.md#implementations-are-operation-records`,
-//! `wiki/spec/language/conformances.md#binding-a-machine-to-a-requirement`).
+// We test operation-record completion: callable selection bindings, structural
+// widening without rebinding, schema `requires` invariants, open-contract refusal,
+// and transparent operational refinements.
 
 use crate::program;
 

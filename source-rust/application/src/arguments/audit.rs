@@ -1,8 +1,4 @@
-// Parse arguments for `omega packages audit`.
-//
-// `--kind` selects the package-source locator form. Without it, audit inspects
-// the named project or the current directory. The two forms do not combine:
-// `--rev` belongs to the locator, and project flags stay on the project form.
+// Support submodule for `arguments`: parses `omega packages audit` into either a locator audit (`--kind`) or a project audit.
 
 use super::{explicit_targets, parse_build_input, set_flag, take_text, take_value};
 use package_compilation::BuildSourceCaptureRequest;
@@ -17,9 +13,9 @@ pub(super) enum ParsedAudit {
 }
 
 pub(crate) struct SourceArguments {
-    pub(crate) source_kind: String,
-    pub(crate) locator: String,
-    pub(crate) rev: Option<String>,
+    pub(crate) source_kind: String, // Validated to `"local"` or `"git"`.
+    pub(crate) locator: String,     // Non-empty trimmed source path or URL.
+    pub(crate) rev: Option<String>, // Only permitted when `source_kind == "git"`.
 }
 
 pub(super) fn parse(arguments: &mut super::Arguments) -> Result<Option<ParsedAudit>, String> {
@@ -75,6 +71,9 @@ pub(super) fn parse(arguments: &mut super::Arguments) -> Result<Option<ParsedAud
         || offline
         || !build_inputs.is_empty();
     let locator_arguments = source_kind.is_some() || rev.is_some() || locator.is_some();
+    // Locator audits (`--kind`/`--rev`/positional) and project audits
+    // (`--project`/`--target`/`--details`/`--offline`/build grants) are
+    // mutually exclusive command forms.
     if locator_arguments && project_arguments {
         return Err(
             "a --kind package-source audit cannot include project audit arguments".to_owned(),

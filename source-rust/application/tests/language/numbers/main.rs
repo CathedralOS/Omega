@@ -1,3 +1,13 @@
+// Integration test anchor for numeric semantics, cross-carrier integer order proofs,
+// and partial- or wide-width fixed integer operations. Each submodule drives the
+// compiled `omega` CLI through `program` (and `support` for fixture paths) so every
+// positive case verifies agreement between Psi interpretation and native execution,
+// while negative twins assert exact `--check` refusals.
+
+// Scope boundary: this binary exercises end-to-end CLI checking, Psi runs, and native
+// builds through the public `omega` entry point. Unit tests for internal prover tables,
+// wire encoding, or codegen helpers belong in their owning compiler crates instead.
+
 #[path = "../../support/program.rs"]
 mod program;
 #[path = "../../support/mod.rs"]

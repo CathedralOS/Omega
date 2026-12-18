@@ -1,3 +1,19 @@
+// End-to-end integration test binary for call, domain, proof, and storage contracts.
+// We mount the `calls/`, `domains/`, `proofs/`, `storage/`, and `short_circuit_match`
+// submodules onto the shared `program` and `support` harnesses so each contract form
+// is exercised through `--check`, `psi inspect`, Psi interpretation, and native
+// build/execution with positive and negative twins.
+
+// We keep single-file and shared-harness contract suites here. Standalone domain
+// test binaries in `domains/` that drive their own multi-package or custom project
+// staging (`domain_access_authority`, `domain_access_plan_issuers`,
+// `named_domain_casts`, `normal_result_membership`, `resident_domain_arguments`)
+// remain separate integration test targets beside this file.
+
+// Exercises contract semantics under `wiki/spec/proofs/contracts.md`,
+// `wiki/spec/language/domains.md`, and `wiki/spec/resources/`, with fixtures under
+// `source-rust/application/tests/fixtures/` and `tests/fixtures/`.
+
 #[path = "../../support/program.rs"]
 mod program;
 #[path = "../../support/mod.rs"]

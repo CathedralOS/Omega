@@ -1,3 +1,6 @@
+// Tests widening and range-checked narrowing across partial fixed-width integers,
+// ensuring unproved narrowing conversions are refused.
+
 use super::program;
 
 #[test]

@@ -1,3 +1,11 @@
+// Integration test entry point for Build evaluation, staging, and product configuration.
+//
+// Groups end-to-end CLI tests covering behavior exclusions, carried types,
+// configuration views, computed const arguments, constant settlement, entry
+// preconditions, prelude operation calls, static arguments, CPU feature
+// policies, named build entries, product boundaries, profiles, and staged build
+// entries, all sharing the `support/project.rs` staging harness.
+
 #[path = "../../support/project.rs"]
 mod project;
 

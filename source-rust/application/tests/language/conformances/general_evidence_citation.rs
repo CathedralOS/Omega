@@ -1,7 +1,6 @@
-//! General evidence citation in trait operation records and ordinary data
-//! records (`wiki/spec/proofs/mathematical_bindings.md`, "Logical hypotheses
-//! and machine use"; `wiki/drafts/designs/operation_record_implementations.md`,
-//! "Explicit evidence construction").
+// We verify checked mathematical evidence citations in trait operation records and
+// ordinary data records, including refusal of wrong encoders, extra premises,
+// mutable resets, value-returning machines, literals, and missing fields.
 
 use crate::program;
 

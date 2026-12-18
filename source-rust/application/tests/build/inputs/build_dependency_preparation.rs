@@ -1,6 +1,4 @@
-//! A Build can wait for a dependency before it finishes defining its Product.
-//! The evaluator runs the selected package's Build and resumes the parked
-//! caller at the wait. Preparing an unissued registration must fail there.
+// End-to-end checks that `Build::prepare_dependency` suspends to run the registered child Build and rejects forged registrations.
 
 use super::project;
 

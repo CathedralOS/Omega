@@ -1,18 +1,11 @@
-//! A record declared `dropped by finish` can still be taken apart by any
-//! other machine of its own package with a complete consuming pattern.
-//! Here `release` takes one `Lease` apart and returns its mark, and the
-//! other `Lease` dies at the end of `main`, where `finish` disposes of it.
-//!
-//! The checker used to refuse every such program with "selected declaration
-//! lost its exact canonical package owner": it read the decomposing
-//! machine's package from its hermetic semantic identity, which is not in
-//! the type identity grammar. It now reads the machine's nominal identity.
-//! The refusal of a machine from another package is tested beside that
-//! check, in `terminal-semantics`'s `structural/nominal_cleanup_tests.rs`.
-//!
-//! `wiki/spec/language/ownership.md`, "Paths and control flow": a record
-//! with a selected cleanup "cannot be partially moved, and only an
-//! authorized complete consuming pattern takes it apart".
+// Tests selected-cleanup (`dropped by`) lifecycle, owner-package decomposition,
+// address stability, `some` package cleanup, and foreign-package decomposition
+// refusals per `wiki/spec/language/ownership.md` ("Paths and control flow").
+//
+// Historical note: the checker once read the decomposing machine's package from
+// its hermetic semantic identity (which omits package ownership) instead of its
+// nominal identity; unit coverage for cross-package refusal also lives in
+// `terminal-semantics`'s `structural/nominal_cleanup_tests.rs`.
 
 use super::{program, support};
 

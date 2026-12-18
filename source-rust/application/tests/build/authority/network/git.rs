@@ -1,4 +1,4 @@
-//! Network consent for a dependency retrieved from an immutable Git revision.
+// Tests Build network consent and review-file enforcement for dependencies fetched from an immutable Git revision via a local SSH shim.
 use super::{Fixture, assert_send_path, report, sender};
 use std::{fs, process::Command};
 
