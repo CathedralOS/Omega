@@ -1634,10 +1634,8 @@ machine pass_argument(
 ) -> bool {
     let place: u64 = source.place;
     transition {
-        locals.open_reference == 0 && place > 0 && place <= locals.slots.length && locals.slots[place - 1].element.tag != 0 -> {
-            let array: |local_records|::Place = locals.slots[place - 1];
-            source.path.len == 0 && source.access == |tags|::ACCESS_OWNED && array.live && array.extent != 0 && array.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
-        },
+        locals.open_reference == 0 && place > 0 && place <= locals.slots.length && locals.slots[place - 1].element.tag != 0 ->
+            source.path.len == 0 && |local_records|::pass_array(locals, place, source.access),
         locals.open_reference == 0 -> source.path.len == 0 && |local_records|::pass_record(locals, place, source.access),
         place == 0 || place > locals.slots.length || locals.open_reference != place -> false,
         locals.slots[place - 1].byte_view -> source.path.len == 0 && source.access == |tags|::ACCESS_SHARED_BORROW && locals.slots[place - 1].live,

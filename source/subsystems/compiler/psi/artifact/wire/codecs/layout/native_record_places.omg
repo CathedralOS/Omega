@@ -451,6 +451,15 @@ machine describe_view(
     }
 }
 
+// Both forms use immutable backing. Mutable and write-only loans need
+// storage with a writeback path, which this layout does not provide.
+machine array_access(
+    access: u8,
+    multiplicity: u8
+) -> bool {
+    multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && (access == |tags|::ACCESS_OWNED || access == |tags|::ACCESS_SHARED_BORROW)
+}
+
 machine read_parameter_layout(
     bytes: @[u8],
     records: @[|catalog|::StructuralRow],
@@ -465,13 +474,8 @@ machine read_parameter_layout(
             parameter.access == |tags|::ACCESS_SHARED_BORROW && shared_bytes(bytes, @records[row]) && describe_view(locals, home),
         records[row].header.shape.shape_tag == |types|::TAG_SUM -> parameter.access == |tags|::ACCESS_OWNED && read_storage(bytes, records, home, locals, row),
         records[row].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY ->
-            parameter.access == |tags|::ACCESS_OWNED && parameter.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && read_storage(
-                bytes,
-                records,
-                home,
-                locals,
-                row
-            ) && home.element.tag != 0 && home.extent != 0,
+            array_access(parameter.access, parameter.multiplicity) && read_storage(bytes, records, home, locals, row) && home.element.tag != 0
+                && home.extent != 0,
         _ -> {
             home.primitive = records[row].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR;
             read_slots(bytes, records, @records[row], locals, true, false)
@@ -1744,6 +1748,21 @@ public machine finish_reference(
                     true
                 }
             }
+        }
+    }
+}
+
+public machine pass_array(
+    locals: @Locals,
+    place: u64,
+    access: u8
+) -> bool {
+    transition {
+        place == 0 || place > locals.count || place > locals.slots.length -> false,
+        borrowed_parameter(locals, place) && !permits_loan(locals, place, access) -> false,
+        _ -> {
+            let home: Place = locals.slots[place - 1];
+            home.live && home.element.tag != 0 && home.extent != 0 && array_access(access, home.multiplicity)
         }
     }
 }
