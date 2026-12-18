@@ -3,16 +3,16 @@
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use lowering/cfg_stackifier.omg as cfg;
 
-public const LIMIT: u64 = |ir|::MAX_ABSTRACT_BLOCKS;
-public const EDGES: u64 = LIMIT * 2;
+public const MAX_CFG_BLOCKS: u64 = |ir|::MAX_ABSTRACT_BLOCKS;
+public const MAX_CFG_EDGES: u64 = |ir|::MAX_ABSTRACT_BLOCKS * 2;
 
 public data Order {
     count: u64;
-    block: [u64; LIMIT];
-    position: [u64; LIMIT];
-    conditional: [bool; LIMIT];
+    block: [u64; MAX_CFG_BLOCKS];
+    position: [u64; MAX_CFG_BLOCKS];
+    conditional: [bool; MAX_CFG_BLOCKS];
     edge_count: u64;
-    edges: [|cfg|::CfgEdgePair; EDGES];
+    edges: [|cfg|::CfgEdgePair; MAX_CFG_EDGES];
     dispatch: bool;
 }
 
@@ -31,13 +31,13 @@ data Visit [copy] {
 }
 
 data Traversal {
-    nodes: [Node; LIMIT];
-    frames: [Visit; LIMIT];
-    reachable: [bool; LIMIT];
-    component: [u64; LIMIT];
-    sizes: [u64; LIMIT];
+    nodes: [Node; MAX_CFG_BLOCKS];
+    frames: [Visit; MAX_CFG_BLOCKS];
+    reachable: [bool; MAX_CFG_BLOCKS];
+    component: [u64; MAX_CFG_BLOCKS];
+    sizes: [u64; MAX_CFG_BLOCKS];
     components: u64;
-    members: [u64; LIMIT];
+    members: [u64; MAX_CFG_BLOCKS];
     pending: u64;
 }
 
@@ -54,13 +54,13 @@ public machine order(
     out.count = 0;
     out.edge_count = 0;
     transition {
-        n > LIMIT || entry >= n -> false,
+        n > MAX_CFG_BLOCKS || entry >= n -> false,
         !read(terms, first, n, 0, @mutable walk, out) -> false,
         !visit(entry, 0, false, @mutable walk, out) -> false,
-        !dfs(1, false, @mutable walk, out, LIMIT * 3) -> false,
+        !dfs(1, false, @mutable walk, out, MAX_CFG_BLOCKS * 3) -> false,
         _ -> {
             let m: u64 = out.edge_count;
-            transition m > EDGES {
+            transition m > MAX_CFG_EDGES {
                 true -> false,
                 false -> {
                     out.dispatch = |cfg|::is_any_scc_irreducible(
@@ -75,7 +75,7 @@ public machine order(
                     let reachable: u64 = out.count;
                     transition {
                         !visit(entry, 0, true, @mutable walk, out) -> false,
-                        !dfs(1, true, @mutable walk, out, LIMIT * 3) -> false,
+                        !dfs(1, true, @mutable walk, out, MAX_CFG_BLOCKS * 3) -> false,
                         out.count != 0 -> false,
                         _ -> {
                             out.count = reachable;
@@ -103,7 +103,7 @@ machine read(
 {
     transition {
         index == terms.length -> true,
-        index >= LIMIT -> false,
+        index >= MAX_CFG_BLOCKS -> false,
         _ -> {
             let term: |ir|::AbstractTerminatorEntry = terms[index];
             let branch: bool = term.terminator_kind == |ir|::ADMIT_TERM_BRANCH;
@@ -130,7 +130,7 @@ machine append(
 ) -> bool {
     let i: u64 = out.edge_count;
     transition {
-        target <= base || target -base > n || i >= EDGES -> false,
+        target <= base || target -base > n || i >= MAX_CFG_EDGES -> false,
         _ -> {
             out.edges[i] = |cfg|::CfgEdgePair { src_node: src, dst_node: target -base - 1 };
             out.edge_count = i + 1;
@@ -148,7 +148,7 @@ machine visit(
 ) -> bool {
     let top: u64 = state.pending;
     transition {
-        id >= LIMIT || depth >= LIMIT -> false,
+        id >= MAX_CFG_BLOCKS || depth >= MAX_CFG_BLOCKS -> false,
         _ -> {
             state.frames[depth] = Visit { block: id, .. };
             transition {
@@ -156,7 +156,7 @@ machine visit(
                     state.nodes[id].ordered = true;
                     true
                 },
-                top >= LIMIT || out.count >= LIMIT -> false,
+                top >= MAX_CFG_BLOCKS || out.count >= MAX_CFG_BLOCKS -> false,
                 _ -> {
                     state.reachable[id] = true;
                     state.nodes[id].active = true;
@@ -183,11 +183,11 @@ machine dfs(
 {
     transition {
         depth == 0 -> true,
-        depth > LIMIT || remaining == 0 -> false,
+        depth > MAX_CFG_BLOCKS || remaining == 0 -> false,
         _ -> {
             let frame: Visit = state.frames[depth - 1];
             let id: u64 = frame.block;
-            transition id >= LIMIT {
+            transition id >= MAX_CFG_BLOCKS {
                 true -> false,
                 false -> {
                     let node: Node = state.nodes[id];
@@ -200,7 +200,7 @@ machine dfs(
                         },
                         _ -> {
                             let child: u64 = successor(out, state, id, node, frame.next, ordering);
-                            transition child >= LIMIT || frame.next >= 2 {
+                            transition child >= MAX_CFG_BLOCKS || frame.next >= 2 {
                                 true -> false,
                                 false -> {
                                     state.frames[depth - 1].next = frame.next + 1;
@@ -242,14 +242,14 @@ machine successor(
 ) -> u64 {
     let at: u64 = node.start +| i;
     transition {
-        at >= EDGES -> LIMIT,
+        at >= MAX_CFG_EDGES -> MAX_CFG_BLOCKS,
         !ordering || node.count != 2 -> out.edges[at].dst_node,
-        node.start >= EDGES - 1 || id >= LIMIT -> LIMIT,
+        node.start >= MAX_CFG_EDGES - 1 || id >= MAX_CFG_BLOCKS -> MAX_CFG_BLOCKS,
         _ -> {
             let a: u64 = out.edges[node.start].dst_node;
             let b: u64 = out.edges[node.start + 1].dst_node;
             transition {
-                a >= LIMIT || b >= LIMIT -> LIMIT,
+                a >= MAX_CFG_BLOCKS || b >= MAX_CFG_BLOCKS -> MAX_CFG_BLOCKS,
                 state.component[id] == state.component[a] && state.component[id] != state.component[b] ->
                     match i == 0 {
                         true -> b,
@@ -271,20 +271,20 @@ machine complete(
 ) -> bool {
     let count: u64 = out.count;
     transition {
-        id >= LIMIT || depth >= LIMIT -> false,
-        ordering && (count == 0 || count > LIMIT) -> false,
+        id >= MAX_CFG_BLOCKS || depth >= MAX_CFG_BLOCKS -> false,
+        ordering && (count == 0 || count > MAX_CFG_BLOCKS) -> false,
         ordering -> {
             out.count = count - 1;
             out.block[count - 1] = id;
             out.position[id] = count - 1;
             true
         },
-        node.discovery == node.low && !pop_component(state, id, LIMIT) -> false,
+        node.discovery == node.low && !pop_component(state, id, MAX_CFG_BLOCKS) -> false,
         depth == 0 -> true,
         _ -> {
             let parent: u64 = state.frames[depth - 1].block;
             transition {
-                parent >= LIMIT -> false,
+                parent >= MAX_CFG_BLOCKS -> false,
                 state.nodes[parent].low > node.low -> {
                     state.nodes[parent].low = node.low;
                     true
@@ -305,10 +305,10 @@ machine pop_component(
     let top: u64 = state.pending;
     let group: u64 = state.components;
     transition {
-        remaining == 0 || top == 0 || top > LIMIT || group >= LIMIT -> false,
+        remaining == 0 || top == 0 || top > MAX_CFG_BLOCKS || group >= MAX_CFG_BLOCKS -> false,
         _ -> {
             let id: u64 = state.members[top - 1];
-            transition id >= LIMIT {
+            transition id >= MAX_CFG_BLOCKS {
                 true -> false,
                 false -> {
                     state.pending = top - 1;
@@ -335,7 +335,7 @@ machine remap(
     cursor: u64,
     end: u64
 ) -> bool
-    requires i <= end && end <= EDGES && cursor <= i
+    requires i <= end && end <= MAX_CFG_EDGES && cursor <= i
     terminates by end - i
 {
     transition i == end {
@@ -348,7 +348,7 @@ machine remap(
             let src: u64 = edge.src_node;
             let dst: u64 = edge.dst_node;
             transition {
-                cursor >= EDGES || src >= LIMIT || dst >= LIMIT || src >= live.length -> false,
+                cursor >= MAX_CFG_EDGES || src >= MAX_CFG_BLOCKS || dst >= MAX_CFG_BLOCKS || src >= live.length -> false,
                 !live[src] -> remap(out, live, i + 1, cursor, end),
                 _ -> {
                     out.edges[cursor] = |cfg|::CfgEdgePair { src_node: out.position[src], dst_node: out.position[dst] };
