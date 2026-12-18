@@ -1,10 +1,10 @@
 use typed_trees_to_prepared_typed_trees.omg as stage;
-use {stage04_preparation_passes}/active_cases.omg as pass_ac;
-use {stage04_preparation_passes}/conformance_specialization.omg as pass_cspec;
-use {stage04_preparation_passes}/domain_applications.omg as pass_dom;
-use {stage04_preparation_passes}/installed_interrupts.omg as pass_irq;
-use {stage04_preparation_passes}/integer_families.omg as pass_ifam;
-use {stage04_preparation_passes}/reflected_fields_rewrite.omg as pass_rfr;
+use {stage04_preparation_passes}/conformances/conformance_specialization.omg as pass_cspec;
+use {stage04_preparation_passes}/domains/domain_applications.omg as pass_dom;
+use {stage04_preparation_passes}/domains/integer_families.omg as pass_ifam;
+use {stage04_preparation_passes}/rewrites/active_cases.omg as pass_ac;
+use {stage04_preparation_passes}/rewrites/installed_interrupts.omg as pass_irq;
+use {stage04_preparation_passes}/rewrites/reflected_fields_rewrite.omg as pass_rfr;
 
 public trait TypedTreesToPreparedTypedTreesTests {
     machine run()

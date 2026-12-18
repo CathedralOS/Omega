@@ -6,7 +6,7 @@
 // Mirrors `passes/specialization/{quotients.rs, mathematical_definitions.rs,
 // finite_families.rs}` and `passes/default_arguments.rs` 1:1 with zero heap allocation.
 
-use integer_families.omg as ifam;
+use domains/integer_families.omg as ifam;
 
 public const SPEC_OK: u8 = 0u8;
 public const SPEC_ERR_UNKNOWN_TEMPLATE: u8 = 1u8;

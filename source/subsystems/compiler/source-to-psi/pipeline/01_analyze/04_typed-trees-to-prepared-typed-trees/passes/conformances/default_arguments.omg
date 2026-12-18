@@ -414,19 +414,23 @@ machine read_expr_full_lt(
 ) -> bool {
     match a.expr_id != b.expr_id {
         true -> a.expr_id < b.expr_id,
-        false -> match a.expr_gen != b.expr_gen {
-            true -> a.expr_gen < b.expr_gen,
-            false -> match a.member.machine_sym != b.member.machine_sym {
-                true -> a.member.machine_sym < b.member.machine_sym,
-                false -> match a.member.declaring_sym != b.member.declaring_sym {
-                    true -> a.member.declaring_sym < b.member.declaring_sym,
-                    false -> match a.member.requirement_sym != b.member.requirement_sym {
-                        true -> a.member.requirement_sym < b.member.requirement_sym,
-                        false -> a.binder_sym < b.binder_sym
+        false ->
+            match a.expr_gen != b.expr_gen {
+                true -> a.expr_gen < b.expr_gen,
+                false ->
+                    match a.member.machine_sym != b.member.machine_sym {
+                        true -> a.member.machine_sym < b.member.machine_sym,
+                        false ->
+                            match a.member.declaring_sym != b.member.declaring_sym {
+                                true -> a.member.declaring_sym < b.member.declaring_sym,
+                                false ->
+                                    match a.member.requirement_sym != b.member.requirement_sym {
+                                        true -> a.member.requirement_sym < b.member.requirement_sym,
+                                        false -> a.binder_sym < b.binder_sym
+                                    }
+                            }
                     }
-                }
             }
-        }
     }
 }
 
@@ -436,10 +440,11 @@ machine read_group_full_lt(
 ) -> bool {
     match a.member.machine_sym != b.member.machine_sym {
         true -> a.member.machine_sym < b.member.machine_sym,
-        false -> match a.binder_sym != b.binder_sym {
-            true -> a.binder_sym < b.binder_sym,
-            false -> read_expr_lt(a, b)
-        }
+        false ->
+            match a.binder_sym != b.binder_sym {
+                true -> a.binder_sym < b.binder_sym,
+                false -> read_expr_lt(a, b)
+            }
     }
 }
 
@@ -472,17 +477,19 @@ machine sort_reads_by_expr(
                 let left: u64 = root * 2u64 + 1u64;
                 let right: u64 = left + 1u64;
                 let best_left: u64 = match left < heap_len {
-                    true -> match read_expr_full_lt(buf[root], buf[left]) {
-                        true -> left,
-                        false -> root
-                    },
+                    true ->
+                        match read_expr_full_lt(buf[root], buf[left]) {
+                            true -> left,
+                            false -> root
+                        },
                     false -> root
                 };
                 let best: u64 = match right < heap_len {
-                    true -> match read_expr_full_lt(buf[best_left], buf[right]) {
-                        true -> right,
-                        false -> best_left
-                    },
+                    true ->
+                        match read_expr_full_lt(buf[best_left], buf[right]) {
+                            true -> right,
+                            false -> best_left
+                        },
                     false -> best_left
                 };
                 match best != root {
@@ -567,17 +574,19 @@ machine sort_reads_by_member_binder(
                 let left: u64 = root * 2u64 + 1u64;
                 let right: u64 = left + 1u64;
                 let best_left: u64 = match left < heap_len {
-                    true -> match read_group_full_lt(buf[root], buf[left]) {
-                        true -> left,
-                        false -> root
-                    },
+                    true ->
+                        match read_group_full_lt(buf[root], buf[left]) {
+                            true -> left,
+                            false -> root
+                        },
                     false -> root
                 };
                 let best: u64 = match right < heap_len {
-                    true -> match read_group_full_lt(buf[best_left], buf[right]) {
-                        true -> right,
-                        false -> best_left
-                    },
+                    true ->
+                        match read_group_full_lt(buf[best_left], buf[right]) {
+                            true -> right,
+                            false -> best_left
+                        },
                     false -> best_left
                 };
                 match best != root {

@@ -363,7 +363,17 @@ public machine collect_late_static_selections_with_scratch(
                                                 let push_res: IrqPushResult = push_children_rev(arg_children, st, ln, work_stack, sp1);
                                                 transition !push_res.overflow && push_res.sp <= work_stack.length && next_count <= out_pairs.length
                                                         && 1048577u64 * next_unvisited + push_res.sp < 1048577u64 * unvisited + sp {
-                                                    true -> drain_indexed(nodes, arg_children, work_stack, push_res.sp, out_pairs, next_count, visited, next_unvisited),
+                                                    true ->
+                                                        drain_indexed(
+                                                            nodes,
+                                                            arg_children,
+                                                            work_stack,
+                                                            push_res.sp,
+                                                            out_pairs,
+                                                            next_count,
+                                                            visited,
+                                                            next_unvisited
+                                                        ),
                                                     false -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: next_count }
                                                 }
                                             }
