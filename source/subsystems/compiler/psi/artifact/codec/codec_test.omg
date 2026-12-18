@@ -2774,24 +2774,32 @@ public machine test_installed_entry_catalog(
         result_type: |entry_fixture|::text(@mutable bufs.input, "named(name(i32))"),
         ..
     };
-    bufs.input.interfaces.schemas[0].entry_signatures = |entry_signatures|::Pair { first: storage, second: physical };
+    bufs.input.interfaces.schemas[2].entry_signatures = |entry_signatures|::Pair { first: storage, second: physical };
     physical.id = 10;
     physical.application = |entry_fixture|::text(@mutable bufs.input, "Second");
     storage.requirement = |entry_fixture|::text(@mutable bufs.input, "storage");
-    bufs.input.interfaces.schemas[1].entry_signatures = |entry_signatures|::Pair { first: physical, second: storage };
-    bufs.input.interfaces.schema_count = 2;
+    bufs.input.interfaces.schemas[0].entry_signatures = |entry_signatures|::Pair { first: physical, second: storage };
+    // Target order is independent of schema order. The middle schema
+    // belongs to a provider and contributes no entry ABI.
+    bufs.input.interfaces.schema_count = 3;
+    bufs.input.interfaces.entry_count = 2;
+    bufs.input.interfaces.entries[0].schema_index = 2;
+    bufs.input.interfaces.entries[1].schema_index = 0;
     let names: u64 = bufs.input.name_len;
     // Equal IDs cannot hide a disagreement about a formal.
-    bufs.input.interfaces.schemas[1].entry_signatures.second.parameters[0].identity = 23;
+    bufs.input.interfaces.schemas[0].entry_signatures.second.parameters[0].identity = 23;
     require_ok(!|canon|::publish_entry_abis(@mutable bufs.input, 64u16));
     require_ok(bufs.input.interfaces.calling.signature_count == 0 && bufs.input.interfaces.calling.abi_count == 0);
-    bufs.input.interfaces.schemas[1].entry_signatures.second = storage;
+    bufs.input.interfaces.schemas[0].entry_signatures.second = storage;
     // The last row fails after both the earlier scalar and record were built.
-    bufs.input.interfaces.schemas[0].entry_signatures.second.result_type = extent;
+    bufs.input.interfaces.schemas[2].entry_signatures.second.result_type = extent;
     require_ok(!|canon|::publish_entry_abis(@mutable bufs.input, 64u16));
     require_ok(bufs.input.name_len == names && bufs.input.structural_type_count == 0 && bufs.input.structural_field_count == 0);
     require_ok(bufs.input.interfaces.calling.signature_count == 0 && bufs.input.interfaces.calling.abi_count == 0 && bufs.input.interfaces.calling.parameter_count == 0);
-    bufs.input.interfaces.schemas[0].entry_signatures.second.result_type = physical.result_type;
+    bufs.input.interfaces.schemas[2].entry_signatures.second.result_type = physical.result_type;
+    bufs.input.interfaces.entries[1].schema_index = 3;
+    require_ok(!|canon|::publish_entry_abis(@mutable bufs.input, 64u16));
+    bufs.input.interfaces.entries[1].schema_index = 0;
     require_ok(|canon|::publish_entry_abis(@mutable bufs.input, 64u16));
     require_ok(bufs.input.interfaces.calling.abi_count == 3 && bufs.input.interfaces.calling.signature_count == 4);
     require_ok(bufs.input.interfaces.calling.abis[0].id == 10 && bufs.input.interfaces.calling.abis[1].id == 20 && bufs.input.interfaces.calling.abis[2].id == 30);
@@ -2827,6 +2835,8 @@ public machine test_freestanding_entry_uses_target_address_and_fixed_byte_count(
     };
     bufs.input.interfaces.schemas[0].entry_signatures = |entry_signatures|::Pair { first: physical, second: storage };
     bufs.input.interfaces.schema_count = 1;
+    bufs.input.interfaces.entry_count = 1;
+    bufs.input.interfaces.entries[0].schema_index = 0;
     require_ok(!|canon|::publish_entry_abis(@mutable bufs.input, 0u16));
     require_ok(!|canon|::publish_entry_abis(@mutable bufs.input, 129u16));
     require_ok(bufs.input.structural_type_count == 0 && bufs.input.interfaces.calling.abi_count == 0);
@@ -2966,7 +2976,7 @@ public machine test_installed_policy_uses_the_retained_body_and_its_own_signatur
     require_ok(!|canon|::bind_installed_policy(@mutable bufs.input, 0, 1, 2, 2));
     bufs.input.machines[1].block_count = 0;
     require_ok(!|canon|::bind_installed_policy(@mutable bufs.input, 0, 1, 1, 2));
-    require_ok(bufs.input.interfaces.calling.request_count == 0 && bufs.input.interfaces.schemas[0].policy.selected == 0);
+    require_ok(bufs.input.interfaces.calling.request_count == 0 && bufs.input.interfaces.entries[0].policy.selected == 0);
     // A retained helper keeps its own name and shares the installed
     // policy's evaluation custody. The original application does neither.
     let helper: |ssw|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "Policy::helper");
@@ -2979,37 +2989,57 @@ public machine test_installed_policy_uses_the_retained_body_and_its_own_signatur
     bufs.input.blocks.rows[2] = bufs.input.blocks.rows[0];
     bufs.input.blocks.count = 3;
     require_ok(!|interfaces|::policy_member(@bufs.input.interfaces, 3, 1));
+    // The provider's schema precedes the installed entry's schema.
+    // Only the latter owns the policy and its two checked signatures.
+    let provider: [u8; 54] = "\x02\0\0\0\x02\0\0\0\x03\0\0\0Svc\x05\0\0\0Other\0\x01\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    bufs.input.interfaces.schemas[1] = bufs.input.interfaces.schemas[0];
+    let owner: |ssw|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "Other");
+    let applied: |ssw|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "Svc");
+    let service: |ssw|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, @provider[..]);
+    bufs.input.interfaces.schemas[0] = |interfaces|::ServiceSchema {
+        declaration: owner,
+        application: applied,
+        surface: service,
+        custody: |publication|::custody_package(bufs.input.machines[0].package_key),
+        ..
+    };
+    bufs.input.interfaces.schema_count = 2;
     bufs.input.machines[1].block_count = 1;
+    require_ok(!|canon|::bind_installed_policy(@mutable bufs.input, 0, 1, 1, 2));
+    bufs.input.interfaces.entries[0].schema_index = 1;
     require_ok(|canon|::bind_installed_policy(@mutable bufs.input, 0, 1, 1, 2));
     require_ok(!|canon|::bind_installed_policy(@mutable bufs.input, 0, 1, 1, 2));
     require_ok(bufs.input.interfaces.calling.instances[0].declaration == 2 && bufs.input.interfaces.calling.instances[0].machine_id == 2);
     let installed: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(installed.ok && native_entry(bufs, installed.written));
+    bufs.input.interfaces.entries[0].schema_index = 0;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.interfaces.entries[0].schema_index = 1;
     require_ok(!|interfaces|::policy_member(@bufs.input.interfaces, 1, 1));
     require_ok(|interfaces|::policy_member(@bufs.input.interfaces, 2, 1));
     require_ok(|interfaces|::policy_member(@bufs.input.interfaces, 3, 1));
     require_ok(!|interfaces|::policy_member(@bufs.input.interfaces, 4, 1));
-    require_ok(|interfaces|::policy_schema(@bufs.input.interfaces, 3, 1) == 1);
-    bufs.input.interfaces.schemas[0].policy.end = 4;
+    require_ok(|interfaces|::policy_entry(@bufs.input.interfaces, 3, 1) == 1);
+    bufs.input.interfaces.entries[0].policy.end = 4;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
-    bufs.input.interfaces.schemas[0].policy.selected = 4;
+    bufs.input.interfaces.entries[0].policy.selected = 4;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
-    bufs.input.interfaces.schemas[0].policy.selected = 2;
-    bufs.input.interfaces.schemas[0].policy.end = 3;
-    bufs.input.interfaces.schemas[0].policy.base = 0;
+    bufs.input.interfaces.entries[0].policy.selected = 2;
+    bufs.input.interfaces.entries[0].policy.end = 3;
+    bufs.input.interfaces.entries[0].policy.base = 0;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
-    bufs.input.interfaces.schemas[0].policy.base = 1;
+    bufs.input.interfaces.entries[0].policy.base = 1;
     bufs.input.interfaces.calling.signatures[1] = physical;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     bufs.input.interfaces.calling.signatures[1] = storage;
-    bufs.input.interfaces.schemas[0].policy_callable.start = declaration.start;
+    bufs.input.interfaces.schemas[1].policy_callable.start = declaration.start;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
-    bufs.input.interfaces.schemas[0].policy_callable.start = declaration.start +| 31;
-    bufs.input.interfaces.schemas[0].policy_declaration.len = 9;
+    bufs.input.interfaces.schemas[1].policy_callable.start = declaration.start +| 31;
+    bufs.input.interfaces.schemas[1].policy_declaration.len = 9;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
-    bufs.input.interfaces.schemas[0].policy_declaration.len = 8;
+    bufs.input.interfaces.schemas[1].policy_declaration.len = 8;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
-    bufs.input.interfaces.schemas[0].policy_declaration = declaration;
+    bufs.input.interfaces.schemas[1].policy_declaration = declaration;
     bufs.input.interfaces.calling.instances[0].machine_id = 1;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
 }
