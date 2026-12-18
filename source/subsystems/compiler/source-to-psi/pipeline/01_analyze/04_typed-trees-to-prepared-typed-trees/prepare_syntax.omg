@@ -3095,25 +3095,26 @@ machine prepare_call_expression(
     let declared_boundary: u32 = |tside|::boundary_signature(typed, callee_sym);
     transition {
         callee_sym == |rside|::SYMBOL_NONE -> {},
-        |rside|::layout_builtin(resolved, callee_sym) -> {
+        |rside|::layout_builtin(resolved, callee_sym) || |rside|::root_builtin_named(resolved, callee_sym, "address_of") -> {
             let symbol: u64 = callee_sym as u64;
-            let alignment: bool = symbol > 0 && symbol <= resolved.symbol_name.length && |rside|::name_equals(
-                @resolved.names,
-                resolved.symbol_name[symbol - 1],
-                "align_of"
-            );
-            let location: bool = alignment && call_value.machine_arguments.count == 0 && call_value.arity == 1;
+            let alignment: bool = |rside|::root_builtin_named(resolved, callee_sym, "align_of");
+            let address_query: bool = |rside|::root_builtin_named(resolved, callee_sym, "address_of");
+            let location: bool = (alignment || address_query) && call_value.machine_arguments.count == 0 && call_value.arity == 1;
+            let result: u32 = match address_query {
+                true -> |tside|::TYPE_ADDRESS,
+                false -> |tside|::TYPE_U64
+            };
             match {
                 symbol == 0 || symbol > resolved.symbol_name.length ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, span_start, span_end, callee_sym),
-                (!location && call_value.machine_arguments.count != 1) || call_value.lifetime_count != 0 || call_value.evidence_count != 0 ->
+                (address_query && !location) || (!location && call_value.machine_arguments.count != 1) || call_value.lifetime_count != 0 || call_value.evidence_count != 0 ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, callee_sym),
                 !location && call_value.arity != 0 ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, callee_sym),
-                (!location && !layout_operand(tables, resolved, typed, call_value)) || typed.expr_types[expr_slot] != |tside|::TYPE_U64 || !permits_call_wait(typed, caller, callee_sym, call_value.operational_acknowledgement, false) ->
+                (!location && !layout_operand(tables, resolved, typed, call_value)) || typed.expr_types[expr_slot] != result || !permits_call_wait(typed, caller, callee_sym, call_value.operational_acknowledgement, false) ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, callee_sym),
                 location -> {
-                    prepared.calls[expr_slot].target = |pside|::CallTarget::StorageAlignment;
+                    prepared.calls[expr_slot].target = |pside|::CallTarget::StorageLocation { address_query: address_query };
                 },
                 _ -> {
                     prepared.calls[expr_slot].target = |pside|::CallTarget::Layout {

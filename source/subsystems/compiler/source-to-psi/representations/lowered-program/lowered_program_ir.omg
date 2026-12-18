@@ -126,6 +126,8 @@ public const OP_ALIGN_OF: u8 = 51u8;
 public const OP_ATOMIC_OP: u8 = 52u8;
 // align_of(value). arg_a identifies the place or reference SSA operand.
 public const OP_STORAGE_ALIGNMENT: u8 = 53u8;
+// address_of(reference). arg_a names the checked loan, never a raw address.
+public const OP_STORAGE_ADDRESS: u8 = 54u8;
 
 public const ATOMIC_OP_LOAD: u32 = 1u32;
 public const ATOMIC_OP_STORE: u32 = 2u32;

@@ -1706,6 +1706,37 @@ public machine test_layout_queries_retain_their_checked_type_operands()
     require_ok(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::ResolveRefused);
 }
 
+public machine test_address_observes_the_borrowed_referent()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "machine location(p: @u32) -> address { address_of(p) } machine main() crashes? Trap { let x: u32 = 7u32; let a: address = location(@x); let b: address = address_of(@x); transition a == b { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let query: |lpir|::LoweredInst = workspace.lowered.insts[2];
+    require_ok(query.op == |lpir|::OP_STORAGE_ADDRESS && query.type_id != |envelope|::STAGE03_TYPE_U64 && query.arg_a == 2);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+    |verify|::verify_published_envelope(@bytes[..result.written]);
+    // One parameter place and one caller cell. The second query
+    // must observe the same local passed to location, even for a let.
+    require_ok(publication.publication.input.structural_place_count == 2);
+    require_ok(publication.publication.input.struct_arg_count == 3);
+    require_ok(publication.publication.input.struct_args[1].place_id == publication.publication.input.struct_args[2].place_id);
+    let repeated: @[u8] = "machine main() crashes? Trap { mutable x: u32 = 1u32; let a: address = address_of(@mutable x); x = 2u32; let b: address = address_of(@x); transition a == b { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(repeated, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
+    let projected: @[u8] = "data Pair [copy] { x: u32; y: u32; } machine main() { let p: Pair = Pair { x: 1u32, y: 2u32 }; let a: address = address_of(@p.y); }";
+    require_ok(|envelope|::parse_through_check_text(projected, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
+    let raw: @[u8] = "machine main() { let x: u32 = 7u32; let a: address = address_of(x); }";
+    require_ok(|envelope|::parse_through_check_text(raw, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let shadow: @[u8] = "machine address_of(x: u64) -> u64 { x } machine main() { let n: u64 = address_of(4u64); }";
+    require_ok(|envelope|::parse_through_check_text(shadow, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+}
+
 public machine test_alignment_observes_the_selected_location()
     satisfies ResolvePipelineTests::run
     crashes? Trap

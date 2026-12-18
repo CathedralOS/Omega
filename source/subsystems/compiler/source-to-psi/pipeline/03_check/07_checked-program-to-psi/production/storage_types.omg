@@ -69,8 +69,8 @@ public machine scalar_type_for_type_id(
         type_id == |typed_table|::TYPE_U8 -> |scalar_body|::unsigned_type(8u16),
         type_id == |typed_table|::TYPE_U16 -> |scalar_body|::unsigned_type(16u16),
         type_id == |typed_table|::TYPE_U32 -> |scalar_body|::unsigned_type(32u16),
-        type_id == |typed_table|::TYPE_U64 || type_id == |typed_table|::TYPE_USIZE || type_id == |typed_table|::TYPE_UNTYPED_INT ->
-            |scalar_body|::unsigned_type(64u16),
+        type_id == |typed_table|::TYPE_ADDRESS -> |scalar_body|::address_type(),
+        type_id == |typed_table|::TYPE_U64 || type_id == |typed_table|::TYPE_UNTYPED_INT -> |scalar_body|::unsigned_type(64u16),
         type_id == |typed_table|::TYPE_I8 -> |scalar_body|::signed_type(8u16),
         type_id == |typed_table|::TYPE_I16 -> |scalar_body|::signed_type(16u16),
         type_id == |typed_table|::TYPE_I32 -> |scalar_body|::signed_type(32u16),
