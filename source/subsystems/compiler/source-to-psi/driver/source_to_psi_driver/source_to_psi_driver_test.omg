@@ -97,6 +97,52 @@ machine run_request_phase_fixture(
 ) -> |request_phase|::RequestStagingOutcome
     reaches none
 {
+    let empty_parsed: [|parsed_files|::ParsedFileOccurrence; 0] = [];
+    let empty_retained: [bool; 0] = [];
+    mutable scratch_a: [u64; 0];
+    mutable scratch_b: [u64; 0];
+    mutable reach_seen: [bool; 0];
+    mutable admitted_groups: [|product_declarations|::AdmittedTestGroupRow; 0];
+    run_request_phase_fixture_core(
+        first_page,
+        author_in_build_scope,
+        slot_is_qualified,
+        second_target_address_bits,
+        duplicate_test_group,
+        include_required_import,
+        file_matches_metadata,
+        layout_target_id,
+        valid_core_magic,
+        false,
+        @empty_parsed[..],
+        @empty_retained[..],
+        @mutable scratch_a[..],
+        @mutable scratch_b[..],
+        @mutable reach_seen[..],
+        @mutable admitted_groups[..]
+    )
+}
+
+machine run_request_phase_fixture_core(
+    first_page: u64,
+    author_in_build_scope: bool,
+    slot_is_qualified: bool,
+    second_target_address_bits: u64,
+    duplicate_test_group: bool,
+    include_required_import: bool,
+    file_matches_metadata: bool,
+    layout_target_id: u64,
+    valid_core_magic: bool,
+    use_into: bool,
+    parsed_override: @[|parsed_files|::ParsedFileOccurrence],
+    retained_override: @[bool],
+    u64_scratch_a: @mutable [u64],
+    u64_scratch_b: @mutable [u64],
+    reach_seen: @mutable [bool],
+    admitted_groups: @mutable [|product_declarations|::AdmittedTestGroupRow]
+) -> |request_phase|::RequestStagingOutcome
+    reaches none
+{
     let occurrence_key: |authored_requests|::OccurrenceKey = |authored_requests|::OccurrenceKey { source_id: 1u64, span_start: 16u64, span_end: 48u64 };
     let primary_slot: |source_targets|::SourceEntrySlotDescriptor = |source_targets|::SourceEntrySlotDescriptor {
         owner_id: 100u64,
@@ -140,10 +186,18 @@ machine run_request_phase_fixture(
     };
     product_roots.direct_bindings[0u64] = |entry_roots|::EntryRootBinding { slot_id: 200u64, implementation_symbol: entry_symbol };
 
+    let batch_files: u64 = match use_into {
+        true -> retained_override.length,
+        false -> 2u64
+    };
+    let expected_files: u64 = match use_into {
+        true -> parsed_override.length,
+        false -> 2u64
+    };
     let summary: |request_phase|::RequestAdmissionSummary = |request_phase|::RequestAdmissionSummary {
         first_page: first_page,
         page_count: 4u64,
-        batch_file_count: 2u64,
+        batch_file_count: batch_files,
         worker_count: 2u64,
         request_operation_kind: |authored_requests|::OPERATION_PROVIDER_SELECTION,
         has_application_operand: true,
@@ -170,7 +224,7 @@ machine run_request_phase_fixture(
         activation_purpose: |source_activation|::PURPOSE_PRODUCT,
         build_helper_identity_id: 11u64,
         require_retained_snapshot: true,
-        expected_selected_files: 2u64,
+        expected_selected_files: expected_files,
         primary_layout_profile: 1u64,
         layout_checks_subject: true,
         need_full_core_header: false,
@@ -320,40 +374,82 @@ machine run_request_phase_fixture(
         false -> @import_links_ok[..]
     };
 
-    |request_phase|::admit_request_and_stage_sources(
-        summary,
-        @occurrences[..],
-        @declared[..],
-        @targets[..],
-        @slot_bindings[..],
-        @input[..],
-        @files[..],
-        @traits[..],
-        @requirements[..],
-        @target_policies[..],
-        @exported_machines[..],
-        @inspection_candidates[..],
-        @declared_ops[..],
-        @executed_ops[..],
-        @formations[..],
-        @audit_events[..],
-        selected_test_events,
-        @reach_nodes[..],
-        @empty_parents[..],
-        @pending_counts[..],
-        selected_links,
-        @required_decls[..],
-        @snapshots[..],
-        @parsed[..],
-        @retained_flags[..],
-        @layout_bindings[..],
-        @layout_providers[..],
-        @layout_providers[..],
-        @empty_claimed_native[..],
-        @layout_flags[..],
-        @checked_targets[..],
-        @core_header[..]
-    )
+    match use_into {
+        true ->
+            |entry|::admit_request_and_stage_sources_into(
+                summary,
+                @occurrences[..],
+                @declared[..],
+                @targets[..],
+                @slot_bindings[..],
+                @input[..],
+                @files[..],
+                @traits[..],
+                @requirements[..],
+                @target_policies[..],
+                @exported_machines[..],
+                @inspection_candidates[..],
+                @declared_ops[..],
+                @executed_ops[..],
+                @formations[..],
+                @audit_events[..],
+                selected_test_events,
+                @reach_nodes[..],
+                @empty_parents[..],
+                @pending_counts[..],
+                selected_links,
+                @required_decls[..],
+                @snapshots[..],
+                parsed_override,
+                retained_override,
+                @layout_bindings[..],
+                @layout_providers[..],
+                @layout_providers[..],
+                @empty_claimed_native[..],
+                @layout_flags[..],
+                @checked_targets[..],
+                @core_header[..],
+                u64_scratch_a,
+                u64_scratch_b,
+                reach_seen,
+                admitted_groups
+            ),
+        false ->
+            |request_phase|::admit_request_and_stage_sources(
+                summary,
+                @occurrences[..],
+                @declared[..],
+                @targets[..],
+                @slot_bindings[..],
+                @input[..],
+                @files[..],
+                @traits[..],
+                @requirements[..],
+                @target_policies[..],
+                @exported_machines[..],
+                @inspection_candidates[..],
+                @declared_ops[..],
+                @executed_ops[..],
+                @formations[..],
+                @audit_events[..],
+                selected_test_events,
+                @reach_nodes[..],
+                @empty_parents[..],
+                @pending_counts[..],
+                selected_links,
+                @required_decls[..],
+                @snapshots[..],
+                @parsed[..],
+                @retained_flags[..],
+                @layout_bindings[..],
+                @layout_providers[..],
+                @layout_providers[..],
+                @empty_claimed_native[..],
+                @layout_flags[..],
+                @checked_targets[..],
+                @core_header[..]
+            )
+    }
 }
 
 machine run_policy_phase_fixture(
@@ -368,6 +464,47 @@ machine run_policy_phase_fixture(
     grant_subject_kind: u8,
     exclusion_author_valid: bool,
     resolved_retained_identity_id: u64
+) -> |policy_phase|::ProviderPolicyOutcome
+    reaches none
+{
+    let empty_defaults: [|provider_settlement|::ProviderSelectionDescriptor; 0] = [];
+    mutable selected_scratch: [bool; 0];
+    mutable predicted_scratch: [|provider_settlement|::ChosenDefaultLayoutRow; 0];
+    run_policy_phase_fixture_core(
+        conflicting_defaults,
+        duplicate_root_binding,
+        provider_in_context,
+        duplicate_choice_candidate,
+        settlement_every_target_walked,
+        conflicting_native_binding,
+        foreign_may_suspend,
+        carrier_has_cleanup,
+        grant_subject_kind,
+        exclusion_author_valid,
+        resolved_retained_identity_id,
+        false,
+        @empty_defaults[..],
+        @mutable selected_scratch[..],
+        @mutable predicted_scratch[..]
+    )
+}
+
+machine run_policy_phase_fixture_core(
+    conflicting_defaults: bool,
+    duplicate_root_binding: bool,
+    provider_in_context: bool,
+    duplicate_choice_candidate: bool,
+    settlement_every_target_walked: bool,
+    conflicting_native_binding: bool,
+    foreign_may_suspend: bool,
+    carrier_has_cleanup: bool,
+    grant_subject_kind: u8,
+    exclusion_author_valid: bool,
+    resolved_retained_identity_id: u64,
+    use_into: bool,
+    default_providers_override: @[|provider_settlement|::ProviderSelectionDescriptor],
+    selected_defaults_scratch: @mutable [bool],
+    predicted_rows: @mutable [|provider_settlement|::ChosenDefaultLayoutRow]
 ) -> |policy_phase|::ProviderPolicyOutcome
     reaches none
 {
@@ -699,52 +836,104 @@ machine run_policy_phase_fixture(
         false -> @exec_native_ok[..]
     };
 
-    |policy_phase|::settle_providers_bindings_and_policy(
-        summary,
-        @default_statements[..],
-        selected_root_reqs,
-        @empty_root_cands[..],
-        @empty_impl_rows[..],
-        @empty_coords[..],
-        @empty_coords[..],
-        @declared_prov_reqs[..],
-        @sel_occs[..],
-        @stage_roots[..],
-        @stage_roots[..],
-        @scope_rows[..],
-        @empty_sel_rows[..],
-        @empty_sel_rows[..],
-        @empty_u64[..],
-        @avail_slots[..],
-        selected_cands,
-        @empty_u64[..],
-        @settlement_reached[..],
-        @settlement_reqs[..],
-        @empty_settlement_prov[..],
-        @empty_native_slots[..],
-        @settlement_default[..],
-        @prepared_layouts[..],
-        @decl_native[..],
-        selected_exec_native,
-        @stage_roots[..],
-        @staged_files[..],
-        @policy_sources[..],
-        @empty_u64[..],
-        @attached_ids[..],
-        @export_cands[..],
-        @crash_causes[..],
-        @carrier_nodes[..],
-        @grant_targets[..],
-        @enum_occs[..],
-        @enum_events[..],
-        @empty_service_cands[..],
-        @empty_service_events[..],
-        @ambient_files[..],
-        @anchor_spans[..],
-        @ambient_files[..],
-        @left_usage[..],
-        @right_usage[..]
-    )
+    match use_into {
+        true ->
+            |entry|::settle_providers_bindings_and_policy_into(
+                summary,
+                @default_statements[..],
+                selected_root_reqs,
+                @empty_root_cands[..],
+                @empty_impl_rows[..],
+                @empty_coords[..],
+                @empty_coords[..],
+                @declared_prov_reqs[..],
+                @sel_occs[..],
+                @stage_roots[..],
+                @stage_roots[..],
+                @scope_rows[..],
+                @empty_sel_rows[..],
+                @empty_sel_rows[..],
+                @empty_u64[..],
+                @avail_slots[..],
+                selected_cands,
+                @empty_u64[..],
+                @settlement_reached[..],
+                @settlement_reqs[..],
+                @empty_settlement_prov[..],
+                @empty_native_slots[..],
+                default_providers_override,
+                @prepared_layouts[..],
+                @decl_native[..],
+                selected_exec_native,
+                @stage_roots[..],
+                @staged_files[..],
+                @policy_sources[..],
+                @empty_u64[..],
+                @attached_ids[..],
+                @export_cands[..],
+                @crash_causes[..],
+                @carrier_nodes[..],
+                @grant_targets[..],
+                @enum_occs[..],
+                @enum_events[..],
+                @empty_service_cands[..],
+                @empty_service_events[..],
+                @ambient_files[..],
+                @anchor_spans[..],
+                @ambient_files[..],
+                @left_usage[..],
+                @right_usage[..],
+                selected_defaults_scratch,
+                predicted_rows
+            ),
+        false ->
+            |policy_phase|::settle_providers_bindings_and_policy(
+                summary,
+                @default_statements[..],
+                selected_root_reqs,
+                @empty_root_cands[..],
+                @empty_impl_rows[..],
+                @empty_coords[..],
+                @empty_coords[..],
+                @declared_prov_reqs[..],
+                @sel_occs[..],
+                @stage_roots[..],
+                @stage_roots[..],
+                @scope_rows[..],
+                @empty_sel_rows[..],
+                @empty_sel_rows[..],
+                @empty_u64[..],
+                @avail_slots[..],
+                selected_cands,
+                @empty_u64[..],
+                @settlement_reached[..],
+                @settlement_reqs[..],
+                @empty_settlement_prov[..],
+                @empty_native_slots[..],
+                @settlement_default[..],
+                @prepared_layouts[..],
+                @decl_native[..],
+                selected_exec_native,
+                @stage_roots[..],
+                @staged_files[..],
+                @policy_sources[..],
+                @empty_u64[..],
+                @attached_ids[..],
+                @export_cands[..],
+                @crash_causes[..],
+                @carrier_nodes[..],
+                @grant_targets[..],
+                @enum_occs[..],
+                @enum_events[..],
+                @empty_service_cands[..],
+                @empty_service_events[..],
+                @ambient_files[..],
+                @anchor_spans[..],
+                @ambient_files[..],
+                @left_usage[..],
+                @right_usage[..]
+            )
+    }
 }
 
 machine build_subject_files(
@@ -776,6 +965,52 @@ machine run_compile_phase_fixture(
     rewrite_span_start: u64,
     filter_start: u64,
     handoff_app_source_present: bool
+) -> |compile_phase|::CompileHandoffOutcome
+    reaches none
+{
+    let empty_nodes: [|rewrite_analysis|::MachineEffectNode; 0] = [];
+    let empty_edges: [|rewrite_analysis|::CallEdge; 0] = [];
+    let empty_adv: [|advisories|::AdvisoryEntry; 0] = [];
+    let empty_spans: [u64; 0] = [];
+    mutable resolved_edges: [|compile_product|::ResolvedDependencyEdge; 0];
+    mutable u64_scratch: [u64; 0];
+    mutable effect_scratch: [|rewrite_analysis|::MachineEffectNode; 0];
+    mutable advisory_scratch: [|advisories|::AdvisoryEntry; 0];
+    run_compile_phase_fixture_core(
+        has_build_subject_package,
+        confirm_work_kind,
+        initial_judgment_accepted,
+        rewrite_span_start,
+        filter_start,
+        handoff_app_source_present,
+        false,
+        @empty_nodes[..],
+        @empty_edges[..],
+        @empty_adv[..],
+        @empty_spans[..],
+        @mutable resolved_edges[..],
+        @mutable u64_scratch[..],
+        @mutable effect_scratch[..],
+        @mutable advisory_scratch[..]
+    )
+}
+
+machine run_compile_phase_fixture_core(
+    has_build_subject_package: bool,
+    confirm_work_kind: u64,
+    initial_judgment_accepted: bool,
+    rewrite_span_start: u64,
+    filter_start: u64,
+    handoff_app_source_present: bool,
+    use_into: bool,
+    effect_nodes_override: @[|rewrite_analysis|::MachineEffectNode],
+    call_edges_override: @[|rewrite_analysis|::CallEdge],
+    incoming_advisories_override: @[|advisories|::AdvisoryEntry],
+    deferred_spans_override: @[u64],
+    resolved_edges: @mutable [|compile_product|::ResolvedDependencyEdge],
+    u64_scratch: @mutable [u64],
+    effect_nodes_scratch: @mutable [|rewrite_analysis|::MachineEffectNode],
+    advisory_entries: @mutable [|advisories|::AdvisoryEntry]
 ) -> |compile_phase|::CompileHandoffOutcome
     reaches none
 {
@@ -958,46 +1193,94 @@ machine run_compile_phase_fixture(
         @mutable visited_specs[..],
         @mutable closure[..]
     );
-    |compile_phase|::orchestrate_compile_judge_and_handoff(
-        summary,
-        @calling_targets[..],
-        @build_files[..],
-        "build.omg<build-prelude>",
-        @build_selection,
-        @build_overrides[..],
-        @empty_build_choices[..],
-        @override_ids[..],
-        @empty_u64[..],
-        @frontier_sources[..],
-        @review_supplies[..],
-        @review_reqs[..],
-        @roster_symbols[..],
-        @exported_symbols[..],
-        @empty_edges[..],
-        @empty_u64[..],
-        @empty_spans[..],
-        @empty_u64[..],
-        @partitions[..],
-        @pending_one[..],
-        @pending_one[..],
-        @empty_u64[..],
-        @rewrite_edits[..],
-        @effect_nodes[..],
-        @call_edges[..],
-        @incoming_advisories[..],
-        @deferred_spans[..],
-        @completed_spans[..],
-        "UnitMorefastLost",
-        @available_groups[..],
-        @available_tags[..],
-        @filters[..],
-        @subjects[..],
-        selection,
-        @closure[..],
-        @empty_handoff[..],
-        @handoff_defaults[..],
-        @build_paths[..]
-    )
+    match use_into {
+        true ->
+            |entry|::orchestrate_compile_judge_and_handoff_into(
+                summary,
+                @calling_targets[..],
+                @build_files[..],
+                "build.omg<build-prelude>",
+                @build_selection,
+                @build_overrides[..],
+                @empty_build_choices[..],
+                @override_ids[..],
+                @empty_u64[..],
+                @frontier_sources[..],
+                @review_supplies[..],
+                @review_reqs[..],
+                @roster_symbols[..],
+                @exported_symbols[..],
+                @empty_edges[..],
+                @empty_u64[..],
+                @empty_spans[..],
+                @empty_u64[..],
+                @partitions[..],
+                @pending_one[..],
+                @pending_one[..],
+                @empty_u64[..],
+                @rewrite_edits[..],
+                effect_nodes_override,
+                call_edges_override,
+                incoming_advisories_override,
+                deferred_spans_override,
+                @completed_spans[..],
+                "UnitMorefastLost",
+                @available_groups[..],
+                @available_tags[..],
+                @filters[..],
+                @subjects[..],
+                selection,
+                @closure[..],
+                @empty_handoff[..],
+                @handoff_defaults[..],
+                @build_paths[..],
+                resolved_edges,
+                u64_scratch,
+                effect_nodes_scratch,
+                advisory_entries
+            ),
+        false ->
+            |compile_phase|::orchestrate_compile_judge_and_handoff(
+                summary,
+                @calling_targets[..],
+                @build_files[..],
+                "build.omg<build-prelude>",
+                @build_selection,
+                @build_overrides[..],
+                @empty_build_choices[..],
+                @override_ids[..],
+                @empty_u64[..],
+                @frontier_sources[..],
+                @review_supplies[..],
+                @review_reqs[..],
+                @roster_symbols[..],
+                @exported_symbols[..],
+                @empty_edges[..],
+                @empty_u64[..],
+                @empty_spans[..],
+                @empty_u64[..],
+                @partitions[..],
+                @pending_one[..],
+                @pending_one[..],
+                @empty_u64[..],
+                @rewrite_edits[..],
+                @effect_nodes[..],
+                @call_edges[..],
+                @incoming_advisories[..],
+                @deferred_spans[..],
+                @completed_spans[..],
+                "UnitMorefastLost",
+                @available_groups[..],
+                @available_tags[..],
+                @filters[..],
+                @subjects[..],
+                selection,
+                @closure[..],
+                @empty_handoff[..],
+                @handoff_defaults[..],
+                @build_paths[..]
+            )
+    }
 }
 
 public machine test_phase1_request_admission_targets_roster_and_staging()
@@ -1686,4 +1969,355 @@ public machine test_source_to_psi_driver_entrypoints_wiring()
     require_ok(!|driver|::product_lowering_step_complete(step_err));
     require_ok(|driver|::admit_product_dependency_action(0u64, false, 0u64) == |compile_product|::DEPENDENCY_USE_ACTION_SKIP);
     require_ok(|driver|::admit_product_dependency_action(1u64, false, 0u64) == |compile_product|::DEPENDENCY_USE_ACTION_CHECK_DEFAULT);
+}
+
+machine init_wide_parsed_files_step(
+    buf: @mutable [|parsed_files|::ParsedFileOccurrence],
+    idx: u64
+)
+    reaches none
+    requires idx <= buf.length, buf.length <= 1000u64
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            let sid: u64 = idx + 1u64;
+            buf[idx] = |parsed_files|::ParsedFileOccurrence {
+                source_id: sid,
+                matches_selected_metadata: true,
+                has_package_identity: true,
+                package_rank: 1u64,
+                logical_name_rank: sid,
+                path_rank: sid
+            };
+            init_wide_parsed_files_step(buf, idx + 1u64)
+        }
+    }
+}
+
+machine init_wide_default_providers_step(
+    buf: @mutable [|provider_settlement|::ProviderSelectionDescriptor],
+    idx: u64
+)
+    reaches none
+    requires idx <= buf.length, buf.length <= 1000u64
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = match idx == 0u64 {
+                true ->
+                    |provider_settlement|::ProviderSelectionDescriptor {
+                        selection_id: 400u64,
+                        target_id: 1u64,
+                        subject_kind: |provider_settlement|::SUBJECT_BOUNDARY_TRAIT,
+                        primary_slot_id: 20u64,
+                        provider_symbol_id: 30u64,
+                        members: |provider_settlement|::RequirementSpan { start: 0u64, end: 1u64 },
+                        body: |provider_settlement|::RequirementSpan { start: 0u64, end: 0u64 }
+                    },
+                false ->
+                    |provider_settlement|::ProviderSelectionDescriptor {
+                        selection_id: 500u64 + idx,
+                        target_id: 1u64,
+                        subject_kind: |provider_settlement|::SUBJECT_BOUNDARY_TRAIT,
+                        primary_slot_id: 2000u64 + idx,
+                        provider_symbol_id: 3000u64 + idx,
+                        members: |provider_settlement|::RequirementSpan { start: 0u64, end: 0u64 },
+                        body: |provider_settlement|::RequirementSpan { start: 0u64, end: 0u64 }
+                    }
+            };
+            init_wide_default_providers_step(buf, idx + 1u64)
+        }
+    }
+}
+
+machine init_wide_advisories_step(
+    buf: @mutable [|advisories|::AdvisoryEntry],
+    idx: u64
+)
+    reaches none
+    requires idx <= buf.length, buf.length <= 1000u64
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = |advisories|::AdvisoryEntry {
+                key: |advisories|::AdvisoryKey { path_rank: 2u64 + idx, byte_offset: 30u64, source_rank: 1u64 },
+                alias_id: 2u64 + idx,
+                flag_satisfied: false
+            };
+            init_wide_advisories_step(buf, idx + 1u64)
+        }
+    }
+}
+
+machine init_wide_deferred_spans_step(
+    buf: @mutable [u64],
+    idx: u64
+)
+    reaches none
+    requires idx <= buf.length, buf.length <= 1000u64
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = 100u64 + (idx * 10u64);
+            init_wide_deferred_spans_step(buf, idx + 1u64)
+        }
+    }
+}
+
+public machine test_phase1_request_staging_into_exceeds_16_and_fails_closed()
+    satisfies SourceToPsiDriverTests::run
+    crashes? Trap
+{
+    // Phase 1: 20 parsed files and 20 batch-retained flags (> legacy 16-entry stack cap).
+    mutable parsed_20: [|parsed_files|::ParsedFileOccurrence; 20];
+    init_wide_parsed_files_step(@mutable parsed_20[..], 0u64);
+    let retained_20: [bool; 20] = [
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false
+    ];
+    mutable req_a_24: [u64; 24];
+    mutable req_b_24: [u64; 24];
+    mutable reach_seen_24: [bool; 24];
+    mutable groups_24: [|product_declarations|::AdmittedTestGroupRow; 24];
+    let req_ok: |request_phase|::RequestStagingOutcome = run_request_phase_fixture_core(
+        1u64,
+        true,
+        true,
+        64u64,
+        false,
+        true,
+        true,
+        1u64,
+        true,
+        true,
+        @parsed_20[..],
+        @retained_20[..],
+        @mutable req_a_24[..],
+        @mutable req_b_24[..],
+        @mutable reach_seen_24[..],
+        @mutable groups_24[..]
+    );
+    require_ok(req_ok.status == |request_phase|::REQUEST_STAGE_OK && req_ok.staged_file_count == 20u64);
+
+    // Phase 1 negative twins: undersized u64_scratch_a (paging) and undersized u64_scratch_b (parsed files) fail closed.
+    mutable req_a_16: [u64; 16];
+    let req_small_a: |request_phase|::RequestStagingOutcome = run_request_phase_fixture_core(
+        1u64,
+        true,
+        true,
+        64u64,
+        false,
+        true,
+        true,
+        1u64,
+        true,
+        true,
+        @parsed_20[..],
+        @retained_20[..],
+        @mutable req_a_16[..],
+        @mutable req_b_24[..],
+        @mutable reach_seen_24[..],
+        @mutable groups_24[..]
+    );
+    require_ok(req_small_a.status == |request_phase|::REQUEST_STAGE_ERR_PAGING);
+
+    mutable req_b_16: [u64; 16];
+    let req_small_b: |request_phase|::RequestStagingOutcome = run_request_phase_fixture_core(
+        1u64,
+        true,
+        true,
+        64u64,
+        false,
+        true,
+        true,
+        1u64,
+        true,
+        true,
+        @parsed_20[..],
+        @retained_20[..],
+        @mutable req_a_24[..],
+        @mutable req_b_16[..],
+        @mutable reach_seen_24[..],
+        @mutable groups_24[..]
+    );
+    require_ok(req_small_b.status == |request_phase|::REQUEST_STAGE_ERR_PARSED_FILES);
+}
+
+public machine test_phase2_providers_policy_into_exceeds_16_and_fails_closed()
+    satisfies SourceToPsiDriverTests::run
+    crashes? Trap
+{
+    // Phase 2: 20 default providers (> legacy 16-entry settlement scratch cap).
+    mutable defaults_20: [|provider_settlement|::ProviderSelectionDescriptor; 20];
+    init_wide_default_providers_step(@mutable defaults_20[..], 0u64);
+    mutable sel_defaults_24: [bool; 24];
+    mutable pred_rows_24: [|provider_settlement|::ChosenDefaultLayoutRow; 24];
+    let pol_ok: |policy_phase|::ProviderPolicyOutcome = run_policy_phase_fixture_core(
+        false,
+        false,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false,
+        |root_grants|::SUBJECT_KIND_CONFORMANCE,
+        true,
+        10u64,
+        true,
+        @defaults_20[..],
+        @mutable sel_defaults_24[..],
+        @mutable pred_rows_24[..]
+    );
+    require_ok(pol_ok.status == |policy_phase|::PROVIDER_POLICY_OK);
+
+    // Phase 2 negative twin: undersized 16-slot selected_defaults_scratch fails closed.
+    mutable sel_defaults_16: [bool; 16];
+    let pol_small: |policy_phase|::ProviderPolicyOutcome = run_policy_phase_fixture_core(
+        false,
+        false,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false,
+        |root_grants|::SUBJECT_KIND_CONFORMANCE,
+        true,
+        10u64,
+        true,
+        @defaults_20[..],
+        @mutable sel_defaults_16[..],
+        @mutable pred_rows_24[..]
+    );
+    require_ok(pol_small.status == |policy_phase|::PROVIDER_POLICY_ERR_PROVIDER_SETTLEMENT);
+}
+
+public machine test_phase3_compile_handoff_into_exceeds_8_and_16_and_fails_closed()
+    satisfies SourceToPsiDriverTests::run
+    crashes? Trap
+{
+    // Phase 3: 12 effect nodes (edge 0 -> 11 propagates suspend past legacy index 7),
+    // 18 incoming advisories (19 total > legacy 16), and 20 deferred spans (19 remaining > legacy 16).
+    mutable effect_12: [|rewrite_analysis|::MachineEffectNode; 12];
+    effect_12[0u64] = |rewrite_analysis|::MachineEffectNode { rewritable: true, .. };
+    effect_12[11u64] = |rewrite_analysis|::MachineEffectNode { rewritable: true, may_suspend: true, .. };
+    let edges_12: [|rewrite_analysis|::CallEdge; 1] = [|rewrite_analysis|::CallEdge { caller: 0u64, callee: 11u64, unresolved: false }];
+    mutable advisories_18: [|advisories|::AdvisoryEntry; 18];
+    init_wide_advisories_step(@mutable advisories_18[..], 0u64);
+    mutable deferred_20: [u64; 20];
+    init_wide_deferred_spans_step(@mutable deferred_20[..], 0u64);
+
+    mutable res_edges_24: [|compile_product|::ResolvedDependencyEdge; 24];
+    mutable cmp_u64_24: [u64; 24];
+    mutable effect_scratch_16: [|rewrite_analysis|::MachineEffectNode; 16];
+    mutable adv_scratch_24: [|advisories|::AdvisoryEntry; 24];
+    let cmp_ok: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture_core(
+        true,
+        |compile_product|::PROVIDER_WORK_COMPLETE,
+        true,
+        10u64,
+        0u64,
+        true,
+        true,
+        @effect_12[..],
+        @edges_12[..],
+        @advisories_18[..],
+        @deferred_20[..],
+        @mutable res_edges_24[..],
+        @mutable cmp_u64_24[..],
+        @mutable effect_scratch_16[..],
+        @mutable adv_scratch_24[..]
+    );
+    require_ok(cmp_ok.status == |compile_phase|::COMPILE_HANDOFF_OK);
+    require_ok(cmp_ok.effect_propagated_suspend);
+    require_ok(cmp_ok.advisory_entry_count == 19u64);
+    require_ok(cmp_ok.remaining_deferred_span_count == 19u64);
+
+    // Phase 3 negative twins: undersized effect_nodes_scratch (8 < 12), u64_scratch (16 < 20), and advisory_entries (16 < 19) fail closed.
+    mutable effect_scratch_8: [|rewrite_analysis|::MachineEffectNode; 8];
+    let cmp_small_eff: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture_core(
+        true,
+        |compile_product|::PROVIDER_WORK_COMPLETE,
+        true,
+        10u64,
+        0u64,
+        true,
+        true,
+        @effect_12[..],
+        @edges_12[..],
+        @advisories_18[..],
+        @deferred_20[..],
+        @mutable res_edges_24[..],
+        @mutable cmp_u64_24[..],
+        @mutable effect_scratch_8[..],
+        @mutable adv_scratch_24[..]
+    );
+    require_ok(cmp_small_eff.status == |compile_phase|::COMPILE_HANDOFF_ERR_REWRITE_ANALYSIS && cmp_small_eff.detail_code == 3u64);
+
+    mutable cmp_u64_16: [u64; 16];
+    let cmp_small_spans: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture_core(
+        true,
+        |compile_product|::PROVIDER_WORK_COMPLETE,
+        true,
+        10u64,
+        0u64,
+        true,
+        true,
+        @effect_12[..],
+        @edges_12[..],
+        @advisories_18[..],
+        @deferred_20[..],
+        @mutable res_edges_24[..],
+        @mutable cmp_u64_16[..],
+        @mutable effect_scratch_16[..],
+        @mutable adv_scratch_24[..]
+    );
+    require_ok(cmp_small_spans.status == |compile_phase|::COMPILE_HANDOFF_ERR_ADVISORY_TABLE && cmp_small_spans.detail_code == 1u64);
+
+    mutable adv_scratch_16: [|advisories|::AdvisoryEntry; 16];
+    let cmp_small_adv: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture_core(
+        true,
+        |compile_product|::PROVIDER_WORK_COMPLETE,
+        true,
+        10u64,
+        0u64,
+        true,
+        true,
+        @effect_12[..],
+        @edges_12[..],
+        @advisories_18[..],
+        @deferred_20[..],
+        @mutable res_edges_24[..],
+        @mutable cmp_u64_24[..],
+        @mutable effect_scratch_16[..],
+        @mutable adv_scratch_16[..]
+    );
+    require_ok(cmp_small_adv.status == |compile_phase|::COMPILE_HANDOFF_ERR_ADVISORY_TABLE && cmp_small_adv.detail_code == 2u64);
 }

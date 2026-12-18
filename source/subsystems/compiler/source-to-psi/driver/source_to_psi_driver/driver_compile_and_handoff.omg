@@ -394,6 +394,106 @@ public machine orchestrate_compile_judge_and_handoff(
     requires 8u64 <= rewrite_effect_nodes.length
     reaches none
 {
+    mutable resolved_edges: [|compile_product|::ResolvedDependencyEdge; 16];
+    mutable u64_scratch: [u64; 32];
+    mutable effect_nodes_scratch: [|rewrite_analysis|::MachineEffectNode; 8];
+    mutable advisory_entries: [|advisories|::AdvisoryEntry; 16];
+    orchestrate_compile_judge_and_handoff_into(
+        summary,
+        build_calling_targets,
+        build_files,
+        build_bytes,
+        build_selection,
+        build_override_choices,
+        build_default_choices,
+        build_override_provider_ids,
+        build_default_provider_ids,
+        build_frontier_sources,
+        review_supplies,
+        review_requirements,
+        roster_selected_symbols,
+        exported_machine_symbols,
+        deferred_service_edges,
+        deferred_path_ids,
+        deferred_resolutions,
+        deferred_identities,
+        source_partitions,
+        initial_pending_batch,
+        all_pending_machines,
+        failing_witness_indices,
+        rewrite_edits,
+        @rewrite_effect_nodes[0u64..8u64],
+        rewrite_call_edges,
+        incoming_advisories,
+        deferred_advisory_spans,
+        completed_advisory_spans,
+        test_text,
+        test_groups,
+        test_tags,
+        test_selectors,
+        test_subjects,
+        test_selection,
+        test_closure,
+        handoff_overrides,
+        handoff_defaults,
+        sorted_handoff_build_paths,
+        @mutable resolved_edges[..],
+        @mutable u64_scratch[..],
+        @mutable effect_nodes_scratch[..],
+        @mutable advisory_entries[..]
+    )
+}
+
+// Caller-owned scratch-slice variant of `orchestrate_compile_judge_and_handoff`,
+// lifting the 8-effect-node, 16-edge/advisory/deferred-span, and 32-identity stack
+// caps, processing all `rewrite_effect_nodes` without truncating past index 7, and
+// failing closed when any caller scratch slice is undersized.
+public machine orchestrate_compile_judge_and_handoff_into(
+    summary: CompileHandoffSummary,
+    build_calling_targets: @[u64],
+    build_files: @[|custody|::SourceFile],
+    build_bytes: @[u8],
+    build_selection: @|sources|::SourceSelection,
+    build_override_choices: @[|compile_build|::BuildProviderChoice],
+    build_default_choices: @[|compile_build|::BuildProviderChoice],
+    build_override_provider_ids: @[u64],
+    build_default_provider_ids: @[u64],
+    build_frontier_sources: @[u64],
+    review_supplies: @[|compile_product|::ReviewNativeSupply],
+    review_requirements: @[|compile_product|::BoundaryRequirementRow],
+    roster_selected_symbols: @[u64],
+    exported_machine_symbols: @[u64],
+    deferred_service_edges: @[|compile_product|::DependencyServiceEdge],
+    deferred_path_ids: @[u64],
+    deferred_resolutions: @[|compile_product|::ServiceSpan],
+    deferred_identities: @[u64],
+    source_partitions: @[|resolve_and_type|::SourcePartitionEntry],
+    initial_pending_batch: @[|resolve_and_type|::PendingMachineRow],
+    all_pending_machines: @[|resolve_and_type|::PendingMachineRow],
+    failing_witness_indices: @[u64],
+    rewrite_edits: @[|rewrite_analysis|::EditDelta],
+    rewrite_effect_nodes: @[|rewrite_analysis|::MachineEffectNode],
+    rewrite_call_edges: @[|rewrite_analysis|::CallEdge],
+    incoming_advisories: @[|advisories|::AdvisoryEntry],
+    deferred_advisory_spans: @[u64],
+    completed_advisory_spans: @[u64],
+    test_text: @[u8],
+    test_groups: @[|roster|::Group],
+    test_tags: @[|roster|::Text],
+    test_selectors: @[|roster|::Selector],
+    test_subjects: @[|demands|::SubjectDeclarationMetadata],
+    test_selection: |demands|::DeclarationSelectionOutcome,
+    test_closure: @[|demands|::SymbolKey],
+    handoff_overrides: @[|package_handoff|::RetainedProviderEntry],
+    handoff_defaults: @[|package_handoff|::RetainedProviderEntry],
+    sorted_handoff_build_paths: @[u64],
+    resolved_edges: @mutable [|compile_product|::ResolvedDependencyEdge],
+    u64_scratch: @mutable [u64],
+    effect_nodes_scratch: @mutable [|rewrite_analysis|::MachineEffectNode],
+    advisory_entries: @mutable [|advisories|::AdvisoryEntry]
+) -> CompileHandoffOutcome
+    reaches none
+{
     let build_provider_status: u8 = |compile_build_entry|::validate_build_provider_production_inputs(
         summary.has_build_subject_package,
         build_calling_targets,
@@ -476,16 +576,14 @@ public machine orchestrate_compile_judge_and_handoff(
                                 summary.inspection_root_id,
                                 @mutable demanded_symbols
                             );
-                            mutable resolved_edges: [|compile_product|::ResolvedDependencyEdge; 16];
-                            mutable resolved_identities: [u64; 32];
                             let deferred_outcome: |compile_product|::DeferredResolutionOutcome = |compile_product|::resolve_deferred_services(
                                 summary.root_package_id,
                                 deferred_service_edges,
                                 deferred_path_ids,
                                 deferred_resolutions,
                                 deferred_identities,
-                                @mutable resolved_edges[..],
-                                @mutable resolved_identities[..]
+                                resolved_edges,
+                                u64_scratch
                             );
                             let deferred_ok: bool = (deferred_outcome.status in |compile_product|::DeferredResolutionStatus::Resolved) || (deferred_outcome.status in |compile_product|::DeferredResolutionStatus::Unchanged);
                             match !deferred_ok {
@@ -529,7 +627,10 @@ public machine orchestrate_compile_judge_and_handoff(
                                         confirmed_step,
                                         retained_review.supply_count,
                                         demanded_symbols.symbol_count,
-                                        deferred_outcome.resolved_edge_count
+                                        deferred_outcome.resolved_edge_count,
+                                        u64_scratch,
+                                        effect_nodes_scratch,
+                                        advisory_entries
                                     )
                             }
                         }
@@ -553,6 +654,24 @@ machine copy_deferred_spans(
         true -> {
             destination[copy_index] = source_spans[copy_index];
             copy_deferred_spans(source_spans, copy_index + 1u64, destination)
+        },
+        false -> {}
+    }
+}
+
+machine copy_effect_nodes(
+    source_nodes: @[|rewrite_analysis|::MachineEffectNode],
+    copy_index: u64,
+    destination: @mutable [|rewrite_analysis|::MachineEffectNode]
+)
+    reaches none
+    requires copy_index <= source_nodes.length && source_nodes.length <= destination.length
+    terminates by source_nodes.length - copy_index
+{
+    transition copy_index < source_nodes.length {
+        true -> {
+            destination[copy_index] = source_nodes[copy_index];
+            copy_effect_nodes(source_nodes, copy_index + 1u64, destination)
         },
         false -> {}
     }
@@ -590,9 +709,11 @@ machine orchestrate_resolve_judge_and_handoff_tail(
     confirmed_provider_step: u64,
     retained_review_supply_count: u64,
     demanded_symbol_count: u64,
-    resolved_deferred_edge_count: u64
+    resolved_deferred_edge_count: u64,
+    deferred_spans_scratch: @mutable [u64],
+    effect_nodes_scratch: @mutable [|rewrite_analysis|::MachineEffectNode],
+    advisory_entries: @mutable [|advisories|::AdvisoryEntry]
 ) -> CompileHandoffOutcome
-    requires 8u64 <= rewrite_effect_nodes.length
     reaches none
 {
     let body_scope: u64 = |resolve_and_type|::eager_body_scope(summary.resolve_purpose_kind);
@@ -639,143 +760,142 @@ machine orchestrate_resolve_judge_and_handoff_tail(
                     match !remapped.ok {
                         true -> failure_outcome(COMPILE_HANDOFF_ERR_REWRITE_ANALYSIS, 1u64),
                         false -> {
-                            let strip_decision: |rewrite_analysis|::CallMarkerStripDecision = |rewrite_analysis|::decide_call_marker_strip(summary.rewrite_call_site);
-                            mutable rewrite_keys: |rewrite_analysis|::FlatSymbolKeySet;
-                            let key_inserted: bool = |rewrite_analysis|::symbol_key_set_insert(@mutable rewrite_keys, summary.rewrite_symbol_key);
-                            let key_present: bool = |rewrite_analysis|::symbol_key_set_contains(rewrite_keys, summary.rewrite_symbol_key);
-                            mutable effect_nodes: [|rewrite_analysis|::MachineEffectNode; 8] = [
-                                rewrite_effect_nodes[0u64],
-                                rewrite_effect_nodes[1u64],
-                                rewrite_effect_nodes[2u64],
-                                rewrite_effect_nodes[3u64],
-                                rewrite_effect_nodes[4u64],
-                                rewrite_effect_nodes[5u64],
-                                rewrite_effect_nodes[6u64],
-                                rewrite_effect_nodes[7u64]
-                            ];
-                            |rewrite_analysis|::run_effect_fixpoint(@mutable effect_nodes[..], rewrite_call_edges);
-                            match !key_inserted || !key_present {
-                                true -> failure_outcome(COMPILE_HANDOFF_ERR_REWRITE_ANALYSIS, 2u64),
+                            match rewrite_effect_nodes.length > effect_nodes_scratch.length {
+                                true -> failure_outcome(COMPILE_HANDOFF_ERR_REWRITE_ANALYSIS, 3u64),
                                 false -> {
-                                    match deferred_advisory_spans.length > 16u64 {
-                                        true -> failure_outcome(COMPILE_HANDOFF_ERR_ADVISORY_TABLE, 1u64),
+                                    let strip_decision: |rewrite_analysis|::CallMarkerStripDecision = |rewrite_analysis|::decide_call_marker_strip(summary.rewrite_call_site);
+                                    mutable rewrite_keys: |rewrite_analysis|::FlatSymbolKeySet;
+                                    let key_inserted: bool = |rewrite_analysis|::symbol_key_set_insert(@mutable rewrite_keys, summary.rewrite_symbol_key);
+                                    let key_present: bool = |rewrite_analysis|::symbol_key_set_contains(rewrite_keys, summary.rewrite_symbol_key);
+                                    let effect_node_count: u64 = rewrite_effect_nodes.length;
+                                    copy_effect_nodes(rewrite_effect_nodes, 0u64, effect_nodes_scratch);
+                                    |rewrite_analysis|::run_effect_fixpoint(@mutable effect_nodes_scratch[0u64..effect_node_count], rewrite_call_edges);
+                                    let propagated_suspend: bool = match effect_node_count > 0u64 {
+                                        true -> effect_nodes_scratch[0u64].may_suspend,
+                                        false -> false
+                                    };
+                                    match !key_inserted || !key_present {
+                                        true -> failure_outcome(COMPILE_HANDOFF_ERR_REWRITE_ANALYSIS, 2u64),
                                         false -> {
-                                            let decl_role: u8 = |advisories|::classify_declaration_usage_role(
-                                                true,
-                                                true,
-                                                true,
-                                                false,
-                                                false,
-                                                true,
-                                                frozen_plan.prepare_provider_choices,
-                                                true
-                                            );
-                                            mutable advisory_entries: [|advisories|::AdvisoryEntry; 16];
-                                            let upsert_res: |advisories|::AdvisoryUpdate = |advisories|::upsert_sorted_ref(
-                                                @mutable advisory_entries[..],
-                                                0u64,
-                                                summary.advisory_key,
-                                                summary.advisory_alias_id,
-                                                summary.advisory_flag_satisfied || (decl_role == |advisories|::DECLARATION_ROLE_SKIP)
-                                            );
-                                            let merge_res: |advisories|::AdvisoryUpdate = match upsert_res.accepted {
-                                                true ->
-                                                    |advisories|::merge_sorted_advisories(
-                                                        @mutable advisory_entries[..],
-                                                        upsert_res.next_entry_count,
-                                                        incoming_advisories
-                                                    ),
-                                                false -> upsert_res
-                                            };
-                                            match !merge_res.accepted {
-                                                true -> failure_outcome(COMPILE_HANDOFF_ERR_ADVISORY_TABLE, 2u64),
+                                            match deferred_advisory_spans.length > deferred_spans_scratch.length {
+                                                true -> failure_outcome(COMPILE_HANDOFF_ERR_ADVISORY_TABLE, 1u64),
                                                 false -> {
-                                                    let warning_count: u64 = |advisories|::count_unsatisfied_warnings(
-                                                        @advisory_entries[..],
-                                                        merge_res.next_entry_count
+                                                    let decl_role: u8 = |advisories|::classify_declaration_usage_role(
+                                                        true,
+                                                        true,
+                                                        true,
+                                                        false,
+                                                        false,
+                                                        true,
+                                                        frozen_plan.prepare_provider_choices,
+                                                        true
                                                     );
-                                                    mutable mutable_deferred_spans: [u64; 16];
-                                                    copy_deferred_spans(deferred_advisory_spans, 0u64, @mutable mutable_deferred_spans[..]);
-                                                    let remaining_deferred: u64 = |advisories|::filter_uncompiled_deferred_spans(
-                                                        @mutable mutable_deferred_spans[..],
-                                                        deferred_advisory_spans.length,
-                                                        completed_advisory_spans
+                                                    let upsert_res: |advisories|::AdvisoryUpdate = |advisories|::upsert_sorted_ref(
+                                                        advisory_entries,
+                                                        0u64,
+                                                        summary.advisory_key,
+                                                        summary.advisory_alias_id,
+                                                        summary.advisory_flag_satisfied || (decl_role == |advisories|::DECLARATION_ROLE_SKIP)
                                                     );
-                                                    let selection: |roster|::Selection = |roster|::select_group(
-                                                        test_text,
-                                                        test_groups,
-                                                        test_tags,
-                                                        test_selectors,
-                                                        summary.test_group_index
-                                                    );
-                                                    let subject: |registered_tests|::TestSubject = |registered_tests|::test_subject(
-                                                        test_subjects,
-                                                        summary.test_subject_index,
-                                                        test_selection,
-                                                        test_closure
-                                                    );
-                                                    let test_select_status: u8 = match subject in |registered_tests|::TestSubject::Invalid {
-                                                        true -> |registered_tests|::TEST_SELECT_INVALID_REGISTRATION,
-                                                        false -> |registered_tests|::selection_status(selection, test_selectors)
-                                                    };
-                                                    let group_included: bool = selection in |roster|::Selection::Selected;
-                                                    let deferred_subject: bool = subject in |registered_tests|::TestSubject::Deferred;
-                                                    mutable interpreted_defaults: |package_handoff|::InterpretedDefaultTable;
-                                                    let handoff_extend_status: u8 = |package_handoff|::extend_interpreter_package_defaults(
-                                                        handoff_defaults,
-                                                        @mutable interpreted_defaults
-                                                    );
-                                                    mutable handoff_paths: |package_handoff|::RequiredSourcePathTable;
-                                                    let handoff_paths_status: u8 = |package_handoff|::collect_required_handoff_source_paths(
-                                                        handoff_overrides,
-                                                        handoff_defaults,
-                                                        sorted_handoff_build_paths,
-                                                        @mutable handoff_paths
-                                                    );
-                                                    match test_select_status != |registered_tests|::TEST_SELECT_OK || handoff_extend_status != |package_handoff|::HANDOFF_OK
-                                                            || handoff_paths_status != |package_handoff|::HANDOFF_OK {
+                                                    let merge_res: |advisories|::AdvisoryUpdate = match upsert_res.accepted {
                                                         true ->
-                                                            failure_outcome(
-                                                                COMPILE_HANDOFF_ERR_TEST_OR_HANDOFF,
-                                                                (test_select_status as u64) + ((handoff_extend_status as u64) * 16u64) + ((handoff_paths_status as u64) * 256u64)
+                                                            |advisories|::merge_sorted_advisories(
+                                                                advisory_entries,
+                                                                upsert_res.next_entry_count,
+                                                                incoming_advisories
                                                             ),
-                                                        false ->
-                                                            CompileHandoffOutcome {
-                                                                status: COMPILE_HANDOFF_OK,
-                                                                detail_code: 0u64,
-                                                                build_subject_file_count: build_subject_file_count,
-                                                                build_conformance_count: build_conformance_count,
-                                                                build_invocation_root_count: build_invocation_root_count,
-                                                                frontier_source_count: frontier_source_count,
-                                                                can_drop_frontend: can_drop_frontend,
-                                                                dependency_use_action: dependency_use_action,
-                                                                lowered_provider_step: lowered_provider_step,
-                                                                confirmed_provider_step: confirmed_provider_step,
-                                                                retained_review_supply_count: retained_review_supply_count,
-                                                                demanded_symbol_count: demanded_symbol_count,
-                                                                resolved_deferred_edge_count: resolved_deferred_edge_count,
-                                                                resolve_body_scope: body_scope,
-                                                                loaded_core_transition: core_transition,
-                                                                base_file_count: partition_summary.base_file_count,
-                                                                user_file_count: partition_summary.user_file_count,
-                                                                cohesive_batch_count: completed_roots.order_count,
-                                                                typed_node_delta: typed_delta,
-                                                                evaluate_specialized_demand: eval_specialized,
-                                                                judgment_witness_action: witness_action,
-                                                                closure_instruction_delta: closure_delta,
-                                                                remapped_span_start: remapped.span.start,
-                                                                remapped_span_end: remapped.span.end,
-                                                                strip_call_marker_emit: strip_decision.emit,
-                                                                effect_propagated_suspend: effect_nodes[0u64].may_suspend,
-                                                                advisory_entry_count: merge_res.next_entry_count,
-                                                                advisory_unsatisfied_warnings: warning_count,
-                                                                remaining_deferred_span_count: remaining_deferred,
-                                                                test_group_included: group_included,
-                                                                test_machine_deferred: deferred_subject,
-                                                                handoff_default_count: interpreted_defaults.count,
-                                                                handoff_required_path_count: handoff_paths.count,
-                                                                wired_subpackage_count: 7u64
+                                                        false -> upsert_res
+                                                    };
+                                                    match !merge_res.accepted {
+                                                        true -> failure_outcome(COMPILE_HANDOFF_ERR_ADVISORY_TABLE, 2u64),
+                                                        false -> {
+                                                            let warning_count: u64 = |advisories|::count_unsatisfied_warnings(
+                                                                @advisory_entries[..],
+                                                                merge_res.next_entry_count
+                                                            );
+                                                            copy_deferred_spans(deferred_advisory_spans, 0u64, deferred_spans_scratch);
+                                                            let remaining_deferred: u64 = |advisories|::filter_uncompiled_deferred_spans(
+                                                                deferred_spans_scratch,
+                                                                deferred_advisory_spans.length,
+                                                                completed_advisory_spans
+                                                            );
+                                                            let selection: |roster|::Selection = |roster|::select_group(
+                                                                test_text,
+                                                                test_groups,
+                                                                test_tags,
+                                                                test_selectors,
+                                                                summary.test_group_index
+                                                            );
+                                                            let subject: |registered_tests|::TestSubject = |registered_tests|::test_subject(
+                                                                test_subjects,
+                                                                summary.test_subject_index,
+                                                                test_selection,
+                                                                test_closure
+                                                            );
+                                                            let test_select_status: u8 = match subject in |registered_tests|::TestSubject::Invalid {
+                                                                true -> |registered_tests|::TEST_SELECT_INVALID_REGISTRATION,
+                                                                false -> |registered_tests|::selection_status(selection, test_selectors)
+                                                            };
+                                                            let group_included: bool = selection in |roster|::Selection::Selected;
+                                                            let deferred_subject: bool = subject in |registered_tests|::TestSubject::Deferred;
+                                                            mutable interpreted_defaults: |package_handoff|::InterpretedDefaultTable;
+                                                            let handoff_extend_status: u8 = |package_handoff|::extend_interpreter_package_defaults(
+                                                                handoff_defaults,
+                                                                @mutable interpreted_defaults
+                                                            );
+                                                            mutable handoff_paths: |package_handoff|::RequiredSourcePathTable;
+                                                            let handoff_paths_status: u8 = |package_handoff|::collect_required_handoff_source_paths(
+                                                                handoff_overrides,
+                                                                handoff_defaults,
+                                                                sorted_handoff_build_paths,
+                                                                @mutable handoff_paths
+                                                            );
+                                                            match test_select_status != |registered_tests|::TEST_SELECT_OK || handoff_extend_status != |package_handoff|::HANDOFF_OK
+                                                                    || handoff_paths_status != |package_handoff|::HANDOFF_OK {
+                                                                true ->
+                                                                    failure_outcome(
+                                                                        COMPILE_HANDOFF_ERR_TEST_OR_HANDOFF,
+                                                                        (test_select_status as u64) + ((handoff_extend_status as u64) * 16u64) + ((handoff_paths_status as u64) * 256u64)
+                                                                    ),
+                                                                false ->
+                                                                    CompileHandoffOutcome {
+                                                                        status: COMPILE_HANDOFF_OK,
+                                                                        detail_code: 0u64,
+                                                                        build_subject_file_count: build_subject_file_count,
+                                                                        build_conformance_count: build_conformance_count,
+                                                                        build_invocation_root_count: build_invocation_root_count,
+                                                                        frontier_source_count: frontier_source_count,
+                                                                        can_drop_frontend: can_drop_frontend,
+                                                                        dependency_use_action: dependency_use_action,
+                                                                        lowered_provider_step: lowered_provider_step,
+                                                                        confirmed_provider_step: confirmed_provider_step,
+                                                                        retained_review_supply_count: retained_review_supply_count,
+                                                                        demanded_symbol_count: demanded_symbol_count,
+                                                                        resolved_deferred_edge_count: resolved_deferred_edge_count,
+                                                                        resolve_body_scope: body_scope,
+                                                                        loaded_core_transition: core_transition,
+                                                                        base_file_count: partition_summary.base_file_count,
+                                                                        user_file_count: partition_summary.user_file_count,
+                                                                        cohesive_batch_count: completed_roots.order_count,
+                                                                        typed_node_delta: typed_delta,
+                                                                        evaluate_specialized_demand: eval_specialized,
+                                                                        judgment_witness_action: witness_action,
+                                                                        closure_instruction_delta: closure_delta,
+                                                                        remapped_span_start: remapped.span.start,
+                                                                        remapped_span_end: remapped.span.end,
+                                                                        strip_call_marker_emit: strip_decision.emit,
+                                                                        effect_propagated_suspend: propagated_suspend,
+                                                                        advisory_entry_count: merge_res.next_entry_count,
+                                                                        advisory_unsatisfied_warnings: warning_count,
+                                                                        remaining_deferred_span_count: remaining_deferred,
+                                                                        test_group_included: group_included,
+                                                                        test_machine_deferred: deferred_subject,
+                                                                        handoff_default_count: interpreted_defaults.count,
+                                                                        handoff_required_path_count: handoff_paths.count,
+                                                                        wired_subpackage_count: 7u64
+                                                                    }
                                                             }
+                                                        }
                                                     }
                                                 }
                                             }

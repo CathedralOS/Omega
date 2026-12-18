@@ -167,6 +167,111 @@ public machine settle_providers_bindings_and_policy(
 ) -> ProviderPolicyOutcome
     reaches none
 {
+    mutable selected_defaults_scratch: [bool; 16];
+    mutable predicted_rows: [|provider_settlement|::ChosenDefaultLayoutRow; 16];
+    settle_providers_bindings_and_policy_into(
+        summary,
+        default_statements,
+        root_binding_requests,
+        root_binding_candidates,
+        provider_impl_rows,
+        saved_operator_coords,
+        actual_operator_coords,
+        declared_provider_requests,
+        selection_occurrences,
+        stage_root_source_ids,
+        stage_selected_source_ids,
+        scope_provider_rows,
+        override_provider_rows,
+        default_provider_rows,
+        entry_application_ids,
+        available_choice_slots,
+        choice_candidates,
+        choice_selected_indices,
+        settlement_initial_reached,
+        settlement_requirements,
+        settlement_build_providers,
+        settlement_native_slots,
+        settlement_default_providers,
+        settlement_prepared_layouts,
+        declared_native_bindings,
+        executed_native_bindings,
+        product_initial_roots,
+        staged_selected_files,
+        policy_source_ids,
+        described_binding_source_ids,
+        attached_native_selection_ids,
+        native_export_candidates,
+        foreign_callable_crash_causes,
+        opaque_carrier_nodes,
+        grant_selection_targets,
+        enum_exclusion_occurrences,
+        enum_exclusion_events,
+        service_exclusion_candidates,
+        service_exclusion_events,
+        ambient_application_files,
+        application_anchor_spans,
+        receiving_application_files,
+        left_usage_advisories,
+        right_usage_advisories,
+        @mutable selected_defaults_scratch[..],
+        @mutable predicted_rows[..]
+    )
+}
+
+// Caller-owned scratch-slice variant of `settle_providers_bindings_and_policy`,
+// lifting the 16-entry default-provider and predicted-layout stack buffers while
+// failing closed when caller scratch is undersized.
+public machine settle_providers_bindings_and_policy_into(
+    summary: ProviderPolicySummary,
+    default_statements: @[|authored_defaults|::AuthoredDefaultStatement],
+    root_binding_requests: @[|root_bindings|::RootBindingRequest],
+    root_binding_candidates: @[|root_bindings|::MachineBindingCandidate],
+    provider_impl_rows: @[|provider_form|::ImplementationRowLifetimeInfo],
+    saved_operator_coords: @[|provider_retained|::OperatorCoordinateSnapshot],
+    actual_operator_coords: @[|provider_retained|::OperatorCoordinateSnapshot],
+    declared_provider_requests: @[|provider_requests|::DeclaredRequestSummary],
+    selection_occurrences: @[|provider_requests|::SelectionOccurrenceRow],
+    stage_root_source_ids: @[u64],
+    stage_selected_source_ids: @[u64],
+    scope_provider_rows: @[|stage_preparation|::SelectedDeclarationRow],
+    override_provider_rows: @[|stage_preparation|::SelectedDeclarationRow],
+    default_provider_rows: @[|stage_preparation|::SelectedDeclarationRow],
+    entry_application_ids: @[u64],
+    available_choice_slots: @[|provider_choices|::SlotKey],
+    choice_candidates: @[|provider_choices|::SourceCandidateRow],
+    choice_selected_indices: @[u64],
+    settlement_initial_reached: @[u64],
+    settlement_requirements: @[u64],
+    settlement_build_providers: @[|provider_settlement|::ProviderSelectionDescriptor],
+    settlement_native_slots: @[|provider_settlement|::NativeSupplySlot],
+    settlement_default_providers: @[|provider_settlement|::ProviderSelectionDescriptor],
+    settlement_prepared_layouts: @[|provider_settlement|::ChosenDefaultLayoutRow],
+    declared_native_bindings: @[|native_binding_decls|::DeclaredNativeBindingRow],
+    executed_native_bindings: @[|native_binding_decls|::ExecutedNativeBindingEvent],
+    product_initial_roots: @[u64],
+    staged_selected_files: @[|stage_completions|::SelectedSourceFileDescriptor],
+    policy_source_ids: @[u64],
+    described_binding_source_ids: @[u64],
+    attached_native_selection_ids: @[u64],
+    native_export_candidates: @[|native_exports|::NativeExportCandidate],
+    foreign_callable_crash_causes: @[u8],
+    opaque_carrier_nodes: @[|opaque_representations|::CarrierTypeNode],
+    grant_selection_targets: @[|root_grants|::ProviderSelectionTargetRow],
+    enum_exclusion_occurrences: @[|behavior_exclusions|::EnumExclusionOccurrenceKey],
+    enum_exclusion_events: @[|behavior_exclusions|::ExecutedEnumExclusionEvent],
+    service_exclusion_candidates: @[|behavior_exclusions|::ServiceExclusionCandidate],
+    service_exclusion_events: @[|behavior_exclusions|::ExecutedServiceExclusionEvent],
+    ambient_application_files: @[|retained_application|::SourceFileDescriptor],
+    application_anchor_spans: @[|retained_application|::AnchorSpan],
+    receiving_application_files: @[|retained_application|::SourceFileDescriptor],
+    left_usage_advisories: @[|declaration_usage|::UsageAdvisoryRow],
+    right_usage_advisories: @[|declaration_usage|::UsageAdvisoryRow],
+    selected_defaults_scratch: @mutable [bool],
+    predicted_rows: @mutable [|provider_settlement|::ChosenDefaultLayoutRow]
+) -> ProviderPolicyOutcome
+    reaches none
+{
     mutable harvested_defaults: |authored_defaults|::HarvestedDefaultTable;
     let defaults_status: u8 = |authored_defaults|::harvest_authored_defaults(default_statements, @mutable harvested_defaults);
     match defaults_status != |authored_defaults|::DEFAULT_OK {
@@ -239,7 +344,9 @@ public machine settle_providers_bindings_and_policy(
                                         left_usage_advisories,
                                         right_usage_advisories,
                                         harvested_defaults.count,
-                                        form_outcome.resolved_provider_symbol_id
+                                        form_outcome.resolved_provider_symbol_id,
+                                        selected_defaults_scratch,
+                                        predicted_rows
                                     );
                                     match result.status == PROVIDER_POLICY_OK {
                                         true -> {
@@ -298,7 +405,9 @@ machine settle_provider_choices_and_layouts(
     left_usage_advisories: @[|declaration_usage|::UsageAdvisoryRow],
     right_usage_advisories: @[|declaration_usage|::UsageAdvisoryRow],
     harvested_default_count: u64,
-    resolved_provider_symbol_id: u64
+    resolved_provider_symbol_id: u64,
+    selected_defaults_scratch: @mutable [bool],
+    predicted_rows: @mutable [|provider_settlement|::ChosenDefaultLayoutRow]
 ) -> ProviderPolicyOutcome
     reaches none
 {
@@ -336,11 +445,9 @@ machine settle_provider_choices_and_layouts(
                         (operand_status as u64) + ((export_choice_status as u64) * 16u64) + ((candidate_selection.status as u64) * 256u64)
                     ),
                 false -> {
-                    match summary.settlement_target_id == 0u64 || settlement_default_providers.length > 16u64 {
+                    match summary.settlement_target_id == 0u64 || settlement_default_providers.length > selected_defaults_scratch.length {
                         true -> failure_outcome(PROVIDER_POLICY_ERR_PROVIDER_SETTLEMENT, 1u64),
                         false -> {
-                            mutable selected_defaults_scratch: [bool; 16];
-                            mutable predicted_rows: [|provider_settlement|::ChosenDefaultLayoutRow; 16];
                             let default_count: u64 = settlement_default_providers.length;
                             let predicted: |provider_settlement|::PredictedDefaultLayoutSet = |provider_settlement|::predict_target_default_layouts(
                                 settlement_initial_reached,
@@ -351,12 +458,12 @@ machine settle_provider_choices_and_layouts(
                                 settlement_native_slots,
                                 settlement_default_providers,
                                 @mutable selected_defaults_scratch[0..default_count],
-                                @mutable predicted_rows[..]
+                                predicted_rows
                             );
                             match !(predicted.status in |provider_settlement|::PredictionStatus::Complete) {
                                 true -> failure_outcome(PROVIDER_POLICY_ERR_PROVIDER_SETTLEMENT, 2u64),
                                 false -> {
-                                    |provider_settlement|::sort_chosen_default_layouts(@mutable predicted_rows[..], predicted.count);
+                                    |provider_settlement|::sort_chosen_default_layouts(predicted_rows, predicted.count);
                                     let confirm_action: u8 = |provider_settlement|::confirm_lowered_prediction(
                                         summary.settlement_has_closure,
                                         summary.settlement_was_predicted,
