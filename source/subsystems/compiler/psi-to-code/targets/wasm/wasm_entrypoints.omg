@@ -20,6 +20,7 @@ use lowering/atomics_and_memory64.omg as am;
 use lowering/cfg/graph.omg as cfgg;
 use lowering/cfg/structure.omg as cfgs;
 use lowering/cfg_stackifier.omg as cfgst;
+use lowering/coroutine_helpers.omg as ch;
 use lowering/entry_wrapper.omg as ew;
 use lowering/function_projections.omg as fp;
 use lowering/lower_activation.omg as lact;
@@ -1180,4 +1181,81 @@ public machine wasm_emit_cleanup_action_call(
     ensures result.count <= out_ops.length
 {
     |fp|::emit_cleanup_action_call(out_ops, start_cursor, has_param, place_ptr_local, callee_func_idx, result_count)
+}
+
+public machine wasm_emit_coro_mark_parked(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ctrl_ptr_local: u32,
+    park_id: u32
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ch|::emit_coro_mark_parked(out_ops, start_cursor, ctrl_ptr_local, park_id)
+}
+
+public machine wasm_emit_coro_park_header_writes(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    spec: |ch|::CoroParkHeaderSpec
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ch|::emit_coro_park_header_writes(out_ops, start_cursor, spec)
+}
+
+public machine wasm_emit_nested_coro_yield_forward(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ctrl_ptr_local: u32,
+    sub_ctrl_local: u32,
+    park_id: u32
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ch|::emit_nested_coro_yield_forward(out_ops, start_cursor, ctrl_ptr_local, sub_ctrl_local, park_id)
+}
+
+public machine wasm_emit_nested_coro_resume_reply_copy(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ctrl_ptr_local: u32,
+    sub_ctrl_local: u32,
+    reply_offset: u64,
+    sub_reply_offset: u64,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ch|::emit_nested_coro_resume_reply_copy(out_ops, start_cursor, ctrl_ptr_local, sub_ctrl_local, reply_offset, sub_reply_offset, is_memory64)
+}
+
+public machine wasm_emit_local_spill_insns(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ctrl_ptr_local: u32,
+    locals_offset: u64,
+    extra_local_types: @[u8]
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ch|::emit_local_spill_insns(out_ops, start_cursor, ctrl_ptr_local, locals_offset, extra_local_types)
+}
+
+public machine wasm_emit_local_restore_insns(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ctrl_ptr_local: u32,
+    locals_offset: u64,
+    extra_local_types: @[u8]
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ch|::emit_local_restore_insns(out_ops, start_cursor, ctrl_ptr_local, locals_offset, extra_local_types)
 }

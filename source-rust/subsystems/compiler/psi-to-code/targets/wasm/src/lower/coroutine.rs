@@ -30,8 +30,8 @@ use crate::wasm::lower::activation::{
 use crate::wasm::lower::imports_exports::WasmImportPlan;
 use crate::wasm::lower::scalar::scalar_to_val_type;
 use crate::wasm::lower::storage::{
-    FrameAllocator, emit_addr_add, emit_addr_const, emit_addr_load, emit_scalar_load,
-    emit_write_sum_tag,
+    FrameAllocator, emit_addr_add, emit_addr_const, emit_addr_load, emit_memory_copy_const_len,
+    emit_scalar_load, emit_write_sum_tag,
 };
 use crate::wasm::memory::{MemoryArena, WasmLayouts, WasmTypeLayoutKind, align_up};
 
@@ -220,16 +220,20 @@ pub(super) fn lower_worker_coroutine(
                     &structural_arguments[0],
                     &mut cur_insns,
                 );
-                let anchor_i64 = ctx.alloc_local(ValType::I64);
+                // Store anchor directly into `[ctrl_ptr + ANCHOR_OFFSET]` without a temp local.
+                cur_insns.push(Instruction::LocalGet(ctrl_ptr_local));
                 emit_load_uint_to_i64(
                     pub_ptr,
                     u64::from(anchor.offset),
                     anchor.bytes,
                     &mut cur_insns,
                 );
-                cur_insns.push(Instruction::LocalSet(anchor_i64));
+                cur_insns.push(Instruction::I64Store(MemArg {
+                    align: 0,
+                    offset: ANCHOR_OFFSET,
+                }));
 
-                let (lease_ptr_i64, lease_meta_u64) =
+                let lease_meta_u64 =
                     if let FixedActivationAction::ParkLease {
                         mode, payload_type, ..
                     } = fc.action
@@ -239,18 +243,24 @@ pub(super) fn lower_worker_coroutine(
                             &structural_arguments[1],
                             &mut cur_insns,
                         );
-                        let lp_i64 = ctx.alloc_local(ValType::I64);
+                        cur_insns.push(Instruction::LocalGet(ctrl_ptr_local));
                         cur_insns.push(Instruction::LocalGet(payload_ptr));
                         if !is_memory64 {
                             cur_insns.push(Instruction::I64ExtendI32U);
                         }
-                        cur_insns.push(Instruction::LocalSet(lp_i64));
-                        (
-                            Some(lp_i64),
-                            (u64::from(mode) << 32) | u64::from(payload_type.0),
-                        )
+                        cur_insns.push(Instruction::I64Store(MemArg {
+                            align: 0,
+                            offset: LEASE_PTR_OFFSET,
+                        }));
+                        (u64::from(mode) << 32) | u64::from(payload_type.0)
                     } else {
-                        (None, 0u64)
+                        cur_insns.push(Instruction::LocalGet(ctrl_ptr_local));
+                        cur_insns.push(Instruction::I64Const(0));
+                        cur_insns.push(Instruction::I64Store(MemArg {
+                            align: 0,
+                            offset: LEASE_PTR_OFFSET,
+                        }));
+                        0u64
                     };
 
                 let park_id = {
@@ -261,22 +271,6 @@ pub(super) fn lower_worker_coroutine(
                     pid
                 };
 
-                cur_insns.push(Instruction::LocalGet(ctrl_ptr_local));
-                cur_insns.push(Instruction::LocalGet(anchor_i64));
-                cur_insns.push(Instruction::I64Store(MemArg {
-                    align: 0,
-                    offset: ANCHOR_OFFSET,
-                }));
-                cur_insns.push(Instruction::LocalGet(ctrl_ptr_local));
-                if let Some(lp_i64) = lease_ptr_i64 {
-                    cur_insns.push(Instruction::LocalGet(lp_i64));
-                } else {
-                    cur_insns.push(Instruction::I64Const(0));
-                }
-                cur_insns.push(Instruction::I64Store(MemArg {
-                    align: 0,
-                    offset: LEASE_PTR_OFFSET,
-                }));
                 cur_insns.push(Instruction::LocalGet(ctrl_ptr_local));
                 cur_insns.push(Instruction::I64Const(lease_meta_u64 as i64));
                 cur_insns.push(Instruction::I64Store(MemArg {
@@ -295,18 +289,7 @@ pub(super) fn lower_worker_coroutine(
                     align: 0,
                     offset: CORO_REPLY_BYTES_OFFSET,
                 }));
-                cur_insns.push(Instruction::LocalGet(ctrl_ptr_local));
-                cur_insns.push(Instruction::I32Const(park_id));
-                cur_insns.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: STATE_TAG_OFFSET,
-                }));
-                cur_insns.push(Instruction::LocalGet(ctrl_ptr_local));
-                cur_insns.push(Instruction::I32Const(OUTCOME_PARKED));
-                cur_insns.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: OUTCOME_TAG_OFFSET,
-                }));
+                emit_coro_mark_parked(ctrl_ptr_local, park_id, &mut cur_insns);
 
                 cfg_blocks.push(CfgBlock {
                     id: cur_id,
@@ -342,14 +325,13 @@ pub(super) fn lower_worker_coroutine(
                     AbstractBoundaryResult::Structural(sret) => {
                         ctx.place_types.insert(sret.place, sret.structural_type);
                         if reply_bytes > 0 {
-                            let dst_ptr = ctx.alloc_local(addr_ty);
                             ctx.record_place_ptr(sret.place, &mut cur_insns);
-                            cur_insns.push(Instruction::LocalSet(dst_ptr));
-                            emit_copy_bytes(
-                                dst_ptr,
-                                0,
-                                ctrl_ptr_local,
-                                reply_offset,
+                            cur_insns.push(Instruction::LocalGet(ctrl_ptr_local));
+                            if reply_offset > 0 {
+                                emit_addr_const(reply_offset, is_memory64, &mut cur_insns);
+                                emit_addr_add(is_memory64, &mut cur_insns);
+                            }
+                            emit_memory_copy_const_len(
                                 u64::from(reply_bytes),
                                 is_memory64,
                                 &mut cur_insns,
@@ -517,22 +499,16 @@ pub(super) fn lower_worker_coroutine(
                     }),
                 });
 
-                let rc_loc = ctx.alloc_local(ValType::I32);
-                let mut loop_ops = vec![
-                    Instruction::LocalGet(sub_ctrl),
-                    Instruction::Call(sub.step_func_idx),
-                    Instruction::LocalSet(rc_loc),
-                ];
-                let cond_loc = ctx.alloc_local(ValType::I32);
-                loop_ops.push(Instruction::LocalGet(rc_loc));
-                loop_ops.push(Instruction::I32Eqz);
-                loop_ops.push(Instruction::LocalSet(cond_loc));
                 cfg_blocks.push(CfgBlock {
                     id: loop_id,
                     param_locals: Vec::new(),
-                    ops: loop_ops,
+                    ops: Vec::new(),
                     terminator: CfgTerminator::Branch {
-                        cond_ops: vec![Instruction::LocalGet(cond_loc)],
+                        cond_ops: vec![
+                            Instruction::LocalGet(sub_ctrl),
+                            Instruction::Call(sub.step_func_idx),
+                            Instruction::I32Eqz,
+                        ],
                         then_edge: CfgEdge {
                             target: done_id,
                             arg_locals: Vec::new(),
@@ -563,18 +539,7 @@ pub(super) fn lower_worker_coroutine(
                         offset: hdr_off,
                     }));
                 }
-                yield_ops.push(Instruction::LocalGet(ctrl_ptr_local));
-                yield_ops.push(Instruction::I32Const(park_id));
-                yield_ops.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: STATE_TAG_OFFSET,
-                }));
-                yield_ops.push(Instruction::LocalGet(ctrl_ptr_local));
-                yield_ops.push(Instruction::I32Const(OUTCOME_PARKED));
-                yield_ops.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: OUTCOME_TAG_OFFSET,
-                }));
+                emit_coro_mark_parked(ctrl_ptr_local, park_id, &mut yield_ops);
                 cfg_blocks.push(CfgBlock {
                     id: park_yield_id,
                     param_locals: Vec::new(),
@@ -636,18 +601,15 @@ pub(super) fn lower_worker_coroutine(
                     ctx.place_types.insert(sret_place, sret_tid);
                     if sub.res_bytes > 0 {
                         let sz = layouts.get(sret_tid).map_or(sub.res_bytes, |l| l.size);
-                        let dst_ptr = ctx.alloc_local(addr_ty);
-                        ctx.record_place_ptr(sret_place, &mut cur_insns);
-                        cur_insns.push(Instruction::LocalSet(dst_ptr));
-                        emit_copy_bytes(
-                            dst_ptr,
-                            0,
-                            sub_ctrl,
-                            sub.res_offset,
-                            sz,
-                            is_memory64,
-                            &mut cur_insns,
-                        );
+                        if sz > 0 {
+                            ctx.record_place_ptr(sret_place, &mut cur_insns);
+                            cur_insns.push(Instruction::LocalGet(sub_ctrl));
+                            if sub.res_offset > 0 {
+                                emit_addr_const(sub.res_offset, is_memory64, &mut cur_insns);
+                                emit_addr_add(is_memory64, &mut cur_insns);
+                            }
+                            emit_memory_copy_const_len(sz, is_memory64, &mut cur_insns);
+                        }
                     }
                 }
                 continue;
@@ -744,15 +706,6 @@ pub(super) fn lower_worker_coroutine(
     // Build dispatcher + resume restore block.
     let dispatch_id = CfgBlockId(next_cfg_id);
     next_cfg_id += 1;
-    let mut dispatch_ops = Vec::new();
-    let state_cond_loc = ctx.alloc_local(ValType::I32);
-    dispatch_ops.push(Instruction::LocalGet(ctrl_ptr_local));
-    dispatch_ops.push(Instruction::I32Load(MemArg {
-        align: 0,
-        offset: STATE_TAG_OFFSET,
-    }));
-    dispatch_ops.push(Instruction::I32Eqz);
-    dispatch_ops.push(Instruction::LocalSet(state_cond_loc));
 
     let else_target_id = if coro_info.resume_blocks.is_empty() {
         let trap_id = CfgBlockId(next_cfg_id);
@@ -813,9 +766,16 @@ pub(super) fn lower_worker_coroutine(
     cfg_blocks.push(CfgBlock {
         id: dispatch_id,
         param_locals: Vec::new(),
-        ops: dispatch_ops,
+        ops: Vec::new(),
         terminator: CfgTerminator::Branch {
-            cond_ops: vec![Instruction::LocalGet(state_cond_loc)],
+            cond_ops: vec![
+                Instruction::LocalGet(ctrl_ptr_local),
+                Instruction::I32Load(MemArg {
+                    align: 0,
+                    offset: STATE_TAG_OFFSET,
+                }),
+                Instruction::I32Eqz,
+            ],
             then_edge: CfgEdge {
                 target: init_id,
                 arg_locals: Vec::new(),
@@ -874,7 +834,22 @@ pub(super) fn lower_worker_coroutine(
     Ok((step_def, layout))
 }
 
-// Spills all non-param locals (`1..=extra_locals.len()`) into fixed 8-byte slots starting at
+/// Packs `park_id` (at `+0`, `STATE_TAG_OFFSET`) and `OUTCOME_PARKED` (`1i32`
+/// at `+4`, `OUTCOME_TAG_OFFSET`) into a single little-endian `i64.store`.
+fn emit_coro_mark_parked(ctrl_ptr_local: u32, park_id: i32, out: &mut Vec<Instruction>) {
+    const {
+        assert!(STATE_TAG_OFFSET == 0 && OUTCOME_TAG_OFFSET == 4);
+    }
+    let packed = u64::from(park_id as u32) | (u64::from(OUTCOME_PARKED as u32) << 32);
+    out.push(Instruction::LocalGet(ctrl_ptr_local));
+    out.push(Instruction::I64Const(packed as i64));
+    out.push(Instruction::I64Store(MemArg {
+        align: 0,
+        offset: STATE_TAG_OFFSET,
+    }));
+}
+
+// Spills all scalar non-param locals (`1..=extra_locals.len()`) into fixed 8-byte slots starting at
 // `ctrl_ptr + locals_offset` right before returning `OUTCOME_PARKED`.
 fn build_local_spill_insns(
     ctrl_ptr_local: u32,
@@ -883,11 +858,8 @@ fn build_local_spill_insns(
 ) -> Vec<Instruction> {
     let mut insns = Vec::with_capacity(extra_locals.len() * 3);
     for (i, vt) in extra_locals.iter().enumerate() {
-        let local_idx = 1 + i as u32;
         let off = locals_offset + (i as u64) * 8;
-        insns.push(Instruction::LocalGet(ctrl_ptr_local));
-        insns.push(Instruction::LocalGet(local_idx));
-        insns.push(match vt {
+        let store_op = match vt {
             ValType::I32 => Instruction::I32Store(MemArg {
                 align: 0,
                 offset: off,
@@ -905,7 +877,11 @@ fn build_local_spill_insns(
                 offset: off,
             }),
             ValType::V128 | ValType::FuncRef | ValType::ExternRef => continue,
-        });
+        };
+        let local_idx = 1 + i as u32;
+        insns.push(Instruction::LocalGet(ctrl_ptr_local));
+        insns.push(Instruction::LocalGet(local_idx));
+        insns.push(store_op);
     }
     insns
 }
@@ -917,10 +893,8 @@ fn build_local_restore_insns(
 ) -> Vec<Instruction> {
     let mut insns = Vec::with_capacity(extra_locals.len() * 3);
     for (i, vt) in extra_locals.iter().enumerate() {
-        let local_idx = 1 + i as u32;
         let off = locals_offset + (i as u64) * 8;
-        insns.push(Instruction::LocalGet(ctrl_ptr_local));
-        insns.push(match vt {
+        let load_op = match vt {
             ValType::I32 => Instruction::I32Load(MemArg {
                 align: 0,
                 offset: off,
@@ -938,7 +912,10 @@ fn build_local_restore_insns(
                 offset: off,
             }),
             ValType::V128 | ValType::FuncRef | ValType::ExternRef => continue,
-        });
+        };
+        let local_idx = 1 + i as u32;
+        insns.push(Instruction::LocalGet(ctrl_ptr_local));
+        insns.push(load_op);
         insns.push(Instruction::LocalSet(local_idx));
     }
     insns
@@ -1648,4 +1625,35 @@ fn emit_step_outcome_store(
     }
     out.push(Instruction::End);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coro_mark_parked_and_spill_restore_skip_non_scalar_locals_cleanly() {
+        let mut parked = Vec::new();
+        emit_coro_mark_parked(0, 5, &mut parked);
+        assert_eq!(
+            parked,
+            vec![
+                Instruction::LocalGet(0),
+                Instruction::I64Const(0x0000_0001_0000_0005),
+                Instruction::I64Store(MemArg {
+                    align: 0,
+                    offset: STATE_TAG_OFFSET,
+                }),
+            ]
+        );
+
+        let locals = [ValType::I32, ValType::V128, ValType::F32, ValType::F64];
+        let spill = build_local_spill_insns(0, 128, &locals);
+        assert_eq!(spill.len(), 9);
+        assert_eq!(spill[4], Instruction::LocalGet(3));
+
+        let restore = build_local_restore_insns(0, 128, &locals);
+        assert_eq!(restore.len(), 9);
+        assert_eq!(restore[5], Instruction::LocalSet(3));
+    }
 }

@@ -1,0 +1,570 @@
+// 1:1 Omega port of Wasm worker-coroutine lowering helpers (merged 64-bit
+// parked state+outcome writes, direct-store park header emission without
+// temporary anchor/lease locals, nested coroutine yield header forwarding and
+// reply copy, and stack-safe extra-local spill/restore loops) mirroring
+// `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/coroutine.rs`
+// with zero heap allocation and proved totality.
+
+use lowering/atomics_and_memory64.omg as am;
+use lowering/lower_activation.omg as lact;
+
+const MAX_SPILL_LOCALS: u64 = 0x0FFFFFFFu64;
+const MAX_SPILL_BASE_OFFSET: u64 = 0x7FFFFFFFFFFFFFFFu64;
+
+public data CoroParkHeaderSpec [copy] {
+    ctrl_ptr_local: u32;
+    pub_ptr_local: u32;
+    anchor_offset: u64;
+    anchor_bytes: u32;
+    has_lease: bool;
+    payload_ptr_local: u32;
+    lease_meta_u64: u64;
+    reply_type_id: u64;
+    reply_bytes: u64;
+    park_id: u32;
+    is_memory64: bool;
+}
+
+machine push_op(
+    out_ops: @mutable [|am|::WasmOp],
+    cursor: u64,
+    op: |am|::WasmOp
+) -> |am|::EmitStreamResult
+    requires cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    match cursor < out_ops.length {
+        false -> |am|::EmitStreamResult { ok: false, count: cursor },
+        _ -> {
+            out_ops[cursor] = op;
+            |am|::EmitStreamResult { ok: true, count: cursor + 1u64 }
+        }
+    }
+}
+
+machine wasm_op_addr_const(
+    value: u64,
+    is_memory64: bool
+) -> |am|::WasmOp {
+    match is_memory64 {
+        true -> |am|::wasm_op_i64(|am|::OP_I64_CONST, value),
+        _ -> |am|::wasm_op_u32(|am|::OP_I32_CONST, (value & 0xFFFFFFFFu64) as u32)
+    }
+}
+
+machine wasm_op_addr_add(
+    is_memory64: bool
+) -> |am|::WasmOp {
+    match is_memory64 {
+        true -> |am|::wasm_op_simple(|am|::OP_I64_ADD),
+        _ -> |am|::wasm_op_simple(|am|::OP_I32_ADD)
+    }
+}
+
+machine wasm_op_memory_copy(
+) -> |am|::WasmOp {
+    |am|::WasmOp {
+        kind: |am|::OP_MEMORY_COPY,
+        prefix: |am|::PREFIX_MISC_FC,
+        block_type: 0u8,
+        has_memarg: false,
+        mem_align: 0u32,
+        mem_offset: 0u64,
+        subopcode: |am|::SUBOP_MEMORY_COPY,
+        imm_u32: 0u32,
+        imm_u64: 0u64,
+        imm_len: 2u8,
+        imm0: 0u8,
+        imm1: 0u8,
+        imm2: 0u8,
+        imm3: 0u8,
+        imm4: 0u8,
+        imm5: 0u8
+    }
+}
+
+/// Packs `park_id` (at `+0`, `STATE_TAG_OFFSET`) and `OUTCOME_PARKED` (`1i32`
+/// at `+4`, `OUTCOME_TAG_OFFSET`) into a single little-endian `i64.store`
+/// (3 ops instead of 6). Mirrors `coroutine.rs::emit_coro_mark_parked` 1:1.
+public machine emit_coro_mark_parked(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ctrl_ptr_local: u32,
+    park_id: u32
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    match out_ops.length - start_cursor >= 3u64 {
+        false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+        _ -> {
+            let packed: u64 = (park_id as u64) | ((|lact|::OUTCOME_PARKED as u64) << 32u64);
+            let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, ctrl_ptr_local));
+            let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, |am|::wasm_op_i64(|am|::OP_I64_CONST, packed));
+            push_op(out_ops, r2.count, |am|::wasm_op_mem(|am|::OP_I64_STORE, 0u32, |lact|::STATE_TAG_OFFSET))
+        }
+    }
+}
+
+machine emit_lease_ptr_store(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    spec: CoroParkHeaderSpec
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, spec.ctrl_ptr_local));
+    match r1.ok {
+        false -> r1,
+        _ ->
+            match spec.has_lease {
+                false -> {
+                    let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0u64));
+                    match r2.ok {
+                        false -> r2,
+                        _ -> push_op(out_ops, r2.count, |am|::wasm_op_mem(|am|::OP_I64_STORE, 0u32, |lact|::LEASE_PTR_OFFSET))
+                    }
+                },
+                _ -> {
+                    let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, spec.payload_ptr_local));
+                    match r2.ok {
+                        false -> r2,
+                        _ ->
+                            match spec.is_memory64 {
+                                true -> push_op(out_ops, r2.count, |am|::wasm_op_mem(|am|::OP_I64_STORE, 0u32, |lact|::LEASE_PTR_OFFSET)),
+                                _ -> {
+                                    let r3: |am|::EmitStreamResult = push_op(out_ops, r2.count, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U));
+                                    match r3.ok {
+                                        false -> r3,
+                                        _ -> push_op(out_ops, r3.count, |am|::wasm_op_mem(|am|::OP_I64_STORE, 0u32, |lact|::LEASE_PTR_OFFSET))
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+/// Emits all control-block header stores for a worker coroutine `Park` or
+/// `ParkLease` suspension point directly without allocating temporary
+/// `anchor_i64` or `lp_i64` locals, finishing with `emit_coro_mark_parked`.
+/// Mirrors `coroutine.rs::lower_worker_coroutine` (`Park` / `ParkLease`) 1:1.
+public machine emit_coro_park_header_writes(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    spec: CoroParkHeaderSpec
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, spec.ctrl_ptr_local));
+    match r1.ok {
+        false -> r1,
+        _ -> {
+            let r2: |am|::EmitStreamResult = |lact|::emit_load_uint_to_i64(out_ops, r1.count, spec.pub_ptr_local, spec.anchor_offset, spec.anchor_bytes);
+            match r2.ok {
+                false -> r2,
+                _ -> {
+                    let r3: |am|::EmitStreamResult = push_op(out_ops, r2.count, |am|::wasm_op_mem(|am|::OP_I64_STORE, 0u32, |lact|::ANCHOR_OFFSET));
+                    match r3.ok {
+                        false -> r3,
+                        _ -> {
+                            let r4: |am|::EmitStreamResult = emit_lease_ptr_store(out_ops, r3.count, spec);
+                            match r4.ok {
+                                false -> r4,
+                                _ ->
+                                    match out_ops.length - r4.count >= 9u64 {
+                                        false -> |am|::EmitStreamResult { ok: false, count: r4.count },
+                                        _ -> {
+                                            let r5: |am|::EmitStreamResult = push_op(
+                                                out_ops,
+                                                r4.count,
+                                                |am|::wasm_op_u32(|am|::OP_LOCAL_GET, spec.ctrl_ptr_local)
+                                            );
+                                            let r6: |am|::EmitStreamResult = push_op(
+                                                out_ops,
+                                                r5.count,
+                                                |am|::wasm_op_i64(|am|::OP_I64_CONST, spec.lease_meta_u64)
+                                            );
+                                            let r7: |am|::EmitStreamResult = push_op(
+                                                out_ops,
+                                                r6.count,
+                                                |am|::wasm_op_mem(|am|::OP_I64_STORE, 0u32, |lact|::LEASE_LEN_OFFSET)
+                                            );
+                                            let r8: |am|::EmitStreamResult = push_op(
+                                                out_ops,
+                                                r7.count,
+                                                |am|::wasm_op_u32(|am|::OP_LOCAL_GET, spec.ctrl_ptr_local)
+                                            );
+                                            let r9: |am|::EmitStreamResult = push_op(
+                                                out_ops,
+                                                r8.count,
+                                                |am|::wasm_op_i64(|am|::OP_I64_CONST, spec.reply_type_id)
+                                            );
+                                            let r10: |am|::EmitStreamResult = push_op(
+                                                out_ops,
+                                                r9.count,
+                                                |am|::wasm_op_mem(|am|::OP_I64_STORE, 0u32, |lact|::CORO_REPLY_TYPE_OFFSET)
+                                            );
+                                            let r11: |am|::EmitStreamResult = push_op(
+                                                out_ops,
+                                                r10.count,
+                                                |am|::wasm_op_u32(|am|::OP_LOCAL_GET, spec.ctrl_ptr_local)
+                                            );
+                                            let r12: |am|::EmitStreamResult = push_op(
+                                                out_ops,
+                                                r11.count,
+                                                |am|::wasm_op_i64(|am|::OP_I64_CONST, spec.reply_bytes)
+                                            );
+                                            let r13: |am|::EmitStreamResult = push_op(
+                                                out_ops,
+                                                r12.count,
+                                                |am|::wasm_op_mem(|am|::OP_I64_STORE, 0u32, |lact|::CORO_REPLY_BYTES_OFFSET)
+                                            );
+                                            emit_coro_mark_parked(out_ops, r13.count, spec.ctrl_ptr_local, spec.park_id)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_coro_u64_hdr(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ctrl_ptr_local: u32,
+    sub_ctrl_local: u32,
+    hdr_offset: u64
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    match out_ops.length - start_cursor >= 4u64 {
+        false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+        _ -> {
+            let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, ctrl_ptr_local));
+            let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, sub_ctrl_local));
+            let r3: |am|::EmitStreamResult = push_op(out_ops, r2.count, |am|::wasm_op_mem(|am|::OP_I64_LOAD, 0u32, hdr_offset));
+            push_op(out_ops, r3.count, |am|::wasm_op_mem(|am|::OP_I64_STORE, 0u32, hdr_offset))
+        }
+    }
+}
+
+/// Forwards the five suspended-park header words (`ANCHOR`, `LEASE_PTR`,
+/// `LEASE_LEN`, `CORO_REPLY_TYPE`, `CORO_REPLY_BYTES`) from `sub_ctrl_local`
+/// to `ctrl_ptr_local`, then marks `ctrl_ptr_local` parked with `park_id`.
+/// Mirrors `coroutine.rs::lower_worker_coroutine` (nested yield) 1:1.
+public machine emit_nested_coro_yield_forward(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ctrl_ptr_local: u32,
+    sub_ctrl_local: u32,
+    park_id: u32
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let r1: |am|::EmitStreamResult = copy_coro_u64_hdr(out_ops, start_cursor, ctrl_ptr_local, sub_ctrl_local, |lact|::ANCHOR_OFFSET);
+    match r1.ok {
+        false -> r1,
+        _ -> {
+            let r2: |am|::EmitStreamResult = copy_coro_u64_hdr(out_ops, r1.count, ctrl_ptr_local, sub_ctrl_local, |lact|::LEASE_PTR_OFFSET);
+            match r2.ok {
+                false -> r2,
+                _ -> {
+                    let r3: |am|::EmitStreamResult = copy_coro_u64_hdr(out_ops, r2.count, ctrl_ptr_local, sub_ctrl_local, |lact|::LEASE_LEN_OFFSET);
+                    match r3.ok {
+                        false -> r3,
+                        _ -> {
+                            let r4: |am|::EmitStreamResult = copy_coro_u64_hdr(
+                                out_ops,
+                                r3.count,
+                                ctrl_ptr_local,
+                                sub_ctrl_local,
+                                |lact|::CORO_REPLY_TYPE_OFFSET
+                            );
+                            match r4.ok {
+                                false -> r4,
+                                _ -> {
+                                    let r5: |am|::EmitStreamResult = copy_coro_u64_hdr(
+                                        out_ops,
+                                        r4.count,
+                                        ctrl_ptr_local,
+                                        sub_ctrl_local,
+                                        |lact|::CORO_REPLY_BYTES_OFFSET
+                                    );
+                                    match r5.ok {
+                                        false -> r5,
+                                        _ -> emit_coro_mark_parked(out_ops, r5.count, ctrl_ptr_local, park_id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_ptr_plus_off(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ptr_local: u32,
+    offset: u64,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, ptr_local));
+    match r1.ok {
+        false -> r1,
+        _ ->
+            match offset == 0u64 {
+                true -> r1,
+                _ -> {
+                    let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, wasm_op_addr_const(offset, is_memory64));
+                    match r2.ok {
+                        false -> r2,
+                        _ -> push_op(out_ops, r2.count, wasm_op_addr_add(is_memory64))
+                    }
+                }
+            }
+    }
+}
+
+/// Copies the dynamic reply payload (`[ctrl_ptr + CORO_REPLY_BYTES_OFFSET]` bytes)
+/// from `[ctrl_ptr + reply_offset]` into `[sub_ctrl + sub_reply_offset]` and
+/// resets `[sub_ctrl + OUTCOME_TAG_OFFSET] = OUTCOME_RETURNED`.
+/// Mirrors `coroutine.rs::lower_worker_coroutine` (nested resume) 1:1.
+public machine emit_nested_coro_resume_reply_copy(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ctrl_ptr_local: u32,
+    sub_ctrl_local: u32,
+    reply_offset: u64,
+    sub_reply_offset: u64,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let r1: |am|::EmitStreamResult = emit_ptr_plus_off(out_ops, start_cursor, sub_ctrl_local, sub_reply_offset, is_memory64);
+    match r1.ok {
+        false -> r1,
+        _ -> {
+            let r2: |am|::EmitStreamResult = emit_ptr_plus_off(out_ops, r1.count, ctrl_ptr_local, reply_offset, is_memory64);
+            match r2.ok {
+                false -> r2,
+                _ -> {
+                    let r3: |am|::EmitStreamResult = push_op(out_ops, r2.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, ctrl_ptr_local));
+                    match r3.ok {
+                        false -> r3,
+                        _ -> {
+                            let r4: |am|::EmitStreamResult = push_op(
+                                out_ops,
+                                r3.count,
+                                |am|::wasm_op_mem(|am|::OP_I64_LOAD, 0u32, |lact|::CORO_REPLY_BYTES_OFFSET)
+                            );
+                            match r4.ok {
+                                false -> r4,
+                                _ -> {
+                                    let r5: |am|::EmitStreamResult = match is_memory64 {
+                                        true -> r4,
+                                        _ -> push_op(out_ops, r4.count, |am|::wasm_op_simple(|am|::OP_I32_WRAP_I64))
+                                    };
+                                    match r5.ok {
+                                        false -> r5,
+                                        _ ->
+                                            match out_ops.length - r5.count >= 4u64 {
+                                                false -> |am|::EmitStreamResult { ok: false, count: r5.count },
+                                                _ -> {
+                                                    let r6: |am|::EmitStreamResult = push_op(out_ops, r5.count, wasm_op_memory_copy());
+                                                    let r7: |am|::EmitStreamResult = push_op(
+                                                        out_ops,
+                                                        r6.count,
+                                                        |am|::wasm_op_u32(|am|::OP_LOCAL_GET, sub_ctrl_local)
+                                                    );
+                                                    let r8: |am|::EmitStreamResult = push_op(
+                                                        out_ops,
+                                                        r7.count,
+                                                        |am|::wasm_op_u32(|am|::OP_I32_CONST, |lact|::OUTCOME_RETURNED)
+                                                    );
+                                                    push_op(out_ops, r8.count, |am|::wasm_op_mem(|am|::OP_I32_STORE, 0u32, |lact|::OUTCOME_TAG_OFFSET))
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine spill_store_kind_for_val_type(
+    val_type: u8
+) -> u8 {
+    match val_type == |am|::VALTYPE_I32 {
+        true -> |am|::OP_I32_STORE,
+        _ ->
+            match val_type == |am|::VALTYPE_I64 {
+                true -> |am|::OP_I64_STORE,
+                _ ->
+                    match val_type == |am|::VALTYPE_F32 {
+                        true -> |am|::OP_F32_STORE,
+                        _ ->
+                            match val_type == |am|::VALTYPE_F64 {
+                                true -> |am|::OP_F64_STORE,
+                                _ -> 255u8
+                            }
+                    }
+            }
+    }
+}
+
+machine restore_load_kind_for_val_type(
+    val_type: u8
+) -> u8 {
+    match val_type == |am|::VALTYPE_I32 {
+        true -> |am|::OP_I32_LOAD,
+        _ ->
+            match val_type == |am|::VALTYPE_I64 {
+                true -> |am|::OP_I64_LOAD,
+                _ ->
+                    match val_type == |am|::VALTYPE_F32 {
+                        true -> |am|::OP_F32_LOAD,
+                        _ ->
+                            match val_type == |am|::VALTYPE_F64 {
+                                true -> |am|::OP_F64_LOAD,
+                                _ -> 255u8
+                            }
+                    }
+            }
+    }
+}
+
+machine emit_local_spill_loop(
+    out_ops: @mutable [|am|::WasmOp],
+    cursor: u64,
+    ctrl_ptr_local: u32,
+    locals_offset: u64,
+    extra_local_types: @[u8],
+    index: u64
+) -> |am|::EmitStreamResult
+    requires cursor <= out_ops.length
+        && locals_offset <= MAX_SPILL_BASE_OFFSET
+        && extra_local_types.length <= MAX_SPILL_LOCALS
+        && index <= extra_local_types.length
+    ensures result.count <= out_ops.length
+    terminates by extra_local_types.length - index
+{
+    transition index < extra_local_types.length {
+        false -> |am|::EmitStreamResult { ok: true, count: cursor },
+        _ -> {
+            let store_kind: u8 = spill_store_kind_for_val_type(extra_local_types[index]);
+            match store_kind == 255u8 {
+                true -> emit_local_spill_loop(out_ops, cursor, ctrl_ptr_local, locals_offset, extra_local_types, index + 1u64),
+                _ ->
+                    match out_ops.length - cursor >= 3u64 {
+                        false -> |am|::EmitStreamResult { ok: false, count: cursor },
+                        _ -> {
+                            let local_idx: u32 = (1u64 + index) as u32;
+                            let slot_off: u64 = locals_offset + index * 8u64;
+                            let r1: |am|::EmitStreamResult = push_op(out_ops, cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, ctrl_ptr_local));
+                            let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, local_idx));
+                            let r3: |am|::EmitStreamResult = push_op(out_ops, r2.count, |am|::wasm_op_mem(store_kind, 0u32, slot_off));
+                            emit_local_spill_loop(out_ops, r3.count, ctrl_ptr_local, locals_offset, extra_local_types, index + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+/// Spills all scalar non-param locals (`1..=extra_local_types.length`) into
+/// fixed 8-byte slots at `ctrl_ptr + locals_offset`, skipping non-scalar local
+/// types cleanly before pushing onto the Wasm operand stack.
+/// Mirrors `coroutine.rs::build_local_spill_insns` 1:1.
+public machine emit_local_spill_insns(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ctrl_ptr_local: u32,
+    locals_offset: u64,
+    extra_local_types: @[u8]
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition locals_offset <= MAX_SPILL_BASE_OFFSET && extra_local_types.length <= MAX_SPILL_LOCALS {
+        false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+        _ -> emit_local_spill_loop(out_ops, start_cursor, ctrl_ptr_local, locals_offset, extra_local_types, 0u64)
+    }
+}
+
+machine emit_local_restore_loop(
+    out_ops: @mutable [|am|::WasmOp],
+    cursor: u64,
+    ctrl_ptr_local: u32,
+    locals_offset: u64,
+    extra_local_types: @[u8],
+    index: u64
+) -> |am|::EmitStreamResult
+    requires cursor <= out_ops.length
+        && locals_offset <= MAX_SPILL_BASE_OFFSET
+        && extra_local_types.length <= MAX_SPILL_LOCALS
+        && index <= extra_local_types.length
+    ensures result.count <= out_ops.length
+    terminates by extra_local_types.length - index
+{
+    transition index < extra_local_types.length {
+        false -> |am|::EmitStreamResult { ok: true, count: cursor },
+        _ -> {
+            let load_kind: u8 = restore_load_kind_for_val_type(extra_local_types[index]);
+            match load_kind == 255u8 {
+                true -> emit_local_restore_loop(out_ops, cursor, ctrl_ptr_local, locals_offset, extra_local_types, index + 1u64),
+                _ ->
+                    match out_ops.length - cursor >= 3u64 {
+                        false -> |am|::EmitStreamResult { ok: false, count: cursor },
+                        _ -> {
+                            let local_idx: u32 = (1u64 + index) as u32;
+                            let slot_off: u64 = locals_offset + index * 8u64;
+                            let r1: |am|::EmitStreamResult = push_op(out_ops, cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, ctrl_ptr_local));
+                            let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, |am|::wasm_op_mem(load_kind, 0u32, slot_off));
+                            let r3: |am|::EmitStreamResult = push_op(out_ops, r2.count, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, local_idx));
+                            emit_local_restore_loop(out_ops, r3.count, ctrl_ptr_local, locals_offset, extra_local_types, index + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+/// Restores all scalar non-param locals (`1..=extra_local_types.length`) from
+/// fixed 8-byte slots at `ctrl_ptr + locals_offset`, skipping non-scalar local
+/// types cleanly before pushing onto the Wasm operand stack.
+/// Mirrors `coroutine.rs::build_local_restore_insns` 1:1.
+public machine emit_local_restore_insns(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ctrl_ptr_local: u32,
+    locals_offset: u64,
+    extra_local_types: @[u8]
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition locals_offset <= MAX_SPILL_BASE_OFFSET && extra_local_types.length <= MAX_SPILL_LOCALS {
+        false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+        _ -> emit_local_restore_loop(out_ops, start_cursor, ctrl_ptr_local, locals_offset, extra_local_types, 0u64)
+    }
+}

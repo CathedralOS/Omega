@@ -606,6 +606,8 @@ machine store_op_opcode(
     match kind {
         |am|::OP_I32_LOAD -> 0x28u16,
         |am|::OP_I64_LOAD -> 0x29u16,
+        |am|::OP_F32_LOAD -> 0x2Au16,
+        |am|::OP_F64_LOAD -> 0x2Bu16,
         |am|::OP_I32_LOAD8_U -> 0x2Du16,
         |am|::OP_I32_LOAD16_U -> 0x2Fu16,
         |am|::OP_I32_STORE -> 0x36u16,
