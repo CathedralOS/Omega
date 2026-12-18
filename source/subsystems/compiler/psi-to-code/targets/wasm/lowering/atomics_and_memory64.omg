@@ -253,6 +253,7 @@ public const OP_F64_STORE: u8 = 134u8;
 public const OP_F64_CONST: u8 = 135u8;
 public const OP_F32_LOAD: u8 = 136u8;
 public const OP_F64_LOAD: u8 = 137u8;
+public const OP_CALL_INDIRECT: u8 = 138u8;
 
 public data AtomicsCapabilities [copy] {
     shared_memory: bool;
@@ -332,6 +333,30 @@ public machine wasm_op_u32(
         subopcode: 0u32,
         imm_u32: imm_u32,
         imm_u64: 0u64,
+        imm_len: 0u8,
+        imm0: 0u8,
+        imm1: 0u8,
+        imm2: 0u8,
+        imm3: 0u8,
+        imm4: 0u8,
+        imm5: 0u8
+    }
+}
+
+public machine wasm_op_call_indirect(
+    type_idx: u32,
+    table_idx: u32
+) -> WasmOp {
+    WasmOp {
+        kind: OP_CALL_INDIRECT,
+        prefix: 0u8,
+        block_type: 0u8,
+        has_memarg: false,
+        mem_align: 0u32,
+        mem_offset: 0u64,
+        subopcode: 0u32,
+        imm_u32: type_idx,
+        imm_u64: table_idx as u64,
         imm_len: 0u8,
         imm0: 0u8,
         imm1: 0u8,

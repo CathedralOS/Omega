@@ -28,6 +28,7 @@ use lowering/lower_storage_and_scalar.omg as lss;
 use lowering/memory_layout.omg as mlay;
 use lowering/ops_atomic_and_bswap.omg as oab;
 use lowering/ops_boundary_and_records.omg as obr;
+use lowering/ops_calls_and_claims.omg as occ;
 use lowering/ops_float_and_workers.omg as ofw;
 use lowering/ops_views_and_refs.omg as ovr;
 use lowering/peephole.omg as peep;
@@ -1343,4 +1344,145 @@ public machine wasm_emit_step_exec_buffer_stores(
     ensures result.count <= out_ops.length
 {
     |ch|::emit_step_exec_buffer_stores(out_ops, start_cursor, ctrl_ptr_local, exec_ptr_local, exec_len_local, is_memory64)
+}
+
+public machine wasm_emit_byte_sequence_length_op(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    offset: u64,
+    pointer_size: u64,
+    dst_local: u32,
+    dst_is_i64: bool,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length && offset <= 0xFFFFFFFFFFFFFFEFu64 && pointer_size <= 16u64
+    ensures result.count <= out_ops.length
+{
+    |occ|::emit_byte_sequence_length_op(out_ops, start_cursor, offset, pointer_size, dst_local, dst_is_i64, is_memory64)
+}
+
+public machine wasm_emit_byte_sequence_read_op(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    src_ptr_local: u32,
+    spec: |occ|::ByteSeqReadSpec
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |occ|::emit_byte_sequence_read_op(out_ops, start_cursor, src_ptr_local, spec)
+}
+
+public machine wasm_emit_element_view_fixed_array_op(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    length_local: u32,
+    length_is_i64: bool,
+    extent: u64,
+    dst_place_local: u32,
+    src_place_local: u32,
+    src_offset: u64,
+    ref_addr_offset: u64,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |occ|::emit_element_view_fixed_array_op(
+        out_ops,
+        start_cursor,
+        length_local,
+        length_is_i64,
+        extent,
+        dst_place_local,
+        src_place_local,
+        src_offset,
+        ref_addr_offset,
+        is_memory64
+    )
+}
+
+public machine wasm_emit_call_direct_result(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    wasm_func_idx: u32,
+    has_scalar_result: bool,
+    result_local: u32,
+    drop_count: u64
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |occ|::emit_call_direct_result(out_ops, start_cursor, wasm_func_idx, has_scalar_result, result_local, drop_count)
+}
+
+public machine wasm_emit_call_indirect_guarded(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    desc_local: u32,
+    type_idx: u32,
+    table_idx: u32,
+    has_scalar_result: bool,
+    result_local: u32
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |occ|::emit_call_indirect_guarded(out_ops, start_cursor, desc_local, type_idx, table_idx, has_scalar_result, result_local)
+}
+
+public machine wasm_emit_select_machine_slot(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    slot: u32,
+    dst_local: u32,
+    as_address: bool,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |occ|::emit_select_machine_slot(out_ops, start_cursor, slot, dst_local, as_address, is_memory64)
+}
+
+public machine wasm_emit_establish_activation_claim_op(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    spec: |occ|::EstablishClaimOpSpec
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length && spec.claim_field_off <= 0xFFFFFFFFFFFFFFEFu64
+    ensures result.count <= out_ops.length
+{
+    |occ|::emit_establish_activation_claim_op(out_ops, start_cursor, spec)
+}
+
+public machine wasm_emit_split_activation_claim_op(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    spec: |occ|::SplitClaimOpSpec
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+        && spec.src_offset <= 0xFFFFFFFFFFFFFFEFu64
+        && spec.cov_f0 <= 0xFFFFFFFFFFFFFFEFu64
+        && spec.cov_f1 <= 0xFFFFFFFFFFFFFFEFu64
+        && spec.rej_f0 <= 0xFFFFFFFFFFFFFFEFu64
+        && spec.pointer_size <= 16u64
+    ensures result.count <= out_ops.length
+{
+    |occ|::emit_split_activation_claim_op(out_ops, start_cursor, spec)
+}
+
+public machine wasm_emit_merge_activation_claim_op(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    spec: |occ|::MergeClaimOpSpec
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+        && spec.cov_f0 <= 0xFFFFFFFFFFFFFFEFu64
+        && spec.rej_f0 <= 0xFFFFFFFFFFFFFFEFu64
+        && spec.rej_f1 <= 0xFFFFFFFFFFFFFFEFu64
+        && spec.pointer_size <= 16u64
+    ensures result.count <= out_ops.length
+{
+    |occ|::emit_merge_activation_claim_op(out_ops, start_cursor, spec)
 }
