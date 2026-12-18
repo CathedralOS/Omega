@@ -2635,6 +2635,39 @@ machine close_widths(
         }
     }
 }
+// A default member belongs to the trait, so its signature is expressed
+// in the trait's binders. Close the provider's application first.
+machine requirement_signature(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    receiver: u32,
+    member: u32,
+    signature: u32,
+    slot: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let index: u64 = member as u64;
+    let owner: u32 = |tside|::type_data_a(@typed.pool, receiver);
+    transition {
+        index == 0 || index > resolved.symbol_parent.length || index > resolved.machine_overloads.length -> signature,
+        |tside|::type_kind(@typed.pool, receiver) != |tside|::TY_KIND_GENERIC_INSTANCE -> signature,
+        resolved.symbol_parent[index - 1] == owner -> |substitution|::instantiate(resolved, receiver, signature, typed),
+        |type_declarations|::lookup_symbol_kind(resolved, owner) != |rside|::KIND_CONFORMANCE || !resolved.machine_overloads[index - 1].has_body -> signature,
+        _ -> {
+            let declared: u32 = |type_declarations|::get_sym_type(typed, owner);
+            let application: u32 = |substitution|::instantiate(resolved, receiver, declared, typed);
+            transition {
+                declared == |tside|::TYPE_NONE -> signature,
+                slot >= typed.default_trait_applications.length || |tside|::type_data_a(@typed.pool, application) != resolved.symbol_parent[index - 1] ->
+                    |tside|::TYPE_NONE,
+                _ -> {
+                    typed.default_trait_applications[slot] = application;
+                    |substitution|::instantiate(resolved, application, signature, typed)
+                }
+            }
+        }
+    }
+}
+
 // Instantiate only this occurrence. A simple call without written arguments
 // resolves its callee name directly, leaving the group slot empty.
 machine direct_signature(
@@ -5298,18 +5331,7 @@ machine finish_expression_type(
                                                 false -> signature,
                                                 true -> {
                                                     let receiver: u32 = get_expr_type(typed, value.receiver);
-                                                    let owner: u32 = |tside|::type_data_a(@typed.pool, receiver);
-                                                    match |tside|::type_kind(@typed.pool, receiver) == |tside|::TY_KIND_GENERIC_INSTANCE && callee_sym > 0
-                                                            && (callee_sym as u64) <= resolved.symbol_parent.length && resolved.symbol_parent[(callee_sym - 1) as u64] == owner {
-                                                        true -> {
-                                                            let inst: u32 = |substitution|::instantiate(resolved, receiver, signature, typed);
-                                                            match inst != |tside|::TYPE_NONE {
-                                                                true -> inst,
-                                                                false -> signature
-                                                            }
-                                                        },
-                                                        false -> signature
-                                                    }
+                                                    requirement_signature(resolved, receiver, callee_sym, signature, slot, typed)
                                                 }
                                             }
                                         }

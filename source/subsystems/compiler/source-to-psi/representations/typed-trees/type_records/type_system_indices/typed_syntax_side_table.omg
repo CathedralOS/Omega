@@ -456,6 +456,9 @@ public data TypedSyntaxSideTable {
     call_targets: [u32; MAX_EXPR_TYPES];
     // An application completed from value arguments belongs to this page.
     inferred_calls: [u32; MAX_EXPR_TYPES];
+    // The resolved call identifies the default member and its receiver.
+    // This type supplies the trait arguments before method specialization.
+    default_trait_applications: [u32; MAX_EXPR_TYPES];
     refusal: TypeRefusal;
     // Additive ZII-safe canonical Stage 03 side-tables.
     sym_storage_usage: [u8; MAX_TYPED_SYMBOLS];
@@ -2231,6 +2234,7 @@ public machine init_typed_side_table(
     typed.selection_ids = zero_value::<[u32; MAX_EXPR_TYPES]>();
     typed.call_targets = zero_value::<[u32; MAX_EXPR_TYPES]>();
     typed.inferred_calls = zero_value::<[u32; MAX_EXPR_TYPES]>();
+    typed.default_trait_applications = zero_value::<[u32; MAX_EXPR_TYPES]>();
     typed.sym_storage_usage = zero_value::<[u8; MAX_TYPED_SYMBOLS]>();
     typed.expr_meaning_kinds = zero_value::<[u8; MAX_EXPR_TYPES]>();
     typed.expr_result_routes = zero_value::<[u8; MAX_EXPR_TYPES]>();

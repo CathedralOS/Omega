@@ -377,7 +377,10 @@ machine type_signatures(
                             |trait_arguments|::check(source, roots, resolved, root_syms, declaration, typed);
                             let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONFORMANCE, typed);
                             match owner != |rside|::SYMBOL_NONE && |tside|::is_ok(typed) {
-                                true -> type_conformance_member_signatures(roots, resolved, declaration.members, owner, headers_only, 0, typed),
+                                true -> {
+                                    |type_declarations|::type_conformance_application(@roots.tables, resolved, declaration, owner, typed);
+                                    type_conformance_member_signatures(roots, resolved, declaration.members, owner, headers_only, 0, typed);
+                                },
                                 false -> {}
                             };
                         },
@@ -963,6 +966,9 @@ public data TypedPage {
     call_targets: [u32; |tside|::MAX_EXPR_TYPES];
     // An application completed from value arguments belongs to this page.
     inferred_calls: [u32; |tside|::MAX_EXPR_TYPES];
+    // The resolved call identifies the default member and its receiver.
+    // This type supplies the trait arguments before method specialization.
+    default_trait_applications: [u32; |tside|::MAX_EXPR_TYPES];
     membership_domains: [u32; |tside|::MAX_EXPR_TYPES];
     fact_indices: [|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY];
     fact_values: [|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY];
@@ -1023,6 +1029,7 @@ public machine save_page(
     page.call_targets = typed.call_targets;
     page.selection_ids = typed.selection_ids;
     page.inferred_calls = typed.inferred_calls;
+    page.default_trait_applications = typed.default_trait_applications;
     page.membership_domains = typed.membership_domains;
     page.fact_indices = typed.fact_indices;
     page.fact_values = typed.fact_values;
@@ -1042,6 +1049,7 @@ public machine load_page(
     typed.call_targets = page.call_targets;
     typed.selection_ids = page.selection_ids;
     typed.inferred_calls = page.inferred_calls;
+    typed.default_trait_applications = page.default_trait_applications;
     typed.membership_domains = page.membership_domains;
     typed.fact_indices = page.fact_indices;
     typed.fact_values = page.fact_values;

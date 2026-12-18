@@ -1784,6 +1784,30 @@ machine direct_const_indices(
     }
 }
 
+// The conformance type is the trait application written in its declaring
+// page. Leave the provider parameters open until a use supplies a receiver.
+public machine type_conformance_application(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    declaration: |machines|::ConformanceItem,
+    owner: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let index: u64 = declaration.trait_reference.arena_index as u64;
+    let target: u64 = match index > 0 && index <= resolved.type_syms.length {
+        true -> resolved.type_syms[index - 1] as u64,
+        false -> 0
+    };
+    transition target > 0 && target <= resolved.generic_binders.length && resolved.generic_binders[target -1].plain_types && resolved.generic_binders[target -1].lifetimes == 0 {
+        false -> {},
+        true -> {
+            bind_const_parameters(tables, resolved, owner, declaration.generics.type_parameters, 0, typed);
+            let application: u32 = lower_type_reference(tables, resolved, declaration.trait_reference, typed);
+            set_sym_type(typed, owner, application);
+        }
+    }
+}
+
 machine bind_const_parameters(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
