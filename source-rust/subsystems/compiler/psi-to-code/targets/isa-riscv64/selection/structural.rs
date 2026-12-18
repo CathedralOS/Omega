@@ -1,0 +1,1572 @@
+//! Structural storage, records, sums/cases, arrays, references, byte
+//! sequences, element views (slices), and projected path addressing for RV64GC.
+use super::*;
+use abstract_operations::StructuralCopyPath;
+use calling_conventions::{ConventionalSumLayout, SumDiscriminantEncoding};
+use legalized_operations::{
+    LegalizedRuntimeIndexOperand, LegalizedStructuralBinding, LegalizedStructuralCaseSource,
+    LegalizedStructuralCaseSuccessor,
+};
+use semantic_vocabulary::{CanonicalStructuralPathSegment, StructuralFieldId};
+use terminal_psi::{
+    ByteSequenceCarrier, ByteSequencePredicate, ElementViewRegion, RecordFieldInitializer,
+    RecordFieldValue, StorageLocationQuery, StructuralFieldType, StructuralPathSegment,
+    StructuralTypeShape, TerminalIdentityIndex, control_flow::ByteSequenceOperand,
+};
+
+impl Selector<'_> {
+    fn is_view_descriptor_type(&self, ty: StructuralTypeId) -> bool {
+        let Some(resolver) = &self.resolver else {
+            return false;
+        };
+        matches!(
+            resolver.declaration(ty).ok().map(|decl| &decl.shape),
+            Some(
+                StructuralTypeShape::ElementView { .. }
+                    | StructuralTypeShape::ByteSequence(
+                        ByteSequenceCarrier::BorrowedView { .. }
+                            | ByteSequenceCarrier::BoundedView { .. }
+                    )
+            )
+        )
+    }
+
+    fn deref_if_view_descriptor(&mut self, ty: StructuralTypeId, addr: Register) {
+        if self.is_view_descriptor_type(ty) {
+            self.unary(Operation::Load(Access::Double, 0), addr, addr);
+        }
+    }
+
+    pub(super) fn is_view_or_byte_sequence_place(&self, slot: LocalSlot) -> bool {
+        slot.structural_type
+            .is_some_and(|ty| self.is_view_descriptor_type(ty))
+    }
+
+    /// Compute the base address of `place` into `destination`.
+    pub(super) fn address_of_place(
+        &mut self,
+        place: PlaceId,
+        destination: Register,
+    ) -> Result<LocalSlot, String> {
+        let slot = self.local_slot(place)?;
+        match slot.kind {
+            PlaceKind::Owned => {
+                self.unary(Operation::AddressLocal(slot.slot_index), destination, NONE);
+            }
+            PlaceKind::IndirectPointer => {
+                self.unary(Operation::LoadLocal(slot.slot_index), destination, NONE);
+            }
+        }
+        Ok(slot)
+    }
+
+    /// Compute the address of `place` followed by `path` and `indices` into `destination`.
+    /// Note: uses `TEMP` and `THIRD` as scratch; `destination` should not be `TEMP` or `THIRD`
+    /// if `path` is non-empty (or caller can pass `SECOND` / `Fixed(A0+1)`).
+    pub(super) fn address_of_path(
+        &mut self,
+        place: PlaceId,
+        path: &[StructuralPathSegment],
+        indices: &[LegalizedRuntimeIndexOperand],
+        destination: Register,
+    ) -> Result<Option<StructuralTypeId>, String> {
+        let slot = self.address_of_place(place, destination)?;
+        if path.is_empty() {
+            return Ok(slot.structural_type);
+        }
+        let mut current_type = slot.structural_type;
+        let mut current_case: Option<semantic_vocabulary::StructuralCaseId> = None;
+        let mut runtime_iter = indices.iter();
+        for segment in path {
+            match *segment {
+                StructuralPathSegment::Field(field_identity) => {
+                    let (offset, field_ty) = self.resolve_field_by_identity(
+                        current_type.ok_or("missing structural type for field projection")?,
+                        current_case,
+                        field_identity,
+                    )?;
+                    if offset != 0 {
+                        self.unary(
+                            Operation::AddImmediate(i64::from(offset)),
+                            destination,
+                            destination,
+                        );
+                    }
+                    current_type = field_ty;
+                    current_case = None;
+                }
+                StructuralPathSegment::Case(case_id) => {
+                    current_case = Some(case_id);
+                }
+                StructuralPathSegment::FixedIndex(index) => {
+                    let ty = current_type.ok_or("missing structural type for index projection")?;
+                    self.deref_if_view_descriptor(ty, destination);
+                    let (stride, elem_ty) = self.resolve_array_stride_and_element(ty)?;
+                    let byte_offset = index
+                        .checked_mul(u64::from(stride))
+                        .and_then(|v| i64::try_from(v).ok())
+                        .ok_or("RISC-V fixed index byte offset overflow")?;
+                    if byte_offset != 0 {
+                        self.unary(
+                            Operation::AddImmediate(byte_offset),
+                            destination,
+                            destination,
+                        );
+                    }
+                    current_type = elem_ty;
+                    current_case = None;
+                }
+                StructuralPathSegment::RuntimeIndex { .. } => {
+                    let runtime = runtime_iter
+                        .next()
+                        .ok_or("missing runtime index operand in RISC-V path")?;
+                    if let Some(ty) = current_type {
+                        self.deref_if_view_descriptor(ty, destination);
+                    }
+                    let elem_ty = current_type.and_then(|ty| {
+                        self.resolve_array_stride_and_element(ty)
+                            .ok()
+                            .and_then(|(_, elem)| elem)
+                    });
+                    if runtime.stride != 0 {
+                        self.constant(THIRD, i64::from(runtime.stride));
+                        self.emit(
+                            Operation::Binary(Alu::Mul),
+                            THIRD,
+                            Value(runtime.operand.value),
+                            THIRD,
+                        );
+                        self.emit(Operation::Binary(Alu::Add), destination, destination, THIRD);
+                    }
+                    current_type = elem_ty;
+                    current_case = None;
+                }
+                StructuralPathSegment::Referent => {
+                    self.unary(Operation::Load(Access::Double, 0), destination, destination);
+                    current_type = current_type.and_then(|ty| self.resolve_referent_type(ty));
+                    current_case = None;
+                }
+                StructuralPathSegment::AllElements
+                | StructuralPathSegment::RepresentationView { .. } => {}
+                StructuralPathSegment::FixedRange { start, .. } => {
+                    let ty = current_type.ok_or("missing structural type for range projection")?;
+                    self.deref_if_view_descriptor(ty, destination);
+                    let (stride, _) = self.resolve_array_stride_and_element(ty)?;
+                    let byte_offset = start
+                        .checked_mul(u64::from(stride))
+                        .and_then(|v| i64::try_from(v).ok())
+                        .ok_or("RISC-V fixed range byte offset overflow")?;
+                    if byte_offset != 0 {
+                        self.unary(
+                            Operation::AddImmediate(byte_offset),
+                            destination,
+                            destination,
+                        );
+                    }
+                    current_case = None;
+                }
+            }
+        }
+        Ok(current_type)
+    }
+
+    fn address_of_canonical_path(
+        &mut self,
+        place: PlaceId,
+        segments: &[CanonicalStructuralPathSegment],
+        destination: Register,
+    ) -> Result<Option<StructuralTypeId>, String> {
+        let slot = self.address_of_place(place, destination)?;
+        let mut current_type = slot.structural_type;
+        let mut current_case = None;
+        for segment in segments {
+            match *segment {
+                CanonicalStructuralPathSegment::Field(field_id) => {
+                    let (offset, field_ty) = self.resolve_field_offset_and_type(
+                        current_type.ok_or("missing structural type for canonical field")?,
+                        current_case,
+                        field_id,
+                    )?;
+                    if offset != 0 {
+                        self.unary(
+                            Operation::AddImmediate(i64::from(offset)),
+                            destination,
+                            destination,
+                        );
+                    }
+                    current_type = field_ty;
+                    current_case = None;
+                }
+                CanonicalStructuralPathSegment::Case(case_id) => {
+                    current_case = Some(case_id);
+                }
+                CanonicalStructuralPathSegment::FixedIndex(index) => {
+                    let (stride, elem_ty) = self.resolve_array_stride_and_element(
+                        current_type.ok_or("missing structural type for canonical index")?,
+                    )?;
+                    let byte_offset = (index as i64) * i64::from(stride);
+                    if byte_offset != 0 {
+                        self.unary(
+                            Operation::AddImmediate(byte_offset),
+                            destination,
+                            destination,
+                        );
+                    }
+                    current_type = elem_ty;
+                    current_case = None;
+                }
+                CanonicalStructuralPathSegment::Referent => {
+                    self.unary(Operation::Load(Access::Double, 0), destination, destination);
+                    current_type = current_type.and_then(|ty| self.resolve_referent_type(ty));
+                    current_case = None;
+                }
+            }
+        }
+        Ok(current_type)
+    }
+
+    fn resolve_referent_type(&self, ty: StructuralTypeId) -> Option<StructuralTypeId> {
+        let resolver = self.resolver.as_ref()?;
+        match &resolver.declaration(ty).ok()?.shape {
+            StructuralTypeShape::Reference { referent, .. } => Some(*referent),
+            StructuralTypeShape::ElementView { element, .. } => Some(*element),
+            _ => None,
+        }
+    }
+
+    fn resolve_array_stride_and_element(
+        &self,
+        ty: StructuralTypeId,
+    ) -> Result<(u32, Option<StructuralTypeId>), String> {
+        let resolver = self
+            .resolver
+            .as_ref()
+            .ok_or("missing structural layout resolver for array")?;
+        if let Some(layouts) = &self.layouts
+            && let Some(scalar_array) = layouts.scalar_array_storage(ty)
+        {
+            let stride = scalar_array
+                .element_byte_offset(1)
+                .unwrap_or(scalar_array.shape().byte_size);
+            return Ok((stride, None));
+        }
+        let decl = resolver
+            .declaration(ty)
+            .map_err(|err| format!("unknown RISC-V array type: {err:?}"))?;
+        match &decl.shape {
+            StructuralTypeShape::FixedArray { element, .. }
+            | StructuralTypeShape::ElementView { element, .. } => {
+                let elem_shape = resolver
+                    .shape(*element)
+                    .map_err(|err| format!("unknown RISC-V element shape: {err:?}"))?;
+                let align = u32::from(elem_shape.alignment.max(1));
+                let stride = elem_shape.byte_size.div_ceil(align) * align;
+                Ok((stride, Some(*element)))
+            }
+            StructuralTypeShape::ByteSequence(_) => Ok((1, None)),
+            other => Err(format!("RISC-V cannot index into {other:?}")),
+        }
+    }
+
+    fn resolve_field_by_identity(
+        &self,
+        ty: StructuralTypeId,
+        case: Option<semantic_vocabulary::StructuralCaseId>,
+        identity: TerminalIdentityIndex,
+    ) -> Result<(u32, Option<StructuralTypeId>), String> {
+        self.resolve_field_matching(ty, case, |f| f.identity == identity)
+    }
+
+    fn resolve_field_offset_and_type(
+        &self,
+        ty: StructuralTypeId,
+        case: Option<semantic_vocabulary::StructuralCaseId>,
+        field: StructuralFieldId,
+    ) -> Result<(u32, Option<StructuralTypeId>), String> {
+        self.resolve_field_matching(ty, case, |f| f.id == field)
+    }
+
+    fn resolve_field_matching(
+        &self,
+        ty: StructuralTypeId,
+        case: Option<semantic_vocabulary::StructuralCaseId>,
+        matches_field: impl Fn(&terminal_psi::StructuralFieldDeclaration) -> bool,
+    ) -> Result<(u32, Option<StructuralTypeId>), String> {
+        let resolver = self
+            .resolver
+            .as_ref()
+            .ok_or("missing structural layout resolver for field")?;
+        let decl = resolver
+            .declaration(ty)
+            .map_err(|err| format!("unknown RISC-V structural type: {err:?}"))?;
+        let field_structural_type =
+            |f: &terminal_psi::StructuralFieldDeclaration| match f.field_type {
+                StructuralFieldType::Structural(id) => Some(id),
+                _ => None,
+            };
+        if let Some(case_id) = case {
+            let sum = resolver
+                .sum_layout(ty)
+                .map_err(|err| format!("unknown RISC-V sum layout: {err:?}"))?;
+            let (common_decls, case_decls) = decl
+                .shape
+                .sum_members()
+                .ok_or("expected sum shape for case field")?;
+            if let Some(pos) = common_decls
+                .iter()
+                .filter(|f| !f.relevance.is_erased())
+                .position(&matches_field)
+            {
+                let f_decl = common_decls
+                    .iter()
+                    .filter(|f| !f.relevance.is_erased())
+                    .nth(pos)
+                    .unwrap();
+                return Ok((
+                    sum.common_fields[pos].byte_offset,
+                    field_structural_type(f_decl),
+                ));
+            }
+            let case_ordinal = case_decls
+                .iter()
+                .position(|c| c.id == case_id)
+                .ok_or("missing RISC-V sum case declaration")?;
+            let case_decl = &case_decls[case_ordinal];
+            let case_layout = &sum.cases[case_ordinal];
+            let field_ordinal = case_decl
+                .fields
+                .iter()
+                .filter(|f| !f.relevance.is_erased())
+                .position(&matches_field)
+                .ok_or("missing RISC-V sum case field")?;
+            let f_decl = case_decl
+                .fields
+                .iter()
+                .filter(|f| !f.relevance.is_erased())
+                .nth(field_ordinal)
+                .unwrap();
+            return Ok((
+                case_layout.fields[field_ordinal].byte_offset,
+                field_structural_type(f_decl),
+            ));
+        }
+        // Record or common sum field: compute conventional offset walking fields in declaration order.
+        if let Some((common_decls, _)) = decl.shape.sum_members() {
+            let sum = resolver
+                .sum_layout(ty)
+                .map_err(|err| format!("unknown RISC-V sum layout: {err:?}"))?;
+            let pos = common_decls
+                .iter()
+                .filter(|f| !f.relevance.is_erased())
+                .position(&matches_field)
+                .ok_or("missing RISC-V common sum field")?;
+            let f_decl = common_decls
+                .iter()
+                .filter(|f| !f.relevance.is_erased())
+                .nth(pos)
+                .unwrap();
+            return Ok((
+                sum.common_fields[pos].byte_offset,
+                field_structural_type(f_decl),
+            ));
+        }
+        let StructuralTypeShape::Record { fields, .. } = &decl.shape else {
+            return Err(format!("RISC-V cannot project field from {:?}", decl.shape));
+        };
+        let mut conventional_offset = 0u32;
+        for f_decl in fields {
+            if f_decl.relevance.is_erased() {
+                continue;
+            }
+            let placement = resolver
+                .field_placement(f_decl, ty, conventional_offset)
+                .map_err(|err| format!("unknown RISC-V field placement: {err:?}"))?;
+            let align = u32::from(placement.shape.alignment.max(1));
+            let aligned_offset = conventional_offset.div_ceil(align) * align;
+            let next_conventional = aligned_offset
+                .checked_add(placement.shape.byte_size)
+                .ok_or("RISC-V record offset overflow")?;
+            if matches_field(f_decl) {
+                return Ok((placement.byte_offset, field_structural_type(f_decl)));
+            }
+            conventional_offset = next_conventional;
+        }
+        Err("missing RISC-V record field".into())
+    }
+
+    pub(super) fn load_scalar_from_addr(
+        &mut self,
+        destination: Register,
+        base: Register,
+        offset: i64,
+        ty: ClosedScalarType,
+    ) {
+        match ty {
+            ClosedScalarType::Boolean => {
+                self.unary(Operation::Load(Access::Byte, offset), destination, base);
+            }
+            ClosedScalarType::Integer(integer) => {
+                let bits = integer.bits();
+                let is_signed = integer.sign() == IntegerSign::Signed;
+                let access = match (bits, is_signed) {
+                    (1..=8, true) => Access::ByteSigned,
+                    (1..=8, false) => Access::Byte,
+                    (9..=16, true) => Access::HalfSigned,
+                    (9..=16, false) => Access::Half,
+                    (17..=32, true) => Access::WordSigned,
+                    (17..=32, false) => Access::Word,
+                    _ => Access::Double,
+                };
+                if matches!(bits, 8 | 16 | 32 | 64) {
+                    self.unary(Operation::Load(access, offset), destination, base);
+                } else {
+                    self.unary(Operation::Load(access, offset), TEMP, base);
+                    self.normalize(destination, TEMP, ty);
+                }
+            }
+            ClosedScalarType::IeeeFloat(format) => {
+                self.unary(
+                    Operation::FloatLoad(float::precision(format), offset),
+                    destination,
+                    base,
+                );
+            }
+            ClosedScalarType::Callable(_) => {
+                self.unary(Operation::Load(Access::Double, offset), destination, base);
+            }
+        }
+    }
+
+    pub(super) fn store_scalar_to_addr(
+        &mut self,
+        base: Register,
+        offset: i64,
+        source: Register,
+        ty: ClosedScalarType,
+    ) {
+        match ty {
+            ClosedScalarType::Boolean => {
+                self.emit(Operation::Store(Access::Byte, offset), NONE, base, source);
+            }
+            ClosedScalarType::Integer(integer) => {
+                let access = match integer.bits() {
+                    1..=8 => Access::Byte,
+                    9..=16 => Access::Half,
+                    17..=32 => Access::Word,
+                    _ => Access::Double,
+                };
+                self.emit(Operation::Store(access, offset), NONE, base, source);
+            }
+            ClosedScalarType::IeeeFloat(format) => {
+                self.emit(
+                    Operation::FloatStore(float::precision(format), offset),
+                    NONE,
+                    base,
+                    source,
+                );
+            }
+            ClosedScalarType::Callable(_) => {
+                self.emit(Operation::Store(Access::Double, offset), NONE, base, source);
+            }
+        }
+    }
+
+    /// Copy `byte_size` bytes from `*src` to `*dst`. Preserves `dst` and `src` if they are
+    /// not `THIRD` / `AUX` / `AUX2`.
+    pub(super) fn copy_bytes(&mut self, dst: Register, src: Register, byte_size: u32) {
+        if byte_size == 0 {
+            return;
+        }
+        if byte_size <= 64 {
+            let mut offset = 0i64;
+            let total = i64::from(byte_size);
+            while offset + 8 <= total {
+                self.unary(Operation::Load(Access::Double, offset), THIRD, src);
+                self.emit(Operation::Store(Access::Double, offset), NONE, dst, THIRD);
+                offset += 8;
+            }
+            while offset < total {
+                self.unary(Operation::Load(Access::Byte, offset), THIRD, src);
+                self.emit(Operation::Store(Access::Byte, offset), NONE, dst, THIRD);
+                offset += 1;
+            }
+            return;
+        }
+        // Loop for larger structs/arrays using THIRD (counter), AUX (src cursor), AUX2 (dst cursor).
+        self.copy(AUX, src);
+        self.copy(AUX2, dst);
+        self.constant(THIRD, i64::from(byte_size));
+        let loop_head = self.label();
+        let byte_loop = self.label();
+        let done = self.label();
+        self.simple(Operation::Label(loop_head));
+        self.constant(TEMP, 8);
+        self.emit(
+            Operation::Branch(Condition::LessUnsigned, byte_loop),
+            NONE,
+            THIRD,
+            TEMP,
+        );
+        self.unary(Operation::Load(Access::Double, 0), TEMP, AUX);
+        self.emit(Operation::Store(Access::Double, 0), NONE, AUX2, TEMP);
+        self.unary(Operation::AddImmediate(8), AUX, AUX);
+        self.unary(Operation::AddImmediate(8), AUX2, AUX2);
+        self.unary(Operation::AddImmediate(-8), THIRD, THIRD);
+        self.simple(Operation::Jump(loop_head));
+
+        self.simple(Operation::Label(byte_loop));
+        self.emit(Operation::Branch(Condition::Equal, done), NONE, THIRD, NONE);
+        self.unary(Operation::Load(Access::Byte, 0), TEMP, AUX);
+        self.emit(Operation::Store(Access::Byte, 0), NONE, AUX2, TEMP);
+        self.unary(Operation::AddImmediate(1), AUX, AUX);
+        self.unary(Operation::AddImmediate(1), AUX2, AUX2);
+        self.unary(Operation::AddImmediate(-1), THIRD, THIRD);
+        self.simple(Operation::Jump(byte_loop));
+        self.simple(Operation::Label(done));
+    }
+
+    pub(super) fn zero_bytes(&mut self, dst: Register, byte_size: u32) {
+        if byte_size == 0 {
+            return;
+        }
+        if byte_size <= 64 {
+            let mut offset = 0i64;
+            let total = i64::from(byte_size);
+            while offset + 8 <= total {
+                self.emit(Operation::Store(Access::Double, offset), NONE, dst, NONE);
+                offset += 8;
+            }
+            while offset < total {
+                self.emit(Operation::Store(Access::Byte, offset), NONE, dst, NONE);
+                offset += 1;
+            }
+            return;
+        }
+        self.copy(AUX2, dst);
+        self.constant(THIRD, i64::from(byte_size));
+        let loop_head = self.label();
+        let done = self.label();
+        self.simple(Operation::Label(loop_head));
+        self.emit(Operation::Branch(Condition::Equal, done), NONE, THIRD, NONE);
+        self.emit(Operation::Store(Access::Byte, 0), NONE, AUX2, NONE);
+        self.unary(Operation::AddImmediate(1), AUX2, AUX2);
+        self.unary(Operation::AddImmediate(-1), THIRD, THIRD);
+        self.simple(Operation::Jump(loop_head));
+        self.simple(Operation::Label(done));
+    }
+
+    fn init_record_fields(
+        &mut self,
+        dest_addr: Register,
+        owner_type: StructuralTypeId,
+        case: Option<semantic_vocabulary::StructuralCaseId>,
+        fields: &[RecordFieldInitializer],
+    ) -> Result<(), String> {
+        for field in fields {
+            let (offset, field_ty) =
+                self.resolve_field_offset_and_type(owner_type, case, field.field)?;
+            match &field.value {
+                RecordFieldValue::Uninitialized => {}
+                RecordFieldValue::Scalar { value, .. }
+                | RecordFieldValue::PendingScalar { value } => {
+                    let ty = self
+                        .value_type(*value)
+                        .ok_or("missing scalar type for record field initializer")?;
+                    self.store_scalar_to_addr(dest_addr, i64::from(offset), Value(*value), ty);
+                }
+                RecordFieldValue::Structural(arg) => {
+                    let byte_size = field_ty
+                        .and_then(|ty| self.resolver.as_ref()?.shape(ty).ok())
+                        .map(|shape| shape.byte_size)
+                        .ok_or("missing structural field byte size")?;
+                    if byte_size > 0 {
+                        // Save dest_addr + offset into AUX, compute src addr into TEMP (via SECOND if needed).
+                        // Use AUX2 for dest+offset so address_of_path can freely use TEMP/THIRD!
+                        self.unary(Operation::AddImmediate(i64::from(offset)), AUX2, dest_addr);
+                        // Temporarily stash dest_addr? No — dest_addr is in a local slot!
+                        // Wait: if we pass dest_addr as Fixed(A1) or reload it, let's check:
+                        // Copy from arg to AUX2 using SECOND for src!
+                        self.address_of_path(arg.place, &arg.path, &[], SECOND)?;
+                        self.copy_bytes(AUX2, SECOND, byte_size);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn apply_structural_bindings(
+        &mut self,
+        bindings: &[LegalizedStructuralBinding],
+    ) -> Result<(), String> {
+        if bindings.is_empty() {
+            return Ok(());
+        }
+        // Stage each binding into a temporary slot first so cyclic/permuted block bindings are safe.
+        let mut staged: Vec<(LocalSlot, usize, u32)> = Vec::with_capacity(bindings.len());
+        for binding in bindings {
+            let dst_slot = self.local_slot(binding.semantic.parameter)?;
+            let src_place = binding.semantic.argument.place;
+            let src_path = &binding.semantic.argument.path;
+            match dst_slot.kind {
+                PlaceKind::IndirectPointer => {
+                    let temp_slot = self.alloc_temp_structural_slot(8, 8);
+                    self.address_of_path(src_place, src_path, &binding.indices, SECOND)?;
+                    self.emit(Operation::StoreLocal(temp_slot), NONE, NONE, SECOND);
+                    staged.push((dst_slot, temp_slot, 8));
+                }
+                PlaceKind::Owned => {
+                    let byte_size = dst_slot.byte_size;
+                    let temp_slot = self.alloc_temp_structural_slot(byte_size, dst_slot.alignment);
+                    self.address_of_path(src_place, src_path, &binding.indices, SECOND)?;
+                    self.unary(Operation::AddressLocal(temp_slot), TEMP, NONE);
+                    self.copy_bytes(TEMP, SECOND, byte_size);
+                    staged.push((dst_slot, temp_slot, byte_size));
+                }
+            }
+        }
+        for (dst_slot, temp_slot, byte_size) in staged {
+            match dst_slot.kind {
+                PlaceKind::IndirectPointer => {
+                    self.unary(Operation::LoadLocal(temp_slot), TEMP, NONE);
+                    self.emit(Operation::StoreLocal(dst_slot.slot_index), NONE, NONE, TEMP);
+                }
+                PlaceKind::Owned => {
+                    self.unary(Operation::AddressLocal(temp_slot), SECOND, NONE);
+                    self.unary(Operation::AddressLocal(dst_slot.slot_index), TEMP, NONE);
+                    self.copy_bytes(TEMP, SECOND, byte_size);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn structural_case(
+        &mut self,
+        source: &LegalizedStructuralCaseSource,
+        path: &[StructuralPathSegment],
+        indices: &[LegalizedRuntimeIndexOperand],
+        byte_offset: u32,
+        layout: &ConventionalSumLayout,
+        cases: &[LegalizedStructuralCaseSuccessor],
+    ) -> Result<(), String> {
+        let base_slot = self.alloc_temp_structural_slot(8, 8);
+        self.address_of_path(source.place(), path, indices, SECOND)?;
+        if byte_offset != 0 {
+            self.unary(
+                Operation::AddImmediate(i64::from(byte_offset)),
+                SECOND,
+                SECOND,
+            );
+        }
+        self.emit(Operation::StoreLocal(base_slot), NONE, NONE, SECOND);
+
+        let tag_access = match layout.tag_shape.byte_size {
+            1 => Access::Byte,
+            2 => Access::Half,
+            4 => Access::Word,
+            8 => Access::Double,
+            _ => return Err("unsupported RISC-V sum tag width".into()),
+        };
+
+        for case in cases {
+            let next_case = self.label();
+            self.unary(Operation::LoadLocal(base_slot), SECOND, NONE);
+            self.unary(
+                Operation::Load(tag_access, i64::from(layout.tag_byte_offset)),
+                TEMP,
+                SECOND,
+            );
+            match layout.discriminant {
+                SumDiscriminantEncoding::Tagged => {
+                    self.constant(THIRD, case.case_tag as i64);
+                    self.emit(
+                        Operation::Branch(Condition::NotEqual, next_case),
+                        NONE,
+                        TEMP,
+                        THIRD,
+                    );
+                }
+                SumDiscriminantEncoding::ZeroSentinel => {
+                    if case.case_tag == 0 {
+                        self.emit(
+                            Operation::Branch(Condition::NotEqual, next_case),
+                            NONE,
+                            TEMP,
+                            NONE,
+                        );
+                    } else {
+                        self.emit(
+                            Operation::Branch(Condition::Equal, next_case),
+                            NONE,
+                            TEMP,
+                            NONE,
+                        );
+                    }
+                }
+            }
+            for (_, call) in &case.cleanup_calls {
+                self.call(call, None)?;
+            }
+            for payload in &case.payloads {
+                self.unary(Operation::LoadLocal(base_slot), SECOND, NONE);
+                self.load_scalar_from_addr(
+                    Parameter(payload.parameter.value),
+                    SECOND,
+                    i64::from(payload.field_byte_offset),
+                    payload.parameter.scalar_type,
+                );
+            }
+            self.apply_structural_bindings(&case.structural_bindings)?;
+            self.simple(Operation::Jump(Label::Block(self.machine, case.target)));
+            self.simple(Operation::Label(next_case));
+        }
+        self.simple(Operation::Trap);
+        Ok(())
+    }
+
+    pub(super) fn try_structural(
+        &mut self,
+        kind: &Kind,
+        result: Option<legalized_operations::LegalizedValueDefinition>,
+    ) -> Result<bool, String> {
+        match kind {
+            Kind::EstablishStructuralLocal { .. }
+            | Kind::DecomposeStructuralValue { .. }
+            | Kind::EstablishTrivialAffineLocal { .. }
+            | Kind::ReleaseReference { .. } => Ok(true),
+
+            Kind::EstablishZeroedStructural { result: res, shape } => {
+                let slot = self.local(res.place)?;
+                self.unary(Operation::AddressLocal(slot), SECOND, NONE);
+                self.zero_bytes(SECOND, shape.byte_size);
+                Ok(true)
+            }
+
+            Kind::EstablishPrimitiveLocal {
+                result: res, value, ..
+            } => {
+                let slot = self.local(res.place)?;
+                let ty = ClosedScalarType::try_from(value.scalar_type)
+                    .map_err(|_| "open scalar type in EstablishPrimitiveLocal")?;
+                self.unary(Operation::AddressLocal(slot), SECOND, NONE);
+                self.store_scalar_to_addr(SECOND, 0, Value(value.value), ty);
+                Ok(true)
+            }
+
+            Kind::PrimitiveLocalStore { destination, value } => {
+                let ty = ClosedScalarType::try_from(value.scalar_type)
+                    .map_err(|_| "open scalar type in PrimitiveLocalStore")?;
+                self.address_of_place(*destination, SECOND)?;
+                self.store_scalar_to_addr(SECOND, 0, Value(value.value), ty);
+                Ok(true)
+            }
+
+            Kind::WriteOnlyPrimitiveStore {
+                destination,
+                path,
+                value,
+                byte_offset,
+                indices,
+                ..
+            } => {
+                let ty = ClosedScalarType::try_from(value.scalar_type)
+                    .map_err(|_| "open scalar type in WriteOnlyPrimitiveStore")?;
+                self.address_of_path(destination.place(), path, indices, SECOND)?;
+                self.store_scalar_to_addr(SECOND, i64::from(*byte_offset), Value(value.value), ty);
+                Ok(true)
+            }
+
+            Kind::PrimitiveScalarRead {
+                source,
+                path,
+                indices,
+                ..
+            } => {
+                let result = result.ok_or("missing local read result")?;
+                self.address_of_path(*source, path, indices, SECOND)?;
+                self.load_scalar_from_addr(Value(result.value), SECOND, 0, result.scalar_type);
+                Ok(true)
+            }
+
+            Kind::EstablishRecord {
+                result: res,
+                fields,
+                shape,
+                ..
+            } => {
+                let slot = self.local(res.place)?;
+                self.unary(Operation::AddressLocal(slot), Fixed(A0), NONE);
+                self.zero_bytes(Fixed(A0), shape.byte_size);
+                self.unary(Operation::AddressLocal(slot), Fixed(A0), NONE);
+                self.init_record_fields(Fixed(A0), res.structural_type, None, fields)?;
+                Ok(true)
+            }
+
+            Kind::EstablishCase {
+                result: res,
+                result_case,
+                fields,
+                layout,
+            } => {
+                let slot = self.local(res.place)?;
+                self.unary(Operation::AddressLocal(slot), Fixed(A0), NONE);
+                self.zero_bytes(Fixed(A0), layout.shape.byte_size);
+                self.unary(Operation::AddressLocal(slot), Fixed(A0), NONE);
+                let resolver = self
+                    .resolver
+                    .as_ref()
+                    .ok_or("missing structural resolver for EstablishCase")?;
+                let decl = resolver
+                    .declaration(res.structural_type)
+                    .map_err(|err| format!("unknown RISC-V EstablishCase type: {err:?}"))?;
+                let (_, case_decls) = decl
+                    .shape
+                    .sum_members()
+                    .ok_or("expected sum shape in EstablishCase")?;
+                let case_ordinal = case_decls
+                    .iter()
+                    .position(|c| c.id == *result_case)
+                    .ok_or("missing RISC-V EstablishCase ordinal")?;
+                let tag_value = layout
+                    .case_tag_values
+                    .as_ref()
+                    .and_then(|tags| tags.get(case_ordinal).copied())
+                    .unwrap_or(case_ordinal as u64);
+                let tag_access = match layout.tag_shape.byte_size {
+                    1 => Access::Byte,
+                    2 => Access::Half,
+                    4 => Access::Word,
+                    8 => Access::Double,
+                    _ => return Err("unsupported RISC-V case tag width".into()),
+                };
+                self.constant(TEMP, tag_value as i64);
+                self.emit(
+                    Operation::Store(tag_access, i64::from(layout.tag_byte_offset)),
+                    NONE,
+                    Fixed(A0),
+                    TEMP,
+                );
+                self.init_record_fields(
+                    Fixed(A0),
+                    res.structural_type,
+                    Some(*result_case),
+                    fields,
+                )?;
+                Ok(true)
+            }
+
+            Kind::StructuralCaseMembership {
+                source,
+                path,
+                case_tag,
+                tag_byte_offset,
+                tag_byte_size,
+                discriminant,
+                indices,
+                ..
+            } => {
+                let result = result.ok_or("missing case membership result")?;
+                self.address_of_path(*source, path, indices, SECOND)?;
+                let tag_access = match tag_byte_size {
+                    1 => Access::Byte,
+                    2 => Access::Half,
+                    4 => Access::Word,
+                    8 => Access::Double,
+                    _ => return Err("unsupported RISC-V case membership tag width".into()),
+                };
+                self.unary(
+                    Operation::Load(tag_access, i64::from(*tag_byte_offset)),
+                    TEMP,
+                    SECOND,
+                );
+                let is_match = self.label();
+                let done = self.label();
+                match discriminant {
+                    SumDiscriminantEncoding::Tagged => {
+                        self.constant(THIRD, *case_tag as i64);
+                        self.emit(
+                            Operation::Branch(Condition::Equal, is_match),
+                            NONE,
+                            TEMP,
+                            THIRD,
+                        );
+                    }
+                    SumDiscriminantEncoding::ZeroSentinel => {
+                        let cond = if *case_tag == 0 {
+                            Condition::Equal
+                        } else {
+                            Condition::NotEqual
+                        };
+                        self.emit(Operation::Branch(cond, is_match), NONE, TEMP, NONE);
+                    }
+                }
+                self.constant(TEMP, 0);
+                self.simple(Operation::Jump(done));
+                self.simple(Operation::Label(is_match));
+                self.constant(TEMP, 1);
+                self.simple(Operation::Label(done));
+                self.copy(Value(result.value), TEMP);
+                Ok(true)
+            }
+
+            Kind::StructuralScalarFieldRead {
+                source,
+                case,
+                field,
+            } => {
+                let result = result.ok_or("missing structural scalar field read result")?;
+                let ty = self
+                    .address_of_path(source.place, &source.path, &[], SECOND)?
+                    .ok_or("missing structural type for field read")?;
+                let (offset, _) = self.resolve_field_offset_and_type(ty, *case, *field)?;
+                self.load_scalar_from_addr(
+                    Value(result.value),
+                    SECOND,
+                    i64::from(offset),
+                    result.scalar_type,
+                );
+                Ok(true)
+            }
+
+            Kind::StructuralScalarFieldStore {
+                destination,
+                path,
+                value,
+                byte_offset,
+                indices,
+                ..
+            } => {
+                let ty = ClosedScalarType::try_from(value.scalar_type)
+                    .map_err(|_| "open scalar type in StructuralScalarFieldStore")?;
+                self.address_of_path(destination.place(), path, indices, SECOND)?;
+                self.store_scalar_to_addr(SECOND, i64::from(*byte_offset), Value(value.value), ty);
+                Ok(true)
+            }
+
+            Kind::StructuralLeafCopy {
+                result: res,
+                source,
+                path,
+                byte_offset,
+                shape,
+                indices,
+            } => {
+                let dst_slot = self.local(res.place)?;
+                match path {
+                    StructuralCopyPath::Ordinary(segments) => {
+                        self.address_of_path(*source, segments, indices, SECOND)?;
+                    }
+                    StructuralCopyPath::Case(segments) => {
+                        self.address_of_canonical_path(*source, segments, SECOND)?;
+                    }
+                }
+                if *byte_offset != 0 {
+                    self.unary(
+                        Operation::AddImmediate(i64::from(*byte_offset)),
+                        SECOND,
+                        SECOND,
+                    );
+                }
+                self.unary(Operation::AddressLocal(dst_slot), TEMP, NONE);
+                self.copy_bytes(TEMP, SECOND, shape.byte_size);
+                Ok(true)
+            }
+
+            Kind::StoreStructuralField {
+                destination,
+                path,
+                value,
+                byte_offset,
+                shape,
+                indices,
+                ..
+            } => {
+                self.address_of_path(destination.place(), path, indices, Fixed(A0))?;
+                if *byte_offset != 0 {
+                    self.unary(
+                        Operation::AddImmediate(i64::from(*byte_offset)),
+                        Fixed(A0),
+                        Fixed(A0),
+                    );
+                }
+                self.address_of_place(*value, SECOND)?;
+                self.copy_bytes(Fixed(A0), SECOND, shape.byte_size);
+                Ok(true)
+            }
+
+            Kind::EstablishScalarArray {
+                result: res,
+                elements,
+                storage,
+            } => {
+                let dst_slot = self.local(res.place)?;
+                let shape = storage.shape();
+                let elem_ty = storage.element();
+                self.unary(Operation::AddressLocal(dst_slot), SECOND, NONE);
+                self.zero_bytes(SECOND, shape.byte_size);
+                self.unary(Operation::AddressLocal(dst_slot), SECOND, NONE);
+                for (ordinal, &element) in elements.iter().enumerate() {
+                    let offset = storage
+                        .element_byte_offset(ordinal)
+                        .ok_or("RISC-V scalar array element offset out of range")?;
+                    self.store_scalar_to_addr(SECOND, i64::from(offset), Value(element), elem_ty);
+                }
+                Ok(true)
+            }
+
+            Kind::EstablishStructuralArray {
+                result: res,
+                elements,
+                shape,
+            } => {
+                let dst_slot = self.local(res.place)?;
+                let (stride, elem_ty) =
+                    self.resolve_array_stride_and_element(res.structural_type)?;
+                let elem_size = elem_ty
+                    .and_then(|ty| self.resolver.as_ref()?.shape(ty).ok())
+                    .map(|s| s.byte_size)
+                    .unwrap_or(stride);
+                self.unary(Operation::AddressLocal(dst_slot), Fixed(A0), NONE);
+                self.zero_bytes(Fixed(A0), shape.byte_size);
+                for (ordinal, element) in elements.iter().enumerate() {
+                    let offset = (ordinal as i64) * i64::from(stride);
+                    self.address_of_path(element.place, &element.path, &[], SECOND)?;
+                    self.unary(Operation::AddressLocal(dst_slot), Fixed(A0), NONE);
+                    if offset != 0 {
+                        self.unary(Operation::AddImmediate(offset), Fixed(A0), Fixed(A0));
+                    }
+                    self.copy_bytes(Fixed(A0), SECOND, elem_size);
+                }
+                Ok(true)
+            }
+
+            Kind::EstablishReference {
+                result: res,
+                source,
+                indices,
+                ..
+            } => {
+                let dst_slot = self.local(res.place)?;
+                self.address_of_path(source.place, &source.path, indices, SECOND)?;
+                self.emit(Operation::StoreLocal(dst_slot), NONE, NONE, SECOND);
+                Ok(true)
+            }
+
+            Kind::EstablishByteSequenceLiteral {
+                destination, bytes, ..
+            } => {
+                let dst_slot = self.local(destination.id)?;
+                let data_index = self.intern_data(bytes);
+                self.unary(Operation::AddressLocal(dst_slot), SECOND, NONE);
+                self.unary(Operation::AddressData(data_index), TEMP, NONE);
+                self.emit(Operation::Store(Access::Double, 0), NONE, SECOND, TEMP);
+                self.constant(TEMP, bytes.len() as i64);
+                self.emit(Operation::Store(Access::Double, 8), NONE, SECOND, TEMP);
+                Ok(true)
+            }
+
+            Kind::ByteSequenceLength {
+                source,
+                indices,
+                length_byte_offset,
+            } => {
+                let result = result.ok_or("missing ByteSequenceLength result")?;
+                self.address_of_path(source.place, &source.path, indices, SECOND)?;
+                self.unary(
+                    Operation::Load(Access::Double, i64::from(*length_byte_offset)),
+                    Value(result.value),
+                    SECOND,
+                );
+                Ok(true)
+            }
+
+            Kind::ByteSequenceRead {
+                source,
+                indices,
+                index,
+                ..
+            } => {
+                let result = result.ok_or("missing ByteSequenceRead result")?;
+                self.byte_sequence_data_ptr(source.place, &source.path, indices, SECOND)?;
+                self.emit(Operation::Binary(Alu::Add), SECOND, SECOND, Value(*index));
+                self.unary(
+                    Operation::Load(Access::Byte, 0),
+                    Value(result.value),
+                    SECOND,
+                );
+                Ok(true)
+            }
+
+            Kind::ByteSequenceWrite {
+                destination,
+                indices,
+                index,
+                value,
+                ..
+            } => {
+                self.byte_sequence_data_ptr(destination.place, &destination.path, indices, SECOND)?;
+                self.emit(Operation::Binary(Alu::Add), SECOND, SECOND, Value(*index));
+                self.emit(
+                    Operation::Store(Access::Byte, 0),
+                    NONE,
+                    SECOND,
+                    Value(*value),
+                );
+                Ok(true)
+            }
+
+            Kind::ByteSequenceSubslice {
+                result: res,
+                source,
+                indices,
+                start,
+                end,
+                ..
+            } => {
+                let dst_slot = self.local(res.place)?;
+                self.byte_sequence_data_ptr(source.place, &source.path, indices, SECOND)?;
+                self.emit(Operation::Binary(Alu::Add), SECOND, SECOND, Value(*start));
+                self.emit(
+                    Operation::Binary(Alu::Sub),
+                    THIRD,
+                    Value(*end),
+                    Value(*start),
+                );
+                self.unary(Operation::AddressLocal(dst_slot), TEMP, NONE);
+                self.emit(Operation::Store(Access::Double, 0), NONE, TEMP, SECOND);
+                self.emit(Operation::Store(Access::Double, 8), NONE, TEMP, THIRD);
+                Ok(true)
+            }
+
+            Kind::ByteSequenceEqual { left, right } => {
+                let result = result.ok_or("missing ByteSequenceEqual result")?;
+                let (l_len, r_len) = (
+                    self.byte_sequence_operand_ptr(left, AUX)?,
+                    self.byte_sequence_operand_ptr(right, AUX2)?,
+                );
+                let not_equal = self.label();
+                let loop_head = self.label();
+                let equal = self.label();
+                let done = self.label();
+                self.emit(
+                    Operation::Branch(Condition::NotEqual, not_equal),
+                    NONE,
+                    Value(l_len),
+                    Value(r_len),
+                );
+                self.copy(THIRD, Value(l_len));
+                self.simple(Operation::Label(loop_head));
+                self.emit(
+                    Operation::Branch(Condition::Equal, equal),
+                    NONE,
+                    THIRD,
+                    NONE,
+                );
+                self.unary(Operation::Load(Access::Byte, 0), TEMP, AUX);
+                self.unary(Operation::Load(Access::Byte, 0), SECOND, AUX2);
+                self.emit(
+                    Operation::Branch(Condition::NotEqual, not_equal),
+                    NONE,
+                    TEMP,
+                    SECOND,
+                );
+                self.unary(Operation::AddImmediate(1), AUX, AUX);
+                self.unary(Operation::AddImmediate(1), AUX2, AUX2);
+                self.unary(Operation::AddImmediate(-1), THIRD, THIRD);
+                self.simple(Operation::Jump(loop_head));
+                self.simple(Operation::Label(equal));
+                self.constant(TEMP, 1);
+                self.simple(Operation::Jump(done));
+                self.simple(Operation::Label(not_equal));
+                self.constant(TEMP, 0);
+                self.simple(Operation::Label(done));
+                self.copy(Value(result.value), TEMP);
+                Ok(true)
+            }
+
+            Kind::ByteSequencePredicate { operand, predicate } => {
+                let result = result.ok_or("missing ByteSequencePredicate result")?;
+                let len = self.byte_sequence_operand_ptr(operand, AUX)?;
+                self.byte_sequence_predicate(Value(result.value), AUX, Value(len), *predicate)?;
+                Ok(true)
+            }
+
+            Kind::ElementViewFixedArray {
+                result: res,
+                source,
+                indices,
+                length,
+                ..
+            } => {
+                let dst_slot = self.local(res.place)?;
+                self.address_of_path(source.place, &source.path, indices, SECOND)?;
+                self.unary(Operation::AddressLocal(dst_slot), TEMP, NONE);
+                self.emit(Operation::Store(Access::Double, 0), NONE, TEMP, SECOND);
+                self.emit(
+                    Operation::Store(Access::Double, 8),
+                    NONE,
+                    TEMP,
+                    Value(*length),
+                );
+                Ok(true)
+            }
+
+            Kind::EstablishElementView {
+                indices,
+                result: res,
+                source,
+                region,
+                ..
+            } => {
+                let dst_slot = self.local(res.place)?;
+                let src_ty = self.address_of_path(source.place, &source.path, indices, SECOND)?;
+                let (stride, _) = self.resolve_array_stride_and_element(res.structural_type)?;
+                let (ptr_reg, len_reg) = match region {
+                    ElementViewRegion::WholeCollection => {
+                        let length = src_ty
+                            .and_then(|t| self.resolver.as_ref()?.declaration(t).ok())
+                            .and_then(|decl| match &decl.shape {
+                                StructuralTypeShape::FixedArray {
+                                    length: terminal_psi::ArrayExtent::Literal(n),
+                                    ..
+                                } => Some(*n as i64),
+                                _ => None,
+                            })
+                            .ok_or("RISC-V WholeCollection requires fixed-length array")?;
+                        self.constant(THIRD, length);
+                        (SECOND, THIRD)
+                    }
+                    ElementViewRegion::WholeRepresentation { source_length, .. } => {
+                        (SECOND, Value(*source_length))
+                    }
+                    ElementViewRegion::RepresentationBytes { start, end, .. } => {
+                        self.emit(Operation::Binary(Alu::Add), SECOND, SECOND, Value(*start));
+                        self.emit(
+                            Operation::Binary(Alu::Sub),
+                            THIRD,
+                            Value(*end),
+                            Value(*start),
+                        );
+                        if stride > 1 {
+                            self.constant(TEMP, i64::from(stride));
+                            self.emit(Operation::Binary(Alu::Divu), THIRD, THIRD, TEMP);
+                        }
+                        (SECOND, THIRD)
+                    }
+                };
+                self.unary(Operation::AddressLocal(dst_slot), TEMP, NONE);
+                self.emit(Operation::Store(Access::Double, 0), NONE, TEMP, ptr_reg);
+                self.emit(Operation::Store(Access::Double, 8), NONE, TEMP, len_reg);
+                Ok(true)
+            }
+
+            Kind::ElementViewLength {
+                source,
+                indices,
+                length_byte_offset,
+            } => {
+                let result = result.ok_or("missing ElementViewLength result")?;
+                self.address_of_path(source.place, &source.path, indices, SECOND)?;
+                self.unary(
+                    Operation::Load(Access::Double, i64::from(*length_byte_offset)),
+                    Value(result.value),
+                    SECOND,
+                );
+                Ok(true)
+            }
+
+            Kind::ElementViewSubslice {
+                result: res,
+                source,
+                indices,
+                start,
+                end,
+                ..
+            } => {
+                let dst_slot = self.local(res.place)?;
+                let (stride, _) = self.resolve_array_stride_and_element(res.structural_type)?;
+                self.address_of_path(source.place, &source.path, indices, SECOND)?;
+                self.unary(Operation::Load(Access::Double, 0), SECOND, SECOND);
+                self.constant(THIRD, i64::from(stride));
+                self.emit(Operation::Binary(Alu::Mul), THIRD, Value(*start), THIRD);
+                self.emit(Operation::Binary(Alu::Add), SECOND, SECOND, THIRD);
+                self.emit(
+                    Operation::Binary(Alu::Sub),
+                    THIRD,
+                    Value(*end),
+                    Value(*start),
+                );
+                self.unary(Operation::AddressLocal(dst_slot), TEMP, NONE);
+                self.emit(Operation::Store(Access::Double, 0), NONE, TEMP, SECOND);
+                self.emit(Operation::Store(Access::Double, 8), NONE, TEMP, THIRD);
+                Ok(true)
+            }
+
+            Kind::ElementViewRead {
+                source,
+                index,
+                path,
+                indices,
+                ..
+            } => {
+                let result = result.ok_or("missing ElementViewRead result")?;
+                let view_ty = self
+                    .address_of_path(source.place, &source.path, indices, SECOND)?
+                    .ok_or("missing ElementView type")?;
+                let (stride, elem_ty) = self.resolve_array_stride_and_element(view_ty)?;
+                // Dereference view pointer at +0 and add index * stride.
+                self.unary(Operation::Load(Access::Double, 0), SECOND, SECOND);
+                self.constant(THIRD, i64::from(stride));
+                self.emit(Operation::Binary(Alu::Mul), THIRD, Value(*index), THIRD);
+                self.emit(Operation::Binary(Alu::Add), SECOND, SECOND, THIRD);
+                // Apply any trailing field path within the element.
+                self.apply_subpath(SECOND, elem_ty, path)?;
+                self.load_scalar_from_addr(Value(result.value), SECOND, 0, result.scalar_type);
+                Ok(true)
+            }
+
+            Kind::ElementViewWrite {
+                path,
+                destination,
+                indices,
+                index,
+                value,
+                ..
+            } => {
+                let view_ty = self
+                    .address_of_path(destination.place, &destination.path, indices, SECOND)?
+                    .ok_or("missing ElementView type")?;
+                let (stride, elem_ty) = self.resolve_array_stride_and_element(view_ty)?;
+                self.unary(Operation::Load(Access::Double, 0), SECOND, SECOND);
+                self.constant(THIRD, i64::from(stride));
+                self.emit(Operation::Binary(Alu::Mul), THIRD, Value(*index), THIRD);
+                self.emit(Operation::Binary(Alu::Add), SECOND, SECOND, THIRD);
+                self.apply_subpath(SECOND, elem_ty, path)?;
+                let val_ty = self
+                    .value_type(*value)
+                    .ok_or("missing ElementViewWrite value scalar type")?;
+                self.store_scalar_to_addr(SECOND, 0, Value(*value), val_ty);
+                Ok(true)
+            }
+
+            Kind::ObserveStorageLocation {
+                query,
+                source,
+                path,
+                indices,
+            } => {
+                let result = result.ok_or("missing ObserveStorageLocation result")?;
+                match query {
+                    StorageLocationQuery::Address => {
+                        self.address_of_path(*source, path, indices, Value(result.value))?;
+                    }
+                    StorageLocationQuery::Alignment => {
+                        let ty = self.address_of_path(*source, path, indices, SECOND)?;
+                        let align = ty
+                            .and_then(|t| self.resolver.as_ref()?.shape(t).ok())
+                            .map(|s| i64::from(s.alignment))
+                            .unwrap_or(1);
+                        self.constant(Value(result.value), align);
+                    }
+                }
+                Ok(true)
+            }
+
+            _ => Ok(false),
+        }
+    }
+
+    fn apply_subpath(
+        &mut self,
+        addr: Register,
+        mut current_type: Option<StructuralTypeId>,
+        path: &[StructuralPathSegment],
+    ) -> Result<(), String> {
+        let mut current_case = None;
+        for segment in path {
+            match *segment {
+                StructuralPathSegment::Field(field_identity) => {
+                    let (offset, field_ty) = self.resolve_field_by_identity(
+                        current_type.ok_or("missing type for element view subpath")?,
+                        current_case,
+                        field_identity,
+                    )?;
+                    if offset != 0 {
+                        self.unary(Operation::AddImmediate(i64::from(offset)), addr, addr);
+                    }
+                    current_type = field_ty;
+                    current_case = None;
+                }
+                StructuralPathSegment::Case(case_id) => {
+                    current_case = Some(case_id);
+                }
+                StructuralPathSegment::FixedIndex(index) => {
+                    let (stride, elem_ty) = self.resolve_array_stride_and_element(
+                        current_type.ok_or("missing type for element view fixed index")?,
+                    )?;
+                    let offset = (index as i64) * i64::from(stride);
+                    if offset != 0 {
+                        self.unary(Operation::AddImmediate(offset), addr, addr);
+                    }
+                    current_type = elem_ty;
+                    current_case = None;
+                }
+                StructuralPathSegment::Referent => {
+                    self.unary(Operation::Load(Access::Double, 0), addr, addr);
+                    current_type = current_type.and_then(|ty| self.resolve_referent_type(ty));
+                    current_case = None;
+                }
+                StructuralPathSegment::RuntimeIndex { .. } => {
+                    return Err("unsupported runtime index inside element view subpath".into());
+                }
+                StructuralPathSegment::AllElements
+                | StructuralPathSegment::RepresentationView { .. } => {}
+                StructuralPathSegment::FixedRange { start, .. } => {
+                    let (stride, _) = self.resolve_array_stride_and_element(
+                        current_type.ok_or("missing type for element view range")?,
+                    )?;
+                    let offset = (start as i64) * i64::from(stride);
+                    if offset != 0 {
+                        self.unary(Operation::AddImmediate(offset), addr, addr);
+                    }
+                    current_case = None;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn byte_sequence_data_ptr(
+        &mut self,
+        place: PlaceId,
+        path: &[StructuralPathSegment],
+        indices: &[LegalizedRuntimeIndexOperand],
+        destination: Register,
+    ) -> Result<(), String> {
+        let ty = self.address_of_path(place, path, indices, destination)?;
+        let is_bounded_owned = ty
+            .and_then(|t| self.resolver.as_ref()?.declaration(t).ok())
+            .is_some_and(|decl| {
+                matches!(
+                    decl.shape,
+                    StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. })
+                )
+            });
+        if is_bounded_owned {
+            self.unary(Operation::AddImmediate(8), destination, destination);
+        } else {
+            self.unary(Operation::Load(Access::Double, 0), destination, destination);
+        }
+        Ok(())
+    }
+
+    fn byte_sequence_operand_ptr(
+        &mut self,
+        operand: &ByteSequenceOperand,
+        destination: Register,
+    ) -> Result<ValueId, String> {
+        match operand {
+            ByteSequenceOperand::Whole { source, length } => {
+                self.byte_sequence_data_ptr(source.place, &source.path, &[], destination)?;
+                Ok(*length)
+            }
+            ByteSequenceOperand::Field {
+                source,
+                field,
+                length,
+            } => {
+                let owner_ty = self
+                    .address_of_path(source.place, &source.path, &[], destination)?
+                    .ok_or("missing owner type for ByteSequenceOperand::Field")?;
+                let (offset, field_ty) =
+                    self.resolve_field_offset_and_type(owner_ty, None, *field)?;
+                if offset != 0 {
+                    self.unary(
+                        Operation::AddImmediate(i64::from(offset)),
+                        destination,
+                        destination,
+                    );
+                }
+                let is_bounded_owned = field_ty
+                    .and_then(|t| self.resolver.as_ref()?.declaration(t).ok())
+                    .is_some_and(|decl| {
+                        matches!(
+                            decl.shape,
+                            StructuralTypeShape::ByteSequence(
+                                ByteSequenceCarrier::BoundedOwned { .. }
+                            )
+                        )
+                    });
+                if is_bounded_owned {
+                    self.unary(Operation::AddImmediate(8), destination, destination);
+                } else {
+                    self.unary(Operation::Load(Access::Double, 0), destination, destination);
+                }
+                Ok(*length)
+            }
+        }
+    }
+
+    fn byte_sequence_predicate(
+        &mut self,
+        destination: Register,
+        ptr: Register,
+        len: Register,
+        predicate: ByteSequencePredicate,
+    ) -> Result<(), String> {
+        match predicate {
+            ByteSequencePredicate::NonEmpty => {
+                let non_empty = self.label();
+                let done = self.label();
+                self.emit(
+                    Operation::Branch(Condition::NotEqual, non_empty),
+                    NONE,
+                    len,
+                    NONE,
+                );
+                self.constant(TEMP, 0);
+                self.simple(Operation::Jump(done));
+                self.simple(Operation::Label(non_empty));
+                self.constant(TEMP, 1);
+                self.simple(Operation::Label(done));
+                self.copy(destination, TEMP);
+            }
+            ByteSequencePredicate::NoNul | ByteSequencePredicate::AsciiOnly => {
+                self.copy(THIRD, len);
+                let loop_head = self.label();
+                let fail = self.label();
+                let ok = self.label();
+                let done = self.label();
+                self.simple(Operation::Label(loop_head));
+                self.emit(Operation::Branch(Condition::Equal, ok), NONE, THIRD, NONE);
+                self.unary(Operation::Load(Access::Byte, 0), TEMP, ptr);
+                if predicate == ByteSequencePredicate::NoNul {
+                    self.emit(Operation::Branch(Condition::Equal, fail), NONE, TEMP, NONE);
+                } else {
+                    self.constant(SECOND, 128);
+                    self.emit(
+                        Operation::Branch(Condition::GreaterEqualUnsigned, fail),
+                        NONE,
+                        TEMP,
+                        SECOND,
+                    );
+                }
+                self.unary(Operation::AddImmediate(1), ptr, ptr);
+                self.unary(Operation::AddImmediate(-1), THIRD, THIRD);
+                self.simple(Operation::Jump(loop_head));
+                self.simple(Operation::Label(ok));
+                self.constant(TEMP, 1);
+                self.simple(Operation::Jump(done));
+                self.simple(Operation::Label(fail));
+                self.constant(TEMP, 0);
+                self.simple(Operation::Label(done));
+                self.copy(destination, TEMP);
+            }
+            ByteSequencePredicate::ValidUtf8 => {
+                return Err("RISC-V ValidUtf8 predicate not yet implemented".into());
+            }
+        }
+        Ok(())
+    }
+}

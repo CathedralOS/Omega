@@ -54,6 +54,7 @@ pub enum MachineRegister {
     Aarch64V(u8),
     Alpha(u8),
     RiscvX(u8),
+    RiscvF(u8),
 }
 
 impl MachineRegister {
@@ -64,13 +65,14 @@ impl MachineRegister {
     //   class 3 (AArch64 X): 64..96  (base 64,  32 lanes)
     //   class 4 (AArch64 V): 128..160 (base 128, 32 lanes)
     //   class 6 (RISC-V X): 160..192 (base 160, 32 lanes)
+    //   class 7 (RISC-V F): 192..224 (base 192, 32 lanes)
     // Alpha registers bypass the table and emit their raw tape register index.
     pub const fn codec_index(self) -> u8 {
         if let Self::Alpha(index) = self {
             return index;
         }
-        const BANK_BASE: [u8; 7] = [0, 0, 32, 64, 128, 0, 160];
-        const BANK_LANES: [u8; 7] = [1, 16, 16, 32, 32, 1, 32];
+        const BANK_BASE: [u8; 8] = [0, 0, 32, 64, 128, 0, 160, 192];
+        const BANK_LANES: [u8; 8] = [1, 16, 16, 32, 32, 1, 32, 32];
         let (class, index) = self.wire_class_index();
         let bank = class as usize;
         BANK_BASE[bank] + index % BANK_LANES[bank]
@@ -99,6 +101,7 @@ impl MachineRegister {
             Self::Aarch64V(index) => (4, index),
             Self::Alpha(index) => (5, index),
             Self::RiscvX(index) => (6, index),
+            Self::RiscvF(index) => (7, index),
         }
     }
 
@@ -123,7 +126,7 @@ impl MachineRegister {
             | Self::X86Xmm(_) => Architecture::X86_64,
             Self::Aarch64X(_) | Self::Aarch64V(_) => Architecture::Aarch64,
             Self::Alpha(_) => Architecture::Alpha,
-            Self::RiscvX(_) => Architecture::Riscv64,
+            Self::RiscvX(_) | Self::RiscvF(_) => Architecture::Riscv64,
         }
     }
 }

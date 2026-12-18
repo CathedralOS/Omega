@@ -387,6 +387,8 @@ pub fn fixed_register_view(
         Architecture::Riscv64 => {
             if let MachineRegister::RiscvX(index @ 0..=31) = register {
                 Some(RegisterViewId(index.into()))
+            } else if let MachineRegister::RiscvF(index @ 0..=31) = register {
+                Some(RegisterViewId(32 + u16::from(index)))
             } else {
                 None
             }

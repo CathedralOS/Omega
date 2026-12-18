@@ -1,15 +1,29 @@
 use super::*;
 use legalized_operations::{
-    LegalizedExactIntegerOperator as Operator, LegalizedScalarComparison as Comparison,
-    LegalizedValueDefinition,
+    LegalizedExactIntegerOperator as Operator, LegalizedSaturatingOperator as SaturatingOp,
+    LegalizedScalarComparison as Comparison, LegalizedValueDefinition,
 };
-use semantic_vocabulary::IntegerValue;
+use semantic_vocabulary::{IeeeFloatFormat, IntegerValue, ScalarBitOperation};
+use target_vocabulary::{SaturatingCarrier, TrappingForm, TrappingOperation};
 
 fn signed(ty: ClosedScalarType) -> bool {
-    matches!(ty,ClosedScalarType::Integer(integer) if integer.sign()==IntegerSign::Signed)
+    matches!(ty, ClosedScalarType::Integer(integer) if integer.sign() == IntegerSign::Signed)
 }
 
-impl Selector {
+fn carrier_bounds(carrier: SaturatingCarrier) -> (bool, u8, i64, i64) {
+    match carrier {
+        SaturatingCarrier::I8 => (true, 8, i64::from(i8::MIN), i64::from(i8::MAX)),
+        SaturatingCarrier::I16 => (true, 16, i64::from(i16::MIN), i64::from(i16::MAX)),
+        SaturatingCarrier::I32 => (true, 32, i64::from(i32::MIN), i64::from(i32::MAX)),
+        SaturatingCarrier::I64 => (true, 64, i64::MIN, i64::MAX),
+        SaturatingCarrier::U8 => (false, 8, 0, i64::from(u8::MAX)),
+        SaturatingCarrier::U16 => (false, 16, 0, i64::from(u16::MAX)),
+        SaturatingCarrier::U32 => (false, 32, 0, i64::from(u32::MAX)),
+        SaturatingCarrier::U64 => (false, 64, 0, -1i64),
+    }
+}
+
+impl Selector<'_> {
     pub(super) fn normalize(
         &mut self,
         destination: Register,
@@ -50,7 +64,12 @@ impl Selector {
                     IntegerValue::Unsigned(value) => u64::try_from(value).map(|value| value as i64),
                 }
                 .map_err(|_| "linux_riscv64 constant exceeds XLEN")?;
-                self.constant(destination, bits);
+                match ty {
+                    ClosedScalarType::IeeeFloat(format) => {
+                        self.float_constant(destination, format, bits);
+                    }
+                    _ => self.constant(destination, bits),
+                }
                 return Ok(());
             }
             Kind::BooleanNot { operand } => {
@@ -62,10 +81,46 @@ impl Selector {
                 self.normalize(destination, TEMP, ty);
                 return Ok(());
             }
-            Kind::IntegerWiden { operand, .. }
-            | Kind::IntegerExactCast { operand, .. }
-            | Kind::ScalarRepresentationView { operand, .. } => {
+            Kind::IntegerWiden { operand, .. } | Kind::IntegerExactCast { operand, .. } => {
                 self.normalize(destination, Value(*operand), ty);
+                return Ok(());
+            }
+            Kind::ScalarRepresentationView {
+                operand,
+                source_type,
+            } => {
+                match (*source_type, ty) {
+                    (
+                        ClosedScalarType::IeeeFloat(src_fmt),
+                        ClosedScalarType::IeeeFloat(dst_fmt),
+                    ) => {
+                        if src_fmt == dst_fmt {
+                            self.float_copy(destination, Value(*operand));
+                        } else {
+                            return Err(
+                                "RISC-V representation view between different float widths".into(),
+                            );
+                        }
+                    }
+                    (ClosedScalarType::IeeeFloat(format), _) => {
+                        let move_op = match format {
+                            IeeeFloatFormat::Binary32 => FloatMoveOp::IntFromSingle,
+                            IeeeFloatFormat::Binary64 => FloatMoveOp::IntFromDouble,
+                        };
+                        self.unary(Operation::FloatMove(move_op), TEMP, Value(*operand));
+                        self.normalize(destination, TEMP, ty);
+                    }
+                    (_, ClosedScalarType::IeeeFloat(format)) => {
+                        let move_op = match format {
+                            IeeeFloatFormat::Binary32 => FloatMoveOp::SingleFromInt,
+                            IeeeFloatFormat::Binary64 => FloatMoveOp::DoubleFromInt,
+                        };
+                        self.unary(Operation::FloatMove(move_op), destination, Value(*operand));
+                    }
+                    _ => {
+                        self.normalize(destination, Value(*operand), ty);
+                    }
+                }
                 return Ok(());
             }
             Kind::Compare {
@@ -82,6 +137,30 @@ impl Selector {
                     Value(*left),
                     Value(*right),
                 );
+                return Ok(());
+            }
+            Kind::SaturatingBinary {
+                operator,
+                left,
+                right,
+            } => {
+                self.saturating_binary(destination, ty, *operator, Value(*left), Value(*right))?;
+                return Ok(());
+            }
+            Kind::TrappingBinary { form, left, right } => {
+                self.trapping_binary(destination, *form, Value(*left), Value(*right))?;
+                return Ok(());
+            }
+            Kind::TrappingConvert {
+                form,
+                source,
+                operand,
+            } => {
+                self.trapping_convert(destination, *form, *source, Value(*operand))?;
+                return Ok(());
+            }
+            Kind::BitOp { operation, operand } => {
+                self.bit_op(destination, ty, *operation, Value(*operand))?;
                 return Ok(());
             }
             Kind::ExactBinary {
@@ -150,6 +229,595 @@ impl Selector {
             Value(*right),
         );
         self.normalize(destination, TEMP, ty);
+        Ok(())
+    }
+
+    fn saturating_binary(
+        &mut self,
+        destination: Register,
+        ty: ClosedScalarType,
+        operator: SaturatingOp,
+        left: Register,
+        right: Register,
+    ) -> Result<(), String> {
+        let ClosedScalarType::Integer(integer) = ty else {
+            return Err("RISC-V saturating op requires integer carrier".into());
+        };
+        let carrier = SaturatingCarrier::from_integer(integer.into())
+            .ok_or("unsupported RISC-V saturating integer carrier")?;
+        let (is_signed, bits, min_val, max_val) = carrier_bounds(carrier);
+        match operator {
+            SaturatingOp::Add => {
+                self.emit(Operation::Binary(Alu::Add), TEMP, left, right);
+                if bits < 64 {
+                    self.clamp_narrow(TEMP, is_signed, min_val, max_val);
+                } else if is_signed {
+                    // Signed 64-bit overflow iff (left ^ sum) & (right ^ sum) < 0.
+                    self.emit(Operation::Binary(Alu::Xor), SECOND, left, TEMP);
+                    self.emit(Operation::Binary(Alu::Xor), THIRD, right, TEMP);
+                    self.emit(Operation::Binary(Alu::And), SECOND, SECOND, THIRD);
+                    let ok = self.label();
+                    self.emit(
+                        Operation::Branch(Condition::GreaterEqual, ok),
+                        NONE,
+                        SECOND,
+                        NONE,
+                    );
+                    let neg = self.label();
+                    self.emit(Operation::Branch(Condition::Less, neg), NONE, left, NONE);
+                    self.constant(TEMP, i64::MAX);
+                    self.simple(Operation::Jump(ok));
+                    self.simple(Operation::Label(neg));
+                    self.constant(TEMP, i64::MIN);
+                    self.simple(Operation::Label(ok));
+                } else {
+                    // Unsigned 64-bit overflow iff sum <u left.
+                    let ok = self.label();
+                    self.emit(
+                        Operation::Branch(Condition::GreaterEqualUnsigned, ok),
+                        NONE,
+                        TEMP,
+                        left,
+                    );
+                    self.constant(TEMP, -1);
+                    self.simple(Operation::Label(ok));
+                }
+                self.copy(destination, TEMP);
+            }
+            SaturatingOp::Subtract => {
+                self.emit(Operation::Binary(Alu::Sub), TEMP, left, right);
+                if bits < 64 {
+                    self.clamp_narrow(TEMP, is_signed, min_val, max_val);
+                } else if is_signed {
+                    // Signed 64-bit sub overflow iff (left ^ right) & (left ^ diff) < 0.
+                    self.emit(Operation::Binary(Alu::Xor), SECOND, left, right);
+                    self.emit(Operation::Binary(Alu::Xor), THIRD, left, TEMP);
+                    self.emit(Operation::Binary(Alu::And), SECOND, SECOND, THIRD);
+                    let ok = self.label();
+                    self.emit(
+                        Operation::Branch(Condition::GreaterEqual, ok),
+                        NONE,
+                        SECOND,
+                        NONE,
+                    );
+                    let neg = self.label();
+                    self.emit(Operation::Branch(Condition::Less, neg), NONE, left, NONE);
+                    self.constant(TEMP, i64::MAX);
+                    self.simple(Operation::Jump(ok));
+                    self.simple(Operation::Label(neg));
+                    self.constant(TEMP, i64::MIN);
+                    self.simple(Operation::Label(ok));
+                } else {
+                    // Unsigned 64-bit underflow iff left <u right.
+                    let ok = self.label();
+                    self.emit(
+                        Operation::Branch(Condition::GreaterEqualUnsigned, ok),
+                        NONE,
+                        left,
+                        right,
+                    );
+                    self.constant(TEMP, 0);
+                    self.simple(Operation::Label(ok));
+                }
+                self.copy(destination, TEMP);
+            }
+            SaturatingOp::Multiply => {
+                self.emit(Operation::Binary(Alu::Mul), TEMP, left, right);
+                if bits < 64 {
+                    self.clamp_narrow(TEMP, is_signed, min_val, max_val);
+                } else if is_signed {
+                    self.emit(Operation::Binary(Alu::Mulh), SECOND, left, right);
+                    self.unary(Operation::ShiftRight(63, true), THIRD, TEMP);
+                    let ok = self.label();
+                    self.emit(Operation::Branch(Condition::Equal, ok), NONE, SECOND, THIRD);
+                    self.emit(Operation::Binary(Alu::Xor), SECOND, left, right);
+                    let neg = self.label();
+                    self.emit(Operation::Branch(Condition::Less, neg), NONE, SECOND, NONE);
+                    self.constant(TEMP, i64::MAX);
+                    self.simple(Operation::Jump(ok));
+                    self.simple(Operation::Label(neg));
+                    self.constant(TEMP, i64::MIN);
+                    self.simple(Operation::Label(ok));
+                } else {
+                    self.emit(Operation::Binary(Alu::Mulhu), SECOND, left, right);
+                    let ok = self.label();
+                    self.emit(Operation::Branch(Condition::Equal, ok), NONE, SECOND, NONE);
+                    self.constant(TEMP, -1);
+                    self.simple(Operation::Label(ok));
+                }
+                self.copy(destination, TEMP);
+            }
+            SaturatingOp::Divide { .. } => {
+                if is_signed {
+                    // Signed MIN / -1 saturates to MAX.
+                    let normal = self.label();
+                    let done = self.label();
+                    self.constant(SECOND, min_val);
+                    self.emit(
+                        Operation::Branch(Condition::NotEqual, normal),
+                        NONE,
+                        left,
+                        SECOND,
+                    );
+                    self.constant(SECOND, -1);
+                    self.emit(
+                        Operation::Branch(Condition::NotEqual, normal),
+                        NONE,
+                        right,
+                        SECOND,
+                    );
+                    self.constant(THIRD, max_val);
+                    self.simple(Operation::Jump(done));
+                    self.simple(Operation::Label(normal));
+                    self.emit(Operation::Binary(Alu::Div), TEMP, left, right);
+                    self.normalize(THIRD, TEMP, ty);
+                    self.simple(Operation::Label(done));
+                    self.copy(destination, THIRD);
+                } else {
+                    self.emit(Operation::Binary(Alu::Divu), TEMP, left, right);
+                    self.normalize(destination, TEMP, ty);
+                }
+            }
+            SaturatingOp::Remainder { .. } => {
+                if is_signed {
+                    // Signed MIN % -1 saturates to 0.
+                    let normal = self.label();
+                    let done = self.label();
+                    self.constant(SECOND, min_val);
+                    self.emit(
+                        Operation::Branch(Condition::NotEqual, normal),
+                        NONE,
+                        left,
+                        SECOND,
+                    );
+                    self.constant(SECOND, -1);
+                    self.emit(
+                        Operation::Branch(Condition::NotEqual, normal),
+                        NONE,
+                        right,
+                        SECOND,
+                    );
+                    self.constant(THIRD, 0);
+                    self.simple(Operation::Jump(done));
+                    self.simple(Operation::Label(normal));
+                    self.emit(Operation::Binary(Alu::Rem), TEMP, left, right);
+                    self.normalize(THIRD, TEMP, ty);
+                    self.simple(Operation::Label(done));
+                    self.copy(destination, THIRD);
+                } else {
+                    self.emit(Operation::Binary(Alu::Remu), TEMP, left, right);
+                    self.normalize(destination, TEMP, ty);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn clamp_narrow(&mut self, value: Register, is_signed: bool, min_val: i64, max_val: i64) {
+        if is_signed {
+            let check_max = self.label();
+            let done = self.label();
+            self.constant(SECOND, min_val);
+            self.emit(
+                Operation::Branch(Condition::GreaterEqual, check_max),
+                NONE,
+                value,
+                SECOND,
+            );
+            self.copy(value, SECOND);
+            self.simple(Operation::Jump(done));
+            self.simple(Operation::Label(check_max));
+            self.constant(SECOND, max_val);
+            self.emit(
+                Operation::Branch(Condition::GreaterEqual, done),
+                NONE,
+                SECOND,
+                value,
+            );
+            self.copy(value, SECOND);
+            self.simple(Operation::Label(done));
+        } else {
+            // Note: unsigned sub can go negative in 64-bit signed arithmetic!
+            let non_neg = self.label();
+            let done = self.label();
+            self.emit(
+                Operation::Branch(Condition::GreaterEqual, non_neg),
+                NONE,
+                value,
+                NONE,
+            );
+            self.constant(value, 0);
+            self.simple(Operation::Jump(done));
+            self.simple(Operation::Label(non_neg));
+            self.constant(SECOND, max_val);
+            self.emit(
+                Operation::Branch(Condition::GreaterEqualUnsigned, done),
+                NONE,
+                SECOND,
+                value,
+            );
+            self.copy(value, SECOND);
+            self.simple(Operation::Label(done));
+        }
+    }
+
+    fn trap_if_out_of_narrow(
+        &mut self,
+        value: Register,
+        is_signed: bool,
+        min_val: i64,
+        max_val: i64,
+    ) {
+        let ok = self.label();
+        if is_signed {
+            self.constant(SECOND, min_val);
+            let check_hi = self.label();
+            self.emit(
+                Operation::Branch(Condition::GreaterEqual, check_hi),
+                NONE,
+                value,
+                SECOND,
+            );
+            self.simple(Operation::Trap);
+            self.simple(Operation::Label(check_hi));
+            self.constant(SECOND, max_val);
+            self.emit(
+                Operation::Branch(Condition::GreaterEqual, ok),
+                NONE,
+                SECOND,
+                value,
+            );
+            self.simple(Operation::Trap);
+        } else {
+            self.constant(SECOND, max_val);
+            self.emit(
+                Operation::Branch(Condition::GreaterEqualUnsigned, ok),
+                NONE,
+                SECOND,
+                value,
+            );
+            self.simple(Operation::Trap);
+        }
+        self.simple(Operation::Label(ok));
+    }
+
+    fn trapping_binary(
+        &mut self,
+        destination: Register,
+        form: TrappingForm,
+        left: Register,
+        right: Register,
+    ) -> Result<(), String> {
+        let (is_signed, bits, min_val, max_val) = carrier_bounds(form.carrier);
+        match form.operation {
+            TrappingOperation::Add => {
+                self.emit(Operation::Binary(Alu::Add), TEMP, left, right);
+                if bits < 64 {
+                    self.trap_if_out_of_narrow(TEMP, is_signed, min_val, max_val);
+                } else if is_signed {
+                    self.emit(Operation::Binary(Alu::Xor), SECOND, left, TEMP);
+                    self.emit(Operation::Binary(Alu::Xor), THIRD, right, TEMP);
+                    self.emit(Operation::Binary(Alu::And), SECOND, SECOND, THIRD);
+                    let ok = self.label();
+                    self.emit(
+                        Operation::Branch(Condition::GreaterEqual, ok),
+                        NONE,
+                        SECOND,
+                        NONE,
+                    );
+                    self.simple(Operation::Trap);
+                    self.simple(Operation::Label(ok));
+                } else {
+                    let ok = self.label();
+                    self.emit(
+                        Operation::Branch(Condition::GreaterEqualUnsigned, ok),
+                        NONE,
+                        TEMP,
+                        left,
+                    );
+                    self.simple(Operation::Trap);
+                    self.simple(Operation::Label(ok));
+                }
+                self.copy(destination, TEMP);
+            }
+            TrappingOperation::Subtract => {
+                self.emit(Operation::Binary(Alu::Sub), TEMP, left, right);
+                if bits < 64 {
+                    self.trap_if_out_of_narrow(TEMP, is_signed, min_val, max_val);
+                } else if is_signed {
+                    self.emit(Operation::Binary(Alu::Xor), SECOND, left, right);
+                    self.emit(Operation::Binary(Alu::Xor), THIRD, left, TEMP);
+                    self.emit(Operation::Binary(Alu::And), SECOND, SECOND, THIRD);
+                    let ok = self.label();
+                    self.emit(
+                        Operation::Branch(Condition::GreaterEqual, ok),
+                        NONE,
+                        SECOND,
+                        NONE,
+                    );
+                    self.simple(Operation::Trap);
+                    self.simple(Operation::Label(ok));
+                } else {
+                    let ok = self.label();
+                    self.emit(
+                        Operation::Branch(Condition::GreaterEqualUnsigned, ok),
+                        NONE,
+                        left,
+                        right,
+                    );
+                    self.simple(Operation::Trap);
+                    self.simple(Operation::Label(ok));
+                }
+                self.copy(destination, TEMP);
+            }
+            TrappingOperation::Multiply => {
+                self.emit(Operation::Binary(Alu::Mul), TEMP, left, right);
+                if bits < 64 {
+                    self.trap_if_out_of_narrow(TEMP, is_signed, min_val, max_val);
+                } else if is_signed {
+                    self.emit(Operation::Binary(Alu::Mulh), SECOND, left, right);
+                    self.unary(Operation::ShiftRight(63, true), THIRD, TEMP);
+                    let ok = self.label();
+                    self.emit(Operation::Branch(Condition::Equal, ok), NONE, SECOND, THIRD);
+                    self.simple(Operation::Trap);
+                    self.simple(Operation::Label(ok));
+                } else {
+                    self.emit(Operation::Binary(Alu::Mulhu), SECOND, left, right);
+                    let ok = self.label();
+                    self.emit(Operation::Branch(Condition::Equal, ok), NONE, SECOND, NONE);
+                    self.simple(Operation::Trap);
+                    self.simple(Operation::Label(ok));
+                }
+                self.copy(destination, TEMP);
+            }
+            TrappingOperation::Divide | TrappingOperation::Remainder => {
+                let nonzero = self.label();
+                self.emit(
+                    Operation::Branch(Condition::NotEqual, nonzero),
+                    NONE,
+                    right,
+                    NONE,
+                );
+                self.simple(Operation::Trap);
+                self.simple(Operation::Label(nonzero));
+                if is_signed {
+                    let ok = self.label();
+                    self.constant(SECOND, min_val);
+                    self.emit(
+                        Operation::Branch(Condition::NotEqual, ok),
+                        NONE,
+                        left,
+                        SECOND,
+                    );
+                    self.constant(SECOND, -1);
+                    self.emit(
+                        Operation::Branch(Condition::NotEqual, ok),
+                        NONE,
+                        right,
+                        SECOND,
+                    );
+                    self.simple(Operation::Trap);
+                    self.simple(Operation::Label(ok));
+                }
+                let op = match (form.operation, is_signed) {
+                    (TrappingOperation::Divide, true) => Alu::Div,
+                    (TrappingOperation::Divide, false) => Alu::Divu,
+                    (TrappingOperation::Remainder, true) => Alu::Rem,
+                    (TrappingOperation::Remainder, false) => Alu::Remu,
+                    _ => unreachable!(),
+                };
+                self.emit(Operation::Binary(op), destination, left, right);
+            }
+            TrappingOperation::ShiftLeft | TrappingOperation::ShiftRight => {
+                let ok = self.label();
+                self.constant(SECOND, i64::from(bits));
+                self.emit(
+                    Operation::Branch(Condition::LessUnsigned, ok),
+                    NONE,
+                    right,
+                    SECOND,
+                );
+                self.simple(Operation::Trap);
+                self.simple(Operation::Label(ok));
+                let op = if form.operation == TrappingOperation::ShiftLeft {
+                    Alu::Sll
+                } else if is_signed {
+                    Alu::Sra
+                } else {
+                    Alu::Srl
+                };
+                self.emit(Operation::Binary(op), TEMP, left, right);
+                self.normalize(
+                    destination,
+                    TEMP,
+                    ClosedScalarType::Integer(
+                        semantic_vocabulary::ClosedIntegerType::try_from(
+                            form.carrier.integer_type(),
+                        )
+                        .expect("fixed carrier"),
+                    ),
+                );
+            }
+            TrappingOperation::Convert { .. } => {
+                return Err("RISC-V TrappingBinary received Convert form".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn trapping_convert(
+        &mut self,
+        destination: Register,
+        form: TrappingForm,
+        source: SaturatingCarrier,
+        operand: Register,
+    ) -> Result<(), String> {
+        let (src_signed, _, _, _) = carrier_bounds(source);
+        let (dst_signed, dst_bits, dst_min, dst_max) = carrier_bounds(form.carrier);
+        let ok = self.label();
+        match (src_signed, dst_signed) {
+            (true, true) => {
+                if dst_bits < 64 {
+                    self.trap_if_out_of_narrow(operand, true, dst_min, dst_max);
+                }
+            }
+            (true, false) => {
+                let non_neg = self.label();
+                self.emit(
+                    Operation::Branch(Condition::GreaterEqual, non_neg),
+                    NONE,
+                    operand,
+                    NONE,
+                );
+                self.simple(Operation::Trap);
+                self.simple(Operation::Label(non_neg));
+                if dst_bits < 64 {
+                    self.constant(SECOND, dst_max);
+                    self.emit(
+                        Operation::Branch(Condition::GreaterEqualUnsigned, ok),
+                        NONE,
+                        SECOND,
+                        operand,
+                    );
+                    self.simple(Operation::Trap);
+                    self.simple(Operation::Label(ok));
+                }
+            }
+            (false, true) => {
+                self.constant(SECOND, dst_max);
+                self.emit(
+                    Operation::Branch(Condition::GreaterEqualUnsigned, ok),
+                    NONE,
+                    SECOND,
+                    operand,
+                );
+                self.simple(Operation::Trap);
+                self.simple(Operation::Label(ok));
+            }
+            (false, false) => {
+                if dst_bits < 64 {
+                    self.constant(SECOND, dst_max);
+                    self.emit(
+                        Operation::Branch(Condition::GreaterEqualUnsigned, ok),
+                        NONE,
+                        SECOND,
+                        operand,
+                    );
+                    self.simple(Operation::Trap);
+                    self.simple(Operation::Label(ok));
+                }
+            }
+        }
+        self.copy(destination, operand);
+        Ok(())
+    }
+
+    fn bit_op(
+        &mut self,
+        destination: Register,
+        ty: ClosedScalarType,
+        operation: ScalarBitOperation,
+        operand: Register,
+    ) -> Result<(), String> {
+        let ClosedScalarType::Integer(integer) = ty else {
+            return Err("RISC-V BitOp requires integer carrier".into());
+        };
+        let bits = integer.bits();
+        if bits == 0 || bits > 64 {
+            return Err("RISC-V BitOp width out of range".into());
+        }
+        match operation {
+            ScalarBitOperation::LeadingZeros => {
+                // Shift operand left so MSB is at bit 63, then count leading 0 bits up to `bits`.
+                if bits < 64 {
+                    self.unary(Operation::ShiftLeft((64 - bits) as u8), TEMP, operand);
+                } else {
+                    self.copy(TEMP, operand);
+                }
+                self.constant(SECOND, 0);
+                self.constant(THIRD, i64::from(bits));
+                let loop_head = self.label();
+                let done = self.label();
+                self.simple(Operation::Label(loop_head));
+                self.emit(
+                    Operation::Branch(Condition::Equal, done),
+                    NONE,
+                    SECOND,
+                    THIRD,
+                );
+                self.emit(Operation::Branch(Condition::Less, done), NONE, TEMP, NONE);
+                self.unary(Operation::ShiftLeft(1), TEMP, TEMP);
+                self.unary(Operation::AddImmediate(1), SECOND, SECOND);
+                self.simple(Operation::Jump(loop_head));
+                self.simple(Operation::Label(done));
+                self.copy(destination, SECOND);
+            }
+            ScalarBitOperation::TrailingZeros => {
+                self.copy(TEMP, operand);
+                self.constant(SECOND, 0);
+                self.constant(THIRD, i64::from(bits));
+                let loop_head = self.label();
+                let done = self.label();
+                self.simple(Operation::Label(loop_head));
+                self.emit(
+                    Operation::Branch(Condition::Equal, done),
+                    NONE,
+                    SECOND,
+                    THIRD,
+                );
+                self.unary(Operation::AndImmediate(1), AUX, TEMP);
+                self.emit(
+                    Operation::Branch(Condition::NotEqual, done),
+                    NONE,
+                    AUX,
+                    NONE,
+                );
+                self.unary(Operation::ShiftRight(1, false), TEMP, TEMP);
+                self.unary(Operation::AddImmediate(1), SECOND, SECOND);
+                self.simple(Operation::Jump(loop_head));
+                self.simple(Operation::Label(done));
+                self.copy(destination, SECOND);
+            }
+            ScalarBitOperation::SwapBytes => {
+                if !matches!(bits, 8 | 16 | 32 | 64) {
+                    return Err("RISC-V SwapBytes requires 8/16/32/64-bit carrier".into());
+                }
+                let byte_count = (bits / 8) as usize;
+                self.copy(TEMP, operand);
+                self.constant(SECOND, 0);
+                for index in 0..byte_count {
+                    if index > 0 {
+                        self.unary(Operation::ShiftLeft(8), SECOND, SECOND);
+                    }
+                    self.unary(Operation::AndImmediate(0xff), THIRD, TEMP);
+                    self.emit(Operation::Binary(Alu::Or), SECOND, SECOND, THIRD);
+                    if index + 1 < byte_count {
+                        self.unary(Operation::ShiftRight(8, false), TEMP, TEMP);
+                    }
+                }
+                self.normalize(destination, SECOND, ty);
+            }
+        }
         Ok(())
     }
 

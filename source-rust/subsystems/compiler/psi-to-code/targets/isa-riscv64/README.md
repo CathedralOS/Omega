@@ -38,15 +38,19 @@ bytes and the loader has no relocations to apply.
 
 ## Coverage
 
-The entry takes no arguments and returns unit. The integer subset includes
-Boolean conditions, scalar arithmetic through 64 bits, shifts, comparisons,
-direct calls and loops. Linux system calls use a7 and `ecall`. A write can
-borrow an unprojected scalar local and cannot read beyond that local.
-The process exits with zero on ordinary return or with the requested status
-on explicit process exit.
+The entry takes no arguments and returns unit. The RV64GC subset includes:
+- Booleans, 1..64-bit signed and unsigned integers (exact, wrapping, saturating,
+  and trapping arithmetic, shifts, bit operations, and mixed-sign comparisons).
+- Hardware `F`/`D` floating-point (`f32`/`f64` arithmetic, `fsqrt`, `fmadd`,
+  directed rounding, `fcvt.*`, `feq`/`flt`/`fle`, `fclass`, `fmv.*`,
+  `FloatResultPolicy`, and LP64D `fa0..fa7` / `fs0..fs11` / `ft0..ft11`).
+- Aggregates, records, tagged sums/enums, fixed arrays, references, `ElementView`
+  slices (`@[T]`, `@mutable [T]`), and `ByteSequence` literals/views, with LP64D
+  direct (`<= 16` bytes / 1–2 float HFA) and indirect (`> 16` bytes / `a0` sret)
+  passing and returns.
+- Linux system calls (`write`, `exit`, `exit_group`) via `a7` and `ecall`.
 
-Floating-point values, vector instructions, general aggregate calls, native
-components and dynamic linking are outside this subset. The explicit target
-operation validator checks the retained inputs from this compilation. The
-fixed-frame and fact-transport validators require published object records,
-which the direct executable path does not produce.
+RVV vector instructions, native components, and dynamic linking remain outside
+this subset. The explicit target operation validator checks the retained inputs
+from this compilation. The fixed-frame and fact-transport validators require
+published object records, which the direct executable path does not produce.

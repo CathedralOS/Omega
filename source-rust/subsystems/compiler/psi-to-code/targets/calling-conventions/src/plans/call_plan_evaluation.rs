@@ -170,12 +170,25 @@ fn validate_signature_shapes(
                 ));
             }
             ValueClass::HomogeneousFloatAggregate { members }
-                if !(policy.is_aapcs64() || policy == CallingPolicy::SystemVAMD64)
+                if !(policy.is_aapcs64()
+                    || policy == CallingPolicy::SystemVAMD64
+                    || policy == CallingPolicy::RiscvLp64d)
                     || !(1..=4).contains(&members)
                     || shape.byte_size % u32::from(members.max(1)) != 0 =>
             {
                 return Err(PlanDiagnostic(
                     "homogeneous float aggregates require a supported native policy and equal members"
+                        .into(),
+                ));
+            }
+            ValueClass::HomogeneousFloatAggregate { members }
+                if policy == CallingPolicy::RiscvLp64d
+                    && !(matches!(members, 1..=2)
+                        && matches!(shape.alignment, 4 | 8)
+                        && shape.byte_size == u32::from(members) * u32::from(shape.alignment)) =>
+            {
+                return Err(PlanDiagnostic(
+                    "LP64D homogeneous-float normalization requires one or two f32/f64 members"
                         .into(),
                 ));
             }
@@ -1176,8 +1189,23 @@ fn validate_riscv_registers(plan: &CallPlan) -> Result<(), PlanDiagnostic> {
             immediate: 94
         }
     );
-    let mut arguments = match (plan.policy, plan.entry_control) {
-        (CallingPolicy::RiscvLp64d, EntryControl::CallReturn) => crate::RISCV_ARGUMENT_REGISTERS,
+    let indirect_result = plan.result.as_ref().is_some_and(|result| {
+        matches!(
+            result.locations.as_slice(),
+            [ValueLocation::Indirect {
+                pointer: IndirectPointerLocation::Register(MachineRegister::RiscvX(10)),
+                ..
+            }]
+        )
+    });
+    let mut int_arguments = match (plan.policy, plan.entry_control) {
+        (CallingPolicy::RiscvLp64d, EntryControl::CallReturn) => {
+            if indirect_result {
+                11..18
+            } else {
+                crate::RISCV_ARGUMENT_REGISTERS
+            }
+        }
         (CallingPolicy::RiscvLp64d, _) if process_entry => 10..10,
         (
             CallingPolicy::LinuxSyscallRiscv64,
@@ -1188,75 +1216,147 @@ fn validate_riscv_registers(plan: &CallPlan) -> Result<(), PlanDiagnostic> {
         ) => 10..16,
         _ => return Err(PlanDiagnostic("invalid RISC-V entry control".into())),
     };
+    let mut float_arguments = if plan.policy == CallingPolicy::RiscvLp64d
+        && plan.entry_control == EntryControl::CallReturn
+    {
+        crate::RISCV_FLOAT_ARGUMENT_REGISTERS
+    } else {
+        10..10
+    };
     if plan.stack_alignment != 16 || plan.shadow_bytes != 0 {
         return Err(PlanDiagnostic(
             "LP64D requires a 16-byte aligned stack without shadow space".into(),
         ));
     }
     let mut stack_offset = 0;
-    for location in plan
-        .parameters
-        .iter()
-        .flat_map(|placement| &placement.locations)
-    {
-        let expected = arguments.next().map(MachineRegister::RiscvX);
-        let valid = match *location {
-            ValueLocation::Register {
-                register,
-                byte_size,
-                ..
-            } => byte_size <= 8 && Some(register) == expected,
-            ValueLocation::Indirect {
-                pointer: IndirectPointerLocation::Register(register),
-                ..
-            } => Some(register) == expected,
-            ValueLocation::Stack {
-                stack_byte_offset,
-                byte_size: 1..=8,
-                ..
-            }
-            | ValueLocation::Indirect {
-                pointer:
-                    IndirectPointerLocation::Stack {
-                        stack_byte_offset, ..
-                    },
-                ..
-            } => {
-                let slot = stack_offset;
-                stack_offset = stack_end(slot, 8)?;
-                expected.is_none()
-                    && stack_byte_offset == slot
-                    && plan.policy != CallingPolicy::LinuxSyscallRiscv64
-            }
-            ValueLocation::Stack { .. } => false,
-        };
-        if !valid {
-            return Err(PlanDiagnostic(
-                "RISC-V argument uses the wrong location".into(),
-            ));
+    for placement in &plan.parameters {
+        if placement.shape.alignment >= 16
+            && placement.shape.byte_size > 8
+            && !borrowed_class(placement.shape.class)
+            && placement.shape.byte_size <= 16
+            && int_arguments.start < int_arguments.end
+            && int_arguments.start % 2 == 1
+        {
+            int_arguments.next();
         }
-    }
-    if let Some(result) = &plan.result {
-        let mut results = if plan.entry_control == EntryControl::CallReturn {
-            10..12
-        } else {
-            10..11
-        };
-        for location in &result.locations {
-            if !matches!(
-                location,
-                ValueLocation::Register { register: MachineRegister::RiscvX(number), byte_size: 1..=8, .. }
-                    if Some(*number) == results.next()
-            ) {
+        for (fragment_index, location) in placement.locations.iter().enumerate() {
+            let valid = match *location {
+                ValueLocation::Register {
+                    register: MachineRegister::RiscvF(number),
+                    byte_size: 4 | 8,
+                    ..
+                } => float_arguments.next() == Some(number),
+                ValueLocation::Register {
+                    register: MachineRegister::RiscvX(number),
+                    byte_size: 1..=8,
+                    ..
+                } => int_arguments.next() == Some(number),
+                ValueLocation::Register { .. } => false,
+                ValueLocation::Indirect {
+                    pointer: IndirectPointerLocation::Register(MachineRegister::RiscvX(number)),
+                    ..
+                } => int_arguments.next() == Some(number),
+                ValueLocation::Indirect {
+                    pointer: IndirectPointerLocation::Register(_),
+                    ..
+                } => false,
+                ValueLocation::Stack {
+                    stack_byte_offset,
+                    byte_size: 1..=8,
+                    ..
+                }
+                | ValueLocation::Indirect {
+                    pointer:
+                        IndirectPointerLocation::Stack {
+                            stack_byte_offset, ..
+                        },
+                    ..
+                } => {
+                    if fragment_index == 0
+                        && placement.shape.alignment >= 16
+                        && !borrowed_class(placement.shape.class)
+                        && placement.shape.byte_size <= 16
+                    {
+                        stack_offset = align_up(stack_offset, 16)?;
+                    }
+                    let slot = stack_offset;
+                    stack_offset = stack_end(slot, 8)?;
+                    int_arguments.is_empty()
+                        && stack_byte_offset == slot
+                        && plan.policy != CallingPolicy::LinuxSyscallRiscv64
+                }
+                ValueLocation::Stack { .. } => false,
+            };
+            if !valid {
                 return Err(PlanDiagnostic(
-                    "RISC-V result uses the wrong location".into(),
+                    "RISC-V argument uses the wrong location".into(),
                 ));
             }
         }
     }
+    if let Some(result) = &plan.result {
+        if indirect_result {
+            if plan.policy != CallingPolicy::RiscvLp64d
+                || plan.entry_control != EntryControl::CallReturn
+                || result.shape.byte_size <= 16
+            {
+                return Err(PlanDiagnostic(
+                    "RISC-V indirect result requires LP64D aggregate larger than 16 bytes".into(),
+                ));
+            }
+        } else {
+            let uses_float = result.locations.first().is_some_and(|location| {
+                matches!(
+                    location,
+                    ValueLocation::Register {
+                        register: MachineRegister::RiscvF(_),
+                        ..
+                    }
+                )
+            });
+            let mut results = if plan.entry_control == EntryControl::CallReturn {
+                10..12
+            } else {
+                10..11
+            };
+            for location in &result.locations {
+                let valid = if uses_float {
+                    plan.policy == CallingPolicy::RiscvLp64d
+                        && matches!(
+                            location,
+                            ValueLocation::Register {
+                                register: MachineRegister::RiscvF(number),
+                                byte_size: 4 | 8,
+                                ..
+                            } if Some(*number) == results.next()
+                        )
+                } else {
+                    matches!(
+                        location,
+                        ValueLocation::Register {
+                            register: MachineRegister::RiscvX(number),
+                            byte_size: 1..=8,
+                            ..
+                        } if Some(*number) == results.next()
+                    )
+                };
+                if !valid {
+                    return Err(PlanDiagnostic(
+                        "RISC-V result uses the wrong location".into(),
+                    ));
+                }
+            }
+        }
+    }
     for register in plan.ordinary_clobbers.as_slice() {
-        if !matches!(register, MachineRegister::RiscvX(number) if crate::riscv_caller_saved(*number))
-        {
+        let valid = match *register {
+            MachineRegister::RiscvX(number) => crate::riscv_caller_saved(number),
+            MachineRegister::RiscvF(number) => {
+                plan.policy == CallingPolicy::RiscvLp64d && crate::riscv_float_caller_saved(number)
+            }
+            _ => false,
+        };
+        if !valid {
             return Err(PlanDiagnostic(
                 "RISC-V call clobbers a fixed or callee-saved register".into(),
             ));
@@ -1265,29 +1365,27 @@ fn validate_riscv_registers(plan: &CallPlan) -> Result<(), PlanDiagnostic> {
     Ok(())
 }
 
-/// Integer scalars and two-word descriptors use a0–a7, then XLEN-sized
-/// stack slots. A descriptor starting at a7 places its second word at sp+0.
+/// LP64D calling convention: float scalars and 1–2 member HFAs use fa0–fa7
+/// (and fa0–fa1 for results), integers and <=16-byte aggregates use a0–a7
+/// followed by XLEN-sized stack slots, and >16-byte aggregates pass/return
+/// indirectly (with indirect return pointer in a0).
 fn evaluate_riscv_scalar_call(signature: &CallSignature) -> Result<CallPlan, PlanDiagnostic> {
-    for shape in signature.parameters.iter().chain(&signature.result) {
-        if !borrowed_class(shape.class)
-            && (shape.class != ValueClass::Integer || shape.byte_size > 16 || shape.alignment > 8)
-        {
-            return Err(PlanDiagnostic(
-                "RISC-V scalar calls require integer or pointer carriers of at most two words"
-                    .into(),
-            ));
-        }
-    }
-    let mut registers = crate::RISCV_ARGUMENT_REGISTERS;
-    let mut stack_offset = 0;
+    let indirect_result = signature
+        .result
+        .is_some_and(|shape| !borrowed_class(shape.class) && shape.byte_size > 16);
+    let mut int_registers = if indirect_result {
+        11..18
+    } else {
+        crate::RISCV_ARGUMENT_REGISTERS
+    };
+    let mut float_registers = crate::RISCV_FLOAT_ARGUMENT_REGISTERS;
+    let mut stack_offset = 0u32;
     let mut parameters = Vec::with_capacity(signature.parameters.len());
     for shape in signature.parameters.iter().copied() {
         let mut locations = Vec::new();
         let borrowed = borrowed_class(shape.class);
-        let carrier_bytes = if borrowed { 8 } else { shape.byte_size };
-        for offset in (0..carrier_bytes).step_by(8) {
-            let size = (carrier_bytes - offset).min(8);
-            let slot = if let Some(number) = registers.next() {
+        if borrowed || shape.byte_size > 16 {
+            let slot = if let Some(number) = int_registers.next() {
                 IndirectPointerLocation::Register(MachineRegister::RiscvX(number))
             } else {
                 let stack_byte_offset = stack_offset;
@@ -1297,29 +1395,116 @@ fn evaluate_riscv_scalar_call(signature: &CallSignature) -> Result<CallPlan, Pla
                     alignment: 8,
                 }
             };
-            locations.push(match slot {
-                _ if borrowed => {
-                    ValueLocation::indirect(slot, None, shape.byte_size, shape.alignment)
-                }
-                IndirectPointerLocation::Register(register) => {
-                    ValueLocation::register(register, offset, size)
-                }
-                IndirectPointerLocation::Stack {
+            locations.push(ValueLocation::indirect(
+                slot,
+                None,
+                shape.byte_size,
+                shape.alignment,
+            ));
+        } else if shape.class == ValueClass::Float {
+            if let Some(number) = float_registers.next() {
+                locations.push(ValueLocation::register(
+                    MachineRegister::RiscvF(number),
+                    0,
+                    shape.byte_size,
+                ));
+            } else if let Some(number) = int_registers.next() {
+                locations.push(ValueLocation::register(
+                    MachineRegister::RiscvX(number),
+                    0,
+                    shape.byte_size,
+                ));
+            } else {
+                let stack_byte_offset = stack_offset;
+                stack_offset = stack_end(stack_offset, 8)?;
+                locations.push(ValueLocation::stack(
                     stack_byte_offset,
-                    alignment,
-                } => ValueLocation::stack(stack_byte_offset, offset, size, alignment),
-            });
+                    0,
+                    shape.byte_size,
+                    8,
+                ));
+            }
+        } else if let ValueClass::HomogeneousFloatAggregate { members } = shape.class
+            && members <= 2
+            && float_registers.len() >= usize::from(members)
+        {
+            let first = float_registers.start;
+            for _ in 0..members {
+                float_registers.next();
+            }
+            locations.extend(register_fragments(
+                shape,
+                shape.byte_size / u32::from(members),
+                first,
+                MachineRegister::RiscvF,
+            ));
+        } else if shape.byte_size > 0 {
+            if shape.alignment >= 16
+                && shape.byte_size > 8
+                && int_registers.start < int_registers.end
+                && int_registers.start % 2 == 1
+            {
+                int_registers.next();
+            }
+            for (fragment_index, offset) in (0..shape.byte_size).step_by(8).enumerate() {
+                let size = (shape.byte_size - offset).min(8);
+                if let Some(number) = int_registers.next() {
+                    locations.push(ValueLocation::register(
+                        MachineRegister::RiscvX(number),
+                        offset,
+                        size,
+                    ));
+                } else {
+                    if fragment_index == 0 && shape.alignment >= 16 {
+                        stack_offset = align_up(stack_offset, 16)?;
+                    }
+                    let stack_byte_offset = stack_offset;
+                    stack_offset = stack_end(stack_offset, 8)?;
+                    locations.push(ValueLocation::stack(stack_byte_offset, offset, size, 8));
+                }
+            }
         }
         parameters.push(ValuePlacement { shape, locations });
     }
+    reserve_indirect_copies(
+        &mut parameters,
+        stack_offset,
+        |alignment| u32::from(alignment.clamp(8, 16)),
+        16,
+    )?;
+    let result = signature.result.map(|shape| {
+        let locations = if shape.byte_size > 16 {
+            vec![ValueLocation::indirect(
+                IndirectPointerLocation::Register(MachineRegister::RiscvX(10)),
+                None,
+                shape.byte_size,
+                shape.alignment,
+            )]
+        } else if shape.class == ValueClass::Float {
+            vec![ValueLocation::register(
+                MachineRegister::RiscvF(10),
+                0,
+                shape.byte_size,
+            )]
+        } else if let ValueClass::HomogeneousFloatAggregate { members } = shape.class
+            && members <= 2
+        {
+            register_fragments(
+                shape,
+                shape.byte_size / u32::from(members),
+                10,
+                MachineRegister::RiscvF,
+            )
+        } else {
+            register_fragments(shape, 8, 10, MachineRegister::RiscvX)
+        };
+        ValuePlacement { shape, locations }
+    });
     let policy = CallingPolicy::RiscvLp64d;
     Ok(CallPlan {
         policy,
         parameters,
-        result: signature.result.map(|shape| ValuePlacement {
-            shape,
-            locations: register_fragments(shape, 8, 10, MachineRegister::RiscvX),
-        }),
+        result,
         callback_materializations: Vec::new(),
         ordinary_clobbers: policy.ordinary_clobbers(),
         stack_alignment: 16,

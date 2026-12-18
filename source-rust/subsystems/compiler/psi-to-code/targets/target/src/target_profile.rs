@@ -1542,7 +1542,7 @@ mod tests {
         assert_eq!(crate::target_profile_baseline_features(profile), None);
         assert!(matches!(
             profile.canonical_float_realization("F64::divide_toward_zero"),
-            Some(crate::CanonicalFloatRealization::Unsupported { .. })
+            Some(crate::CanonicalFloatRealization::CatalogIntrinsic { .. })
         ));
         assert_eq!(profile.address_model().unwrap().bits(), Some(64));
         assert_eq!(

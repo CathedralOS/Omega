@@ -1,11 +1,13 @@
-//! An RV64 integer register has one unit and one view with its hardware number.
-//! Keep a0–a7 free for parallel argument delivery and t0–t6 for binding and
-//! address expansion. The allocator owns s1–s11 and the frame chain owns s0.
+//! RV64GC integer (x0–x31) and floating-point (f0–f31) register banks.
+//! Keep a0–a7 / fa0–fa7 free for parallel argument delivery and t0–t6 / ft0–ft11
+//! for binding and address expansion. The allocator owns s1–s11 and fs0–fs11;
+//! the frame chain owns s0.
 
 use std::sync::LazyLock;
 
 use calling_conventions::{
     MachineRegister, RISCV_ARGUMENT_REGISTERS, RISCV_CALLEE_SAVED_REGISTERS,
+    RISCV_FLOAT_ARGUMENT_REGISTERS, RISCV_FLOAT_CALLEE_SAVED_REGISTERS,
 };
 use register_model::{
     PhysicalModelBuilder, PreservationConvention, RegisterClassId, RegisterUnitId,
@@ -15,13 +17,17 @@ use register_model::{
 use target::Architecture;
 
 pub fn riscv64_register(view: RegisterViewId) -> Option<MachineRegister> {
-    (view.0 < 32).then_some(MachineRegister::RiscvX(view.0 as u8))
+    match view.0 {
+        0..=31 => Some(MachineRegister::RiscvX(view.0 as u8)),
+        32..=63 => Some(MachineRegister::RiscvF((view.0 - 32) as u8)),
+        _ => None,
+    }
 }
 
 pub fn validated_riscv64_physical_register_model() -> &'static ValidatedPhysicalRegisterModel {
     static MODEL: LazyLock<ValidatedPhysicalRegisterModel> = LazyLock::new(|| {
-        let mut builder = PhysicalModelBuilder::with_classes(&["gpr64"]);
-        for number in 0..32 {
+        let mut builder = PhysicalModelBuilder::with_classes(&["gpr64", "fpr64"]);
+        for number in 0..32u8 {
             let name = format!("x{number}");
             let kind = if number == 2 {
                 RegisterUnitKind::StackPointer
@@ -39,17 +45,45 @@ pub fn validated_riscv64_physical_register_model() -> &'static ValidatedPhysical
                 number != 8 && RISCV_CALLEE_SAVED_REGISTERS.contains(&number),
             );
         }
+        for number in 0..32u8 {
+            let name = format!("f{number}");
+            let unit = builder.unit(name.clone(), 64, RegisterUnitKind::VectorLane);
+            builder.view(
+                name,
+                RegisterClassId(1),
+                vec![unit],
+                vec![unit],
+                64,
+                RegisterWriteSemantics::ExactView,
+                RISCV_FLOAT_CALLEE_SAVED_REGISTERS.contains(&number),
+            );
+        }
         // zero is hardwired. sp is reserved, gp and tp are platform state.
         let fixed = [0, 2, 3, 4].map(RegisterUnitId).to_vec();
-        let callee_saved = RISCV_CALLEE_SAVED_REGISTERS
+        let callee_saved: Vec<RegisterUnitId> = RISCV_CALLEE_SAVED_REGISTERS
+            .into_iter()
             .map(|number| RegisterUnitId(number.into()))
-            .to_vec();
+            .chain(
+                RISCV_FLOAT_CALLEE_SAVED_REGISTERS
+                    .into_iter()
+                    .map(|number| RegisterUnitId(32 + u16::from(number))),
+            )
+            .collect();
         let convention = PreservationConvention {
             name: "lp64d".into(),
             argument_views: RISCV_ARGUMENT_REGISTERS
                 .map(|number| RegisterViewId(number.into()))
+                .chain(
+                    RISCV_FLOAT_ARGUMENT_REGISTERS
+                        .map(|number| RegisterViewId(32 + u16::from(number))),
+                )
                 .collect(),
-            result_views: vec![RegisterViewId(10), RegisterViewId(11)],
+            result_views: vec![
+                RegisterViewId(10),
+                RegisterViewId(11),
+                RegisterViewId(42),
+                RegisterViewId(43),
+            ],
             caller_saved: register_model::complement(&builder.unit_ids(), &fixed, &callee_saved),
             callee_saved,
             fixed,
@@ -87,14 +121,22 @@ mod tests {
         let convention = model.convention_named("lp64d").unwrap();
         assert_eq!(
             convention.argument_views,
-            (10..18).map(RegisterViewId).collect::<Vec<_>>()
+            (10..18)
+                .chain(42..50)
+                .map(RegisterViewId)
+                .collect::<Vec<_>>()
         );
         assert_eq!(
             convention.result_views,
-            [RegisterViewId(10), RegisterViewId(11)]
+            [
+                RegisterViewId(10),
+                RegisterViewId(11),
+                RegisterViewId(42),
+                RegisterViewId(43),
+            ]
         );
         assert_eq!(convention.fixed, [0, 2, 3, 4].map(RegisterUnitId));
-        assert_eq!(model.views.len(), 32);
+        assert_eq!(model.views.len(), 64);
         let clobbers = calling_conventions::CallingPolicy::RiscvLp64d.ordinary_clobbers();
         for view in &model.views {
             let number = view.id.0;
@@ -103,12 +145,17 @@ mod tests {
                 crate::fixed_register_view(physical, register),
                 Some(view.id)
             );
-            assert_eq!(view.allocatable, matches!(number, 9 | 18..=27));
+            let expected_allocatable = if number < 32 {
+                matches!(number, 9 | 18..=27)
+            } else {
+                matches!(number - 32, 8 | 9 | 18..=27)
+            };
+            assert_eq!(view.allocatable, expected_allocatable);
             assert_eq!(
                 clobbers.contains(register),
                 convention.caller_saved.contains(&RegisterUnitId(number))
             );
         }
-        assert_eq!(riscv64_register(RegisterViewId(32)), None);
+        assert_eq!(riscv64_register(RegisterViewId(64)), None);
     }
 }

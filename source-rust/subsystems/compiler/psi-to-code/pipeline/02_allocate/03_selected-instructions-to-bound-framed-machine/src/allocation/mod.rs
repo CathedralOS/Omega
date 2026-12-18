@@ -53,7 +53,7 @@ mod home_assignment;
 mod scalar;
 #[cfg(feature = "allocation-research")]
 pub(crate) use home_assignment::compute::research;
-pub use scalar::{ScalarHome, assign_scalar_homes};
+pub use scalar::{ScalarHome, assign_scalar_homes, assign_scalar_homes_for_class};
 pub mod invariants;
 #[cfg(test)]
 pub use invariants::verify_function_register_homes;

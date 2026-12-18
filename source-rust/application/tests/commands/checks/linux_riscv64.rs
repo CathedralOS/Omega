@@ -196,20 +196,53 @@ fn process_exit_preserves_a_nonzero_status() {
 }
 
 #[test]
-fn float_calls_are_refused_before_publication() {
-    let directory = project::stage(
-        "riscv64-unsupported-call",
+fn float_call_and_arithmetic_match_psi() {
+    check_program(
+        "riscv64-float-arithmetic",
         &[(
             "main.omg",
-            include_str!("../../fixtures/riscv64/negative/float_call/main.omg"),
+            include_str!("../../fixtures/riscv64/positive/float_arithmetic/main.omg"),
         )],
+        b"",
+        None,
     );
-    let result = build(directory.path());
-    assert!(!result.status.success(), "{result:?}");
-    let refusal = String::from_utf8_lossy(&result.stderr).to_ascii_lowercase();
-    assert!(
-        refusal.contains("float") || refusal.contains("f64") || refusal.contains("integer"),
-        "{result:?}"
+}
+
+#[test]
+fn lp64d_aggregates_hfas_and_sums_match_psi() {
+    check_program(
+        "riscv64-aggregates",
+        &[(
+            "main.omg",
+            include_str!("../../fixtures/riscv64/positive/aggregates/main.omg"),
+        )],
+        b"",
+        None,
     );
-    assert!(!directory.path().join("out/omega-program").exists());
+}
+
+#[test]
+fn slices_arrays_and_byte_sequences_match_psi() {
+    check_program(
+        "riscv64-slices",
+        &[(
+            "main.omg",
+            include_str!("../../fixtures/riscv64/positive/slices/main.omg"),
+        )],
+        b"",
+        None,
+    );
+}
+
+#[test]
+fn saturating_and_narrow_scalar_operations_match_psi() {
+    check_program(
+        "riscv64-scalar-full",
+        &[(
+            "main.omg",
+            include_str!("../../fixtures/riscv64/positive/scalar_full/main.omg"),
+        )],
+        b"",
+        None,
+    );
 }

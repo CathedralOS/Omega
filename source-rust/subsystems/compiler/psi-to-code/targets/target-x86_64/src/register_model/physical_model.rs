@@ -227,7 +227,8 @@ pub fn x86_64_fixed_register_view(
         | MachineRegister::Aarch64X(_)
         | MachineRegister::Aarch64V(_)
         | MachineRegister::Alpha(_)
-        | MachineRegister::RiscvX(_) => {
+        | MachineRegister::RiscvX(_)
+        | MachineRegister::RiscvF(_) => {
             return None;
         }
     };

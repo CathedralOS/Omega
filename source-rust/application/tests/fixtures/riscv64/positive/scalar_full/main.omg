@@ -1,0 +1,44 @@
+// Exercises saturating integer arithmetic, narrow integer carriers,
+// wrapping shifts, and mixed signed/unsigned comparisons.
+
+machine check(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine main()
+    crashes? Trap
+{
+    // Saturating arithmetic across signed and unsigned widths.
+    let u8_hi: u8 = 200u8 +| 100u8;
+    check(u8_hi == 255u8);
+    let u8_lo: u8 = 10u8 -| 40u8;
+    check(u8_lo == 0u8);
+    let i8_hi: i8 = 100i8 +| 50i8;
+    check(i8_hi == 127i8);
+    let i8_lo: i8 = -100i8 -| 50i8;
+    check(i8_lo == -128i8);
+
+    let i64_hi: i64 = 9223372036854775800i64 +| 100i64;
+    check(i64_hi == 9223372036854775807i64);
+    let u64_lo: u64 = 5u64 -| 10u64;
+    check(u64_lo == 0u64);
+    let u64_mul: u64 = 1000000000000u64 *| 1000000000000u64;
+    check(u64_mul == 18446744073709551615u64);
+
+    // Narrow integer wrap & shifts.
+    let s16: i16 = -16i16 >>% 2i16;
+    check(s16 == -4i16);
+    let u16_sh: u16 = 1u16 <<% 15u16;
+    check(u16_sh == 32768u16);
+    let masked: u32 = (0x12345678u32 & 0x00ff00ffu32) | 0x00000001u32;
+    check(masked == 0x00340079u32);
+}

@@ -1,0 +1,103 @@
+use {omega}/language/core/float/float_operations.omg as fp;
+use {omega}/language/core/numeric/numeric_policy.omg as np;
+
+// Exercises LP64D hardware F/D calling convention:
+// - 10 f64 parameters: first 8 in fa0..fa7, 9th & 10th overflow into a0 & a1
+// - Callee-saved fs0..fs11 preserved across nested calls
+// - f32 & f64 add/sub/mul/div/sqrt/fma/negate, format & int conversions,
+//   and IEEE-754 edge cases (NaN != NaN, -0.0 == +0.0, +/-Inf).
+machine sum_ten_f64(
+    a0: f64,
+    a1: f64,
+    a2: f64,
+    a3: f64,
+    a4: f64,
+    a5: f64,
+    a6: f64,
+    a7: f64,
+    a8: f64,
+    a9: f64
+) -> f64 {
+    ((((((((a0 + a1) + a2) + a3) + a4) + a5) + a6) + a7) + a8) + a9
+}
+
+machine f32_hypotenuse(
+    width: f32,
+    height: f32
+) -> f32 {
+    |fp|::F32::square_root((width * width) + (height * height))
+}
+
+machine f64_fma_step(
+    multiplier: f64,
+    factor: f64,
+    addend: f64
+) -> f64 {
+    |fp|::F64::fused_multiply_add(multiplier, factor, addend)
+}
+
+machine check(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine main()
+    crashes? Trap
+{
+    // 1. LP64D 10-float argument passing (fa0..fa7 + a0..a1) and fs0..fs11 preservation.
+    let total: f64 = sum_ten_f64(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0);
+    check(total == 55.0);
+
+    // 2. f32 arithmetic, sqrt, and f32 <-> f64 conversions.
+    let hyp: f32 = f32_hypotenuse(3.0f32, 4.0f32);
+    check(hyp == 5.0f32);
+    let widened: f64 = |fp|::F64::from_f32(hyp);
+    check(widened == 5.0);
+    let narrowed: f32 = |fp|::F32::from_f64(total);
+    check(narrowed == 55.0f32);
+
+    // 3. Hardware fmadd.d, fsub.d, fdiv.d, fsqrt.d, negate.
+    let fma_val: f64 = f64_fma_step(3.0, 4.0, 5.0);
+    check(fma_val == 17.0);
+    let root: f64 = |fp|::F64::square_root(81.0);
+    check(root == 9.0);
+    let ratio: f64 = (fma_val - 2.0) / 3.0;
+    check(ratio == 5.0);
+    let neg_ratio: f64 = |fp|::F64::negate(ratio);
+    check(neg_ratio == -5.0);
+
+    // 4. Integer <-> float conversions.
+    let from_signed: f64 = |fp|::F64::from_i64(-42i64);
+    check(from_signed == -42.0);
+    let from_unsigned: f64 = |fp|::F64::from_u64(1000u64);
+    check(from_unsigned == 1000.0);
+    let trunc_i64: i64 in |np|::Saturating = |fp|::I64::from_f64(-19.75);
+    check(trunc_i64 == -19i64);
+    let trunc_u32: u32 in |np|::Saturating = |fp|::U32::from_f64(123.9);
+    check(trunc_u32 == 123u32);
+
+    // 5. IEEE-754 edge cases: signed zero, infinity, NaN.
+    let pos_zero: f64 = 0.0;
+    let neg_zero: f64 = |fp|::F64::negate(pos_zero);
+    check(pos_zero == neg_zero);
+    let pos_inf: f64 = 1.0 / pos_zero;
+    let neg_inf: f64 = -1.0 / pos_zero;
+    check(|fp|::F64::is_infinite(pos_inf));
+    check(|fp|::F64::is_infinite(neg_inf));
+    check(neg_inf < pos_inf);
+    let nan: f64 = pos_zero / pos_zero;
+    check(|fp|::F64::is_nan(nan));
+    check(nan != nan);
+    check(!(nan < 0.0));
+    check(!(nan > 0.0));
+    let nan_sat: i64 in |np|::Saturating = |fp|::I64::from_f64(nan);
+    check(nan_sat == 0i64);
+}

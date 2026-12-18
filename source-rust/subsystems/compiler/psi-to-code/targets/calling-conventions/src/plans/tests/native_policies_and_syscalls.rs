@@ -481,10 +481,58 @@ fn riscv_integer_calls_fill_a0_through_a7_and_spill_by_word() {
     );
     plan.parameters[0].locations[0] = ValueLocation::register(MachineRegister::RiscvX(5), 0, 8);
     assert!(validate_call_plan(&plan, &signature).is_err());
-    for unsupported in [ValueShape::float(8), ValueShape::integer(24, 8)] {
-        assert!(evaluate_call_plan(policy, &call_signature(vec![unsupported], None)).is_err());
-        assert!(evaluate_call_plan(policy, &call_signature(vec![], Some(unsupported))).is_err());
+    // LP64D float arguments use fa0..fa7, then a0..a7, then stack; float results use fa0.
+    let float_sig = call_signature(vec![ValueShape::float(8); 10], Some(ValueShape::float(4)));
+    let float_plan = evaluate_call_plan(policy, &float_sig).unwrap();
+    for (idx, number) in (10..18).enumerate() {
+        assert_eq!(
+            float_plan.parameters[idx].locations,
+            [ValueLocation::register(
+                MachineRegister::RiscvF(number),
+                0,
+                8
+            )]
+        );
     }
+    assert_eq!(
+        float_plan.parameters[8].locations,
+        [ValueLocation::register(MachineRegister::RiscvX(10), 0, 8)]
+    );
+    assert_eq!(
+        float_plan.parameters[9].locations,
+        [ValueLocation::register(MachineRegister::RiscvX(11), 0, 8)]
+    );
+    assert_eq!(
+        float_plan.result.as_ref().unwrap().locations,
+        [ValueLocation::register(MachineRegister::RiscvF(10), 0, 4)]
+    );
+
+    // LP64D aggregates > 16 bytes pass via caller-copy indirect pointer and return via a0 sret.
+    let large = ValueShape::integer(24, 8);
+    let large_sig = call_signature(vec![large, ValueShape::integer(8, 8)], Some(large));
+    let large_plan = evaluate_call_plan(policy, &large_sig).unwrap();
+    assert_eq!(
+        large_plan.result.as_ref().unwrap().locations,
+        [ValueLocation::indirect(
+            IndirectPointerLocation::Register(MachineRegister::RiscvX(10)),
+            None,
+            24,
+            8
+        )]
+    );
+    assert_eq!(
+        large_plan.parameters[0].locations,
+        [ValueLocation::indirect(
+            IndirectPointerLocation::Register(MachineRegister::RiscvX(11)),
+            Some(0),
+            24,
+            8
+        )]
+    );
+    assert_eq!(
+        large_plan.parameters[1].locations,
+        [ValueLocation::register(MachineRegister::RiscvX(12), 0, 8)]
+    );
 }
 
 #[test]

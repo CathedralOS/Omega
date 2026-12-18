@@ -107,8 +107,10 @@ pub use allocation::{
     verify_frame_layout_disjointness, verify_post_allocation_invariants,
     verify_spill_reload_not_clobbered,
 };
-pub use allocation::{ScalarHome, assign_scalar_homes};
-pub use frame_layout::{ScalarFrame, plan_riscv64_frame, plan_scalar_frame};
+pub use allocation::{ScalarHome, assign_scalar_homes, assign_scalar_homes_for_class};
+pub use frame_layout::{
+    Riscv64Frame, ScalarFrame, plan_riscv64_frame, plan_riscv64_frame_extended, plan_scalar_frame,
+};
 pub use instruction_roster::SelectedInstructionRoster;
 pub use post_allocation::{
     OptimizedPostAllocationMachinePipelineError, RetainedPostAllocationMachine,

@@ -1,0 +1,78 @@
+// Exercises fixed arrays, ElementView slices (@[i32], @mutable [i32]),
+// subslicing, runtime indexing, and ByteSequence literals.
+
+machine sum_slice(
+    values: @[i32],
+    index: u64,
+    total: i64
+) -> i64
+    requires index <= values.length
+    terminates by values.length - index
+{
+    transition index < values.length {
+        true -> {
+            let elem: i64 = values[index] as i64;
+            sum_slice(values, index + 1, total +% elem)
+        },
+        false -> total
+    }
+}
+
+machine scale_slice(
+    values: @mutable [i32],
+    factor: i32,
+    index: u64
+)
+    requires index <= values.length
+    terminates by values.length - index
+{
+    transition index < values.length {
+        true -> {
+            values[index] = values[index] *% factor;
+            scale_slice(values, factor, index + 1)
+        },
+        false -> {}
+    }
+}
+
+machine check(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine main()
+    crashes? Trap
+{
+    mutable numbers: [i32; 5] = [10, 20, 30, 40, 50];
+    check(sum_slice(@numbers[..], 0, 0) == 150);
+
+    // Subslice [1..4] -> [20, 30, 40] -> sum 90.
+    let middle: @[i32] = @numbers[1..4];
+    check(middle.length == 3);
+    check(sum_slice(middle, 0, 0) == 90);
+
+    // Mutate through @mutable [i32] slice and verify updated elements.
+    scale_slice(@mutable numbers[1..4], 3, 0);
+    check(numbers[0] == 10);
+    check(numbers[1] == 60);
+    check(numbers[2] == 90);
+    check(numbers[3] == 120);
+    check(numbers[4] == 50);
+    check(sum_slice(@numbers[..], 0, 0) == 330);
+
+    // ByteSequence literal length, indexing, and equality.
+    let greeting: @[u8] = "RV64GC!";
+    check(greeting.length == 7);
+    check(greeting[0] == 82u8);
+    check(greeting[6] == 33u8);
+    check(greeting == "RV64GC!");
+    check(greeting != "RV64IM!");
+}

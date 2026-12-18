@@ -686,6 +686,11 @@ impl CallingPolicy {
                 (0..32)
                     .filter(|&number| crate::riscv_caller_saved(number))
                     .map(MachineRegister::RiscvX)
+                    .chain(
+                        (0..32)
+                            .filter(|&number| crate::riscv_float_caller_saved(number))
+                            .map(MachineRegister::RiscvF),
+                    )
                     .collect(),
             ),
             Self::LinuxSyscallRiscv64 => {
@@ -932,7 +937,9 @@ pub const fn gpr_code(register: MachineRegister) -> Option<u8> {
 /// `v*`/`d*`/`q*` on AArch64).
 pub const fn is_vector_register(register: MachineRegister) -> bool {
     match register {
-        MachineRegister::X86Xmm(_) | MachineRegister::Aarch64V(_) => true,
+        MachineRegister::X86Xmm(_) | MachineRegister::Aarch64V(_) | MachineRegister::RiscvF(_) => {
+            true
+        }
         MachineRegister::X86Rax
         | MachineRegister::X86Rcx
         | MachineRegister::X86Rdx
@@ -1096,7 +1103,17 @@ pub const fn adapter_register_view_name(
         MachineRegister::Aarch64X(number @ 0..=30) | MachineRegister::RiscvX(number @ 0..=31) => {
             Some(INTEGER_X[number as usize])
         }
-        MachineRegister::Aarch64X(_) | MachineRegister::RiscvX(_) => None,
+        MachineRegister::RiscvF(number @ 0..=31) => {
+            const RISCV_F: [&str; 32] = [
+                "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+                "f13", "f14", "f15", "f16", "f17", "f18", "f19", "f20", "f21", "f22", "f23", "f24",
+                "f25", "f26", "f27", "f28", "f29", "f30", "f31",
+            ];
+            Some(RISCV_F[number as usize])
+        }
+        MachineRegister::Aarch64X(_) | MachineRegister::RiscvX(_) | MachineRegister::RiscvF(_) => {
+            None
+        }
         MachineRegister::Aarch64V(number) if (number as usize) < AARCH64_D.len() => {
             if size == 16 {
                 Some(AARCH64_Q[number as usize])
