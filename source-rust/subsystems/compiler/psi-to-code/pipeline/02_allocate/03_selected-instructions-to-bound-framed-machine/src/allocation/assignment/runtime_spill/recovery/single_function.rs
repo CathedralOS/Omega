@@ -170,56 +170,39 @@ pub(crate) struct SingleFunctionRecovered {
     pub(super) recorded: Vec<PostAllocationSelectedTransformation>,
 }
 
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn recover_single_function(
-    func_idx: usize,
-    initial_program: selected_instructions::SelectedProgram,
-    initial_facts: UnsealedRecoveryFacts,
-    initial_failure: crate::allocation::RegisterHomeError,
-    pending_pressure: Vec<crate::allocation::RegisterHomeError>,
-    environment: &register_environment::ValidatedTargetRegisterEnvironment,
-    availability: &ValidatedAllocatorAvailability,
-    budget: OptimizationWorkBudget,
-) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
-    recover_single_function_with_search(
-        func_idx,
-        initial_program,
-        initial_facts,
-        initial_failure,
-        pending_pressure,
-        environment,
-        availability,
-        budget,
-        Default::default(),
-    )
+pub(crate) struct SingleFunctionRecoveryInput<'a> {
+    pub(crate) function_index: usize,
+    pub(crate) initial_program: selected_instructions::SelectedProgram,
+    pub(crate) initial_facts: UnsealedRecoveryFacts,
+    pub(crate) initial_failure: crate::allocation::RegisterHomeError,
+    pub(crate) pending_pressure: Vec<crate::allocation::RegisterHomeError>,
+    pub(crate) environment: &'a register_environment::ValidatedTargetRegisterEnvironment,
+    pub(crate) availability: &'a ValidatedAllocatorAvailability,
+    pub(crate) budget: OptimizationWorkBudget,
+}
+
+#[derive(Clone, Copy)]
+struct RecoveryPassOptions<'a> {
+    scope: RewriteScope,
+    callees: Callees<'a>,
+    allow_shared: bool,
+    priorities: &'a [VirtualRegisterId],
+    search: selected_instruction_analyses::RecoverySearch,
 }
 
 #[cfg(test)]
-#[allow(clippy::too_many_arguments)]
+pub(crate) fn recover_single_function(
+    input: SingleFunctionRecoveryInput<'_>,
+) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
+    recover_single_function_with_search(input, Default::default())
+}
+
+#[cfg(test)]
 pub(crate) fn recover_single_function_with_search(
-    func_idx: usize,
-    initial_program: selected_instructions::SelectedProgram,
-    initial_facts: UnsealedRecoveryFacts,
-    initial_failure: crate::allocation::RegisterHomeError,
-    pending_pressure: Vec<crate::allocation::RegisterHomeError>,
-    environment: &register_environment::ValidatedTargetRegisterEnvironment,
-    availability: &ValidatedAllocatorAvailability,
-    budget: OptimizationWorkBudget,
+    input: SingleFunctionRecoveryInput<'_>,
     search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
-    recover_with_callees(
-        func_idx,
-        initial_program,
-        initial_facts,
-        initial_failure,
-        pending_pressure,
-        environment,
-        availability,
-        budget,
-        None,
-        search,
-    )
+    recover_with_callees(input, None, search)
 }
 
 type Callees<'batch> = Option<(
@@ -227,36 +210,42 @@ type Callees<'batch> = Option<(
     &'batch crate::allocation::home_assignment::compute::ipra::IpraClobberTable,
 )>;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn recover_with_callees(
-    func_idx: usize,
-    initial_program: selected_instructions::SelectedProgram,
-    initial_facts: UnsealedRecoveryFacts,
-    initial_failure: crate::allocation::RegisterHomeError,
-    pending_pressure: Vec<crate::allocation::RegisterHomeError>,
-    environment: &register_environment::ValidatedTargetRegisterEnvironment,
-    availability: &ValidatedAllocatorAvailability,
-    budget: OptimizationWorkBudget,
+    input: SingleFunctionRecoveryInput<'_>,
     callees: Callees<'_>,
     search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
+    let SingleFunctionRecoveryInput {
+        function_index,
+        initial_program,
+        initial_facts,
+        initial_failure,
+        pending_pressure,
+        environment,
+        availability,
+        budget,
+    } = input;
     let try_pass = |scope, allow_shared, priorities: &[VirtualRegisterId]| {
         let mut spilled = false;
         let result = recover_single_function_pass(
-            func_idx,
-            initial_program.clone(),
-            initial_facts.clone(),
-            initial_failure.clone(),
-            pending_pressure.clone(),
-            environment,
-            availability,
-            budget,
-            scope,
-            callees,
-            allow_shared,
+            SingleFunctionRecoveryInput {
+                function_index,
+                initial_program: initial_program.clone(),
+                initial_facts: initial_facts.clone(),
+                initial_failure: initial_failure.clone(),
+                pending_pressure: pending_pressure.clone(),
+                environment,
+                availability,
+                budget,
+            },
+            RecoveryPassOptions {
+                scope,
+                callees,
+                allow_shared,
+                priorities,
+                search,
+            },
             &mut spilled,
-            priorities,
-            search,
         );
         (result, spilled)
     };
@@ -312,20 +301,24 @@ pub(super) fn recover_with_callees(
             }
             let mut retry_spilled = false;
             recover_single_function_pass(
-                func_idx,
-                initial_program,
-                initial_facts,
-                initial_failure.clone(),
-                pending_pressure,
-                environment,
-                availability,
-                budget,
-                RewriteScope::InterferingDomains,
-                callees,
-                false,
+                SingleFunctionRecoveryInput {
+                    function_index,
+                    initial_program,
+                    initial_facts,
+                    initial_failure: initial_failure.clone(),
+                    pending_pressure,
+                    environment,
+                    availability,
+                    budget,
+                },
+                RecoveryPassOptions {
+                    scope: RewriteScope::InterferingDomains,
+                    callees,
+                    allow_shared: false,
+                    priorities: &[],
+                    search,
+                },
                 &mut retry_spilled,
-                &[],
-                search,
             )
         }
         (Err(error), _) => Err(error),
@@ -411,23 +404,28 @@ fn record_claimed_shared_slots(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn recover_single_function_pass(
-    func_idx: usize,
-    initial_program: selected_instructions::SelectedProgram,
-    initial_facts: UnsealedRecoveryFacts,
-    initial_failure: crate::allocation::RegisterHomeError,
-    mut pending_pressure: Vec<crate::allocation::RegisterHomeError>,
-    environment: &register_environment::ValidatedTargetRegisterEnvironment,
-    availability: &ValidatedAllocatorAvailability,
-    budget: OptimizationWorkBudget,
-    scope: RewriteScope,
-    callees: Callees<'_>,
-    allow_shared: bool,
+    input: SingleFunctionRecoveryInput<'_>,
+    options: RecoveryPassOptions<'_>,
     performed_spill: &mut bool,
-    priorities: &[VirtualRegisterId],
-    search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
+    let SingleFunctionRecoveryInput {
+        function_index: func_idx,
+        initial_program,
+        initial_facts,
+        initial_failure,
+        mut pending_pressure,
+        environment,
+        availability,
+        budget,
+    } = input;
+    let RecoveryPassOptions {
+        scope,
+        callees,
+        allow_shared,
+        priorities,
+        search,
+    } = options;
     #[cfg(feature = "allocation-research")]
     super::trace::event(format_args!(
         "pass function={func_idx} local={} shared={allow_shared}",
@@ -1033,10 +1031,12 @@ fn recover_single_function_pass(
                             function,
                             register,
                             environment,
-                            span_policy,
-                            budget,
                             dominance,
-                            &claimed_shared_slots,
+                            crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions {
+                                span_policy,
+                                budget,
+                                excluded_slots: &claimed_shared_slots,
+                            },
                         ) {
                             Ok(admitted) => admitted,
                             Err(error) if inadmissible(&error) => continue,

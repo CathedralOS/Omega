@@ -30,7 +30,6 @@ pub(crate) fn preserve_live_units(
 /// `Compare`), defers the spill store to after the first later instruction in
 /// the same block where `store_clobbers` are no longer live, provided the
 /// spilled register is not read or redefined in the intervening instructions.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn preserve_or_defer_live_units(
     function_index: usize,
     function: &SelectedFunction,

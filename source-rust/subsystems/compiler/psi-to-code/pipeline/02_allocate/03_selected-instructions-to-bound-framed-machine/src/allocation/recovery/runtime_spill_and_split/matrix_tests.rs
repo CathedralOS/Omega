@@ -270,14 +270,16 @@ fn recover_and_verify(
                 );
             let recovered =
                 crate::allocation::assignment::runtime_spill::recovery::recover_single_function(
-                    0,
-                    selected,
-                    initial_facts,
-                    initial_err,
-                    Vec::new(),
-                    environment,
-                    &availability,
-                    budget(),
+                    crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
+                        function_index: 0,
+                        initial_program: selected,
+                        initial_facts,
+                        initial_failure: initial_err,
+                        pending_pressure: Vec::new(),
+                        environment,
+                        availability: &availability,
+                        budget: budget(),
+                    },
                 )
                 .unwrap_or_else(|err| {
                     panic!(

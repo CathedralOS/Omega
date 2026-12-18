@@ -256,6 +256,13 @@ pub(crate) struct RuntimeSpillDerivation<'env> {
     pub width: SpillWidth,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct RuntimeSpillOptions<'a> {
+    pub(crate) span_policy: RuntimeSpillSpanPolicy,
+    pub(crate) budget: optimization_core::OptimizationWorkBudget,
+    pub(crate) excluded_slots: &'a [selected_instructions::LocalStorageSlotId],
+}
+
 pub(crate) fn derive_runtime_spill<'env>(
     source: &impl crate::allocation::ValidatedSelectedAnalysis,
     function_index: usize,
@@ -270,24 +277,28 @@ pub(crate) fn derive_runtime_spill<'env>(
         function_index,
         register,
         environment,
-        span_policy,
-        budget,
         dominance,
-        &[],
+        RuntimeSpillOptions {
+            span_policy,
+            budget,
+            excluded_slots: &[],
+        },
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
     source: &impl crate::allocation::ValidatedSelectedAnalysis,
     function_index: usize,
     register: VirtualRegisterId,
     environment: &'env ValidatedTargetRegisterEnvironment,
-    span_policy: RuntimeSpillSpanPolicy,
-    budget: optimization_core::OptimizationWorkBudget,
     dominance: &BlockDominance,
-    excluded_slots: &[selected_instructions::LocalStorageSlotId],
+    options: RuntimeSpillOptions<'_>,
 ) -> Result<RuntimeSpillDerivation<'env>, RuntimeSpillError> {
+    let RuntimeSpillOptions {
+        span_policy,
+        budget,
+        excluded_slots,
+    } = options;
     let (plan, function) =
         crate::allocation::rewrites::plan_function(source, function_index, environment, || {
             RuntimeSpillError::SourceMismatch
@@ -445,19 +456,22 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
     // them from `use_positions` so `slot::assign` computes emitted reload
     // positions from the exact uses that `rewrite` will actually reload.
     if span_policy != RuntimeSpillSpanPolicy::PerUse && !store_writes_victim_class {
-        retain_immediate_post_def_uses(
+        let retention_context = ImmediatePostDefRetentionContext {
             function,
             register,
-            scanned.victim,
-            &scanned.definitions,
-            &definition_anchors,
-            &scanned.self_pass_edges,
-            &scanned.structural_uses,
-            &scanned.dedicated_tie_uses,
-            &mut scanned.use_positions,
-            &spans.shared_reload,
-            &spans.span_closes,
+            victim: scanned.victim,
+            definitions: &scanned.definitions,
+            definition_anchors: &definition_anchors,
+            self_pass_edges: &scanned.self_pass_edges,
+            structural_uses: &scanned.structural_uses,
+            dedicated_tie_uses: &scanned.dedicated_tie_uses,
+            shared_reload: &spans.shared_reload,
+            span_closes: &spans.span_closes,
+        };
+        retain_immediate_post_def_uses(
+            &retention_context,
             scanned.uses,
+            &mut scanned.use_positions,
             &mut scanned.retained_uses,
         );
     }
@@ -504,16 +518,16 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
             .map(charged)
             .transpose()?
             .is_some_and(|total| total <= ceiling);
-    let assignment = slot::assign(
+    let assignment = slot::assign(slot::SlotAssignmentRequest {
         function,
-        register,
-        &scanned.definitions,
-        &scanned.use_positions,
-        &spans.shared_reload,
-        &spans.span_closes,
+        victim: register,
+        definitions: &scanned.definitions,
+        uses: &scanned.use_positions,
+        shared_reload: &spans.shared_reload,
+        span_closes: &spans.span_closes,
         reuse_slots,
         excluded_slots,
-    );
+    });
     Ok(RuntimeSpillDerivation {
         block_count: function.blocks.len(),
         use_blocks: scanned.use_blocks,
@@ -550,6 +564,19 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
     })
 }
 
+struct ImmediatePostDefRetentionContext<'a> {
+    function: &'a selected_instructions::SelectedFunction,
+    register: VirtualRegisterId,
+    victim: &'a VirtualRegister,
+    definitions: &'a [StorageDefinition],
+    definition_anchors: &'a [u32],
+    self_pass_edges: &'a [SelfPassBackEdge],
+    structural_uses: &'a [StructuralArgumentUse],
+    dedicated_tie_uses: &'a SparseBlockLists<(usize, u16)>,
+    shared_reload: &'a [bool],
+    span_closes: &'a SparseBlockLists<usize>,
+}
+
 /// Retain uses of `register` that immediately follow its definition (with zero
 /// intervening instructions), plus any subsequent unpinned uses in the same
 /// unbroken `shared_reload` span when the definition is unpinned. Because the
@@ -559,23 +586,26 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
 /// without increasing register pressure. Always leaves at least one remaining
 /// reloaded use so the spill strictly shortens `register`'s live range; the
 /// `RuntimeSpillSpanPolicy::PerUse` fallback skips this retention entirely.
-#[allow(clippy::too_many_arguments)]
 fn retain_immediate_post_def_uses(
-    function: &selected_instructions::SelectedFunction,
-    register: VirtualRegisterId,
-    victim: &VirtualRegister,
-    definitions: &[StorageDefinition],
-    definition_anchors: &[u32],
-    self_pass_edges: &[SelfPassBackEdge],
-    structural_uses: &[StructuralArgumentUse],
-    dedicated_tie_uses: &SparseBlockLists<(usize, u16)>,
-    use_positions: &mut [slot::BlockUsePositions],
-    shared_reload: &[bool],
-    span_closes: &SparseBlockLists<usize>,
+    context: &ImmediatePostDefRetentionContext<'_>,
     total_reloaded_uses: usize,
+    use_positions: &mut [slot::BlockUsePositions],
     retained_uses: &mut Vec<(SelectedInstructionId, u16)>,
 ) {
     use register_model::RegisterOperandAccess;
+
+    let ImmediatePostDefRetentionContext {
+        function,
+        register,
+        victim,
+        definitions,
+        definition_anchors,
+        self_pass_edges,
+        structural_uses,
+        dedicated_tie_uses,
+        shared_reload,
+        span_closes,
+    } = *context;
 
     let mut remaining_reloaded = total_reloaded_uses;
     if remaining_reloaded <= 1 {

@@ -161,6 +161,16 @@ pub(crate) struct Admission<'source> {
     pub clobbers_live_units: bool,
 }
 
+pub(crate) struct BatchAdmitState<'a> {
+    pub(crate) context: &'a BatchAdmitContext,
+    pub(crate) uses: &'a mut [BlockUsePositions],
+}
+
+struct BatchAdmitTarget<'a> {
+    context: Option<&'a BatchAdmitContext>,
+    uses: Option<&'a mut [BlockUsePositions]>,
+}
+
 pub(crate) fn admit<'source>(
     source: &'source impl ValidatedSelectedAnalysis,
     function_index: usize,
@@ -177,12 +187,13 @@ pub(crate) fn admit<'source>(
         environment,
         budget,
         dominance,
-        None,
-        batch_uses,
+        BatchAdmitTarget {
+            context: None,
+            uses: batch_uses,
+        },
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn admit_in_batch<'source>(
     source: &'source impl ValidatedSelectedAnalysis,
     function_index: usize,
@@ -190,8 +201,7 @@ pub(crate) fn admit_in_batch<'source>(
     environment: &'source ValidatedTargetRegisterEnvironment,
     budget: OptimizationWorkBudget,
     dominance: &BlockDominance,
-    batch_ctx: &BatchAdmitContext,
-    batch_uses: &mut [BlockUsePositions],
+    batch: BatchAdmitState<'_>,
 ) -> Result<Admission<'source>, RuntimeRematerializationError> {
     admit_inner(
         source,
@@ -200,12 +210,13 @@ pub(crate) fn admit_in_batch<'source>(
         environment,
         budget,
         dominance,
-        Some(batch_ctx),
-        Some(batch_uses),
+        BatchAdmitTarget {
+            context: Some(batch.context),
+            uses: Some(batch.uses),
+        },
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn admit_inner<'source>(
     source: &'source impl ValidatedSelectedAnalysis,
     function_index: usize,
@@ -213,9 +224,12 @@ fn admit_inner<'source>(
     environment: &'source ValidatedTargetRegisterEnvironment,
     budget: OptimizationWorkBudget,
     dominance: &BlockDominance,
-    batch_ctx: Option<&BatchAdmitContext>,
-    batch_uses: Option<&mut [BlockUsePositions]>,
+    batch: BatchAdmitTarget<'_>,
 ) -> Result<Admission<'source>, RuntimeRematerializationError> {
+    let BatchAdmitTarget {
+        context: batch_ctx,
+        uses: batch_uses,
+    } = batch;
     let local_batch = batch_uses.is_some();
     let (plan, function) =
         crate::allocation::rewrites::plan_function(source, function_index, environment, || {
