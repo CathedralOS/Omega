@@ -1299,3 +1299,120 @@ fn wasi_hello_world_with_explicit_imports_runs_in_wasmtime() {
         assert_eq!(stdout, "omega-wasm-m2\n");
     }
 }
+
+#[test]
+fn dense_switch_executes_direct_and_dispatch_branches() {
+    use Instruction::*;
+    let directory = TempDirGuard::new("dense_switch");
+    let edge = |target| CfgEdge {
+        target: CfgBlockId(target),
+        arg_locals: vec![],
+    };
+    for dispatch in [false, true] {
+        let mut blocks = vec![CfgBlock {
+            id: CfgBlockId(0),
+            param_locals: vec![],
+            ops: vec![],
+            terminator: CfgTerminator::Switch {
+                scrutinee_ops: vec![LocalGet(0)],
+                cases: vec![(4, edge(1)), (1, edge(2)), (2, edge(3))],
+                default_edge: edge(4),
+            },
+        }];
+        for index in 1..=4 {
+            // Cross-edges create a two-entry loop. Both paths take their
+            // own exit, so the expected result is independent of strategy.
+            let terminator = if dispatch && index <= 2 {
+                CfgTerminator::Branch {
+                    cond_ops: vec![I32Const(0)],
+                    then_edge: edge(3 - index),
+                    else_edge: edge(index + 4),
+                }
+            } else {
+                CfgTerminator::Terminal(vec![I32Const(index as i32), Return])
+            };
+            blocks.push(CfgBlock {
+                id: CfgBlockId(index),
+                param_locals: vec![],
+                ops: vec![],
+                terminator,
+            });
+        }
+        if dispatch {
+            for index in 1..=2 {
+                blocks.push(CfgBlock {
+                    id: CfgBlockId(index + 4),
+                    param_locals: vec![],
+                    ops: vec![],
+                    terminator: CfgTerminator::Terminal(vec![I32Const(index as i32), Return]),
+                });
+            }
+        }
+        let mut locals = Vec::new();
+        let mut allocate = |ty| {
+            locals.push(ty);
+            locals.len() as u32
+        };
+        let structured = structure_cfg(&blocks, CfgBlockId(0), &mut allocate);
+        assert_eq!(
+            structured.strategy == StructuringStrategy::IrreducibleDispatch,
+            dispatch
+        );
+        let mut body = vec![];
+        emit_structured_cfg(
+            &structured,
+            &mut allocate,
+            &mut |instructions, output| output.extend_from_slice(instructions),
+            &mut body,
+        );
+        assert_eq!(
+            body.iter()
+                .filter(|instruction| matches!(instruction, BrTable { .. }))
+                .count(),
+            1 + usize::from(dispatch)
+        );
+        body.push(Unreachable);
+        let bytes = WasmModule {
+            types: vec![FuncType {
+                params: vec![ValType::I32],
+                results: vec![ValType::I32],
+            }],
+            functions: vec![DefinedFunction {
+                type_idx: 0,
+                name: None,
+                locals,
+                body,
+            }],
+            exports: vec![Export {
+                name: "choose".into(),
+                kind: ExportKind::Func,
+                index: 0,
+            }],
+            ..Default::default()
+        }
+        .encode();
+        validate_wasm_binary(
+            &bytes,
+            &ValidationContract {
+                expect_memory64: false,
+                expected_imports: vec![],
+            },
+        )
+        .unwrap();
+        if wasmtime_available() {
+            for (key, expected) in [
+                ("0", "4"),
+                ("1", "2"),
+                ("2", "3"),
+                ("3", "4"),
+                ("4", "1"),
+                ("5", "4"),
+            ] {
+                let (success, stdout, stderr) =
+                    wasmtime_invoke(directory.path(), &bytes, "choose", &[key]);
+                assert!(success, "{stderr}");
+                assert_eq!(stdout.trim(), expected, "key {key}, dispatch {dispatch}");
+            }
+        }
+    }
+}
