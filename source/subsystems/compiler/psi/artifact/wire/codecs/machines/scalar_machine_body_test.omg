@@ -1212,6 +1212,35 @@ public machine test_borrowed_byte_measure_uses_the_live_descriptor_count()
     require_true(pos.offset == source.length && op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.left == 1 && op.constant == 1 && op.result.id == 6);
 }
 
+public machine test_scalar_array_calls_preserve_shared_borrows()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        extent: 4,
+        element: |body|::scalar_type_to_wire(|body|::unsigned_type(8)),
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    let shared: u8 = |tags|::ACCESS_SHARED_BORROW;
+    let owned: u8 = |tags|::ACCESS_OWNED;
+    require_true(|homes|::pass_array(@locals, 1, owned));
+    require_true(|homes|::pass_array(@locals, 1, shared));
+    require_true(!|homes|::pass_array(@locals, 1, |tags|::ACCESS_MUTABLE_BORROW));
+    require_true(!|homes|::pass_array(@locals, 1, |tags|::ACCESS_WRITE_ONLY_BORROW));
+    locals.readable_parameters = |sets|::single(1);
+    require_true(|homes|::pass_array(@locals, 1, shared));
+    require_true(!|homes|::pass_array(@locals, 1, owned));
+    locals.slots[0].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    require_true(!|homes|::pass_array(@locals, 1, shared));
+    locals.slots[0].multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+    locals.slots[0].live = false;
+    require_true(!|homes|::pass_array(@locals, 1, shared));
+}
+
 public machine test_length_requires_a_live_array_and_shared_access()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
