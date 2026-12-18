@@ -241,14 +241,15 @@ machine close_module(
 }
 
 // Validate root service parent-graph acyclicity, root reach references,
-// service schema identities, and program entry contract references.
-public machine validate_declaration_references(
+// service schema identities, and program entry contract references using
+// caller-supplied `visits` scratch (fails closed if `visits.length < service_count`).
+public machine validate_declaration_references_with_scratch(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     counts: @|catalog|::ModuleSectionCounts,
-    tables: @|catalog|::ModuleCatalogTables
+    tables: @|catalog|::ModuleCatalogTables,
+    visits: @mutable [|foundation|::ServiceVisit]
 ) -> bool {
-    mutable visits: [|foundation|::ServiceVisit; 128];
     let services: u64 = counts.service_count;
     let parents: u64 = counts.service_parent_count;
     let roots: u64 = counts.concrete_reach_count;
@@ -256,12 +257,12 @@ public machine validate_declaration_references(
     let entries: u64 = counts.program_entry_contract_count;
     let machines: u64 = counts.machine_count;
     transition schemas <= tables.service_schemas.length && entries <= tables.program_entry_contracts.length && machines <= tables.machines.length
-            && services <= tables.services.length && parents <= tables.service_parents.length && roots <= tables.concrete_reach.length {
+            && services <= tables.services.length && services <= visits.length && parents <= tables.service_parents.length && roots <= tables.concrete_reach.length {
         true ->
             |declarations|::validate_root_services(
                 @tables.services[..services],
                 @tables.service_parents[..parents],
-                @mutable visits[..],
+                @mutable visits[..services],
                 @tables.concrete_reach[..roots]
             ) == |declarations|::OK && |contracts|::validate_references(
                 semantic,
@@ -274,36 +275,52 @@ public machine validate_declaration_references(
     }
 }
 
-// Check published declaration owners against the complete catalog, even
-// when a restricted profile cannot yet report every operation in the module.
-public machine validate_attached_publication(
-    metadata: @|publication|::PublishedEntryMetadata,
+// Validate root service parent-graph acyclicity, root reach references,
+// service schema identities, and program entry contract references.
+public machine validate_declaration_references(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables
+) -> bool {
+    mutable visits: [|foundation|::ServiceVisit; 128];
+    validate_declaration_references_with_scratch(semantic, identities, counts, tables, @mutable visits[..])
+}
+
+// Check published declaration owners against the complete catalog using caller-owned
+// scratch buffers and O(N log N) heapsort + deduplication (fails closed on insufficient
+// scratch instead of truncating or relying on fixed 256/512 caps).
+public machine validate_attached_publication_with_scratch(
+    metadata: @|publication|::PublishedEntryMetadata,
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
+    entry_scratch: @mutable [u32],
+    calling_scratch: @mutable [u32],
+    known_scratch: @mutable [u64]
 ) -> bool {
     let entries: u64 = counts.program_entry_contract_count;
     let requests: u64 = counts.calling_policy_request_count;
     let machines: u64 = counts.machine_count;
-    transition entries <= tables.program_entry_contracts.length && requests <= tables.calling_policy_requests.length && machines <= tables.machines.length {
+    transition entries <= tables.program_entry_contracts.length && entries <= entry_scratch.length && requests <= tables.calling_policy_requests.length
+            && requests <= calling_scratch.length && machines <= tables.machines.length && machines <= known_scratch.length {
         true -> {
-            mutable entry: [u32; 256];
-            mutable calling: [u32; 256];
-            mutable known: [u64; 512];
-            let ec: u64 = declarations(tables, true, @mutable entry[..], entries, 0u64, 0u64);
-            let cc: u64 = declarations(tables, false, @mutable calling[..], requests, 0u64, 0u64);
-            machine_ids(tables, @mutable known[..], machines);
-            |publication|::pub_validate_declarations(metadata, @entry[..ec], @calling[..cc], @known[..machines])
+            let entry_raw: u64 = collect_entry_declarations(tables, entry_scratch, entries, 0u64);
+            let ec: u64 = sort_and_dedup_u32(entry_scratch, entry_raw);
+            let calling_raw: u64 = collect_calling_declarations(tables, calling_scratch, requests, 0u64, 0u64);
+            let cc: u64 = sort_and_dedup_u32(calling_scratch, calling_raw);
+            collect_machine_ids(tables, known_scratch, machines);
+            |publication|::pub_validate_declarations(metadata, @entry_scratch[..ec], @calling_scratch[..cc], @known_scratch[..machines])
         },
         _ -> false
     }
 
     // The catalog decoder enforces strictly increasing machine IDs.
-    machine machine_ids(
+    machine collect_machine_ids(
         tables: @|catalog|::ModuleCatalogTables,
         known: @mutable [u64],
         remaining: u64
     )
-        requires remaining <= 512u64, remaining <= known.length
+        requires remaining <= tables.machines.length, remaining <= known.length
         terminates by remaining
     {
         transition remaining == 0u64 {
@@ -311,67 +328,213 @@ public machine validate_attached_publication(
             _ -> {
                 let i: u64 = remaining - 1u64;
                 known[i] = tables.machines[i].body.machine_id;
-                machine_ids(tables, known, i)
+                collect_machine_ids(tables, known, i)
             }
         }
     }
 
-    // Several targets can share one schema. Only successfully resolved
-    // calling declarations have owners, independent of instance selection.
-    machine declarations(
+    machine collect_entry_declarations(
         tables: @|catalog|::ModuleCatalogTables,
-        entry: bool,
         ids: @mutable [u32],
         count: u64,
-        i: u64,
-        used: u64
+        index: u64
     ) -> u64
-        requires used <= i, i <= count, count <= 256u64, count <= ids.length, !entry || count <= 64u64
-        ensures result <= count
-        terminates by count - i
+        requires index <= count, count <= tables.program_entry_contracts.length, count <= ids.length
+        ensures result <= ids.length
+        terminates by count - index
     {
-        transition {
-            i >= count || used >= ids.length -> used,
-            !entry && !tables.calling_policy_requests[i].declaration_ok -> declarations(tables, entry, ids, count, i + 1u64, used),
-            _ -> {
-                let id: u32 = match entry {
-                    true -> tables.program_entry_contracts[i].schema_declaration,
-                    _ -> tables.calling_policy_requests[i].declaration_identity
-                };
-                let next: u64 = match insert(ids, used, id, 0u64) {
-                    true -> used + 1u64,
-                    _ -> used
-                };
-                declarations(tables, entry, ids, count, i + 1u64, next)
+        transition index < count {
+            false -> count,
+            true -> {
+                ids[index] = tables.program_entry_contracts[index].schema_declaration;
+                collect_entry_declarations(tables, ids, count, index + 1u64)
             }
         }
     }
 
-    // The prefix is strictly increasing. Once a key displaces a larger
-    // one, the displaced key precedes every remaining key.
-    machine insert(
+    // Only successfully resolved calling declarations have owners, independent of instance selection.
+    machine collect_calling_declarations(
+        tables: @|catalog|::ModuleCatalogTables,
         ids: @mutable [u32],
-        used: u64,
-        id: u32,
-        at: u64
-    ) -> bool
-        requires at <= used, used < ids.length
-        terminates by used - at
+        count: u64,
+        index: u64,
+        used: u64
+    ) -> u64
+        requires used <= index, index <= count, count <= tables.calling_policy_requests.length, count <= ids.length
+        ensures result <= ids.length
+        terminates by count - index
     {
-        transition {
-            at == used -> {
-                ids[at] = id;
-                true
-            },
-            ids[at] == id -> false,
-            ids[at] < id -> insert(ids, used, id, at + 1u64),
-            _ -> {
-                let displaced: u32 = ids[at];
-                ids[at] = id;
-                insert(ids, used, displaced, at + 1u64)
+        transition index < count {
+            false -> used,
+            true ->
+                match tables.calling_policy_requests[index].declaration_ok {
+                    false -> collect_calling_declarations(tables, ids, count, index + 1u64, used),
+                    true -> {
+                        ids[used] = tables.calling_policy_requests[index].declaration_identity;
+                        collect_calling_declarations(tables, ids, count, index + 1u64, used + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine sort_and_dedup_u32(
+        ids: @mutable [u32],
+        count: u64
+    ) -> u64
+        requires count <= ids.length
+        ensures result <= count
+    {
+        transition count <= 1u64 {
+            true -> count,
+            false -> {
+                match is_sorted_u32(@ids[..], count, 1u64) {
+                    true -> {},
+                    false -> {
+                        build_max_heap_u32(ids, count, count / 2u64);
+                        drain_max_heap_u32(ids, count);
+                    }
+                };
+                dedup_sorted_u32(ids, count, 1u64, 1u64)
+            }
+        }
+
+        machine is_sorted_u32(
+            rows: @[u32],
+            limit: u64,
+            index: u64
+        ) -> bool
+            requires limit <= rows.length && index >= 1u64 && index <= limit
+            terminates by limit - index
+        {
+            transition index < limit {
+                false -> true,
+                true ->
+                    match rows[index] < rows[index - 1u64] {
+                        true -> false,
+                        false -> is_sorted_u32(rows, limit, index + 1u64)
+                    }
+            }
+        }
+
+        machine sift_down_u32(
+            heap: @mutable [u32],
+            heap_size: u64,
+            root_index: u64,
+            remaining_depth: u64
+        )
+            requires heap_size <= heap.length && root_index < heap_size
+            terminates by remaining_depth
+        {
+            transition remaining_depth > 0u64 {
+                false -> {},
+                true -> {
+                    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                    match root_index < remaining_after_root {
+                        false -> {},
+                        true -> {
+                            let tail_count: u64 = remaining_after_root - root_index;
+                            let left_child: u64 = heap_size - tail_count;
+                            let largest_child: u64 = match tail_count > 1u64 {
+                                true -> {
+                                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                                    match heap[left_child] < heap[right_child] {
+                                        true -> right_child,
+                                        false -> left_child
+                                    }
+                                },
+                                false -> left_child
+                            };
+                            match heap[root_index] < heap[largest_child] {
+                                true -> {
+                                    let saved: u32 = heap[root_index];
+                                    heap[root_index] = heap[largest_child];
+                                    heap[largest_child] = saved;
+                                    sift_down_u32(heap, heap_size, largest_child, remaining_depth - 1u64)
+                                },
+                                false -> {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine build_max_heap_u32(
+            heap: @mutable [u32],
+            heap_size: u64,
+            remaining_roots: u64
+        )
+            requires heap_size <= heap.length && remaining_roots <= heap_size
+            terminates by remaining_roots
+        {
+            transition remaining_roots > 0u64 {
+                false -> {},
+                true -> {
+                    let root_index: u64 = remaining_roots - 1u64;
+                    sift_down_u32(heap, heap_size, root_index, 64u64);
+                    build_max_heap_u32(heap, heap_size, root_index)
+                }
+            }
+        }
+
+        machine drain_max_heap_u32(
+            heap: @mutable [u32],
+            heap_size: u64
+        )
+            requires heap_size <= heap.length
+            terminates by heap_size
+        {
+            transition heap_size > 1u64 {
+                false -> {},
+                true -> {
+                    let last_index: u64 = heap_size - 1u64;
+                    let saved: u32 = heap[0u64];
+                    heap[0u64] = heap[last_index];
+                    heap[last_index] = saved;
+                    sift_down_u32(heap, last_index, 0u64, 64u64);
+                    drain_max_heap_u32(heap, last_index)
+                }
+            }
+        }
+
+        machine dedup_sorted_u32(
+            rows: @mutable [u32],
+            limit: u64,
+            read_index: u64,
+            write_index: u64
+        ) -> u64
+            requires limit <= rows.length && write_index >= 1u64 && write_index <= read_index && read_index <= limit
+            ensures result <= limit
+            terminates by limit - read_index
+        {
+            transition read_index < limit {
+                false -> write_index,
+                true -> {
+                    let cur: u32 = rows[read_index];
+                    match cur == rows[write_index - 1u64] {
+                        true -> dedup_sorted_u32(rows, limit, read_index + 1u64, write_index),
+                        false -> {
+                            rows[write_index] = cur;
+                            dedup_sorted_u32(rows, limit, read_index + 1u64, write_index + 1u64)
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+// Check published declaration owners against the complete catalog, even
+// when a restricted profile cannot yet report every operation in the module.
+public machine validate_attached_publication(
+    metadata: @|publication|::PublishedEntryMetadata,
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables
+) -> bool {
+    mutable entry: [u32; 256];
+    mutable calling: [u32; 256];
+    mutable known: [u64; 512];
+    validate_attached_publication_with_scratch(metadata, counts, tables, @mutable entry[..], @mutable calling[..], @mutable known[..])
 }
 
 // Bounds-checked lookup into the live identity slot table populated by `read`.
