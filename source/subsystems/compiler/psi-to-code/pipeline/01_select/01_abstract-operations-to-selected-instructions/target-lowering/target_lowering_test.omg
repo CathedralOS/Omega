@@ -2729,3 +2729,61 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
         }
     }
 }
+
+public machine test_index_settlement_bindings_reverse_heapsort(
+    _bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+{
+    mutable decl: [u64; 32];
+    mutable rev: [u64; 32];
+    init_settlement_arrays(@mutable decl[..], @mutable rev[..], 0u64);
+    mutable out_setts: [u64; 32];
+
+    // Reverse-ordered settlements trigger heapsort and emit ascending IDs 10..320.
+    let res: |cs|::SettlementOutcome = |cs|::index_settlement_bindings(@decl[..], @rev[..], @mutable out_setts[..]);
+    require_ok(res.status == |cs|::SR_OK);
+    require_ok(verify_settlements_sorted(@out_setts[..], 0u64));
+
+    // Re-running on already-sorted settlements exercises the O(N) sorted fast path.
+    mutable out_sorted: [u64; 32];
+    let res2: |cs|::SettlementOutcome = |cs|::index_settlement_bindings(@decl[..], @out_setts[..], @mutable out_sorted[..]);
+    require_ok(res2.status == |cs|::SR_OK);
+    require_ok(verify_settlements_sorted(@out_sorted[..], 0u64));
+
+    machine init_settlement_arrays(
+        d: @mutable [u64],
+        r: @mutable [u64],
+        i: u64
+    )
+        requires d.length == 32u64 && r.length == 32u64 && i <= 32u64
+        terminates by 32u64 - i
+    {
+        transition i < 32u64 {
+            false -> {},
+            true -> {
+                d[i] = (i + 1u64) * 10u64;
+                r[i] = (32u64 - i) * 10u64;
+                init_settlement_arrays(d, r, i + 1u64)
+            }
+        }
+    }
+
+    machine verify_settlements_sorted(
+        a: @[u64],
+        i: u64
+    ) -> bool
+        requires a.length == 32u64 && i <= 32u64
+        terminates by 32u64 - i
+    {
+        transition i < 32u64 {
+            false -> true,
+            true ->
+                match a[i] == (i + 1u64) * 10u64 {
+                    false -> false,
+                    true -> verify_settlements_sorted(a, i + 1u64)
+                }
+        }
+    }
+}
