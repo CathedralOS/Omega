@@ -17,7 +17,8 @@ use super::super::{
 };
 use application_identity::type_identity::{
     encoding::{atom, compound},
-    vocabulary::{Label, TypeForm},
+    schema_region,
+    vocabulary::{ArrayLengthForm, Label, TypeForm},
 };
 use build_providers::plans::ProviderBinding;
 use diagnostics::Diagnostic;
@@ -362,7 +363,10 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
             if source_params.len() != surface_method.parameter_count {
                 return Err(incomplete());
             }
-            let mut region_count = 0usize;
+            let mut lifetimes = ProviderRegions {
+                names: &signature.lifetime_parameters,
+                count: signature.lifetime_parameters.len(),
+            };
             let mut parameters = Vec::with_capacity(source_params.len());
             for (index, &param_handle) in source_params.iter().enumerate() {
                 let param = ast.items.state_parameter(param_handle);
@@ -378,8 +382,9 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                     trait_type_params,
                     sig_type_params,
                     preferred_ref,
-                    &mut region_count,
+                    &mut lifetimes,
                     false,
+                    0,
                 )?;
                 parameters.push(PackageReviewSignatureParameter {
                     name: param.name.as_str(ast).to_owned(),
@@ -402,13 +407,16 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                     trait_type_params,
                     sig_type_params,
                     preferred_ref,
-                    &mut region_count,
+                    &mut lifetimes,
                     true,
+                    0,
                 )?;
                 Some(PackageReviewTypeIdentity { canonical })
             } else {
                 None
             };
+            let requirement_lifetime_parameter_count =
+                u32::try_from(lifetimes.count).map_err(|_| incomplete())?;
 
             let mut requirement = schema_declaration.clone();
             requirement.path.push_str("::");
@@ -466,7 +474,7 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                     application_lifetime_parameter_count: 0,
                     requirement_arguments: Vec::new(),
                     requirement_lifetime_arguments: Vec::new(),
-                    requirement_lifetime_parameter_count: 0,
+                    requirement_lifetime_parameter_count,
                     static_parameters,
                     parameters,
                     result,
@@ -531,15 +539,25 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
     Ok((plans, covered_services))
 }
 
+struct ProviderRegions<'a> {
+    names: &'a [syntax_trees::identifier::Identifier],
+    count: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn provider_member_type(
     declarations: &PackageDeclarations,
     files: &SourceMap,
     trait_params: &[TypeParameter],
     sig_params: &[TypeParameter],
     reference: TypeReferenceHandle,
-    region_count: &mut usize,
-    is_result: bool,
+    regions: &mut ProviderRegions<'_>,
+    result: bool,
+    depth: usize,
 ) -> Result<String, Vec<Diagnostic>> {
+    if depth > 64 {
+        return Err(unavailable("a bounded provider requirement type"));
+    }
     let syntax = &declarations.syntax.ast;
     let is_param = |name: &str| {
         trait_params
@@ -548,21 +566,32 @@ fn provider_member_type(
             .any(|param| param.name.as_str(syntax) == name)
     };
     match syntax.type_references.type_reference(reference) {
+        TypeReferenceNode::Named(name) if is_param(name.as_str(syntax)) => Ok(compound(
+            TypeForm::Named,
+            [atom(Label::Name, name.as_str(syntax))],
+        )),
         TypeReferenceNode::Reference {
             access,
-            lifetime: None,
             referee,
+            lifetime,
         } => {
-            let ordinal = if !is_result {
-                let current = *region_count;
-                *region_count += 1;
-                current
-            } else if *region_count == 1 {
-                0
-            } else {
-                return Err(unavailable(
-                    "a unique input lifetime for the returned borrow",
-                ));
+            let ordinal = match lifetime {
+                Some(name) => regions
+                    .names
+                    .iter()
+                    .position(|declared| declared.as_str(syntax) == name.as_str(syntax))
+                    .ok_or_else(|| unavailable("a declared provider requirement lifetime"))?,
+                None if !result => {
+                    let ordinal = regions.count;
+                    regions.count += 1;
+                    ordinal
+                }
+                None if regions.count == 1 => 0,
+                None => {
+                    return Err(unavailable(
+                        "a unique input lifetime for the returned provider borrow",
+                    ));
+                }
             };
             let form = match access {
                 language_core::ReferenceAccess::Mutable => TypeForm::MutableReference,
@@ -578,16 +607,64 @@ fn provider_member_type(
                         trait_params,
                         sig_params,
                         *referee,
-                        region_count,
-                        is_result,
+                        regions,
+                        result,
+                        depth + 1,
                     )?,
-                    application_identity::type_identity::schema_region(ordinal),
+                    schema_region(ordinal),
                 ],
             ))
         }
-        TypeReferenceNode::Named(name) if is_param(name.as_str(syntax)) => Ok(compound(
-            TypeForm::Named,
-            [atom(Label::Name, name.as_str(syntax))],
+        TypeReferenceNode::Slice { element_type } => Ok(compound(
+            TypeForm::Slice,
+            [provider_member_type(
+                declarations,
+                files,
+                trait_params,
+                sig_params,
+                *element_type,
+                regions,
+                result,
+                depth + 1,
+            )?],
+        )),
+        TypeReferenceNode::FixedArray {
+            element_type,
+            length: syntax_trees::types::FixedArrayLength::Literal(length),
+        } => Ok(compound(
+            TypeForm::Array,
+            [
+                provider_member_type(
+                    declarations,
+                    files,
+                    trait_params,
+                    sig_params,
+                    *element_type,
+                    regions,
+                    result,
+                    depth + 1,
+                )?,
+                atom(ArrayLengthForm::Literal, &length.to_string()),
+            ],
+        )),
+        TypeReferenceNode::FixedArray {
+            element_type,
+            length: syntax_trees::types::FixedArrayLength::ConstParameter(name),
+        } if is_param(name.as_str(syntax)) => Ok(compound(
+            TypeForm::Array,
+            [
+                provider_member_type(
+                    declarations,
+                    files,
+                    trait_params,
+                    sig_params,
+                    *element_type,
+                    regions,
+                    result,
+                    depth + 1,
+                )?,
+                atom(ArrayLengthForm::ConstParameter, name.as_str(syntax)),
+            ],
         )),
         TypeReferenceNode::Constrained { base_type, .. }
             if !sig_params.is_empty()
@@ -599,8 +676,9 @@ fn provider_member_type(
                 trait_params,
                 sig_params,
                 *base_type,
-                region_count,
-                is_result,
+                regions,
+                result,
+                depth + 1,
             )
         }
         _ => callables::declared_type(declarations, files, reference, None),

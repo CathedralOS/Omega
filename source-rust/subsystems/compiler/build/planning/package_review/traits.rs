@@ -5,7 +5,8 @@ use super::{
 };
 use application_identity::type_identity::{
     encoding::{atom, compound},
-    vocabulary::{Label, TypeForm},
+    schema_region,
+    vocabulary::{ArrayLengthForm, Label, TypeForm},
 };
 use diagnostics::Diagnostic;
 use review_evidence::record::*;
@@ -104,22 +105,45 @@ fn trait_requirement(
             identity.path
         ))
     };
-    // Same-stack byte budgets are only meaningful on boundary traits; reject them on ordinary traits.
+    // Same-stack byte budgets are only meaningful on bodyless boundary requirements.
     if signature.spelling.is_some()
-        || !signature.lifetime_parameters.is_empty()
-        || !signature.type_parameters.is_empty()
         || !signature.conformance_bounds.is_empty()
         || !signature.native_callback_parameters.is_empty()
         || !signature.invokes.is_empty()
-        || signature.service_reach_is_installation_bound
         || signature.suspend_modality.is_guaranteed()
         || signature.block_modality.is_guaranteed()
-        || signature.default_body.is_some()
-        || (signature.admitted_same_stack_bytes != 0 && !is_boundary)
+        || (signature.admitted_same_stack_bytes != 0
+            && (!is_boundary || signature.default_body.is_some()))
     {
         return Err(incomplete());
     }
-    let mut region_count = 0usize;
+    let raw_signature_parameters = syntax.items.type_parameters(signature.type_parameters);
+    let mut type_parameters = Vec::with_capacity(raw_signature_parameters.len());
+    for parameter in raw_signature_parameters {
+        let kind = match parameter.kind {
+            TypeParameterKind::Type => PackagePolicyTypeParameterKind::Type,
+            TypeParameterKind::Const { type_reference } => {
+                let canonical = callables::declared_type(
+                    declarations,
+                    files,
+                    type_reference,
+                    Some(&owner.path),
+                )?;
+                PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity { canonical })
+            }
+            _ => return Err(incomplete()),
+        };
+        type_parameters.push(PackagePolicyTypeParameter {
+            kind,
+            bounds: PackageReviewDataProperties {
+                multiplicity: parameter.bounds.multiplicity,
+            },
+        });
+    }
+    let mut lifetimes = TraitRegions {
+        names: &signature.lifetime_parameters,
+        count: signature.lifetime_parameters.len(),
+    };
     let parameters = syntax
         .items
         .state_parameters(signature.parameters)
@@ -130,10 +154,12 @@ fn trait_requirement(
                 declarations,
                 files,
                 owner_parameters,
+                raw_signature_parameters,
                 parameter.type_reference,
                 &owner.path,
-                &mut region_count,
+                &mut lifetimes,
                 false,
+                0,
             )?;
             Ok(PackageReviewSignatureParameter {
                 name: parameter.name.as_str(syntax).to_owned(),
@@ -151,10 +177,12 @@ fn trait_requirement(
                 declarations,
                 files,
                 owner_parameters,
+                raw_signature_parameters,
                 signature.return_type,
                 &owner.path,
-                &mut region_count,
+                &mut lifetimes,
                 true,
+                0,
             )?;
             Ok::<_, Vec<Diagnostic>>(PackageReviewTypeIdentity { canonical })
         })
@@ -181,6 +209,9 @@ fn trait_requirement(
         reaches.dedup();
         Some(reaches)
     };
+    if signature.service_reach_is_installation_bound && service_reach.is_none() {
+        return Err(incomplete());
+    }
     let published_crash = if signature.contract_axes.crashes.is_open() {
         if !super::contracts::requirement_crash_routes(declarations, files, signature, &owner.path)?
             .is_empty()
@@ -206,9 +237,9 @@ fn trait_requirement(
     Ok(PackagePolicyTraitRequirement {
         identity,
         spelling: None,
-        has_default_realization: false,
-        lifetime_parameter_count: region_count,
-        type_parameters: Vec::new(),
+        has_default_realization: signature.default_body.is_some(),
+        lifetime_parameter_count: lifetimes.count,
+        type_parameters,
         conformance_bounds: Vec::new(),
         parameters,
         native_callback_parameters: Vec::new(),
@@ -222,7 +253,7 @@ fn trait_requirement(
         )?,
         published_crash,
         service_reach,
-        service_reach_is_installation_bound: false,
+        service_reach_is_installation_bound: signature.service_reach_is_installation_bound,
         synchronous_invocations: Vec::new(),
         suspends: signature.suspends,
         blocks: signature.blocks,
@@ -291,32 +322,60 @@ fn resolved_public_service_reach(
     })
 }
 
+struct TraitRegions<'a> {
+    names: &'a [syntax_trees::identifier::Identifier],
+    count: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn trait_member_type(
     declarations: &PackageDeclarations,
     files: &SourceMap,
     owner_parameters: &[TypeParameter],
+    signature_parameters: &[TypeParameter],
     reference: TypeReferenceHandle,
     owner_path: &str,
-    region_count: &mut usize,
-    is_result: bool,
+    regions: &mut TraitRegions<'_>,
+    result: bool,
+    depth: usize,
 ) -> Result<String, Vec<Diagnostic>> {
+    if depth > 64 {
+        return Err(unavailable("a bounded trait requirement type"));
+    }
     let syntax = &declarations.syntax.ast;
+    let is_param = |name: &str| {
+        owner_parameters
+            .iter()
+            .chain(signature_parameters.iter())
+            .any(|parameter| parameter.name.as_str(syntax) == name)
+    };
     match syntax.type_references.type_reference(reference) {
+        TypeReferenceNode::Named(name) if is_param(name.as_str(syntax)) => Ok(compound(
+            TypeForm::Named,
+            [atom(Label::Name, name.as_str(syntax))],
+        )),
         TypeReferenceNode::Reference {
             access,
-            lifetime: None,
             referee,
+            lifetime,
         } => {
-            let ordinal = if !is_result {
-                let current = *region_count;
-                *region_count += 1;
-                current
-            } else if *region_count == 1 {
-                0
-            } else {
-                return Err(unavailable(
-                    "a unique input lifetime for the returned borrow",
-                ));
+            let ordinal = match lifetime {
+                Some(name) => regions
+                    .names
+                    .iter()
+                    .position(|declared| declared.as_str(syntax) == name.as_str(syntax))
+                    .ok_or_else(|| unavailable("a declared requirement lifetime"))?,
+                None if !result => {
+                    let ordinal = regions.count;
+                    regions.count += 1;
+                    ordinal
+                }
+                None if regions.count == 1 => 0,
+                None => {
+                    return Err(unavailable(
+                        "a unique input lifetime for the returned requirement borrow",
+                    ));
+                }
             };
             let form = match access {
                 language_core::ReferenceAccess::Mutable => TypeForm::MutableReference,
@@ -330,25 +389,71 @@ fn trait_member_type(
                         declarations,
                         files,
                         owner_parameters,
+                        signature_parameters,
                         *referee,
                         owner_path,
-                        region_count,
-                        is_result,
+                        regions,
+                        result,
+                        depth + 1,
                     )?,
-                    application_identity::type_identity::schema_region(ordinal),
+                    schema_region(ordinal),
                 ],
             ))
         }
-        TypeReferenceNode::Named(name)
-            if owner_parameters
-                .iter()
-                .any(|parameter| parameter.name.as_str(syntax) == name.as_str(syntax)) =>
-        {
-            Ok(compound(
-                TypeForm::Named,
-                [atom(Label::Name, name.as_str(syntax))],
-            ))
-        }
+        TypeReferenceNode::Slice { element_type } => Ok(compound(
+            TypeForm::Slice,
+            [trait_member_type(
+                declarations,
+                files,
+                owner_parameters,
+                signature_parameters,
+                *element_type,
+                owner_path,
+                regions,
+                result,
+                depth + 1,
+            )?],
+        )),
+        TypeReferenceNode::FixedArray {
+            element_type,
+            length: syntax_trees::types::FixedArrayLength::Literal(length),
+        } => Ok(compound(
+            TypeForm::Array,
+            [
+                trait_member_type(
+                    declarations,
+                    files,
+                    owner_parameters,
+                    signature_parameters,
+                    *element_type,
+                    owner_path,
+                    regions,
+                    result,
+                    depth + 1,
+                )?,
+                atom(ArrayLengthForm::Literal, &length.to_string()),
+            ],
+        )),
+        TypeReferenceNode::FixedArray {
+            element_type,
+            length: syntax_trees::types::FixedArrayLength::ConstParameter(name),
+        } if is_param(name.as_str(syntax)) => Ok(compound(
+            TypeForm::Array,
+            [
+                trait_member_type(
+                    declarations,
+                    files,
+                    owner_parameters,
+                    signature_parameters,
+                    *element_type,
+                    owner_path,
+                    regions,
+                    result,
+                    depth + 1,
+                )?,
+                atom(ArrayLengthForm::ConstParameter, name.as_str(syntax)),
+            ],
+        )),
         _ => callables::declared_type(declarations, files, reference, Some(owner_path)),
     }
 }
@@ -374,10 +479,32 @@ pub(super) fn public_conformance_shape(
     if !witness.is_public
         || witness.alias.is_none()
         || !witness.lifetime_parameters.is_empty()
-        || !witness.type_parameters.is_empty()
         || !witness.trait_lifetime_arguments.is_empty()
     {
         return Err(incomplete());
+    }
+    let raw_witness_parameters = ast.items.type_parameters(witness.type_parameters);
+    let mut type_parameters = Vec::with_capacity(raw_witness_parameters.len());
+    for parameter in raw_witness_parameters {
+        let kind = match parameter.kind {
+            TypeParameterKind::Type => PackagePolicyTypeParameterKind::Type,
+            TypeParameterKind::Const { type_reference } => {
+                let canonical = callables::declared_type(
+                    declarations,
+                    files,
+                    type_reference,
+                    Some(&identity.path),
+                )?;
+                PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity { canonical })
+            }
+            _ => return Err(incomplete()),
+        };
+        type_parameters.push(PackagePolicyTypeParameter {
+            kind,
+            bounds: PackageReviewDataProperties {
+                multiplicity: parameter.bounds.multiplicity,
+            },
+        });
     }
     let (witness_symbol, trait_symbol) = syntax
         .resolved
@@ -440,8 +567,18 @@ pub(super) fn public_conformance_shape(
         .type_reference_handles(witness.trait_arguments)
         .iter()
         .map(|&reference| {
-            let canonical =
-                callables::declared_type(declarations, files, reference, Some(&identity.path))?;
+            let canonical = if raw_witness_parameters.is_empty() {
+                callables::declared_type(declarations, files, reference, Some(&identity.path))?
+            } else {
+                super::extent::open_type(
+                    declarations,
+                    files,
+                    raw_witness_parameters,
+                    &identity.path,
+                    reference,
+                    0,
+                )?
+            };
             Ok(PackageReviewTypeIdentity { canonical })
         })
         .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
@@ -465,7 +602,7 @@ pub(super) fn public_conformance_shape(
     Ok(PackagePolicyConformanceShape {
         identity,
         lifetime_parameter_count: 0,
-        type_parameters: Vec::new(),
+        type_parameters,
         interface: PackageReviewEvidenceInterface {
             trait_identity,
             lifetime_arguments: Vec::new(),
