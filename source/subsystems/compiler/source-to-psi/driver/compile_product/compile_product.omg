@@ -67,6 +67,20 @@ public data SelectedSymbolList [copy] {
     symbol_count: u64;
 }
 
+public const COLLECTION_OK: u8 = 0u8;
+public const COLLECTION_CAPACITY_EXCEEDED: u8 = 1u8;
+
+public data RetainedNativeSuppliesOutcome [copy] {
+    status: u8;
+    supply_count: u64;
+    used_same_package_fast_path: bool;
+}
+
+public data SelectedSymbolOutcome [copy] {
+    status: u8;
+    symbol_count: u64;
+}
+
 // Spans are half-open. Each edge names its existing service identities
 // and its unresolved Build paths separately. An anonymous root has ID zero.
 public data ServiceSpan [copy] {
@@ -208,19 +222,17 @@ public machine decide_confirmed_provider_step(
     }
 }
 
-public machine retain_package_review_bindings(
+public machine retain_package_review_bindings_into(
     supplies: @[ReviewNativeSupply],
     declared_requirements: @[BoundaryRequirementRow],
     review_package_id: u64,
     target_id: u64,
-    output: @mutable RetainedNativeSupplies
-)
+    out_supply_ids: @mutable [u64]
+) -> RetainedNativeSuppliesOutcome
     reaches none
 {
     let same_package_fast_path: bool = all_target_supplies_owned_by_package(supplies, review_package_id, target_id, 0u64);
-    output.supply_count = 0u64;
-    output.used_same_package_fast_path = same_package_fast_path;
-    collect_target_supplies(supplies, declared_requirements, review_package_id, target_id, same_package_fast_path, 0u64, output);
+    collect_target_supplies(supplies, declared_requirements, review_package_id, target_id, same_package_fast_path, 0u64, out_supply_ids, 0u64)
 
     machine all_target_supplies_owned_by_package(
         entries: @[ReviewNativeSupply],
@@ -267,22 +279,6 @@ public machine retain_package_review_bindings(
         }
     }
 
-    machine push_retained_supply(
-        supply_id: u64,
-        retained: @mutable RetainedNativeSupplies
-    )
-        reaches none
-    {
-        let current_count: u64 = retained.supply_count;
-        match current_count < MAX_REVIEW_SUPPLIES {
-            true -> {
-                retained.supply_ids[current_count] = supply_id;
-                retained.supply_count = current_count + 1u64;
-            },
-            false -> {}
-        }
-    }
-
     machine collect_target_supplies(
         entries: @[ReviewNativeSupply],
         requirements: @[BoundaryRequirementRow],
@@ -290,14 +286,20 @@ public machine retain_package_review_bindings(
         selected_target_id: u64,
         fast_path: bool,
         entry_index: u64,
-        retained: @mutable RetainedNativeSupplies
-    )
+        out_supply_ids: @mutable [u64],
+        supply_count: u64
+    ) -> RetainedNativeSuppliesOutcome
         reaches none
         requires entry_index <= entries.length
+        requires supply_count <= out_supply_ids.length
         terminates by entries.length - entry_index
     {
         match entry_index < entries.length {
-            false -> {},
+            false -> RetainedNativeSuppliesOutcome {
+                    status: COLLECTION_OK,
+                    supply_count: supply_count,
+                    used_same_package_fast_path: fast_path
+                },
             true -> {
                 let supply: ReviewNativeSupply = entries[entry_index];
                 let should_keep: bool = match supply.target_id == selected_target_id {
@@ -309,12 +311,174 @@ public machine retain_package_review_bindings(
                         }
                 };
                 match should_keep {
-                    true -> {
-                        push_retained_supply(supply.supply_id, retained);
-                    },
-                    false -> {}
-                };
-                collect_target_supplies(entries, requirements, package_id, selected_target_id, fast_path, entry_index + 1u64, retained)
+                    false ->
+                        collect_target_supplies(
+                            entries,
+                            requirements,
+                            package_id,
+                            selected_target_id,
+                            fast_path,
+                            entry_index + 1u64,
+                            out_supply_ids,
+                            supply_count
+                        ),
+                    true ->
+                        match supply_count >= out_supply_ids.length {
+                            true ->
+                                RetainedNativeSuppliesOutcome {
+                                    status: COLLECTION_CAPACITY_EXCEEDED,
+                                    supply_count: supply_count,
+                                    used_same_package_fast_path: fast_path
+                                },
+                            false -> {
+                                out_supply_ids[supply_count] = supply.supply_id;
+                                collect_target_supplies(
+                                    entries,
+                                    requirements,
+                                    package_id,
+                                    selected_target_id,
+                                    fast_path,
+                                    entry_index + 1u64,
+                                    out_supply_ids,
+                                    supply_count + 1u64
+                                )
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine retain_package_review_bindings(
+    supplies: @[ReviewNativeSupply],
+    declared_requirements: @[BoundaryRequirementRow],
+    review_package_id: u64,
+    target_id: u64,
+    output: @mutable RetainedNativeSupplies
+)
+    reaches none
+{
+    let outcome: RetainedNativeSuppliesOutcome = retain_package_review_bindings_into(
+        supplies,
+        declared_requirements,
+        review_package_id,
+        target_id,
+        @mutable output.supply_ids[..]
+    );
+    output.supply_count = outcome.supply_count;
+    output.used_same_package_fast_path = outcome.used_same_package_fast_path;
+}
+
+public machine collect_demanded_selection_into(
+    roster_selected: @[u64],
+    exported_machines: @[u64],
+    has_inspection_root: bool,
+    inspection_root: u64,
+    out_symbols: @mutable [u64]
+) -> SelectedSymbolOutcome
+    reaches none
+{
+    let after_initial: SelectedSymbolOutcome = copy_initial_selected(roster_selected, 0u64, out_symbols, 0u64);
+    match after_initial.status != COLLECTION_OK || after_initial.symbol_count > out_symbols.length {
+        true -> after_initial,
+        false -> {
+            let after_exports: SelectedSymbolOutcome = append_unique_symbols(exported_machines, 0u64, out_symbols, after_initial.symbol_count);
+            match after_exports.status != COLLECTION_OK || after_exports.symbol_count > out_symbols.length {
+                true -> after_exports,
+                false ->
+                    match has_inspection_root && !contains_symbol_in_slice(@out_symbols[..], after_exports.symbol_count, inspection_root, 0u64) {
+                        false -> after_exports,
+                        true ->
+                            match after_exports.symbol_count >= out_symbols.length {
+                                true -> SelectedSymbolOutcome {
+                                        status: COLLECTION_CAPACITY_EXCEEDED,
+                                        symbol_count: after_exports.symbol_count
+                                    },
+                                false -> {
+                                    out_symbols[after_exports.symbol_count] = inspection_root;
+                                    SelectedSymbolOutcome {
+                                        status: COLLECTION_OK,
+                                        symbol_count: after_exports.symbol_count + 1u64
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine contains_symbol_in_slice(
+        symbols: @[u64],
+        count: u64,
+        target_symbol: u64,
+        symbol_index: u64
+    ) -> bool
+        reaches none
+        requires count <= symbols.length
+        requires symbol_index <= count
+        terminates by count - symbol_index
+    {
+        match symbol_index < count {
+            false -> false,
+            true ->
+                match symbols[symbol_index] == target_symbol {
+                    true -> true,
+                    false -> contains_symbol_in_slice(symbols, count, target_symbol, symbol_index + 1u64)
+                }
+        }
+    }
+
+    machine copy_initial_selected(
+        entries: @[u64],
+        entry_index: u64,
+        out_symbols: @mutable [u64],
+        count: u64
+    ) -> SelectedSymbolOutcome
+        reaches none
+        requires entry_index <= entries.length
+        requires count <= out_symbols.length
+        terminates by entries.length - entry_index
+    {
+        match entry_index < entries.length {
+            false -> SelectedSymbolOutcome { status: COLLECTION_OK, symbol_count: count },
+            true ->
+                match count >= out_symbols.length {
+                    true -> SelectedSymbolOutcome { status: COLLECTION_CAPACITY_EXCEEDED, symbol_count: count },
+                    false -> {
+                        out_symbols[count] = entries[entry_index];
+                        copy_initial_selected(entries, entry_index + 1u64, out_symbols, count + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine append_unique_symbols(
+        entries: @[u64],
+        entry_index: u64,
+        out_symbols: @mutable [u64],
+        count: u64
+    ) -> SelectedSymbolOutcome
+        reaches none
+        requires entry_index <= entries.length
+        requires count <= out_symbols.length
+        terminates by entries.length - entry_index
+    {
+        match entry_index < entries.length {
+            false -> SelectedSymbolOutcome { status: COLLECTION_OK, symbol_count: count },
+            true -> {
+                let candidate: u64 = entries[entry_index];
+                match contains_symbol_in_slice(@out_symbols[..], count, candidate, 0u64) {
+                    true -> append_unique_symbols(entries, entry_index + 1u64, out_symbols, count),
+                    false ->
+                        match count >= out_symbols.length {
+                            true -> SelectedSymbolOutcome { status: COLLECTION_CAPACITY_EXCEEDED, symbol_count: count },
+                            false -> {
+                                out_symbols[count] = candidate;
+                                append_unique_symbols(entries, entry_index + 1u64, out_symbols, count + 1u64)
+                            }
+                        }
+                }
             }
         }
     }
@@ -329,99 +493,14 @@ public machine collect_demanded_selection(
 )
     reaches none
 {
-    output.symbol_count = 0u64;
-    copy_initial_selected(roster_selected, 0u64, output);
-    append_unique_symbols(exported_machines, 0u64, output);
-    match has_inspection_root {
-        true -> {
-            push_symbol_unique(inspection_root, output);
-        },
-        false -> {}
-    };
-
-    machine contains_symbol(
-        list: @SelectedSymbolList,
-        bounded_count: u64,
-        target_symbol: u64,
-        symbol_index: u64
-    ) -> bool
-        reaches none
-        requires bounded_count <= MAX_SELECTED_SYMBOLS
-        requires symbol_index <= bounded_count
-        terminates by bounded_count - symbol_index
-    {
-        match symbol_index < bounded_count {
-            false -> false,
-            true ->
-                match list.symbols[symbol_index] == target_symbol {
-                    true -> true,
-                    false -> contains_symbol(list, bounded_count, target_symbol, symbol_index + 1u64)
-                }
-        }
-    }
-
-    machine push_symbol_unique(
-        symbol: u64,
-        list: @mutable SelectedSymbolList
-    )
-        reaches none
-    {
-        let bounded_count: u64 = match list.symbol_count <= MAX_SELECTED_SYMBOLS {
-            true -> list.symbol_count,
-            false -> MAX_SELECTED_SYMBOLS
-        };
-        let already_present: bool = contains_symbol(list, bounded_count, symbol, 0u64);
-        match !already_present && bounded_count < MAX_SELECTED_SYMBOLS {
-            true -> {
-                list.symbols[bounded_count] = symbol;
-                list.symbol_count = bounded_count + 1u64;
-            },
-            false -> {}
-        }
-    }
-
-    machine copy_initial_selected(
-        entries: @[u64],
-        entry_index: u64,
-        list: @mutable SelectedSymbolList
-    )
-        reaches none
-        requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
-        match entry_index < entries.length {
-            false -> {},
-            true -> {
-                let current_count: u64 = list.symbol_count;
-                match current_count < MAX_SELECTED_SYMBOLS {
-                    true -> {
-                        list.symbols[current_count] = entries[entry_index];
-                        list.symbol_count = current_count + 1u64;
-                    },
-                    false -> {}
-                };
-                copy_initial_selected(entries, entry_index + 1u64, list)
-            }
-        }
-    }
-
-    machine append_unique_symbols(
-        entries: @[u64],
-        entry_index: u64,
-        list: @mutable SelectedSymbolList
-    )
-        reaches none
-        requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
-        match entry_index < entries.length {
-            false -> {},
-            true -> {
-                push_symbol_unique(entries[entry_index], list);
-                append_unique_symbols(entries, entry_index + 1u64, list)
-            }
-        }
-    }
+    let outcome: SelectedSymbolOutcome = collect_demanded_selection_into(
+        roster_selected,
+        exported_machines,
+        has_inspection_root,
+        inspection_root,
+        @mutable output.symbols[..]
+    );
+    output.symbol_count = outcome.symbol_count;
 }
 
 // A nonzero path handle names its resolution at path_id - 1. Both existing
