@@ -492,3 +492,129 @@ public machine test_wired_partition_returns_entrypoints()
     let bud_bad: |ret|::BudgetResult = |pre|::pr_observe_interval_set_budget(0u64, 2u64);
     assert_true(bud_ok.ok && !bud_bad.ok);
 }
+
+data LargeDisposalScratch {
+    machines: [|ret|::DisposalMachineRow; 300];
+    visited: [bool; 300];
+    bitset_words: [u64; 16];
+}
+
+public machine test_unbounded_partition_quantities_disposal_chain_and_bitset()
+    satisfies ContentPartitionReturnsTests::run
+    crashes? Trap
+{
+    // 1. Conserved quantities above old 1M/1B caps + true u64 overflow negative twin.
+    let big_ins: [|ret|::SignedQuantity; 2] = [
+        |ret|::SignedQuantity { nonnegative: true, magnitude: 5000000000u64 },
+        |ret|::SignedQuantity { nonnegative: true, magnitude: 7000000000u64 }
+    ];
+    let big_outs: [|ret|::SignedQuantity; 1] = [|ret|::SignedQuantity { nonnegative: true, magnitude: 12000000000u64 }];
+    let q_ok: |ret|::ConserveOutcome = |pre|::pr_conserve_counted_quantities(@big_ins[..], @big_outs[..]);
+    assert_true(q_ok.ok && q_ok.code == 0u64);
+
+    let ovf_ins: [|ret|::SignedQuantity; 2] = [
+        |ret|::SignedQuantity { nonnegative: true, magnitude: 18446744073709551610u64 },
+        |ret|::SignedQuantity { nonnegative: true, magnitude: 10u64 }
+    ];
+    let q_ovf: |ret|::ConserveOutcome = |pre|::pr_conserve_counted_quantities(@ovf_ins[..], @big_outs[..]);
+    assert_true(!q_ovf.ok && q_ovf.code == 1u64);
+
+    // 2. 300-machine sorted disposal chain (> old 64-machine cap) with dirty visited scratch.
+    mutable scratch: LargeDisposalScratch;
+    fill_disposal_chain(@mutable scratch.machines[..], @mutable scratch.visited[..], 0u64);
+    let chain_ok: |ret|::OpensResult = |pre|::pr_opens_parameter_with_scratch(@scratch.machines[..], 100u64, 1u64, @mutable scratch.visited[..]);
+    assert_true(chain_ok.ok && chain_ok.opens);
+
+    // Negative twin 1: undersized visited scratch fails closed.
+    let short_res: |ret|::OpensResult = |pre|::pr_opens_parameter_with_scratch(@scratch.machines[..], 100u64, 1u64, @mutable scratch.visited[0u64..100u64]);
+    assert_true(!short_res.ok && !short_res.opens);
+
+    // Negative twin 2: cycle back to root fails closed.
+    scratch.machines[299u64] = |ret|::DisposalMachineRow {
+        machine_id: 399u64,
+        formal_count: 1u64,
+        sole_formal_place: 1u64,
+        entry_decomposes_place: 9999u64,
+        entry_ops_empty: true,
+        entry_returns_cleanly: true,
+        has_invoke_owned_cleanup: true,
+        cleanup_subject_place: 1u64,
+        cleanup_target_machine: 100u64
+    };
+    let cyc_res: |ret|::OpensResult = |pre|::pr_opens_parameter_with_scratch(@scratch.machines[..], 100u64, 1u64, @mutable scratch.visited[..]);
+    assert_true(!cyc_res.ok && !cyc_res.opens);
+
+    // Unsorted fallback: 2-machine chain in descending machine_id order.
+    let unsorted_chain: [|ret|::DisposalMachineRow; 2] = [
+        |ret|::DisposalMachineRow {
+            machine_id: 20u64,
+            formal_count: 1u64,
+            sole_formal_place: 2u64,
+            entry_decomposes_place: 2u64,
+            entry_ops_empty: false,
+            entry_returns_cleanly: true,
+            has_invoke_owned_cleanup: false,
+            cleanup_subject_place: 0u64,
+            cleanup_target_machine: 0u64
+        },
+        |ret|::DisposalMachineRow {
+            machine_id: 10u64,
+            formal_count: 1u64,
+            sole_formal_place: 1u64,
+            entry_decomposes_place: 99u64,
+            entry_ops_empty: true,
+            entry_returns_cleanly: true,
+            has_invoke_owned_cleanup: true,
+            cleanup_subject_place: 1u64,
+            cleanup_target_machine: 20u64
+        }
+    ];
+    let uns_res: |ret|::OpensResult = |pre|::pr_opens_parameter_with_scratch(@unsorted_chain[..], 10u64, 1u64, @mutable scratch.visited[0u64..2u64]);
+    assert_true(uns_res.ok && uns_res.opens);
+
+    // 3. Unbounded caller-owned bitset slice: 16 words = 1024 blocks (> old 256 cap).
+    scratch.bitset_words[14u64] = 18446744073709551615u64;
+    |pre|::pr_partition_visited_words_reset(@mutable scratch.bitset_words[..]);
+    assert_true(|pre|::pr_partition_visited_words_insert(@mutable scratch.bitset_words[..], 900u64));
+    assert_true(|pre|::pr_partition_visited_words_insert(@mutable scratch.bitset_words[..], 1023u64));
+    assert_true(!|pre|::pr_partition_visited_words_insert(@mutable scratch.bitset_words[..], 900u64));
+    assert_true(!|pre|::pr_partition_visited_words_insert(@mutable scratch.bitset_words[..], 1024u64));
+
+    machine fill_disposal_chain(
+        machines: @mutable [|ret|::DisposalMachineRow],
+        visited: @mutable [bool],
+        idx: u64
+    )
+        requires machines.length == 300u64 && visited.length == 300u64 && idx <= 300u64
+        terminates by 300u64 - idx
+    {
+        transition idx < 300u64 {
+            false -> {},
+            true -> {
+                // Intentionally pre-dirty visited scratch to verify reset before traversal.
+                visited[idx] = true;
+                let is_last: bool = idx == 299u64;
+                let decomp_place: u64 = match is_last {
+                    true -> 1u64,
+                    false -> 9999u64
+                };
+                let next_target: u64 = match is_last {
+                    true -> 0u64,
+                    false -> 100u64 + idx + 1u64
+                };
+                machines[idx] = |ret|::DisposalMachineRow {
+                    machine_id: 100u64 + idx,
+                    formal_count: 1u64,
+                    sole_formal_place: 1u64,
+                    entry_decomposes_place: decomp_place,
+                    entry_ops_empty: !is_last,
+                    entry_returns_cleanly: true,
+                    has_invoke_owned_cleanup: !is_last,
+                    cleanup_subject_place: 1u64,
+                    cleanup_target_machine: next_target
+                };
+                fill_disposal_chain(machines, visited, idx + 1u64)
+            }
+        }
+    }
+}

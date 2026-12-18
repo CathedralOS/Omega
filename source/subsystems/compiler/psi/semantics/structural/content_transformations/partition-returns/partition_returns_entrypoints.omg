@@ -28,3 +28,32 @@ public machine pr_observe_interval_set_budget(
 ) -> |ret|::BudgetResult {
     |ret|::observe_interval_set_budget(remaining, member_count)
 }
+
+public machine pr_conserve_counted_quantities(
+    inputs: @[|ret|::SignedQuantity],
+    outputs: @[|ret|::SignedQuantity]
+) -> |ret|::ConserveOutcome {
+    |ret|::conserve_counted_quantities(inputs, outputs)
+}
+
+public machine pr_opens_parameter_with_scratch(
+    machines: @[|ret|::DisposalMachineRow],
+    machine_id: u64,
+    place: u64,
+    visited: @mutable [bool]
+) -> |ret|::OpensResult {
+    |ret|::opens_parameter_with_scratch(machines, machine_id, place, visited)
+}
+
+public machine pr_partition_visited_words_reset(
+    words: @mutable [u64]
+) {
+    |ret|::partition_visited_words_reset(words);
+}
+
+public machine pr_partition_visited_words_insert(
+    words: @mutable [u64],
+    block_id: u64
+) -> bool {
+    |ret|::partition_visited_words_insert(words, block_id)
+}
