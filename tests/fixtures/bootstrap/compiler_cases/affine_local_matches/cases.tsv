@@ -1,0 +1,11 @@
+local	exit	42
+implicit	exit	42
+empty	exit	42
+record	exit	42
+record-reuse	refuse	2
+double-move	refuse	2
+after-match	refuse	2
+inside-arm	refuse	2
+missing	refuse	1
+wildcard	exit	42
+wildcard-reuse	refuse	2

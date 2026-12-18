@@ -144,11 +144,85 @@ machine OmegaScalarCompiler::check_typed_local(
     }
     machine local_check_initial() {
         let kind: i32 = self.scalar_type(source, local.type_reference);
-        transition self.check_local_initial_value(source, index, state_index, statement_offset, local, kind) {
-            1 -> 1
-            _ -> 0
+        transition (self.inhabited_sum(kind) == 1) && (self.type_copy(source, kind) == 0) {
+            true -> sum_initial(kind, self.loan_count)
+            _ -> self.check_local_initial_value(source, index, state_index, statement_offset, local, kind)
         }
+    }
+    machine sum_initial(kind: i32, floor: i32) {
+        let checked: i32 = self.check_sum_transfer(source, index, state_index, statement_offset, local.initial_value, kind);
+        self.loan_count = floor;
+        return checked;
     }
     machine unsupported(at: i32) { self.record_incomplete(4, at); return 0; }
     machine rejected(code: i32, at: i32) { self.record_reject(code, 4, at); return 0; }
+}
+
+// A move has no independent type. Infer the subject from its operand, but
+// leave the original expression intact for the ownership check and emission.
+machine OmegaScalarCompiler::pattern_operand(@mutable self, expression: i32) -> i32 {
+    transition self.parser.expressions[expression].kind {
+        OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[self.parser.expressions[expression].payload0])
+        _ -> expression
+    }
+    machine unary(row: OmegaUnaryExpressionSyntax) {
+        transition row.operator {
+            OmegaUnaryOperatorKind::Move -> row.operand
+            _ -> expression
+        }
+    }
+}
+
+// Only whole owned locals may transfer a non-copy sum. Constructors and
+// copy values keep the ordinary value checks. Retire the root before any
+// arm runs, including a wildcard, so no branch can read the old owner.
+machine OmegaScalarCompiler::check_sum_transfer(@mutable self, source: @[u8], owner: i32,
+    state: i32, before: i32, expression: i32, kind: i32) -> i32 {
+    transition self.type_copy(source, kind) {
+        1 -> ordinary()
+        _ -> candidate(self.parser.expressions[self.pattern_operand(expression)])
+    }
+    machine candidate(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Path -> path(row)
+            _ -> ordinary()
+        }
+    }
+    machine path(row: OmegaExpressionSyntax) {
+        transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
+            true -> place(row)
+            _ -> ordinary()
+        }
+    }
+    machine place(row: OmegaExpressionSyntax) {
+        transition self.check_place_syntax(source, state, before, expression, 0, row) {
+            1 -> local(self.place_roots[expression])
+            _ -> 0
+        }
+    }
+    machine local(root: i32) {
+        transition (root >= 65536) && (root < 81920) && (self.place_types[expression] == kind) &&
+            (self.place_indirect[expression] == 0) && (self.place_fields[expression] < 0) &&
+            (self.place_offsets[expression] == 0) && (self.moved_count < 32768) {
+            true -> available(root)
+            _ -> unsupported()
+        }
+    }
+    machine available(root: i32) {
+        transition (self.place_available(source, expression, 1) == 1) &&
+            (self.require_cell(source, state, 98304 + expression, kind) == 1) {
+            true -> consume(root)
+            _ -> 0
+        }
+    }
+    machine consume(root: i32) {
+        self.value_states[expression] = state;
+        self.value_befores[expression] = before;
+        self.value_kinds[expression] = OmegaCheckedValueKind::Place;
+        self.moved_roots[self.moved_count] = root;
+        self.moved_count = self.moved_count + 1;
+        return 1;
+    }
+    machine ordinary() { return self.check_value(source, owner, state, before, expression, kind); }
+    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
 }

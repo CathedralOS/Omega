@@ -2,12 +2,15 @@
 // it makes. Coverage allows the last arm to finish an exhaustive match.
 machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    transition row.payload0 < 0 {
-        true -> (row.payload1 >= 0) && (self.emit_value(row.payload2) == 1) && (self.emit_value(row.payload1) == 1)
-        _ -> with_arms(row, self.tape.new_label())
+    transition self.emit_value(row.payload2) { 1 -> dispatch(row) _ -> 0 }
+    machine dispatch(subject_row: OmegaExpressionSyntax) {
+        transition subject_row.payload0 < 0 {
+            true -> (subject_row.payload1 >= 0) && (self.emit_value(subject_row.payload1) == 1)
+            _ -> with_arms(subject_row, self.tape.new_label())
+        }
     }
     machine with_arms(item_row: OmegaExpressionSyntax, done: i32) {
-        transition (done >= 0) && (self.emit_value(item_row.payload2) == 1) &&
+        transition (done >= 0) &&
             (self.emit_value_store(98304 + item_row.payload2) == 1) {
             true -> arm(item_row.payload0, item_row.payload1, item_row.payload2, done)
             _ -> 0

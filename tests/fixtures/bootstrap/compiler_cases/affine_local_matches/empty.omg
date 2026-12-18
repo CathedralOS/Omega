@@ -1,0 +1,13 @@
+data Choice {
+    case Empty;
+    case Item(code: u8);
+}
+
+machine main() -> u8 {
+    let original: Choice = Choice::Empty;
+    let current: Choice = move original;
+    match current {
+        Choice::Empty -> 42,
+        Choice::Item { code } -> code
+    }
+}
