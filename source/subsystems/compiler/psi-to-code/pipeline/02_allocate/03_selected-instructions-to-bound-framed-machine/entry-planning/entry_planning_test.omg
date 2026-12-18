@@ -418,3 +418,183 @@ public machine test_wired_all_entry_planning_entrypoints(
     let inp: |env|::EntryPlanningClosureInput = |entry|::entry_planning_default_valid_input();
     require_ok(inp.bridge_align == 8u16);
 }
+
+machine fill_unbounded_call_chain(
+    edges: @mutable [|ai|::CallEdge],
+    i: u64
+)
+    requires edges.length == 79u64 && i <= 75u64
+    terminates by 75u64 - i
+{
+    transition i < 75u64 {
+        true -> {
+            edges[i] = |ai|::CallEdge { caller: i, callee: i + 1u64 };
+            fill_unbounded_call_chain(edges, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine insert_reverse_handlers_slice(
+    rows: @mutable [|ai|::HandlerMeasurement],
+    count: @mutable u64,
+    remaining: u64
+) -> bool
+    requires rows.length == 48u64 && remaining <= 48u64
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> true,
+        _ -> {
+            let h: |ai|::HandlerMeasurement = |ai|::HandlerMeasurement {
+                installation_machine: remaining as u32,
+                operation: (100u64 + remaining) as u32,
+                placement_index: remaining,
+                own_bytes: remaining * 16u64,
+                alignment: 16u64
+            };
+            let rc: u8 = |ai|::insert_handler_measurement_slice(rows, count, h);
+            match rc == |ai|::PLAN_OK {
+                false -> false,
+                true -> insert_reverse_handlers_slice(rows, count, remaining - 1u64)
+            }
+        }
+    }
+}
+
+public machine test_activation_and_imports_unbounded_slices(
+    _bufs: @mutable EntryTestBufs
+)
+    satisfies EntryPlanningTests::run
+    crashes? Trap
+{
+    // Part 1: 80-node call graph (> MAX_GRAPH_NODES=64): chain 0->1->...->75 + cycle 75->74,
+    // plus non-suspending component 76->77->78->79. Only node 75 suspends initially.
+    mutable init_susp: [bool; 80];
+    init_susp[75u64] = true;
+    mutable edges: [|ai|::CallEdge; 79];
+    fill_unbounded_call_chain(@mutable edges[..], 0u64);
+    edges[75u64] = |ai|::CallEdge { caller: 75u64, callee: 74u64 };
+    edges[76u64] = |ai|::CallEdge { caller: 76u64, callee: 77u64 };
+    edges[77u64] = |ai|::CallEdge { caller: 77u64, callee: 78u64 };
+    edges[78u64] = |ai|::CallEdge { caller: 78u64, callee: 79u64 };
+
+    mutable out_susp: [bool; 80];
+    mutable offsets: [u64; 81];
+    mutable cursors: [u64; 80];
+    mutable rev_callers: [u64; 79];
+    mutable queue: [u64; 80];
+
+    require_ok(|ai|::compute_may_suspend_slice(
+        80u64,
+        @init_susp[..],
+        @edges[..],
+        @mutable out_susp[..],
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable rev_callers[..],
+        @mutable queue[..]
+    ));
+    require_ok(out_susp[0u64] && out_susp[64u64] && out_susp[75u64]);
+    require_ok(!out_susp[76u64] && !out_susp[79u64]);
+
+    // Dirty scratch reuse with only node 79 suspending: nodes 0..75 clear to false, 76..79 become true.
+    init_susp[75u64] = false;
+    init_susp[79u64] = true;
+    require_ok(|ai|::compute_may_suspend_slice(
+        80u64,
+        @init_susp[..],
+        @edges[..],
+        @mutable out_susp[..],
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable rev_callers[..],
+        @mutable queue[..]
+    ));
+    require_ok(!out_susp[0u64] && !out_susp[75u64] && out_susp[76u64] && out_susp[79u64]);
+
+    // Negative twins for compute_may_suspend_slice: undersized offsets/rev_callers, out-of-range edge node.
+    require_ok(!|ai|::compute_may_suspend_slice(
+        80u64,
+        @init_susp[..],
+        @edges[..],
+        @mutable out_susp[..],
+        @mutable offsets[0u64..80u64],
+        @mutable cursors[..],
+        @mutable rev_callers[..],
+        @mutable queue[..]
+    ));
+    require_ok(!|ai|::compute_may_suspend_slice(
+        80u64,
+        @init_susp[..],
+        @edges[..],
+        @mutable out_susp[..],
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable rev_callers[0u64..78u64],
+        @mutable queue[..]
+    ));
+    edges[78u64] = |ai|::CallEdge { caller: 78u64, callee: 80u64 };
+    require_ok(!|ai|::compute_may_suspend_slice(
+        80u64,
+        @init_susp[..],
+        @edges[..],
+        @mutable out_susp[..],
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable rev_callers[..],
+        @mutable queue[..]
+    ));
+
+    // Part 2: 48 handlers (> MAX_HANDLERS=32) inserted in reverse order + O(log N) lookup.
+    mutable handlers: [|ai|::HandlerMeasurement; 48];
+    mutable h_count: u64 = 0u64;
+    require_ok(insert_reverse_handlers_slice(@mutable handlers[..], @mutable h_count, 47u64));
+    require_ok(h_count == 47u64);
+
+    // Negative twin: duplicate key rejected before capacity exhaustion.
+    let dup_h: |ai|::HandlerMeasurement = |ai|::HandlerMeasurement {
+        installation_machine: 47u32,
+        operation: 147u32,
+        placement_index: 47u64,
+        own_bytes: 999u64,
+        alignment: 16u64
+    };
+    require_ok(|ai|::insert_handler_measurement_slice(@mutable handlers[..], @mutable h_count, dup_h) == |ai|::PLAN_ERR_DUPLICATE);
+
+    // Insert 48th handler, verify lookup at both ends and beyond MAX_HANDLERS=32.
+    let h48: |ai|::HandlerMeasurement = |ai|::HandlerMeasurement {
+        installation_machine: 48u32,
+        operation: 148u32,
+        placement_index: 48u64,
+        own_bytes: 768u64,
+        alignment: 16u64
+    };
+    require_ok(|ai|::insert_handler_measurement_slice(@mutable handlers[..], @mutable h_count, h48) == |ai|::PLAN_OK);
+    require_ok(h_count == 48u64);
+
+    let got1: |ai|::OptHandler = |ai|::lookup_handler_measurement_slice(@handlers[..], h_count, 1u32, 101u32, 1u64);
+    let got48: |ai|::OptHandler = |ai|::lookup_handler_measurement_slice(@handlers[..], h_count, 48u32, 148u32, 48u64);
+    let miss: |ai|::OptHandler = |ai|::lookup_handler_measurement_slice(@handlers[..], h_count, 49u32, 149u32, 49u64);
+    require_ok(got1.found && got1.row.own_bytes == 16u64);
+    require_ok(got48.found && got48.row.own_bytes == 768u64);
+    require_ok(!miss.found);
+
+    // Negative twins: 49th insert fails closed with PLAN_ERR_CAPACITY; bad alignment fails with PLAN_ERR_INVALID_ALIGNMENT.
+    let h49: |ai|::HandlerMeasurement = |ai|::HandlerMeasurement {
+        installation_machine: 49u32,
+        operation: 149u32,
+        placement_index: 49u64,
+        own_bytes: 64u64,
+        alignment: 16u64
+    };
+    require_ok(|ai|::insert_handler_measurement_slice(@mutable handlers[..], @mutable h_count, h49) == |ai|::PLAN_ERR_CAPACITY);
+    let bad_align: |ai|::HandlerMeasurement = |ai|::HandlerMeasurement {
+        installation_machine: 50u32,
+        operation: 150u32,
+        placement_index: 50u64,
+        own_bytes: 64u64,
+        alignment: 12u64
+    };
+    require_ok(|ai|::insert_handler_measurement_slice(@mutable handlers[..], @mutable h_count, bad_align) == |ai|::PLAN_ERR_INVALID_ALIGNMENT);
+}
