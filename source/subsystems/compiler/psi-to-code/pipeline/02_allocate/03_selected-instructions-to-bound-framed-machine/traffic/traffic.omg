@@ -1,3 +1,10 @@
+// Entry point for Stage 03 allocation traffic accounting (`stage03_allocation_traffic`).
+//
+// Directory map:
+// - `accounting/`: spill-cost instruction accounting (`spill_cost.omg`) and minimum
+//   spill-traffic schedule comparison (`schedule.omg`).
+// - `traffic.omg`: block/program traffic measurement and unified package entrypoints.
+//
 // 1:1 Omega port of:
 // - source-rust/.../03_selected-instructions-to-bound-framed-machine/src/traffic.rs
 //
@@ -5,8 +12,8 @@
 // spill addresses, carry-register windows, and optimal one-register DP bounds
 // across selected instruction blocks.
 
-use spill_cost.omg as sc;
-use schedule.omg as sch;
+use accounting/spill_cost.omg as sc;
+use accounting/schedule.omg as sch;
 
 public const MAX_WINDOW_REQUESTS: u64 = 256u64;
 
@@ -737,4 +744,81 @@ public machine count_recovery_rewrites(
             }
         }
     }
+}
+
+public machine traffic_is_direct_frame_access(
+    kind: u8
+) -> bool {
+    |sc|::is_direct_frame_access(kind)
+}
+
+public machine traffic_schedule_add(
+    left: |sch|::TrafficCount,
+    right: |sch|::TrafficCount
+) -> |sch|::TrafficCount
+    requires left.stores <= 1048576u64 && right.stores <= 1048576u64 && left.reloads <= 1048576u64 && right.reloads <= 1048576u64
+{
+    |sch|::traffic_add(left, right)
+}
+
+public machine traffic_schedule_better(
+    cand_stores: u64,
+    cand_reloads: u64,
+    cur_stores: u64,
+    cur_reloads: u64
+) -> bool
+    requires cand_stores <= 1048576u64 && cand_reloads <= 1048576u64 && cur_stores <= 1048576u64 && cur_reloads <= 1048576u64
+{
+    |sch|::traffic_better(cand_stores, cand_reloads, cur_stores, cur_reloads)
+}
+
+public machine traffic_is_copy_instruction_kind(
+    kind: u8
+) -> bool {
+    is_copy_instruction_kind(kind)
+}
+
+public machine traffic_count_recovery_rewrites(
+    transformations: @[u8],
+    history_len: u64
+) -> RecoveryRewriteCounts {
+    count_recovery_rewrites(transformations, history_len)
+}
+
+public machine traffic_minimum_spill_traffic_with_scratch(
+    requests: @[|sch|::SpillRequest],
+    request_count: u64,
+    slots: @mutable [u32],
+    dp_a: @mutable [|sch|::StateEntry],
+    dp_b: @mutable [|sch|::StateEntry]
+) -> |sch|::MinimumTrafficResult
+    requires request_count <= requests.length
+{
+    |sch|::minimum_spill_traffic_with_scratch(requests, request_count, slots, dp_a, dp_b)
+}
+
+public machine traffic_measure_block_traffic_with_scratch(
+    rows: @[|sc|::TrafficInstructionRow],
+    row_count: u64,
+    requests: @mutable [|sch|::SpillRequest],
+    slots: @mutable [u32],
+    dp_a: @mutable [|sch|::StateEntry],
+    dp_b: @mutable [|sch|::StateEntry],
+    totals: @mutable TrafficTotals
+)
+    requires row_count <= rows.length
+{
+    measure_block_traffic_with_scratch(rows, row_count, requests, slots, dp_a, dp_b, totals);
+}
+
+public machine traffic_collect_initial_copies_csr(
+    fn_inst_offsets: @[u32],
+    inst_ids: @[u32],
+    inst_kinds: @[u8],
+    out_offsets: @mutable [u32],
+    out_ids: @mutable [u32]
+) -> InitialCopiesBuildOutcome
+    ensures result.total_copies <= out_ids.length
+{
+    collect_initial_copies_csr(fn_inst_offsets, inst_ids, inst_kinds, out_offsets, out_ids)
 }

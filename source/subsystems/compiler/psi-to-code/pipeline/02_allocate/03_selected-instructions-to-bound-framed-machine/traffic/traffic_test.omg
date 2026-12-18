@@ -1,7 +1,6 @@
-use spill_cost.omg as sc;
-use schedule.omg as sch;
+use accounting/spill_cost.omg as sc;
+use accounting/schedule.omg as sch;
 use traffic.omg as tr;
-use traffic_entrypoints.omg as ep;
 
 public trait AllocationTrafficTests {
     machine run()
@@ -335,7 +334,7 @@ public machine test_initial_copies_csr_copy_metrics_spill_slots_and_recovery_cou
     ];
     mutable copy_offsets: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable copy_ids: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let built: |tr|::InitialCopiesBuildOutcome = |ep|::traffic_collect_initial_copies_csr(
+    let built: |tr|::InitialCopiesBuildOutcome = |tr|::traffic_collect_initial_copies_csr(
         @fn_inst_offsets[..],
         @inst_ids[..],
         @inst_kinds[..],
@@ -411,29 +410,29 @@ public machine test_initial_copies_csr_copy_metrics_spill_slots_and_recovery_cou
 
     // 5. Fail-closed negative twins: undersized `out_ids` and inverted CSR offsets.
     mutable tiny_ids: [u32; 2] = [0u32, 0u32];
-    require_ok(!|ep|::traffic_collect_initial_copies_csr(@fn_inst_offsets[..], @inst_ids[..], @inst_kinds[..], @mutable copy_offsets[..], @mutable tiny_ids[..]).ok);
+    require_ok(!|tr|::traffic_collect_initial_copies_csr(@fn_inst_offsets[..], @inst_ids[..], @inst_kinds[..], @mutable copy_offsets[..], @mutable tiny_ids[..]).ok);
     let bad_offsets: [u32; 4] = [0u32, 4u32, 2u32, 5u32];
-    require_ok(!|ep|::traffic_collect_initial_copies_csr(@bad_offsets[..], @inst_ids[..], @inst_kinds[..], @mutable copy_offsets[..], @mutable copy_ids[..]).ok);
+    require_ok(!|tr|::traffic_collect_initial_copies_csr(@bad_offsets[..], @inst_ids[..], @inst_kinds[..], @mutable copy_offsets[..], @mutable copy_ids[..]).ok);
 }
 
 public machine test_traffic_entrypoints_wiring()
     satisfies AllocationTrafficTests::run
     crashes? Trap
 {
-    require_ok(|ep|::traffic_is_direct_frame_access(|sc|::INST_LOAD64_FRAME));
-    require_ok(!|ep|::traffic_is_direct_frame_access(|sc|::INST_OTHER));
+    require_ok(|tr|::traffic_is_direct_frame_access(|sc|::INST_LOAD64_FRAME));
+    require_ok(!|tr|::traffic_is_direct_frame_access(|sc|::INST_OTHER));
 
     let a: |sch|::TrafficCount = |sch|::TrafficCount { stores: 2u64, reloads: 3u64 };
     let b: |sch|::TrafficCount = |sch|::TrafficCount { stores: 1u64, reloads: 4u64 };
-    let sum: |sch|::TrafficCount = |ep|::traffic_schedule_add(a, b);
+    let sum: |sch|::TrafficCount = |tr|::traffic_schedule_add(a, b);
     require_ok(sum.stores == 3u64 && sum.reloads == 7u64);
-    require_ok(|ep|::traffic_schedule_better(1u64, 2u64, 2u64, 3u64));
-    require_ok(!|ep|::traffic_schedule_better(3u64, 3u64, 1u64, 2u64));
+    require_ok(|tr|::traffic_schedule_better(1u64, 2u64, 2u64, 3u64));
+    require_ok(!|tr|::traffic_schedule_better(3u64, 3u64, 1u64, 2u64));
 
-    require_ok(|ep|::traffic_is_copy_instruction_kind(|sc|::INST_COPY_I64));
-    require_ok(!|ep|::traffic_is_copy_instruction_kind(|sc|::INST_CALL));
+    require_ok(|tr|::traffic_is_copy_instruction_kind(|sc|::INST_COPY_I64));
+    require_ok(!|tr|::traffic_is_copy_instruction_kind(|sc|::INST_CALL));
     let transforms: [u8; 2] = [|tr|::REWRITE_RUNTIME_SPILL, |tr|::REWRITE_RUNTIME_SPLIT];
-    let counts: |tr|::RecoveryRewriteCounts = |ep|::traffic_count_recovery_rewrites(@transforms[..], 0u64);
+    let counts: |tr|::RecoveryRewriteCounts = |tr|::traffic_count_recovery_rewrites(@transforms[..], 0u64);
     require_ok(counts.spills == 1u64 && counts.splits == 1u64);
 }
 
@@ -482,7 +481,7 @@ public machine test_spill_traffic_and_schedule_beyond_256()
     mutable dp_b: [|sch|::StateEntry; 561];
 
     // Direct schedule DP beyond 256 requests: all 280 accesses hit the carried slot -> 1 final dirty flush store, 0 reloads.
-    let sched: |sch|::MinimumTrafficResult = |ep|::traffic_minimum_spill_traffic_with_scratch(
+    let sched: |sch|::MinimumTrafficResult = |tr|::traffic_minimum_spill_traffic_with_scratch(
         @reqs[..],
         280u64,
         @mutable slots[..],
@@ -493,7 +492,7 @@ public machine test_spill_traffic_and_schedule_beyond_256()
 
     // Block traffic measurement beyond 256-request carry window.
     mutable totals: |tr|::TrafficTotals = |tr|::empty_traffic_totals();
-    |ep|::traffic_measure_block_traffic_with_scratch(
+    |tr|::traffic_measure_block_traffic_with_scratch(
         @rows[..],
         280u64,
         @mutable window_reqs[..],
@@ -508,7 +507,7 @@ public machine test_spill_traffic_and_schedule_beyond_256()
 
     // Negative twin: undersized dp_a (length 2 < 3 states needed for 1 slot) fails closed.
     mutable tiny_dp: [|sch|::StateEntry; 2];
-    let bad_sched: |sch|::MinimumTrafficResult = |ep|::traffic_minimum_spill_traffic_with_scratch(
+    let bad_sched: |sch|::MinimumTrafficResult = |tr|::traffic_minimum_spill_traffic_with_scratch(
         @reqs[..],
         280u64,
         @mutable slots[..],
@@ -520,7 +519,7 @@ public machine test_spill_traffic_and_schedule_beyond_256()
     // Negative twin: undersized carry-window requests slice marks window unsupported fail-closed.
     mutable tiny_totals: |tr|::TrafficTotals = |tr|::empty_traffic_totals();
     mutable tiny_reqs: [|sch|::SpillRequest; 4];
-    |ep|::traffic_measure_block_traffic_with_scratch(
+    |tr|::traffic_measure_block_traffic_with_scratch(
         @rows[..],
         280u64,
         @mutable tiny_reqs[..],
