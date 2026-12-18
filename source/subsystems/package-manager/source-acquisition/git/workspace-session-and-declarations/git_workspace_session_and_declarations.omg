@@ -86,37 +86,75 @@ public machine validate_workspace_declaration_limits(
     }
 }
 
-machine has_duplicate_member_loop(
-    members: @[DeclarationEntry; 8],
+machine has_duplicate_member_slice_loop(
+    members: @[DeclarationEntry],
     count: u64,
     idx: u64,
     target_id: u64
 ) -> bool
-    requires count <= 8u64
+    requires count <= members.length
     requires idx <= count
     terminates by count - idx
 {
-    transition (idx >= count || idx >= 8u64) {
+    transition (idx >= count) {
         true -> false,
         false -> {
             let entry: DeclarationEntry = members[idx];
             transition (entry.member_id == target_id) {
                 true -> true,
-                false -> has_duplicate_member_loop(members, count, idx + 1u64, target_id)
+                false -> has_duplicate_member_slice_loop(members, count, idx + 1u64, target_id)
             }
         }
     }
 }
 
-machine check_member_duplicate(
-    members: @[DeclarationEntry; 8],
+machine sorted_prefix_contains_member_loop(
+    members: @[DeclarationEntry],
+    lo: u64,
+    hi: u64,
+    target_id: u64
+) -> bool
+    requires lo <= hi && hi <= members.length
+    terminates by hi - lo
+{
+    transition (lo >= hi) {
+        true -> false,
+        false -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + span / 2u64;
+            let mid_id: u64 = members[mid].member_id;
+            transition (mid_id == target_id) {
+                true -> true,
+                false -> {
+                    transition (mid_id < target_id) {
+                        true -> {
+                            transition (mid < hi && hi - (mid + 1u64) < span) {
+                                true -> sorted_prefix_contains_member_loop(members, mid + 1u64, hi, target_id),
+                                false -> false
+                            }
+                        },
+                        false -> {
+                            transition (mid >= lo && mid - lo < span) {
+                                true -> sorted_prefix_contains_member_loop(members, lo, mid, target_id),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_member_duplicate_slice(
+    members: @[DeclarationEntry],
     member_index: u64,
     member_id: u64,
     has_previous: bool,
     previous_member_id: u64,
     is_strictly_sorted: bool
 ) -> bool
-    requires member_index <= 8u64
+    requires member_index <= members.length
 {
     transition (is_strictly_sorted && has_previous) {
         true -> {
@@ -125,7 +163,7 @@ machine check_member_duplicate(
                 false -> {
                     transition (member_id == previous_member_id) {
                         true -> true,
-                        false -> has_duplicate_member_loop(members, member_index, 0u64, member_id)
+                        false -> sorted_prefix_contains_member_loop(members, 0u64, member_index, member_id)
                     }
                 }
             }
@@ -133,15 +171,14 @@ machine check_member_duplicate(
         false -> {
             transition (is_strictly_sorted) {
                 true -> false,
-                false -> has_duplicate_member_loop(members, member_index, 0u64, member_id)
+                false -> has_duplicate_member_slice_loop(members, member_index, 0u64, member_id)
             }
         }
     }
 }
 
-machine validate_members_loop(
-    members: @[DeclarationEntry; 8],
-    count: u64,
+machine validate_members_slice_loop(
+    members: @[DeclarationEntry],
     member_index: u64,
     has_previous: bool,
     previous_member_id: u64,
@@ -149,16 +186,15 @@ machine validate_members_loop(
     max_decl_bytes: u64,
     remaining_bytes: u64
 ) -> u64
-    requires count <= 8u64
-    requires member_index <= count
-    terminates by count - member_index
+    requires member_index <= members.length
+    terminates by members.length - member_index
 {
-    transition (member_index >= count || member_index >= 8u64) {
+    transition (member_index >= members.length) {
         true -> STATUS_OK,
         false -> {
             let entry: DeclarationEntry = members[member_index];
             let next_sorted: bool = is_strictly_sorted && (!has_previous || entry.member_id > previous_member_id);
-            let is_duplicate: bool = check_member_duplicate(members, member_index, entry.member_id, has_previous, previous_member_id, is_strictly_sorted);
+            let is_duplicate: bool = check_member_duplicate_slice(members, member_index, entry.member_id, has_previous, previous_member_id, is_strictly_sorted);
             transition (is_duplicate) {
                 true -> ERR_DUPLICATE_MEMBER,
                 false -> {
@@ -168,9 +204,8 @@ machine validate_members_loop(
                             transition (entry.size > max_decl_bytes || entry.size > remaining_bytes) {
                                 true -> ERR_TOO_MANY_BYTES,
                                 false ->
-                                    validate_members_loop(
+                                    validate_members_slice_loop(
                                         members,
-                                        count,
                                         member_index + 1u64,
                                         true,
                                         entry.member_id,
@@ -187,13 +222,211 @@ machine validate_members_loop(
     }
 }
 
-// Mirrors `declarations.rs::open_members` budget, uniqueness, and file-kind checks.
-public machine validate_member_declarations(
+data PrefixScanOutcome [copy] {
+    non_dup_status: u64;
+    prefix_end: u64;
+    is_strictly_sorted: bool;
+}
+
+machine scan_member_non_dup_loop(
+    members: @[DeclarationEntry],
+    member_index: u64,
+    has_previous: bool,
+    previous_member_id: u64,
+    is_strictly_sorted: bool,
+    max_decl_bytes: u64,
+    remaining_bytes: u64
+) -> PrefixScanOutcome
+    requires member_index <= members.length
+    ensures result.prefix_end <= members.length
+    terminates by members.length - member_index
+{
+    transition (member_index >= members.length) {
+        true -> PrefixScanOutcome {
+                non_dup_status: STATUS_OK,
+                prefix_end: members.length,
+                is_strictly_sorted: is_strictly_sorted
+            },
+        false -> {
+            let entry: DeclarationEntry = members[member_index];
+            let next_sorted: bool = is_strictly_sorted && (!has_previous || entry.member_id > previous_member_id);
+            transition (entry.kind != ENTRY_KIND_FILE) {
+                true -> PrefixScanOutcome {
+                        non_dup_status: ERR_NOT_REGULAR_FILE,
+                        prefix_end: member_index + 1u64,
+                        is_strictly_sorted: next_sorted
+                    },
+                false -> {
+                    transition (entry.size > max_decl_bytes || entry.size > remaining_bytes) {
+                        true -> PrefixScanOutcome {
+                                non_dup_status: ERR_TOO_MANY_BYTES,
+                                prefix_end: member_index + 1u64,
+                                is_strictly_sorted: next_sorted
+                            },
+                        false ->
+                            scan_member_non_dup_loop(
+                                members,
+                                member_index + 1u64,
+                                true,
+                                entry.member_id,
+                                next_sorted,
+                                max_decl_bytes,
+                                remaining_bytes - entry.size
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_member_ids_loop(
+    members: @[DeclarationEntry],
+    count: u64,
+    idx: u64,
+    scratch: @mutable [u64]
+)
+    requires count <= members.length && count <= scratch.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition (idx >= count) {
+        true -> {},
+        false -> {
+            scratch[idx] = members[idx].member_id;
+            copy_member_ids_loop(members, count, idx + 1u64, scratch)
+        }
+    }
+}
+
+const MAX_HEAP_SLICE_LEN: u64 = 576460752303423487u64;
+
+machine sift_down_u64_loop(
+    values: @mutable [u64],
+    root: u64,
+    end: u64,
+    remaining: u64
+)
+    requires root < end && end <= MAX_HEAP_SLICE_LEN && end <= values.length
+    terminates by remaining
+{
+    transition (remaining == 0u64) {
+        true -> {},
+        false -> {
+            let left: u64 = root * 2u64 + 1u64;
+            transition (left < end) {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match values[left] > values[root] {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end {
+                        true ->
+                            match values[right] > values[best_left] {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    transition (best > root && best < end) {
+                        true -> {
+                            let tmp: u64 = values[root];
+                            values[root] = values[best];
+                            values[best] = tmp;
+                            sift_down_u64_loop(values, best, end, remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heapify_u64_loop(
+    values: @mutable [u64],
+    count: u64,
+    next_root_plus_one: u64
+)
+    requires count <= MAX_HEAP_SLICE_LEN && count <= values.length
+    requires next_root_plus_one <= count
+    terminates by next_root_plus_one
+{
+    transition (next_root_plus_one == 0u64) {
+        true -> {},
+        false -> {
+            let root: u64 = next_root_plus_one - 1u64;
+            sift_down_u64_loop(values, root, count, 64u64);
+            heapify_u64_loop(values, count, root)
+        }
+    }
+}
+
+machine extract_heap_u64_loop(
+    values: @mutable [u64],
+    end: u64
+)
+    requires end <= MAX_HEAP_SLICE_LEN && end <= values.length
+    terminates by end
+{
+    transition (end <= 1u64) {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: u64 = values[0u64];
+            values[0u64] = values[last];
+            values[last] = top;
+            sift_down_u64_loop(values, 0u64, last, 64u64);
+            extract_heap_u64_loop(values, last)
+        }
+    }
+}
+
+machine heapsort_u64_slice(
+    values: @mutable [u64],
+    count: u64
+)
+    requires count <= MAX_HEAP_SLICE_LEN && count <= values.length
+{
+    transition (count <= 1u64) {
+        true -> {},
+        false -> {
+            heapify_u64_loop(values, count, count / 2u64);
+            extract_heap_u64_loop(values, count)
+        }
+    }
+}
+
+machine has_adjacent_duplicate_u64_loop(
+    values: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= values.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition (count == 0u64 || idx >= count - 1u64) {
+        true -> false,
+        false -> {
+            transition (values[idx] == values[idx + 1u64]) {
+                true -> true,
+                false -> has_adjacent_duplicate_u64_loop(values, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `declarations.rs::open_members` budget, uniqueness, and file-kind checks
+// over arbitrary caller slices (O(N) on sorted rosters; O(log N) binary search on the
+// sorted prefix before falling back to prefix scan).
+public machine validate_member_declarations_slice(
     source_limits: LocalSourceLimits,
     decl_limits: GitWorkspaceDeclarationLimits,
     root_bytes: u64,
-    members: @[DeclarationEntry; 8],
-    member_count: u64
+    members: @[DeclarationEntry]
 ) -> MemberBudgetOutcome {
     let limit_status: u64 = validate_workspace_declaration_limits(source_limits, decl_limits);
     transition (limit_status != STATUS_OK) {
@@ -209,7 +442,7 @@ public machine validate_member_declarations(
             let max_members: u64 = min_u64(decl_limits.maximum_members, source_limits.max_entries);
             let max_decl_bytes: u64 = min_u64(decl_limits.maximum_declaration_bytes, source_limits.max_bytes);
             let max_total_bytes: u64 = min_u64(decl_limits.maximum_total_declaration_bytes, source_limits.max_bytes);
-            transition (member_count > max_members || member_count > 8u64) {
+            transition (members.length > max_members) {
                 true ->
                     MemberBudgetOutcome {
                         status: ERR_TOO_MANY_FILES,
@@ -230,7 +463,7 @@ public machine validate_member_declarations(
                             },
                         false -> {
                             let remaining: u64 = max_total_bytes - root_bytes;
-                            let check: u64 = validate_members_loop(members, member_count, 0u64, false, 0u64, true, max_decl_bytes, remaining);
+                            let check: u64 = validate_members_slice_loop(members, 0u64, false, 0u64, true, max_decl_bytes, remaining);
                             transition (check != STATUS_OK) {
                                 true ->
                                     MemberBudgetOutcome {
@@ -246,7 +479,7 @@ public machine validate_member_declarations(
                                         effective_max_members: max_members,
                                         effective_max_decl_bytes: max_decl_bytes,
                                         remaining_total_bytes: remaining,
-                                        accepted_count: member_count
+                                        accepted_count: members.length
                                     }
                             }
                         }
@@ -257,28 +490,204 @@ public machine validate_member_declarations(
     }
 }
 
-machine roster_contains_loop(
-    roster: @[u64; 8],
-    count: u64,
-    idx: u64,
-    selected_member: u64
-) -> bool
-    requires count <= 8u64
-    requires idx <= count
-    terminates by count - idx
-{
-    transition (idx >= count || idx >= 8u64) {
-        true -> false,
+// O(N) on sorted rosters and O(N log N) worst-case on arbitrary unsorted rosters
+// via caller-provided `scratch_ids` heapsort, preserving exact first-failure precedence.
+public machine validate_member_declarations_with_scratch(
+    source_limits: LocalSourceLimits,
+    decl_limits: GitWorkspaceDeclarationLimits,
+    root_bytes: u64,
+    members: @[DeclarationEntry],
+    scratch_ids: @mutable [u64]
+) -> MemberBudgetOutcome {
+    let limit_status: u64 = validate_workspace_declaration_limits(source_limits, decl_limits);
+    transition (limit_status != STATUS_OK) {
+        true ->
+            MemberBudgetOutcome {
+                status: limit_status,
+                effective_max_members: 0u64,
+                effective_max_decl_bytes: 0u64,
+                remaining_total_bytes: 0u64,
+                accepted_count: 0u64
+            },
         false -> {
-            transition (roster[idx] == selected_member) {
-                true -> true,
-                false -> roster_contains_loop(roster, count, idx + 1u64, selected_member)
+            let max_members: u64 = min_u64(decl_limits.maximum_members, source_limits.max_entries);
+            let max_decl_bytes: u64 = min_u64(decl_limits.maximum_declaration_bytes, source_limits.max_bytes);
+            let max_total_bytes: u64 = min_u64(decl_limits.maximum_total_declaration_bytes, source_limits.max_bytes);
+            transition (members.length > max_members || members.length > MAX_HEAP_SLICE_LEN || scratch_ids.length < members.length) {
+                true ->
+                    MemberBudgetOutcome {
+                        status: ERR_TOO_MANY_FILES,
+                        effective_max_members: max_members,
+                        effective_max_decl_bytes: max_decl_bytes,
+                        remaining_total_bytes: 0u64,
+                        accepted_count: 0u64
+                    },
+                false -> {
+                    transition (root_bytes > max_total_bytes) {
+                        true ->
+                            MemberBudgetOutcome {
+                                status: ERR_TOO_MANY_BYTES,
+                                effective_max_members: max_members,
+                                effective_max_decl_bytes: max_decl_bytes,
+                                remaining_total_bytes: 0u64,
+                                accepted_count: 0u64
+                            },
+                        false -> {
+                            let remaining: u64 = max_total_bytes - root_bytes;
+                            let scan: PrefixScanOutcome = scan_member_non_dup_loop(members, 0u64, false, 0u64, true, max_decl_bytes, remaining);
+                            let final_status: u64 = match scan.is_strictly_sorted {
+                                true -> scan.non_dup_status,
+                                false -> {
+                                    copy_member_ids_loop(members, scan.prefix_end, 0u64, scratch_ids);
+                                    heapsort_u64_slice(scratch_ids, scan.prefix_end);
+                                    match has_adjacent_duplicate_u64_loop(@scratch_ids[..], scan.prefix_end, 0u64) {
+                                        true -> ERR_DUPLICATE_MEMBER,
+                                        false -> scan.non_dup_status
+                                    }
+                                }
+                            };
+                            transition (final_status != STATUS_OK) {
+                                true ->
+                                    MemberBudgetOutcome {
+                                        status: final_status,
+                                        effective_max_members: max_members,
+                                        effective_max_decl_bytes: max_decl_bytes,
+                                        remaining_total_bytes: remaining,
+                                        accepted_count: 0u64
+                                    },
+                                false ->
+                                    MemberBudgetOutcome {
+                                        status: STATUS_OK,
+                                        effective_max_members: max_members,
+                                        effective_max_decl_bytes: max_decl_bytes,
+                                        remaining_total_bytes: remaining,
+                                        accepted_count: members.length
+                                    }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-// Mirrors `tree_session.rs::GitWorkspaceCatalog::materialize` roster check.
+// Mirrors `declarations.rs::open_members` budget, uniqueness, and file-kind checks (legacy fixed-8 wrapper).
+public machine validate_member_declarations(
+    source_limits: LocalSourceLimits,
+    decl_limits: GitWorkspaceDeclarationLimits,
+    root_bytes: u64,
+    members: @[DeclarationEntry; 8],
+    member_count: u64
+) -> MemberBudgetOutcome {
+    let limit_status: u64 = validate_workspace_declaration_limits(source_limits, decl_limits);
+    transition (limit_status != STATUS_OK) {
+        true ->
+            MemberBudgetOutcome {
+                status: limit_status,
+                effective_max_members: 0u64,
+                effective_max_decl_bytes: 0u64,
+                remaining_total_bytes: 0u64,
+                accepted_count: 0u64
+            },
+        false -> {
+            let max_members: u64 = min_u64(decl_limits.maximum_members, source_limits.max_entries);
+            let max_decl_bytes: u64 = min_u64(decl_limits.maximum_declaration_bytes, source_limits.max_bytes);
+            transition (member_count > 8u64) {
+                true ->
+                    MemberBudgetOutcome {
+                        status: ERR_TOO_MANY_FILES,
+                        effective_max_members: max_members,
+                        effective_max_decl_bytes: max_decl_bytes,
+                        remaining_total_bytes: 0u64,
+                        accepted_count: 0u64
+                    },
+                false -> validate_member_declarations_slice(source_limits, decl_limits, root_bytes, @members[0u64..member_count])
+            }
+        }
+    }
+}
+
+machine roster_contains_slice_loop(
+    roster: @[u64],
+    idx: u64,
+    selected_member: u64
+) -> bool
+    requires idx <= roster.length
+    terminates by roster.length - idx
+{
+    transition (idx >= roster.length) {
+        true -> false,
+        false -> {
+            transition (roster[idx] == selected_member) {
+                true -> true,
+                false -> roster_contains_slice_loop(roster, idx + 1u64, selected_member)
+            }
+        }
+    }
+}
+
+machine sorted_roster_contains_slice_loop(
+    roster: @[u64],
+    lo: u64,
+    hi: u64,
+    selected_member: u64
+) -> bool
+    requires lo <= hi && hi <= roster.length
+    terminates by hi - lo
+{
+    transition (lo >= hi) {
+        true -> false,
+        false -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + span / 2u64;
+            let mid_id: u64 = roster[mid];
+            transition (mid_id == selected_member) {
+                true -> true,
+                false -> {
+                    transition (mid_id < selected_member) {
+                        true -> {
+                            transition (mid < hi && hi - (mid + 1u64) < span) {
+                                true -> sorted_roster_contains_slice_loop(roster, mid + 1u64, hi, selected_member),
+                                false -> false
+                            }
+                        },
+                        false -> {
+                            transition (mid >= lo && mid - lo < span) {
+                                true -> sorted_roster_contains_slice_loop(roster, lo, mid, selected_member),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `tree_session.rs::GitWorkspaceCatalog::materialize` roster check over arbitrary slices.
+public machine verify_selected_member_in_roster_slice(
+    roster: @[u64],
+    selected_member: u64
+) -> u64 {
+    transition (roster_contains_slice_loop(roster, 0u64, selected_member)) {
+        true -> STATUS_OK,
+        false -> ERR_MEMBER_ABSENT
+    }
+}
+
+// O(log N) roster membership check for ascending sorted member rosters.
+public machine verify_selected_member_in_sorted_roster_slice(
+    roster: @[u64],
+    selected_member: u64
+) -> u64 {
+    transition (sorted_roster_contains_slice_loop(roster, 0u64, roster.length, selected_member)) {
+        true -> STATUS_OK,
+        false -> ERR_MEMBER_ABSENT
+    }
+}
+
+// Mirrors `tree_session.rs::GitWorkspaceCatalog::materialize` roster check (legacy fixed-8 wrapper).
 public machine verify_selected_member_in_roster(
     roster: @[u64; 8],
     count: u64,
@@ -286,13 +695,7 @@ public machine verify_selected_member_in_roster(
 ) -> u64 {
     transition (count > 8u64) {
         true -> ERR_MEMBER_ABSENT,
-        false -> {
-            let present: bool = roster_contains_loop(roster, count, 0u64, selected_member);
-            transition (present) {
-                true -> STATUS_OK,
-                false -> ERR_MEMBER_ABSENT
-            }
-        }
+        false -> verify_selected_member_in_roster_slice(@roster[0u64..count], selected_member)
     }
 }
 
@@ -330,7 +733,7 @@ machine increment_count_if(
     base: u64,
     cond: bool
 ) -> u64
-    requires base <= 8u64
+    requires base < 18446744073709551615u64
     ensures result <= base + 1u64
 {
     transition (cond) {
@@ -339,22 +742,20 @@ machine increment_count_if(
     }
 }
 
-machine summarize_inventory_loop(
-    entries: @[InventoryEntry; 8],
-    count: u64,
+machine summarize_inventory_slice_loop(
+    entries: @[InventoryEntry],
     idx: u64,
     kept: u64,
     files: u64,
     bytes: u64,
     has_symlink: bool
 ) -> InventorySummary
-    requires count <= 8u64
-    requires idx <= count
+    requires idx <= entries.length
     requires kept <= idx
     requires files <= idx
-    terminates by count - idx
+    terminates by entries.length - idx
 {
-    transition (idx >= count || idx >= 8u64) {
+    transition (idx >= entries.length) {
         true -> InventorySummary {
                 valid: true,
                 kept_entries: kept,
@@ -369,7 +770,7 @@ machine summarize_inventory_loop(
                 true -> {
                     let excluded: bool = entry_excluded_by_local_package_policy(entry);
                     transition (excluded) {
-                        true -> summarize_inventory_loop(entries, count, idx + 1u64, kept, files, bytes, has_symlink),
+                        true -> summarize_inventory_slice_loop(entries, idx + 1u64, kept, files, bytes, has_symlink),
                         false -> {
                             let is_file: bool = entry.kind == ENTRY_KIND_FILE;
                             let is_symlink: bool = entry.kind == ENTRY_KIND_SYMLINK;
@@ -379,10 +780,10 @@ machine summarize_inventory_loop(
                                     transition (entry.byte_len > 18446744073709551615u64 - bytes) {
                                         true -> invalid_inventory_summary(),
                                         false ->
-                                            summarize_inventory_loop(entries, count, idx + 1u64, kept + 1u64, next_files, bytes + entry.byte_len, has_symlink)
+                                            summarize_inventory_slice_loop(entries, idx + 1u64, kept + 1u64, next_files, bytes + entry.byte_len, has_symlink)
                                     }
                                 },
-                                false -> summarize_inventory_loop(entries, count, idx + 1u64, kept + 1u64, next_files, bytes, has_symlink || is_symlink)
+                                false -> summarize_inventory_slice_loop(entries, idx + 1u64, kept + 1u64, next_files, bytes, has_symlink || is_symlink)
                             }
                         }
                     }
@@ -393,15 +794,22 @@ machine summarize_inventory_loop(
 }
 
 // Mirrors `inventory.rs::GitWorkspaceSession::capture_inventory` filtering,
-// file/byte accounting, and symlink-presence tracking for conditional
-// canonicalization.
+// file/byte accounting, and symlink-presence tracking over arbitrary slices.
+public machine summarize_catalog_inventory_slice(
+    entries: @[InventoryEntry]
+) -> InventorySummary {
+    summarize_inventory_slice_loop(entries, 0u64, 0u64, 0u64, 0u64, false)
+}
+
+// Mirrors `inventory.rs::GitWorkspaceSession::capture_inventory` filtering,
+// file/byte accounting, and symlink-presence tracking (legacy fixed-8 wrapper).
 public machine summarize_catalog_inventory(
     entries: @[InventoryEntry; 8],
     count: u64
 ) -> InventorySummary {
     transition (count > 8u64) {
         true -> invalid_inventory_summary(),
-        false -> summarize_inventory_loop(entries, count, 0u64, 0u64, 0u64, 0u64, false)
+        false -> summarize_catalog_inventory_slice(@entries[0u64..count])
     }
 }
 
