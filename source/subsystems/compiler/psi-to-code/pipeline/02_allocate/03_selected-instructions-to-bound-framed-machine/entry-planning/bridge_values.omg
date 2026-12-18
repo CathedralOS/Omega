@@ -132,8 +132,12 @@ public machine allocate_word(
     allocate_value(alloc, 8u32)
 }
 
-public machine allocate_home(
-    alloc: @mutable FrameAllocator,
+// Unbounded over-aligned frame home allocator over caller-owned `aligned_homes`
+// slice (lifting `MAX_ALIGNED_HOMES = 16`).
+public machine allocate_home_slice(
+    cursor: @mutable u32,
+    aligned_homes: @mutable [AlignedHome],
+    aligned_count: @mutable u64,
     byte_size: u32,
     alignment: u16
 ) -> AllocResult {
@@ -148,7 +152,7 @@ public machine allocate_home(
                         _ -> alignment as u64
                     }
             };
-            let cur: u64 = alloc.cursor as u64;
+            let cur: u64 = $cursor as u64;
             let rem: u64 = cur % base_align;
             let offset: u64 = match rem == 0u64 {
                 true -> cur,
@@ -163,29 +167,43 @@ public machine allocate_home(
                 false -> AllocResult { status: BRIDGE_ERR_FRAME_OVERFLOW, offset: 0u32 },
                 _ ->
                     match alignment > 16u16 {
-                        true ->
-                            match alloc.aligned_count < MAX_ALIGNED_HOMES {
+                        true -> {
+                            let idx: u64 = $aligned_count;
+                            match idx < aligned_homes.length {
                                 true -> {
-                                    let idx: u64 = alloc.aligned_count;
-                                    alloc.aligned_homes[idx] = AlignedHome {
+                                    aligned_homes[idx] = AlignedHome {
                                         offset: offset as u32,
                                         byte_size: byte_size,
                                         alignment: alignment
                                     };
-                                    alloc.aligned_count = idx + 1u64;
-                                    alloc.cursor = end as u32;
+                                    $aligned_count = idx + 1u64;
+                                    $cursor = end as u32;
                                     AllocResult { status: BRIDGE_OK, offset: offset as u32 }
                                 },
                                 _ -> AllocResult { status: BRIDGE_ERR_FRAME_OVERFLOW, offset: 0u32 }
-                            },
+                            }
+                        },
                         _ -> {
-                            alloc.cursor = end as u32;
+                            $cursor = end as u32;
                             AllocResult { status: BRIDGE_OK, offset: offset as u32 }
                         }
                     }
             }
         }
     }
+}
+
+public machine allocate_home(
+    alloc: @mutable FrameAllocator,
+    byte_size: u32,
+    alignment: u16
+) -> AllocResult {
+    mutable cur: u32 = alloc.cursor;
+    mutable cnt: u64 = alloc.aligned_count;
+    let res: AllocResult = allocate_home_slice(@mutable cur, @mutable alloc.aligned_homes[..], @mutable cnt, byte_size, alignment);
+    alloc.cursor = cur;
+    alloc.aligned_count = cnt;
+    res
 }
 
 public machine validate_memory_access(
@@ -221,68 +239,147 @@ public machine validate_contiguous_pieces_with_scratch(
     expected_byte_size: u32,
     sorted: @mutable [ValuePiece]
 ) -> u8 {
-    match pieces.length > sorted.length {
+    match pieces.length > sorted.length || pieces.length > 1073741824u64 {
         true -> BRIDGE_ERR_UNSUPPORTED,
-        _ -> {
-            insert_all(sorted, pieces, 0u64);
-            check_cover(sorted, 0u64, pieces.length, 0u32, expected_byte_size)
-        }
+        _ ->
+            match pieces_sorted_by_offset(pieces, 0u64) {
+                true -> check_cover(pieces, 0u64, pieces.length, 0u32, expected_byte_size),
+                false -> {
+                    copy_pieces(pieces, sorted, 0u64);
+                    heapsort_pieces(sorted, pieces.length);
+                    check_cover(@sorted[..], 0u64, pieces.length, 0u32, expected_byte_size)
+                }
+            }
     }
 
-    machine find_slot(
-        sorted: @[ValuePiece],
-        i: u64,
-        n: u64,
-        voff: u32
-    ) -> u64
-        requires n <= sorted.length && i <= n
-        ensures result <= n
-        terminates by n - i
+    machine pieces_sorted_by_offset(
+        arr: @[ValuePiece],
+        i: u64
+    ) -> bool
+        requires i <= arr.length
+        terminates by arr.length - i
     {
-        transition i < n {
+        transition arr.length >= 2u64 && i < arr.length - 1u64 {
+            false -> true,
             true ->
-                match sorted[i].value_byte_offset > voff {
-                    true -> i,
-                    _ -> find_slot(sorted, i + 1u64, n, voff)
-                },
-            _ -> n
+                match arr[i].value_byte_offset <= arr[i + 1u64].value_byte_offset {
+                    false -> false,
+                    true -> pieces_sorted_by_offset(arr, i + 1u64)
+                }
         }
     }
 
-    machine shift_right(
-        sorted: @mutable [ValuePiece],
-        slot: u64,
-        pos: u64
-    )
-        requires slot <= pos && pos < sorted.length
-        terminates by pos - slot
-    {
-        transition pos > slot {
-            true -> {
-                sorted[pos] = sorted[pos - 1u64];
-                shift_right(sorted, slot, pos - 1u64)
-            },
-            _ -> {}
-        }
-    }
-
-    machine insert_all(
-        sorted: @mutable [ValuePiece],
-        pieces: @[ValuePiece],
+    machine copy_pieces(
+        src: @[ValuePiece],
+        dst: @mutable [ValuePiece],
         i: u64
     )
-        requires pieces.length <= sorted.length && i <= pieces.length
-        terminates by pieces.length - i
+        requires src.length <= dst.length && i <= src.length
+        terminates by src.length - i
     {
-        transition i < pieces.length {
+        transition i < src.length {
+            false -> {},
             true -> {
-                let p: ValuePiece = pieces[i];
-                let slot: u64 = find_slot(sorted, 0u64, i, p.value_byte_offset);
-                shift_right(sorted, slot, i);
-                sorted[slot] = p;
-                insert_all(sorted, pieces, i + 1u64)
-            },
-            _ -> {}
+                dst[i] = src[i];
+                copy_pieces(src, dst, i + 1u64)
+            }
+        }
+    }
+
+    machine sift_down_piece(
+        arr: @mutable [ValuePiece],
+        root: u64,
+        end: u64,
+        steps_remaining: u64
+    )
+        requires end <= arr.length && end <= 1073741824u64 && root < end
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 {
+            false -> {},
+            true -> {
+                let left: u64 = root * 2u64 + 1u64;
+                match left < end {
+                    false -> {},
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let best: u64 = match arr[root].value_byte_offset < arr[left].value_byte_offset {
+                            true -> left,
+                            false -> root
+                        };
+                        let best2: u64 = match right < end {
+                            true ->
+                                match arr[best].value_byte_offset < arr[right].value_byte_offset {
+                                    true -> right,
+                                    false -> best
+                                },
+                            false -> best
+                        };
+                        match best2 == root {
+                            true -> {},
+                            false -> {
+                                let tmp: ValuePiece = arr[root];
+                                arr[root] = arr[best2];
+                                arr[best2] = tmp;
+                                sift_down_piece(arr, best2, end, steps_remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine heapify_pieces(
+        arr: @mutable [ValuePiece],
+        count: u64,
+        rem: u64
+    )
+        requires count <= arr.length && count <= 1073741824u64 && rem <= count
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            false -> {},
+            true -> {
+                let idx: u64 = rem - 1u64;
+                sift_down_piece(arr, idx, count, 64u64);
+                heapify_pieces(arr, count, idx)
+            }
+        }
+    }
+
+    machine extract_sorted_pieces(
+        arr: @mutable [ValuePiece],
+        end: u64
+    )
+        requires end <= arr.length && end <= 1073741824u64
+        terminates by end
+    {
+        transition end > 1u64 {
+            false -> {},
+            true -> {
+                let last: u64 = end - 1u64;
+                let top_p: ValuePiece = arr[0u64];
+                arr[0u64] = arr[last];
+                arr[last] = top_p;
+                sift_down_piece(arr, 0u64, last, 64u64);
+                extract_sorted_pieces(arr, last)
+            }
+        }
+    }
+
+    machine heapsort_pieces(
+        arr: @mutable [ValuePiece],
+        count: u64
+    )
+        requires count <= arr.length && count <= 1073741824u64
+    {
+        match count > 1u64 {
+            false -> {},
+            true -> {
+                heapify_pieces(arr, count, count / 2u64);
+                extract_sorted_pieces(arr, count)
+            }
         }
     }
 
