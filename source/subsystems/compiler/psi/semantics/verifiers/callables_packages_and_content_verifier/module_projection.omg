@@ -39,9 +39,9 @@ use {closed_conformances}/closed_conformances.omg;
 use {psi_closed_predicates}/budget.omg as predicate_budget;
 use {psi_closed_predicates}/integer.omg as predicate_integer;
 use {closed_reach}/closed_reach.omg;
-use callables_verifier.omg;
-use packages_and_supply_verifier.omg;
-use membership_and_content_verifier.omg;
+use pillars/callables_verifier.omg;
+use pillars/packages_and_supply_verifier.omg;
+use pillars/membership_and_content_verifier.omg;
 
 public machine init_module_callable_bundle(
     entry_machine_id: u64,
