@@ -240,9 +240,7 @@ machine build_active_case_plans(
     live_len: u64,
     refused_count: u64
 ) -> BuildCasesResult
-    requires variants.length <= 4096u64
     requires all_fields.length <= 1048576u64
-    requires cases_out.length <= 1048576u64
     requires variants.length <= cases_out.length
     requires live_fields_out.length <= 1048576u64
     requires cursor <= variants.length
@@ -250,13 +248,13 @@ machine build_active_case_plans(
     requires refused_count <= cursor
     terminates by variants.length - cursor
 {
-    transition cursor == variants.length {
-        true -> BuildCasesResult {
+    transition cursor < variants.length {
+        false -> BuildCasesResult {
                 err_kind: AC_ERR_NONE,
                 live_field_count: live_len,
                 refused_count: refused_count
             },
-        false -> {
+        true -> {
             let v: SumVariantSpec = variants[cursor];
             let f_start: u64 = v.field_start as u64;
             let f_len: u64 = v.field_len as u64;
@@ -316,9 +314,7 @@ public machine plan_active_cases_dispatch(
     cases_out: @mutable [ActiveCasePlan],
     live_fields_out: @mutable [u32]
 ) -> ActiveCasesPlanResult
-    requires variants.length <= 4096u64
     requires all_fields.length <= 1048576u64
-    requires cases_out.length <= 1048576u64
     requires live_fields_out.length <= 1048576u64
 {
     transition has_lexical_owner {
