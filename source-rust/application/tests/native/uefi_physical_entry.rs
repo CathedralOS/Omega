@@ -413,7 +413,13 @@ terminates?
     // 1. Direct build to PE32+ image.
     let direct_dir = dir.join("direct");
     let direct = omega_cmd(dir)
-        .args(["build", "--target", "uefi_x86_64", "--build-dir"])
+        .args([
+            "build",
+            "--every-validator",
+            "--target",
+            "uefi_x86_64",
+            "--build-dir",
+        ])
         .arg(&direct_dir)
         .arg("build.omg")
         .output()
@@ -825,7 +831,13 @@ terminates?
     // 1. Direct build to PE32+ image using real FunctionFieldBindings.
     let direct_dir = dir.join("direct");
     let direct = omega_cmd(dir)
-        .args(["build", "--target", "uefi_x86_64", "--build-dir"])
+        .args([
+            "build",
+            "--every-validator",
+            "--target",
+            "uefi_x86_64",
+            "--build-dir",
+        ])
         .arg(&direct_dir)
         .arg("build.omg")
         .output()
@@ -917,7 +929,13 @@ terminates?
     // 4. Confirm deterministic PE32+ emission across a fresh direct build.
     let repeat_dir = dir.join("repeat");
     let repeat = omega_cmd(dir)
-        .args(["build", "--target", "uefi_x86_64", "--build-dir"])
+        .args([
+            "build",
+            "--every-validator",
+            "--target",
+            "uefi_x86_64",
+            "--build-dir",
+        ])
         .arg(&repeat_dir)
         .arg("build.omg")
         .output()
@@ -1745,6 +1763,7 @@ public machine efi_main(
     let output = omega_cmd(dir)
         .args([
             "build",
+            "--every-validator",
             "--target",
             "uefi_x86_64",
             "--build-dir",
@@ -1760,10 +1779,32 @@ public machine efi_main(
         String::from_utf8_lossy(&output.stderr),
     );
     let exe = std::fs::read(out_dir.join("omega-program.exe")).unwrap();
-    assert!(
-        exe.starts_with(b"MZ"),
-        "expected PE32+ EFI application output"
-    );
+    check_pe32_plus_efi_image(&exe);
+    for (from, to, expected) in [
+        ("align: 16", "align: 8", "16-byte"),
+        ("fxsave64 @mutable", "fxsave64 @", "fxsave64 requires"),
+        ("fxrstor64 @", "fxrstor64 @write ", "fxrstor64 requires"),
+    ] {
+        write_project(dir, build, &main.replace(from, to));
+        let output = omega_cmd(dir)
+            .args([
+                "build",
+                "--every-validator",
+                "--target",
+                "uefi_x86_64",
+                "--build-dir",
+                "invalid",
+                "build.omg",
+            ])
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && report.contains(expected),
+            "{to}: {report}"
+        );
+        assert!(!dir.join("invalid/omega-program.exe").exists());
+    }
 }
 
 #[test]
@@ -1886,6 +1927,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     let output = omega_cmd(dir)
         .args([
             "build",
+            "--every-validator",
             "--target",
             "uefi_x86_64",
             "--build-dir",

@@ -56,18 +56,12 @@ impl<'request> SideTableAuthoredRequests<'request> {
         let mut row_keys = Vec::with_capacity(requests.len());
         let mut rows = Vec::with_capacity(requests.len());
         for (request_key, request) in requests {
-            let rejoined_span = sources
-                .get(request.source_span.source_id)
-                .and_then(|original| sources.rejoined_source_id(original))
-                .map_or(request.source_span, |source| {
-                    source_text::SourceSpan::new(source, request.source_span.span)
-                });
             let author = resolve_build_author_in_syntax(
                 syntax,
                 dense_index,
                 resolved,
                 sources,
-                rejoined_span,
+                request.source_span,
             )
             .ok_or_else(|| {
                 refusal(
@@ -106,6 +100,11 @@ pub(crate) fn resolve_build_author_in_syntax(
     sources: &crate::source_inputs::SourceMap,
     span: source_text::SourceSpan,
 ) -> Option<SymbolId> {
+    let file = sources.get(span.source_id)?;
+    // Build evaluation and Product checking may number the same source differently.
+    let span = sources.rejoined_source_id(file).map_or(span, |source| {
+        source_text::SourceSpan::new(source, span.span)
+    });
     let file = sources.get(span.source_id)?;
     if file.dependency_scope != source_provenance::DependencyScope::Build {
         return None;

@@ -593,7 +593,22 @@ pub(super) fn collect_machine_refs_in_expr(
     }
     match context.syntax.expressions.expression(expr_handle) {
         ExpressionNode::Call(call) => {
-            if super::super::build_ops::designated_call(context, expr_handle).is_some() {
+            if let Some(operation) = super::super::build_ops::designated_call(context, expr_handle)
+            {
+                if let Some((_, encoder)) =
+                    super::super::build_ops::exclusion_encoder(context, operation)
+                {
+                    // Enum exclusions evaluate their value and call the installed encoder.
+                    symbols.push(encoder);
+                    for &argument in context
+                        .syntax
+                        .expressions
+                        .expression_handles(call.arguments)
+                    {
+                        collect_machine_refs_in_expr(context, argument, symbols);
+                    }
+                    return;
+                }
                 // Designated `Build::*` operations name product declarations as
                 // Build metadata (`scoped_execution.md`); never pull product
                 // machines into Build-time reachability.

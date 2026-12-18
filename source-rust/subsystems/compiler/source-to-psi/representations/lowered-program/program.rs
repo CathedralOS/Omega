@@ -586,6 +586,11 @@ pub struct Elaboration {
 /// Source-free Build selection payload carried from Stage 05 lowering to Stage 07 publication.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoweredBuildSelection {
+    Exclusion {
+        source_span: source_text::SourceSpan,
+        selecting_machine: source_text::SourceSpan,
+        vocabulary: LoweredExclusionVocabulary,
+    },
     /// A typed Product declaration query with no runtime value operands.
     Description {
         operation: language_core::build_operations::BuildOperation,
@@ -616,6 +621,12 @@ pub enum LoweredBuildSelection {
         source_span: source_text::SourceSpan,
         atom: language_core::core_vocabulary::UnsafeAtom,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoweredExclusionVocabulary {
+    CrashCause,
+    PhysicalAuthorityClass,
 }
 
 /// A named Build operand retains each authored component and the application

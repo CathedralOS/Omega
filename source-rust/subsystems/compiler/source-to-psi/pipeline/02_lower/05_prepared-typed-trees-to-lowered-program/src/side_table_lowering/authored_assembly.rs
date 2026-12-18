@@ -1116,6 +1116,58 @@ fn lower_block_instructions(
                     source: instr_source,
                 });
             }
+            AsmInstructionShape::FxState(operation) => {
+                use language_core::ReferenceAccess;
+                let [handle] = operand_handles.as_ref() else {
+                    return Err(reject(
+                        lowerer.machine_id,
+                        instr_source,
+                        format!("{mnemonic} requires one buffer loan"),
+                    ));
+                };
+                let expression = lowerer.lower_expression(*handle)?;
+                let ExpressionKind::Borrow {
+                    place,
+                    access,
+                    window: None,
+                    home: None,
+                } = expression.kind
+                else {
+                    return Err(reject(
+                        lowerer.machine_id,
+                        instr_source,
+                        format!("{mnemonic} requires a borrowed [u8; 512] place"),
+                    ));
+                };
+                let valid_access = if operation.writes_operand() {
+                    matches!(
+                        access,
+                        ReferenceAccess::Mutable | ReferenceAccess::WriteOnly
+                    )
+                } else {
+                    access == ReferenceAccess::Shared
+                };
+                if !valid_access || !assembly_array_matches(lowerer, &place, 512, 8) {
+                    return Err(reject(
+                        lowerer.machine_id,
+                        instr_source,
+                        format!(
+                            "{mnemonic} requires {} [u8; 512]",
+                            if operation.writes_operand() {
+                                "a writable"
+                            } else {
+                                "a shared"
+                            }
+                        ),
+                    ));
+                }
+                out.push(Statement::FxState {
+                    operation,
+                    operand: *place,
+                    access,
+                    source: instr_source,
+                });
+            }
             AsmInstructionShape::PackedInteger(primitive) => {
                 let expected_operands = 1 + primitive.inputs() + primitive.immediates();
                 if operand_handles.len() != expected_operands {
@@ -1225,6 +1277,38 @@ fn lower_block_instructions(
             })?;
     }
     Ok(())
+}
+
+fn assembly_array_matches(
+    lowerer: &BodyLowerer<'_, '_>,
+    place: &Expression,
+    count: u64,
+    bits: u16,
+) -> bool {
+    use crate::body::StorageShape;
+    use terminal_psi::ArrayExtent;
+    let Some(ValueType::Record(record, ..)) = place.result else {
+        return false;
+    };
+    let Some(StorageShape::FixedArray {
+        element,
+        length: ArrayExtent::Literal(length),
+        qualification,
+    }) = lowerer
+        .context
+        .records
+        .get(record)
+        .map(|record| &record.shape)
+    else {
+        return false;
+    };
+    *length == count
+        && qualification.is_none()
+        && matches!(
+            lowerer.context.records.get(*element).map(|record| &record.shape),
+            Some(StorageShape::PrimitiveScalar { scalar_type: ScalarType::Integer(integer), qualification })
+                if qualification.is_none() && Some(*integer) == IntegerType::new(IntegerSign::Unsigned, bits).ok()
+        )
 }
 
 fn emit_arithmetic_flags(
