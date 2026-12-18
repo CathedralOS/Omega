@@ -6,8 +6,6 @@
 
 use lowering/atomics_and_memory64.omg as am;
 use simd/simd_v128.omg as simd;
-use {backend_wasm_emit_and_component_wrap}/emit_and_component_wrap.omg as ecw;
-use {backend_wasm_lower_function_and_coroutine}/lower_function_and_coroutine.omg as lfc;
 
 public const STATE_TAG_OFFSET: u64 = 0u64;
 public const OUTCOME_TAG_OFFSET: u64 = 4u64;
@@ -45,6 +43,11 @@ public const OP_I32_STORE16_TAG: u8 = 44u8;
 public const OP_I32_STORE8_TAG: u8 = 45u8;
 public const OP_I64_STORE_TAG: u8 = 46u8;
 
+// Maximum retained coroutine frame extent with 63 bytes of alignment headroom below u64::MAX.
+public const MAX_CORO_RETAINED_BYTES: u64 = 18446744073709551552u64;
+const MAX_CORO_INPUT_BYTES: u64 = 18446744073709551536u64;
+const MAX_CORO_SLOTS: u64 = 2305843009213693942u64;
+
 public data WorkerCoroutineLayoutPlan [copy] {
     ok: bool;
     arg_offset: u64;
@@ -62,11 +65,16 @@ public data FixedTagField [copy] {
     byte_width: u32;
 }
 
+data StructArgSumResult [copy] {
+    ok: bool;
+    cursor: u64;
+}
+
 machine clamp_min_8(
     raw_bytes: u64
 ) -> u64
-    requires raw_bytes <= 65536u64
-    ensures result >= 8u64 && result <= 65536u64
+    requires raw_bytes <= MAX_CORO_INPUT_BYTES
+    ensures result >= 8u64 && result <= MAX_CORO_INPUT_BYTES
 {
     match raw_bytes >= 8u64 {
         true -> raw_bytes,
@@ -74,25 +82,52 @@ machine clamp_min_8(
     }
 }
 
+machine align_up_8_checked(
+    value: u64
+) -> u64
+    requires value <= MAX_CORO_INPUT_BYTES
+    ensures result >= value && result <= value + 8u64 && result <= MAX_CORO_RETAINED_BYTES
+{
+    let rem: u64 = value & 7u64;
+    match rem == 0u64 {
+        true -> value,
+        false -> value + (8u64 - rem)
+    }
+}
+
+machine align_up_16_checked(
+    value: u64
+) -> u64
+    requires value <= MAX_CORO_INPUT_BYTES
+    ensures result >= value && result <= value + 16u64 && result <= MAX_CORO_RETAINED_BYTES
+{
+    let rem: u64 = value & 15u64;
+    match rem == 0u64 {
+        true -> value,
+        false -> value + (16u64 - rem)
+    }
+}
+
 machine sum_struct_arg_bytes_loop(
     struct_arg_sizes: @[u64],
     arg_index: u64,
     cursor: u64
-) -> u64
-    requires arg_index <= struct_arg_sizes.length && cursor <= 1048576u64
+) -> StructArgSumResult
+    requires arg_index <= struct_arg_sizes.length && cursor <= MAX_CORO_INPUT_BYTES
+    ensures result.cursor <= MAX_CORO_INPUT_BYTES
     terminates by struct_arg_sizes.length - arg_index
 {
     transition arg_index < struct_arg_sizes.length {
-        false -> cursor,
+        false -> StructArgSumResult { ok: true, cursor: cursor },
         _ -> {
             let raw_size: u64 = struct_arg_sizes[arg_index];
-            match raw_size <= 65536u64 {
-                false -> 0xFFFFFFFFu64,
+            match raw_size <= MAX_CORO_INPUT_BYTES {
+                false -> StructArgSumResult { ok: false, cursor: 0u64 },
                 _ -> {
                     let clamped: u64 = clamp_min_8(raw_size);
-                    let aligned_slot: u64 = |lfc|::align_up_8(clamped);
-                    match aligned_slot <= 1048576u64 - cursor {
-                        false -> 0xFFFFFFFFu64,
+                    let aligned_slot: u64 = align_up_8_checked(clamped);
+                    match aligned_slot <= MAX_CORO_INPUT_BYTES - cursor {
+                        false -> StructArgSumResult { ok: false, cursor: 0u64 },
                         _ -> sum_struct_arg_bytes_loop(struct_arg_sizes, arg_index + 1u64, cursor + aligned_slot)
                     }
                 }
@@ -104,7 +139,7 @@ machine sum_struct_arg_bytes_loop(
 /// Computes exact retained-buffer offsets for a worker coroutine frame:
 /// header (96B) -> scalar args (8B each) -> aligned structural args -> result ->
 /// reply area -> spilled locals (8B each) -> 16B-aligned local frame -> 16B-aligned total.
-/// Mirrors `coroutine.rs::lower_worker_coroutine` 1:1.
+/// Mirrors `coroutine.rs::lower_worker_coroutine` 1:1 with checked u64 arithmetic.
 public machine compute_worker_coroutine_layout(
     scalar_arg_count: u64,
     struct_arg_sizes: @[u64],
@@ -125,38 +160,66 @@ public machine compute_worker_coroutine_layout(
         frame_offset: 0u64,
         total_retained_bytes: 0u64
     };
-    match scalar_arg_count <= 4096u64 && sret_size <= 65536u64 && max_reply_bytes <= 65536u64 && extra_local_count <= 4096u64 && frame_size <= 65536u64
-            && result_kind <= CORO_RESULT_STRUCTURAL {
+    match scalar_arg_count <= MAX_CORO_SLOTS && extra_local_count <= MAX_CORO_SLOTS && sret_size <= MAX_CORO_INPUT_BYTES && max_reply_bytes <= MAX_CORO_INPUT_BYTES
+            && frame_size <= MAX_CORO_INPUT_BYTES && result_kind <= CORO_RESULT_STRUCTURAL {
         false -> invalid,
         _ -> {
-            let after_scalars: u64 = CORO_HEADER_BYTES + scalar_arg_count * 8u64;
-            let res_offset: u64 = sum_struct_arg_bytes_loop(struct_arg_sizes, 0u64, after_scalars);
-            match res_offset <= 1048576u64 {
+            let scalar_bytes: u64 = scalar_arg_count * 8u64;
+            match scalar_bytes <= MAX_CORO_INPUT_BYTES - CORO_HEADER_BYTES {
                 false -> invalid,
                 _ -> {
-                    let res_bytes: u64 = match result_kind == CORO_RESULT_UNIT {
-                        true -> 0u64,
-                        _ ->
-                            match result_kind == CORO_RESULT_SCALAR {
-                                true -> 8u64,
-                                _ -> |lfc|::align_up_8(clamp_min_8(sret_size))
+                    let after_scalars: u64 = CORO_HEADER_BYTES + scalar_bytes;
+                    let struct_sum: StructArgSumResult = sum_struct_arg_bytes_loop(struct_arg_sizes, 0u64, after_scalars);
+                    match struct_sum.ok {
+                        false -> invalid,
+                        _ -> {
+                            let res_offset: u64 = struct_sum.cursor;
+                            let res_bytes: u64 = match result_kind == CORO_RESULT_UNIT {
+                                true -> 0u64,
+                                _ ->
+                                    match result_kind == CORO_RESULT_SCALAR {
+                                        true -> 8u64,
+                                        _ -> align_up_8_checked(clamp_min_8(sret_size))
+                                    }
+                            };
+                            let reply_area_bytes: u64 = align_up_8_checked(clamp_min_8(max_reply_bytes));
+                            match res_bytes <= MAX_CORO_INPUT_BYTES - res_offset {
+                                false -> invalid,
+                                _ -> {
+                                    let reply_offset: u64 = res_offset + res_bytes;
+                                    match reply_area_bytes <= MAX_CORO_INPUT_BYTES - reply_offset {
+                                        false -> invalid,
+                                        _ -> {
+                                            let locals_offset: u64 = align_up_8_checked(reply_offset + reply_area_bytes);
+                                            let extra_bytes: u64 = extra_local_count * 8u64;
+                                            match locals_offset <= MAX_CORO_INPUT_BYTES && extra_bytes <= MAX_CORO_INPUT_BYTES - locals_offset {
+                                                false -> invalid,
+                                                _ -> {
+                                                    let frame_offset: u64 = align_up_16_checked(locals_offset + extra_bytes);
+                                                    match frame_offset <= MAX_CORO_INPUT_BYTES && frame_size <= MAX_CORO_INPUT_BYTES - frame_offset {
+                                                        false -> invalid,
+                                                        _ -> {
+                                                            let total_retained_bytes: u64 = align_up_16_checked(frame_offset + frame_size);
+                                                            WorkerCoroutineLayoutPlan {
+                                                                ok: true,
+                                                                arg_offset: CORO_HEADER_BYTES,
+                                                                res_offset: res_offset,
+                                                                res_bytes: res_bytes,
+                                                                reply_offset: reply_offset,
+                                                                reply_area_bytes: reply_area_bytes,
+                                                                locals_offset: locals_offset,
+                                                                frame_offset: frame_offset,
+                                                                total_retained_bytes: total_retained_bytes
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                    };
-                    let reply_offset: u64 = res_offset + res_bytes;
-                    let reply_area_bytes: u64 = |lfc|::align_up_8(clamp_min_8(max_reply_bytes));
-                    let locals_offset: u64 = |lfc|::align_up_8(reply_offset + reply_area_bytes);
-                    let frame_offset: u64 = |ecw|::align_up_16(locals_offset + extra_local_count * 8u64);
-                    let total_retained_bytes: u64 = |ecw|::align_up_16(frame_offset + frame_size);
-                    WorkerCoroutineLayoutPlan {
-                        ok: true,
-                        arg_offset: CORO_HEADER_BYTES,
-                        res_offset: res_offset,
-                        res_bytes: res_bytes,
-                        reply_offset: reply_offset,
-                        reply_area_bytes: reply_area_bytes,
-                        locals_offset: locals_offset,
-                        frame_offset: frame_offset,
-                        total_retained_bytes: total_retained_bytes
+                        }
                     }
                 }
             }

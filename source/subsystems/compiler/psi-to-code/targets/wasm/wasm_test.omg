@@ -1627,9 +1627,29 @@ public machine test_wasm_activation_claim_fixed_tag_and_coro_layout(
     require_ok(plan.reply_offset == 160u64 && plan.reply_area_bytes == 24u64 && plan.locals_offset == 184u64);
     require_ok(plan.frame_offset == 208u64 && plan.total_retained_bytes == 240u64);
 
-    // Negative twin: out-of-range scalar arg count fails closed.
-    let bad_plan: |la|::WorkerCoroutineLayoutPlan = |la|::compute_worker_coroutine_layout(
+    // Large coroutine layout exceeding old 4096/65536/1MiB caps succeeds with exact offsets.
+    let large_structs: [u64; 2] = [1000000u64, 200001u64];
+    let large_plan: |la|::WorkerCoroutineLayoutPlan = |la|::compute_worker_coroutine_layout(
         5000u64,
+        @large_structs[..],
+        |la|::CORO_RESULT_STRUCTURAL,
+        100001u64,
+        100001u64,
+        5000u64,
+        200001u64
+    );
+    // arg_offset = 96; after_scalars = 96 + 40000 = 40096
+    // struct args = 1000000 + align8(200001)=200008 -> res_offset = 1240104
+    // res_bytes = align8(100001)=100008 -> reply_offset = 1340112
+    // reply_area_bytes = align8(100001)=100008 -> locals_offset = 1440120
+    // frame_offset = align16(1440120 + 40000 = 1480120) = 1480128
+    // total_retained_bytes = align16(1480128 + 200001 = 1680129) = 1680144
+    require_ok(large_plan.ok && large_plan.arg_offset == 96u64 && large_plan.res_offset == 1240104u64 && large_plan.res_bytes == 100008u64 && large_plan.reply_offset == 1340112u64
+        && large_plan.reply_area_bytes == 100008u64 && large_plan.locals_offset == 1440120u64 && large_plan.frame_offset == 1480128u64 && large_plan.total_retained_bytes == 1680144u64);
+
+    // Negative twins: true u64 overflow in scalar args, structural args, or frame size fails closed.
+    let ovf_scalars: |la|::WorkerCoroutineLayoutPlan = |la|::compute_worker_coroutine_layout(
+        0x2000000000000000u64,
         @struct_sizes[..],
         |la|::CORO_RESULT_UNIT,
         0u64,
@@ -1637,7 +1657,28 @@ public machine test_wasm_activation_claim_fixed_tag_and_coro_layout(
         0u64,
         0u64
     );
-    require_ok(!bad_plan.ok);
+    require_ok(!ovf_scalars.ok);
+    let ovf_struct_sizes: [u64; 1] = [0xFFFFFFFFFFFFFFFFu64];
+    let ovf_structs: |la|::WorkerCoroutineLayoutPlan = |la|::compute_worker_coroutine_layout(
+        0u64,
+        @ovf_struct_sizes[..],
+        |la|::CORO_RESULT_UNIT,
+        0u64,
+        8u64,
+        0u64,
+        0u64
+    );
+    require_ok(!ovf_structs.ok);
+    let ovf_frame: |la|::WorkerCoroutineLayoutPlan = |la|::compute_worker_coroutine_layout(
+        0u64,
+        @struct_sizes[..],
+        |la|::CORO_RESULT_UNIT,
+        0u64,
+        8u64,
+        0u64,
+        0xFFFFFFFFFFFFFFFFu64
+    );
+    require_ok(!ovf_frame.ok);
 
     // 2. Multi-width fixed tag emission: 5-byte tag splits into 4B + 1B LE stores.
     let tag5: |la|::FixedTagField = |la|::FixedTagField { byte_offset: 16u32, byte_width: 5u32 };
