@@ -8,6 +8,14 @@ public trait BodyObjectPoolsTests {
         crashes? Trap;
 }
 
+public data BodyObjectPoolsTestFn = machine() crashes? Trap;
+
+public machine run_body_object_pools_test<const Test: BodyObjectPoolsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
@@ -507,4 +515,32 @@ public machine test_body_object_pools_entrypoints()
     mutable bad_field: |pfa|::FixedActivationField = good_field;
     bad_field.field_byte_width = 2u64;
     assert_true(!|bopep|::validate_fixed_activation_field_layout(|pfa|::ARCH_AARCH64, bad_field, 16u64));
+}
+
+public machine test_sorted_and_unsorted_function_location_index_lookup()
+    satisfies BodyObjectPoolsTests::run
+    crashes? Trap
+{
+    let dense: [u64; 6] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64];
+    assert_true(|di|::function_machines_sorted(@dense[..]));
+    assert_true(|di|::find_object_function_index(@dense[..], 1u64, true) == 0u64);
+    assert_true(|di|::find_object_function_index(@dense[..], 4u64, true) == 3u64);
+    assert_true(|di|::find_object_function_index(@dense[..], 6u64, true) == 5u64);
+    assert_true(|di|::find_object_function_index(@dense[..], 9u64, true) == 6u64);
+
+    // Sparse sorted with duplicate entry verifies lower-bound first-match semantics.
+    let sparse_sorted: [u64; 7] = [10u64, 20u64, 30u64, 30u64, 50u64, 80u64, 130u64];
+    assert_true(|di|::function_machines_sorted(@sparse_sorted[..]));
+    assert_true(|di|::find_object_function_index(@sparse_sorted[..], 10u64, true) == 0u64);
+    assert_true(|di|::find_object_function_index(@sparse_sorted[..], 30u64, true) == 2u64);
+    assert_true(|di|::find_object_function_index(@sparse_sorted[..], 130u64, true) == 6u64);
+    assert_true(|di|::find_object_function_index(@sparse_sorted[..], 35u64, true) == 7u64);
+    assert_true(|di|::find_object_function_index(@sparse_sorted[..], 0u64, true) == 7u64);
+
+    // Unsorted with duplicate entry verifies linear fallback preserves first-match order.
+    let unsorted: [u64; 5] = [50u64, 20u64, 40u64, 20u64, 10u64];
+    assert_true(!|di|::function_machines_sorted(@unsorted[..]));
+    assert_true(|di|::find_object_function_index(@unsorted[..], 20u64, false) == 1u64);
+    assert_true(|di|::find_object_function_index(@unsorted[..], 10u64, false) == 4u64);
+    assert_true(|di|::find_object_function_index(@unsorted[..], 99u64, false) == 5u64);
 }

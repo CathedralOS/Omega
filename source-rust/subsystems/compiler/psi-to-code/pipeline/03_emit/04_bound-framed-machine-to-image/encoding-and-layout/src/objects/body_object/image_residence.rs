@@ -1,4 +1,4 @@
-use super::{Error, ObjectFunctionLocation, find_object_function};
+use super::{Error, ObjectFunctionLocation, ObjectFunctionLookup};
 use crate::{ObjectPlan, ObjectSymbolHandle, RelocationOrigin, RelocationRecord};
 use machine_code::{ImageAddressFields, PlacedImageAddress};
 pub use published_object::declare_image_residence_symbol as declare_symbol;
@@ -42,13 +42,16 @@ pub fn records(
         return Err(Error::Mismatch("image residence has no object referent"));
     }
     let mut records = Vec::with_capacity(matching_count);
+    let mut function_lookup = ObjectFunctionLookup::new(functions);
     for address in addresses
         .iter()
         .filter(|address| observes_residence(address))
     {
-        let owner = find_object_function(functions, address.machine).ok_or(Error::Mismatch(
-            "image residence observation owner is absent",
-        ))?;
+        let owner = function_lookup
+            .find(address.machine)
+            .ok_or(Error::Mismatch(
+                "image residence observation owner is absent",
+            ))?;
         let ImageAddressFields::X86_64Relative32 { .. } = address.fields else {
             return Err(Error::Unsupported(
                 "image residence requires the UEFI x64 address form",

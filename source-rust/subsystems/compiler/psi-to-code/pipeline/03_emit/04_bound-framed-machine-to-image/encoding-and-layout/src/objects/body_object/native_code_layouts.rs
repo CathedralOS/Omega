@@ -13,85 +13,115 @@ use semantic_vocabulary::MachineId;
 
 const LINEAR_LOOKUP_LIMIT: usize = 8;
 
-fn build_machine_index<T>(
-    items: &[T],
-    machine_of: impl Fn(&T) -> MachineId,
-) -> Vec<(MachineId, usize)> {
-    let mut entries: Vec<(MachineId, usize)> = items
-        .iter()
-        .enumerate()
-        .map(|(item_index, item)| (machine_of(item), item_index))
-        .collect();
-    if entries.len() > 1 && !entries.is_sorted_by_key(|&(machine, _)| machine) {
-        entries.sort_unstable_by_key(|&(machine, _)| machine);
-    }
-    entries
+enum MachineSliceIndex<'a, T> {
+    Direct(&'a [T]),
+    SmallLinear(&'a [T]),
+    Sorted {
+        items: &'a [T],
+        entries: Vec<(MachineId, usize)>,
+    },
 }
 
-fn find_unique_layout<'a>(
-    native_layouts: &'a [NativeCodeLayout],
-    layout_index: Option<&[(MachineId, usize)]>,
-    machine: MachineId,
-) -> Result<&'a NativeCodeLayout, Error> {
-    if let Some(entries) = layout_index {
-        let start = entries.partition_point(|&(candidate, _)| candidate < machine);
-        let Some(&(found_machine, item_index)) = entries.get(start) else {
-            return Err(Error::Mismatch(
-                "native metadata lacks its final code layout",
-            ));
-        };
-        if found_machine != machine {
-            return Err(Error::Mismatch(
-                "native metadata lacks its final code layout",
-            ));
+impl<'a, T> MachineSliceIndex<'a, T> {
+    fn build(items: &'a [T], machine_of: impl Fn(&T) -> MachineId) -> Self {
+        if items.is_sorted_by_key(&machine_of) {
+            return Self::Direct(items);
         }
-        if entries
-            .get(start + 1)
-            .is_some_and(|&(next_machine, _)| next_machine == machine)
-        {
-            return Err(Error::Mismatch(
-                "native metadata has competing final code layouts",
-            ));
+        if items.len() <= LINEAR_LOOKUP_LIMIT {
+            return Self::SmallLinear(items);
         }
-        Ok(&native_layouts[item_index])
-    } else {
-        let mut matching = native_layouts
+        let mut entries: Vec<(MachineId, usize)> = items
             .iter()
-            .filter(|layout| layout.machine == machine);
-        let matched = matching.next().ok_or(Error::Mismatch(
-            "native metadata lacks its final code layout",
-        ))?;
-        if matching.next().is_some() {
-            return Err(Error::Mismatch(
-                "native metadata has competing final code layouts",
-            ));
-        }
-        Ok(matched)
+            .enumerate()
+            .map(|(item_index, item)| (machine_of(item), item_index))
+            .collect();
+        entries.sort_unstable_by_key(|&(machine, item_index)| (machine, item_index));
+        Self::Sorted { items, entries }
     }
-}
 
-fn lookup_function_location<'a, F: AsRef<ObjectFunctionLocation>>(
-    functions: &'a [F],
-    sparse_index: &mut Option<Vec<(MachineId, usize)>>,
-    machine: MachineId,
-) -> Option<&'a ObjectFunctionLocation> {
-    let probe = machine.get().saturating_sub(1) as usize;
-    if let Some(row) = functions.get(probe).map(AsRef::as_ref)
-        && row.machine == machine
-    {
-        return Some(row);
+    fn find_unique(
+        &self,
+        machine: MachineId,
+        machine_of: impl Fn(&T) -> MachineId,
+    ) -> Result<&'a T, Error> {
+        match self {
+            Self::Direct(items) => {
+                let start = items.partition_point(|item| machine_of(item) < machine);
+                let Some(found) = items.get(start) else {
+                    return Err(Error::Mismatch(
+                        "native metadata lacks its final code layout",
+                    ));
+                };
+                if machine_of(found) != machine {
+                    return Err(Error::Mismatch(
+                        "native metadata lacks its final code layout",
+                    ));
+                }
+                if items
+                    .get(start + 1)
+                    .is_some_and(|next| machine_of(next) == machine)
+                {
+                    return Err(Error::Mismatch(
+                        "native metadata has competing final code layouts",
+                    ));
+                }
+                Ok(found)
+            }
+            Self::SmallLinear(items) => {
+                let mut matching = items.iter().filter(|item| machine_of(item) == machine);
+                let matched = matching.next().ok_or(Error::Mismatch(
+                    "native metadata lacks its final code layout",
+                ))?;
+                if matching.next().is_some() {
+                    return Err(Error::Mismatch(
+                        "native metadata has competing final code layouts",
+                    ));
+                }
+                Ok(matched)
+            }
+            Self::Sorted { items, entries } => {
+                let start = entries.partition_point(|&(candidate, _)| candidate < machine);
+                let Some(&(found_machine, item_index)) = entries.get(start) else {
+                    return Err(Error::Mismatch(
+                        "native metadata lacks its final code layout",
+                    ));
+                };
+                if found_machine != machine {
+                    return Err(Error::Mismatch(
+                        "native metadata lacks its final code layout",
+                    ));
+                }
+                if entries
+                    .get(start + 1)
+                    .is_some_and(|&(next_machine, _)| next_machine == machine)
+                {
+                    return Err(Error::Mismatch(
+                        "native metadata has competing final code layouts",
+                    ));
+                }
+                Ok(&items[item_index])
+            }
+        }
     }
-    if functions.len() <= LINEAR_LOOKUP_LIMIT {
-        return functions
-            .iter()
-            .map(AsRef::as_ref)
-            .find(|row| row.machine == machine);
+
+    fn find_first(
+        &self,
+        machine: MachineId,
+        machine_of: impl Fn(&T) -> MachineId,
+    ) -> Option<&'a T> {
+        match self {
+            Self::Direct(items) => {
+                let start = items.partition_point(|item| machine_of(item) < machine);
+                items.get(start).filter(|item| machine_of(item) == machine)
+            }
+            Self::SmallLinear(items) => items.iter().find(|item| machine_of(item) == machine),
+            Self::Sorted { items, entries } => {
+                let start = entries.partition_point(|&(candidate, _)| candidate < machine);
+                let &(found_machine, item_index) = entries.get(start)?;
+                (found_machine == machine).then_some(&items[item_index])
+            }
+        }
     }
-    let entries = sparse_index
-        .get_or_insert_with(|| build_machine_index(functions, |row| row.as_ref().machine));
-    let start = entries.partition_point(|&(candidate, _)| candidate < machine);
-    let &(found_machine, item_index) = entries.get(start)?;
-    (found_machine == machine).then(|| functions[item_index].as_ref())
 }
 
 pub fn place(
@@ -134,8 +164,7 @@ pub fn place(
         .symbols
         .iter()
         .any(|(_, symbol)| symbol.name.starts_with(LAYOUT_SYMBOL_PREFIX));
-    let native_index = (native_layouts.len() > LINEAR_LOOKUP_LIMIT)
-        .then(|| build_machine_index(native_layouts, |layout| layout.machine));
+    let native_index = MachineSliceIndex::build(native_layouts, |layout| layout.machine);
     let mut seen_machines = SeenMachineSet::default();
     let mut layouts: Vec<NativeLayoutObject> = Vec::with_capacity(matched_addresses.len());
     for address in &matched_addresses {
@@ -145,7 +174,7 @@ pub fn place(
         if !seen_machines.insert(machine) {
             continue;
         }
-        let matched = find_unique_layout(native_layouts, native_index.as_deref(), machine)?;
+        let matched = native_index.find_unique(machine, |layout| layout.machine)?;
         let layout = matched.clone();
         let data_offset = data.len();
         let byte_count = 24usize
@@ -220,13 +249,13 @@ pub fn records(
         .map(|descriptor| 2 + descriptor.layout.regions.len())
         .sum();
     let mut rows = Vec::with_capacity(layout_relocation_count + pool.addresses.len());
-    let mut function_index: Option<Vec<(MachineId, usize)>> = None;
+    let mut function_lookup = super::ObjectFunctionLookup::new(functions);
     for descriptor in &pool.layouts {
-        let function =
-            lookup_function_location(functions, &mut function_index, descriptor.layout.machine)
-                .ok_or(Error::Mismatch(
-                    "native descriptor exact function is absent",
-                ))?;
+        let function = function_lookup
+            .find(descriptor.layout.machine)
+            .ok_or(Error::Mismatch(
+                "native descriptor exact function is absent",
+            ))?;
         let function_text_offset =
             u64::try_from(function.text_offset).map_err(|_| Error::Overflow)?;
         let mut data_pointer = |offset, symbol_handle, addend| {
@@ -258,25 +287,16 @@ pub fn records(
             );
         }
     }
-    let layout_index = (pool.layouts.len() > LINEAR_LOOKUP_LIMIT)
-        .then(|| build_machine_index(&pool.layouts, |row| row.layout.machine));
+    let layout_index = MachineSliceIndex::build(&pool.layouts, |row| row.layout.machine);
     for address in &pool.addresses {
         let SelectedImageAddressReference::NativeCodeLayout { machine } = address.reference else {
             return Err(Error::Mismatch("native address names another image object"));
         };
-        let descriptor = if let Some(entries) = layout_index.as_deref() {
-            let start = entries.partition_point(|&(candidate, _)| candidate < machine);
-            entries
-                .get(start)
-                .filter(|&&(found, _)| found == machine)
-                .map(|&(_, item_index)| &pool.layouts[item_index])
-        } else {
-            pool.layouts
-                .iter()
-                .find(|row| row.layout.machine == machine)
-        }
-        .ok_or(Error::Mismatch("native descriptor is absent"))?;
-        let function = lookup_function_location(functions, &mut function_index, address.machine)
+        let descriptor = layout_index
+            .find_first(machine, |row| row.layout.machine)
+            .ok_or(Error::Mismatch("native descriptor is absent"))?;
+        let function = function_lookup
+            .find(address.machine)
             .ok_or(Error::Mismatch("native query owner is absent"))?;
         let origin = RelocationOrigin::SemanticOperation {
             function_symbol_handle: function.symbol,
@@ -401,5 +421,59 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn sorted_place_and_records_use_direct_binary_search_and_reject_duplicates() {
+        let ids: Vec<u64> = (1..=12).map(|k| k * 29).collect();
+        let native_layouts: Vec<NativeCodeLayout> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| NativeCodeLayout {
+                machine: MachineId::new(id).unwrap(),
+                entry_section_offset: (i as u64) * 64,
+                regions: vec![NativeCodeRegion {
+                    section_offset: (i as u64) * 64,
+                    length: 16,
+                }],
+            })
+            .collect();
+        let addresses: Vec<PlacedImageAddress> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| mk_address(id, id, (i as u64) * 8))
+            .collect();
+        let mut object = ObjectPlan::with_capacity(NativeTarget::linux_x64(), 1, ids.len());
+        let mut functions = Vec::new();
+        for (i, &id) in ids.iter().enumerate() {
+            let symbol = object.layout.symbols.insert(SymbolPlan {
+                name: format!("fn_{id}"),
+                section: SymbolSection::Section(SectionKind::Text),
+                offset: i * 64,
+                size: 16,
+                kind: SymbolKind::Function,
+            });
+            functions.push(ObjectFunctionLocation {
+                machine: MachineId::new(id).unwrap(),
+                symbol,
+                text_offset: i * 64,
+                byte_count: 16,
+            });
+        }
+        let mut data = Vec::new();
+        let pool = place(&native_layouts, &addresses, &mut object, &mut data)
+            .unwrap()
+            .unwrap();
+        assert_eq!(pool.layouts.len(), 12);
+        let relocs = records(&pool, &functions).unwrap();
+        // 12 layouts * (2 header + 1 region) = 36 data relocs + 12 address relocs = 48.
+        assert_eq!(relocs.len(), 48);
+
+        // Adjacent duplicate in sorted native_layouts must be rejected on the Direct path.
+        let mut dup_sorted = native_layouts.clone();
+        dup_sorted.insert(4, native_layouts[4].clone());
+        let mut dup_obj = ObjectPlan::with_capacity(NativeTarget::linux_x64(), 1, 1);
+        let mut dup_data = Vec::new();
+        assert!(place(&dup_sorted, &addresses[4..5], &mut dup_obj, &mut dup_data).is_err());
     }
 }
