@@ -994,7 +994,7 @@ machine emit_literal(
     {
         let operand: u32 = match {
             operands[slot] != |lpir|::VALUE_NONE -> operands[slot],
-            zero_omitted -> scalar_zero(tables, resolved, typed, block, variant, slot, program),
+            zero_omitted -> omitted_field(tables, resolved, typed, block, variant, slot, program),
             _ -> |lpir|::VALUE_NONE
         };
         match operand == |lpir|::VALUE_NONE {
@@ -1076,9 +1076,7 @@ machine emit_literal(
         }
     }
 
-    // Never manufacture a borrowed reference, erased proof or qualified value.
-    // A direct built-in integer or bool needs only its typed zero operand.
-    machine scalar_zero(
+    machine omitted_field(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
@@ -1099,16 +1097,17 @@ machine emit_literal(
                 },
             _ -> |decl|::DataField { .. }
         };
-        transition !field.is_erased && slot < typed.sym_types.length {
+        transition !field.is_erased && field.type_reference.generation == tables.text.sources[0].generation && slot < typed.sym_types.length {
             false -> |lpir|::VALUE_NONE,
-            true -> builtin_zero(resolved, typed, field.type_reference, typed.sym_types[slot], block, program)
+            true -> declared_zero(tables, resolved, typed, field.type_reference, typed.sym_types[slot], block, program)
         }
     }
 }
 
-// read/bodies/statements.rs establishes a typed zero for a declaration
-// without an initializer. Only direct builtins can use this scalar path.
-machine builtin_zero(
+// Both local declarations and omitted constructor operands require a
+// zero of the declared type. A carrier alone cannot establish a domain.
+machine declared_zero(
+    tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     reference: |rel|::PageHandle,
@@ -1116,23 +1115,12 @@ machine builtin_zero(
     block: u32,
     program: @mutable |lpir|::LoweredProgram
 ) -> u32 {
-    let handle: u64 = reference.arena_index as u64;
-    transition handle > 0 && handle <= resolved.type_syms.length {
-        false -> |lpir|::VALUE_NONE,
-        true -> {
-            let symbol: u64 = resolved.type_syms[handle - 1] as u64;
-            let builtin: bool = match symbol > 0 {
-                true -> {
-                    let symbol_slot: u64 = symbol - 1;
-                    symbol_slot < resolved.symbol_kind.length && resolved.symbol_kind[symbol_slot] == |rside|::KIND_BUILTIN_TYPE
-                },
-                false -> false
-            };
-            transition builtin {
-                true -> scalar_zero(typed, ty, block, program),
-                false -> |lpir|::VALUE_NONE
-            }
-        }
+    let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+    transition {
+        !can_zero_declaration(tables, resolved, typed, program, reference, ty, tables.type_references.count) -> |lpir|::VALUE_NONE,
+        kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE ->
+            |lpir|::append_inst(program, block, |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL, ty, 0, 0, 0),
+        _ -> scalar_zero(typed, ty, block, program)
     }
 }
 
@@ -1874,14 +1862,7 @@ machine initialize_local(
             && index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
         false -> {},
         true -> {
-            let kind: u8 = |tside|::type_kind(@typed.pool, ty);
-            let eligible: bool = can_zero_local(tables, resolved, typed, program, local.type_reference, ty, tables.type_references.count);
-            let zero: u32 = match {
-                !eligible -> |lpir|::VALUE_NONE,
-                kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE ->
-                    |lpir|::append_inst(program, block, |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL, ty, 0, 0, 0),
-                _ -> scalar_zero(typed, ty, block, program)
-            };
+            let zero: u32 = declared_zero(tables, resolved, typed, local.type_reference, ty, block, program);
             match zero != |lpir|::VALUE_NONE {
                 true -> {
                     let store: u32 = |lpir|::append_inst(program, block, |lpir|::OP_STORE_LOCAL, runtime_carrier(typed, ty), id, zero, 0);
@@ -1900,7 +1881,7 @@ machine initialize_local(
 
 // A constrained element can have the same type ID as its carrier. Walk
 // the declaration and the interned type together down to the actual leaf.
-machine can_zero_local(
+machine can_zero_declaration(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1939,7 +1920,7 @@ machine can_zero_local(
                 |references|::TypeReferenceNode::FixedArray { element_type, length } -> {
                     let extent_ok: bool = matches_extent(length, |tside|::array_length(@typed.pool, ty));
                     transition kind == |tside|::TY_KIND_ARRAY && extent_ok && reference.generation != 0 && element_type.generation == reference.generation {
-                        true -> can_zero_local(tables, resolved, typed, program, element_type, owner, remaining - 1),
+                        true -> can_zero_declaration(tables, resolved, typed, program, element_type, owner, remaining - 1),
                         false -> false
                     }
                 },
