@@ -388,15 +388,36 @@ machine OmegaScalarCompiler::public_type(@mutable self, source: @[u8], index: i3
             _ -> OmegaTypeVisibility::Private
         }
     }
+    // A domain in a public signature is itself part of the interface,
+    // including on scalars and slices that have no linear loan to check.
     machine qualifier(row: OmegaTypeReferenceSyntax) {
         transition self.simple_type_domain(row) >= 0 {
-            true -> loan(row, self.qualified_loan_domain(source, row))
+            true -> domain(row, self.parser.type_domains[row.payload1])
             _ -> OmegaTypeVisibility::UnresolvedDomain
         }
     }
-    machine loan(row: OmegaTypeReferenceSyntax, selected: i32) {
-        transition (selected < 0) || (self.declaration_public(OmegaDeclarationKind::Domain, selected) == 1) {
+    machine domain(row: OmegaTypeReferenceSyntax, term: OmegaTypeDomainSyntax) {
+        transition term.carrier_end {
+            0 -> family(row, term.name, self.resolve_declaration(source, term.name.start, term.name.end, OmegaDeclarationKind::Domain))
+            _ -> domain_visibility(row, self.qualified_loan_domain(source, row))
+        }
+    }
+    machine family(row: OmegaTypeReferenceSyntax, name: OmegaRelativeSpan, selected: i32) {
+        // Built-in word policies can have no declaration in the source set.
+        transition (selected == -1) && (source[name.start] != '|') && (self.word_policy(source, name.start, name.end) > 0) {
             true -> self.public_type(source, row.payload0)
+            _ -> domain_visibility(row, selected)
+        }
+    }
+    machine domain_visibility(row: OmegaTypeReferenceSyntax, selected: i32) {
+        transition selected >= 0 {
+            true -> exposed_domain(row, selected)
+            _ -> OmegaTypeVisibility::UnresolvedDomain
+        }
+    }
+    machine exposed_domain(row: OmegaTypeReferenceSyntax, selected: i32) {
+        transition self.declaration_public(OmegaDeclarationKind::Domain, selected) {
+            1 -> self.public_type(source, row.payload0)
             _ -> OmegaTypeVisibility::Private
         }
     }
@@ -409,7 +430,13 @@ machine OmegaScalarCompiler::public_type(@mutable self, source: @[u8], index: i3
     machine exposure(row: OmegaTypeReferenceSyntax, alias: i32) {
         transition alias >= 0 {
             true -> visibility(self.declaration_public(OmegaDeclarationKind::Alias, alias))
-            _ -> ordinary(row)
+            _ -> missing_alias(row, alias)
+        }
+    }
+    machine missing_alias(row: OmegaTypeReferenceSyntax, alias: i32) {
+        transition alias == -1 {
+            true -> ordinary(row)
+            _ -> OmegaTypeVisibility::Private
         }
     }
     machine ordinary(row: OmegaTypeReferenceSyntax) {

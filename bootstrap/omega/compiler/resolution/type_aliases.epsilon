@@ -135,7 +135,13 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
     machine selection(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax, policy: i32, nominal: i32) {
         transition nominal >= 0 {
             true -> visible(index, row, ref, policy, OmegaDeclarationKind::Data, nominal)
-            _ -> forwarded(index, row, ref, policy, self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Alias))
+            _ -> missing_record(index, row, ref, policy, nominal)
+        }
+    }
+    machine missing_record(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax, policy: i32, nominal: i32) {
+        transition nominal == -1 {
+            true -> forwarded(index, row, ref, policy, self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Alias))
+            _ -> rejected(ref.payload0)
         }
     }
     machine forwarded(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax, policy: i32, alias: i32) {
