@@ -751,8 +751,8 @@ mod tests {
             ),
             (
                 "bootstrap/delta/compiler/implementation/implementation.gamma.sources",
-                152411,
-                "24c1265ff2b8efd3411422dfece327c24e2e3611a6781aabb9cff231545d0ee6",
+                152627,
+                "c44afee27f0128ad9584238132c3620faafa497d00b0ecf7a54bcb43411c439a",
                 Some("bootstrap/delta/compiler/delta_compiler.gamma"),
             ),
             (

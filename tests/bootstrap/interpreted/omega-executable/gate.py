@@ -97,8 +97,8 @@ def main():
     require_identity("Epsilon", epsilon, 647998,
                      "8f2bee6d063bc4a3acd3cb2f4019d674c0617d0ab97ca569cea12092c312cff5")
     delta_compiler = (directory / "delta_compiler.gamma").read_bytes()
-    require_identity("Delta compiler", delta_compiler, 152411,
-                     "24c1265ff2b8efd3411422dfece327c24e2e3611a6781aabb9cff231545d0ee6")
+    require_identity("Delta compiler", delta_compiler, 152627,
+                     "c44afee27f0128ad9584238132c3620faafa497d00b0ecf7a54bcb43411c439a")
     compiler = (directory / "omega_compiler.epsilon").read_bytes()
     require_identity("D", compiler, 4473400, "0690de7c39a0ebed9e66bbe4bda9597a6ce9c5ce2ea7b9aff2834e74f7e4a02c")
     subject = epsilon + adapter
