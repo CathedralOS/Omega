@@ -1166,3 +1166,134 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
         @mutable pending[..]
     ));
 }
+
+machine fill_sum_implications_loop(
+    nodes: @mutable [|ft|::PropNode],
+    fact_nodes: @mutable [u64],
+    arm_index: u64,
+    arm_count: u64
+)
+    requires arm_count <= 200u64
+    requires arm_count * 2u64 <= nodes.length
+    requires arm_count <= fact_nodes.length
+    requires arm_index <= arm_count
+    terminates by arm_count - arm_index
+{
+    match arm_index < arm_count {
+        false -> {},
+        true -> {
+            let premise_idx: u64 = arm_index * 2u64;
+            let imp_idx: u64 = premise_idx + 1u64;
+            match premise_idx < nodes.length && imp_idx < nodes.length {
+                true -> {
+                    nodes[premise_idx] = |ft|::PropNode {
+                        kind: |ft|::PROP_EQUAL,
+                        left: |ft|::ScalarLeaf {
+                            kind: |ft|::LEAF_VALUE,
+                            is_integer: false,
+                            payload: arm_index,
+                            extra: 0u64
+                        },
+                        right: |ft|::ScalarLeaf {
+                            kind: |ft|::LEAF_BOOL,
+                            is_integer: false,
+                            payload: 1u64,
+                            extra: 0u64
+                        },
+                        premise_or_start: 0u64,
+                        conclusion_or_len: 0u64,
+                        complete_visit: true
+                    };
+                    nodes[imp_idx] = |ft|::PropNode {
+                        kind: |ft|::PROP_IMPLICATION,
+                        left: |ft|::ScalarLeaf {
+                            kind: |ft|::LEAF_COMPLEX,
+                            is_integer: false,
+                            payload: 0u64,
+                            extra: 0u64
+                        },
+                        right: |ft|::ScalarLeaf {
+                            kind: |ft|::LEAF_COMPLEX,
+                            is_integer: false,
+                            payload: 0u64,
+                            extra: 0u64
+                        },
+                        premise_or_start: premise_idx,
+                        conclusion_or_len: premise_idx,
+                        complete_visit: true
+                    };
+                },
+                false -> {}
+            };
+            fact_nodes[arm_index] = imp_idx;
+            fill_sum_implications_loop(nodes, fact_nodes, arm_index + 1u64, arm_count)
+        }
+    }
+}
+
+machine fill_bool_slice_loop(
+    buf: @mutable [bool],
+    idx: u64,
+    fill_value: bool
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = fill_value;
+            fill_bool_slice_loop(buf, idx + 1u64, fill_value)
+        }
+    }
+}
+
+public machine test_large_sum_match_implication_filtering_avoids_cubic_cliff()
+    satisfies SearchTests::run
+    crashes? Trap
+{
+    // 200-variant enum transition (`#22971`): arm 0 is active (`v_0 == true`, discharged)
+    // and all 199 sibling arms have unambiguous `v_j == false`, so 199 implications are
+    // skipped in O(1) each and 0 implications are hashed when `has_implication_premise == false`.
+    mutable nodes: [|ft|::PropNode; 400];
+    mutable fact_nodes: [u64; 200];
+    fill_sum_implications_loop(@mutable nodes[..], @mutable fact_nodes[..], 0u64, 200u64);
+
+    mutable discharged: [bool; 200];
+    fill_bool_slice_loop(@mutable discharged[..], 0u64, false);
+    discharged[0u64] = true;
+    mutable bool_known: [bool; 200];
+    fill_bool_slice_loop(@mutable bool_known[..], 0u64, true);
+    mutable bool_value: [bool; 200];
+    fill_bool_slice_loop(@mutable bool_value[..], 0u64, false);
+    bool_value[0u64] = true;
+    mutable kept_facts: [u64; 200];
+
+    let summary: |ft|::FilteredImplicationSummary = |ft|::filter_active_implications(
+        @nodes[..],
+        @fact_nodes[..],
+        @discharged[..],
+        200u64,
+        @bool_known[..],
+        @bool_value[..],
+        false,
+        @mutable kept_facts[..]
+    );
+    assert_true(summary.kept_count == 0u64 && summary.skipped_discharged == 1u64 && summary.skipped_refuted == 199u64 && summary.hashed_implications == 0u64);
+
+    // Negative/preservation twin: when arm 42 is unknown (not yet refuted) and an
+    // implication premise exists, arm 42 is preserved and hashed so unreachable-branch
+    // detection never loses a genuine implication.
+    bool_known[42u64] = false;
+    let preserved: |ft|::FilteredImplicationSummary = |ft|::filter_active_implications(
+        @nodes[..],
+        @fact_nodes[..],
+        @discharged[..],
+        200u64,
+        @bool_known[..],
+        @bool_value[..],
+        true,
+        @mutable kept_facts[..]
+    );
+    assert_true(preserved.kept_count == 1u64 && kept_facts[0u64] == 42u64 && preserved.skipped_refuted == 198u64 && preserved.hashed_implications == 1u64);
+}

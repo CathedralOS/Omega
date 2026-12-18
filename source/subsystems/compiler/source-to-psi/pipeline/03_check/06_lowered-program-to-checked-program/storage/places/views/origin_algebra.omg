@@ -1,0 +1,1012 @@
+// Stage 06 compositional view and loan origin algebra.
+//
+// 1:1 Omega port of:
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/views/origin_algebra.rs
+//
+// Unifies multi-layer record x array x slice x reborrow provenance into normalized
+// `(root_place, root_version, steps, permission)` atoms in a flat `OriginSet`,
+// closed under `origin_project`, `origin_join`, and `origin_call_transfer`, with
+// unified inductive reborrow coverage (`origin_set_covered_by`) and conflict detection
+// (`origin_atoms_conflict`).
+
+public const MAX_U64: u64 = 18446744073709551615u64;
+
+// OriginStep kinds
+public const STEP_FIELD: u64 = 1u64;
+public const STEP_FIXED_INDEX: u64 = 2u64;
+public const STEP_DYNAMIC_INDEX: u64 = 3u64;
+public const STEP_SUBSLICE: u64 = 4u64;
+public const STEP_ALL_ELEMENTS: u64 = 5u64;
+public const STEP_REBORROW: u64 = 6u64;
+
+// OriginPermission levels
+public const PERM_NONE: u64 = 0u64;
+public const PERM_OWNED: u64 = 1u64;
+public const PERM_SHARED: u64 = 2u64;
+public const PERM_MUTABLE: u64 = 3u64;
+public const PERM_WRITE_ONLY: u64 = 4u64;
+
+// Refusal codes
+public const ORIGIN_OK: u64 = 0u64;
+public const ORIGIN_ERR_INVALID_TAG: u64 = 1u64;
+public const ORIGIN_ERR_ACCESS_ESCALATION: u64 = 2u64;
+public const ORIGIN_ERR_STALE_CAPTURE: u64 = 3u64;
+public const ORIGIN_ERR_MISSING_OWNER: u64 = 4u64;
+public const ORIGIN_ERR_BUFFER_OVERFLOW: u64 = 5u64;
+public const ORIGIN_ERR_MISSING_PARAM: u64 = 6u64;
+
+// Conflict codes matching `loans/conflicts.omg`
+public const ORIGIN_CONFLICT_NONE: u64 = 0u64;
+public const ORIGIN_CONFLICT_TWICE_EXCLUSIVE: u64 = 1u64;
+public const ORIGIN_CONFLICT_EXCLUSIVE_AND_SHARED: u64 = 2u64;
+
+public data OriginStep [copy] {
+    kind: u64;
+    // Field id for STEP_FIELD, element index for STEP_FIXED_INDEX,
+    // index value id for STEP_DYNAMIC_INDEX, start offset for STEP_SUBSLICE.
+    selector: u64;
+    // Element count for STEP_SUBSLICE; 0 for other step kinds.
+    extent: u64;
+}
+
+public data OriginAtom [copy] {
+    root_place: u64;
+    root_version: u64;
+    step_start: u64;
+    step_len: u64;
+    permission: u64;
+}
+
+public data OriginSetRange [copy] {
+    atom_start: u64;
+    atom_len: u64;
+}
+
+public data OriginMutationResult [copy] {
+    status: u64;
+    atom_len: u64;
+    step_len: u64;
+}
+
+public machine empty_origin_step(
+) -> OriginStep {
+    OriginStep { kind: 0u64, selector: 0u64, extent: 0u64 }
+}
+
+public machine empty_origin_atom(
+) -> OriginAtom {
+    OriginAtom {
+        root_place: 0u64,
+        root_version: 0u64,
+        step_start: 0u64,
+        step_len: 0u64,
+        permission: PERM_NONE
+    }
+}
+
+public machine step_kind_is_valid(
+    step_kind: u64
+) -> bool {
+    step_kind == STEP_FIELD || step_kind == STEP_FIXED_INDEX || step_kind == STEP_DYNAMIC_INDEX || step_kind == STEP_SUBSLICE || step_kind == STEP_ALL_ELEMENTS
+        || step_kind == STEP_REBORROW
+}
+
+public machine permission_is_valid(
+    permission: u64
+) -> bool {
+    permission == PERM_OWNED || permission == PERM_SHARED || permission == PERM_MUTABLE || permission == PERM_WRITE_ONLY
+}
+
+public machine permission_is_exclusive(
+    permission: u64
+) -> bool {
+    permission == PERM_MUTABLE || permission == PERM_WRITE_ONLY
+}
+
+// Fail-closed permission attenuation check:
+// - Owned covers Owned, Mutable, Shared, WriteOnly.
+// - Mutable covers Mutable, Shared, WriteOnly.
+// - Shared covers Shared (or Mutable/WriteOnly only when `upgrades_shared` is true).
+// - WriteOnly covers WriteOnly only.
+public machine permission_covers(
+    parent_permission: u64,
+    child_permission: u64,
+    upgrades_shared: bool
+) -> bool {
+    match permission_is_valid(parent_permission) && permission_is_valid(child_permission) {
+        false -> false,
+        true ->
+            match parent_permission == PERM_OWNED {
+                true -> true,
+                false ->
+                    match parent_permission == PERM_MUTABLE {
+                        true -> child_permission != PERM_OWNED,
+                        false ->
+                            match parent_permission == PERM_SHARED {
+                                true -> child_permission == PERM_SHARED || (upgrades_shared && child_permission != PERM_OWNED),
+                                false -> parent_permission == PERM_WRITE_ONLY && child_permission == PERM_WRITE_ONLY
+                            }
+                    }
+            }
+    }
+}
+
+// Compute the attenuated permission when projecting with `requested_permission`.
+// Returns PERM_NONE on escalation or invalid tag (fail-closed).
+public machine attenuate_permission(
+    base_permission: u64,
+    requested_permission: u64,
+    upgrades_shared: bool
+) -> u64 {
+    match permission_covers(base_permission, requested_permission, upgrades_shared) {
+        true -> requested_permission,
+        false -> PERM_NONE
+    }
+}
+
+public machine origin_step_equal(
+    left_step: OriginStep,
+    right_step: OriginStep
+) -> bool {
+    left_step.kind == right_step.kind && left_step.selector == right_step.selector && left_step.extent == right_step.extent
+}
+
+// Inductive step coverage: does `parent_step` cover `child_step`?
+public machine origin_step_covered_by(
+    child_step: OriginStep,
+    parent_step: OriginStep
+) -> bool {
+    match step_kind_is_valid(child_step.kind) && step_kind_is_valid(parent_step.kind) {
+        false -> false,
+        true ->
+            match parent_step.kind == STEP_ALL_ELEMENTS {
+                true ->
+                    child_step.kind == STEP_ALL_ELEMENTS || child_step.kind == STEP_FIXED_INDEX || child_step.kind == STEP_DYNAMIC_INDEX || child_step.kind == STEP_SUBSLICE,
+                false ->
+                    match parent_step.kind == STEP_SUBSLICE {
+                        true ->
+                            match child_step.kind == STEP_FIXED_INDEX {
+                                true ->
+                                    parent_step.selector <= MAX_U64 - parent_step.extent && child_step.selector >= parent_step.selector && child_step.selector < parent_step.selector + parent_step.extent,
+                                false ->
+                                    child_step.kind == STEP_SUBSLICE && parent_step.selector <= MAX_U64 - parent_step.extent && child_step.selector <= MAX_U64 - child_step.extent
+                                        && child_step.selector >= parent_step.selector && child_step.selector + child_step.extent <= parent_step.selector + parent_step.extent
+                            },
+                        false -> origin_step_equal(child_step, parent_step)
+                    }
+            }
+    }
+}
+
+// Check whether two individual steps can refer to overlapping storage.
+public machine origin_steps_overlap(
+    left_step: OriginStep,
+    right_step: OriginStep
+) -> bool {
+    match step_kind_is_valid(left_step.kind) && step_kind_is_valid(right_step.kind) {
+        false -> true,
+        true ->
+            match left_step.kind == STEP_FIELD && right_step.kind == STEP_FIELD {
+                true -> left_step.selector == right_step.selector,
+                false ->
+                    match left_step.kind == STEP_FIXED_INDEX && right_step.kind == STEP_FIXED_INDEX {
+                        true -> left_step.selector == right_step.selector,
+                        false ->
+                            match left_step.kind == STEP_SUBSLICE && right_step.kind == STEP_SUBSLICE {
+                                true ->
+                                    match left_step.selector <= MAX_U64 - left_step.extent && right_step.selector <= MAX_U64 - right_step.extent {
+                                        false -> true,
+                                        true ->
+                                            left_step.extent > 0u64 && right_step.extent > 0u64 && left_step.selector < right_step.selector + right_step.extent
+                                                && right_step.selector < left_step.selector + left_step.extent
+                                    },
+                                false ->
+                                    match left_step.kind == STEP_FIXED_INDEX && right_step.kind == STEP_SUBSLICE {
+                                        true ->
+                                            match right_step.selector <= MAX_U64 - right_step.extent {
+                                                false -> true,
+                                                true ->
+                                                    left_step.selector >= right_step.selector && left_step.selector < right_step.selector + right_step.extent
+                                            },
+                                        false ->
+                                            match left_step.kind == STEP_SUBSLICE && right_step.kind == STEP_FIXED_INDEX {
+                                                true ->
+                                                    match left_step.selector <= MAX_U64 - left_step.extent {
+                                                        false -> true,
+                                                        true ->
+                                                            right_step.selector >= left_step.selector && right_step.selector < left_step.selector + left_step.extent
+                                                    },
+                                                false -> true
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine steps_prefix_covered_loop(
+    child_steps: @[OriginStep],
+    child_start: u64,
+    parent_steps: @[OriginStep],
+    parent_start: u64,
+    parent_len: u64,
+    step_index: u64
+) -> bool
+    requires child_start <= child_steps.length
+    requires parent_start <= parent_steps.length
+    requires parent_len <= child_steps.length - child_start
+    requires parent_len <= parent_steps.length - parent_start
+    requires step_index <= parent_len
+    terminates by parent_len - step_index
+{
+    match step_index < parent_len {
+        false -> true,
+        true ->
+            match origin_step_covered_by(child_steps[child_start + step_index], parent_steps[parent_start + step_index]) {
+                false -> false,
+                true -> steps_prefix_covered_loop(child_steps, child_start, parent_steps, parent_start, parent_len, step_index + 1u64)
+            }
+    }
+}
+
+machine steps_exact_equal_loop(
+    left_steps: @[OriginStep],
+    left_start: u64,
+    right_steps: @[OriginStep],
+    right_start: u64,
+    step_len: u64,
+    step_index: u64
+) -> bool
+    requires left_start <= left_steps.length
+    requires right_start <= right_steps.length
+    requires step_len <= left_steps.length - left_start
+    requires step_len <= right_steps.length - right_start
+    requires step_index <= step_len
+    terminates by step_len - step_index
+{
+    match step_index < step_len {
+        false -> true,
+        true ->
+            match origin_step_equal(left_steps[left_start + step_index], right_steps[right_start + step_index]) {
+                false -> false,
+                true -> steps_exact_equal_loop(left_steps, left_start, right_steps, right_start, step_len, step_index + 1u64)
+            }
+    }
+}
+
+public machine origin_atom_equal(
+    left_atom: OriginAtom,
+    left_steps: @[OriginStep],
+    right_atom: OriginAtom,
+    right_steps: @[OriginStep]
+) -> bool {
+    let headers_match: bool = left_atom.root_place == right_atom.root_place && left_atom.root_version == right_atom.root_version && left_atom.step_len == right_atom.step_len
+        && left_atom.permission == right_atom.permission;
+    match headers_match {
+        false -> false,
+        true ->
+            match left_atom.step_start <= left_steps.length && left_atom.step_len <= left_steps.length - left_atom.step_start && right_atom.step_start <= right_steps.length
+                    && right_atom.step_len <= right_steps.length - right_atom.step_start {
+                false -> false,
+                true -> steps_exact_equal_loop(left_steps, left_atom.step_start, right_steps, right_atom.step_start, left_atom.step_len, 0u64)
+            }
+    }
+}
+
+// Unified inductive reborrow coverage for a single atom (`OriginAtom::covered_by`):
+// - Requires identical root_place and root_version (refuses stale captures).
+// - Requires permission attenuation (`permission_covers`).
+// - Requires `child.step_len >= parent.step_len` and every prefix step `0..parent.step_len`
+//   to be inductively covered (`origin_step_covered_by`), allowing child to extend the
+//   projection through further fields, indices, subslices, or reborrows.
+public machine origin_atom_covered_by(
+    child_atom: OriginAtom,
+    child_steps: @[OriginStep],
+    parent_atom: OriginAtom,
+    parent_steps: @[OriginStep],
+    upgrades_shared: bool
+) -> u64 {
+    match child_atom.root_place != parent_atom.root_place {
+        true -> ORIGIN_ERR_MISSING_OWNER,
+        false ->
+            match child_atom.root_version != parent_atom.root_version {
+                true -> ORIGIN_ERR_STALE_CAPTURE,
+                false ->
+                    match !permission_covers(parent_atom.permission, child_atom.permission, upgrades_shared) {
+                        true -> ORIGIN_ERR_ACCESS_ESCALATION,
+                        false ->
+                            match child_atom.step_len < parent_atom.step_len {
+                                true -> ORIGIN_ERR_MISSING_OWNER,
+                                false ->
+                                    match child_atom.step_start <= child_steps.length && child_atom.step_len <= child_steps.length - child_atom.step_start
+                                            && parent_atom.step_len <= child_steps.length - child_atom.step_start && parent_atom.step_start <= parent_steps.length
+                                            && parent_atom.step_len <= parent_steps.length - parent_atom.step_start {
+                                        false -> ORIGIN_ERR_INVALID_TAG,
+                                        true ->
+                                            match steps_prefix_covered_loop(
+                                                    child_steps,
+                                                    child_atom.step_start,
+                                                    parent_steps,
+                                                    parent_atom.step_start,
+                                                    parent_atom.step_len,
+                                                    0u64
+                                                ) {
+                                                true -> ORIGIN_OK,
+                                                false -> ORIGIN_ERR_MISSING_OWNER
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine find_covering_parent_loop(
+    child_atom: OriginAtom,
+    child_steps: @[OriginStep],
+    parent_atoms: @[OriginAtom],
+    parent_count: u64,
+    parent_steps: @[OriginStep],
+    parent_index: u64,
+    upgrades_shared: bool,
+    best_error: u64
+) -> u64
+    requires parent_count <= parent_atoms.length
+    requires parent_index <= parent_count
+    terminates by parent_count - parent_index
+{
+    match parent_index < parent_count {
+        false -> best_error,
+        true -> {
+            let status: u64 = origin_atom_covered_by(child_atom, child_steps, parent_atoms[parent_index], parent_steps, upgrades_shared);
+            match status == ORIGIN_OK {
+                true -> ORIGIN_OK,
+                false -> {
+                    // Prioritize specific refusals (stale capture, access escalation) over generic missing owner.
+                    let next_error: u64 = match best_error == ORIGIN_ERR_MISSING_OWNER && status != ORIGIN_ERR_MISSING_OWNER {
+                        true -> status,
+                        false -> best_error
+                    };
+                    find_covering_parent_loop(
+                        child_atom,
+                        child_steps,
+                        parent_atoms,
+                        parent_count,
+                        parent_steps,
+                        parent_index + 1u64,
+                        upgrades_shared,
+                        next_error
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine all_children_covered_loop(
+    child_atoms: @[OriginAtom],
+    child_count: u64,
+    child_steps: @[OriginStep],
+    parent_atoms: @[OriginAtom],
+    parent_count: u64,
+    parent_steps: @[OriginStep],
+    child_index: u64,
+    upgrades_shared: bool
+) -> u64
+    requires child_count <= child_atoms.length
+    requires parent_count <= parent_atoms.length
+    requires child_index <= child_count
+    terminates by child_count - child_index
+{
+    match child_index < child_count {
+        false -> ORIGIN_OK,
+        true -> {
+            let cover_status: u64 = find_covering_parent_loop(
+                child_atoms[child_index],
+                child_steps,
+                parent_atoms,
+                parent_count,
+                parent_steps,
+                0u64,
+                upgrades_shared,
+                ORIGIN_ERR_MISSING_OWNER
+            );
+            match cover_status == ORIGIN_OK {
+                false -> cover_status,
+                true ->
+                    all_children_covered_loop(
+                        child_atoms,
+                        child_count,
+                        child_steps,
+                        parent_atoms,
+                        parent_count,
+                        parent_steps,
+                        child_index + 1u64,
+                        upgrades_shared
+                    )
+            }
+        }
+    }
+}
+
+// Unified set-level reborrow coverage (`OriginSet::covered_by`):
+// Fails closed if child set or parent set is empty, or if any child atom lacks a covering parent.
+public machine origin_set_covered_by(
+    child_atoms: @[OriginAtom],
+    child_count: u64,
+    child_steps: @[OriginStep],
+    parent_atoms: @[OriginAtom],
+    parent_count: u64,
+    parent_steps: @[OriginStep],
+    upgrades_shared: bool
+) -> u64
+    requires child_count <= child_atoms.length
+    requires parent_count <= parent_atoms.length
+{
+    match child_count == 0u64 || parent_count == 0u64 {
+        true -> ORIGIN_ERR_MISSING_OWNER,
+        false -> all_children_covered_loop(child_atoms, child_count, child_steps, parent_atoms, parent_count, parent_steps, 0u64, upgrades_shared)
+    }
+}
+
+machine steps_overlap_loop(
+    left_steps: @[OriginStep],
+    left_start: u64,
+    right_steps: @[OriginStep],
+    right_start: u64,
+    common_len: u64,
+    step_index: u64
+) -> bool
+    requires left_start <= left_steps.length
+    requires right_start <= right_steps.length
+    requires common_len <= left_steps.length - left_start
+    requires common_len <= right_steps.length - right_start
+    requires step_index <= common_len
+    terminates by common_len - step_index
+{
+    match step_index < common_len {
+        false -> true,
+        true ->
+            match origin_steps_overlap(left_steps[left_start + step_index], right_steps[right_start + step_index]) {
+                false -> false,
+                true -> steps_overlap_loop(left_steps, left_start, right_steps, right_start, common_len, step_index + 1u64)
+            }
+    }
+}
+
+// Unified conflict check between two compositional origin atoms.
+public machine origin_atoms_conflict(
+    left_atom: OriginAtom,
+    left_steps: @[OriginStep],
+    right_atom: OriginAtom,
+    right_steps: @[OriginStep]
+) -> u64 {
+    let left_exclusive: bool = permission_is_exclusive(left_atom.permission);
+    let right_exclusive: bool = permission_is_exclusive(right_atom.permission);
+    match !left_exclusive && !right_exclusive {
+        true -> ORIGIN_CONFLICT_NONE,
+        false ->
+            match left_atom.root_place != right_atom.root_place {
+                true -> ORIGIN_CONFLICT_NONE,
+                false -> {
+                    let common_len: u64 = match left_atom.step_len <= right_atom.step_len {
+                        true -> left_atom.step_len,
+                        false -> right_atom.step_len
+                    };
+                    let bounds_ok: bool = left_atom.step_start <= left_steps.length && common_len <= left_steps.length - left_atom.step_start
+                        && right_atom.step_start <= right_steps.length && common_len <= right_steps.length - right_atom.step_start;
+                    let overlaps: bool = match bounds_ok {
+                        false -> true,
+                        true -> steps_overlap_loop(left_steps, left_atom.step_start, right_steps, right_atom.step_start, common_len, 0u64)
+                    };
+                    match overlaps {
+                        false -> ORIGIN_CONFLICT_NONE,
+                        true ->
+                            match left_exclusive && right_exclusive {
+                                true -> ORIGIN_CONFLICT_TWICE_EXCLUSIVE,
+                                false -> ORIGIN_CONFLICT_EXCLUSIVE_AND_SHARED
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine copy_steps_loop(
+    source_steps: @[OriginStep],
+    source_start: u64,
+    step_count: u64,
+    step_index: u64,
+    dest_steps: @mutable [OriginStep],
+    dest_start: u64
+)
+    requires source_start <= source_steps.length
+    requires step_count <= source_steps.length - source_start
+    requires dest_start <= dest_steps.length
+    requires step_count <= dest_steps.length - dest_start
+    requires step_index <= step_count
+    terminates by step_count - step_index
+{
+    match step_index < step_count {
+        false -> {},
+        true -> {
+            dest_steps[dest_start + step_index] = source_steps[source_start + step_index];
+            copy_steps_loop(source_steps, source_start, step_count, step_index + 1u64, dest_steps, dest_start)
+        }
+    }
+}
+
+machine atom_exists_in_range_loop(
+    candidate: OriginAtom,
+    candidate_steps: @[OriginStep],
+    out_atoms: @[OriginAtom],
+    out_count: u64,
+    out_steps: @[OriginStep],
+    scan_index: u64
+) -> bool
+    requires out_count <= out_atoms.length
+    requires scan_index <= out_count
+    terminates by out_count - scan_index
+{
+    match scan_index < out_count {
+        false -> false,
+        true ->
+            match origin_atom_equal(candidate, candidate_steps, out_atoms[scan_index], out_steps) {
+                true -> true,
+                false -> atom_exists_in_range_loop(candidate, candidate_steps, out_atoms, out_count, out_steps, scan_index + 1u64)
+            }
+    }
+}
+
+machine last_step_is_reborrow(
+    steps: @[OriginStep],
+    step_start: u64,
+    step_len: u64
+) -> bool
+    requires step_start <= steps.length
+    requires step_len <= steps.length - step_start
+{
+    match step_len > 0u64 {
+        false -> false,
+        true -> {
+            let last_offset: u64 = step_len - 1u64;
+            match last_offset < steps.length - step_start {
+                true -> steps[step_start + last_offset].kind == STEP_REBORROW,
+                false -> false
+            }
+        }
+    }
+}
+
+machine origin_project_loop(
+    source_atoms: @[OriginAtom],
+    source_count: u64,
+    source_steps: @[OriginStep],
+    atom_index: u64,
+    projected_step: OriginStep,
+    requested_permission: u64,
+    upgrades_shared: bool,
+    out_atoms: @mutable [OriginAtom],
+    out_atom_count: u64,
+    out_steps: @mutable [OriginStep],
+    out_step_count: u64
+) -> OriginMutationResult
+    requires source_count <= source_atoms.length
+    requires atom_index <= source_count
+    requires out_atom_count <= out_atoms.length
+    requires out_step_count <= out_steps.length
+    terminates by source_count - atom_index
+{
+    match atom_index < source_count {
+        false -> OriginMutationResult {
+                status: ORIGIN_OK,
+                atom_len: out_atom_count,
+                step_len: out_step_count
+            },
+        true -> {
+            let source_atom: OriginAtom = source_atoms[atom_index];
+            let next_permission: u64 = attenuate_permission(source_atom.permission, requested_permission, upgrades_shared);
+            match next_permission == PERM_NONE {
+                true -> OriginMutationResult {
+                        status: ORIGIN_ERR_ACCESS_ESCALATION,
+                        atom_len: out_atom_count,
+                        step_len: out_step_count
+                    },
+                false ->
+                    match source_atom.step_start <= source_steps.length && source_atom.step_len <= source_steps.length - source_atom.step_start {
+                        false -> OriginMutationResult {
+                                status: ORIGIN_ERR_INVALID_TAG,
+                                atom_len: out_atom_count,
+                                step_len: out_step_count
+                            },
+                        true -> {
+                            // Normalize consecutive Reborrow steps into one step.
+                            let skip_redundant_reborrow: bool = projected_step.kind == STEP_REBORROW && last_step_is_reborrow(
+                                source_steps,
+                                source_atom.step_start,
+                                source_atom.step_len
+                            );
+                            let extra_step: u64 = match skip_redundant_reborrow {
+                                true -> 0u64,
+                                false -> 1u64
+                            };
+                            let needed_steps: u64 = match source_atom.step_len <= MAX_U64 - extra_step {
+                                true -> source_atom.step_len + extra_step,
+                                false -> MAX_U64
+                            };
+                            match out_atom_count < out_atoms.length && needed_steps <= out_steps.length - out_step_count && source_atom.step_len <= out_steps.length - out_step_count {
+                                false -> OriginMutationResult {
+                                        status: ORIGIN_ERR_BUFFER_OVERFLOW,
+                                        atom_len: out_atom_count,
+                                        step_len: out_step_count
+                                    },
+                                true -> {
+                                    copy_steps_loop(source_steps, source_atom.step_start, source_atom.step_len, 0u64, out_steps, out_step_count);
+                                    match !skip_redundant_reborrow && out_step_count + source_atom.step_len < out_steps.length {
+                                        true -> {
+                                            out_steps[out_step_count + source_atom.step_len] = projected_step;
+                                        },
+                                        false -> {}
+                                    };
+                                    out_atoms[out_atom_count] = OriginAtom {
+                                        root_place: source_atom.root_place,
+                                        root_version: source_atom.root_version,
+                                        step_start: out_step_count,
+                                        step_len: needed_steps,
+                                        permission: next_permission
+                                    };
+                                    origin_project_loop(
+                                        source_atoms,
+                                        source_count,
+                                        source_steps,
+                                        atom_index + 1u64,
+                                        projected_step,
+                                        requested_permission,
+                                        upgrades_shared,
+                                        out_atoms,
+                                        out_atom_count + 1u64,
+                                        out_steps,
+                                        out_step_count + needed_steps
+                                    )
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Closure under projection: appends `projected_step` to every atom in the source set
+// and attenuates permission to `requested_permission`.
+public machine origin_project(
+    source_atoms: @[OriginAtom],
+    source_count: u64,
+    source_steps: @[OriginStep],
+    projected_step: OriginStep,
+    requested_permission: u64,
+    upgrades_shared: bool,
+    out_atoms: @mutable [OriginAtom],
+    out_steps: @mutable [OriginStep]
+) -> OriginMutationResult
+    requires source_count <= source_atoms.length
+{
+    match step_kind_is_valid(projected_step.kind) && permission_is_valid(requested_permission) {
+        false -> OriginMutationResult {
+                status: ORIGIN_ERR_INVALID_TAG,
+                atom_len: 0u64,
+                step_len: 0u64
+            },
+        true ->
+            match source_count == 0u64 {
+                true -> OriginMutationResult {
+                        status: ORIGIN_ERR_MISSING_OWNER,
+                        atom_len: 0u64,
+                        step_len: 0u64
+                    },
+                false ->
+                    origin_project_loop(
+                        source_atoms,
+                        source_count,
+                        source_steps,
+                        0u64,
+                        projected_step,
+                        requested_permission,
+                        upgrades_shared,
+                        out_atoms,
+                        0u64,
+                        out_steps,
+                        0u64
+                    )
+            }
+    }
+}
+
+machine origin_append_unique_loop(
+    source_atoms: @[OriginAtom],
+    source_count: u64,
+    source_steps: @[OriginStep],
+    atom_index: u64,
+    out_atoms: @mutable [OriginAtom],
+    out_atom_count: u64,
+    out_steps: @mutable [OriginStep],
+    out_step_count: u64
+) -> OriginMutationResult
+    requires source_count <= source_atoms.length
+    requires atom_index <= source_count
+    requires out_atom_count <= out_atoms.length
+    requires out_step_count <= out_steps.length
+    terminates by source_count - atom_index
+{
+    match atom_index < source_count {
+        false -> OriginMutationResult {
+                status: ORIGIN_OK,
+                atom_len: out_atom_count,
+                step_len: out_step_count
+            },
+        true -> {
+            let candidate: OriginAtom = source_atoms[atom_index];
+            let duplicate: bool = atom_exists_in_range_loop(candidate, source_steps, @out_atoms[..], out_atom_count, @out_steps[..], 0u64);
+            match duplicate {
+                true ->
+                    origin_append_unique_loop(source_atoms, source_count, source_steps, atom_index + 1u64, out_atoms, out_atom_count, out_steps, out_step_count),
+                false ->
+                    match candidate.step_start <= source_steps.length && candidate.step_len <= source_steps.length - candidate.step_start {
+                        false -> OriginMutationResult {
+                                status: ORIGIN_ERR_INVALID_TAG,
+                                atom_len: out_atom_count,
+                                step_len: out_step_count
+                            },
+                        true ->
+                            match out_atom_count < out_atoms.length && candidate.step_len <= out_steps.length - out_step_count {
+                                false -> OriginMutationResult {
+                                        status: ORIGIN_ERR_BUFFER_OVERFLOW,
+                                        atom_len: out_atom_count,
+                                        step_len: out_step_count
+                                    },
+                                true -> {
+                                    copy_steps_loop(source_steps, candidate.step_start, candidate.step_len, 0u64, out_steps, out_step_count);
+                                    out_atoms[out_atom_count] = OriginAtom {
+                                        root_place: candidate.root_place,
+                                        root_version: candidate.root_version,
+                                        step_start: out_step_count,
+                                        step_len: candidate.step_len,
+                                        permission: candidate.permission
+                                    };
+                                    origin_append_unique_loop(
+                                        source_atoms,
+                                        source_count,
+                                        source_steps,
+                                        atom_index + 1u64,
+                                        out_atoms,
+                                        out_atom_count + 1u64,
+                                        out_steps,
+                                        out_step_count + candidate.step_len
+                                    )
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Closure under branch join: unions two OriginSets into a deduplicated OriginSet.
+public machine origin_join(
+    left_atoms: @[OriginAtom],
+    left_count: u64,
+    left_steps: @[OriginStep],
+    right_atoms: @[OriginAtom],
+    right_count: u64,
+    right_steps: @[OriginStep],
+    out_atoms: @mutable [OriginAtom],
+    out_steps: @mutable [OriginStep]
+) -> OriginMutationResult
+    requires left_count <= left_atoms.length
+    requires right_count <= right_atoms.length
+{
+    let after_left: OriginMutationResult = origin_append_unique_loop(left_atoms, left_count, left_steps, 0u64, out_atoms, 0u64, out_steps, 0u64);
+    match after_left.status == ORIGIN_OK && after_left.atom_len <= out_atoms.length && after_left.step_len <= out_steps.length {
+        false -> after_left,
+        true -> origin_append_unique_loop(right_atoms, right_count, right_steps, 0u64, out_atoms, after_left.atom_len, out_steps, after_left.step_len)
+    }
+}
+
+machine transfer_single_callee_atom_loop(
+    callee_atom: OriginAtom,
+    callee_steps: @[OriginStep],
+    arg_atoms: @[OriginAtom],
+    arg_start: u64,
+    arg_len: u64,
+    arg_steps: @[OriginStep],
+    arg_offset: u64,
+    out_atoms: @mutable [OriginAtom],
+    out_atom_count: u64,
+    out_steps: @mutable [OriginStep],
+    out_step_count: u64
+) -> OriginMutationResult
+    requires arg_start <= arg_atoms.length
+    requires arg_len <= arg_atoms.length - arg_start
+    requires arg_offset <= arg_len
+    requires out_atom_count <= out_atoms.length
+    requires out_step_count <= out_steps.length
+    terminates by arg_len - arg_offset
+{
+    match arg_offset < arg_len {
+        false -> OriginMutationResult {
+                status: ORIGIN_OK,
+                atom_len: out_atom_count,
+                step_len: out_step_count
+            },
+        true -> {
+            let caller_atom: OriginAtom = arg_atoms[arg_start + arg_offset];
+            let composed_permission: u64 = attenuate_permission(caller_atom.permission, callee_atom.permission, false);
+            match composed_permission == PERM_NONE {
+                true -> OriginMutationResult {
+                        status: ORIGIN_ERR_ACCESS_ESCALATION,
+                        atom_len: out_atom_count,
+                        step_len: out_step_count
+                    },
+                false ->
+                    match caller_atom.step_start <= arg_steps.length && caller_atom.step_len <= arg_steps.length - caller_atom.step_start && callee_atom.step_start <= callee_steps.length
+                            && callee_atom.step_len <= callee_steps.length - callee_atom.step_start {
+                        false -> OriginMutationResult {
+                                status: ORIGIN_ERR_INVALID_TAG,
+                                atom_len: out_atom_count,
+                                step_len: out_step_count
+                            },
+                        true ->
+                            match caller_atom.step_len <= MAX_U64 - callee_atom.step_len {
+                                false -> OriginMutationResult {
+                                        status: ORIGIN_ERR_BUFFER_OVERFLOW,
+                                        atom_len: out_atom_count,
+                                        step_len: out_step_count
+                                    },
+                                true -> {
+                                    let total_steps: u64 = caller_atom.step_len + callee_atom.step_len;
+                                    match out_atom_count < out_atoms.length && total_steps <= out_steps.length - out_step_count && caller_atom.step_len <= out_steps.length - out_step_count {
+                                        false -> OriginMutationResult {
+                                                status: ORIGIN_ERR_BUFFER_OVERFLOW,
+                                                atom_len: out_atom_count,
+                                                step_len: out_step_count
+                                            },
+                                        true -> {
+                                            let callee_dest_start: u64 = out_step_count + caller_atom.step_len;
+                                            copy_steps_loop(arg_steps, caller_atom.step_start, caller_atom.step_len, 0u64, out_steps, out_step_count);
+                                            copy_steps_loop(callee_steps, callee_atom.step_start, callee_atom.step_len, 0u64, out_steps, callee_dest_start);
+                                            out_atoms[out_atom_count] = OriginAtom {
+                                                root_place: caller_atom.root_place,
+                                                root_version: caller_atom.root_version,
+                                                step_start: out_step_count,
+                                                step_len: total_steps,
+                                                permission: composed_permission
+                                            };
+                                            transfer_single_callee_atom_loop(
+                                                callee_atom,
+                                                callee_steps,
+                                                arg_atoms,
+                                                arg_start,
+                                                arg_len,
+                                                arg_steps,
+                                                arg_offset + 1u64,
+                                                out_atoms,
+                                                out_atom_count + 1u64,
+                                                out_steps,
+                                                out_step_count + total_steps
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine origin_call_transfer_loop(
+    callee_atoms: @[OriginAtom],
+    callee_count: u64,
+    callee_steps: @[OriginStep],
+    callee_index: u64,
+    arg_ranges: @[OriginSetRange],
+    arg_atoms: @[OriginAtom],
+    arg_steps: @[OriginStep],
+    out_atoms: @mutable [OriginAtom],
+    out_atom_count: u64,
+    out_steps: @mutable [OriginStep],
+    out_step_count: u64
+) -> OriginMutationResult
+    requires callee_count <= callee_atoms.length
+    requires callee_index <= callee_count
+    requires out_atom_count <= out_atoms.length
+    requires out_step_count <= out_steps.length
+    terminates by callee_count - callee_index
+{
+    match callee_index < callee_count {
+        false -> OriginMutationResult {
+                status: ORIGIN_OK,
+                atom_len: out_atom_count,
+                step_len: out_step_count
+            },
+        true -> {
+            let callee_atom: OriginAtom = callee_atoms[callee_index];
+            // Callee return atoms identify the formal parameter slot via `root_place`.
+            match callee_atom.root_place < arg_ranges.length {
+                false -> OriginMutationResult {
+                        status: ORIGIN_ERR_MISSING_PARAM,
+                        atom_len: out_atom_count,
+                        step_len: out_step_count
+                    },
+                true -> {
+                    let arg_range: OriginSetRange = arg_ranges[callee_atom.root_place];
+                    match arg_range.atom_len > 0u64 && arg_range.atom_start <= arg_atoms.length && arg_range.atom_len <= arg_atoms.length - arg_range.atom_start {
+                        false -> OriginMutationResult {
+                                status: ORIGIN_ERR_MISSING_OWNER,
+                                atom_len: out_atom_count,
+                                step_len: out_step_count
+                            },
+                        true -> {
+                            let step_result: OriginMutationResult = transfer_single_callee_atom_loop(
+                                callee_atom,
+                                callee_steps,
+                                arg_atoms,
+                                arg_range.atom_start,
+                                arg_range.atom_len,
+                                arg_steps,
+                                0u64,
+                                out_atoms,
+                                out_atom_count,
+                                out_steps,
+                                out_step_count
+                            );
+                            match step_result.status == ORIGIN_OK && step_result.atom_len <= out_atoms.length && step_result.step_len <= out_steps.length {
+                                false -> step_result,
+                                true ->
+                                    origin_call_transfer_loop(
+                                        callee_atoms,
+                                        callee_count,
+                                        callee_steps,
+                                        callee_index + 1u64,
+                                        arg_ranges,
+                                        arg_atoms,
+                                        arg_steps,
+                                        out_atoms,
+                                        step_result.atom_len,
+                                        out_steps,
+                                        step_result.step_len
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Closure under call transfer: substitutes each callee return atom's formal parameter
+// slot (`callee_atom.root_place`) with the caller argument's `OriginSet`, composing
+// caller prefix steps with callee suffix steps and attenuating permissions.
+public machine origin_call_transfer(
+    callee_atoms: @[OriginAtom],
+    callee_count: u64,
+    callee_steps: @[OriginStep],
+    arg_ranges: @[OriginSetRange],
+    arg_atoms: @[OriginAtom],
+    arg_steps: @[OriginStep],
+    out_atoms: @mutable [OriginAtom],
+    out_steps: @mutable [OriginStep]
+) -> OriginMutationResult
+    requires callee_count <= callee_atoms.length
+{
+    match callee_count == 0u64 {
+        true -> OriginMutationResult {
+                status: ORIGIN_ERR_MISSING_OWNER,
+                atom_len: 0u64,
+                step_len: 0u64
+            },
+        false -> origin_call_transfer_loop(callee_atoms, callee_count, callee_steps, 0u64, arg_ranges, arg_atoms, arg_steps, out_atoms, 0u64, out_steps, 0u64)
+    }
+}
