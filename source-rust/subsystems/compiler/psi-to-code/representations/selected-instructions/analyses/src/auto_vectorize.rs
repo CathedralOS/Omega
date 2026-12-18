@@ -3339,6 +3339,10 @@ fn transform_loop(
                 successor: op_cont_edge(scalar_header_id),
             },
         });
+    }
+    // Group offsets and cutoffs both count bytes. Other induction units
+    // cannot share this backedge or its single-vector cleanup guard.
+    if advance_bytes {
         unroll::GroupLoop {
             candidate: lp,
             bases: &base_ptr_map,
@@ -4316,16 +4320,35 @@ mod tests {
                 let SelectedTerminator::Jump { successor, .. } = &preheader.terminator else {
                     panic!("the broadcast must precede the vector loop")
                 };
-                let body = function.block(successor.block).unwrap();
-                let binary = body
-                    .instructions
-                    .iter()
-                    .find(|inst| inst.kind == operation)
-                    .unwrap();
-                assert_eq!(
-                    binary.operands[side].virtual_register,
-                    splat.operands[1].virtual_register
-                );
+                // A group guard can now separate the broadcast from both
+                // bodies. Every copy and the cleanup must use that one splat.
+                let entry = function.block(successor.block).unwrap();
+                let check_body = |body: &SelectedBlock| {
+                    let mut operations = body
+                        .instructions
+                        .iter()
+                        .filter(|inst| inst.kind == operation)
+                        .peekable();
+                    assert!(operations.peek().is_some());
+                    for binary in operations {
+                        assert_eq!(
+                            binary.operands[side].virtual_register,
+                            splat.operands[1].virtual_register
+                        );
+                    }
+                };
+                if let SelectedTerminator::ConditionalBranchU64LessThan {
+                    when_less,
+                    when_not_less,
+                    ..
+                } = &entry.terminator
+                    && when_less.block != entry.id
+                {
+                    check_body(function.block(when_less.block).unwrap());
+                    check_body(function.block(when_not_less.block).unwrap());
+                } else {
+                    check_body(entry);
+                }
             }
         }
     }
