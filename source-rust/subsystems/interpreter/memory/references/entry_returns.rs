@@ -1,11 +1,11 @@
-use super::ReferenceBacking;
+use super::ReferenceBackingRows;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::engine::execution::TerminalExecution;
 use build_model::accounting::EvaluationStorageLease;
 
 #[derive(Default)]
 pub(crate) struct EntryReferenceBackings {
-    pub(crate) rows: Vec<Vec<ReferenceBacking>>,
+    pub(crate) rows: ReferenceBackingRows,
     pub(crate) parameters: Vec<crate::TerminalStructuralValue>,
     _lease: Option<EvaluationStorageLease>,
 }

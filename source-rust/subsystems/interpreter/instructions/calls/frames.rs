@@ -817,7 +817,8 @@ impl TerminalExecution<'_> {
             SuspendedCallResult::Structural {
                 result,
                 claim_origin,
-                expected_reference_backings: Vec::new(),
+                expected_reference_backings:
+                    crate::storage::reference::ReferenceBackingRows::default(),
                 preserved_projected_qualifications,
                 opened_owner,
                 profile_completion: None,
