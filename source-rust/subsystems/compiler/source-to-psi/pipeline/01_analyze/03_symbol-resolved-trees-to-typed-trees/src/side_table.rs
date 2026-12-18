@@ -8639,11 +8639,20 @@ impl<'input> SideTableTyper<'input> {
                             .unify_types(expected_carrier, actual_carrier)
                             .is_none()
                     {
-                        self.record_refusal(
+                        let value_span = self.ast.expressions.source_span(membership.value);
+                        let message = self.refusal_message(
                             TypeRefusalKind::TypeMismatch,
-                            span,
                             Some(expected_carrier),
                             Some(actual_ty),
+                            refusals::Destination::DomainMembership,
+                            Some(membership.value),
+                        );
+                        self.record_diagnostic(
+                            TypeRefusalKind::TypeMismatch,
+                            value_span,
+                            Some(expected_carrier),
+                            Some(actual_ty),
+                            message,
                         );
                     }
                 }

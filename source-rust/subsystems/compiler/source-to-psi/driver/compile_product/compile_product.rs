@@ -852,7 +852,14 @@ fn compile_product_for_extent_target(
     let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
     stats.record_typed_side_table(&typed.typed);
     if !typed.is_ok() {
-        let mut diagnostics = typed.typing_diagnostics();
+        let mut diagnostics = typed.typing_diagnostics_with_source_names(|source_id| {
+            source
+                .parsed
+                .files
+                .get(source_id)
+                .and_then(|file| file.path.file_stem())
+                .and_then(|stem| stem.to_str())
+        });
         if review_declarations.is_some() {
             for (diagnostic, refusal) in diagnostics.iter_mut().zip(typed.refusals()) {
                 if refusal.kind == typed_trees::side_table::TypeRefusalKind::TypeMismatch

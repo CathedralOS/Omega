@@ -1710,12 +1710,12 @@ fn plan_machine_states(
             state,
         )?;
         if let Some(conformance_item) = source.conformance() {
-            validate_conformance_member_crash_ceiling(
+            restrict_conformance_member_crash_ceiling(
                 context,
                 machine_id,
                 conformance_item,
                 &machine_name,
-                &signature.crashes,
+                &mut signature.crashes,
                 crate::SourceOrigin::of(machine_decl.name.source_span()),
             )?;
             if let Some(reaches_span) =
@@ -3176,19 +3176,20 @@ fn boundary_trait_method_reaches(
     )
 }
 
-fn validate_conformance_member_crash_ceiling(
+fn restrict_conformance_member_crash_ceiling(
     context: &SideTableContext<'_>,
     machine_id: MachineId,
     conformance_item: ItemHandle,
     method_name: &str,
-    member_crashes: &CrashCeiling,
+    member_crashes: &mut CrashCeiling,
     source: crate::SourceOrigin,
 ) -> Checked<()> {
-    let member_allows_abort = matches!(
-        member_crashes,
-        CrashCeiling::Authored(routes)
-            if routes.iter().any(|bucket| bucket.cause == semantic_vocabulary::CrashCause::Abort)
-    );
+    let CrashCeiling::Authored(routes) = member_crashes else {
+        return Ok(());
+    };
+    let member_allows_abort = routes
+        .iter()
+        .any(|bucket| bucket.cause == semantic_vocabulary::CrashCause::Abort);
     if !member_allows_abort {
         return Ok(());
     }
@@ -3203,33 +3204,27 @@ fn validate_conformance_member_crash_ceiling(
             "invalid trait for crash ceiling",
         ));
     };
-    {
-        for &sig_handle in context.syntax.items.state_signatures(trait_def.machines) {
-            let state_sig = context.syntax.items.state_signature(sig_handle);
-            if state_sig.name.as_str(context.syntax) != method_name {
-                continue;
-            }
-            let req_allows_abort = context
-                .syntax
-                .items
-                .capability_contracts(state_sig.contracts)
-                .iter()
-                .any(|contract| {
-                    matches!(
-                        contract.kind,
-                        syntax_trees::item::CapabilityContractKind::Crashes {
-                            cause: syntax_trees::item::CrashCause::Abort,
-                            ..
-                        }
-                    )
-                });
-            if !req_allows_abort {
-                return Err(crate::reject(
-                    machine_id,
-                    source,
-                    "conformance member declares `crashes? Abort` not permitted by its trait requirement",
-                ));
-            }
+    for &sig_handle in context.syntax.items.state_signatures(trait_def.machines) {
+        let state_sig = context.syntax.items.state_signature(sig_handle);
+        if state_sig.name.as_str(context.syntax) != method_name {
+            continue;
+        }
+        let req_allows_abort = context
+            .syntax
+            .items
+            .capability_contracts(state_sig.contracts)
+            .iter()
+            .any(|contract| {
+                matches!(
+                    contract.kind,
+                    syntax_trees::item::CapabilityContractKind::Crashes {
+                        cause: syntax_trees::item::CrashCause::Abort,
+                        ..
+                    }
+                )
+            });
+        if !req_allows_abort {
+            routes.retain(|bucket| bucket.cause != semantic_vocabulary::CrashCause::Abort);
         }
     }
     Ok(())

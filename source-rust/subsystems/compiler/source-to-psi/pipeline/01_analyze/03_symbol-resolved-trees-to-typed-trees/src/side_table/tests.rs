@@ -1651,6 +1651,27 @@ fn refuses_domain_membership_on_mismatched_carrier_type() {
         typed_invalid.resolved.refusals(),
         typed_invalid.refusals()
     );
+    let diagnostics = typed_invalid.typing_diagnostics();
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic
+                .message
+                .contains("this value has carrier `u8` but the domain classifies `u16` values")
+                && diagnostic
+                    .message
+                    .contains("while reading the body of `main`")
+        }),
+        "expected domain carrier mismatch diagnostic, got {diagnostics:?}"
+    );
+    let value_offset = invalid.find("narrow in Small").unwrap();
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic
+                .source_span
+                .is_some_and(|span| span.span.start == value_offset)
+        }),
+        "expected refusal span at `narrow` (offset {value_offset}), got {diagnostics:?}"
+    );
 
     let valid = "
         domain u16::Small requires self <= 10;

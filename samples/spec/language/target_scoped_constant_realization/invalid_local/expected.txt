@@ -1,2 +1,1 @@
-constant checking: scalar range condition
-bounds [-2, -2] lie outside [0, 18446744073709551615]
+exact arithmetic in machine `main` state `entry` local `slack` may overflow `u64`

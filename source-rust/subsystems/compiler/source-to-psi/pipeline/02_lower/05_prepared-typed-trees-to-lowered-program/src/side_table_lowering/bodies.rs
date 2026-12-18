@@ -741,21 +741,28 @@ fn lower_single_machine(
     })?;
 
     scratch.reset_for_machine(signature);
+    let bare_machine_name = machine_decl.name.as_str(context.syntax);
     scratch.names.machine = match plan.source {
         super::context::MachineSource::ConformanceMember {
             conformance_item, ..
-        } => match context.syntax.items.item(conformance_item) {
-            syntax_trees::item::Item::Conformance(conf) => match &conf.alias {
-                Some(alias) => format!(
-                    "{}::{}",
-                    alias.as_str(context.syntax),
-                    machine_decl.name.as_str(context.syntax)
-                ),
-                None => machine_decl.name.as_str(context.syntax).to_owned(),
-            },
-            _ => machine_decl.name.as_str(context.syntax).to_owned(),
-        },
-        _ => machine_decl.name.as_str(context.syntax).to_owned(),
+        }
+        | super::context::MachineSource::TraitDefault {
+            conformance_item, ..
+        } => {
+            if let syntax_trees::item::Item::Conformance(conformance) =
+                context.syntax.items.item(conformance_item)
+            {
+                let owner = conformance
+                    .alias
+                    .as_ref()
+                    .unwrap_or(&conformance.trait_name)
+                    .as_str(context.syntax);
+                format!("{owner}::{bare_machine_name}")
+            } else {
+                bare_machine_name.to_owned()
+            }
+        }
+        _ => bare_machine_name.to_owned(),
     };
     scratch.names.declared = Some(machine_decl.name.source_span());
     let (requires_texts, ensures_texts) = context.take_machine_contract_texts(plan.machine_id);
@@ -1088,28 +1095,7 @@ fn lower_single_machine(
                         .collect::<Vec<_>>()
                         .join(" & ")
                 };
-                let body_owner = match plan.source {
-                    super::context::MachineSource::ConformanceMember {
-                        conformance_item, ..
-                    }
-                    | super::context::MachineSource::TraitDefault {
-                        conformance_item, ..
-                    } => {
-                        if let syntax_trees::item::Item::Conformance(conformance) =
-                            lowerer.context.syntax.items.item(conformance_item)
-                        {
-                            let owner = conformance
-                                .alias
-                                .as_ref()
-                                .unwrap_or(&conformance.trait_name)
-                                .as_str(lowerer.context.syntax);
-                            format!("{owner}::{}", lowerer.names.machine)
-                        } else {
-                            lowerer.names.machine.clone()
-                        }
-                    }
-                    _ => lowerer.names.machine.clone(),
-                };
+                let body_owner = lowerer.names.machine.clone();
                 let detail = match (
                     actual_qual.domains.is_empty(),
                     expected_qual.domains.is_empty(),

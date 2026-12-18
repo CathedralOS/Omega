@@ -345,6 +345,7 @@ pub(super) struct CallLoan {
     formation: ReferenceAccess,
     lent: ReferenceAccess,
     lender: Lender,
+    source: SourceOrigin,
 }
 
 /// A call's evaluated arguments.
@@ -726,6 +727,7 @@ impl Lowering<'_> {
                     formation: *access,
                     lent: *access,
                     lender: lent.lender,
+                    source: argument.source,
                 });
                 evaluated.homes.extend(lent.temporary);
                 if lent.temporary.is_none()
@@ -904,6 +906,11 @@ impl Lowering<'_> {
         loans
             .iter()
             .map(|loan| {
+                let loan_source = if loan.source.span().is_some() {
+                    loan.source
+                } else {
+                    source
+                };
                 self.obligation(
                     ObligationKind::Loan {
                         captured: loan.place,
@@ -911,7 +918,7 @@ impl Lowering<'_> {
                         lender: loan.lender,
                     },
                     before,
-                    source,
+                    loan_source,
                 )
             })
             .collect()
@@ -1459,6 +1466,11 @@ impl Lowering<'_> {
             acknowledgement,
         )?;
         for loan in &arguments.loans {
+            let loan_source = if loan.source.span().is_some() {
+                loan.source
+            } else {
+                source
+            };
             self.obligation(
                 ObligationKind::Loan {
                     captured: loan.place,
@@ -1466,7 +1478,7 @@ impl Lowering<'_> {
                     lender: loan.lender,
                 },
                 before,
-                source,
+                loan_source,
             );
         }
         for bucket in &outcome.crash_routes {

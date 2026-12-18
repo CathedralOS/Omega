@@ -47,6 +47,7 @@ pub(super) enum Destination {
     Argument,
     Pattern,
     Arm,
+    DomainMembership,
 }
 
 impl Destination {
@@ -68,6 +69,7 @@ impl Destination {
             Self::Argument => "the parameter",
             Self::Pattern => "the subject",
             Self::Arm => "the match's common result type",
+            Self::DomainMembership => "the domain",
         }
     }
 }
@@ -294,6 +296,16 @@ impl SideTableTyper<'_> {
                 ),
                 self.type_description(found, 0, None),
             ) {
+                if matches!(destination, Destination::DomainMembership) {
+                    let reason = format!(
+                        "this value has carrier `{actual}` but the domain classifies `{required}` values"
+                    );
+                    return if self.receiving.machine.is_empty() {
+                        format!("{reason} (TypeMismatch)")
+                    } else {
+                        self.receiving.describe(reason)
+                    };
+                }
                 if let (Some(left), Some(right)) =
                     (pool.row(expected_carrier), pool.row(found_carrier))
                     && left.kind == TypeKind::GenericInstance
