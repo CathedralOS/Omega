@@ -414,41 +414,35 @@ machine demands_strictly_ascending(
 machine sift_down_demands(
     demands: @mutable [ExternalCompletionDemand],
     root: u64,
-    end: u64,
-    steps_remaining: u64
+    end: u64
 )
     requires root < end && end <= demands.length
     reaches none
-    terminates by steps_remaining
+    terminates by end - root
 {
-    match steps_remaining > 0u64 {
+    let remaining_after_root: u64 = (end - root) - 1u64;
+    match root < remaining_after_root {
         false -> {},
         true -> {
-            let remaining_after_root: u64 = (end - root) - 1u64;
-            match root < remaining_after_root {
+            let tail_count: u64 = remaining_after_root - root;
+            let left: u64 = end - tail_count;
+            let largest: u64 = match tail_count > 1u64 {
+                false -> left,
+                true -> {
+                    let right: u64 = end - (tail_count - 1u64);
+                    match demand_less(demands[left], demands[right]) {
+                        true -> right,
+                        false -> left
+                    }
+                }
+            };
+            match demand_less(demands[root], demands[largest]) && largest < end && end - largest < end - root {
                 false -> {},
                 true -> {
-                    let tail_count: u64 = remaining_after_root - root;
-                    let left: u64 = end - tail_count;
-                    let largest: u64 = match tail_count > 1u64 {
-                        false -> left,
-                        true -> {
-                            let right: u64 = end - (tail_count - 1u64);
-                            match demand_less(demands[left], demands[right]) {
-                                true -> right,
-                                false -> left
-                            }
-                        }
-                    };
-                    match demand_less(demands[root], demands[largest]) {
-                        false -> {},
-                        true -> {
-                            let tmp: ExternalCompletionDemand = demands[root];
-                            demands[root] = demands[largest];
-                            demands[largest] = tmp;
-                            sift_down_demands(demands, largest, end, steps_remaining - 1u64)
-                        }
-                    }
+                    let tmp: ExternalCompletionDemand = demands[root];
+                    demands[root] = demands[largest];
+                    demands[largest] = tmp;
+                    sift_down_demands(demands, largest, end)
                 }
             }
         }
@@ -488,7 +482,7 @@ machine compact_demands_in_place(
         match rem > 0u64 {
             false -> {},
             true -> {
-                sift_down_demands(arr, rem - 1u64, n, 64u64);
+                sift_down_demands(arr, rem - 1u64, n);
                 build_heap(arr, n, rem - 1u64)
             }
         }
@@ -509,7 +503,7 @@ machine compact_demands_in_place(
                 let tmp: ExternalCompletionDemand = arr[0u64];
                 arr[0u64] = arr[last];
                 arr[last] = tmp;
-                sift_down_demands(arr, 0u64, last, 64u64);
+                sift_down_demands(arr, 0u64, last);
                 drain_heap(arr, last)
             }
         }
@@ -551,35 +545,40 @@ machine demand_bsearch_contains(
     requires count <= demands.length
     reaches none
 {
-    search_loop(demands, 0u64, count, target, 64u64)
+    search_loop(demands, 0u64, count, target)
 
     machine search_loop(
         arr: @[ExternalCompletionDemand],
-        low: u64,
-        high: u64,
-        key: ExternalCompletionDemand,
-        steps: u64
+        low_index: u64,
+        remaining_span: u64,
+        key: ExternalCompletionDemand
     ) -> bool
-        requires low <= high && high <= arr.length
+        requires low_index <= arr.length && remaining_span <= arr.length - low_index
         reaches none
-        terminates by steps
+        terminates by remaining_span
     {
-        match low < high && steps > 0u64 {
-            false -> false,
-            true -> {
-                let diff: u64 = high - low;
-                let half: u64 = diff / 2u64;
-                match half < diff {
+        match remaining_span == 0u64 {
+            true -> false,
+            false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span < arr.length - low_index {
                     false -> false,
                     true -> {
-                        let mid: u64 = low + half;
+                        let mid: u64 = low_index + half_span;
                         let candidate: ExternalCompletionDemand = arr[mid];
                         match demand_equal(candidate, key) {
                             true -> true,
                             false ->
                                 match demand_less(candidate, key) {
-                                    true -> search_loop(arr, mid + 1u64, high, key, steps - 1u64),
-                                    false -> search_loop(arr, low, mid, key, steps - 1u64)
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        match next_low <= arr.length && next_span <= arr.length - next_low && next_span < remaining_span {
+                                            true -> search_loop(arr, next_low, next_span, key),
+                                            false -> false
+                                        }
+                                    },
+                                    false -> search_loop(arr, low_index, half_span, key)
                                 }
                         }
                     }

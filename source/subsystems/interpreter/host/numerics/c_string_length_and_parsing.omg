@@ -910,43 +910,40 @@ machine is_sorted_by_element_index_loop(
 machine sift_down_cells_loop(
     scratch: @mutable [IndexedByteCell],
     root: u64,
-    end: u64,
-    fuel: u64
+    end: u64
 )
     requires end <= scratch.length
     requires root < end
-    terminates by fuel
+    terminates by end - root
     reaches none
 {
-    transition fuel == 0u64 || root >= 9223372036854775807u64 {
-        true -> {},
-        false -> {
-            let left: u64 = root * 2u64 + 1u64;
-            transition left < end {
+    let remaining_after_root: u64 = (end - root) - 1u64;
+    transition root < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root;
+            let left: u64 = end - tail_count;
+            let best_l: u64 = match scratch[root].element_index < scratch[left].element_index {
+                true -> left,
+                false -> root
+            };
+            let best: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right: u64 = end - (tail_count - 1u64);
+                    match scratch[best_l].element_index < scratch[right].element_index {
+                        true -> right,
+                        false -> best_l
+                    }
+                },
+                false -> best_l
+            };
+            transition best != root && best < end && end - best < end - root {
                 false -> {},
                 true -> {
-                    let best_l: u64 = match scratch[root].element_index < scratch[left].element_index {
-                        true -> left,
-                        false -> root
-                    };
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < end && best_l < end {
-                        true ->
-                            match scratch[best_l].element_index < scratch[right].element_index {
-                                true -> right,
-                                false -> best_l
-                            },
-                        false -> best_l
-                    };
-                    transition best != root && best < end {
-                        false -> {},
-                        true -> {
-                            let tmp: IndexedByteCell = scratch[root];
-                            scratch[root] = scratch[best];
-                            scratch[best] = tmp;
-                            sift_down_cells_loop(scratch, best, end, fuel - 1u64)
-                        }
-                    }
+                    let tmp: IndexedByteCell = scratch[root];
+                    scratch[root] = scratch[best];
+                    scratch[best] = tmp;
+                    sift_down_cells_loop(scratch, best, end)
                 }
             }
         }
@@ -967,7 +964,7 @@ machine build_cells_heap_loop(
         true -> {},
         false -> {
             let root: u64 = next_start - 1u64;
-            sift_down_cells_loop(scratch, root, count, 64u64);
+            sift_down_cells_loop(scratch, root, count);
             build_cells_heap_loop(scratch, count, root)
         }
     }
@@ -988,7 +985,7 @@ machine drain_cells_heap_loop(
             let top: IndexedByteCell = scratch[0u64];
             scratch[0u64] = scratch[last];
             scratch[last] = top;
-            sift_down_cells_loop(scratch, 0u64, last, 64u64);
+            sift_down_cells_loop(scratch, 0u64, last);
             drain_cells_heap_loop(scratch, last)
         }
     }
