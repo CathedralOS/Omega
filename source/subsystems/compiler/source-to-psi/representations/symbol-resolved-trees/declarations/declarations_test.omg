@@ -898,3 +898,113 @@ public machine test_span_index_unbounded_slices_and_bulk_heapsort_above_64(
     );
     assert_true(!short_built.ok && bufs.span_index.len == 0u64);
 }
+
+machine fill_unbounded_fsp_slices(
+    entries: @mutable [|si|::SpanEntry],
+    len: @mutable u64,
+    overflow: @mutable [|si|::SpanOverflowEdge],
+    overflow_len: @mutable u64,
+    buckets: @mutable [u32],
+    bucket_count: @mutable u64,
+    i: u64,
+    n: u64
+)
+    requires n <= 100u64 && i <= n
+    crashes? Trap
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            assert_true(|dep|::decl_fsp_push_position_slices(
+                entries,
+                len,
+                overflow,
+                overflow_len,
+                buckets,
+                bucket_count,
+                mk_span(i * 4u64, i * 4u64 + 2u64),
+                (i + 1u64) as u32
+            ));
+            fill_unbounded_fsp_slices(entries, len, overflow, overflow_len, buckets, bucket_count, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+machine verify_unbounded_fsp_slices(
+    entries: @[|si|::SpanEntry],
+    len: u64,
+    overflow: @[|si|::SpanOverflowEdge],
+    overflow_len: u64,
+    buckets: @[u32],
+    bucket_count: u64,
+    i: u64,
+    n: u64
+)
+    requires n <= 100u64 && i <= n
+    crashes? Trap
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let hit: |si|::SpanPositionHit = |dep|::decl_fsp_lookup_slices(
+                entries,
+                len,
+                overflow,
+                overflow_len,
+                buckets,
+                bucket_count,
+                mk_span(i * 4u64, i * 4u64 + 2u64)
+            );
+            transition i == 90u64 {
+                true -> {
+                    assert_true(hit.count == 2u64 && hit.first == 91u32 && hit.second == 8888u32);
+                    verify_unbounded_fsp_slices(entries, len, overflow, overflow_len, buckets, bucket_count, i + 1u64, n)
+                },
+                false -> {
+                    assert_true(hit.count == 1u64 && hit.first == ((i + 1u64) as u32) && hit.second == 0u32);
+                    verify_unbounded_fsp_slices(entries, len, overflow, overflow_len, buckets, bucket_count, i + 1u64, n)
+                }
+            }
+        },
+        _ -> {}
+    }
+}
+
+public machine test_flat_span_positions_unbounded_slices_above_64_and_256_buckets(
+    bufs: @mutable DeclarationsTestBufs
+)
+    satisfies SourceDeclarationsTests::run
+    crashes? Trap
+{
+    // 100 distinct spans (> 64 legacy cap) triggering dynamic growth 16 -> 32 -> 64 -> 128 -> 256 buckets (> 128 legacy cap).
+    mutable entries: [|si|::SpanEntry; 100] = zero_value::<[|si|::SpanEntry; 100]>();
+    mutable overflow: [|si|::SpanOverflowEdge; 16] = zero_value::<[|si|::SpanOverflowEdge; 16]>();
+    mutable buckets: [u32; 256] = zero_value::<[u32; 256]>();
+    mutable len: u64 = 0u64;
+    mutable olen: u64 = 0u64;
+    mutable bc: u64 = 0u64;
+
+    fill_unbounded_fsp_slices(@mutable entries[..], @mutable len, @mutable overflow[..], @mutable olen, @mutable buckets[..], @mutable bc, 0u64, 100u64);
+    assert_true(len == 100u64 && bc == 256u64 && olen == 0u64);
+
+    // Duplicate position append above 64 and duplicate unique-insert rejection.
+    assert_true(|dep|::decl_fsp_push_position_slices(
+        @mutable entries[..],
+        @mutable len,
+        @mutable overflow[..],
+        @mutable olen,
+        @mutable buckets[..],
+        @mutable bc,
+        mk_span(360u64, 362u64),
+        8888u32
+    ));
+    assert_true(len == 100u64 && olen == 1u64);
+    assert_true(|dep|::decl_fsp_insert_unique_slices(@mutable entries[..], @mutable len, @mutable buckets[..], @mutable bc, mk_span(360u64, 362u64), 9999u32) == |fsp|::FSP_INS_ERR_DUPLICATE);
+
+    verify_unbounded_fsp_slices(@entries[..], len, @overflow[..], olen, @buckets[..], bc, 0u64, 100u64);
+
+    // Fail closed when entries buffer is full (101st distinct span rejected without corrupting state).
+    assert_true(|dep|::decl_fsp_insert_unique_slices(@mutable entries[..], @mutable len, @mutable buckets[..], @mutable bc, mk_span(9999u64, 10001u64), 777u32) == |fsp|::FSP_INS_ERR_FULL);
+    assert_true(len == 100u64 && bufs.flat_span_positions.len == 0u64);
+}
