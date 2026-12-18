@@ -71,3 +71,5 @@ max-distance-hexwide	exit	42
 max-distance-widesymbol	exit	42
 max-distance-forward	exit	42
 max-distance-loop	refuse	2
+call-progress	exit	42
+call-stall	refuse	2
