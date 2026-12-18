@@ -330,45 +330,124 @@ public data TerminalPermissionRow [copy] {
     permitted_mask: u64;
 }
 
+machine perms_sorted_loop(
+    rows: @[TerminalPermissionRow],
+    n: u64,
+    pos: u64
+) -> bool
+    requires n <= rows.length && pos <= n
+    terminates by n - pos
+{
+    transition pos < n {
+        false -> true,
+        true ->
+            match pos == 0u64 {
+                true -> perms_sorted_loop(rows, n, 1u64),
+                false ->
+                    match rows[pos].requirement_key < rows[pos - 1u64].requirement_key {
+                        true -> false,
+                        false -> perms_sorted_loop(rows, n, pos + 1u64)
+                    }
+            }
+    }
+}
+
+machine perm_sift_down(
+    rows: @mutable [TerminalPermissionRow],
+    root: u64,
+    end: u64,
+    steps_remaining: u64
+)
+    requires end <= rows.length && root < end
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match rows[root].requirement_key < rows[left].requirement_key {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end {
+                        true ->
+                            match rows[best_left].requirement_key < rows[right].requirement_key {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best != root {
+                        false -> {},
+                        true -> {
+                            let tmp: TerminalPermissionRow = rows[root];
+                            rows[root] = rows[best];
+                            rows[best] = tmp;
+                            perm_sift_down(rows, best, end, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine perm_heapify_loop(
+    rows: @mutable [TerminalPermissionRow],
+    rem: u64,
+    n: u64
+)
+    requires n <= rows.length && rem <= n
+    terminates by rem
+{
+    transition rem > 0u64 {
+        false -> {},
+        true -> {
+            let idx: u64 = rem - 1u64;
+            perm_sift_down(rows, idx, n, 64u64);
+            perm_heapify_loop(rows, idx, n)
+        }
+    }
+}
+
+machine perm_extract_loop(
+    rows: @mutable [TerminalPermissionRow],
+    end: u64
+)
+    requires end <= rows.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: TerminalPermissionRow = rows[0u64];
+            rows[0u64] = rows[last];
+            rows[last] = tmp;
+            perm_sift_down(rows, 0u64, last, 64u64);
+            perm_extract_loop(rows, last)
+        }
+    }
+}
+
 machine sort_permissions(
     rows: @mutable [TerminalPermissionRow],
     n: u64,
     i: u64
 )
     requires n <= rows.length && i <= n
-    terminates by n - i
 {
-    transition i < n {
+    match n > 1u64 && !perms_sorted_loop(@rows[..], n, 1u64) {
         true -> {
-            insert_perm(rows, i);
-            sort_permissions(rows, n, i + 1u64)
+            perm_heapify_loop(rows, n / 2u64, n);
+            perm_extract_loop(rows, n);
         },
-        _ -> {}
-    }
-
-    machine insert_perm(
-        rs: @mutable [TerminalPermissionRow],
-        j: u64
-    )
-        requires j < rs.length
-        terminates by j
-    {
-        transition j > 0u64 {
-            true -> {
-                let prev: u64 = j - 1u64;
-                match rs[j].requirement_key < rs[prev].requirement_key {
-                    true -> {
-                        let tmp: TerminalPermissionRow = rs[prev];
-                        rs[prev] = rs[j];
-                        rs[j] = tmp;
-                        insert_perm(rs, prev)
-                    },
-                    _ -> {}
-                }
-            },
-            _ -> {}
-        }
-    }
+        false -> {}
+    };
 }
 
 machine has_dup_permission(
