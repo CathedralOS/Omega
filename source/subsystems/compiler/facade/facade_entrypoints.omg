@@ -258,3 +258,126 @@ public machine verify_runtime_consent_slices(
         collected_permissions_scratch
     )
 }
+
+public machine search_imported_package_slice(
+    entries: @[|facade|::ImportedPackageEntry],
+    entry_count: u64,
+    target: |consent|::Digest32
+) -> |facade|::PackageSearchResult
+    requires entry_count <= entries.length
+    reaches none
+    ensures result.slot_index <= entry_count
+{
+    |facade|::search_imported_package_slice(entries, entry_count, target)
+}
+
+public machine realized_service_permissions_new_slice(
+    rows: @[|consent|::ServiceTerminalAuthorityPermission],
+    identities: @[|consent|::TextSpan],
+    identity_text_pool: @[u8],
+    output: @mutable [|consent|::RealizedPermissionRow],
+    out_count: @mutable u64
+) -> u32
+    reaches none
+{
+    |consent|::realized_service_permissions_new_slice(rows, identities, identity_text_pool, output, out_count)
+}
+
+public machine lookup_realized_permission_slice(
+    rows: @[|consent|::RealizedPermissionRow],
+    count: u64,
+    realized_text_pool: @[u8],
+    target_schema: |consent|::Digest32,
+    target_requirement_pool: @[u8],
+    target_requirement_span: |consent|::TextSpan
+) -> |consent|::RealizedPermissionLookup
+    reaches none
+{
+    |consent|::lookup_realized_permission_slice(rows, count, realized_text_pool, target_schema, target_requirement_pool, target_requirement_span)
+}
+
+public machine realized_supplied_requirement_slice(
+    realized_rows: @[|consent|::RealizedPermissionRow],
+    realized_count: u64,
+    realized_text_pool: @[u8],
+    normalized_schema_digest: |consent|::Digest32,
+    binding_identities: @[|consent|::TextSpan],
+    binding_text_pool: @[u8],
+    grant: |consent|::ServiceTerminalAuthorityPermission
+) -> |consent|::SuppliedRequirementResult
+    reaches none
+{
+    |consent|::realized_supplied_requirement_slice(
+        realized_rows,
+        realized_count,
+        realized_text_pool,
+        normalized_schema_digest,
+        binding_identities,
+        binding_text_pool,
+        grant
+    )
+}
+
+public machine collect_component_assumptions_slice(
+    inputs: @[|consent|::ComponentAssumptionInput],
+    output: @mutable [|consent|::PackagePolicyComponentAssumption],
+    out_count: @mutable u64
+) -> |outcome|::DiagnosticRecord
+    reaches none
+{
+    |consent|::collect_component_assumptions_slice(inputs, output, out_count)
+}
+
+public machine compare_runtime_consent_slices(
+    accepted_expected_package: |consent|::Digest32,
+    accepted_expected_target_profile_id: u64,
+    accepted_permissions: @[|consent|::RuntimeServicePermission],
+    accepted_assumptions: @[|consent|::PackagePolicyComponentAssumption],
+    accepted_text_pool: @[u8],
+    has_product_package: bool,
+    product_package: |consent|::Digest32,
+    target_profile_id: u64,
+    selected_grants: @[|consent|::RootProviderGrantRow],
+    authored_root_grants: @[|consent|::RootProviderGrantRow],
+    proposal_permissions: @[|consent|::ServiceTerminalAuthorityPermission],
+    proposal_identities: @[|consent|::TextSpan],
+    proposal_text_pool: @[u8],
+    actual_assumptions: @[|consent|::PackagePolicyComponentAssumption],
+    bindings: @[|consent|::AcceptedSemanticBindingSlice],
+    binding_permissions: @[|consent|::ServiceTerminalAuthorityPermission],
+    binding_identities: @[|consent|::TextSpan],
+    binding_text_pool: @[u8],
+    service_declarations: @[|consent|::RuntimeServiceDeclarationSlice],
+    service_requirements: @[|consent|::RuntimeServiceRequirementRow],
+    declaration_text_pool: @[u8],
+    realized_scratch: @mutable [|consent|::RealizedPermissionRow],
+    collected_scratch: @mutable [|consent|::RuntimeServicePermission]
+) -> |consent|::ConsentComparisonResult
+    reaches none
+{
+    |consent|::compare_runtime_consent_slices(
+        accepted_expected_package,
+        accepted_expected_target_profile_id,
+        accepted_permissions,
+        accepted_assumptions,
+        accepted_text_pool,
+        has_product_package,
+        product_package,
+        target_profile_id,
+        selected_grants,
+        authored_root_grants,
+        proposal_permissions,
+        proposal_identities,
+        proposal_text_pool,
+        actual_assumptions,
+        bindings,
+        binding_permissions,
+        binding_identities,
+        binding_text_pool,
+        service_declarations,
+        service_requirements,
+        declaration_text_pool,
+        realized_scratch,
+        collected_scratch
+    )
+}
