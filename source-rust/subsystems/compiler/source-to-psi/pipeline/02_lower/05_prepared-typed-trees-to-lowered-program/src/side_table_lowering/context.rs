@@ -1108,7 +1108,32 @@ impl<'a> SideTableContext<'a> {
         let mut services = Vec::with_capacity(handles.len());
         for handle in handles {
             if let Some(owner) = self.resolved.type_symbol(self.dense_index, handle) {
-                services.push(self.intern_service_key(ServiceKey::Declaration(owner)));
+                let mut stack = vec![owner];
+                let mut depth = 0usize;
+                while let Some(sym) = stack.pop()
+                    && depth < 16
+                {
+                    depth += 1;
+                    services.push(self.intern_service_key(ServiceKey::Declaration(sym)));
+                    if let Some(item) = self.item_for_symbol(sym.raw())
+                        && let syntax_trees::item::Item::Trait(trait_def) =
+                            self.syntax.items.item(item)
+                        && trait_def.is_boundary
+                    {
+                        let parent_refs: Vec<_> = self
+                            .syntax
+                            .type_references
+                            .type_reference_handles(trait_def.parents)
+                            .to_vec();
+                        for parent_ref in parent_refs {
+                            if let Some(parent_sym) =
+                                self.resolved.type_symbol(self.dense_index, parent_ref)
+                            {
+                                stack.push(parent_sym);
+                            }
+                        }
+                    }
+                }
             } else {
                 // An unbound term must not grant authority to any declared service.
                 services.push(self.intern_service_key(ServiceKey::Unresolved(handle)));
@@ -2192,6 +2217,34 @@ impl<'a> SideTableContext<'a> {
                 qualification,
                 length: ArrayExtent::Literal(length),
             },
+            requires: Vec::new(),
+            authored_layout: None,
+            has_erased_lifetimes: false,
+            erased: Vec::new(),
+        });
+        self.record_metadata.push(LoweredRecordMetadata {
+            owner: None,
+            field_names: Vec::new(),
+            case_names: Vec::new(),
+            case_field_names: Vec::new(),
+        });
+        record_id
+    }
+
+    pub(crate) fn intern_bounded_owned_bytes_record(&mut self, capacity: u64) -> StructuralTypeId {
+        let target_shape =
+            StorageShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { capacity });
+        for (existing_id, record) in self.records.iter() {
+            if record.shape == target_shape && record.multiplicity == StructuralMultiplicity::Affine
+            {
+                return existing_id;
+            }
+        }
+        let record_id = self.records.push(RecordType {
+            multiplicity: StructuralMultiplicity::Affine,
+            cleanup: None,
+            identity: format!("activation_backing#{capacity}"),
+            shape: target_shape,
             requires: Vec::new(),
             authored_layout: None,
             has_erased_lifetimes: false,
@@ -5804,18 +5857,40 @@ impl<'a> SideTableContext<'a> {
             StructuralTypeId,
             application_identity::opaque_representations::SelectedOpaqueApplication,
         )> = None;
-        let shape_result =
-            if definition.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
-                self.lower_opaque_data_shape(
-                    machine_id,
-                    owner_symbol,
-                    type_args,
-                    &mut erased,
-                    &mut selected_opaque_carrier,
-                )
-            } else {
-                self.lower_data_shape(machine_id, definition, type_args, &mut erased)
-            };
+        let is_core_activation_claim = definition.supply_mode
+            == language_core::DataSupplyMode::BoundaryOpaque
+            && definition.name.as_str(self.syntax) == "ActivationClaim"
+            && self
+                .sources
+                .and_then(|sources| sources.get(definition.name.source_span().source_id))
+                .is_some_and(|file| {
+                    file.origin == source_admission::SourceOrigin::Toolchain
+                        && file
+                            .path
+                            .to_string_lossy()
+                            .replace('\\', "/")
+                            .ends_with("concurrency/activation.omg")
+                });
+        let shape_result = if is_core_activation_claim {
+            Ok((
+                StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::MutableBorrow),
+                }),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            ))
+        } else if definition.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
+            self.lower_opaque_data_shape(
+                machine_id,
+                owner_symbol,
+                type_args,
+                &mut erased,
+                &mut selected_opaque_carrier,
+            )
+        } else {
+            self.lower_data_shape(machine_id, definition, type_args, &mut erased)
+        };
         self.active_type_parameters = prev_active_tparams;
         let witnesses: Vec<_> = self
             .active_some_witnesses

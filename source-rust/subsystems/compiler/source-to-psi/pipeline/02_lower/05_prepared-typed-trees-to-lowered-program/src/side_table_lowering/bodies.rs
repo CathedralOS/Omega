@@ -1291,13 +1291,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 StorageShape::ElementView {
                     element: wanted,
                     qualification: requested,
-                    access: Some(StructuralAccess::MutableBorrow),
+                    access: Some(terminal_psi::StructuralAccess::MutableBorrow),
                 },
             ) if element == wanted && held == requested => Some(*element),
             (
                 StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access: None }),
                 StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-                    access: Some(StructuralAccess::MutableBorrow),
+                    access: Some(terminal_psi::StructuralAccess::MutableBorrow),
                 }),
             ) => Some(self.byte_element_record()),
             _ => None,
@@ -1942,7 +1942,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     self.machine_id,
                     receiver.source,
                     access,
-                    StructuralAccess::MutableBorrow,
+                    terminal_psi::StructuralAccess::MutableBorrow,
                 )?;
             } else if at_receiver {
                 return Err(crate::reject(
@@ -2520,6 +2520,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         initializer = expressions.expression(cast.value);
                     }
                     matches!(initializer, ExpressionNode::Borrow(_))
+                        || matches!(
+                            initializer,
+                            ExpressionNode::Call(_)
+                                if self.is_native_borrow_call_expr(local.initial_value)
+                        )
                 };
                 let declared_referent_type = value_type;
                 let is_stored_ref_local = is_ref
@@ -5731,6 +5736,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     self.try_lower_storage_location_call(handle, &call, result_type, source)?
                 {
                     return Ok(loc_expr);
+                }
+                if let Some(activation_expr) = self.try_lower_activation_claim_call(
+                    handle,
+                    &call,
+                    result_type,
+                    expected,
+                    source,
+                )? {
+                    return Ok(activation_expr);
+                }
+                if let Some(native_borrow_expr) =
+                    self.try_lower_native_borrow_call(handle, &call, result_type, expected, source)?
+                {
+                    return Ok(native_borrow_expr);
                 }
                 if let Some(build_expr) = super::build_ops::try_lower_designated_build_expression(
                     self,
@@ -9430,6 +9449,448 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             });
         }
         Ok(true)
+    }
+
+    fn try_lower_activation_claim_call(
+        &mut self,
+        handle: ExpressionHandle,
+        call: &syntax_trees::expression::TableCallExpression,
+        result_type: Option<ValueType>,
+        expected: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        let target_symbol = self
+            .context
+            .effective_expression_symbol(self.active_spec, handle)
+            .or_else(|| {
+                call.callee
+                    .is_valid()
+                    .then(|| {
+                        self.context
+                            .effective_expression_symbol(self.active_spec, call.callee)
+                    })
+                    .flatten()
+            });
+        let Some(sym) = target_symbol else {
+            return Ok(None);
+        };
+        let Some(item_handle) = self.context.item_for_symbol(sym.raw()) else {
+            return Ok(None);
+        };
+        let syntax_trees::item::Item::Machine(machine_decl) =
+            self.context.syntax.items.item(item_handle)
+        else {
+            return Ok(None);
+        };
+        if !machine_decl.boundary {
+            return Ok(None);
+        }
+        let is_activation_module = self
+            .context
+            .sources
+            .and_then(|sources| sources.get(machine_decl.name.source_span().source_id))
+            .is_some_and(|file| {
+                file.origin == source_admission::SourceOrigin::Toolchain
+                    && file
+                        .path
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                        .ends_with("concurrency/activation.omg")
+            });
+        if !is_activation_module {
+            return Ok(None);
+        }
+        let decl_name = machine_decl.name.as_str(self.context.syntax);
+        let arg_handles: Vec<ExpressionHandle> = self
+            .context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments)
+            .to_vec();
+        match decl_name {
+            "Activation::try_claim" => {
+                let [committed_arg] = arg_handles.as_slice() else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Call(
+                            "Activation::try_claim requires one committed-length argument",
+                        ),
+                    ));
+                };
+                let static_args = if !call.machine_arguments.is_empty() {
+                    &call.machine_arguments[..]
+                } else if call.callee.is_valid()
+                    && let ExpressionNode::Name {
+                        application: Some(app),
+                        ..
+                    } = self.context.syntax.expressions.expression(call.callee)
+                {
+                    &app.arguments[..]
+                } else {
+                    &[]
+                };
+                let [bound_arg] = static_args else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Call(
+                            "Activation::try_claim requires one closed const Bound argument",
+                        ),
+                    ));
+                };
+                let Some(bound) = bound_arg
+                    .const_literal
+                    .as_ref()
+                    .and_then(|lit| lit.value_u64())
+                else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Call("Activation::try_claim requires a closed integer Bound"),
+                    ));
+                };
+                let u64_ty = ValueType::plain(ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
+                ));
+                let committed = self.lower_expression_into(
+                    *committed_arg,
+                    syntax_trees::types::TypeReferenceHandle::invalid(),
+                    Some(u64_ty),
+                    false,
+                )?;
+                let backing = self.context.intern_bounded_owned_bytes_record(bound);
+                let attempt_ty = result_type.or(expected).ok_or_else(|| {
+                    refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Call(
+                            "Activation::try_claim missing ActivationClaimAttempt result type",
+                        ),
+                    )
+                })?;
+                Ok(Some(Expression {
+                    call_context: None,
+                    source,
+                    result: Some(attempt_ty),
+                    kind: ExpressionKind::EstablishActivationClaim {
+                        bound,
+                        committed: Box::new(committed),
+                        backing,
+                    },
+                }))
+            }
+            "ActivationClaim::release" => {
+                let [claim_arg] = arg_handles.as_slice() else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Call("ActivationClaim::release requires one claim argument"),
+                    ));
+                };
+                let claim = self.lower_expression(*claim_arg)?;
+                Ok(Some(Expression {
+                    call_context: None,
+                    source,
+                    result: None,
+                    kind: ExpressionKind::ReleaseActivationClaim {
+                        claim: Box::new(claim),
+                    },
+                }))
+            }
+            "ActivationClaim::bytes" => {
+                let [claim_arg] = arg_handles.as_slice() else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Call(
+                            "ActivationClaim::bytes requires one borrowed claim argument",
+                        ),
+                    ));
+                };
+                let place_expr = match self
+                    .context
+                    .syntax
+                    .expressions
+                    .expression(*claim_arg)
+                    .clone()
+                {
+                    ExpressionNode::Borrow(borrow)
+                        if borrow.access == language_core::ReferenceAccess::Mutable =>
+                    {
+                        self.lower_expression(borrow.target)?
+                    }
+                    _ => self.lower_expression(*claim_arg)?,
+                };
+                let u8_ty = self.context.intern_scalar_element_record(
+                    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).expect("u8")),
+                    crate::body::Qualification::NONE,
+                );
+                let view_record = self.context.intern_collection_view_record(
+                    u8_ty,
+                    crate::body::Qualification::NONE,
+                    terminal_psi::StructuralAccess::MutableBorrow,
+                );
+                let view_ty = result_type
+                    .or(expected)
+                    .unwrap_or_else(|| ValueType::record(view_record));
+                Ok(Some(Expression {
+                    call_context: None,
+                    source,
+                    result: Some(view_ty),
+                    kind: ExpressionKind::CollectionView {
+                        base: Box::new(place_expr),
+                        access: language_core::ReferenceAccess::Mutable,
+                        element: u8_ty,
+                        contract: None,
+                    },
+                }))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn is_native_borrow_call_expr(&self, expr_handle: ExpressionHandle) -> bool {
+        let ExpressionNode::Call(call) = self.context.syntax.expressions.expression(expr_handle)
+        else {
+            return false;
+        };
+        let target_symbol = self
+            .context
+            .effective_expression_symbol(self.active_spec, expr_handle)
+            .or_else(|| {
+                call.callee
+                    .is_valid()
+                    .then(|| {
+                        self.context
+                            .effective_expression_symbol(self.active_spec, call.callee)
+                    })
+                    .flatten()
+            });
+        let Some(sym) = target_symbol else {
+            return false;
+        };
+        let Some(item_handle) = self.context.item_for_symbol(sym.raw()) else {
+            return false;
+        };
+        let syntax_trees::item::Item::Machine(machine_decl) =
+            self.context.syntax.items.item(item_handle)
+        else {
+            return false;
+        };
+        let is_unsafe_module = self
+            .context
+            .sources
+            .and_then(|sources| sources.get(machine_decl.name.source_span().source_id))
+            .is_some_and(|file| {
+                file.origin == source_admission::SourceOrigin::Toolchain
+                    && file
+                        .path
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                        .ends_with("memory/unsafe.omg")
+            });
+        is_unsafe_module
+            && matches!(
+                machine_decl.name.as_str(self.context.syntax),
+                "borrow_at"
+                    | "borrow_mutable_at"
+                    | "borrow_slice_at"
+                    | "borrow_slice_mut_at"
+                    | "upgrade_mutability"
+            )
+    }
+
+    fn try_lower_native_borrow_call(
+        &mut self,
+        handle: ExpressionHandle,
+        call: &syntax_trees::expression::TableCallExpression,
+        result_type: Option<ValueType>,
+        expected: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        use language_core::sealed_intrinsics::NativeBorrow;
+
+        let target_symbol = self
+            .context
+            .effective_expression_symbol(self.active_spec, handle)
+            .or_else(|| {
+                call.callee
+                    .is_valid()
+                    .then(|| {
+                        self.context
+                            .effective_expression_symbol(self.active_spec, call.callee)
+                    })
+                    .flatten()
+            });
+        let Some(sym) = target_symbol else {
+            return Ok(None);
+        };
+        let Some(item_handle) = self.context.item_for_symbol(sym.raw()) else {
+            return Ok(None);
+        };
+        let syntax_trees::item::Item::Machine(machine_decl) =
+            self.context.syntax.items.item(item_handle)
+        else {
+            return Ok(None);
+        };
+        let is_unsafe_module = self
+            .context
+            .sources
+            .and_then(|sources| sources.get(machine_decl.name.source_span().source_id))
+            .is_some_and(|file| {
+                file.origin == source_admission::SourceOrigin::Toolchain
+                    && file
+                        .path
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                        .ends_with("memory/unsafe.omg")
+            });
+        if !is_unsafe_module {
+            return Ok(None);
+        }
+        let operation = match machine_decl.name.as_str(self.context.syntax) {
+            "borrow_at" => NativeBorrow::SharedAt,
+            "borrow_mutable_at" => NativeBorrow::MutableAt,
+            "borrow_slice_at" => NativeBorrow::SharedSliceAt,
+            "borrow_slice_mut_at" => NativeBorrow::MutableSliceAt,
+            "upgrade_mutability" => NativeBorrow::Upgrade,
+            _ => return Ok(None),
+        };
+        let services: Vec<semantic_vocabulary::ServiceReachId> = self
+            .context
+            .lower_service_reaches(machine_decl.service_reaches)
+            .into_iter()
+            .map(|id| semantic_vocabulary::ServiceReachId(id.get() as u32))
+            .collect();
+        let arg_handles: Vec<ExpressionHandle> = self
+            .context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments)
+            .to_vec();
+        let (operand, element_count) = match operation {
+            NativeBorrow::SharedSliceAt | NativeBorrow::MutableSliceAt => {
+                let [addr_arg, count_arg] = arg_handles.as_slice() else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Call("native slice borrow requires address and element count"),
+                    ));
+                };
+                let u64_ty = ValueType::plain(ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
+                ));
+                let operand = self.lower_expression_into(
+                    *addr_arg,
+                    syntax_trees::types::TypeReferenceHandle::invalid(),
+                    Some(u64_ty),
+                    false,
+                )?;
+                let count = self.lower_expression_into(
+                    *count_arg,
+                    syntax_trees::types::TypeReferenceHandle::invalid(),
+                    Some(u64_ty),
+                    false,
+                )?;
+                (operand, Some(Box::new(count)))
+            }
+            NativeBorrow::SharedAt | NativeBorrow::MutableAt => {
+                let [addr_arg] = arg_handles.as_slice() else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Call("native borrow requires one address argument"),
+                    ));
+                };
+                let operand = self.lower_expression(*addr_arg)?;
+                (operand, None)
+            }
+            NativeBorrow::Upgrade => {
+                let [ref_arg] = arg_handles.as_slice() else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Call("upgrade_mutability requires one shared reference argument"),
+                    ));
+                };
+                let mut operand = self.lower_expression(*ref_arg)?;
+                let needs_ref_wrap = !matches!(
+                    operand.result,
+                    Some(ValueType::Record(rec_id, _, _))
+                        if matches!(
+                            self.context.records.get(rec_id).map(|r| &r.shape),
+                            Some(
+                                StorageShape::Reference { .. }
+                                    | StorageShape::ByteSequence(_)
+                                    | StorageShape::ElementView { .. }
+                            )
+                        )
+                );
+                if needs_ref_wrap && let Some(op_ty) = operand.result {
+                    let ref_rec = self.context.intern_reference_record(
+                        self.machine_id,
+                        op_ty,
+                        terminal_psi::StructuralAccess::SharedBorrow,
+                    )?;
+                    operand = Expression {
+                        call_context: None,
+                        source: operand.source,
+                        result: Some(ValueType::record(ref_rec)),
+                        kind: ExpressionKind::Borrow {
+                            access: language_core::ReferenceAccess::Shared,
+                            place: Box::new(operand),
+                            home: None,
+                            window: None,
+                        },
+                    };
+                }
+                (operand, None)
+            }
+        };
+        let raw_result = expected.or(result_type).ok_or_else(|| {
+            refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Call("native borrow missing result type"),
+            )
+        })?;
+        let resolved_result = match raw_result {
+            ValueType::Record(rec_id, _, _)
+                if matches!(
+                    self.context.records.get(rec_id).map(|r| &r.shape),
+                    Some(
+                        StorageShape::Reference { .. }
+                            | StorageShape::ByteSequence(_)
+                            | StorageShape::ElementView { .. }
+                    )
+                ) =>
+            {
+                raw_result
+            }
+            other => {
+                let access = if operation.is_shared() {
+                    terminal_psi::StructuralAccess::SharedBorrow
+                } else {
+                    terminal_psi::StructuralAccess::MutableBorrow
+                };
+                let ref_rec =
+                    self.context
+                        .intern_reference_record(self.machine_id, other, access)?;
+                ValueType::record(ref_rec)
+            }
+        };
+        Ok(Some(Expression {
+            call_context: None,
+            source,
+            result: Some(resolved_result),
+            kind: ExpressionKind::NativeBorrow {
+                operation,
+                operand: Box::new(operand),
+                element_count,
+                services,
+            },
+        }))
     }
 
     fn try_lower_storage_location_call(
