@@ -164,6 +164,7 @@ pub(crate) fn lower_const_initializer_body(
         state_index: 0,
         machine_id,
         active_spec: None,
+        active_synthetic_spec: None,
         spec_type_args: &scratch.spec_type_args,
         scope: &mut scratch.scope,
         has_result: true,
@@ -703,6 +704,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     state_index: usize,
     pub(super) machine_id: MachineId,
     active_spec: Option<SpecId>,
+    active_synthetic_spec: Option<usize>,
     pub(super) spec_type_args: &'a [u32],
     pub(super) scope: &'a mut SlotScope,
     evidence: super::indexed::EvidenceScope,
@@ -875,6 +877,7 @@ fn lower_single_machine(
         state_index: plan.state_index,
         machine_id: plan.machine_id,
         active_spec: plan.spec_id,
+        active_synthetic_spec: plan.synthetic_spec,
         spec_type_args: &scratch.spec_type_args,
         scope: &mut scratch.scope,
         has_result: signature.result.is_some(),
@@ -2170,6 +2173,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
     }
 
+    fn boundary_call_site_scope(&self) -> super::context::BoundaryCallSiteScope {
+        if let Some(spec_id) = self.active_spec {
+            super::context::BoundaryCallSiteScope::Spec(spec_id)
+        } else if let Some(synthetic_index) = self.active_synthetic_spec {
+            super::context::BoundaryCallSiteScope::SyntheticConformance(synthetic_index)
+        } else {
+            super::context::BoundaryCallSiteScope::Unspecialized
+        }
+    }
+
     fn wrap_returned_reference(&self, mut expr: Expression) -> Expression {
         match &mut expr.kind {
             ExpressionKind::Match { arms, default, .. } => {
@@ -2214,23 +2227,33 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             _ => {}
         }
         if let Some(access) = self.return_reference_access {
-            let already_reference_descriptor = matches!(
-                expr.result,
-                Some(ValueType::Record(rec_id, _, _))
-                    if matches!(
-                        self.context.records.get(rec_id).map(|rec| &rec.shape),
-                        Some(StorageShape::Reference { .. })
-                    )
-            );
-            if already_reference_descriptor
-                || matches!(
-                    expr.kind,
-                    ExpressionKind::CollectionView { .. }
-                        | ExpressionKind::CollectionSubslice { .. }
-                        | ExpressionKind::CollectionFixedArray { .. }
-                        | ExpressionKind::Call { .. }
-                )
+            let expected_structural_access = match access {
+                language_core::ReferenceAccess::Shared => {
+                    terminal_psi::StructuralAccess::SharedBorrow
+                }
+                language_core::ReferenceAccess::Mutable => {
+                    terminal_psi::StructuralAccess::MutableBorrow
+                }
+                language_core::ReferenceAccess::WriteOnly => {
+                    terminal_psi::StructuralAccess::WriteOnlyBorrow
+                }
+            };
+            if let Some(ValueType::Record(record_id, _, _)) = expr.result
+                && let Some(StorageShape::Reference {
+                    access: expr_access,
+                    ..
+                }) = self.context.records.get(record_id).map(|rec| &rec.shape)
+                && *expr_access == expected_structural_access
             {
+                return expr;
+            }
+            if matches!(
+                expr.kind,
+                ExpressionKind::CollectionView { .. }
+                    | ExpressionKind::CollectionSubslice { .. }
+                    | ExpressionKind::CollectionFixedArray { .. }
+                    | ExpressionKind::Call { .. }
+            ) {
                 return expr;
             }
             if matches!(expr.kind, ExpressionKind::Borrow { .. }) {
@@ -4886,7 +4909,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .context
                             .resolve_call_target(
                                 self.source,
-                                self.active_spec,
+                                self.boundary_call_site_scope(),
                                 handle,
                                 ExpressionHandle::default(),
                                 result_type,
@@ -5774,7 +5797,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let callee = if !local_callable
                     && let Some(resolved_target) = self.context.resolve_call_target(
                         self.source,
-                        self.active_spec,
+                        self.boundary_call_site_scope(),
                         handle,
                         call.callee,
                         result_type,

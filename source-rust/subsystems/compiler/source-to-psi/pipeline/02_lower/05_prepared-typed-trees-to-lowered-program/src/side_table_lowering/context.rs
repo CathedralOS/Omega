@@ -113,6 +113,30 @@ pub(crate) struct SpecializedBoundaryMethod {
 }
 
 /// Synthetic specialization arguments for a generic Build-selected provider conformance member.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BoundaryCallSiteScope {
+    Unspecialized,
+    Spec(SpecId),
+    SyntheticConformance(usize),
+}
+
+impl BoundaryCallSiteScope {
+    pub(crate) fn active_spec(self) -> Option<SpecId> {
+        match self {
+            Self::Spec(spec_id) => Some(spec_id),
+            Self::Unspecialized | Self::SyntheticConformance(_) => None,
+        }
+    }
+
+    pub(crate) fn sort_key(self) -> (u8, usize) {
+        match self {
+            Self::Unspecialized => (0, 0),
+            Self::Spec(spec_id) => (1, spec_id.zero_based_index()),
+            Self::SyntheticConformance(index) => (2, index),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct SyntheticConformanceSpec {
     pub type_args: Vec<u32>,
@@ -557,8 +581,8 @@ pub(crate) struct SideTableContext<'a> {
     active_some_witnesses: Vec<(usize, StructuralTypeId)>,
     /// Persistent existential `some T` witness records keyed by `(owner_symbol, param_index)`.
     some_witnesses_by_owner: Vec<(u32, usize, StructuralTypeId)>,
-    /// Specialized generic `boundary trait` call-site bindings `(caller_spec, call_expr_slot, boundary_id)`.
-    call_site_to_boundary: Vec<(Option<SpecId>, u32, BoundaryMachineId)>,
+    /// Specialized generic `boundary trait` call-site bindings `(caller_scope, call_expr_slot, boundary_id)`.
+    call_site_to_boundary: Vec<(BoundaryCallSiteScope, u32, BoundaryMachineId)>,
     /// Concrete specializations of generic `boundary trait` methods registered in Pass 3e.
     pub(crate) specialized_boundary_methods: Vec<SpecializedBoundaryMethod>,
     /// Synthetic specializations for generic provider conformance members planned in Pass 4.
@@ -767,26 +791,37 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
+    pub(crate) fn call_site_boundary_count(&self) -> usize {
+        self.call_site_to_boundary.len()
+    }
+
     pub(crate) fn bind_call_site_boundary(
         &mut self,
-        spec_id: Option<SpecId>,
+        scope: BoundaryCallSiteScope,
         expr_slot: u32,
         boundary_id: BoundaryMachineId,
     ) {
+        if self
+            .call_site_to_boundary
+            .iter()
+            .any(|&(entry_scope, entry_slot, _)| entry_scope == scope && entry_slot == expr_slot)
+        {
+            return;
+        }
         self.call_site_to_boundary
-            .push((spec_id, expr_slot, boundary_id));
+            .push((scope, expr_slot, boundary_id));
     }
 
     pub(crate) fn boundary_for_call_site(
         &self,
-        spec_id: Option<SpecId>,
+        scope: BoundaryCallSiteScope,
         call_expression: ExpressionHandle,
     ) -> Option<BoundaryMachineId> {
         let expr_slot = self.dense_index.expression_slot(call_expression)?;
         self.call_site_to_boundary
             .iter()
-            .find_map(|&(entry_spec, entry_slot, boundary_id)| {
-                (entry_spec == spec_id && entry_slot == expr_slot).then_some(boundary_id)
+            .find_map(|&(entry_scope, entry_slot, boundary_id)| {
+                (entry_scope == scope && entry_slot == expr_slot).then_some(boundary_id)
             })
     }
 
@@ -2481,11 +2516,12 @@ impl<'a> SideTableContext<'a> {
     pub(crate) fn resolve_call_target(
         &self,
         current_source: MachineSource,
-        active_spec: Option<SpecId>,
+        call_site_scope: BoundaryCallSiteScope,
         call_expression: ExpressionHandle,
         callee_expression: ExpressionHandle,
         expected_result: Option<ValueType>,
     ) -> Option<ResolvedSideTableCall> {
+        let active_spec = call_site_scope.active_spec();
         // A constant can be used by many caller specializations. Its own
         // application is fixed and must not fall back to another instance.
         if let Some(slot) = self.dense_index.expression_slot(call_expression)
@@ -2554,7 +2590,7 @@ impl<'a> SideTableContext<'a> {
                     PreparedCallTarget::Machine { .. } | PreparedCallTarget::Provider { .. }
                 )
             })
-            && let Some(boundary_id) = self.boundary_for_call_site(active_spec, call_expression)
+            && let Some(boundary_id) = self.boundary_for_call_site(call_site_scope, call_expression)
         {
             return Some(ResolvedSideTableCall::Boundary(boundary_id));
         }
@@ -2591,7 +2627,7 @@ impl<'a> SideTableContext<'a> {
         ) {
             return Some(ResolvedSideTableCall::Machine(machine_id));
         }
-        if let Some(boundary_id) = self.boundary_for_call_site(active_spec, call_expression) {
+        if let Some(boundary_id) = self.boundary_for_call_site(call_site_scope, call_expression) {
             return Some(ResolvedSideTableCall::Boundary(boundary_id));
         }
         None
