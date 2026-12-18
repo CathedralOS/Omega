@@ -141,6 +141,346 @@ public machine test_task_activation_validation_and_refusals(
     assert_ok(|ta|::ta_validate_module(@bufs.ta_mod, @mutable bufs.ta_scratch) == |ta|::TA_ERR_LIVE_CARRY);
 }
 
+public machine test_task_activation_unbounded_slices(
+    bufs: @mutable CallValidationTestBufs
+)
+    satisfies CallValidationTests::run
+    crashes? Trap
+{
+    bufs.ta_mod.demands_len = 0u64;
+    // Exercise beyond all legacy caps:
+    // - 40 demands (> 8 demands / > 32 owned_preps)
+    // - 40 frames on demand 0 (> 32 frames / frame_keys)
+    // - 40 states, 40 calls, 40 unresolved coords on frame 0 (> 32 each)
+    // - 20 crossings on demand 0 (> 16 crossings)
+    // - 40 live_carry places on crossing 0 (> 32 live_carry / places)
+    mutable demands: [|ta|::ActivationDemandSpec; 40] = zero_value::<[|ta|::ActivationDemandSpec; 40]>();
+    mutable frames: [|ta|::ActivationFrameSpec; 80] = zero_value::<[|ta|::ActivationFrameSpec; 80]>();
+    mutable states: [u32; 80] = zero_value::<[u32; 80]>();
+    mutable calls: [u64; 40] = zero_value::<[u64; 40]>();
+    mutable unresolved: [|ta|::ActivationUnresolvedCall; 40] = zero_value::<[|ta|::ActivationUnresolvedCall; 40]>();
+    mutable crossings: [|ta|::ActivationCrossingSpec; 20] = zero_value::<[|ta|::ActivationCrossingSpec; 20]>();
+    mutable live_carry: [|ta|::ActivationLiveCarry; 40] = zero_value::<[|ta|::ActivationLiveCarry; 40]>();
+
+    // Populate 40 states (reverse order to test sorted insertion) for frame 0,
+    // plus 40 single-state entries for helper frames 1..39 and demands 1..39.
+    init_states(@mutable states[..], 0u64);
+    init_calls(@mutable calls[..], 0u64);
+    init_unresolved(@mutable unresolved[..], 0u64);
+    init_live_carry(@mutable live_carry[..], 0u64);
+    init_crossings(@mutable crossings[..], 0u64);
+    init_frames(@mutable frames[..], 0u64);
+    init_demands(@mutable demands[..], 0u64);
+
+    mutable owned_preps: [u32; 40] = zero_value::<[u32; 40]>();
+    mutable frame_keys: [|ta|::FrameKeyEntry; 40] = zero_value::<[|ta|::FrameKeyEntry; 40]>();
+    mutable frame_states: [u32; 40] = zero_value::<[u32; 40]>();
+    mutable coords: [|ta|::ActivationUnresolvedCall; 40] = zero_value::<[|ta|::ActivationUnresolvedCall; 40]>();
+    mutable places: [u32; 40] = zero_value::<[u32; 40]>();
+
+    // Positive: full 40-demand / 40-frame / 40-state / 40-call / 40-coord / 20-crossing / 40-place module passes.
+    assert_ok(|ta|::ta_validate_module_slice(
+        @demands[..],
+        @frames[..],
+        @states[..],
+        @calls[..],
+        @unresolved[..],
+        @crossings[..],
+        @live_carry[..],
+        @mutable owned_preps[..],
+        @mutable frame_keys[..],
+        @mutable frame_states[..],
+        @mutable coords[..],
+        @mutable places[..]
+    ) == |ta|::TA_OK);
+
+    // Fail-closed on undersized scratch slices (39 < 40).
+    assert_ok(|ta|::ta_validate_module_slice(
+        @demands[..],
+        @frames[..],
+        @states[..],
+        @calls[..],
+        @unresolved[..],
+        @crossings[..],
+        @live_carry[..],
+        @mutable owned_preps[..39u64],
+        @mutable frame_keys[..],
+        @mutable frame_states[..],
+        @mutable coords[..],
+        @mutable places[..]
+    ) == |ta|::TA_ERR_OVERFLOW);
+    assert_ok(|ta|::ta_validate_module_slice(
+        @demands[..],
+        @frames[..],
+        @states[..],
+        @calls[..],
+        @unresolved[..],
+        @crossings[..],
+        @live_carry[..],
+        @mutable owned_preps[..],
+        @mutable frame_keys[..39u64],
+        @mutable frame_states[..],
+        @mutable coords[..],
+        @mutable places[..]
+    ) == |ta|::TA_ERR_OVERFLOW);
+    assert_ok(|ta|::ta_validate_module_slice(
+        @demands[..],
+        @frames[..],
+        @states[..],
+        @calls[..],
+        @unresolved[..],
+        @crossings[..],
+        @live_carry[..],
+        @mutable owned_preps[..],
+        @mutable frame_keys[..],
+        @mutable frame_states[..39u64],
+        @mutable coords[..],
+        @mutable places[..]
+    ) == |ta|::TA_ERR_OVERFLOW);
+    assert_ok(|ta|::ta_validate_module_slice(
+        @demands[..],
+        @frames[..],
+        @states[..],
+        @calls[..],
+        @unresolved[..],
+        @crossings[..],
+        @live_carry[..],
+        @mutable owned_preps[..],
+        @mutable frame_keys[..],
+        @mutable frame_states[..],
+        @mutable coords[..39u64],
+        @mutable places[..]
+    ) == |ta|::TA_ERR_OVERFLOW);
+    assert_ok(|ta|::ta_validate_module_slice(
+        @demands[..],
+        @frames[..],
+        @states[..],
+        @calls[..],
+        @unresolved[..],
+        @crossings[..],
+        @live_carry[..],
+        @mutable owned_preps[..],
+        @mutable frame_keys[..],
+        @mutable frame_states[..],
+        @mutable coords[..],
+        @mutable places[..39u64]
+    ) == |ta|::TA_ERR_OVERFLOW);
+
+    // Negative: duplicate unresolved coord beyond index 32 is rejected by sorted lookup.
+    let saved_coord: |ta|::ActivationUnresolvedCall = unresolved[38u64];
+    unresolved[38u64] = unresolved[5u64];
+    assert_ok(|ta|::ta_validate_module_slice(
+        @demands[..],
+        @frames[..],
+        @states[..],
+        @calls[..],
+        @unresolved[..],
+        @crossings[..],
+        @live_carry[..],
+        @mutable owned_preps[..],
+        @mutable frame_keys[..],
+        @mutable frame_states[..],
+        @mutable coords[..],
+        @mutable places[..]
+    ) == |ta|::TA_ERR_UNRESOLVED_COORD);
+    unresolved[38u64] = saved_coord;
+
+    // Negative: duplicate caller preparation beyond index 32 is rejected.
+    demands[39u64].preparation = demands[10u64].preparation;
+    assert_ok(|ta|::ta_validate_module_slice(
+        @demands[..],
+        @frames[..],
+        @states[..],
+        @calls[..],
+        @unresolved[..],
+        @crossings[..],
+        @live_carry[..],
+        @mutable owned_preps[..],
+        @mutable frame_keys[..],
+        @mutable frame_states[..],
+        @mutable coords[..],
+        @mutable places[..]
+    ) == |ta|::TA_ERR_DUP_PREPARATION);
+
+    machine init_states(
+        states: @mutable [u32],
+        idx: u64
+    )
+        requires idx <= states.length && states.length == 80u64
+        terminates by states.length - idx
+    {
+        match idx >= states.length {
+            true -> {},
+            false -> {
+                states[idx] = (1000u64 - idx) as u32;
+                init_states(states, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_calls(
+        calls: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= calls.length && calls.length == 40u64
+        terminates by calls.length - idx
+    {
+        match idx >= calls.length {
+            true -> {},
+            false -> {
+                calls[idx] = 2000u64 - idx;
+                init_calls(calls, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_unresolved(
+        unresolved: @mutable [|ta|::ActivationUnresolvedCall],
+        idx: u64
+    )
+        requires idx <= unresolved.length && unresolved.length == 40u64
+        terminates by unresolved.length - idx
+    {
+        match idx >= unresolved.length {
+            true -> {},
+            false -> {
+                unresolved[idx] = |ta|::ActivationUnresolvedCall {
+                    state: (1000u64 - (idx % 40u64)) as u32,
+                    statement_index: (50u64 - idx) as u32,
+                    call_ordinal: idx as u32
+                };
+                init_unresolved(unresolved, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_live_carry(
+        live_carry: @mutable [|ta|::ActivationLiveCarry],
+        idx: u64
+    )
+        requires idx <= live_carry.length && live_carry.length == 40u64
+        terminates by live_carry.length - idx
+    {
+        match idx >= live_carry.length {
+            true -> {},
+            false -> {
+                live_carry[idx] = |ta|::ActivationLiveCarry {
+                    place: (500u64 - idx) as u32,
+                    value_type: 7u32,
+                    has_zero_claim: false
+                };
+                init_live_carry(live_carry, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_crossings(
+        crossings: @mutable [|ta|::ActivationCrossingSpec],
+        idx: u64
+    )
+        requires idx <= crossings.length && crossings.length == 20u64
+        terminates by crossings.length - idx
+    {
+        match idx >= crossings.length {
+            true -> {},
+            false -> {
+                crossings[idx] = |ta|::ActivationCrossingSpec {
+                    identity: 900u64 + idx,
+                    live_start: 0u32,
+                    live_len: match idx == 0u64 {
+                        true -> 40u32,
+                        false -> 0u32
+                    }
+                };
+                init_crossings(crossings, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_frames(
+        frames: @mutable [|ta|::ActivationFrameSpec],
+        idx: u64
+    )
+        requires idx <= frames.length && frames.length == 80u64
+        terminates by frames.length - idx
+    {
+        match idx >= frames.length {
+            true -> {},
+            false -> {
+                let is_root0: bool = idx == 0u64;
+                frames[idx] = |ta|::ActivationFrameSpec {
+                    identity: 2000u64 - idx,
+                    machine_callable_identity: (idx + 1u64) as u32,
+                    entry: (1000u64 - idx) as u32,
+                    may_suspend: is_root0,
+                    states_start: match is_root0 {
+                        true -> 0u32,
+                        false -> idx as u32
+                    },
+                    states_len: match is_root0 {
+                        true -> 40u32,
+                        false -> 1u32
+                    },
+                    calls_start: 0u32,
+                    calls_len: match is_root0 {
+                        true -> 40u32,
+                        false -> 0u32
+                    },
+                    unresolved_start: 0u32,
+                    unresolved_len: match is_root0 {
+                        true -> 40u32,
+                        false -> 0u32
+                    }
+                };
+                init_frames(frames, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_demands(
+        demands: @mutable [|ta|::ActivationDemandSpec],
+        idx: u64
+    )
+        requires idx <= demands.length && demands.length == 40u64
+        terminates by demands.length - idx
+    {
+        match idx >= demands.length {
+            true -> {},
+            false -> {
+                let is_d0: bool = idx == 0u64;
+                let frame_idx: u64 = match is_d0 {
+                    true -> 0u64,
+                    false -> 40u64 + idx
+                };
+                demands[idx] = |ta|::ActivationDemandSpec {
+                    is_caller_origin: true,
+                    preparation: (300u64 - idx) as u32,
+                    machine_callable_identity: (frame_idx + 1u64) as u32,
+                    entry: (1000u64 - frame_idx) as u32,
+                    may_suspend: is_d0,
+                    root_frame: 2000u64 - frame_idx,
+                    report_fingerprint: 1u64,
+                    entry_report_fingerprint: 2u64,
+                    contract_report_fingerprint: 3u64,
+                    specialization_report_fingerprint: 4u64,
+                    commitment_nonzero: true,
+                    frames_start: frame_idx as u32,
+                    frames_len: match is_d0 {
+                        true -> 40u32,
+                        false -> 1u32
+                    },
+                    crossings_start: 0u32,
+                    crossings_len: match is_d0 {
+                        true -> 20u32,
+                        false -> 0u32
+                    }
+                };
+                init_demands(demands, idx + 1u64)
+            }
+        }
+    }
+}
+
 public machine test_installed_interrupts_validation_and_refusals(
     bufs: @mutable CallValidationTestBufs
 )
