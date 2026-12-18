@@ -489,7 +489,7 @@ impl SourceHost<'_, '_> {
                     stored_handoffs: stored_handoffs.clone(),
                     transitive_children: transitive_children.clone(),
                 });
-                super::bundled_store::store_record(key, record);
+                super::bundled_store::store_record(key, record, child.source_capture().tree());
                 if !self.keep_live_bundled_builds {
                     settled = settled.into_restored_bundled();
                 }

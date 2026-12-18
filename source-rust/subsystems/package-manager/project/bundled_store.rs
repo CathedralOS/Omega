@@ -7,13 +7,20 @@ plus an in-process warm store so repeated resolutions within one CLI invocation
 or across warm invocations skip re-evaluating `{system}`, `{core}`,
 `{allocation}`, and `{allocation_bump}` while never bypassing checks for
 local, Git, staged, or grant-bearing packages.
+
+BLAKE3 commits the compiler fingerprint, deployment context and complete
+immutable capture. The artifact refers to file buffers in that capture by
+ordinal. Its key-bound digest detects corruption and substitution. Authority
+still comes from the private store and package admission. The receiving
+Product runs through the ordinary lowered-form checker.
 */
 
 use super::{
     AcquiredBuildSource, PackageCommandError, SettledRegistration, SettledSource, SourceHost,
 };
 use crate::resolution::graph::PackageRootSourceRequest;
-use build_consent::source_acquisition::bundled_store::{DomainSha256, PrivateArtifactStoreRoot};
+use build_consent::source_acquisition::bundled_store::PrivateArtifactStoreRoot;
+use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
 use build_consent::source_acquisition::{ImmutableSourceResolution, SourceLineage};
 use package_compilation::build_declarations::{BuildDeclaration, BuildRequest, DependencyPurpose};
 use package_compilation::bundled_record::{
@@ -25,14 +32,16 @@ use project_build::build_evaluation_result::EvaluatedBuild;
 use project_build::build_evaluation_result::bundled_record::{
     read_evaluated_build, write_evaluated_build,
 };
-use record_storage::{Record, RecordLimits, RecordReader, RecordWriter};
+use record_storage::{Record, RecordError, RecordLimits, RecordReader, RecordWriter};
 use std::sync::{Arc, Mutex, OnceLock};
 use target::TargetProfile;
+use wire::digest_encoder::DomainDigestEncoder;
 
-const RECORD_MAGIC: &[u8; 8] = b"OMGBUND2";
-const KEY_DOMAIN: &[u8] = b"omega-bundled-build-store-v1";
-const INPUTS_DOMAIN: &[u8] = b"omega-bundled-compilation-inputs-v1";
-const PAYLOAD_DOMAIN: &[u8] = b"omega-bundled-store-payload-v1";
+const RECORD_MAGIC: &[u8; 8] = b"OMGBUND4";
+
+const KEY_DOMAIN: &[u8] = b"omega-bundled-build-store-v2\0";
+const INPUTS_DOMAIN: &[u8] = b"omega-bundled-compilation-inputs-v2\0";
+const PAYLOAD_DOMAIN: &[u8] = b"omega-bundled-store-payload-v2\0";
 const MAXIMUM_ENTRY_BYTES: usize = 64 * 1024 * 1024;
 
 /// Record limits aligned with `MAXIMUM_ENTRY_BYTES`.
@@ -293,7 +302,7 @@ pub(super) fn restore_bundled_into_host(
     key: [u8; 32],
     backing: &project_build::build_execution::DependencyBacking,
 ) -> Result<Option<usize>, PackageCommandError> {
-    let Some(record) = load_record(key) else {
+    let Some(record) = load_record(key, child.source_capture().tree()) else {
         return Ok(None);
     };
     if record.evaluated.configuration.project_declaration.as_ref() != Some(&record.declaration) {
@@ -331,7 +340,9 @@ pub(super) fn restore_bundled_into_host(
         if expected_gc_key != grandchild.store_key {
             return Ok(None);
         }
-        let Some(gc_record) = load_record(grandchild.store_key) else {
+        let Some(gc_record) =
+            load_record(grandchild.store_key, gc_acquired.source_capture().tree())
+        else {
             return Ok(None);
         };
         if gc_record
@@ -424,6 +435,26 @@ pub(super) fn restore_bundled_into_host(
     Ok(Some(restored_source_index))
 }
 
+// Commit the immutable capture in its canonical order. Never reopen paths after
+// acquisition. Framing includes empty files, directory structure and link spelling.
+fn hash_capture(hasher: &mut DomainDigestEncoder, tree: &CapturedSourceTree) {
+    for (path, node) in tree.entries() {
+        hasher.bytes(path.as_os_str().as_encoded_bytes());
+        match node {
+            CapturedSourceNode::Directory => hasher.byte(0),
+            CapturedSourceNode::File { bytes, executable } => {
+                hasher.byte(1);
+                hasher.bool(*executable);
+                hasher.bytes(bytes);
+            }
+            CapturedSourceNode::Symlink { target } => {
+                hasher.byte(2);
+                hasher.bytes(target.as_os_str().as_encoded_bytes());
+            }
+        }
+    }
+}
+
 pub(super) fn compute_bundled_store_key(
     child: &AcquiredBuildSource,
     purpose: DependencyPurpose,
@@ -461,48 +492,49 @@ pub(super) fn compute_bundled_store_key(
         &owned_targets
     };
 
-    let mut hasher = DomainSha256::new(KEY_DOMAIN);
-    hasher.update_bytes(&compiler_identity::compiler_identity());
-    hasher.update_bytes(host_profile.target_name().as_bytes());
-    hasher.update_bytes(build_host_profile.target_name().as_bytes());
-    hasher.update_bytes(toolchain_identity.as_bytes());
-    hasher.update_bytes(toolchain_root.to_string_lossy().as_bytes());
-    hasher.update_bytes(name.as_str().as_bytes());
-    hasher.update_bytes(&crate::lock::hex::encode_hex_digest(library.digest()));
-    hasher.update_bytes(directory.as_str().as_bytes());
-    hasher.update_bytes(&crate::lock::hex::encode_hex_digest(content.digest()));
-    hasher.update_bytes(
+    let mut hasher = DomainDigestEncoder::new(KEY_DOMAIN);
+    hasher.bytes(&compiler_identity::compiler_identity());
+    hasher.bytes(host_profile.target_name().as_bytes());
+    hasher.bytes(build_host_profile.target_name().as_bytes());
+    hasher.bytes(toolchain_identity.as_bytes());
+    hasher.bytes(toolchain_root.as_os_str().as_encoded_bytes());
+    hasher.bytes(name.as_str().as_bytes());
+    hasher.bytes(&crate::lock::hex::encode_hex_digest(library.digest()));
+    hasher.bytes(directory.as_str().as_bytes());
+    hasher.bytes(&crate::lock::hex::encode_hex_digest(content.digest()));
+    hasher.bytes(
         child
             .source_capture()
             .normalized()
             .content_identity
             .as_bytes(),
     );
-    hasher.update_bytes(
+    hasher.bytes(
         child
             .source_capture()
             .canonical_live_root()
-            .to_string_lossy()
-            .as_bytes(),
+            .as_os_str()
+            .as_encoded_bytes(),
     );
-    hasher.update_u64(canonical_targets.len() as u64);
+    hasher.u64(canonical_targets.len() as u64);
     for target in canonical_targets {
-        hasher.update_bytes(target.target_name().as_bytes());
+        hasher.bytes(target.target_name().as_bytes());
     }
-    hasher.update_u64(match purpose {
+    hasher.u64(match purpose {
         DependencyPurpose::Product => 1,
         DependencyPurpose::Build => 2,
     });
-    hasher.update_bool(staged);
+    hasher.bool(staged);
     let limits = child.limits();
-    hasher.update_u64(limits.max_bytes);
-    hasher.update_u64(limits.max_entries as u64);
-    hasher.update_u64(limits.max_depth as u64);
-    hasher.update_bool(backing.directories.is_empty());
-    hasher.update_bool(backing.programs.is_empty());
-    hasher.update_bool(backing.delegated_filesystem.is_none());
-    hasher.update_bool(backing.network.is_none());
-    hasher.update_bool(backing.frozen.is_none());
+    hasher.u64(limits.max_bytes);
+    hasher.u64(limits.max_entries as u64);
+    hasher.u64(limits.max_depth as u64);
+    hasher.bool(backing.directories.is_empty());
+    hasher.bool(backing.programs.is_empty());
+    hasher.bool(backing.delegated_filesystem.is_none());
+    hasher.bool(backing.network.is_none());
+    hasher.bool(backing.frozen.is_none());
+    hash_capture(&mut hasher, child.source_capture().tree());
     Some(hasher.finish())
 }
 
@@ -513,30 +545,28 @@ pub(super) fn compilation_inputs_digest(
     write_compilation_inputs(inputs, &mut writer)
         .map_err(|error| format!("cannot digest compilation inputs: {error}"))?;
     let bytes = writer.finish();
-    let mut hasher = DomainSha256::new(INPUTS_DOMAIN);
-    hasher.update_bytes(&bytes);
+    let mut hasher = DomainDigestEncoder::new(INPUTS_DOMAIN);
+    hasher.bytes(&bytes);
     Ok(hasher.finish())
 }
 
-fn payload_digest(payload: &[u8]) -> [u8; 32] {
-    let mut hasher = DomainSha256::new(PAYLOAD_DOMAIN);
-    hasher.update_bytes(payload);
+fn payload_digest(magic: &[u8], key: &[u8; 32], payload: &[u8]) -> [u8; 32] {
+    let mut hasher = DomainDigestEncoder::new(PAYLOAD_DOMAIN);
+    hasher.bytes(magic);
+    hasher.raw(key);
+    hasher.bytes(payload);
     hasher.finish()
 }
 
-pub(super) fn encode_verified_entry(
-    key: [u8; 32],
-    record: &BundledStoreRecord,
-) -> Result<Vec<u8>, String> {
-    let mut payload_writer = RecordWriter::new(bundled_record_limits());
-    payload_writer
-        .record(|output| {
-            record.declaration.write(output)?;
-            record.build_entries.write(output)?;
-            record.source_requests.write(output)?;
-            write_evaluated_build(&record.evaluated, output)?;
-            write_compilation_inputs(&record.inputs, output)?;
-            write_slice_with(&record.stored_handoffs, output, |(key, handoff), output| {
+impl Record for BundledStoreRecord {
+    fn write(&self, writer: &mut RecordWriter) -> Result<(), RecordError> {
+        writer.record(|output| {
+            self.declaration.write(output)?;
+            self.build_entries.write(output)?;
+            self.source_requests.write(output)?;
+            write_evaluated_build(&self.evaluated, output)?;
+            write_compilation_inputs(&self.inputs, output)?;
+            write_slice_with(&self.stored_handoffs, output, |(key, handoff), output| {
                 output.record(|output| {
                     key.0.write(output)?;
                     key.1.write(output)?;
@@ -544,7 +574,7 @@ pub(super) fn encode_verified_entry(
                     write_build_handoff(handoff, output)
                 })
             })?;
-            write_slice_with(&record.transitive_children, output, |child, output| {
+            write_slice_with(&self.transitive_children, output, |child, output| {
                 output.record(|output| {
                     child.package_name.write(output)?;
                     child.purpose.write(output)?;
@@ -552,38 +582,9 @@ pub(super) fn encode_verified_entry(
                 })
             })
         })
-        .map_err(|error| format!("cannot encode bundled store payload: {error}"))?;
-    let payload = payload_writer.finish();
-    let digest = payload_digest(&payload);
-    let mut out = Vec::with_capacity(RECORD_MAGIC.len() + 32 + 32 + payload.len());
-    out.extend_from_slice(RECORD_MAGIC);
-    out.extend_from_slice(&key);
-    out.extend_from_slice(&digest);
-    out.extend_from_slice(&payload);
-    Ok(out)
-}
-
-pub(super) fn decode_verified_entry(
-    expected_key: [u8; 32],
-    bytes: &[u8],
-) -> Result<BundledStoreRecord, String> {
-    let header_len = RECORD_MAGIC.len() + 32 + 32;
-    if bytes.len() < header_len || &bytes[..RECORD_MAGIC.len()] != RECORD_MAGIC {
-        return Err("bundled store entry has invalid header".to_owned());
     }
-    let stored_key = &bytes[RECORD_MAGIC.len()..RECORD_MAGIC.len() + 32];
-    if stored_key != expected_key {
-        return Err("bundled store entry key does not match requested build context".to_owned());
-    }
-    let expected_digest = &bytes[RECORD_MAGIC.len() + 32..header_len];
-    let payload = &bytes[header_len..];
-    if payload_digest(payload) != expected_digest {
-        return Err("bundled store entry failed payload digest verification".to_owned());
-    }
-    let mut reader = RecordReader::<()>::new(payload, bundled_record_limits())
-        .map_err(|error| format!("bundled store entry payload header invalid: {error}"))?;
-    let record = reader
-        .record(|input| {
+    fn read<Context>(reader: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
+        reader.record(|input| {
             let declaration = BuildDeclaration::read(input)?;
             let build_entries = PackageBuildEntries::read(input)?;
             let source_requests = Vec::<BuildRequest>::read(input)?;
@@ -595,6 +596,14 @@ pub(super) fn decode_verified_entry(
                     let target = TargetProfile::read(input)?;
                     let digest = <[u8; 32]>::read(input)?;
                     let handoff = read_build_handoff(input)?;
+                    if handoff.package() != inputs.root()
+                        || handoff.purpose() != purpose
+                        || handoff.target() != target
+                    {
+                        return Err(input.error(
+                            "bundled handoff does not match its package, purpose or target",
+                        ));
+                    }
                     Ok(((purpose, target, digest), handoff))
                 })
             })?;
@@ -617,10 +626,79 @@ pub(super) fn decode_verified_entry(
                 transitive_children,
             })
         })
-        .map_err(|error| format!("bundled store entry payload is malformed: {error}"))?;
-    reader
-        .finish()
-        .map_err(|error| format!("bundled store entry has trailing bytes: {error}"))?;
+    }
+}
+
+pub(super) fn encode_verified_entry(
+    key: [u8; 32],
+    record: &BundledStoreRecord,
+    tree: &CapturedSourceTree,
+) -> Result<Vec<u8>, String> {
+    // Reserve one record identity per captured file. Both the filesystem
+    // and Build inputs refer to these buffers. Replacing only the tree would
+    // split those shared references and change the compilation input digest.
+    let mut writer = RecordWriter::new(bundled_record_limits());
+    for bytes in captured_files(tree) {
+        let (_, first) = writer
+            .shared_identity(Arc::as_ptr(bytes), bytes.len())
+            .map_err(|error| error.to_string())?;
+        if !first {
+            return Err("bundled capture has duplicate file buffer identities".to_owned());
+        }
+    }
+    record
+        .write(&mut writer)
+        .map_err(|error| error.to_string())?;
+    let payload = writer.finish();
+    let digest = payload_digest(RECORD_MAGIC, &key, &payload);
+    let mut out = Vec::with_capacity(RECORD_MAGIC.len() + 64 + payload.len());
+    out.extend_from_slice(RECORD_MAGIC);
+    out.extend_from_slice(&key);
+    out.extend_from_slice(&digest);
+    out.extend_from_slice(&payload);
+    Ok(out)
+}
+
+pub(super) fn decode_verified_entry(
+    expected_key: [u8; 32],
+    bytes: &[u8],
+    tree: &CapturedSourceTree,
+) -> Result<BundledStoreRecord, String> {
+    let header_len = RECORD_MAGIC.len() + 64;
+    if !(header_len..=MAXIMUM_ENTRY_BYTES).contains(&bytes.len()) {
+        return Err("bundled store entry has invalid length".to_owned());
+    }
+    let (magic, body) = bytes.split_at(RECORD_MAGIC.len());
+    let (stored_key, body) = body.split_at(32);
+    let (digest, payload) = body.split_at(32);
+    if stored_key != expected_key || payload_digest(magic, &expected_key, payload) != digest {
+        return Err("bundled store entry failed context or payload verification".to_owned());
+    }
+    if magic != RECORD_MAGIC {
+        return Err("bundled store entry has invalid header".to_owned());
+    }
+    read_payload(payload, tree).map_err(|error| format!("invalid bundled artifact: {error}"))
+}
+
+fn captured_files(tree: &CapturedSourceTree) -> impl Iterator<Item = &Arc<[u8]>> {
+    tree.entries().filter_map(|(_, node)| match node {
+        CapturedSourceNode::File { bytes, .. } => Some(bytes),
+        _ => None,
+    })
+}
+
+fn read_payload(
+    payload: &[u8],
+    tree: &CapturedSourceTree,
+) -> Result<BundledStoreRecord, RecordError> {
+    let mut reader = RecordReader::<()>::new(payload, bundled_record_limits())?;
+    for (index, bytes) in captured_files(tree).enumerate() {
+        let identity = index as u64 + 1;
+        reader.begin_shared(identity)?;
+        reader.finish_shared(identity, Arc::clone(bytes))?;
+    }
+    let record = BundledStoreRecord::read(&mut reader)?;
+    reader.finish()?;
     Ok(record)
 }
 
@@ -634,7 +712,10 @@ fn entry_file_name<'a>(key: &[u8; 32], buffer: &'a mut [u8; 68]) -> &'a str {
     std::str::from_utf8(buffer).expect("hex filename is valid ASCII")
 }
 
-pub(super) fn load_record(key: [u8; 32]) -> Option<Arc<BundledStoreRecord>> {
+pub(super) fn load_record(
+    key: [u8; 32],
+    tree: &CapturedSourceTree,
+) -> Option<Arc<BundledStoreRecord>> {
     if let Ok(entries) = retained_records().lock()
         && let Some(record) = entries.get(&key)
     {
@@ -646,14 +727,18 @@ pub(super) fn load_record(key: [u8; 32]) -> Option<Arc<BundledStoreRecord>> {
     let bytes = root
         .read_verified_entry(entry_name, MAXIMUM_ENTRY_BYTES)
         .ok()??;
-    let decoded = Arc::new(decode_verified_entry(key, &bytes).ok()?);
+    let decoded = Arc::new(decode_verified_entry(key, &bytes, tree).ok()?);
     retain_in_memory(key, Arc::clone(&decoded));
     Some(decoded)
 }
 
-pub(super) fn store_record(key: [u8; 32], record: Arc<BundledStoreRecord>) {
+pub(super) fn store_record(
+    key: [u8; 32],
+    record: Arc<BundledStoreRecord>,
+    tree: &CapturedSourceTree,
+) {
     retain_in_memory(key, Arc::clone(&record));
-    if let Ok(bytes) = encode_verified_entry(key, &record)
+    if let Ok(bytes) = encode_verified_entry(key, &record, tree)
         && bytes.len() <= MAXIMUM_ENTRY_BYTES
         && let Ok(root) = PrivateArtifactStoreRoot::open_bundled_build_v1()
     {
@@ -672,6 +757,28 @@ fn retain_in_memory(key: [u8; 32], record: Arc<BundledStoreRecord>) {
 #[cfg(test)]
 mod bundled_child_stack_tests {
     use super::*;
+
+    #[test]
+    fn capture_commitment_distinguishes_contents_paths_modes_and_boundaries() {
+        let digest = |path: &str, bytes: &[u8], executable: bool| {
+            let tree = CapturedSourceTree::new([(
+                path.into(),
+                CapturedSourceNode::File {
+                    bytes: Arc::from(bytes),
+                    executable,
+                },
+            )])
+            .unwrap();
+            let mut hasher = DomainDigestEncoder::new(KEY_DOMAIN);
+            hash_capture(&mut hasher, &tree);
+            hasher.finish()
+        };
+        let original = digest("file", b"abc", false);
+        assert_eq!(original, digest("file", b"abc", false));
+        assert_ne!(original, digest("file", b"abd", false));
+        assert_ne!(original, digest("filea", b"bc", false));
+        assert_ne!(original, digest("file", b"abc", true));
+    }
 
     fn child(tag: u8) -> StoredBundledChild {
         let mut store_key = [0u8; 32];
