@@ -11,6 +11,36 @@ public machine fc_digest32_eq(
     |fc_admit|::digest32_eq(a, b)
 }
 
+public machine fc_template_init_slice(
+    header_out: @mutable |fc_admit|::TemplateHeader,
+    operand_views_out: @mutable [u32],
+    bytes_out: @mutable [u8],
+    callbacks_out: @mutable [|fc_admit|::CallbackFixup],
+    kind: |fc_admit|::SelectedInstructionKind,
+    alternative: u32,
+    operand_views: @[u32],
+    effects_digest: [u8; 32],
+    bytes: @[u8],
+    fixup: |fc_admit|::FixupHeader,
+    callbacks: @[|fc_admit|::CallbackFixup]
+) -> bool
+    reaches none
+{
+    |fc_admit|::template_init_slice(
+        header_out,
+        operand_views_out,
+        bytes_out,
+        callbacks_out,
+        kind,
+        alternative,
+        operand_views,
+        effects_digest,
+        bytes,
+        fixup,
+        callbacks
+    )
+}
+
 public machine fc_restates_spill(
     victim: |fc_rt|::VirtualRegisterOrigin,
     reload: |fc_rt|::VirtualRegisterOrigin
