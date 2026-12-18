@@ -60,6 +60,151 @@ public machine carried_init(
     table.use_count = 0u64;
 }
 
+public data CarriedAddSupplierOutcome [copy] {
+    status: u8;
+    supplier_count: u64;
+}
+
+public data CarriedRetainOutcome [copy] {
+    status: u8;
+    use_count: u64;
+}
+
+machine find_supplier_slice(
+    suppliers: @[SupplierCommitment],
+    package_digest: @[u8],
+    supplier_index: u64,
+    supplier_count: u64
+) -> u64
+    requires supplier_index <= supplier_count && supplier_count <= suppliers.length
+    terminates by supplier_count - supplier_index
+{
+    transition supplier_index < supplier_count {
+        true ->
+            match |ar|::bytes_eq(@suppliers[supplier_index].package_digest[..], package_digest) {
+                true -> supplier_index,
+                _ -> find_supplier_slice(suppliers, package_digest, supplier_index + 1u64, supplier_count)
+            },
+        _ -> supplier_count
+    }
+}
+
+machine find_use_slice(
+    uses: @[CarriedTypeUse],
+    owner_package: @[u8],
+    declaration_hash: @[u8],
+    use_index: u64,
+    use_count: u64
+) -> u64
+    requires use_index <= use_count && use_count <= uses.length
+    terminates by use_count - use_index
+{
+    transition use_index < use_count {
+        true ->
+            match |ar|::bytes_eq(@uses[use_index].owner_package[..], owner_package) && |ar|::bytes_eq(@uses[use_index].declaration_hash[..], declaration_hash) {
+                true -> use_index,
+                _ -> find_use_slice(uses, owner_package, declaration_hash, use_index + 1u64, use_count)
+            },
+        _ -> use_count
+    }
+}
+
+// Unbounded caller-slice port of `CarriedTypes::new` supplier registration.
+public machine carried_add_supplier_slices(
+    target_profile: u8,
+    handoff_target: u8,
+    suppliers: @mutable [SupplierCommitment],
+    supplier_count: u64,
+    package_digest: [u8; 32],
+    source_commitment: [u8; 32]
+) -> CarriedAddSupplierOutcome
+    ensures result.status != CARRIED_OK || result.supplier_count <= suppliers.length
+{
+    match handoff_target != target_profile {
+        true -> CarriedAddSupplierOutcome {
+                status: CARRIED_ERR_TARGET_MISMATCH,
+                supplier_count: supplier_count
+            },
+        _ ->
+            match supplier_count <= suppliers.length {
+                true ->
+                    match find_supplier_slice(@suppliers[..], @package_digest[..], 0u64, supplier_count) < supplier_count {
+                        true -> CarriedAddSupplierOutcome {
+                                status: CARRIED_ERR_DUPLICATE_SUPPLIER,
+                                supplier_count: supplier_count
+                            },
+                        _ ->
+                            match supplier_count < suppliers.length {
+                                true -> {
+                                    suppliers[supplier_count] = SupplierCommitment {
+                                        package_digest: package_digest,
+                                        source_commitment: source_commitment
+                                    };
+                                    CarriedAddSupplierOutcome { status: CARRIED_OK, supplier_count: supplier_count + 1u64 }
+                                },
+                                _ -> CarriedAddSupplierOutcome { status: CARRIED_ERR_CAPACITY, supplier_count: supplier_count }
+                            }
+                    },
+                _ -> CarriedAddSupplierOutcome { status: CARRIED_ERR_CAPACITY, supplier_count: supplier_count }
+            }
+    }
+}
+
+// Unbounded caller-slice port of `CarriedTypes::retain`.
+public machine carried_retain_slices(
+    suppliers: @[SupplierCommitment],
+    supplier_count: u64,
+    uses: @mutable [CarriedTypeUse],
+    use_count: u64,
+    owner_package: [u8; 32],
+    declaration_hash: [u8; 32],
+    exposure: u8
+) -> CarriedRetainOutcome
+    ensures result.status != CARRIED_OK || result.use_count <= uses.length
+{
+    match exposure != EXPOSURE_PRIVATE_IMPLEMENTATION && exposure != EXPOSURE_PUBLIC_INTERFACE {
+        true -> CarriedRetainOutcome { status: CARRIED_ERR_INVALID_EXPOSURE, use_count: use_count },
+        _ ->
+            match supplier_count <= suppliers.length && use_count <= uses.length {
+                true -> {
+                    let supplier_index: u64 = find_supplier_slice(suppliers, @owner_package[..], 0u64, supplier_count);
+                    match supplier_index < supplier_count {
+                        true -> {
+                            let commitment: [u8; 32] = suppliers[supplier_index].source_commitment;
+                            let existing_use_index: u64 = find_use_slice(@uses[..], @owner_package[..], @declaration_hash[..], 0u64, use_count);
+                            match existing_use_index < use_count {
+                                true -> {
+                                    match exposure == EXPOSURE_PUBLIC_INTERFACE {
+                                        true -> {
+                                            uses[existing_use_index].exposure = EXPOSURE_PUBLIC_INTERFACE;
+                                        },
+                                        _ -> {}
+                                    };
+                                    CarriedRetainOutcome { status: CARRIED_OK, use_count: use_count }
+                                },
+                                _ ->
+                                    match use_count < uses.length {
+                                        true -> {
+                                            uses[use_count] = CarriedTypeUse {
+                                                owner_package: owner_package,
+                                                declaration_hash: declaration_hash,
+                                                supplier_commitment: commitment,
+                                                exposure: exposure
+                                            };
+                                            CarriedRetainOutcome { status: CARRIED_OK, use_count: use_count + 1u64 }
+                                        },
+                                        _ -> CarriedRetainOutcome { status: CARRIED_ERR_CAPACITY, use_count: use_count }
+                                    }
+                            }
+                        },
+                        _ -> CarriedRetainOutcome { status: CARRIED_ERR_MISSING_SUPPLIER, use_count: use_count }
+                    }
+                },
+                _ -> CarriedRetainOutcome { status: CARRIED_ERR_CAPACITY, use_count: use_count }
+            }
+    }
+}
+
 // Registers one Product-scope supplier handoff, rejecting mismatched targets
 // or duplicate supplier packages (`CarriedTypes::new`).
 public machine carried_add_supplier(
@@ -68,69 +213,16 @@ public machine carried_add_supplier(
     package_digest: [u8; 32],
     source_commitment: [u8; 32]
 ) -> u8 {
-    match handoff_target != table.target_profile {
-        true -> CARRIED_ERR_TARGET_MISMATCH,
-        _ ->
-            match table.supplier_count <= CARRIED_MAX_SUPPLIERS {
-                true ->
-                    match find_supplier(table, @package_digest[..], 0u64, table.supplier_count) < table.supplier_count {
-                        true -> CARRIED_ERR_DUPLICATE_SUPPLIER,
-                        _ ->
-                            match table.supplier_count < CARRIED_MAX_SUPPLIERS {
-                                true -> {
-                                    let slot: u64 = table.supplier_count;
-                                    table.suppliers[slot] = SupplierCommitment {
-                                        package_digest: package_digest,
-                                        source_commitment: source_commitment
-                                    };
-                                    table.supplier_count = slot + 1u64;
-                                    CARRIED_OK
-                                },
-                                _ -> CARRIED_ERR_CAPACITY
-                            }
-                    },
-                _ -> CARRIED_ERR_CAPACITY
-            }
-    }
-}
-
-machine find_supplier(
-    table: @CarriedTypesTable,
-    pkg: @[u8],
-    i: u64,
-    count: u64
-) -> u64
-    requires i <= count && count <= 32u64
-    terminates by count - i
-{
-    transition i < count {
-        true ->
-            match |ar|::bytes_eq(@table.suppliers[i].package_digest[..], pkg) {
-                true -> i,
-                _ -> find_supplier(table, pkg, i + 1u64, count)
-            },
-        _ -> count
-    }
-}
-
-machine find_use(
-    table: @CarriedTypesTable,
-    owner: @[u8],
-    decl: @[u8],
-    i: u64,
-    count: u64
-) -> u64
-    requires i <= count && count <= 64u64
-    terminates by count - i
-{
-    transition i < count {
-        true ->
-            match |ar|::bytes_eq(@table.uses[i].owner_package[..], owner) && |ar|::bytes_eq(@table.uses[i].declaration_hash[..], decl) {
-                true -> i,
-                _ -> find_use(table, owner, decl, i + 1u64, count)
-            },
-        _ -> count
-    }
+    let outcome: CarriedAddSupplierOutcome = carried_add_supplier_slices(
+        table.target_profile,
+        handoff_target,
+        @mutable table.suppliers[..],
+        table.supplier_count,
+        package_digest,
+        source_commitment
+    );
+    table.supplier_count = outcome.supplier_count;
+    outcome.status
 }
 
 // Retains a carried type dependency, binding it to its supplier's Product source
@@ -142,49 +234,17 @@ public machine carried_retain(
     declaration_hash: [u8; 32],
     exposure: u8
 ) -> u8 {
-    match exposure != EXPOSURE_PRIVATE_IMPLEMENTATION && exposure != EXPOSURE_PUBLIC_INTERFACE {
-        true -> CARRIED_ERR_INVALID_EXPOSURE,
-        _ ->
-            match table.supplier_count <= CARRIED_MAX_SUPPLIERS && table.use_count <= CARRIED_MAX_USES {
-                true -> {
-                    let sidx: u64 = find_supplier(table, @owner_package[..], 0u64, table.supplier_count);
-                    match sidx < table.supplier_count {
-                        true -> {
-                            let commitment: [u8; 32] = table.suppliers[sidx].source_commitment;
-                            let uidx: u64 = find_use(table, @owner_package[..], @declaration_hash[..], 0u64, table.use_count);
-                            match uidx < table.use_count {
-                                true -> {
-                                    match exposure == EXPOSURE_PUBLIC_INTERFACE {
-                                        true -> {
-                                            table.uses[uidx].exposure = EXPOSURE_PUBLIC_INTERFACE;
-                                        },
-                                        _ -> {}
-                                    };
-                                    CARRIED_OK
-                                },
-                                _ ->
-                                    match table.use_count < CARRIED_MAX_USES {
-                                        true -> {
-                                            let slot: u64 = table.use_count;
-                                            table.uses[slot] = CarriedTypeUse {
-                                                owner_package: owner_package,
-                                                declaration_hash: declaration_hash,
-                                                supplier_commitment: commitment,
-                                                exposure: exposure
-                                            };
-                                            table.use_count = slot + 1u64;
-                                            CARRIED_OK
-                                        },
-                                        _ -> CARRIED_ERR_CAPACITY
-                                    }
-                            }
-                        },
-                        _ -> CARRIED_ERR_MISSING_SUPPLIER
-                    }
-                },
-                _ -> CARRIED_ERR_CAPACITY
-            }
-    }
+    let outcome: CarriedRetainOutcome = carried_retain_slices(
+        @table.suppliers[..],
+        table.supplier_count,
+        @mutable table.uses[..],
+        table.use_count,
+        owner_package,
+        declaration_hash,
+        exposure
+    );
+    table.use_count = outcome.use_count;
+    outcome.status
 }
 
 // ---------------------------------------------------------------------------
@@ -195,26 +255,55 @@ public data ArenaHandleVisitedSet {
     generations: [u64; 128];
 }
 
-public machine arena_visited_init(
-    set: @mutable ArenaHandleVisitedSet
+// Unbounded caller-slice initialization for generation-stamped arena visited sets.
+public machine arena_visited_init_slice(
+    generations: @mutable [u64]
 ) {
-    zero(set, 0u64)
+    zero_generations(generations, 0u64)
 
-    machine zero(
-        s: @mutable ArenaHandleVisitedSet,
-        i: u64
+    machine zero_generations(
+        slots: @mutable [u64],
+        slot_index: u64
     )
-        requires i <= 128u64
-        terminates by 128u64 - i
+        requires slot_index <= slots.length
+        terminates by slots.length - slot_index
     {
-        transition i < 128u64 {
+        transition slot_index < slots.length {
             true -> {
-                s.generations[i] = 0u64;
-                zero(s, i + 1u64)
+                slots[slot_index] = 0u64;
+                zero_generations(slots, slot_index + 1u64)
             },
             _ -> {}
         }
     }
+}
+
+// Unbounded caller-slice insertion into a dense generation-stamped arena visited set.
+public machine arena_visited_insert_slice(
+    generations: @mutable [u64],
+    arena_index: u32,
+    generation: u32
+) -> u8 {
+    let slot_index: u64 = arena_index as u64;
+    match slot_index < generations.length {
+        true -> {
+            let stamp: u64 = (generation as u64) + 1u64;
+            match generations[slot_index] == stamp {
+                true -> ARENA_VISITED_ALREADY_SEEN,
+                _ -> {
+                    generations[slot_index] = stamp;
+                    ARENA_VISITED_INSERTED
+                }
+            }
+        },
+        _ -> ARENA_VISITED_ERR_CAPACITY
+    }
+}
+
+public machine arena_visited_init(
+    set: @mutable ArenaHandleVisitedSet
+) {
+    arena_visited_init_slice(@mutable set.generations[..]);
 }
 
 // Returns `ARENA_VISITED_INSERTED` if newly seen, `ARENA_VISITED_ALREADY_SEEN`
@@ -225,20 +314,7 @@ public machine arena_visited_insert(
     arena_index: u32,
     generation: u32
 ) -> u8 {
-    let idx: u64 = arena_index as u64;
-    match idx < ARENA_VISITED_MAX {
-        true -> {
-            let stamp: u64 = (generation as u64) + 1u64;
-            match set.generations[idx] == stamp {
-                true -> ARENA_VISITED_ALREADY_SEEN,
-                _ -> {
-                    set.generations[idx] = stamp;
-                    ARENA_VISITED_INSERTED
-                }
-            }
-        },
-        _ -> ARENA_VISITED_ERR_CAPACITY
-    }
+    arena_visited_insert_slice(@mutable set.generations[..], arena_index, generation)
 }
 
 // ---------------------------------------------------------------------------

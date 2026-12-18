@@ -79,6 +79,12 @@ public data SignatureScopeTable {
     lifetimes: [ScopeLifetimeRow; 64];
 }
 
+public data SignatureScopeExtendOutcome [copy] {
+    status: u8;
+    binder_count: u64;
+    lifetime_count: u64;
+}
+
 public machine signature_scope_init(
     scope: @mutable SignatureScopeTable
 ) {
@@ -86,20 +92,20 @@ public machine signature_scope_init(
     scope.lifetime_count = 0u64;
 }
 
-machine scope_has_binder(
-    scope: @SignatureScopeTable,
+machine scope_slice_has_binder(
+    binders: @[ScopeBinderRow],
     symbol_id: u32,
-    idx: u64,
-    count: u64
+    binder_index: u64,
+    binder_count: u64
 ) -> bool
-    requires idx <= count && count <= 64u64
-    terminates by count - idx
+    requires binder_index <= binder_count && binder_count <= binders.length
+    terminates by binder_count - binder_index
 {
-    transition idx < count {
+    transition binder_index < binder_count {
         true ->
-            match scope.binders[idx].symbol_id == symbol_id {
+            match binders[binder_index].symbol_id == symbol_id {
                 true -> true,
-                _ -> scope_has_binder(scope, symbol_id, idx + 1u64, count)
+                _ -> scope_slice_has_binder(binders, symbol_id, binder_index + 1u64, binder_count)
             },
         _ -> false
     }
@@ -124,6 +130,153 @@ machine slice_has_u32(
     }
 }
 
+// Unbounded caller-slice port of `telescope.rs::SignatureScope::extend`.
+public machine signature_scope_extend_slices(
+    binders: @mutable [ScopeBinderRow],
+    binder_count: u64,
+    lifetimes: @mutable [ScopeLifetimeRow],
+    lifetime_count: u64,
+    owner_symbol: u32,
+    binder_symbols: @[u32],
+    add_lifetime_count: u32,
+    namespace_kind: u8
+) -> SignatureScopeExtendOutcome
+    ensures result.status != TT_OK || (result.binder_count <= binders.length && result.lifetime_count <= lifetimes.length)
+{
+    let namespace_valid: bool = namespace_kind == BINDER_NS_DECLARATION || namespace_kind == BINDER_NS_SERVICE_PARAMETER || namespace_kind == BINDER_NS_TYPE_PARAMETER;
+    match !namespace_valid {
+        true -> SignatureScopeExtendOutcome {
+                status: TT_ERR_INVALID_NAMESPACE,
+                binder_count: binder_count,
+                lifetime_count: lifetime_count
+            },
+        _ ->
+            match binder_count > binders.length || lifetime_count > lifetimes.length {
+                true -> SignatureScopeExtendOutcome {
+                        status: TT_ERR_CAPACITY,
+                        binder_count: binder_count,
+                        lifetime_count: lifetime_count
+                    },
+                _ -> {
+                    let check_status: u8 = validate_binders(@binders[..], binder_count, binder_symbols, 0u64);
+                    match check_status != TT_OK {
+                        true -> SignatureScopeExtendOutcome {
+                                status: check_status,
+                                binder_count: binder_count,
+                                lifetime_count: lifetime_count
+                            },
+                        _ ->
+                            match binder_symbols.length > binders.length - binder_count || (add_lifetime_count as u64) > lifetimes.length - lifetime_count {
+                                true -> SignatureScopeExtendOutcome {
+                                        status: TT_ERR_CAPACITY,
+                                        binder_count: binder_count,
+                                        lifetime_count: lifetime_count
+                                    },
+                                _ -> {
+                                    let base_ordinal: u64 = match namespace_kind == BINDER_NS_DECLARATION {
+                                        true -> binder_count,
+                                        _ -> 0u64
+                                    };
+                                    add_binders(binders, binder_count, binder_symbols, namespace_kind, base_ordinal, 0u64);
+                                    add_lifetimes(lifetimes, lifetime_count, owner_symbol, 0u64, add_lifetime_count as u64);
+                                    SignatureScopeExtendOutcome {
+                                        status: TT_OK,
+                                        binder_count: binder_count + binder_symbols.length,
+                                        lifetime_count: lifetime_count + (add_lifetime_count as u64)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine validate_binders(
+        existing_binders: @[ScopeBinderRow],
+        existing_count: u64,
+        symbols: @[u32],
+        symbol_index: u64
+    ) -> u8
+        requires existing_count <= existing_binders.length && symbol_index <= symbols.length
+        terminates by symbols.length - symbol_index
+    {
+        transition symbol_index < symbols.length {
+            true -> {
+                let symbol: u32 = symbols[symbol_index];
+                match symbol == 0u32 {
+                    true -> TT_ERR_INVALID_OR_DUP_BINDER,
+                    _ ->
+                        match scope_slice_has_binder(existing_binders, symbol, 0u64, existing_count) || slice_has_u32(symbols, symbol, 0u64, symbol_index) {
+                            true -> TT_ERR_INVALID_OR_DUP_BINDER,
+                            _ -> validate_binders(existing_binders, existing_count, symbols, symbol_index + 1u64)
+                        }
+                }
+            },
+            _ -> TT_OK
+        }
+    }
+
+    machine add_binders(
+        target_binders: @mutable [ScopeBinderRow],
+        base_count: u64,
+        symbols: @[u32],
+        namespace_tag: u8,
+        base_ordinal: u64,
+        symbol_index: u64
+    )
+        requires base_count <= target_binders.length
+        requires symbols.length <= target_binders.length - base_count
+        requires symbol_index <= symbols.length
+        terminates by symbols.length - symbol_index
+    {
+        transition symbol_index < symbols.length {
+            true -> {
+                let ordinal_u64: u64 = match base_ordinal <= 4294967295u64 && symbol_index <= 4294967295u64 - base_ordinal {
+                    true -> base_ordinal + symbol_index,
+                    _ -> 0u64
+                };
+                target_binders[base_count + symbol_index] = ScopeBinderRow {
+                    symbol_id: symbols[symbol_index],
+                    namespace_kind: namespace_tag,
+                    assigned_ordinal: ordinal_u64 as u32
+                };
+                add_binders(target_binders, base_count, symbols, namespace_tag, base_ordinal, symbol_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine add_lifetimes(
+        target_lifetimes: @mutable [ScopeLifetimeRow],
+        base_count: u64,
+        owner: u32,
+        cursor_index: u64,
+        total_count: u64
+    )
+        requires base_count <= target_lifetimes.length
+        requires total_count <= target_lifetimes.length - base_count
+        requires cursor_index <= total_count && total_count <= 4294967295u64
+        terminates by total_count - cursor_index
+    {
+        transition cursor_index < total_count {
+            true -> {
+                let slot_index: u64 = base_count + cursor_index;
+                let assigned_ordinal_u32: u32 = match slot_index <= 4294967295u64 {
+                    true -> slot_index as u32,
+                    _ -> 0u32
+                };
+                target_lifetimes[slot_index] = ScopeLifetimeRow {
+                    declaration_symbol: owner,
+                    source_ordinal: cursor_index as u32,
+                    assigned_ordinal: assigned_ordinal_u32
+                };
+                add_lifetimes(target_lifetimes, base_count, owner, cursor_index + 1u64, total_count)
+            },
+            _ -> {}
+        }
+    }
+}
+
 // Mirrors `telescope.rs::SignatureScope::extend`: validates namespace kind,
 // non-zero unique binder symbols, and total capacity before mutating scope,
 // assigns lexical ordinals (`$T{start+i}`, `service-parameter:{i}`, or
@@ -135,122 +288,19 @@ public machine signature_scope_extend(
     lifetime_count: u32,
     namespace_kind: u8
 ) -> u8 {
-    let ns_valid: bool = namespace_kind == BINDER_NS_DECLARATION || namespace_kind == BINDER_NS_SERVICE_PARAMETER || namespace_kind == BINDER_NS_TYPE_PARAMETER;
-    match !ns_valid {
-        true -> TT_ERR_INVALID_NAMESPACE,
-        _ ->
-            match scope.binder_count > SCOPE_MAX_BINDERS || scope.lifetime_count > SCOPE_MAX_LIFETIMES {
-                true -> TT_ERR_CAPACITY,
-                _ -> {
-                    let check_st: u8 = validate_binders(scope, binder_symbols, 0u64);
-                    match check_st != TT_OK {
-                        true -> check_st,
-                        _ ->
-                            match binder_symbols.length > SCOPE_MAX_BINDERS - scope.binder_count || (lifetime_count as u64) > SCOPE_MAX_LIFETIMES - scope.lifetime_count {
-                                true -> TT_ERR_CAPACITY,
-                                _ -> {
-                                    let base_ordinal: u64 = match namespace_kind == BINDER_NS_DECLARATION {
-                                        true -> scope.binder_count,
-                                        _ -> 0u64
-                                    };
-                                    let bst: u8 = add_binders(scope, binder_symbols, namespace_kind, base_ordinal, 0u64);
-                                    match bst != TT_OK {
-                                        true -> bst,
-                                        _ -> add_lifetimes(scope, owner_symbol, 0u64, lifetime_count as u64)
-                                    }
-                                }
-                            }
-                    }
-                }
-            }
-    }
-
-    machine validate_binders(
-        sc: @SignatureScopeTable,
-        syms: @[u32],
-        idx: u64
-    ) -> u8
-        requires sc.binder_count <= SCOPE_MAX_BINDERS && idx <= syms.length
-        terminates by syms.length - idx
-    {
-        transition idx < syms.length {
-            true -> {
-                let sym: u32 = syms[idx];
-                match sym == 0u32 {
-                    true -> TT_ERR_INVALID_OR_DUP_BINDER,
-                    _ ->
-                        match scope_has_binder(sc, sym, 0u64, sc.binder_count) || slice_has_u32(syms, sym, 0u64, idx) {
-                            true -> TT_ERR_INVALID_OR_DUP_BINDER,
-                            _ -> validate_binders(sc, syms, idx + 1u64)
-                        }
-                }
-            },
-            _ -> TT_OK
-        }
-    }
-
-    machine add_binders(
-        sc: @mutable SignatureScopeTable,
-        syms: @[u32],
-        ns: u8,
-        base: u64,
-        idx: u64
-    ) -> u8
-        requires idx <= syms.length
-        terminates by syms.length - idx
-    {
-        transition idx < syms.length {
-            true -> {
-                let sym: u32 = syms[idx];
-                match sc.binder_count < SCOPE_MAX_BINDERS {
-                    true -> {
-                        let slot: u64 = sc.binder_count;
-                        let ord_u64: u64 = match base <= 4294967295u64 && idx <= 4294967295u64 - base {
-                            true -> base + idx,
-                            _ -> 0u64
-                        };
-                        sc.binders[slot] = ScopeBinderRow {
-                            symbol_id: sym,
-                            namespace_kind: ns,
-                            assigned_ordinal: ord_u64 as u32
-                        };
-                        sc.binder_count = slot + 1u64;
-                        add_binders(sc, syms, ns, base, idx + 1u64)
-                    },
-                    _ -> TT_ERR_CAPACITY
-                }
-            },
-            _ -> TT_OK
-        }
-    }
-
-    machine add_lifetimes(
-        sc: @mutable SignatureScopeTable,
-        owner: u32,
-        cur: u64,
-        total: u64
-    ) -> u8
-        requires cur <= total && total <= 4294967295u64
-        terminates by total - cur
-    {
-        transition cur < total {
-            true ->
-                match sc.lifetime_count < SCOPE_MAX_LIFETIMES {
-                    true -> {
-                        let slot: u64 = sc.lifetime_count;
-                        sc.lifetimes[slot] = ScopeLifetimeRow {
-                            declaration_symbol: owner,
-                            source_ordinal: cur as u32,
-                            assigned_ordinal: slot as u32
-                        };
-                        sc.lifetime_count = slot + 1u64;
-                        add_lifetimes(sc, owner, cur + 1u64, total)
-                    },
-                    _ -> TT_ERR_CAPACITY
-                },
-            _ -> TT_OK
-        }
-    }
+    let outcome: SignatureScopeExtendOutcome = signature_scope_extend_slices(
+        @mutable scope.binders[..],
+        scope.binder_count,
+        @mutable scope.lifetimes[..],
+        scope.lifetime_count,
+        owner_symbol,
+        binder_symbols,
+        lifetime_count,
+        namespace_kind
+    );
+    scope.binder_count = outcome.binder_count;
+    scope.lifetime_count = outcome.lifetime_count;
+    outcome.status
 }
 
 // ---------------------------------------------------------------------------
@@ -375,43 +425,98 @@ machine bound_less(
     }
 }
 
-machine sort_bounds(
+machine heapsort_bounds(
     rows: @mutable [ConformanceBoundRow],
-    n: u64,
-    i: u64
+    count: u64
 )
-    requires n <= rows.length && i <= n
-    terminates by n - i
+    requires count <= rows.length
 {
-    transition i < n {
-        true -> {
-            insert_bound(rows, i);
-            sort_bounds(rows, n, i + 1u64)
-        },
-        _ -> {}
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            build_max_heap(rows, count, count / 2u64);
+            extract_max_heap(rows, count);
+        }
     }
 
-    machine insert_bound(
-        rs: @mutable [ConformanceBoundRow],
-        j: u64
+    machine sift_down_bound(
+        heap_rows: @mutable [ConformanceBoundRow],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
     )
-        requires j < rs.length
-        terminates by j
+        requires heap_size <= heap_rows.length && root_index < heap_size
+        terminates by remaining_depth
     {
-        transition j > 0u64 {
+        transition remaining_depth > 0u64 {
+            false -> {},
             true -> {
-                let prev: u64 = j - 1u64;
-                match bound_less(rs[j], rs[prev]) {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
                     true -> {
-                        let tmp: ConformanceBoundRow = rs[prev];
-                        rs[prev] = rs[j];
-                        rs[j] = tmp;
-                        insert_bound(rs, prev)
-                    },
-                    _ -> {}
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match bound_less(heap_rows[left_child], heap_rows[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match bound_less(heap_rows[root_index], heap_rows[largest_child]) {
+                            true -> {
+                                let saved: ConformanceBoundRow = heap_rows[root_index];
+                                heap_rows[root_index] = heap_rows[largest_child];
+                                heap_rows[largest_child] = saved;
+                                sift_down_bound(heap_rows, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
-            },
-            _ -> {}
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap_rows: @mutable [ConformanceBoundRow],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap_rows.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_bound(heap_rows, heap_size, start_index, 64u64);
+                build_max_heap(heap_rows, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap_rows: @mutable [ConformanceBoundRow],
+        heap_size: u64
+    )
+        requires heap_size <= heap_rows.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: ConformanceBoundRow = heap_rows[0u64];
+                heap_rows[0u64] = heap_rows[last_index];
+                heap_rows[last_index] = saved;
+                sift_down_bound(heap_rows, last_index, 0u64, 64u64);
+                extract_max_heap(heap_rows, last_index)
+            }
         }
     }
 }
@@ -474,7 +579,7 @@ public machine resolve_conformance_bounds(
                 }
             },
             _ -> {
-                sort_bounds(dst, bs.length, 0u64);
+                heapsort_bounds(dst, bs.length);
                 ResolveBoundsOutcome { status: TT_OK, count: bs.length }
             }
         }
@@ -699,43 +804,98 @@ machine qual_eq(
     a.structural_index == b.structural_index && a.domain_symbol == b.domain_symbol
 }
 
-machine sort_quals(
+machine heapsort_quals(
     rows: @mutable [ParameterQualificationRow],
-    n: u64,
-    i: u64
+    count: u64
 )
-    requires n <= rows.length && i <= n
-    terminates by n - i
+    requires count <= rows.length
 {
-    transition i < n {
-        true -> {
-            insert_qual(rows, i);
-            sort_quals(rows, n, i + 1u64)
-        },
-        _ -> {}
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            build_max_heap(rows, count, count / 2u64);
+            extract_max_heap(rows, count);
+        }
     }
 
-    machine insert_qual(
-        rs: @mutable [ParameterQualificationRow],
-        j: u64
+    machine sift_down_qual(
+        heap_rows: @mutable [ParameterQualificationRow],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
     )
-        requires j < rs.length
-        terminates by j
+        requires heap_size <= heap_rows.length && root_index < heap_size
+        terminates by remaining_depth
     {
-        transition j > 0u64 {
+        transition remaining_depth > 0u64 {
+            false -> {},
             true -> {
-                let prev: u64 = j - 1u64;
-                match qual_less(rs[j], rs[prev]) {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
                     true -> {
-                        let tmp: ParameterQualificationRow = rs[prev];
-                        rs[prev] = rs[j];
-                        rs[j] = tmp;
-                        insert_qual(rs, prev)
-                    },
-                    _ -> {}
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match qual_less(heap_rows[left_child], heap_rows[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match qual_less(heap_rows[root_index], heap_rows[largest_child]) {
+                            true -> {
+                                let saved: ParameterQualificationRow = heap_rows[root_index];
+                                heap_rows[root_index] = heap_rows[largest_child];
+                                heap_rows[largest_child] = saved;
+                                sift_down_qual(heap_rows, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
-            },
-            _ -> {}
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap_rows: @mutable [ParameterQualificationRow],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap_rows.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_qual(heap_rows, heap_size, start_index, 64u64);
+                build_max_heap(heap_rows, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap_rows: @mutable [ParameterQualificationRow],
+        heap_size: u64
+    )
+        requires heap_size <= heap_rows.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: ParameterQualificationRow = heap_rows[0u64];
+                heap_rows[0u64] = heap_rows[last_index];
+                heap_rows[last_index] = saved;
+                sift_down_qual(heap_rows, last_index, 0u64, 64u64);
+                extract_max_heap(heap_rows, last_index)
+            }
         }
     }
 }
@@ -813,7 +973,7 @@ public machine project_parameter_qualifications(
                 }
             },
             _ -> {
-                sort_quals(dst, out_len, 0u64);
+                heapsort_quals(dst, out_len);
                 let unique: u64 = dedup_quals(dst, out_len, 0u64, 0u64);
                 ProjectQualificationsOutcome { status: TT_OK, count: unique }
             }
