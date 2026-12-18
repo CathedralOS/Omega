@@ -1285,3 +1285,217 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
         }
     }
 }
+
+public machine test_unbounded_flat_set_dag_scan_and_identity_bfs_past_caps()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap
+{
+    // 1. FlatU64Set slices past FLAT_U64_TABLE_CAP=128 (150 distinct keys into non-power-of-two 300 buckets).
+    mutable keys150: [u64; 150];
+    mutable buckets300: [u64; 300];
+    let h16: |fsts|::FlatU64SetHeader = fill_set_keys(@mutable keys150[..], @mutable buckets300[..], |bdc_ep|::bdc_flat_u64_set_header_empty(), 0u64, 16u64);
+    require_true(!h16.spilled && h16.len == 16u64);
+    // Negative twin: spilling on 17th key into undersized 8-slot buckets fails closed without mutating len/spilled.
+    mutable tiny_b: [u64; 8];
+    let bad_spill: |fsts|::FlatU64InsertSliceResult = |bdc_ep|::bdc_flat_u64_set_insert_slices(@mutable keys150[..], @mutable tiny_b[..], h16, 999999u64);
+    require_true(!bad_spill.ok && !bad_spill.spilled && bad_spill.len == 16u64);
+
+    let h150: |fsts|::FlatU64SetHeader = fill_set_keys(@mutable keys150[..], @mutable buckets300[..], h16, 16u64, 150u64);
+    require_true(h150.spilled && h150.len == 150u64);
+    require_true(|bdc_ep|::bdc_flat_u64_set_contains_slices(@keys150[..], @buckets300[..], h150, 0u64));
+    require_true(|bdc_ep|::bdc_flat_u64_set_contains_slices(@keys150[..], @buckets300[..], h150, 14900u64));
+    require_true(!|bdc_ep|::bdc_flat_u64_set_contains_slices(@keys150[..], @buckets300[..], h150, 888888u64));
+    // Negative twin: 151st distinct key fails closed at slice capacity.
+    let ovf_set: |fsts|::FlatU64InsertSliceResult = |bdc_ep|::bdc_flat_u64_set_insert_slices(@mutable keys150[..], @mutable buckets300[..], h150, 777777u64);
+    require_true(!ovf_set.ok && !ovf_set.inserted && ovf_set.len == 150u64);
+
+    // 2. Proof DAG scan past 128-node visited cap & 64-frame stack cap:
+    // 140-node binary spine where each node i (0..138) has child_a = i + 1 and child_b = 139 (shared Div leaf),
+    // and node 138 has Bitwise -> pushing both children at every step accumulates 140 stack frames (> 64!)
+    // and visits all 140 distinct nodes (> 128!), resolving to DivBitwise.
+    mutable dag: [|fsts|::ProofDagNode; 140];
+    init_dag_140(@mutable dag[..], 0u64);
+    mutable vis_keys: [u64; 140];
+    mutable vis_buckets: [u64; 280];
+    mutable stack160: [u64; 160];
+
+    // Negative twin A: undersized 64-frame stack fails closed (`!res.ok`) instead of silently dropping children.
+    mutable hdr_fail_stack: |fsts|::FlatU64SetHeader = |bdc_ep|::bdc_flat_u64_set_header_empty();
+    let dag_bad_stack: |fsts|::DagScanSliceResult = |bdc_ep|::bdc_scan_proof_dag_tier_with_scratch(
+        @dag[..],
+        0u64,
+        @mutable vis_keys[..],
+        @mutable vis_buckets[..],
+        @mutable hdr_fail_stack,
+        @mutable stack160[0u64..64u64]
+    );
+    require_true(!dag_bad_stack.ok);
+
+    // Negative twin B: undersized 128-entry visited set fails closed (`!res.ok`).
+    mutable hdr_fail_vis: |fsts|::FlatU64SetHeader = |bdc_ep|::bdc_flat_u64_set_header_empty();
+    let dag_bad_vis: |fsts|::DagScanSliceResult = |bdc_ep|::bdc_scan_proof_dag_tier_with_scratch(
+        @dag[..],
+        0u64,
+        @mutable vis_keys[0u64..128u64],
+        @mutable vis_buckets[..],
+        @mutable hdr_fail_vis,
+        @mutable stack160[..]
+    );
+    require_true(!dag_bad_vis.ok);
+
+    // Positive: 140-node DAG succeeds cleanly past both legacy caps and resolves to DivBitwise.
+    mutable hdr_ok_dag: |fsts|::FlatU64SetHeader = |bdc_ep|::bdc_flat_u64_set_header_empty();
+    let dag_ok: |fsts|::DagScanSliceResult = |bdc_ep|::bdc_scan_proof_dag_tier_with_scratch(
+        @dag[..],
+        0u64,
+        @mutable vis_keys[..],
+        @mutable vis_buckets[..],
+        @mutable hdr_ok_dag,
+        @mutable stack160[..]
+    );
+    require_true(dag_ok.ok && dag_ok.visited_count == 140u64 && |fsts|::tier_eq(dag_ok.tier, |fsts|::IntegerTheoryTier::DivBitwise));
+
+    // 3. IdentityGraph BFS past legacy 64-entry queue cap: 70-hop chain 0 <-> 1 <-> ... <-> 70.
+    mutable edges70: [|fsts|::IdentityEdge; 70];
+    init_edges_70(@mutable edges70[..], 0u64);
+    mutable q_node: [u32; 80];
+    mutable q_hops: [u64; 80];
+    mutable seen_k: [u64; 80];
+    mutable seen_b: [u64; 160];
+    mutable fail_k: [u64; 32];
+    mutable fail_b: [u64; 64];
+    mutable fail_hdr: |fsts|::FlatU64SetHeader = |bdc_ep|::bdc_flat_u64_set_header_empty();
+
+    // Negative twin: legacy 64-entry queue truncates (`!res.ok`) and MUST NOT poison `failed_pairs`!
+    let bfs_trunc: |fsts|::PathSearchSliceResult = |bdc_ep|::bdc_identity_graph_find_path_with_scratch(
+        @edges70[..],
+        1u32,
+        0u32,
+        70u32,
+        @mutable q_node[0u64..64u64],
+        @mutable q_hops[0u64..64u64],
+        @mutable seen_k[..],
+        @mutable seen_b[..],
+        @mutable fail_k[..],
+        @mutable fail_b[..],
+        @mutable fail_hdr
+    );
+    require_true(!bfs_trunc.ok && !bfs_trunc.found && fail_hdr.len == 0u64);
+
+    // Positive: retrying the exact same pair (0 -> 70) with 80-entry queue succeeds in 70 hops (proving failed_pairs wasn't poisoned!).
+    let bfs_ok: |fsts|::PathSearchSliceResult = |bdc_ep|::bdc_identity_graph_find_path_with_scratch(
+        @edges70[..],
+        1u32,
+        0u32,
+        70u32,
+        @mutable q_node[..],
+        @mutable q_hops[..],
+        @mutable seen_k[..],
+        @mutable seen_b[..],
+        @mutable fail_k[..],
+        @mutable fail_b[..],
+        @mutable fail_hdr
+    );
+    require_true(bfs_ok.ok && bfs_ok.found && bfs_ok.hops == 70u64 && !bfs_ok.cached_failure);
+
+    // True unreachable pair (0 -> 999) completes (`ok: true, found: false`) and caches the failure for second query.
+    let bfs_miss1: |fsts|::PathSearchSliceResult = |bdc_ep|::bdc_identity_graph_find_path_with_scratch(
+        @edges70[..],
+        1u32,
+        0u32,
+        999u32,
+        @mutable q_node[..],
+        @mutable q_hops[..],
+        @mutable seen_k[..],
+        @mutable seen_b[..],
+        @mutable fail_k[..],
+        @mutable fail_b[..],
+        @mutable fail_hdr
+    );
+    require_true(bfs_miss1.ok && !bfs_miss1.found && !bfs_miss1.cached_failure && fail_hdr.len == 1u64);
+    let bfs_miss2: |fsts|::PathSearchSliceResult = |bdc_ep|::bdc_identity_graph_find_path_with_scratch(
+        @edges70[..],
+        1u32,
+        0u32,
+        999u32,
+        @mutable q_node[..],
+        @mutable q_hops[..],
+        @mutable seen_k[..],
+        @mutable seen_b[..],
+        @mutable fail_k[..],
+        @mutable fail_b[..],
+        @mutable fail_hdr
+    );
+    require_true(bfs_miss2.ok && !bfs_miss2.found && bfs_miss2.cached_failure);
+
+    machine fill_set_keys(
+        keys: @mutable [u64],
+        buckets: @mutable [u64],
+        hdr: |fsts|::FlatU64SetHeader,
+        step: u64,
+        limit: u64
+    ) -> |fsts|::FlatU64SetHeader
+        requires step <= limit && limit <= 150u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        transition step == limit {
+            true -> hdr,
+            false -> {
+                let res: |fsts|::FlatU64InsertSliceResult = |bdc_ep|::bdc_flat_u64_set_insert_slices(keys, buckets, hdr, step * 100u64);
+                require_true(res.ok && res.inserted && res.len == step + 1u64);
+                fill_set_keys(keys, buckets, |fsts|::FlatU64SetHeader { len: res.len, spilled: res.spilled }, step + 1u64, limit)
+            }
+        }
+    }
+
+    machine init_dag_140(
+        nodes: @mutable [|fsts|::ProofDagNode],
+        idx: u64
+    )
+        requires nodes.length == 140u64 && idx <= 140u64
+        terminates by 140u64 - idx
+    {
+        transition idx == 140u64 {
+            true -> {},
+            false -> {
+                let tier: |fsts|::IntegerTheoryTier = match idx == 139u64 {
+                    true -> |fsts|::IntegerTheoryTier::Div,
+                    false ->
+                        match idx == 138u64 {
+                            true -> |fsts|::IntegerTheoryTier::Bitwise,
+                            false -> |fsts|::IntegerTheoryTier::Core
+                        }
+                };
+                nodes[idx] = |fsts|::ProofDagNode {
+                    node_id: 1000u64 + idx,
+                    tier: tier,
+                    child_a: 139u64,
+                    has_child_a: idx < 138u64,
+                    child_b: match idx < 139u64 {
+                        true -> idx + 1u64,
+                        false -> 0u64
+                    },
+                    has_child_b: idx < 139u64
+                };
+                init_dag_140(nodes, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_edges_70(
+        edges: @mutable [|fsts|::IdentityEdge],
+        idx: u64
+    )
+        requires edges.length == 70u64 && idx <= 70u64
+        terminates by 70u64 - idx
+    {
+        transition idx == 70u64 {
+            true -> {},
+            false -> {
+                edges[idx] = |fsts|::IdentityEdge { carrier: 1u32, from: idx as u32, to: (idx + 1u64) as u32 };
+                init_edges_70(edges, idx + 1u64)
+            }
+        }
+    }
+}

@@ -7,15 +7,24 @@
 public const FLAT_U64_INLINE_CAP: u64 = 16u64;
 public const FLAT_U64_TABLE_CAP: u64 = 128u64;
 public const FLAT_U64_BUCKET_CAP: u64 = 256u64;
-public const FLAT_U64_BUCKET_MASK: u64 = 255u64;
+
+public data FlatU64SetHeader [copy] {
+    len: u64;
+    spilled: bool;
+}
+
+public data FlatU64InsertSliceResult [copy] {
+    ok: bool;
+    inserted: bool;
+    len: u64;
+    spilled: bool;
+}
 
 public data FlatU64Set {
-    inline_keys: [u64; 16];
-    inline_len: u64;
-    spilled: bool;
     table_keys: [u64; 128];
     table_len: u64;
-    buckets: [u32; 256];
+    spilled: bool;
+    buckets: [u64; 256];
 }
 
 public data IntegerTheoryTier [copy] {
@@ -52,6 +61,12 @@ public data DagScanResult [copy] {
     visited_count: u64;
 }
 
+public data DagScanSliceResult [copy] {
+    ok: bool;
+    tier: IntegerTheoryTier;
+    visited_count: u64;
+}
+
 public data IdentityEdge [copy] {
     carrier: u32;
     from: u32;
@@ -62,6 +77,18 @@ public data PathSearchResult [copy] {
     found: bool;
     hops: u64;
     cached_failure: bool;
+}
+
+public data PathSearchSliceResult [copy] {
+    ok: bool;
+    found: bool;
+    hops: u64;
+    cached_failure: bool;
+}
+
+public machine flat_u64_set_header_empty(
+) -> FlatU64SetHeader {
+    FlatU64SetHeader { len: 0u64, spilled: false }
 }
 
 public machine flat_u64_set_new(
@@ -83,6 +110,36 @@ public machine flat_u64_hash(
     mixed ^ (mixed >> 32u64)
 }
 
+machine flat_u64_next_slot(
+    slot: u64,
+    bucket_count: u64
+) -> u64
+    requires slot < bucket_count
+    ensures result < bucket_count
+{
+    let next: u64 = slot + 1u64;
+    match next == bucket_count {
+        true -> 0u64,
+        false -> next
+    }
+}
+
+machine zero_u64_buckets(
+    buckets: @mutable [u64],
+    idx: u64
+)
+    requires idx <= buckets.length
+    terminates by buckets.length - idx
+{
+    transition idx == buckets.length {
+        true -> {},
+        false -> {
+            buckets[idx] = 0u64;
+            zero_u64_buckets(buckets, idx + 1u64)
+        }
+    }
+}
+
 machine inline_contains_loop(
     keys: @[u64],
     len: u64,
@@ -102,10 +159,10 @@ machine inline_contains_loop(
     }
 }
 
-machine table_probe_contains(
+machine table_probe_contains_slice(
     keys: @[u64],
     len: u64,
-    buckets: @[u32],
+    buckets: @[u64],
     key: u64,
     slot: u64,
     rem: u64
@@ -116,24 +173,41 @@ machine table_probe_contains(
     match rem == 0u64 {
         true -> false,
         false -> {
-            let stored: u32 = buckets[slot];
-            match stored == 0u32 {
+            let stored: u64 = buckets[slot];
+            match stored == 0u64 {
                 true -> false,
                 false -> {
-                    let entry_idx: u64 = (stored - 1u32) as u64;
-                    match entry_idx < len && entry_idx < keys.length && keys[entry_idx] == key {
+                    let entry_idx: u64 = stored - 1u64;
+                    match entry_idx < len && keys[entry_idx] == key {
                         true -> true,
-                        false -> {
-                            let next_slot: u64 = match slot + 1u64 < buckets.length {
-                                true -> slot + 1u64,
-                                false -> 0u64
-                            };
-                            table_probe_contains(keys, len, buckets, key, next_slot, rem - 1u64)
-                        }
+                        false -> table_probe_contains_slice(keys, len, buckets, key, flat_u64_next_slot(slot, buckets.length), rem - 1u64)
                     }
                 }
             }
         }
+    }
+}
+
+public machine flat_u64_set_contains_slices(
+    keys: @[u64],
+    buckets: @[u64],
+    hdr: FlatU64SetHeader,
+    key: u64
+) -> bool {
+    match hdr.len > keys.length {
+        true -> false,
+        false ->
+            match hdr.spilled {
+                false -> inline_contains_loop(keys, hdr.len, key, 0u64),
+                true ->
+                    match buckets.length == 0u64 {
+                        true -> false,
+                        false -> {
+                            let start: u64 = flat_u64_hash(key) % buckets.length;
+                            table_probe_contains_slice(keys, hdr.len, buckets, key, start, buckets.length)
+                        }
+                    }
+            }
     }
 }
 
@@ -141,105 +215,142 @@ public machine flat_u64_set_contains(
     set: @FlatU64Set,
     key: u64
 ) -> bool {
-    match set.spilled {
-        false -> {
-            let len: u64 = match set.inline_len <= 16u64 {
-                true -> set.inline_len,
-                false -> 16u64
-            };
-            inline_contains_loop(@set.inline_keys[..], len, key, 0u64)
-        },
-        true -> {
-            let len: u64 = match set.table_len <= 128u64 {
-                true -> set.table_len,
-                false -> 128u64
-            };
-            let start: u64 = flat_u64_hash(key) & FLAT_U64_BUCKET_MASK;
-            table_probe_contains(@set.table_keys[..], len, @set.buckets[..], key, start, FLAT_U64_BUCKET_CAP)
-        }
-    }
+    flat_u64_set_contains_slices(@set.table_keys[..], @set.buckets[..], FlatU64SetHeader { len: set.table_len, spilled: set.spilled }, key)
 }
 
-machine bucket_insert_entry(
-    buckets: @mutable [u32],
-    entry_index_plus_one: u32,
+machine bucket_insert_entry_slice(
+    buckets: @mutable [u64],
+    entry_index_plus_one: u64,
     slot: u64,
     rem: u64
-)
+) -> bool
     requires slot < buckets.length
     terminates by rem
 {
     match rem == 0u64 {
-        true -> {},
+        true -> false,
         false ->
-            match buckets[slot] == 0u32 {
+            match buckets[slot] == 0u64 {
                 true -> {
                     buckets[slot] = entry_index_plus_one;
+                    true
                 },
-                false -> {
-                    let next_slot: u64 = match slot + 1u64 < buckets.length {
-                        true -> slot + 1u64,
-                        false -> 0u64
-                    };
-                    bucket_insert_entry(buckets, entry_index_plus_one, next_slot, rem - 1u64)
-                }
+                false -> bucket_insert_entry_slice(buckets, entry_index_plus_one, flat_u64_next_slot(slot, buckets.length), rem - 1u64)
             }
     }
 }
 
-machine spill_copy_loop(
-    set: @mutable FlatU64Set,
+machine spill_populate_buckets_loop(
+    keys: @[u64],
+    len: u64,
+    buckets: @mutable [u64],
     idx: u64
-)
-    requires idx <= 16u64
-    terminates by 16u64 - idx
+) -> bool
+    requires idx <= len && len <= keys.length && len < 18446744073709551615u64 && buckets.length > 0u64
+    terminates by len - idx
 {
-    match idx == 16u64 {
-        true -> {},
+    match idx == len {
+        true -> true,
         false -> {
-            let k: u64 = set.inline_keys[idx];
-            set.table_keys[idx] = k;
-            let start: u64 = flat_u64_hash(k) & FLAT_U64_BUCKET_MASK;
-            bucket_insert_entry(@mutable set.buckets[..], (idx + 1u64) as u32, start, FLAT_U64_BUCKET_CAP);
-            spill_copy_loop(set, idx + 1u64)
+            let start: u64 = flat_u64_hash(keys[idx]) % buckets.length;
+            match bucket_insert_entry_slice(buckets, idx + 1u64, start, buckets.length) {
+                false -> false,
+                true -> spill_populate_buckets_loop(keys, len, buckets, idx + 1u64)
+            }
         }
     }
 }
 
-machine table_probe_insert(
-    set: @mutable FlatU64Set,
+machine table_probe_insert_slice(
+    keys: @mutable [u64],
+    len: u64,
+    buckets: @mutable [u64],
     key: u64,
     slot: u64,
     rem: u64
-) -> bool
-    requires slot < 256u64
+) -> FlatU64InsertSliceResult
+    requires len <= keys.length && slot < buckets.length
     terminates by rem
 {
     match rem == 0u64 {
-        true -> false,
+        true -> FlatU64InsertSliceResult { ok: false, inserted: false, len: len, spilled: true },
         false -> {
-            let stored: u32 = set.buckets[slot];
-            match stored == 0u32 {
+            let stored: u64 = buckets[slot];
+            match stored == 0u64 {
                 true ->
-                    match set.table_len < 128u64 {
+                    match len < keys.length && len < 18446744073709551615u64 {
                         true -> {
-                            let pos: u64 = set.table_len;
-                            set.table_keys[pos] = key;
-                            set.table_len = pos + 1u64;
-                            set.buckets[slot] = (pos + 1u64) as u32;
-                            true
+                            keys[len] = key;
+                            buckets[slot] = len + 1u64;
+                            FlatU64InsertSliceResult { ok: true, inserted: true, len: len + 1u64, spilled: true }
                         },
-                        false -> false
+                        false -> FlatU64InsertSliceResult { ok: false, inserted: false, len: len, spilled: true }
                     },
                 false -> {
-                    let entry_idx: u64 = (stored - 1u32) as u64;
-                    match entry_idx < 128u64 && set.table_keys[entry_idx] == key {
-                        true -> false,
-                        false -> table_probe_insert(set, key, (slot + 1u64) & FLAT_U64_BUCKET_MASK, rem - 1u64)
+                    let entry_idx: u64 = stored - 1u64;
+                    match entry_idx < len && keys[entry_idx] == key {
+                        true -> FlatU64InsertSliceResult { ok: true, inserted: false, len: len, spilled: true },
+                        false -> table_probe_insert_slice(keys, len, buckets, key, flat_u64_next_slot(slot, buckets.length), rem - 1u64)
                     }
                 }
             }
         }
+    }
+}
+
+public machine flat_u64_set_insert_slices(
+    keys: @mutable [u64],
+    buckets: @mutable [u64],
+    hdr: FlatU64SetHeader,
+    key: u64
+) -> FlatU64InsertSliceResult {
+    match hdr.len > keys.length {
+        true -> FlatU64InsertSliceResult {
+                ok: false,
+                inserted: false,
+                len: hdr.len,
+                spilled: hdr.spilled
+            },
+        false ->
+            match hdr.spilled {
+                false ->
+                    match inline_contains_loop(@keys[..], hdr.len, key, 0u64) {
+                        true -> FlatU64InsertSliceResult { ok: true, inserted: false, len: hdr.len, spilled: false },
+                        false ->
+                            match hdr.len < keys.length && hdr.len < 18446744073709551614u64 {
+                                false -> FlatU64InsertSliceResult { ok: false, inserted: false, len: hdr.len, spilled: false },
+                                true -> {
+                                    let next_len: u64 = hdr.len + 1u64;
+                                    match next_len > FLAT_U64_INLINE_CAP {
+                                        false -> {
+                                            keys[hdr.len] = key;
+                                            FlatU64InsertSliceResult { ok: true, inserted: true, len: next_len, spilled: false }
+                                        },
+                                        true ->
+                                            match buckets.length < next_len {
+                                                true -> FlatU64InsertSliceResult { ok: false, inserted: false, len: hdr.len, spilled: false },
+                                                false -> {
+                                                    keys[hdr.len] = key;
+                                                    zero_u64_buckets(buckets, 0u64);
+                                                    match spill_populate_buckets_loop(@keys[..], next_len, buckets, 0u64) {
+                                                        true -> FlatU64InsertSliceResult { ok: true, inserted: true, len: next_len, spilled: true },
+                                                        false -> FlatU64InsertSliceResult { ok: false, inserted: false, len: hdr.len, spilled: false }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    },
+                true ->
+                    match buckets.length == 0u64 {
+                        true -> FlatU64InsertSliceResult { ok: false, inserted: false, len: hdr.len, spilled: true },
+                        false -> {
+                            let start: u64 = flat_u64_hash(key) % buckets.length;
+                            table_probe_insert_slice(keys, hdr.len, buckets, key, start, buckets.length)
+                        }
+                    }
+            }
     }
 }
 
@@ -247,35 +358,19 @@ public machine flat_u64_set_insert(
     set: @mutable FlatU64Set,
     key: u64
 ) -> bool {
-    match set.spilled {
-        false -> {
-            let len: u64 = match set.inline_len <= 16u64 {
-                true -> set.inline_len,
-                false -> 16u64
-            };
-            match inline_contains_loop(@set.inline_keys[..], len, key, 0u64) {
-                true -> false,
-                false ->
-                    match len < 16u64 {
-                        true -> {
-                            set.inline_keys[len] = key;
-                            set.inline_len = len + 1u64;
-                            true
-                        },
-                        false -> {
-                            set.spilled = true;
-                            set.table_len = 16u64;
-                            spill_copy_loop(set, 0u64);
-                            let start: u64 = flat_u64_hash(key) & FLAT_U64_BUCKET_MASK;
-                            table_probe_insert(set, key, start, FLAT_U64_BUCKET_CAP)
-                        }
-                    }
-            }
-        },
+    let res: FlatU64InsertSliceResult = flat_u64_set_insert_slices(
+        @mutable set.table_keys[..],
+        @mutable set.buckets[..],
+        FlatU64SetHeader { len: set.table_len, spilled: set.spilled },
+        key
+    );
+    match res.ok && res.inserted {
         true -> {
-            let start: u64 = flat_u64_hash(key) & FLAT_U64_BUCKET_MASK;
-            table_probe_insert(set, key, start, FLAT_U64_BUCKET_CAP)
-        }
+            set.table_len = res.len;
+            set.spilled = res.spilled;
+            true
+        },
+        false -> false
     }
 }
 
@@ -423,20 +518,23 @@ public machine tier_needs_resolve(
     }
 }
 
-machine scan_proof_dag_loop(
+machine scan_proof_dag_slice_loop(
     nodes: @[ProofDagNode],
-    visited: @mutable FlatU64Set,
+    visited_keys: @mutable [u64],
+    visited_buckets: @mutable [u64],
+    visited_hdr: @mutable FlatU64SetHeader,
     stack: @mutable [u64],
     stack_len: u64,
     needs: TierNeeds,
     visited_count: u64,
     rem_unvisited: u64
-) -> DagScanResult
-    requires stack_len <= stack.length && stack_len <= 1000000u64 && rem_unvisited <= FLAT_U64_TABLE_CAP
+) -> DagScanSliceResult
+    requires stack_len <= stack.length && stack_len <= 4611686018427387900u64 && rem_unvisited <= 4611686018427387900u64
     terminates by 2u64 * rem_unvisited + stack_len
 {
     match stack_len == 0u64 {
-        true -> DagScanResult {
+        true -> DagScanSliceResult {
+                ok: true,
                 tier: tier_needs_resolve(needs),
                 visited_count: visited_count
             },
@@ -444,43 +542,155 @@ machine scan_proof_dag_loop(
             let top: u64 = stack_len - 1u64;
             let idx: u64 = stack[top];
             match idx >= nodes.length {
-                true -> scan_proof_dag_loop(nodes, visited, stack, top, needs, visited_count, rem_unvisited),
+                true -> scan_proof_dag_slice_loop(nodes, visited_keys, visited_buckets, visited_hdr, stack, top, needs, visited_count, rem_unvisited),
                 false -> {
                     let node: ProofDagNode = nodes[idx];
-                    match !flat_u64_set_insert(visited, node.node_id) {
-                        true -> scan_proof_dag_loop(nodes, visited, stack, top, needs, visited_count, rem_unvisited),
+                    let ins: FlatU64InsertSliceResult = flat_u64_set_insert_slices(
+                        visited_keys,
+                        visited_buckets,
+                        FlatU64SetHeader { len: visited_hdr.len, spilled: visited_hdr.spilled },
+                        node.node_id
+                    );
+                    match !ins.ok {
+                        true -> DagScanSliceResult {
+                                ok: false,
+                                tier: tier_needs_resolve(needs),
+                                visited_count: visited_count
+                            },
                         false ->
-                            match rem_unvisited == 0u64 {
-                                true -> DagScanResult {
-                                        tier: tier_needs_resolve(needs),
-                                        visited_count: visited_count
-                                    },
+                            match !ins.inserted {
+                                true ->
+                                    scan_proof_dag_slice_loop(
+                                        nodes,
+                                        visited_keys,
+                                        visited_buckets,
+                                        visited_hdr,
+                                        stack,
+                                        top,
+                                        needs,
+                                        visited_count,
+                                        rem_unvisited
+                                    ),
                                 false -> {
-                                    let next_needs: TierNeeds = tier_needs_need(needs, node.tier);
-                                    let next_count: u64 = match visited_count < 1000000u64 {
-                                        true -> visited_count + 1u64,
-                                        false -> visited_count
-                                    };
-                                    let after_a: u64 = match node.has_child_a && top < stack.length && top < 1000000u64 {
-                                        true -> {
-                                            stack[top] = node.child_a;
-                                            top + 1u64
-                                        },
-                                        false -> top
-                                    };
-                                    let after_b: u64 = match node.has_child_b && after_a < stack.length && after_a < 1000000u64 {
-                                        true -> {
-                                            stack[after_a] = node.child_b;
-                                            after_a + 1u64
-                                        },
-                                        false -> after_a
-                                    };
-                                    scan_proof_dag_loop(nodes, visited, stack, after_b, next_needs, next_count, rem_unvisited - 1u64)
+                                    visited_hdr.len = ins.len;
+                                    visited_hdr.spilled = ins.spilled;
+                                    match rem_unvisited == 0u64 {
+                                        true -> DagScanSliceResult {
+                                                ok: false,
+                                                tier: tier_needs_resolve(needs),
+                                                visited_count: visited_count
+                                            },
+                                        false -> {
+                                            let next_needs: TierNeeds = tier_needs_need(needs, node.tier);
+                                            let next_count: u64 = match visited_count < 18446744073709551615u64 {
+                                                true -> visited_count + 1u64,
+                                                false -> visited_count
+                                            };
+                                            let next_rem: u64 = rem_unvisited - 1u64;
+                                            match node.has_child_a {
+                                                true ->
+                                                    match node.has_child_b {
+                                                        true -> {
+                                                            let next_slot: u64 = top + 1u64;
+                                                            match next_slot >= stack.length || next_slot >= 4611686018427387900u64 {
+                                                                true ->
+                                                                    DagScanSliceResult {
+                                                                        ok: false,
+                                                                        tier: tier_needs_resolve(next_needs),
+                                                                        visited_count: next_count
+                                                                    },
+                                                                false -> {
+                                                                    stack[top] = node.child_a;
+                                                                    stack[next_slot] = node.child_b;
+                                                                    scan_proof_dag_slice_loop(
+                                                                        nodes,
+                                                                        visited_keys,
+                                                                        visited_buckets,
+                                                                        visited_hdr,
+                                                                        stack,
+                                                                        next_slot + 1u64,
+                                                                        next_needs,
+                                                                        next_count,
+                                                                        next_rem
+                                                                    )
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            stack[top] = node.child_a;
+                                                            scan_proof_dag_slice_loop(
+                                                                nodes,
+                                                                visited_keys,
+                                                                visited_buckets,
+                                                                visited_hdr,
+                                                                stack,
+                                                                top + 1u64,
+                                                                next_needs,
+                                                                next_count,
+                                                                next_rem
+                                                            )
+                                                        }
+                                                    },
+                                                false ->
+                                                    match node.has_child_b {
+                                                        true -> {
+                                                            stack[top] = node.child_b;
+                                                            scan_proof_dag_slice_loop(
+                                                                nodes,
+                                                                visited_keys,
+                                                                visited_buckets,
+                                                                visited_hdr,
+                                                                stack,
+                                                                top + 1u64,
+                                                                next_needs,
+                                                                next_count,
+                                                                next_rem
+                                                            )
+                                                        },
+                                                        false ->
+                                                            scan_proof_dag_slice_loop(
+                                                                nodes,
+                                                                visited_keys,
+                                                                visited_buckets,
+                                                                visited_hdr,
+                                                                stack,
+                                                                top,
+                                                                next_needs,
+                                                                next_count,
+                                                                next_rem
+                                                            )
+                                                    }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                     }
                 }
             }
+        }
+    }
+}
+
+// Unbounded slice-backed DAG tier scan matching `bounded_denotation.rs::required_integer_theory_tier`.
+// Fails closed (`ok: false`) if caller-owned `stack` or `visited` slices overflow.
+public machine scan_proof_dag_tier_with_scratch(
+    nodes: @[ProofDagNode],
+    root: u64,
+    visited_keys: @mutable [u64],
+    visited_buckets: @mutable [u64],
+    visited_hdr: @mutable FlatU64SetHeader,
+    stack: @mutable [u64]
+) -> DagScanSliceResult {
+    match stack.length == 0u64 || nodes.length > 4611686018427387900u64 {
+        true -> DagScanSliceResult {
+                ok: false,
+                tier: IntegerTheoryTier::None,
+                visited_count: 0u64
+            },
+        false -> {
+            stack[0u64] = root;
+            scan_proof_dag_slice_loop(nodes, visited_keys, visited_buckets, visited_hdr, stack, 1u64, tier_needs_new(), 0u64, nodes.length)
         }
     }
 }
@@ -491,13 +701,28 @@ public machine scan_proof_dag_tier(
     root: u64,
     visited: @mutable FlatU64Set
 ) -> DagScanResult {
-    mutable stack: [u64; 64] = zero_value::<[u64; 64]>();
-    stack[0u64] = root;
-    scan_proof_dag_loop(nodes, visited, @mutable stack[..], 1u64, tier_needs_new(), 0u64, FLAT_U64_TABLE_CAP)
+    mutable stack: [u64; 64];
+    mutable hdr: FlatU64SetHeader = FlatU64SetHeader { len: visited.table_len, spilled: visited.spilled };
+    let res: DagScanSliceResult = scan_proof_dag_tier_with_scratch(
+        nodes,
+        root,
+        @mutable visited.table_keys[..],
+        @mutable visited.buckets[..],
+        @mutable hdr,
+        @mutable stack[..]
+    );
+    visited.table_len = hdr.len;
+    visited.spilled = hdr.spilled;
+    DagScanResult { tier: res.tier, visited_count: res.visited_count }
+}
+
+data BfsExpandResult [copy] {
+    ok: bool;
+    tail: u64;
 }
 
 // Mirrors `equality.rs::IdentityGraph::paths_to` + `failed_pairs` `FlatU64Set` memoization 1:1.
-machine bfs_expand_edges(
+machine bfs_expand_edges_slice(
     edges: @[IdentityEdge],
     carrier: u32,
     at: u32,
@@ -505,48 +730,83 @@ machine bfs_expand_edges(
     queue_node: @mutable [u32],
     queue_hops: @mutable [u64],
     tail: u64,
-    seen: @mutable FlatU64Set,
+    seen_keys: @mutable [u64],
+    seen_buckets: @mutable [u64],
+    seen_hdr: @mutable FlatU64SetHeader,
     edge_idx: u64
-) -> u64
+) -> BfsExpandResult
     requires tail <= queue_node.length && tail <= queue_hops.length && edge_idx <= edges.length
-    ensures result <= queue_node.length && result <= queue_hops.length
+    ensures result.tail <= queue_node.length && result.tail <= queue_hops.length
     terminates by edges.length - edge_idx
 {
     match edge_idx == edges.length {
-        true -> tail,
+        true -> BfsExpandResult { ok: true, tail: tail },
         false -> {
             let e: IdentityEdge = edges[edge_idx];
-            let next_tail: u64 = match e.carrier == carrier {
-                false -> tail,
-                true -> {
-                    let has_neighbor: bool = e.from == at || e.to == at;
+            match e.carrier != carrier || (e.from != at && e.to != at) {
+                true -> bfs_expand_edges_slice(edges, carrier, at, at_hops, queue_node, queue_hops, tail, seen_keys, seen_buckets, seen_hdr, edge_idx + 1u64),
+                false -> {
                     let neighbor: u32 = match e.from == at {
                         true -> e.to,
                         false -> e.from
                     };
-                    match has_neighbor && tail < queue_node.length && tail < queue_hops.length {
-                        true ->
-                            match flat_u64_set_insert(seen, neighbor as u64) {
-                                true -> {
-                                    queue_node[tail] = neighbor;
-                                    queue_hops[tail] = match at_hops < 1000000u64 {
-                                        true -> at_hops + 1u64,
-                                        false -> at_hops
-                                    };
-                                    tail + 1u64
-                                },
-                                false -> tail
-                            },
-                        false -> tail
+                    let ins: FlatU64InsertSliceResult = flat_u64_set_insert_slices(
+                        seen_keys,
+                        seen_buckets,
+                        FlatU64SetHeader { len: seen_hdr.len, spilled: seen_hdr.spilled },
+                        neighbor as u64
+                    );
+                    match !ins.ok {
+                        true -> BfsExpandResult { ok: false, tail: tail },
+                        false ->
+                            match !ins.inserted {
+                                true ->
+                                    bfs_expand_edges_slice(
+                                        edges,
+                                        carrier,
+                                        at,
+                                        at_hops,
+                                        queue_node,
+                                        queue_hops,
+                                        tail,
+                                        seen_keys,
+                                        seen_buckets,
+                                        seen_hdr,
+                                        edge_idx + 1u64
+                                    ),
+                                false -> {
+                                    seen_hdr.len = ins.len;
+                                    seen_hdr.spilled = ins.spilled;
+                                    match tail < queue_node.length && tail < queue_hops.length && at_hops < 18446744073709551615u64 {
+                                        false -> BfsExpandResult { ok: false, tail: tail },
+                                        true -> {
+                                            queue_node[tail] = neighbor;
+                                            queue_hops[tail] = at_hops + 1u64;
+                                            bfs_expand_edges_slice(
+                                                edges,
+                                                carrier,
+                                                at,
+                                                at_hops,
+                                                queue_node,
+                                                queue_hops,
+                                                tail + 1u64,
+                                                seen_keys,
+                                                seen_buckets,
+                                                seen_hdr,
+                                                edge_idx + 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                     }
                 }
-            };
-            bfs_expand_edges(edges, carrier, at, at_hops, queue_node, queue_hops, next_tail, seen, edge_idx + 1u64)
+            }
         }
     }
 }
 
-machine bfs_loop(
+machine bfs_loop_slice(
     edges: @[IdentityEdge],
     carrier: u32,
     target: u32,
@@ -554,24 +814,115 @@ machine bfs_loop(
     queue_hops: @mutable [u64],
     head: u64,
     tail: u64,
-    seen: @mutable FlatU64Set
-) -> PathSearchResult
+    seen_keys: @mutable [u64],
+    seen_buckets: @mutable [u64],
+    seen_hdr: @mutable FlatU64SetHeader
+) -> PathSearchSliceResult
     requires head <= queue_node.length && tail <= queue_node.length && tail <= queue_hops.length
     terminates by queue_node.length - head
 {
     match head >= tail {
-        true -> PathSearchResult { found: false, hops: 0u64, cached_failure: false },
+        true -> PathSearchSliceResult { ok: true, found: false, hops: 0u64, cached_failure: false },
         false -> {
             let at: u32 = queue_node[head];
             let hops: u64 = queue_hops[head];
             match at == target {
-                true -> PathSearchResult { found: true, hops: hops, cached_failure: false },
+                true -> PathSearchSliceResult { ok: true, found: true, hops: hops, cached_failure: false },
                 false -> {
-                    let next_tail: u64 = bfs_expand_edges(edges, carrier, at, hops, queue_node, queue_hops, tail, seen, 0u64);
-                    bfs_loop(edges, carrier, target, queue_node, queue_hops, head + 1u64, next_tail, seen)
+                    let exp: BfsExpandResult = bfs_expand_edges_slice(
+                        edges,
+                        carrier,
+                        at,
+                        hops,
+                        queue_node,
+                        queue_hops,
+                        tail,
+                        seen_keys,
+                        seen_buckets,
+                        seen_hdr,
+                        0u64
+                    );
+                    match !exp.ok {
+                        true -> PathSearchSliceResult { ok: false, found: false, hops: 0u64, cached_failure: false },
+                        false -> bfs_loop_slice(edges, carrier, target, queue_node, queue_hops, head + 1u64, exp.tail, seen_keys, seen_buckets, seen_hdr)
+                    }
                 }
             }
         }
+    }
+}
+
+// Unbounded slice-backed IdentityGraph BFS with fail-closed overflow detection:
+// a truncated search (`ok: false`) NEVER caches a false negative into `failed_pairs`.
+public machine identity_graph_find_path_with_scratch(
+    edges: @[IdentityEdge],
+    carrier: u32,
+    start: u32,
+    end: u32,
+    queue_node: @mutable [u32],
+    queue_hops: @mutable [u64],
+    seen_keys: @mutable [u64],
+    seen_buckets: @mutable [u64],
+    failed_keys: @mutable [u64],
+    failed_buckets: @mutable [u64],
+    failed_hdr: @mutable FlatU64SetHeader
+) -> PathSearchSliceResult {
+    let packed: u64 = flat_u64_pack_pair(start, end);
+    let failed_snap: FlatU64SetHeader = FlatU64SetHeader { len: failed_hdr.len, spilled: failed_hdr.spilled };
+    match flat_u64_set_contains_slices(failed_keys, failed_buckets, failed_snap, packed) {
+        true -> PathSearchSliceResult { ok: true, found: false, hops: 0u64, cached_failure: true },
+        false ->
+            match start == end {
+                true -> PathSearchSliceResult { ok: true, found: true, hops: 0u64, cached_failure: false },
+                false ->
+                    match queue_node.length == 0u64 || queue_hops.length == 0u64 {
+                        true -> PathSearchSliceResult { ok: false, found: false, hops: 0u64, cached_failure: false },
+                        false -> {
+                            mutable seen_hdr: FlatU64SetHeader = flat_u64_set_header_empty();
+                            let init_seen: FlatU64InsertSliceResult = flat_u64_set_insert_slices(seen_keys, seen_buckets, seen_hdr, start as u64);
+                            match !init_seen.ok {
+                                true -> PathSearchSliceResult { ok: false, found: false, hops: 0u64, cached_failure: false },
+                                false -> {
+                                    seen_hdr.len = init_seen.len;
+                                    seen_hdr.spilled = init_seen.spilled;
+                                    queue_node[0u64] = start;
+                                    queue_hops[0u64] = 0u64;
+                                    let res: PathSearchSliceResult = bfs_loop_slice(
+                                        edges,
+                                        carrier,
+                                        end,
+                                        queue_node,
+                                        queue_hops,
+                                        0u64,
+                                        1u64,
+                                        seen_keys,
+                                        seen_buckets,
+                                        @mutable seen_hdr
+                                    );
+                                    match !res.ok || res.found {
+                                        true -> res,
+                                        false -> {
+                                            let memo: FlatU64InsertSliceResult = flat_u64_set_insert_slices(
+                                                failed_keys,
+                                                failed_buckets,
+                                                FlatU64SetHeader { len: failed_hdr.len, spilled: failed_hdr.spilled },
+                                                packed
+                                            );
+                                            match memo.ok && memo.inserted {
+                                                true -> {
+                                                    failed_hdr.len = memo.len;
+                                                    failed_hdr.spilled = memo.spilled;
+                                                },
+                                                false -> {}
+                                            };
+                                            res
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
     }
 }
 
@@ -582,28 +933,29 @@ public machine identity_graph_find_path(
     end: u32,
     failed_pairs: @mutable FlatU64Set
 ) -> PathSearchResult {
-    let packed: u64 = flat_u64_pack_pair(start, end);
-    match flat_u64_set_contains(failed_pairs, packed) {
-        true -> PathSearchResult { found: false, hops: 0u64, cached_failure: true },
-        false ->
-            match start == end {
-                true -> PathSearchResult { found: true, hops: 0u64, cached_failure: false },
-                false -> {
-                    mutable queue_node: [u32; 64] = zero_value::<[u32; 64]>();
-                    mutable queue_hops: [u64; 64] = zero_value::<[u64; 64]>();
-                    mutable seen: FlatU64Set = flat_u64_set_new();
-                    _ = flat_u64_set_insert(@mutable seen, start as u64);
-                    queue_node[0u64] = start;
-                    queue_hops[0u64] = 0u64;
-                    let res: PathSearchResult = bfs_loop(edges, carrier, end, @mutable queue_node[..], @mutable queue_hops[..], 0u64, 1u64, @mutable seen);
-                    match res.found {
-                        true -> res,
-                        false -> {
-                            _ = flat_u64_set_insert(failed_pairs, packed);
-                            res
-                        }
-                    }
-                }
-            }
+    mutable queue_node: [u32; 64];
+    mutable queue_hops: [u64; 64];
+    mutable seen_keys: [u64; 128];
+    mutable seen_buckets: [u64; 256];
+    mutable failed_hdr: FlatU64SetHeader = FlatU64SetHeader { len: failed_pairs.table_len, spilled: failed_pairs.spilled };
+    let res: PathSearchSliceResult = identity_graph_find_path_with_scratch(
+        edges,
+        carrier,
+        start,
+        end,
+        @mutable queue_node[..],
+        @mutable queue_hops[..],
+        @mutable seen_keys[..],
+        @mutable seen_buckets[..],
+        @mutable failed_pairs.table_keys[..],
+        @mutable failed_pairs.buckets[..],
+        @mutable failed_hdr
+    );
+    failed_pairs.table_len = failed_hdr.len;
+    failed_pairs.spilled = failed_hdr.spilled;
+    PathSearchResult {
+        found: res.found,
+        hops: res.hops,
+        cached_failure: res.cached_failure
     }
 }
