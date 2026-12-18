@@ -566,58 +566,49 @@ const SMALL_REMAP_SEEN_CAP: usize = 8;
 const SMALL_REMAP_WORK_CAP: usize = 16;
 const SMALL_REMAP_VALUES_CAP: usize = 16;
 
+#[derive(Clone, Copy)]
+enum BinaryKind {
+    Apply,
+    Pi,
+    Lambda,
+    Refl,
+    Sigma,
+    Pair,
+}
+
 #[inline]
-fn binary_children(node: &Term) -> Option<(TermHandle, TermHandle, u32)> {
+fn binary_children(node: &Term) -> Option<(BinaryKind, TermHandle, TermHandle, u32)> {
     match *node {
-        Term::Apply { function, argument } => Some((function, argument, 0)),
-        Term::Pi { domain, codomain } => Some((domain, codomain, 1)),
-        Term::Lambda { domain, body } => Some((domain, body, 1)),
-        Term::Refl { ty, value } => Some((ty, value, 0)),
-        Term::Sigma { domain, codomain } => Some((domain, codomain, 1)),
-        Term::Pair { first, second } => Some((first, second, 0)),
+        Term::Apply { function, argument } => Some((BinaryKind::Apply, function, argument, 0)),
+        Term::Pi { domain, codomain } => Some((BinaryKind::Pi, domain, codomain, 1)),
+        Term::Lambda { domain, body } => Some((BinaryKind::Lambda, domain, body, 1)),
+        Term::Refl { ty, value } => Some((BinaryKind::Refl, ty, value, 0)),
+        Term::Sigma { domain, codomain } => Some((BinaryKind::Sigma, domain, codomain, 1)),
+        Term::Pair { first, second } => Some((BinaryKind::Pair, first, second, 0)),
         _ => None,
     }
 }
 
 #[inline]
-fn rebuild_binary_if_changed(
+fn rebuild_binary_kind_if_changed(
     arena: &mut TermArena,
+    kind: BinaryKind,
     term: TermHandle,
+    old0: TermHandle,
+    old1: TermHandle,
     c0: TermHandle,
     c1: TermHandle,
-) -> Option<TermHandle> {
-    match *arena.node(term) {
-        Term::Apply { function, argument } => Some(if c0 == function && c1 == argument {
-            term
-        } else {
-            arena.insert_apply(c0, c1)
-        }),
-        Term::Pi { domain, codomain } => Some(if c0 == domain && c1 == codomain {
-            term
-        } else {
-            arena.insert_pi(c0, c1)
-        }),
-        Term::Lambda { domain, body } => Some(if c0 == domain && c1 == body {
-            term
-        } else {
-            arena.insert_lambda(c0, c1)
-        }),
-        Term::Refl { ty, value } => Some(if c0 == ty && c1 == value {
-            term
-        } else {
-            arena.insert_refl(c0, c1)
-        }),
-        Term::Sigma { domain, codomain } => Some(if c0 == domain && c1 == codomain {
-            term
-        } else {
-            arena.insert_sigma(c0, c1)
-        }),
-        Term::Pair { first, second } => Some(if c0 == first && c1 == second {
-            term
-        } else {
-            arena.insert_pair(c0, c1)
-        }),
-        _ => None,
+) -> TermHandle {
+    if c0 == old0 && c1 == old1 {
+        return term;
+    }
+    match kind {
+        BinaryKind::Apply => arena.insert_apply(c0, c1),
+        BinaryKind::Pi => arena.insert_pi(c0, c1),
+        BinaryKind::Lambda => arena.insert_lambda(c0, c1),
+        BinaryKind::Refl => arena.insert_refl(c0, c1),
+        BinaryKind::Sigma => arena.insert_sigma(c0, c1),
+        BinaryKind::Pair => arena.insert_pair(c0, c1),
     }
 }
 
@@ -637,14 +628,16 @@ fn remap(
         let mut shifted_arg = [None; 8];
         return operation.leaf_small(arena, root, scope, &mut shifted_arg);
     }
-    let binary_root = if let Some((first, second, second_binders)) = binary_children(root_node) {
+    let binary_root = if let Some((kind, first, second, second_binders)) =
+        binary_children(root_node)
+    {
         let first_scope = scope;
         let second_scope = operation.child_scope(scope, second_binders);
         let first_preserved = operation.preserves(arena, first, first_scope);
         let second_preserved = operation.preserves(arena, second, second_scope);
-        if (first_preserved || arena.node(first).is_leaf())
-            && (second_preserved || arena.node(second).is_leaf())
-        {
+        let first_leaf = !first_preserved && arena.node(first).is_leaf();
+        let second_leaf = !second_preserved && arena.node(second).is_leaf();
+        if (first_preserved || first_leaf) && (second_preserved || second_leaf) {
             #[cfg(test)]
             REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
             let mut shifted_arg = [None; 8];
@@ -662,8 +655,67 @@ fn remap(
                 REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
                 operation.leaf_small(arena, second, second_scope, &mut shifted_arg)?
             };
-            return Ok(rebuild_binary_if_changed(arena, root, c0, c1)
-                .expect("binary root matched binary_children"));
+            return Ok(rebuild_binary_kind_if_changed(
+                arena, kind, root, first, second, c0, c1,
+            ));
+        }
+        // Left-nested binary spine fast path (e.g. `f a0 a1 ... a_k`):
+        // every right child is preserved or a leaf, so no spine prefix can be
+        // DAG-shared and we avoid initializing the general stack worklist.
+        if !first_preserved && !first_leaf && (second_preserved || second_leaf) {
+            const SPINE_CAP: usize = 8;
+            let mut spine =
+                [(kind, root, first, second, second_scope, second_preserved); SPINE_CAP];
+            let mut spine_len = 1usize;
+            let mut head = first;
+            let mut head_preserved = false;
+            let mut head_leaf = false;
+            while spine_len < SPINE_CAP {
+                let Some((k, f, s, sb)) = binary_children(arena.node(head)) else {
+                    break;
+                };
+                let s_scope = operation.child_scope(scope, sb);
+                let s_preserved = operation.preserves(arena, s, s_scope);
+                let s_leaf = !s_preserved && arena.node(s).is_leaf();
+                if !s_preserved && !s_leaf {
+                    break;
+                }
+                spine[spine_len] = (k, head, f, s, s_scope, s_preserved);
+                spine_len += 1;
+                head = f;
+                head_preserved = operation.preserves(arena, head, scope);
+                if head_preserved {
+                    break;
+                }
+                head_leaf = arena.node(head).is_leaf();
+                if head_leaf {
+                    break;
+                }
+            }
+            if head_preserved || head_leaf {
+                let mut shifted_arg = [None; 8];
+                let mut acc = if head_preserved {
+                    head
+                } else {
+                    #[cfg(test)]
+                    REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+                    operation.leaf_small(arena, head, scope, &mut shifted_arg)?
+                };
+                for i in (0..spine_len).rev() {
+                    let (k, node_term, old0, old1, s_scope, s_preserved) = spine[i];
+                    #[cfg(test)]
+                    REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+                    let c1 = if s_preserved {
+                        old1
+                    } else {
+                        #[cfg(test)]
+                        REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+                        operation.leaf_small(arena, old1, s_scope, &mut shifted_arg)?
+                    };
+                    acc = rebuild_binary_kind_if_changed(arena, k, node_term, old0, old1, acc, c1);
+                }
+                return Ok(acc);
+            }
         }
         Some((
             first,
@@ -835,7 +887,7 @@ fn remap(
                     let result = operation.leaf_small(arena, term, scope, &mut shifted_arg)?;
                     values[values_len] = result;
                     values_len += 1;
-                } else if let Some((first, second, second_binders)) = binary_children(node) {
+                } else if let Some((kind, first, second, second_binders)) = binary_children(node) {
                     let second_scope = operation.child_scope(scope, second_binders);
                     let first_preserved = operation.preserves(arena, first, scope);
                     let second_preserved = operation.preserves(arena, second, second_scope);
@@ -870,8 +922,9 @@ fn remap(
                             REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
                             operation.leaf_small(arena, second, second_scope, &mut shifted_arg)?
                         };
-                        let result = rebuild_binary_if_changed(arena, term, c0, c1)
-                            .expect("binary node matched binary_children");
+                        let result = rebuild_binary_kind_if_changed(
+                            arena, kind, term, first, second, c0, c1,
+                        );
                         if seen_len < SMALL_REMAP_SEEN_CAP {
                             seen[seen_len] = (term, scope, result);
                             seen_len += 1;
@@ -1161,7 +1214,7 @@ fn remap_with_scratch_loop(
                     let result =
                         operation.leaf(arena, term, scope, &mut scratch.shifted_argument)?;
                     scratch.values.push(result);
-                } else if let Some((first, second, second_binders)) = binary_children(node) {
+                } else if let Some((kind, first, second, second_binders)) = binary_children(node) {
                     let second_scope = operation.child_scope(scope, second_binders);
                     let first_preserved = operation.preserves(arena, first, scope);
                     let second_preserved = operation.preserves(arena, second, second_scope);
@@ -1187,8 +1240,9 @@ fn remap_with_scratch_loop(
                                 &mut scratch.shifted_argument,
                             )?
                         };
-                        let result = rebuild_binary_if_changed(arena, term, c0, c1)
-                            .expect("binary node matched binary_children");
+                        let result = rebuild_binary_kind_if_changed(
+                            arena, kind, term, first, second, c0, c1,
+                        );
                         scratch.put(term, scope, result);
                         scratch.values.push(result);
                         continue;

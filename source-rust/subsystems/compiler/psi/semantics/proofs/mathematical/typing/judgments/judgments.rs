@@ -294,7 +294,10 @@ pub(crate) fn check_proof_evidence_context_with_stack(
         inferred_sort_handle(arena, &context, binding, ty, budget)?;
         context.bindings.push(binding);
     }
-    drive_in_mut_context(
+    if !bindings.is_empty() {
+        inferred.enter_base_scope(context.bindings.len());
+    }
+    let result = drive_in_mut_context(
         arena,
         &mut context,
         &mut stack.pending,
@@ -303,11 +306,20 @@ pub(crate) fn check_proof_evidence_context_with_stack(
         budget,
         inferred,
     )
-    .map(JudgmentValue::require_checked)
+    .map(JudgmentValue::require_checked);
+    if !bindings.is_empty() {
+        inferred.clear_scoped();
+    }
+    result
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct InferenceScope(u32);
+
+/// Sentinel scope for the fixed assumption prefix of a proof obligation
+/// (`initial_bindings > 0` and `context.bindings.len() == initial_bindings`),
+/// backed by dense O(1) indexing and O(1) stamp clearing on `clear_scoped()`.
+const PROOF_BASE_SCOPE: InferenceScope = InferenceScope(u32::MAX);
 
 trait FlatMapKey: Copy + Eq {
     fn hash_slot(self) -> usize;
@@ -539,10 +551,14 @@ pub(crate) struct InferredTypes {
     scopes: FlatOpenMap<(InferenceScope, TermHandle), InferenceScope>,
     active_bindings: Vec<(TermHandle, InferenceScope)>,
     existing_scope_zero: FlatOpenMap<TermHandle, TermHandle>,
+    existing_base_scope: FlatOpenMap<TermHandle, TermHandle>,
     scope_zero: Vec<ScopeZeroSlot>,
     scope_zero_stamp: u32,
+    base_scope_stamp: u32,
     types: FlatOpenMap<(InferenceScope, TermHandle), TermHandle>,
 }
+
+const BASE_SCOPE_STAMP_BIT: u32 = 1u32 << 31;
 
 impl Default for InferredTypes {
     fn default() -> Self {
@@ -552,8 +568,10 @@ impl Default for InferredTypes {
             scopes: FlatOpenMap::default(),
             active_bindings: Vec::new(),
             existing_scope_zero: FlatOpenMap::default(),
+            existing_base_scope: FlatOpenMap::default(),
             scope_zero: Vec::new(),
             scope_zero_stamp: 1,
+            base_scope_stamp: BASE_SCOPE_STAMP_BIT | 1,
             types: FlatOpenMap::default(),
         }
     }
@@ -571,7 +589,28 @@ impl InferredTypes {
         self.initial_bindings = 0;
         self.scopes.clear();
         self.active_bindings.clear();
+        self.existing_base_scope.clear();
+        if !self.scope_zero.is_empty() {
+            if self.base_scope_stamp == u32::MAX {
+                for entry in &mut self.scope_zero {
+                    if (entry.stamp & BASE_SCOPE_STAMP_BIT) != 0 {
+                        entry.stamp = 0;
+                    }
+                }
+                self.base_scope_stamp = BASE_SCOPE_STAMP_BIT | 1;
+            } else {
+                self.base_scope_stamp += 1;
+            }
+        }
         self.types.clear();
+    }
+
+    /// Promotes a fixed non-empty assumption prefix to the O(1) base scope
+    /// while preserving closed-term inferences stored in `scope_zero`.
+    #[inline]
+    pub(crate) fn enter_base_scope(&mut self, bindings_len: usize) {
+        self.clear_scoped();
+        self.initial_bindings = bindings_len;
     }
 
     pub(crate) fn reset_for_arena(&mut self, arena: &TermArena) {
@@ -581,16 +620,21 @@ impl InferredTypes {
         self.scopes.clear();
         self.active_bindings.clear();
         self.existing_scope_zero.clear();
+        self.existing_base_scope.clear();
         if self.scope_zero.capacity() > MAX_RETAINED_SCOPE_ZERO {
             self.scope_zero = Vec::new();
             self.scope_zero_stamp = 1;
+            self.base_scope_stamp = BASE_SCOPE_STAMP_BIT | 1;
         } else if (arena.base_len_u32() == 0 && next_existing == arena.len())
-            || self.scope_zero_stamp == u32::MAX
+            || self.scope_zero_stamp == BASE_SCOPE_STAMP_BIT - 1
+            || self.base_scope_stamp == u32::MAX
         {
             self.scope_zero.clear();
             self.scope_zero_stamp = 1;
+            self.base_scope_stamp = BASE_SCOPE_STAMP_BIT | 1;
         } else {
             self.scope_zero_stamp += 1;
+            self.base_scope_stamp += 1;
         }
         self.types.clear();
     }
@@ -601,15 +645,24 @@ impl InferredTypes {
     }
 
     #[inline]
+    fn base_scope(&self) -> InferenceScope {
+        if self.initial_bindings == 0 {
+            InferenceScope(0)
+        } else {
+            PROOF_BASE_SCOPE
+        }
+    }
+
+    #[inline]
     fn scope_for_term(
         &mut self,
         arena: &TermArena,
         context: &Context,
         term: TermHandle,
     ) -> InferenceScope {
-        if context.bindings.len() == self.initial_bindings
-            || arena.required_bindings(term) == Some(0)
-        {
+        if context.bindings.len() == self.initial_bindings {
+            self.base_scope()
+        } else if arena.required_bindings(term) == Some(0) {
             InferenceScope(0)
         } else {
             self.scope(context)
@@ -633,15 +686,32 @@ impl InferredTypes {
     }
 
     #[inline]
+    fn get_scope_zero(&self, term: TermHandle) -> Option<TermHandle> {
+        let index = term.arena_index() as usize;
+        if index <= self.existing_terms {
+            return self.existing_scope_zero.get(term);
+        }
+        let entry = *self.scope_zero.get(index - self.existing_terms - 1)?;
+        (entry.stamp == self.scope_zero_stamp && entry.generation == term.generation())
+            .then_some(entry.ty)
+    }
+
+    #[inline]
     fn get(&self, scope: InferenceScope, term: TermHandle) -> Option<TermHandle> {
         if scope.0 == 0 {
+            self.get_scope_zero(term)
+        } else if scope == PROOF_BASE_SCOPE {
             let index = term.arena_index() as usize;
             if index <= self.existing_terms {
-                return self.existing_scope_zero.get(term);
+                return self
+                    .existing_base_scope
+                    .get(term)
+                    .or_else(|| self.existing_scope_zero.get(term));
             }
             let entry = *self.scope_zero.get(index - self.existing_terms - 1)?;
-            (entry.stamp == self.scope_zero_stamp && entry.generation == term.generation())
-                .then_some(entry.ty)
+            ((entry.stamp == self.base_scope_stamp || entry.stamp == self.scope_zero_stamp)
+                && entry.generation == term.generation())
+            .then_some(entry.ty)
         } else {
             self.types.get((scope, term))
         }
@@ -649,18 +719,27 @@ impl InferredTypes {
 
     #[inline]
     fn insert(&mut self, scope: InferenceScope, term: TermHandle, ty: TermHandle) {
-        if scope.0 == 0 {
+        if scope.0 == 0 || scope == PROOF_BASE_SCOPE {
             let index = term.arena_index() as usize;
             if index <= self.existing_terms {
-                self.existing_scope_zero.insert(term, ty);
+                if scope.0 == 0 {
+                    self.existing_scope_zero.insert(term, ty);
+                } else {
+                    self.existing_base_scope.insert(term, ty);
+                }
                 return;
             }
             let slot = index - self.existing_terms - 1;
             if slot >= self.scope_zero.len() {
                 self.scope_zero.resize(slot + 1, ScopeZeroSlot::EMPTY);
             }
+            let stamp = if scope.0 == 0 {
+                self.scope_zero_stamp
+            } else {
+                self.base_scope_stamp
+            };
             self.scope_zero[slot] = ScopeZeroSlot {
-                stamp: self.scope_zero_stamp,
+                stamp,
                 generation: term.generation(),
                 ty,
             };

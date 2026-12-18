@@ -151,7 +151,9 @@ pub(super) fn advance_apply_spine<'a>(
             let known_arg_ty = if let Some(ty) = try_infer_trivial_leaf(arena, context, argument) {
                 Some(ty)
             } else {
-                let arg_scope = if base_scope || arena.required_bindings(argument) == Some(0) {
+                let arg_scope = if base_scope {
+                    inferred_types.base_scope()
+                } else if arena.required_bindings(argument) == Some(0) {
                     InferenceScope(0)
                 } else {
                     *non_base_scope.get_or_insert_with(|| inferred_types.scope(context))
