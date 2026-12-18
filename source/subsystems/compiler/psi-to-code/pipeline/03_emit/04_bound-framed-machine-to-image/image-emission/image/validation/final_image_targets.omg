@@ -13,7 +13,7 @@
 // - Mach-O unique referenced import slot counting and padded data sizing
 //   (`macho_referenced_import_data_len`).
 
-use validation/final_image_validation.omg as fiv;
+use image/validation/final_image_validation.omg as fiv;
 
 // ---------------------------------------------------------------------------
 // Status codes

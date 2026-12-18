@@ -13,8 +13,8 @@
 // - Per-namespace code descriptor, native code layout, byte-literal, and
 //   callback relocation targets (`|fit|::validate_*_targets`).
 
-use validation/final_image_validation.omg as fiv;
-use validation/final_image_targets.omg as fit;
+use image/validation/final_image_validation.omg as fiv;
+use image/validation/final_image_targets.omg as fit;
 
 // ---------------------------------------------------------------------------
 // Orchestrator status codes
