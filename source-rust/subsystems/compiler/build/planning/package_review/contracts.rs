@@ -290,6 +290,17 @@ impl Scope<'_> {
             });
         }
         let ExpressionNode::Binary(binary) = syntax.ast.expressions.expression(handle) else {
+            if let (Scope::Callable(_, _, files, public_owner), ExpressionNode::Call(call)) =
+                (self, syntax.ast.expressions.expression(handle))
+            {
+                return self.machine_predicate_call(
+                    declarations,
+                    files,
+                    public_owner.is_some(),
+                    handle,
+                    call,
+                );
+            }
             if matches!(
                 syntax.ast.expressions.expression(handle),
                 ExpressionNode::Name { .. }
@@ -489,6 +500,115 @@ impl Scope<'_> {
             evidence_arguments: Vec::new(),
             arguments,
         }))
+    }
+
+    /// A callable clause may state a premise as a call to a checked Boolean
+    /// machine in the same package (`requires premise(kept)`). Review keeps
+    /// the call by the callee's nominal identity; the callee's own record
+    /// carries its contract and effects. Every other call target, any
+    /// static or evidence argument, and a private callee named by a public
+    /// contract remain incomplete.
+    fn machine_predicate_call(
+        &self,
+        declarations: &PackageDeclarations,
+        files: &SourceMap,
+        public_contract: bool,
+        handle: ExpressionHandle,
+        call: &syntax_trees::expression::TableCallExpression,
+    ) -> Result<Expression, Vec<Diagnostic>> {
+        use review_evidence::record::PackageReviewContractCallTarget;
+        let syntax = &declarations.syntax;
+        let ast = &syntax.ast;
+        let incomplete = || unavailable("the checked named target of a contract call");
+        if call.receiver.is_valid()
+            || !call.lifetime_arguments.is_empty()
+            || !call.machine_arguments.is_empty()
+            || !call.evidence_arguments.is_empty()
+        {
+            return Err(incomplete());
+        }
+        let symbol = syntax
+            .resolved
+            .expression_symbol(&syntax.dense_index, handle)
+            .or_else(|| {
+                syntax
+                    .resolved
+                    .expression_symbol(&syntax.dense_index, call.callee)
+            })
+            .ok_or_else(incomplete)?;
+        let mut owners = ast.root_item_handles().iter().copied().filter(|&owner| {
+            syntax.resolved.item_symbol(&syntax.dense_index, owner) == Some(symbol)
+        });
+        let (Some(owner), None) = (owners.next(), owners.next()) else {
+            return Err(incomplete());
+        };
+        let syntax_trees::item::Item::Machine(callee) = ast.root_item(owner) else {
+            return Err(incomplete());
+        };
+        if callee.bodyless
+            || callee.boundary
+            || !callee.type_parameters.is_empty()
+            || !callee.lifetime_parameters.is_empty()
+            || !callee.satisfies.is_empty()
+            || !callee.conformance_bounds.is_empty()
+            || (public_contract && !callee.is_public)
+        {
+            return Err(incomplete());
+        }
+        let file = files
+            .file_at(callee.name.source_span())
+            .filter(|file| {
+                files.source_is_selected(file.source_id)
+                    && !file.origin.is_toolchain()
+                    && file.package_identity.is_some()
+            })
+            .ok_or_else(incomplete)?;
+        let state = ast
+            .items
+            .state_handles(callee.states)
+            .first()
+            .map(|&state| ast.items.state(state))
+            .ok_or_else(incomplete)?;
+        if !state.return_type.is_valid()
+            || comparison_scalar(declarations, state.return_type)? != OperandType::Boolean
+        {
+            return Err(unavailable("a boolean predicate"));
+        }
+        let parameters = ast.items.state_parameters(state.parameters);
+        let actual = ast.expressions.expression_handles(call.arguments);
+        if actual.len() != parameters.len() {
+            return Err(incomplete());
+        }
+        let mut arguments = Vec::with_capacity(actual.len());
+        for (&argument, &parameter) in actual.iter().zip(parameters) {
+            let parameter = ast.items.state_parameter(parameter);
+            if parameter.is_const || parameter.is_mutable {
+                return Err(incomplete());
+            }
+            let expected = comparison_scalar(declarations, parameter.type_reference)?;
+            let (value, carrier) = self.operand(declarations, argument)?;
+            if !carrier.compatible(expected) {
+                return Err(unavailable("a predicate whose clause operand types differ"));
+            }
+            arguments.push(value);
+        }
+        let path = format!(
+            "{}::{}",
+            file.logical_filename().map_err(unavailable)?,
+            callee.name.as_str(ast)
+        );
+        let identity = super::declarations::nominal_identity_from_parts(
+            file,
+            &path,
+            files.toolchain_source_identities().map_err(unavailable)?,
+        )?;
+        Ok(Expression::Call {
+            receiver: None,
+            target: PackageReviewContractCallTarget::Nominal(identity),
+            static_arguments: Vec::new(),
+            evidence_arguments: Vec::new(),
+            arguments,
+        })
     }
 
     fn arithmetic_operand(

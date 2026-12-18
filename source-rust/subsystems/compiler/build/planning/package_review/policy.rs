@@ -439,31 +439,27 @@ pub(super) fn project(
             // The prelude installs unused Build boundary declarations into every
             // program. An invocation, including one removed by optimization,
             // requires its own checked policy evidence.
+            // Effect-free numeric intrinsics are the exception: the
+            // compiler realizes them and their (empty) rows already enter
+            // each caller's checked effects.
             module.execution.unoptimized_behavior.iter().any(|body| {
                 body.operations.iter().any(|operation| {
                     matches!(
                         operation,
-                        terminal_psi::UnoptimizedBehaviorOperation::BoundaryInvocation { .. }
+                        terminal_psi::UnoptimizedBehaviorOperation::BoundaryInvocation { boundary, .. }
+                            if !effect_free_numeric_intrinsic(module, *boundary)
                     )
                 })
             }) || module.machines.iter().any(|body| {
                 body.blocks.iter().any(|block| {
-                    block.operations.iter().any(|operation| {
-                        matches!(
-                            operation.kind.external_reach(),
-                            Some(
-                                terminal_psi::ExternalReach::Boundary(_)
-                                    | terminal_psi::ExternalReach::ComputedCall
-                            )
+                    block
+                        .operations
+                        .iter()
+                        .any(|operation| unreviewed_reach(module, operation.kind.external_reach()))
+                        || unreviewed_reach(
+                            module,
+                            block.terminator.external_reach().map(|(_, reach)| reach),
                         )
-                    }) || matches!(
-                        block.terminator.external_reach(),
-                        Some((
-                            _,
-                            terminal_psi::ExternalReach::Boundary(_)
-                                | terminal_psi::ExternalReach::ComputedCall
-                        ))
-                    )
                 })
             }),
             "boundary and indirect calls",
@@ -564,6 +560,46 @@ pub(super) fn project(
         selected.callable_identity.clone(),
     ))
 }
+/// A boundary or computed call needs policy evidence this review does not
+/// produce, unless it is an effect-free numeric intrinsic.
+fn unreviewed_reach(
+    module: &terminal_psi::TerminalModule,
+    reach: Option<terminal_psi::ExternalReach>,
+) -> bool {
+    match reach {
+        Some(terminal_psi::ExternalReach::Boundary(boundary)) => {
+            !effect_free_numeric_intrinsic(module, boundary)
+        }
+        Some(terminal_psi::ExternalReach::ComputedCall) => true,
+        _ => false,
+    }
+}
+
+/// A toolchain numeric intrinsic (IEEE arithmetic, comparison) carries no
+/// provider, service, suspension, blocking or crash route. Anything else
+/// on the declaration, including a trapping intrinsic, stays fail-closed.
+fn effect_free_numeric_intrinsic(
+    module: &terminal_psi::TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    let Some(header) = module.boundary_machine(boundary) else {
+        return false;
+    };
+    let Some(declaration) = &header.declaration else {
+        return false;
+    };
+    header.numeric_intrinsic.is_some()
+        && header.crash_routes.is_empty()
+        && header.fixed_service_reach.is_empty()
+        && !header.service_reach_is_installation_bound
+        && header.owning_service.is_none()
+        && header.published_service_ceiling.is_empty()
+        && header.published_synchronous_entries.is_empty()
+        && header.reference_outputs.is_empty()
+        && !declaration.source.published_may_suspend
+        && !declaration.source.published_may_block
+}
+
 pub(super) fn representation_target(
     target: TargetProfile,
 ) -> Result<PackageReviewRepresentationTarget, Vec<Diagnostic>> {

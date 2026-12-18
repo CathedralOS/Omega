@@ -286,3 +286,47 @@ fn review_retains_private_domain_membership_and_private_conformance() {
         false,
     );
 }
+
+#[test]
+fn review_retains_effect_free_float_intrinsics() {
+    review_signature(
+        "machine store(slot: @write f64) { $slot = 6.0 / 8.0; }
+         public machine exact() -> bool {
+             mutable slot: f64;
+             store(@write slot);
+             let value: f64 = slot;
+             value == 0.75
+         }",
+        true,
+    );
+}
+
+#[test]
+fn review_retains_signature_domains_and_machine_premises() {
+    // A domain on a fixed array parameter expands into header requires that
+    // the reviewed signature type already names.
+    review_signature(
+        "domain [u16; 4]::ZeroTail requires self[3] == 0;
+         machine consume(values: [u16; 4] in ZeroTail) -> u16 {
+             65535u16 + (values as -ZeroTail)[3]
+         }",
+        true,
+    );
+    // A private Boolean helper publishes `ensures result == true`, and a
+    // private caller may name it as a premise.
+    review_signature(
+        "machine premise(kept: bool) -> bool { true }
+         machine witness(kept: bool) -> bool
+         requires premise(kept)
+         { premise(kept) }",
+        true,
+    );
+    // A public contract cannot name a private machine.
+    review_signature(
+        "machine premise(kept: bool) -> bool { true }
+         public machine witness(kept: bool) -> bool
+         requires premise(kept)
+         { premise(kept) }",
+        false,
+    );
+}

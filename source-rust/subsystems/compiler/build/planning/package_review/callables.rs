@@ -55,29 +55,63 @@ impl Inventory<'_> {
             .map(|&handle| syntax.items.state(handle))
             .ok_or_else(|| unavailable("the callable entry state"))?;
         let source_parameters = syntax.items.state_parameters(state.parameters);
+        let incomplete = || unavailable(format!("the complete contract of {}", identity.path));
         if !machine.type_parameters.is_empty()
             || !machine.satisfies.is_empty()
             || !machine.conformance_bounds.is_empty()
-            || ((role == PackagePolicyCallableRole::Build
-                || (machine.contracts.is_empty() && state.contracts.is_empty()))
-                && (!header.requires.is_empty()
-                    || !header.source_checked_requires.is_empty()
-                    || !header.ensures.is_empty()))
             || !header.outcome_specific_ensures.is_empty()
             || header.parameter_order.len() != source_parameters.len()
         {
-            return Err(unavailable(format!(
-                "the complete contract of {}",
-                identity.path
-            )));
+            return Err(incomplete());
+        }
+        let authored = !machine.contracts.is_empty() || !state.contracts.is_empty();
+        // Without an authored clause, every checked header proposition must
+        // come from something else this record already retains.
+        let mut derived_ensures = None;
+        if role == PackagePolicyCallableRole::Build || !authored {
+            let signature_requires = role != PackagePolicyCallableRole::Build
+                && source_parameters.iter().any(|&handle| {
+                    constrained(syntax, syntax.items.state_parameter(handle).type_reference)
+                });
+            if (!header.requires.is_empty() || !header.source_checked_requires.is_empty())
+                && !signature_requires
+            {
+                return Err(incomplete());
+            }
+            if !header.ensures.is_empty() {
+                let signature_ensures = role != PackagePolicyCallableRole::Build
+                    && state.return_type.is_valid()
+                    && constrained(syntax, state.return_type);
+                if !signature_ensures {
+                    derived_ensures =
+                        Some(synthesized_boolean_result(role, header).ok_or_else(incomplete)?);
+                }
+            }
         }
         let mut lifetimes = SignatureRegions {
             names: &machine.lifetime_parameters,
             count: machine.lifetime_parameters.len(),
             public_owner: machine.is_public.then_some(identity.path.as_str()),
         };
-        let contracts =
+        let mut contracts =
             super::contracts::clauses(self.declarations, self.files, machine, state, header)?;
+        if let Some(literal) = derived_ensures {
+            contracts.push(PackageReviewCallableContract {
+                kind: PackageReviewContractKind::Ensures,
+                result_case: None,
+                binding: None,
+                fact: PackageReviewContractFact::Expression(
+                    PackageReviewContractExpression::Binary {
+                        meaning: PackageReviewContractOperatorMeaning::Builtin,
+                        operator: PackageReviewContractBinaryOperator::Equal,
+                        left: Box::new(PackageReviewContractExpression::Result),
+                        right: Box::new(PackageReviewContractExpression::Boolean(literal)),
+                    },
+                ),
+            });
+            contracts.sort();
+            contracts.dedup();
+        }
         let parameters = source_parameters
             .iter()
             .map(|&handle| {
@@ -201,6 +235,58 @@ impl Inventory<'_> {
         })
     }
 }
+/// A domain-constrained signature type carries its membership in the
+/// reviewed type identity, so the checked header may expand it into
+/// requires (parameters) or ensures (result) without an authored clause.
+fn constrained(
+    syntax: &syntax_trees::SyntaxTrees,
+    reference: syntax_trees::types::TypeReferenceHandle,
+) -> bool {
+    use syntax_trees::types::TypeReferenceNode;
+    match syntax.type_references.type_reference(reference) {
+        TypeReferenceNode::Constrained { .. } => true,
+        TypeReferenceNode::Reference { referee, .. } => matches!(
+            syntax.type_references.type_reference(*referee),
+            TypeReferenceNode::Constrained { .. }
+        ),
+        _ => false,
+    }
+}
+
+/// Lowering publishes `ensures result == <literal>` for a private helper
+/// whose body is exactly a Boolean literal. The callers' proofs depend on
+/// it, so review records it as the clause it is. Any other unauthored
+/// ensures, or this shape on a public callable, stays incomplete.
+fn synthesized_boolean_result(
+    role: PackagePolicyCallableRole,
+    header: &MachineContract,
+) -> Option<bool> {
+    use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType};
+    if role != PackagePolicyCallableRole::PrivateChecked {
+        return None;
+    }
+    let result = header.result.scalar()?;
+    if result.scalar_type != ScalarType::Boolean {
+        return None;
+    }
+    let [clause] = header.ensures.as_slice() else {
+        return None;
+    };
+    let is_result = |term: &ScalarTerm| match term {
+        ScalarTerm::Value { id, scalar_type } => {
+            *id == result.id && *scalar_type == ScalarType::Boolean
+        }
+        _ => false,
+    };
+    match &clause.proposition {
+        Proposition::Equal(left, ScalarTerm::Boolean(literal)) if is_result(left) => Some(*literal),
+        Proposition::Equal(ScalarTerm::Boolean(literal), right) if is_result(right) => {
+            Some(*literal)
+        }
+        _ => None,
+    }
+}
+
 fn instruction_services(
     original: &terminal_psi::UnoptimizedMachineBehavior,
 ) -> impl Iterator<Item = ServiceId> + '_ {

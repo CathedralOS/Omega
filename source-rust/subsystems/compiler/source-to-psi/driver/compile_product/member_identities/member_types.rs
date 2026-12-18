@@ -6,7 +6,7 @@ use crate::source_inputs::SourceMap;
 use application_identity::type_identity::{
     compiler_type_identity,
     encoding::{atom, bare, compound},
-    vocabulary::{ConstraintForm, IndexForm, Label, RegionForm, TypeForm},
+    vocabulary::{ArrayLengthForm, ConstraintForm, IndexForm, Label, RegionForm, TypeForm},
 };
 use language_core::sealed_intrinsics::{SealedIntrinsic, SealedIntrinsicCatalog};
 use language_core::{DataSupplyMode, ReferenceAccess};
@@ -17,7 +17,7 @@ use symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram;
 use syntax_trees::item::{
     ConformanceItem, ConformanceMember, DomainDefinition, Item, TypeParameterKind,
 };
-use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
+use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
 use typed_trees::side_table::{TypeId, TypeKind};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -172,6 +172,18 @@ impl Encoder<'_> {
                 self.check_arguments(reference, depth)?;
                 self.closed(carrier, false, depth)
             }
+            // A literal extent is the whole array identity; the element keeps
+            // its own occurrence (qualifiers, domains) through recursion.
+            TypeReferenceNode::FixedArray {
+                element_type,
+                length: FixedArrayLength::Literal(length),
+            } => Ok(compound(
+                TypeForm::Array,
+                [
+                    self.reference(*element_type, depth + 1)?,
+                    atom(ArrayLengthForm::Literal, &length.to_string()),
+                ],
+            )),
             _ => Err("member type needs an unsupported region or type application".into()),
         }
     }
@@ -195,6 +207,10 @@ impl Encoder<'_> {
                     self.check_arguments(argument, depth + 1)?;
                 }
             }
+            TypeReferenceNode::FixedArray {
+                element_type,
+                length: FixedArrayLength::Literal(_),
+            } => self.check_arguments(*element_type, depth + 1)?,
             _ => return Err("member type needs a richer argument identity".into()),
         }
         if let Some(symbol) = program
