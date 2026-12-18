@@ -8,8 +8,8 @@
 // and provably terminating loops (zero `terminates?`).
 
 use {wire}/hashes/digest_encoder.omg as de;
-use package_wasm_and_dynamic_elf.omg as pwd;
-use publication_and_identities.omg as pi;
+use publication/package_wasm_and_dynamic_elf.omg as pwd;
+use publication/publication_and_identities.omg as pi;
 use {native_artifact_provisions_and_fragments}/provisions_and_fragments.omg as prov_frag;
 
 // ---------------------------------------------------------------------------

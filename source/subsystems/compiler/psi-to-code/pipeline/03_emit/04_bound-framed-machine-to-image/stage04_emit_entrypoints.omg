@@ -41,13 +41,13 @@ use {image_macho}/shared_component.omg as macho_sc;
 use {backend_image_emission}/callback_stack.omg as img_emit_cb;
 use {backend_image_emission}/final_image_targets.omg as img_fit;
 use {backend_image_emission}/terminal_image_validation.omg as img_tiv;
-use {backend_native_artifact}/component_description.omg as na_cd;
-use {backend_native_artifact}/fragment_and_receipt_publication.omg as na_frp;
-use {backend_native_artifact}/native_artifact_replay.omg as na_replay;
-use {backend_native_artifact}/package_publication.omg as na_pkg;
-use {backend_native_artifact}/provider_execution.omg as na_pe;
-use {backend_native_artifact}/publication_and_identities.omg as na_pi;
-use {backend_native_artifact}/runtime_layout.omg as na_runtime;
+use {backend_native_artifact}/layout_and_identity/component_description.omg as na_cd;
+use {backend_native_artifact}/layout_and_identity/runtime_layout.omg as na_runtime;
+use {backend_native_artifact}/providers/native_artifact_replay.omg as na_replay;
+use {backend_native_artifact}/providers/provider_execution.omg as na_pe;
+use {backend_native_artifact}/publication/fragment_and_receipt_publication.omg as na_frp;
+use {backend_native_artifact}/publication/package_publication.omg as na_pkg;
+use {backend_native_artifact}/publication/publication_and_identities.omg as na_pi;
 
 // ---------------------------------------------------------------------------
 // End-to-end Stage 04 emit -> verify -> admit -> replay -> receipt status codes

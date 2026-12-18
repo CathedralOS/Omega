@@ -11,9 +11,9 @@
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as de;
 use {native_artifact_abi_and_artifact_validation}/abi_and_artifact_validation.omg as abi_val;
-use artifact_identity_v20.omg as aid;
-use hosted_builtins_and_settlement_identity.omg as hbsi;
-use publication_and_identities.omg as pi;
+use layout_and_identity/artifact_identity_v20.omg as aid;
+use providers/hosted_builtins_and_settlement_identity.omg as hbsi;
+use publication/publication_and_identities.omg as pi;
 
 // ---------------------------------------------------------------------------
 // Status codes
