@@ -67,7 +67,7 @@ public machine test_selected_providers_survive_canonical_publication(
     bufs.input.interfaces.provider_count = 2;
     let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     check(published.ok && published.written <= bufs.artifact.length);
-    verify(@bufs.artifact[..published.written]);
+    verify(@bufs.artifact[..published.written], false);
     bufs.input.interfaces.providers[1].target = duplicate;
     check(!publish(bufs));
     bufs.input.interfaces.providers[1] = second;
@@ -83,6 +83,37 @@ public machine test_selected_providers_survive_canonical_publication(
     check(bufs.input.interfaces.provider_count == 0 && publish(bufs));
 }
 
+public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
+    bufs: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ProviderSelectionTests::run
+    crashes? Trap
+{
+    |fixture|::unit_program(bufs);
+    // Entry is both the trait and its receiver application, local ID 1.
+    let surface: [u8; 47] = "\x01\0\0\0\x01\0\0\0\x05\0\0\0Entry\0\x01\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    let owner: |publication|::DeclarationCustody = |publication|::custody_package(|program|::sample_digest(17));
+    check(|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", @surface[..], "Actual", owner));
+    let used: u64 = bufs.input.name_len;
+    check(|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", @surface[..], "Actual", owner));
+    check(!|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", @surface[..], "Other", owner));
+    let other: |publication|::DeclarationCustody = |publication|::custody_package(|program|::sample_digest(42));
+    check(!|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", @surface[..], "Actual", other));
+    check(!|canon|::append_fused_provider(@mutable bufs.input, "macos_arm64", "Entry", @surface[..], "Actual", |publication|::DeclarationCustody { .. }));
+    check(!|canon|::append_fused_provider(@mutable bufs.input, "macos_arm64", "Entry", @surface[..46], "Actual", owner));
+    check(!|canon|::append_fused_provider(@mutable bufs.input, "", "Other", @surface[..], "Actual", owner));
+    check(bufs.input.name_len == used && bufs.input.interfaces.provider_count == 1 && bufs.input.interfaces.schema_count == 1);
+    bufs.input.name_len = |canon|::CANONICAL_MAX_NAMES - 1;
+    check(!|canon|::append_fused_provider(@mutable bufs.input, "macos_arm64", "Other", @surface[..], "Actual", owner));
+    check(bufs.input.name_len == |canon|::CANONICAL_MAX_NAMES - 1 && bufs.input.interfaces.provider_count == 1 && bufs.input.interfaces.schema_count == 1);
+    bufs.input.name_len = used;
+    check(|canon|::append_fused_provider(@mutable bufs.input, "macos_arm64", "Entry", @surface[..], "Actual", owner));
+    check(bufs.input.interfaces.provider_count == 2 && bufs.input.interfaces.schema_count == 1);
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    check(published.ok && published.written <= bufs.artifact.length);
+    verify(@bufs.artifact[..published.written], true);
+}
+
 machine publish(
     bufs: @mutable |fixture|::PublishTestBufs
 ) -> bool {
@@ -90,7 +121,8 @@ machine publish(
 }
 
 machine verify(
-    artifact: @[u8]
+    artifact: @[u8],
+    fused: bool
 )
     crashes? Trap
 {
@@ -115,9 +147,23 @@ machine verify(
     check(|canon|::bytes_equal(@bytes[name.start..name.end], "Actual", 0));
     check(first.schema_declaration == second.schema_declaration && first.schema_application == second.schema_application);
     check(first.provider_identity == second.provider_identity && first.provider_identity != first.provider_declaration);
-    check(first.has_provider_application && !second.has_provider_application);
-    check(first.composition_mode == |wire|::TAG_COMPOSITION_FUSED && second.composition_mode == |wire|::TAG_COMPOSITION_INDEPENDENT);
-    check(first.has_provider_package && first.provider_custody_tag == 1 && !second.has_provider_package && second.provider_custody_tag == 5);
+    let declaration: u64 = first.provider_declaration as u64;
+    check(declaration < module.identity_count && declaration < ids.length);
+    let full: |prefix|::IdentitySlot = ids[declaration];
+    check(full.start < full.end && full.end <= bytes.length);
+    check(|canon|::bytes_equal(@bytes[full.start..full.end], "side_table::provider::Actual", 0));
+    check(first.has_provider_application != fused && !second.has_provider_application);
+    check(first.composition_mode == |wire|::TAG_COMPOSITION_FUSED);
+    check(first.has_provider_package && first.provider_custody_tag == 1);
+    match fused {
+        true -> {
+            check(first.schema_declaration == first.schema_application);
+            check(second.composition_mode == |wire|::TAG_COMPOSITION_FUSED && second.has_provider_package && second.provider_custody_tag == 1);
+        },
+        false -> {
+            check(second.composition_mode == |wire|::TAG_COMPOSITION_INDEPENDENT && !second.has_provider_package && second.provider_custody_tag == 5);
+        }
+    };
     check(first.provider_package_offset < bytes.length && first.custody_package_offset < bytes.length);
     check(bytes[first.provider_package_offset] == 17 && bytes[first.custody_package_offset] == 17);
 }

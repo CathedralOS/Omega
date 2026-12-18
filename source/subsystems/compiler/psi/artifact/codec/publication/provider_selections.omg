@@ -18,7 +18,7 @@ public data Selection [copy] {
 
 // Wire custody tags are one-based. The publication record has a separate
 // tag vocabulary. Missing and unowned declarations cannot supply a target.
-machine custody_tag(
+public machine custody_tag(
     owner: |publication|::DeclarationCustody
 ) -> u8 {
     let digest: bool = |publication|::digest_is_nonzero(@owner.package_digest);
@@ -29,6 +29,12 @@ machine custody_tag(
         owner.kind == |publication|::CUSTODY_TOOLCHAIN_CONTRACT -> 5,
         _ -> 0
     }
+}
+
+public machine valid_target(
+    target: @[u8]
+) -> bool {
+    target.length != 0 && target.length <= |wire|::MAX_SERVICE_IDENTITY_BYTES && |observation|::valid_utf8(target)
 }
 
 machine unique(
@@ -69,8 +75,8 @@ public machine write(
             let tag: u8 = custody_tag(row.custody);
             let bad: |bytes|::WriteResult = |bytes|::WriteResult { ok: false, next_pos: cursor.next_pos };
             transition {
-                tag == 0 || size == 0 || size > |wire|::MAX_SERVICE_IDENTITY_BYTES || start > text.length || size > text.length - start -> bad,
-                !|observation|::valid_utf8(@text[start..start + size]) || !unique(text, row, @rows[..index], 0) -> bad,
+                tag == 0 || start > text.length || size > text.length - start -> bad,
+                !valid_target(@text[start..start + size]) || !unique(text, row, @rows[..index], 0) -> bad,
                 core.schema_declaration == 0 || core.schema_application == 0 || core.provider_declaration == 0 || core.provider_identity == 0 -> bad,
                 core.has_provider_application != (core.provider_application != 0) -> bad,
                 _ -> {
