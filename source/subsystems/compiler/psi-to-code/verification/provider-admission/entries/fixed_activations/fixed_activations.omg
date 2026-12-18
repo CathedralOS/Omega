@@ -2358,3 +2358,1444 @@ public machine settle_fixed_activations_unbounded(
         }
     }
 }
+
+// =========================================================================
+// Flat-CSR unbounded fixed-activation settlement (zero inner/outer ceilings)
+// Lifts MAX_PARAMS=8, MAX_CASES=4, MAX_FIELDS=4, MAX_TYPES=16,
+// MAX_BOUNDARIES=16, MAX_OPS=32 while mirroring Rust's OwnedActivation-only
+// pre-indexing, zero-scratch sorted fast paths, and early-exit loop.
+// =========================================================================
+
+public data FaKeyIndex [copy] {
+    key: u64;
+    row_index: u64;
+}
+
+public data CsrStructuralType [copy] {
+    type_id: u64;
+    shape_bytes: u64;
+    shape_align: u64;
+    discriminant: u64;
+    tag_byte_offset: u64;
+    tag_byte_size: u64;
+    cases_start: u64;
+    cases_len: u64;
+    record_fields_start: u64;
+    record_fields_len: u64;
+    is_borrowed_byte_carrier: bool;
+    has_physical_shape: bool;
+    has_sum_layout: bool;
+}
+
+public data CsrCaseLayout [copy] {
+    case_id: u64;
+    tag_value: u64;
+    fields_start: u64;
+    fields_len: u64;
+    has_tag: bool;
+}
+
+public data CsrBoundaryDecl [copy] {
+    boundary_id: u64;
+    activation_op: u64;
+    param_order_start: u64;
+    param_order_len: u64;
+    scalar_param_start: u64;
+    scalar_param_len: u64;
+    struct_param_start: u64;
+    struct_param_len: u64;
+    result_kind: u64;
+    result_scalar_bytes: u64;
+    result_struct_type: u64;
+    shape_spec: ActivationShapeSpec;
+    abi_transport_ok: bool;
+    policy_allowed: bool;
+    in_builtin_catalog: bool;
+}
+
+data CsrCallSignatureSummary [copy] {
+    status: u64;
+    param_count: u64;
+    param_1_bytes: u64;
+    param_2_bytes: u64;
+    result_bytes: u64;
+    has_result: bool;
+}
+
+machine fa_csr_types_strictly_sorted(
+    types: @[CsrStructuralType],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= types.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0u64 && types[i - 1u64].type_id >= types[i].type_id {
+                true -> false,
+                false -> fa_csr_types_strictly_sorted(types, i + 1u64, n)
+            },
+        false -> true
+    }
+}
+
+machine fa_csr_fill_type_idx(
+    types: @[CsrStructuralType],
+    idx: @mutable [FaKeyIndex],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= types.length && n <= idx.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            idx[i] = FaKeyIndex { key: types[i].type_id, row_index: i };
+            fa_csr_fill_type_idx(types, idx, i + 1u64, n)
+        },
+        false -> {}
+    }
+}
+
+machine fa_csr_key_idx_sift_down(
+    arr: @mutable [FaKeyIndex],
+    root: u64,
+    end: u64
+)
+    requires root <= end && end <= arr.length
+    terminates by end - root
+{
+    transition root < end && root < 4611686018427387903u64 {
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let largest: u64 = match right < end && arr[left].key < arr[right].key {
+                        true -> right,
+                        false -> left
+                    };
+                    match largest > root && largest < end && end - largest < end - root && arr[root].key < arr[largest].key {
+                        true -> {
+                            let tmp: FaKeyIndex = arr[root];
+                            arr[root] = arr[largest];
+                            arr[largest] = tmp;
+                            fa_csr_key_idx_sift_down(arr, largest, end)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine fa_csr_key_idx_heapify(
+    arr: @mutable [FaKeyIndex],
+    remaining: u64,
+    n: u64
+)
+    requires remaining <= n && n <= arr.length
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let pos: u64 = remaining - 1u64;
+            fa_csr_key_idx_sift_down(arr, pos, n);
+            fa_csr_key_idx_heapify(arr, pos, n)
+        },
+        false -> {}
+    }
+}
+
+machine fa_csr_key_idx_drain(
+    arr: @mutable [FaKeyIndex],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: FaKeyIndex = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            fa_csr_key_idx_sift_down(arr, 0u64, last);
+            fa_csr_key_idx_drain(arr, last)
+        },
+        false -> {}
+    }
+}
+
+machine fa_csr_heapsort_key_idx(
+    arr: @mutable [FaKeyIndex],
+    n: u64
+)
+    requires n <= arr.length
+{
+    match n > 1u64 {
+        true -> {
+            fa_csr_key_idx_heapify(arr, n / 2u64, n);
+            fa_csr_key_idx_drain(arr, n)
+        },
+        false -> {}
+    }
+}
+
+machine fa_csr_key_idx_is_sorted(
+    arr: @[FaKeyIndex],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= arr.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0u64 && arr[i - 1u64].key > arr[i].key {
+                true -> false,
+                false -> fa_csr_key_idx_is_sorted(arr, i + 1u64, n)
+            },
+        false -> true
+    }
+}
+
+machine fa_csr_bsearch_key_idx(
+    arr: @[FaKeyIndex],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].key == target {
+                        true -> mid,
+                        false ->
+                            match arr[mid].key < target {
+                                true -> fa_csr_bsearch_key_idx(arr, mid + 1u64, hi, target),
+                                false -> fa_csr_bsearch_key_idx(arr, lo, mid, target)
+                            }
+                    },
+                false -> arr.length
+            }
+        },
+        false -> arr.length
+    }
+}
+
+machine fa_csr_bsearch_types_direct(
+    types: @[CsrStructuralType],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires lo <= hi && hi <= types.length
+    ensures result <= types.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match types[mid].type_id == target {
+                        true -> mid,
+                        false ->
+                            match types[mid].type_id < target {
+                                true -> fa_csr_bsearch_types_direct(types, mid + 1u64, hi, target),
+                                false -> fa_csr_bsearch_types_direct(types, lo, mid, target)
+                            }
+                    },
+                false -> types.length
+            }
+        },
+        false -> types.length
+    }
+}
+
+machine fa_csr_lookup_type(
+    types: @[CsrStructuralType],
+    types_direct: bool,
+    type_idx: @[FaKeyIndex],
+    target: u64
+) -> u64
+    requires types_direct || types.length <= type_idx.length
+    ensures result <= types.length
+{
+    match types_direct {
+        true -> fa_csr_bsearch_types_direct(types, 0u64, types.length, target),
+        false -> {
+            let pos: u64 = fa_csr_bsearch_key_idx(type_idx, 0u64, types.length, target);
+            match pos < types.length {
+                true -> {
+                    let row: u64 = type_idx[pos].row_index;
+                    match row < types.length {
+                        true -> row,
+                        false -> types.length
+                    }
+                },
+                false -> types.length
+            }
+        }
+    }
+}
+
+machine fa_csr_count_active_boundaries(
+    boundaries: @[CsrBoundaryDecl],
+    i: u64,
+    acc: u64
+) -> u64
+    requires i <= boundaries.length && acc <= i
+    ensures result <= boundaries.length
+    terminates by boundaries.length - i
+{
+    transition i < boundaries.length {
+        true -> {
+            let next_acc: u64 = match boundaries[i].activation_op != ACT_NONE {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            fa_csr_count_active_boundaries(boundaries, i + 1u64, next_acc)
+        },
+        false -> acc
+    }
+}
+
+machine fa_csr_collect_active_boundaries(
+    boundaries: @[CsrBoundaryDecl],
+    active_idx: @mutable [FaKeyIndex],
+    i: u64,
+    written: u64
+) -> u64
+    requires i <= boundaries.length && written <= active_idx.length
+    ensures result <= active_idx.length
+    terminates by boundaries.length - i
+{
+    transition i < boundaries.length {
+        true ->
+            match boundaries[i].activation_op != ACT_NONE && written < active_idx.length {
+                true -> {
+                    active_idx[written] = FaKeyIndex { key: boundaries[i].boundary_id, row_index: i };
+                    fa_csr_collect_active_boundaries(boundaries, active_idx, i + 1u64, written + 1u64)
+                },
+                false -> fa_csr_collect_active_boundaries(boundaries, active_idx, i + 1u64, written)
+            },
+        false -> written
+    }
+}
+
+machine fa_csr_build_sig_params(
+    param_orders: @[u64],
+    order_start: u64,
+    order_n: u64,
+    scalar_params: @[u64],
+    sc_start: u64,
+    sc_n: u64,
+    struct_params: @[StructuralParamSpec],
+    st_start: u64,
+    st_n: u64,
+    i: u64,
+    sc_i: u64,
+    st_i: u64,
+    types: @[CsrStructuralType],
+    types_direct: bool,
+    type_idx: @[FaKeyIndex],
+    pointer_size: u64,
+    out: @mutable CsrCallSignatureSummary
+) -> u64
+    requires order_start <= param_orders.length
+        && order_n <= param_orders.length - order_start
+        && sc_start <= scalar_params.length
+        && sc_n <= scalar_params.length - sc_start
+        && st_start <= struct_params.length
+        && st_n <= struct_params.length - st_start
+        && i <= order_n
+        && sc_i <= sc_n
+        && st_i <= st_n
+        && (types_direct || types.length <= type_idx.length)
+    terminates by order_n - i
+{
+    transition i < order_n {
+        true -> {
+            let p_kind: u64 = param_orders[order_start + i];
+            match p_kind == PARAM_SCALAR {
+                true ->
+                    match sc_i >= sc_n || scalar_params[sc_start + sc_i] == 0u64 {
+                        true -> FA_ERR_PARAM_NO_CARRIER,
+                        false -> {
+                            let b: u64 = scalar_params[sc_start + sc_i];
+                            match i == 1u64 {
+                                true -> {
+                                    out.param_1_bytes = b;
+                                },
+                                false -> {}
+                            };
+                            match i == 2u64 {
+                                true -> {
+                                    out.param_2_bytes = b;
+                                },
+                                false -> {}
+                            };
+                            out.param_count = i + 1u64;
+                            fa_csr_build_sig_params(
+                                param_orders,
+                                order_start,
+                                order_n,
+                                scalar_params,
+                                sc_start,
+                                sc_n,
+                                struct_params,
+                                st_start,
+                                st_n,
+                                i + 1u64,
+                                sc_i + 1u64,
+                                st_i,
+                                types,
+                                types_direct,
+                                type_idx,
+                                pointer_size,
+                                out
+                            )
+                        }
+                    },
+                false ->
+                    match p_kind != PARAM_STRUCTURAL {
+                        true -> FA_ERR_UNKNOWN_TAG,
+                        false ->
+                            match st_i >= st_n {
+                                true -> FA_ERR_PARAM_NO_CARRIER,
+                                false -> {
+                                    let sp: StructuralParamSpec = struct_params[st_start + st_i];
+                                    match (sp.access != ACCESS_OWNED && sp.access != ACCESS_BORROWED) || (sp.multiplicity != MULT_UNRESTRICTED
+                                            && sp.multiplicity != MULT_AFFINE) {
+                                        true -> FA_ERR_UNKNOWN_TAG,
+                                        false -> {
+                                            let t_idx: u64 = fa_csr_lookup_type(types, types_direct, type_idx, sp.type_id);
+                                            match t_idx >= types.length {
+                                                true -> FA_ERR_PARAM_NO_CARRIER,
+                                                false -> {
+                                                    let ti: CsrStructuralType = types[t_idx];
+                                                    let carrier_bytes: u64 = match ti.is_borrowed_byte_carrier && sp.access != ACCESS_OWNED && sp.multiplicity == MULT_UNRESTRICTED {
+                                                        true ->
+                                                            match ti.has_physical_shape {
+                                                                true -> ti.shape_bytes,
+                                                                false -> 0u64
+                                                            },
+                                                        false ->
+                                                            match sp.access != ACCESS_OWNED {
+                                                                true -> pointer_size,
+                                                                false ->
+                                                                    match ti.has_physical_shape {
+                                                                        true -> ti.shape_bytes,
+                                                                        false -> 0u64
+                                                                    }
+                                                            }
+                                                    };
+                                                    match carrier_bytes == 0u64 {
+                                                        true -> FA_ERR_PARAM_NO_CARRIER,
+                                                        false -> {
+                                                            match i == 1u64 {
+                                                                true -> {
+                                                                    out.param_1_bytes = carrier_bytes;
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            match i == 2u64 {
+                                                                true -> {
+                                                                    out.param_2_bytes = carrier_bytes;
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            out.param_count = i + 1u64;
+                                                            fa_csr_build_sig_params(
+                                                                param_orders,
+                                                                order_start,
+                                                                order_n,
+                                                                scalar_params,
+                                                                sc_start,
+                                                                sc_n,
+                                                                struct_params,
+                                                                st_start,
+                                                                st_n,
+                                                                i + 1u64,
+                                                                sc_i,
+                                                                st_i + 1u64,
+                                                                types,
+                                                                types_direct,
+                                                                type_idx,
+                                                                pointer_size,
+                                                                out
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        },
+        false ->
+            match sc_i < sc_n || st_i < st_n {
+                true -> FA_ERR_PARAM_ORDER_INCOMPLETE,
+                false -> FA_OK
+            }
+    }
+}
+
+machine fa_csr_build_sig(
+    decl: @CsrBoundaryDecl,
+    param_orders: @[u64],
+    scalar_params: @[u64],
+    struct_params: @[StructuralParamSpec],
+    types: @[CsrStructuralType],
+    types_direct: bool,
+    type_idx: @[FaKeyIndex],
+    pointer_size: u64
+) -> CsrCallSignatureSummary
+    requires types_direct || types.length <= type_idx.length
+{
+    mutable out: CsrCallSignatureSummary;
+    match decl.param_order_start > param_orders.length || decl.param_order_len > param_orders.length - decl.param_order_start || decl.scalar_param_start > scalar_params.length
+            || decl.scalar_param_len > scalar_params.length - decl.scalar_param_start || decl.struct_param_start > struct_params.length || decl.struct_param_len > struct_params.length - decl.struct_param_start {
+        true -> {
+            out.status = FA_ERR_CAPACITY_EXCEEDED;
+            out
+        },
+        false -> {
+            let p_st: u64 = fa_csr_build_sig_params(
+                param_orders,
+                decl.param_order_start,
+                decl.param_order_len,
+                scalar_params,
+                decl.scalar_param_start,
+                decl.scalar_param_len,
+                struct_params,
+                decl.struct_param_start,
+                decl.struct_param_len,
+                0u64,
+                0u64,
+                0u64,
+                types,
+                types_direct,
+                type_idx,
+                pointer_size,
+                @mutable out
+            );
+            match p_st != FA_OK {
+                true -> {
+                    out.status = p_st;
+                    out
+                },
+                false ->
+                    match decl.result_kind == RES_UNIT {
+                        true -> {
+                            out.status = FA_OK;
+                            out.has_result = false;
+                            out.result_bytes = 0u64;
+                            out
+                        },
+                        false ->
+                            match decl.result_kind == RES_SCALAR {
+                                true ->
+                                    match decl.result_scalar_bytes == 0u64 {
+                                        true -> {
+                                            out.status = FA_ERR_RESULT_UNCLOSED;
+                                            out
+                                        },
+                                        false -> {
+                                            out.status = FA_OK;
+                                            out.has_result = true;
+                                            out.result_bytes = decl.result_scalar_bytes;
+                                            out
+                                        }
+                                    },
+                                false ->
+                                    match decl.result_kind == RES_STRUCTURAL {
+                                        true -> {
+                                            let t_idx: u64 = fa_csr_lookup_type(types, types_direct, type_idx, decl.result_struct_type);
+                                            match t_idx >= types.length || !types[t_idx].has_physical_shape {
+                                                true -> {
+                                                    out.status = FA_ERR_RESULT_UNCLOSED;
+                                                    out
+                                                },
+                                                false -> {
+                                                    out.status = FA_OK;
+                                                    out.has_result = true;
+                                                    out.result_bytes = types[t_idx].shape_bytes;
+                                                    out
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            out.status = FA_ERR_UNKNOWN_TAG;
+                                            out
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine fa_csr_find_non_erased_field(
+    fields: @[FieldLayout],
+    start: u64,
+    i: u64,
+    n: u64,
+    field_id: u64
+) -> u64
+    requires start <= fields.length && n <= fields.length - start && i <= n
+    ensures result <= fields.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let f: FieldLayout = fields[start + i];
+            match !f.erased && f.field_id == field_id {
+                true -> start + i,
+                false -> fa_csr_find_non_erased_field(fields, start, i + 1u64, n, field_id)
+            }
+        },
+        false -> fields.length
+    }
+}
+
+machine fa_csr_find_case(
+    cases: @[CsrCaseLayout],
+    start: u64,
+    i: u64,
+    n: u64,
+    case_id: u64
+) -> u64
+    requires start <= cases.length && n <= cases.length - start && i <= n
+    ensures result <= cases.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match cases[start + i].case_id == case_id {
+                true -> start + i,
+                false -> fa_csr_find_case(cases, start, i + 1u64, n, case_id)
+            },
+        false -> cases.length
+    }
+}
+
+machine fa_csr_extract_sum_tag(
+    types: @[CsrStructuralType],
+    types_direct: bool,
+    type_idx: @[FaKeyIndex],
+    root: u64
+) -> FieldExtractResult
+    requires types_direct || types.length <= type_idx.length
+{
+    let t_idx: u64 = fa_csr_lookup_type(types, types_direct, type_idx, root);
+    match t_idx >= types.length || !types[t_idx].has_sum_layout {
+        true -> FieldExtractResult {
+                status: FA_ERR_NO_SUM_LAYOUT,
+                field: FixedField { offset: 0u64, bytes: 0u64 }
+            },
+        false ->
+            match types[t_idx].discriminant != SUM_TAGGED {
+                true -> FieldExtractResult {
+                        status: FA_ERR_SUM_NOT_TAGGED,
+                        field: FixedField { offset: 0u64, bytes: 0u64 }
+                    },
+                false -> FieldExtractResult {
+                        status: FA_OK,
+                        field: FixedField {
+                            offset: types[t_idx].tag_byte_offset,
+                            bytes: types[t_idx].tag_byte_size
+                        }
+                    }
+            }
+    }
+}
+
+machine fa_csr_extract_anchor(
+    config: @UnboundedSettleConfig,
+    types: @[CsrStructuralType],
+    types_direct: bool,
+    type_idx: @[FaKeyIndex],
+    record_fields: @[FieldLayout],
+    struct_params: @[StructuralParamSpec],
+    decl: @CsrBoundaryDecl,
+    param_idx: u64,
+    anchor_fid: u64
+) -> FieldExtractResult
+    requires types_direct || types.length <= type_idx.length
+{
+    match decl.struct_param_start > struct_params.length || decl.struct_param_len > struct_params.length - decl.struct_param_start {
+        true -> FieldExtractResult {
+                status: FA_ERR_CAPACITY_EXCEEDED,
+                field: FixedField { offset: 0u64, bytes: 0u64 }
+            },
+        false ->
+            match param_idx >= decl.struct_param_len {
+                true -> FieldExtractResult {
+                        status: FA_ERR_ANCHOR_MISSING,
+                        field: FixedField { offset: 0u64, bytes: 0u64 }
+                    },
+                false -> {
+                    let root: u64 = struct_params[decl.struct_param_start + param_idx].type_id;
+                    let t_idx: u64 = fa_csr_lookup_type(types, types_direct, type_idx, root);
+                    match t_idx >= types.length {
+                        true -> FieldExtractResult {
+                                status: FA_ERR_ANCHOR_MISSING,
+                                field: FixedField { offset: 0u64, bytes: 0u64 }
+                            },
+                        false -> {
+                            let rf_start: u64 = types[t_idx].record_fields_start;
+                            let rf_n: u64 = types[t_idx].record_fields_len;
+                            match rf_start > record_fields.length || rf_n > record_fields.length - rf_start {
+                                true -> FieldExtractResult {
+                                        status: FA_ERR_CAPACITY_EXCEEDED,
+                                        field: FixedField { offset: 0u64, bytes: 0u64 }
+                                    },
+                                false -> {
+                                    let f_pos: u64 = fa_csr_find_non_erased_field(record_fields, rf_start, 0u64, rf_n, anchor_fid);
+                                    match f_pos >= record_fields.length {
+                                        true -> FieldExtractResult {
+                                                status: FA_ERR_ANCHOR_MISSING,
+                                                field: FixedField { offset: 0u64, bytes: 0u64 }
+                                            },
+                                        false -> {
+                                            let f: FieldLayout = record_fields[f_pos];
+                                            match f.byte_size == config.scalar_ref_bytes {
+                                                true ->
+                                                    match f.byte_offset > 4294967295u64 || config.scalar_ref_addr_offset > 4294967295u64 || f.byte_offset + config.scalar_ref_addr_offset > 4294967295u64 {
+                                                        true ->
+                                                            FieldExtractResult {
+                                                                status: FA_ERR_ANCHOR_OVERFLOW,
+                                                                field: FixedField { offset: 0u64, bytes: 0u64 }
+                                                            },
+                                                        false ->
+                                                            FieldExtractResult {
+                                                                status: FA_OK,
+                                                                field: FixedField {
+                                                                    offset: f.byte_offset + config.scalar_ref_addr_offset,
+                                                                    bytes: config.scalar_ref_addr_bytes
+                                                                }
+                                                            }
+                                                    },
+                                                false -> FieldExtractResult {
+                                                        status: FA_OK,
+                                                        field: FixedField { offset: f.byte_offset, bytes: f.byte_size }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine fa_csr_fill_case_roles(
+    case_fields: @[FieldLayout],
+    fields_start: u64,
+    fields_n: u64,
+    roles: @[u64],
+    r_i: u64,
+    role_n: u64,
+    out: @mutable FixedCase3
+) -> u64
+    requires fields_start <= case_fields.length && fields_n <= case_fields.length - fields_start && r_i <= role_n && role_n <= 3u64 && role_n <= roles.length
+    terminates by role_n - r_i
+{
+    transition r_i < role_n {
+        true -> {
+            let f_pos: u64 = fa_csr_find_non_erased_field(case_fields, fields_start, 0u64, fields_n, roles[r_i]);
+            match f_pos >= case_fields.length {
+                true -> FA_ERR_CASE_OR_FIELD_MISSING,
+                false -> {
+                    let f: FieldLayout = case_fields[f_pos];
+                    out.fields[r_i] = FixedField { offset: f.byte_offset, bytes: f.byte_size };
+                    fa_csr_fill_case_roles(case_fields, fields_start, fields_n, roles, r_i + 1u64, role_n, out)
+                }
+            }
+        },
+        false -> FA_OK
+    }
+}
+
+machine fa_csr_extract_fixed_case(
+    types: @[CsrStructuralType],
+    types_direct: bool,
+    type_idx: @[FaKeyIndex],
+    cases: @[CsrCaseLayout],
+    case_fields: @[FieldLayout],
+    root: u64,
+    case_id: u64,
+    roles: @[u64],
+    role_n_raw: u64
+) -> CaseExtractResult
+    requires types_direct || types.length <= type_idx.length
+{
+    mutable out: CaseExtractResult;
+    match role_n_raw > 3u64 || role_n_raw > roles.length {
+        true -> {
+            out.status = FA_ERR_CAPACITY_EXCEEDED;
+            out
+        },
+        false -> {
+            let t_idx: u64 = fa_csr_lookup_type(types, types_direct, type_idx, root);
+            match t_idx >= types.length || !types[t_idx].has_sum_layout {
+                true -> {
+                    out.status = FA_ERR_NO_SUM_LAYOUT;
+                    out
+                },
+                false -> {
+                    let c_start: u64 = types[t_idx].cases_start;
+                    let c_n: u64 = types[t_idx].cases_len;
+                    match c_start > cases.length || c_n > cases.length - c_start {
+                        true -> {
+                            out.status = FA_ERR_CAPACITY_EXCEEDED;
+                            out
+                        },
+                        false -> {
+                            let c_pos: u64 = fa_csr_find_case(cases, c_start, 0u64, c_n, case_id);
+                            match c_pos >= cases.length {
+                                true -> {
+                                    out.status = FA_ERR_CASE_OR_FIELD_MISSING;
+                                    out
+                                },
+                                false -> {
+                                    let cl: CsrCaseLayout = cases[c_pos];
+                                    match !cl.has_tag {
+                                        true -> {
+                                            out.status = FA_ERR_CASE_OR_FIELD_MISSING;
+                                            out
+                                        },
+                                        false ->
+                                            match cl.fields_start > case_fields.length || cl.fields_len > case_fields.length - cl.fields_start {
+                                                true -> {
+                                                    out.status = FA_ERR_CAPACITY_EXCEEDED;
+                                                    out
+                                                },
+                                                false -> {
+                                                    out.fixed_case.tag = cl.tag_value;
+                                                    out.fixed_case.field_count = role_n_raw;
+                                                    let f_st: u64 = fa_csr_fill_case_roles(
+                                                        case_fields,
+                                                        cl.fields_start,
+                                                        cl.fields_len,
+                                                        roles,
+                                                        0u64,
+                                                        role_n_raw,
+                                                        @mutable out.fixed_case
+                                                    );
+                                                    out.status = f_st;
+                                                    out
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fa_csr_lower_action(
+    config: @UnboundedSettleConfig,
+    types: @[CsrStructuralType],
+    types_direct: bool,
+    type_idx: @[FaKeyIndex],
+    cases: @[CsrCaseLayout],
+    case_fields: @[FieldLayout],
+    record_fields: @[FieldLayout],
+    struct_params: @[StructuralParamSpec],
+    decl: @CsrBoundaryDecl,
+    sig: @CsrCallSignatureSummary,
+    row: @mutable SettledActivation
+) -> u64
+    requires types_direct || types.length <= type_idx.length
+{
+    let op: u64 = decl.activation_op;
+    let s: ActivationShapeSpec = decl.shape_spec;
+    row.boundary_id = decl.boundary_id;
+    row.activation_op = op;
+    row.worker_machine = s.worker_machine;
+    row.progress = op == ACT_STEP_FIXED_PROGRESS || op == ACT_STEP_SPLIT_PROGRESS;
+    row.mutable_access = op == ACT_LEASE_GET_MUTABLE;
+    match op == ACT_PREPARE || op == ACT_STEP_FIXED || op == ACT_STEP_FIXED_PROGRESS {
+        true -> {
+            let tg: FieldExtractResult = fa_csr_extract_sum_tag(types, types_direct, type_idx, s.result_type_id);
+            match tg.status != FA_OK {
+                true -> tg.status,
+                false -> {
+                    let c0: CaseExtractResult = fa_csr_extract_fixed_case(
+                        types,
+                        types_direct,
+                        type_idx,
+                        cases,
+                        case_fields,
+                        s.result_type_id,
+                        s.case0_id,
+                        @s.case0_roles[..],
+                        s.case0_field_count
+                    );
+                    match c0.status != FA_OK {
+                        true -> c0.status,
+                        false -> {
+                            let c1: CaseExtractResult = fa_csr_extract_fixed_case(
+                                types,
+                                types_direct,
+                                type_idx,
+                                cases,
+                                case_fields,
+                                s.result_type_id,
+                                s.case1_id,
+                                @s.case1_roles[..],
+                                s.case1_field_count
+                            );
+                            match c1.status != FA_OK {
+                                true -> c1.status,
+                                false -> {
+                                    row.tag = tg.field;
+                                    row.case0 = c0.fixed_case;
+                                    row.case1 = c1.fixed_case;
+                                    FA_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false ->
+            match op == ACT_STEP_SPLIT || op == ACT_STEP_SPLIT_PROGRESS {
+                true ->
+                    match !s.has_case2 {
+                        true -> FA_ERR_CASE_OR_FIELD_MISSING,
+                        false -> {
+                            let tg: FieldExtractResult = fa_csr_extract_sum_tag(types, types_direct, type_idx, s.result_type_id);
+                            match tg.status != FA_OK {
+                                true -> tg.status,
+                                false -> {
+                                    let c0: CaseExtractResult = fa_csr_extract_fixed_case(
+                                        types,
+                                        types_direct,
+                                        type_idx,
+                                        cases,
+                                        case_fields,
+                                        s.result_type_id,
+                                        s.case0_id,
+                                        @s.case0_roles[..],
+                                        s.case0_field_count
+                                    );
+                                    match c0.status != FA_OK {
+                                        true -> c0.status,
+                                        false -> {
+                                            let c1: CaseExtractResult = fa_csr_extract_fixed_case(
+                                                types,
+                                                types_direct,
+                                                type_idx,
+                                                cases,
+                                                case_fields,
+                                                s.result_type_id,
+                                                s.case1_id,
+                                                @s.case1_roles[..],
+                                                s.case1_field_count
+                                            );
+                                            match c1.status != FA_OK {
+                                                true -> c1.status,
+                                                false -> {
+                                                    let c2: CaseExtractResult = fa_csr_extract_fixed_case(
+                                                        types,
+                                                        types_direct,
+                                                        type_idx,
+                                                        cases,
+                                                        case_fields,
+                                                        s.result_type_id,
+                                                        s.case2_id,
+                                                        @s.case2_roles[..],
+                                                        s.case2_field_count
+                                                    );
+                                                    match c2.status != FA_OK {
+                                                        true -> c2.status,
+                                                        false -> {
+                                                            row.tag = tg.field;
+                                                            row.case0 = c0.fixed_case;
+                                                            row.case1 = c1.fixed_case;
+                                                            row.case2 = c2.fixed_case;
+                                                            FA_OK
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                false ->
+                    match op == ACT_PARK || op == ACT_PARK_SHARED || op == ACT_PARK_MUTABLE {
+                        true -> {
+                            let anc: FieldExtractResult = fa_csr_extract_anchor(
+                                config,
+                                types,
+                                types_direct,
+                                type_idx,
+                                record_fields,
+                                struct_params,
+                                decl,
+                                0u64,
+                                s.anchor_field_id
+                            );
+                            match anc.status != FA_OK {
+                                true -> anc.status,
+                                false -> {
+                                    row.anchor = anc.field;
+                                    row.reply_bytes = match sig.has_result {
+                                        true -> sig.result_bytes,
+                                        false -> 0u64
+                                    };
+                                    FA_OK
+                                }
+                            }
+                        },
+                        false ->
+                            match op == ACT_RESUME || op == ACT_OPEN_LEASE {
+                                true -> {
+                                    let anc: FieldExtractResult = fa_csr_extract_anchor(
+                                        config,
+                                        types,
+                                        types_direct,
+                                        type_idx,
+                                        record_fields,
+                                        struct_params,
+                                        decl,
+                                        1u64,
+                                        s.anchor_field_id
+                                    );
+                                    match anc.status != FA_OK {
+                                        true -> anc.status,
+                                        false ->
+                                            match op == ACT_RESUME && sig.param_count <= 2u64 {
+                                                true -> FA_ERR_MISSING_REPLY_PARAM,
+                                                false -> {
+                                                    let tg: FieldExtractResult = fa_csr_extract_sum_tag(types, types_direct, type_idx, s.result_type_id);
+                                                    match tg.status != FA_OK {
+                                                        true -> tg.status,
+                                                        false -> {
+                                                            let c0: CaseExtractResult = fa_csr_extract_fixed_case(
+                                                                types,
+                                                                types_direct,
+                                                                type_idx,
+                                                                cases,
+                                                                case_fields,
+                                                                s.result_type_id,
+                                                                s.case0_id,
+                                                                @s.case0_roles[..],
+                                                                s.case0_field_count
+                                                            );
+                                                            match c0.status != FA_OK {
+                                                                true -> c0.status,
+                                                                false -> {
+                                                                    let c1: CaseExtractResult = fa_csr_extract_fixed_case(
+                                                                        types,
+                                                                        types_direct,
+                                                                        type_idx,
+                                                                        cases,
+                                                                        case_fields,
+                                                                        s.result_type_id,
+                                                                        s.case1_id,
+                                                                        @s.case1_roles[..],
+                                                                        s.case1_field_count
+                                                                    );
+                                                                    match c1.status != FA_OK {
+                                                                        true -> c1.status,
+                                                                        false -> {
+                                                                            row.anchor = anc.field;
+                                                                            row.reply_bytes = match op == ACT_RESUME {
+                                                                                true -> sig.param_2_bytes,
+                                                                                false -> 0u64
+                                                                            };
+                                                                            row.tag = tg.field;
+                                                                            row.case0 = c0.fixed_case;
+                                                                            row.case1 = c1.fixed_case;
+                                                                            FA_OK
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                },
+                                false ->
+                                    match op == ACT_LEASE_GET || op == ACT_LEASE_GET_MUTABLE {
+                                        true -> FA_OK,
+                                        false ->
+                                            match op == ACT_RESUME_LEASE {
+                                                true ->
+                                                    match sig.param_count <= 1u64 {
+                                                        true -> FA_ERR_MISSING_REPLY_PARAM,
+                                                        false -> {
+                                                            row.reply_bytes = sig.param_1_bytes;
+                                                            FA_OK
+                                                        }
+                                                    },
+                                                false -> FA_ERR_UNKNOWN_TAG
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine fa_csr_settle_ops(
+    config: @UnboundedSettleConfig,
+    types: @[CsrStructuralType],
+    types_direct: bool,
+    type_idx: @[FaKeyIndex],
+    cases: @[CsrCaseLayout],
+    case_fields: @[FieldLayout],
+    record_fields: @[FieldLayout],
+    boundaries: @[CsrBoundaryDecl],
+    active_idx: @[FaKeyIndex],
+    active_count: u64,
+    param_orders: @[u64],
+    scalar_params: @[u64],
+    struct_params: @[StructuralParamSpec],
+    ops: @[PlanOp],
+    profile_ok: bool,
+    seen_active: @mutable [u8],
+    out_settled: @mutable [SettledActivation],
+    idx: u64,
+    settled_count: u64
+) -> UnboundedSettleResult
+    requires (types_direct || types.length <= type_idx.length)
+        && active_count <= active_idx.length
+        && active_count <= seen_active.length
+        && idx <= ops.length
+        && settled_count <= out_settled.length
+    terminates by ops.length - idx
+{
+    transition idx < ops.length && settled_count < active_count {
+        true -> {
+            let op: PlanOp = ops[idx];
+            match op.kind == OP_OTHER {
+                true ->
+                    fa_csr_settle_ops(
+                        config,
+                        types,
+                        types_direct,
+                        type_idx,
+                        cases,
+                        case_fields,
+                        record_fields,
+                        boundaries,
+                        active_idx,
+                        active_count,
+                        param_orders,
+                        scalar_params,
+                        struct_params,
+                        ops,
+                        profile_ok,
+                        seen_active,
+                        out_settled,
+                        idx + 1u64,
+                        settled_count
+                    ),
+                false ->
+                    match op.kind != OP_BOUNDARY_CALL {
+                        true -> UnboundedSettleResult {
+                                status: FA_ERR_UNKNOWN_TAG,
+                                settled_count: 0u64,
+                                fast_path_skipped: 0u64
+                            },
+                        false -> {
+                            let a_slot: u64 = fa_csr_bsearch_key_idx(active_idx, 0u64, active_count, op.boundary_id);
+                            match a_slot >= active_count || seen_active[a_slot] != 0u8 {
+                                true ->
+                                    fa_csr_settle_ops(
+                                        config,
+                                        types,
+                                        types_direct,
+                                        type_idx,
+                                        cases,
+                                        case_fields,
+                                        record_fields,
+                                        boundaries,
+                                        active_idx,
+                                        active_count,
+                                        param_orders,
+                                        scalar_params,
+                                        struct_params,
+                                        ops,
+                                        profile_ok,
+                                        seen_active,
+                                        out_settled,
+                                        idx + 1u64,
+                                        settled_count
+                                    ),
+                                false -> {
+                                    let b_row: u64 = active_idx[a_slot].row_index;
+                                    match b_row >= boundaries.length {
+                                        true -> UnboundedSettleResult {
+                                                status: FA_ERR_CAPACITY_EXCEEDED,
+                                                settled_count: 0u64,
+                                                fast_path_skipped: 0u64
+                                            },
+                                        false -> {
+                                            seen_active[a_slot] = 1u8;
+                                            match !profile_ok {
+                                                true ->
+                                                    UnboundedSettleResult {
+                                                        status: FA_ERR_UNSUPPORTED_TARGET,
+                                                        settled_count: 0u64,
+                                                        fast_path_skipped: 0u64
+                                                    },
+                                                false ->
+                                                    match config.catalog_valid == 0u64 {
+                                                        true ->
+                                                            UnboundedSettleResult {
+                                                                status: FA_ERR_CATALOG_INVALID,
+                                                                settled_count: 0u64,
+                                                                fast_path_skipped: 0u64
+                                                            },
+                                                        false -> {
+                                                            let sig: CsrCallSignatureSummary = fa_csr_build_sig(
+                                                                @boundaries[b_row],
+                                                                param_orders,
+                                                                scalar_params,
+                                                                struct_params,
+                                                                types,
+                                                                types_direct,
+                                                                type_idx,
+                                                                config.pointer_size
+                                                            );
+                                                            match sig.status != FA_OK {
+                                                                true ->
+                                                                    UnboundedSettleResult {
+                                                                        status: sig.status,
+                                                                        settled_count: 0u64,
+                                                                        fast_path_skipped: 0u64
+                                                                    },
+                                                                false ->
+                                                                    match !boundaries[b_row].abi_transport_ok {
+                                                                        true ->
+                                                                            UnboundedSettleResult {
+                                                                                status: FA_ERR_ABI_TRANSPORT_FAILED,
+                                                                                settled_count: 0u64,
+                                                                                fast_path_skipped: 0u64
+                                                                            },
+                                                                        false -> {
+                                                                            mutable row: SettledActivation;
+                                                                            let act_st: u64 = fa_csr_lower_action(
+                                                                                config,
+                                                                                types,
+                                                                                types_direct,
+                                                                                type_idx,
+                                                                                cases,
+                                                                                case_fields,
+                                                                                record_fields,
+                                                                                struct_params,
+                                                                                @boundaries[b_row],
+                                                                                @sig,
+                                                                                @mutable row
+                                                                            );
+                                                                            match act_st != FA_OK {
+                                                                                true ->
+                                                                                    UnboundedSettleResult {
+                                                                                        status: act_st,
+                                                                                        settled_count: 0u64,
+                                                                                        fast_path_skipped: 0u64
+                                                                                    },
+                                                                                false ->
+                                                                                    match !boundaries[b_row].policy_allowed {
+                                                                                        true ->
+                                                                                            UnboundedSettleResult {
+                                                                                                status: FA_ERR_POLICY_REFUSED,
+                                                                                                settled_count: 0u64,
+                                                                                                fast_path_skipped: 0u64
+                                                                                            },
+                                                                                        false ->
+                                                                                            match !boundaries[b_row].in_builtin_catalog {
+                                                                                                true ->
+                                                                                                    UnboundedSettleResult {
+                                                                                                        status: FA_ERR_BUILTIN_ABSENT,
+                                                                                                        settled_count: 0u64,
+                                                                                                        fast_path_skipped: 0u64
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    match settled_count < out_settled.length {
+                                                                                                        false ->
+                                                                                                            UnboundedSettleResult {
+                                                                                                                status: FA_ERR_CAPACITY_EXCEEDED,
+                                                                                                                settled_count: 0u64,
+                                                                                                                fast_path_skipped: 0u64
+                                                                                                            },
+                                                                                                        true -> {
+                                                                                                            out_settled[settled_count] = row;
+                                                                                                            fa_csr_settle_ops(
+                                                                                                                config,
+                                                                                                                types,
+                                                                                                                types_direct,
+                                                                                                                type_idx,
+                                                                                                                cases,
+                                                                                                                case_fields,
+                                                                                                                record_fields,
+                                                                                                                boundaries,
+                                                                                                                active_idx,
+                                                                                                                active_count,
+                                                                                                                param_orders,
+                                                                                                                scalar_params,
+                                                                                                                struct_params,
+                                                                                                                ops,
+                                                                                                                profile_ok,
+                                                                                                                seen_active,
+                                                                                                                out_settled,
+                                                                                                                idx + 1u64,
+                                                                                                                settled_count + 1u64
+                                                                                                            )
+                                                                                                        }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        },
+        false -> UnboundedSettleResult {
+                status: FA_OK,
+                settled_count: settled_count,
+                fast_path_skipped: 0u64
+            }
+    }
+}
+
+public machine settle_fixed_activations_csr(
+    config: @UnboundedSettleConfig,
+    types: @[CsrStructuralType],
+    cases: @[CsrCaseLayout],
+    case_fields: @[FieldLayout],
+    record_fields: @[FieldLayout],
+    boundaries: @[CsrBoundaryDecl],
+    param_orders: @[u64],
+    scalar_params: @[u64],
+    struct_params: @[StructuralParamSpec],
+    ops: @[PlanOp],
+    type_idx_scratch: @mutable [FaKeyIndex],
+    active_idx_scratch: @mutable [FaKeyIndex],
+    seen_active_scratch: @mutable [u8],
+    out_settled: @mutable [SettledActivation]
+) -> UnboundedSettleResult {
+    match config.catalog_valid > 1u64 {
+        true -> UnboundedSettleResult {
+                status: FA_ERR_UNKNOWN_TAG,
+                settled_count: 0u64,
+                fast_path_skipped: 0u64
+            },
+        false -> {
+            let active_n: u64 = fa_csr_count_active_boundaries(boundaries, 0u64, 0u64);
+            match active_n == 0u64 {
+                true -> UnboundedSettleResult { status: FA_OK, settled_count: 0u64, fast_path_skipped: 1u64 },
+                false ->
+                    match active_idx_scratch.length < active_n || seen_active_scratch.length < active_n {
+                        true -> UnboundedSettleResult {
+                                status: FA_ERR_CAPACITY_EXCEEDED,
+                                settled_count: 0u64,
+                                fast_path_skipped: 0u64
+                            },
+                        false -> {
+                            let tn: u64 = types.length;
+                            let types_direct: bool = fa_csr_types_strictly_sorted(types, 0u64, tn);
+                            match !types_direct && type_idx_scratch.length < tn {
+                                true -> UnboundedSettleResult {
+                                        status: FA_ERR_CAPACITY_EXCEEDED,
+                                        settled_count: 0u64,
+                                        fast_path_skipped: 0u64
+                                    },
+                                false -> {
+                                    match !types_direct {
+                                        true -> {
+                                            fa_csr_fill_type_idx(types, type_idx_scratch, 0u64, tn);
+                                            fa_csr_heapsort_key_idx(type_idx_scratch, tn);
+                                        },
+                                        false -> {}
+                                    };
+                                    let collected: u64 = fa_csr_collect_active_boundaries(boundaries, active_idx_scratch, 0u64, 0u64);
+                                    match collected > 1u64 && !fa_csr_key_idx_is_sorted(@active_idx_scratch[..], 0u64, collected) {
+                                        true -> fa_csr_heapsort_key_idx(active_idx_scratch, collected),
+                                        false -> {}
+                                    };
+                                    match collected > seen_active_scratch.length {
+                                        true -> UnboundedSettleResult {
+                                                status: FA_ERR_CAPACITY_EXCEEDED,
+                                                settled_count: 0u64,
+                                                fast_path_skipped: 0u64
+                                            },
+                                        false -> {
+                                            fa_zero_u8(seen_active_scratch, collected, 0u64);
+                                            let profile_ok: bool = profile_supports_fixed_activation(config.profile);
+                                            fa_csr_settle_ops(
+                                                config,
+                                                types,
+                                                types_direct,
+                                                @type_idx_scratch[..],
+                                                cases,
+                                                case_fields,
+                                                record_fields,
+                                                boundaries,
+                                                @active_idx_scratch[..],
+                                                collected,
+                                                param_orders,
+                                                scalar_params,
+                                                struct_params,
+                                                ops,
+                                                profile_ok,
+                                                seen_active_scratch,
+                                                out_settled,
+                                                0u64,
+                                                0u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}

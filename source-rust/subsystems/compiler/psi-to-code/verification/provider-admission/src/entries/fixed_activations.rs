@@ -36,6 +36,103 @@ const fn profile_supports_fixed_activation(profile: target::TargetProfile) -> bo
     )
 }
 
+struct OwnedActivationIndex<'a> {
+    entries: Vec<(
+        semantic_vocabulary::BoundaryMachineId,
+        &'a BoundaryMachineDeclaration,
+        ActivationOperation,
+    )>,
+}
+
+impl<'a> OwnedActivationIndex<'a> {
+    const LINEAR_THRESHOLD: usize = 8;
+
+    fn collect(boundaries: &'a [BoundaryMachineDeclaration]) -> Self {
+        let mut entries = Vec::new();
+        for decl in boundaries {
+            if let Some(CheckedBoundaryExecution::OwnedActivation(operation)) =
+                decl.declaration.as_ref().map(|row| row.execution)
+            {
+                entries.push((decl.id, decl, operation));
+            }
+        }
+        if entries.len() > Self::LINEAR_THRESHOLD {
+            if !entries.is_sorted_by_key(|(id, _, _)| *id) {
+                entries.sort_by_key(|(id, _, _)| *id);
+            }
+            entries.dedup_by_key(|(id, _, _)| *id);
+        }
+        Self { entries }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[inline]
+    fn find(
+        &self,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+    ) -> Option<(usize, &'a BoundaryMachineDeclaration, ActivationOperation)> {
+        if self.entries.len() <= Self::LINEAR_THRESHOLD {
+            self.entries
+                .iter()
+                .enumerate()
+                .find_map(|(slot, &(id, decl, op))| (id == boundary).then_some((slot, decl, op)))
+        } else {
+            self.entries
+                .binary_search_by_key(&boundary, |(id, _, _)| *id)
+                .ok()
+                .map(|slot| {
+                    let (_, decl, op) = self.entries[slot];
+                    (slot, decl, op)
+                })
+        }
+    }
+}
+
+enum SeenActivationSlots {
+    Inline(u64),
+    Overflow(Vec<bool>),
+}
+
+impl SeenActivationSlots {
+    fn new(count: usize) -> Self {
+        if count <= 64 {
+            Self::Inline(0)
+        } else {
+            Self::Overflow(vec![false; count])
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, slot: usize) -> bool {
+        match self {
+            Self::Inline(mask) => {
+                let bit = 1u64 << slot;
+                if (*mask & bit) != 0 {
+                    false
+                } else {
+                    *mask |= bit;
+                    true
+                }
+            }
+            Self::Overflow(flags) => {
+                if flags[slot] {
+                    false
+                } else {
+                    flags[slot] = true;
+                    true
+                }
+            }
+        }
+    }
+}
+
 pub(crate) fn settle<'a>(
     input: &AdmissionSource,
     profile: target::TargetProfile,
@@ -48,20 +145,11 @@ pub(crate) fn settle<'a>(
     Vec<Diagnostic>,
 > {
     let module = input.module();
-    let owned_activation_count = module
-        .interfaces
-        .boundary_machines
-        .iter()
-        .filter(|decl| {
-            matches!(
-                decl.declaration.as_ref().map(|row| row.execution),
-                Some(CheckedBoundaryExecution::OwnedActivation(_))
-            )
-        })
-        .count();
-    if owned_activation_count == 0 {
+    let owned_activations = OwnedActivationIndex::collect(&module.interfaces.boundary_machines);
+    if owned_activations.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
+    let owned_activation_count = owned_activations.len();
     let catalog = &input.plan().structural_types;
     let profile_supported = profile_supports_fixed_activation(profile);
     let pointer_size = u32::try_from(profile.native_target().pointer_size);
@@ -69,20 +157,15 @@ pub(crate) fn settle<'a>(
     let mut geometry = None;
     let mut settled = Vec::new();
     let mut mechanisms = Vec::new();
-    let mut reached = arena::IdSet::default();
+    let mut seen = SeenActivationSlots::new(owned_activation_count);
     for op in input.plan().operations() {
         let abstract_operations::AbstractOperation::BoundaryCall { boundary, .. } = op else {
             continue;
         };
-        let Some(decl) = module.boundary_machine(*boundary) else {
+        let Some((slot, decl, operation)) = owned_activations.find(*boundary) else {
             continue;
         };
-        let Some(CheckedBoundaryExecution::OwnedActivation(operation)) =
-            decl.declaration.as_ref().map(|row| row.execution)
-        else {
-            continue;
-        };
-        if !reached.insert(*boundary) {
+        if !seen.insert(slot) {
             continue;
         }
         let fail = |reason: &str| {
@@ -121,6 +204,10 @@ pub(crate) fn settle<'a>(
             .map_err(|_| fail("compiler mechanism has no receiving classification"))?;
         let builtin = SettledCompilerBuiltin::from_identity(mechanism, *boundary, None)
             .ok_or_else(|| fail("compiler execution catalog does not describe this operation"))?;
+        if settled.is_empty() {
+            settled.reserve(owned_activation_count);
+            mechanisms.reserve(owned_activation_count);
+        }
         settled.push(AdmittedBoundarySettlement {
             boundary: *boundary,
             execution: AdmittedBoundaryExecution::CompilerBuiltin(builtin),
@@ -475,5 +562,22 @@ mod tests {
         assert!(!profile_supports_fixed_activation(
             target::TargetProfile::UefiX64
         ));
+    }
+
+    #[test]
+    fn seen_activation_slots_handles_inline_and_overflow() {
+        let mut inline = SeenActivationSlots::new(64);
+        assert!(matches!(inline, SeenActivationSlots::Inline(_)));
+        for slot in [0usize, 1, 31, 32, 63] {
+            assert!(inline.insert(slot));
+            assert!(!inline.insert(slot));
+        }
+
+        let mut overflow = SeenActivationSlots::new(72);
+        assert!(matches!(overflow, SeenActivationSlots::Overflow(_)));
+        for slot in [0usize, 63, 64, 71] {
+            assert!(overflow.insert(slot));
+            assert!(!overflow.insert(slot));
+        }
     }
 }
