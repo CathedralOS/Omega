@@ -162,6 +162,32 @@ public machine resolve_ptr(
     }
 }
 
+/// Unbounded counterpart to `resolve_ptr` using dense `multi_def` flags from
+/// `slot_analysis::collect_multi_def_flags_with_origins` instead of a 64-vreg bitmask.
+public machine resolve_ptr_with_flags(
+    vreg: u64,
+    ptr_origins: @[PtrOrigin],
+    num_vregs: u64,
+    multi_def: @[bool]
+) -> PtrOrigin
+    requires num_vregs <= ptr_origins.length && num_vregs <= multi_def.length
+{
+    match vreg < num_vregs {
+        true -> {
+            let orig: PtrOrigin = ptr_origins[vreg];
+            match orig.kind == PTR_LOCAL || orig.kind == PTR_EXTERNAL {
+                true -> orig,
+                _ ->
+                    match orig.kind == PTR_NONE && !multi_def[vreg] {
+                        true -> PtrOrigin { kind: PTR_EXTERNAL, slot_or_base: vreg, offset: 0u32 },
+                        _ -> PtrOrigin { kind: PTR_NONE, slot_or_base: 0u64, offset: 0u32 }
+                    }
+            }
+        },
+        _ -> PtrOrigin { kind: PTR_NONE, slot_or_base: 0u64, offset: 0u32 }
+    }
+}
+
 /// 1:1 port of the overlap partitioning step in `BlockCtx::flush_pending_overlap`.
 public machine partition_pending_overlap(
     entries: @[PendingVecWrite],
@@ -222,6 +248,8 @@ public machine partition_pending_overlap(
 }
 
 /// 1:1 port of `block_state::rehome_promoted_origins`.
+/// Uses O(1) direct index lookup when `regs[entry.vreg].vreg == entry.vreg`,
+/// falling back to a linear scan for sparse or non-canonical register slices.
 public machine rehome_promoted_origins(
     regs: @mutable [VregOriginRecord],
     num_regs: u64,
@@ -232,7 +260,47 @@ public machine rehome_promoted_origins(
 {
     apply_all(regs, num_regs, rehomes, num_rehomes, 0u64, 0u64)
 
-    machine apply_one(
+    machine update_slot(
+        regs: @mutable [VregOriginRecord],
+        idx: u64,
+        entry: RehomeEntry
+    ) -> bool
+        requires idx < regs.length
+    {
+        let r: VregOriginRecord = regs[idx];
+        match r.instruction == entry.old_inst {
+            true -> {
+                let is_inst_only: bool = r.kind == ORIGIN_INST_RESULT || r.kind == ORIGIN_STRUCTURAL_OBS || r.kind == ORIGIN_SCALAR_ABI_ADDR || r.kind == ORIGIN_ABI_TRANSPORT;
+                match is_inst_only {
+                    true -> {
+                        regs[idx] = VregOriginRecord {
+                            vreg: r.vreg,
+                            kind: r.kind,
+                            instruction: entry.new_inst,
+                            operand: r.operand
+                        };
+                        true
+                    },
+                    _ ->
+                        match r.kind == ORIGIN_INST_SCRATCH {
+                            true -> {
+                                regs[idx] = VregOriginRecord {
+                                    vreg: r.vreg,
+                                    kind: r.kind,
+                                    instruction: entry.new_inst,
+                                    operand: entry.new_operand
+                                };
+                                true
+                            },
+                            _ -> false
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine apply_one_scan(
         regs: @mutable [VregOriginRecord],
         num_regs: u64,
         entry: RehomeEntry,
@@ -242,47 +310,29 @@ public machine rehome_promoted_origins(
         terminates by num_regs - j
     {
         transition j < num_regs {
-            true -> {
-                let r: VregOriginRecord = regs[j];
-                match r.vreg == entry.vreg {
-                    true -> {
-                        let matches_inst: bool = r.instruction == entry.old_inst;
-                        match matches_inst {
-                            true -> {
-                                let is_inst_only: bool = r.kind == ORIGIN_INST_RESULT || r.kind == ORIGIN_STRUCTURAL_OBS || r.kind == ORIGIN_SCALAR_ABI_ADDR
-                                    || r.kind == ORIGIN_ABI_TRANSPORT;
-                                match is_inst_only {
-                                    true -> {
-                                        regs[j] = VregOriginRecord {
-                                            vreg: r.vreg,
-                                            kind: r.kind,
-                                            instruction: entry.new_inst,
-                                            operand: r.operand
-                                        };
-                                        true
-                                    },
-                                    _ ->
-                                        match r.kind == ORIGIN_INST_SCRATCH {
-                                            true -> {
-                                                regs[j] = VregOriginRecord {
-                                                    vreg: r.vreg,
-                                                    kind: r.kind,
-                                                    instruction: entry.new_inst,
-                                                    operand: entry.new_operand
-                                                };
-                                                true
-                                            },
-                                            _ -> false
-                                        }
-                                }
-                            },
-                            _ -> false
-                        }
-                    },
-                    _ -> apply_one(regs, num_regs, entry, j + 1u64)
-                }
-            },
+            true ->
+                match regs[j].vreg == entry.vreg {
+                    true -> update_slot(regs, j, entry),
+                    _ -> apply_one_scan(regs, num_regs, entry, j + 1u64)
+                },
             _ -> false
+        }
+    }
+
+    machine apply_one(
+        regs: @mutable [VregOriginRecord],
+        num_regs: u64,
+        entry: RehomeEntry
+    ) -> bool
+        requires num_regs <= regs.length
+    {
+        match entry.vreg < num_regs {
+            true ->
+                match regs[entry.vreg].vreg == entry.vreg {
+                    true -> update_slot(regs, entry.vreg, entry),
+                    false -> apply_one_scan(regs, num_regs, entry, 0u64)
+                },
+            false -> apply_one_scan(regs, num_regs, entry, 0u64)
         }
     }
 
@@ -299,7 +349,7 @@ public machine rehome_promoted_origins(
     {
         transition i < num_rehomes {
             true -> {
-                let did: bool = apply_one(regs, num_regs, rehomes[i], 0u64);
+                let did: bool = apply_one(regs, num_regs, rehomes[i]);
                 let next_updated: u64 = match did {
                     true -> updated + 1u64,
                     _ -> updated

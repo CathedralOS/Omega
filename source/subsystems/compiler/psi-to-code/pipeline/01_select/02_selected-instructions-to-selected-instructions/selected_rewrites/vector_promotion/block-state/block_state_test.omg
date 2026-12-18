@@ -258,3 +258,137 @@ public machine test_block_state_fail_closed_soundness()
     require_true(|bs|::flat_cache_insert(@mutable bad_cache[..], 2u64, 15u64, 0u64, 150u64) == 2u64);
     require_true(bad_cache[0u64].key_lo == 20u64 && bad_cache[1u64].key_lo == 10u64);
 }
+
+public machine test_resolve_ptr_with_flags_beyond_64_vregs_and_direct_rehome()
+    satisfies BlockStateTests::run
+    crashes? Trap
+{
+    // 72 vregs (> 64-vreg bitmask cap): test resolve_ptr_with_flags at high vreg indices 66..71 + OOB 72.
+    mutable origins: [|bs|::PtrOrigin; 72];
+    mutable multi_def: [bool; 72];
+    init_origins(@mutable origins[..], @mutable multi_def[..], 0u64);
+
+    origins[66u64] = |bs|::PtrOrigin { kind: |bs|::PTR_LOCAL, slot_or_base: 5u64, offset: 24u32 };
+    multi_def[66u64] = true;
+    // vreg 67: PTR_NONE + single-def -> synthesizes PTR_EXTERNAL(base=67, offset=0)
+    // vreg 68: PTR_NONE + multi-def -> negative twin, returns PTR_NONE
+    multi_def[68u64] = true;
+    // vreg 69: explicit PTR_EXTERNAL preserved even with multi_def = true
+    origins[69u64] = |bs|::PtrOrigin { kind: |bs|::PTR_EXTERNAL, slot_or_base: 12u64, offset: 8u32 };
+    multi_def[69u64] = true;
+    // vreg 70: invalid kind tag (99) -> fail-closed PTR_NONE
+    origins[70u64] = |bs|::PtrOrigin { kind: 99u32, slot_or_base: 3u64, offset: 4u32 };
+
+    let r66: |bs|::PtrOrigin = |bs|::resolve_ptr_with_flags(66u64, @origins[..], 72u64, @multi_def[..]);
+    require_true(r66.kind == |bs|::PTR_LOCAL && r66.slot_or_base == 5u64 && r66.offset == 24u32);
+
+    let r67: |bs|::PtrOrigin = |bs|::resolve_ptr_with_flags(67u64, @origins[..], 72u64, @multi_def[..]);
+    require_true(r67.kind == |bs|::PTR_EXTERNAL && r67.slot_or_base == 67u64 && r67.offset == 0u32);
+
+    let r68: |bs|::PtrOrigin = |bs|::resolve_ptr_with_flags(68u64, @origins[..], 72u64, @multi_def[..]);
+    require_true(r68.kind == |bs|::PTR_NONE);
+
+    let r69: |bs|::PtrOrigin = |bs|::resolve_ptr_with_flags(69u64, @origins[..], 72u64, @multi_def[..]);
+    require_true(r69.kind == |bs|::PTR_EXTERNAL && r69.slot_or_base == 12u64 && r69.offset == 8u32);
+
+    let r70: |bs|::PtrOrigin = |bs|::resolve_ptr_with_flags(70u64, @origins[..], 72u64, @multi_def[..]);
+    require_true(r70.kind == |bs|::PTR_NONE);
+
+    let r72: |bs|::PtrOrigin = |bs|::resolve_ptr_with_flags(72u64, @origins[..], 72u64, @multi_def[..]);
+    require_true(r72.kind == |bs|::PTR_NONE);
+
+    // Dense canonical direct-index fast path (> 64 regs) + sparse fallback in rehome_promoted_origins.
+    mutable dense_regs: [|bs|::VregOriginRecord; 72];
+    init_regs(@mutable dense_regs[..], 0u64);
+    dense_regs[70u64] = |bs|::VregOriginRecord {
+        vreg: 70u64,
+        kind: |bs|::ORIGIN_INST_RESULT,
+        instruction: 700u64,
+        operand: 0u16
+    };
+    dense_regs[71u64] = |bs|::VregOriginRecord {
+        vreg: 71u64,
+        kind: |bs|::ORIGIN_INST_SCRATCH,
+        instruction: 710u64,
+        operand: 1u16
+    };
+    // Put a non-canonical vreg id (500) at slot 0 to verify linear fallback works alongside direct indexing.
+    dense_regs[0u64] = |bs|::VregOriginRecord {
+        vreg: 500u64,
+        kind: |bs|::ORIGIN_ABI_TRANSPORT,
+        instruction: 5000u64,
+        operand: 0u16
+    };
+    let rehomes: [|bs|::RehomeEntry; 4] = [
+        |bs|::RehomeEntry {
+            vreg: 70u64,
+            old_inst: 700u64,
+            new_inst: 705u64,
+            new_operand: 0u16
+        },
+        |bs|::RehomeEntry {
+            vreg: 71u64,
+            old_inst: 710u64,
+            new_inst: 715u64,
+            new_operand: 4u16
+        },
+        // Negative twin: mismatched old_inst must not update.
+        |bs|::RehomeEntry {
+            vreg: 70u64,
+            old_inst: 999u64,
+            new_inst: 888u64,
+            new_operand: 0u16
+        },
+        // Sparse vreg 500 -> linear fallback.
+        |bs|::RehomeEntry {
+            vreg: 500u64,
+            old_inst: 5000u64,
+            new_inst: 5005u64,
+            new_operand: 0u16
+        }
+    ];
+    let updated: u64 = |bs|::rehome_promoted_origins(@mutable dense_regs[..], 72u64, @rehomes[..], 4u64);
+    require_true(updated == 3u64);
+    require_true(dense_regs[70u64].instruction == 705u64);
+    require_true(dense_regs[71u64].instruction == 715u64 && dense_regs[71u64].operand == 4u16);
+    require_true(dense_regs[0u64].instruction == 5005u64);
+
+    machine init_origins(
+        origins: @mutable [|bs|::PtrOrigin],
+        multi_def: @mutable [bool],
+        i: u64
+    )
+        requires origins.length == 72u64 && multi_def.length == 72u64 && i <= 72u64
+        terminates by 72u64 - i
+    {
+        transition i < 72u64 {
+            false -> {},
+            true -> {
+                origins[i] = |bs|::PtrOrigin { kind: |bs|::PTR_NONE, slot_or_base: 0u64, offset: 0u32 };
+                multi_def[i] = false;
+                init_origins(origins, multi_def, i + 1u64)
+            }
+        }
+    }
+
+    machine init_regs(
+        regs: @mutable [|bs|::VregOriginRecord],
+        i: u64
+    )
+        requires regs.length == 72u64 && i <= 72u64
+        terminates by 72u64 - i
+    {
+        transition i < 72u64 {
+            false -> {},
+            true -> {
+                regs[i] = |bs|::VregOriginRecord {
+                    vreg: i,
+                    kind: |bs|::ORIGIN_OTHER,
+                    instruction: 0u64,
+                    operand: 0u16
+                };
+                init_regs(regs, i + 1u64)
+            }
+        }
+    }
+}
