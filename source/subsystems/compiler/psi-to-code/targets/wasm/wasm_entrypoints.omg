@@ -21,6 +21,7 @@ use lowering/cfg/graph.omg as cfgg;
 use lowering/cfg/structure.omg as cfgs;
 use lowering/cfg_stackifier.omg as cfgst;
 use lowering/entry_wrapper.omg as ew;
+use lowering/function_projections.omg as fp;
 use lowering/lower_activation.omg as lact;
 use lowering/lower_storage_and_scalar.omg as lss;
 use lowering/memory_layout.omg as mlay;
@@ -1131,4 +1132,52 @@ public machine wasm_emit_resolve_slice_ptr_len(
     ensures result.count <= out_ops.length
 {
     |obr|::emit_resolve_slice_ptr_len(out_ops, start_cursor, offset, pointer_size, desc_local, ptr_local, len_local, is_memory64)
+}
+
+public machine wasm_emit_projection_steps(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    is_memory64: bool,
+    steps: @[|fp|::ProjectionStep]
+) -> |fp|::ProjectionEmitResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |fp|::emit_projection_steps(out_ops, start_cursor, is_memory64, steps)
+}
+
+public machine wasm_emit_coro_mark_returned(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ctrl_ptr_local: u32
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |fp|::emit_coro_mark_returned(out_ops, start_cursor, ctrl_ptr_local)
+}
+
+public machine wasm_emit_return_terminator(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    spec: |fp|::ReturnTerminatorSpec
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |fp|::emit_return_terminator(out_ops, start_cursor, spec)
+}
+
+public machine wasm_emit_cleanup_action_call(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    has_param: bool,
+    place_ptr_local: u32,
+    callee_func_idx: u32,
+    result_count: u64
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |fp|::emit_cleanup_action_call(out_ops, start_cursor, has_param, place_ptr_local, callee_func_idx, result_count)
 }

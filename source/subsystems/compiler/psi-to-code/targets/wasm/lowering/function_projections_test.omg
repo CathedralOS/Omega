@@ -1,0 +1,166 @@
+use lowering/atomics_and_memory64.omg as am;
+use lowering/function_projections.omg as fp;
+use lowering/lower_activation.omg as lact;
+use lowering/memory_layout.omg as mlay;
+use wasm_entrypoints.omg as entry;
+
+public data FunctionProjTestBufs {
+    ops: [|am|::WasmOp; 64];
+    steps: [|fp|::ProjectionStep; 8];
+}
+
+public data FunctionProjTestFn = machine(bufs: @mutable FunctionProjTestBufs) crashes? Trap;
+
+public machine with_function_proj_bufs<const Test: FunctionProjTestFn>()
+    crashes? Trap
+{
+    mutable bufs: FunctionProjTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait WasmFunctionProjTests {
+    machine run(
+        bufs: @mutable FunctionProjTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_wasm_projection_folding_and_shift_strides(
+    bufs: @mutable FunctionProjTestBufs
+)
+    satisfies WasmFunctionProjTests::run
+    crashes? Trap
+{
+    // Path: Field(+16) -> Referent(+8) -> Field(+12) -> RuntimeIndex(indirect view, stride=8) -> FixedIndex(3, stride=4).
+    // Expected folded ops:
+    //  0: i64.load offset=24 (16 + 8 folded!)
+    //  1: i64.load offset=12 (indirect view pointer folded with +12!)
+    //  2: local.get 5
+    //  3: i64.const 3 (shift for stride=8)
+    //  4: i64.shl
+    //  5: i64.add
+    //  final_offset = 12 (3 * 4)
+    bufs.steps[0u64] = |fp|::ProjectionStep {
+        kind: |fp|::PROJ_FIELD,
+        field_offset: 16u64,
+        stride: 0u64,
+        fixed_index: 0u64,
+        index_local: 0u32,
+        is_indirect_view: false,
+        inline_data_offset: 0u64,
+        ref_addr_offset: 0u64
+    };
+    bufs.steps[1u64] = |fp|::ProjectionStep {
+        kind: |fp|::PROJ_REFERENT,
+        field_offset: 0u64,
+        stride: 0u64,
+        fixed_index: 0u64,
+        index_local: 0u32,
+        is_indirect_view: false,
+        inline_data_offset: 0u64,
+        ref_addr_offset: 8u64
+    };
+    bufs.steps[2u64] = |fp|::ProjectionStep {
+        kind: |fp|::PROJ_FIELD,
+        field_offset: 12u64,
+        stride: 0u64,
+        fixed_index: 0u64,
+        index_local: 0u32,
+        is_indirect_view: false,
+        inline_data_offset: 0u64,
+        ref_addr_offset: 0u64
+    };
+    bufs.steps[3u64] = |fp|::ProjectionStep {
+        kind: |fp|::PROJ_RUNTIME_INDEX,
+        field_offset: 0u64,
+        stride: 8u64,
+        fixed_index: 0u64,
+        index_local: 5u32,
+        is_indirect_view: true,
+        inline_data_offset: 0u64,
+        ref_addr_offset: 0u64
+    };
+    bufs.steps[4u64] = |fp|::ProjectionStep {
+        kind: |fp|::PROJ_FIXED_INDEX,
+        field_offset: 0u64,
+        stride: 4u64,
+        fixed_index: 3u64,
+        index_local: 0u32,
+        is_indirect_view: false,
+        inline_data_offset: 0u64,
+        ref_addr_offset: 0u64
+    };
+    let r: |fp|::ProjectionEmitResult = |entry|::wasm_emit_projection_steps(@mutable bufs.ops[..], 0u64, true, @bufs.steps[0u64..5u64]);
+    require_ok(r.ok && r.count == 6u64 && r.final_offset == 12u64);
+    require_ok(bufs.ops[0u64].kind == |am|::OP_I64_LOAD && bufs.ops[0u64].mem_offset == 24u64);
+    require_ok(bufs.ops[1u64].kind == |am|::OP_I64_LOAD && bufs.ops[1u64].mem_offset == 12u64);
+    require_ok(bufs.ops[3u64].kind == |am|::OP_I64_CONST && bufs.ops[3u64].imm_u64 == 3u64 && bufs.ops[4u64].kind == |am|::OP_I64_SHL);
+
+    // Negative twin: invalid step kind fails closed.
+    bufs.steps[0u64].kind = 99u8;
+    require_ok(!|entry|::wasm_emit_projection_steps(@mutable bufs.ops[..], 0u64, false, @bufs.steps[0u64..1u64]).ok);
+}
+
+public machine test_wasm_coro_return_packing_and_cleanup_actions(
+    bufs: @mutable FunctionProjTestBufs
+)
+    satisfies WasmFunctionProjTests::run
+    crashes? Trap
+{
+    // 1. Merged 64-bit coroutine done+returned mark emits 4 ops (LocalGet, I64Const(0xFFFFFFFF), I64Store(+0), I32Const(0)).
+    let r_mark: |am|::EmitStreamResult = |entry|::wasm_emit_coro_mark_returned(@mutable bufs.ops[..], 0u64, 0u32);
+    require_ok(r_mark.ok && r_mark.count == 4u64 && bufs.ops[1u64].imm_u64 == |fp|::CORO_DONE_AND_RETURNED_PACKED_U64 && bufs.ops[2u64].kind == |am|::OP_I64_STORE
+        && bufs.ops[2u64].mem_offset == |lact|::STATE_TAG_OFFSET);
+
+    // 2. Coroutine ReturnScalar stores result at coro_res_offset (3 ops) + mark_returned (4 ops) + Return (1 op) = 8 ops.
+    let spec_coro_sc: |fp|::ReturnTerminatorSpec = |fp|::ReturnTerminatorSpec {
+        return_kind: |fp|::RET_SCALAR,
+        is_coroutine: true,
+        is_memory64: false,
+        ctrl_ptr_local: 0u32,
+        coro_res_offset: 104u64,
+        val_or_src_local: 2u32,
+        scalar_kind: |mlay|::SCALAR_KIND_INT,
+        int_bits: 32u16,
+        has_sret: false,
+        sret_param_local: 0u32,
+        sret_size: 0u64
+    };
+    let r_sc: |am|::EmitStreamResult = |entry|::wasm_emit_return_terminator(@mutable bufs.ops[..], 0u64, spec_coro_sc);
+    require_ok(r_sc.ok && r_sc.count == 8u64 && bufs.ops[2u64].mem_offset == 104u64 && bufs.ops[7u64].kind == |am|::OP_RETURN);
+
+    // 3. Regular ReturnStructural copies sret (4 ops) + Return (1 op) = 5 ops.
+    let spec_sret: |fp|::ReturnTerminatorSpec = |fp|::ReturnTerminatorSpec {
+        return_kind: |fp|::RET_STRUCTURAL,
+        is_coroutine: false,
+        is_memory64: true,
+        ctrl_ptr_local: 0u32,
+        coro_res_offset: 0u64,
+        val_or_src_local: 3u32,
+        scalar_kind: 0u8,
+        int_bits: 0u16,
+        has_sret: true,
+        sret_param_local: 1u32,
+        sret_size: 24u64
+    };
+    let r_sr: |am|::EmitStreamResult = |entry|::wasm_emit_return_terminator(@mutable bufs.ops[..], 0u64, spec_sret);
+    require_ok(r_sr.ok && r_sr.count == 5u64 && bufs.ops[3u64].kind == |am|::OP_MEMORY_COPY && bufs.ops[4u64].kind == |am|::OP_RETURN);
+
+    // 4. Cleanup action with subject param and 1 result emits LocalGet + Call + Drop (3 ops).
+    let r_cl: |am|::EmitStreamResult = |entry|::wasm_emit_cleanup_action_call(@mutable bufs.ops[..], 0u64, true, 4u32, 12u32, 1u64);
+    require_ok(r_cl.ok && r_cl.count == 3u64 && bufs.ops[1u64].kind == |am|::OP_CALL && bufs.ops[2u64].kind == |am|::OP_DROP);
+}
