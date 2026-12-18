@@ -240,23 +240,162 @@ public machine validate_representation_target(
     }
 }
 
-// Mirrors `calling/application/validation/shapes.rs::validate` with zero-allocation
-// stack scratch `[u8; 256]` colors and `[ByteSpan; 256]` record-field intervals.
-public machine validate_shape_graph(
+data CollectSpansResult [copy] {
+    status: u8;
+    len: u64;
+}
+
+machine span_gt(
+    a: ByteSpan,
+    b: ByteSpan
+) -> bool
+    reaches none
+{
+    a.start > b.start || (a.start == b.start && a.end > b.end)
+}
+
+machine spans_already_sorted(
+    occupied: @[ByteSpan],
+    n: u64,
+    idx: u64
+) -> bool
+    requires n <= occupied.length && idx >= 1u64 && idx <= n
+    terminates by n - idx
+{
+    transition idx < n {
+        false -> true,
+        true ->
+            match span_gt(occupied[idx - 1u64], occupied[idx]) {
+                true -> false,
+                false -> spans_already_sorted(occupied, n, idx + 1u64)
+            }
+    }
+}
+
+machine sift_down_span(
+    occupied: @mutable [ByteSpan],
+    root: u64,
+    end: u64,
+    steps_left: u64
+)
+    requires end <= occupied.length && root < end
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && root < 9223372036854775807u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_l: u64 = match span_gt(occupied[left], occupied[root]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end && best_l < end {
+                        true ->
+                            match span_gt(occupied[right], occupied[best_l]) {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    match best != root && best < end {
+                        false -> {},
+                        true -> {
+                            let tmp: ByteSpan = occupied[root];
+                            occupied[root] = occupied[best];
+                            occupied[best] = tmp;
+                            sift_down_span(occupied, best, end, steps_left - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_heap_spans(
+    occupied: @mutable [ByteSpan],
+    n: u64,
+    remaining: u64
+)
+    requires n <= occupied.length && remaining <= n
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let root: u64 = remaining - 1u64;
+            sift_down_span(occupied, root, n, n);
+            build_heap_spans(occupied, n, root)
+        }
+    }
+}
+
+machine drain_heap_spans(
+    occupied: @mutable [ByteSpan],
+    end: u64
+)
+    requires end <= occupied.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: ByteSpan = occupied[0u64];
+            occupied[0u64] = occupied[last];
+            occupied[last] = tmp;
+            sift_down_span(occupied, 0u64, last, last);
+            drain_heap_spans(occupied, last)
+        }
+    }
+}
+
+machine sort_spans_heapsort(
+    occupied: @mutable [ByteSpan],
+    n: u64
+)
+    requires n <= occupied.length
+    reaches none
+{
+    match n <= 1u64 {
+        true -> {},
+        false ->
+            match spans_already_sorted(occupied, n, 1u64) {
+                true -> {},
+                false -> {
+                    build_heap_spans(occupied, n, n / 2u64);
+                    drain_heap_spans(occupied, n);
+                }
+            }
+    }
+}
+
+// Unbounded caller-slice boundary shape DAG validation (up to `u16::MAX` shapes).
+// Fails closed with `CALL_ERR_SHAPE_CAPACITY` if `colors`, `stack_node`, or
+// `stack_child` has fewer than `shapes.length` entries, or if any record has
+// more non-empty fields than `occupied.length`.
+public machine validate_shape_graph_into(
     shapes: @[BoundaryShape],
     fields: @[BoundaryShapeField],
     param_roots: @[u16],
     has_result: bool,
     result_root: u16,
-    ws: @mutable ShapeGraphWorkspace
+    colors: @mutable [u8],
+    occupied: @mutable [ByteSpan],
+    stack_node: @mutable [u16],
+    stack_child: @mutable [u16]
 ) -> u8
     reaches none
 {
-    match shapes.length > MAX_BOUNDARY_SHAPES || fields.length > MAX_BOUNDARY_SHAPES {
+    match shapes.length > 65535u64 || colors.length < shapes.length || stack_node.length < shapes.length || stack_child.length < shapes.length {
         true -> CALL_ERR_SHAPE_CAPACITY,
         false -> {
-            let _z: u64 = clear_colors(ws, 0u64, shapes.length);
-            let v_err: u8 = visit_all(shapes, fields, ws, 0u64);
+            let _z: u64 = clear_colors(colors, 0u64, shapes.length);
+            let v_err: u8 = visit_all(shapes, fields, colors, occupied, stack_node, stack_child, 0u64);
             match v_err != CALL_OK {
                 true -> v_err,
                 false -> {
@@ -275,18 +414,18 @@ public machine validate_shape_graph(
     }
 
     machine clear_colors(
-        ws: @mutable ShapeGraphWorkspace,
+        colors: @mutable [u8],
         idx: u64,
         n: u64
     ) -> u64
-        requires n <= MAX_BOUNDARY_SHAPES && idx <= n
+        requires n <= colors.length && idx <= n
         terminates by n - idx
     {
         transition idx < n {
             false -> idx,
             true -> {
-                ws.colors[idx] = 0u8;
-                clear_colors(ws, idx + 1u64, n)
+                colors[idx] = 0u8;
+                clear_colors(colors, idx + 1u64, n)
             }
         }
     }
@@ -309,68 +448,20 @@ public machine validate_shape_graph(
         }
     }
 
-    machine sort_spans(
-        ws: @mutable ShapeGraphWorkspace,
-        n: u64,
-        i: u64
-    ) -> u64
-        requires n <= MAX_BOUNDARY_SHAPES && i <= n
-        terminates by n - i
-    {
-        transition i < n {
-            false -> i,
-            true -> {
-                let key: ByteSpan = ws.occupied[i];
-                let _s: u64 = insert_span(ws, i, key);
-                sort_spans(ws, n, i + 1u64)
-            }
-        }
-    }
-
-    machine insert_span(
-        ws: @mutable ShapeGraphWorkspace,
-        pos: u64,
-        key: ByteSpan
-    ) -> u64
-        requires pos < MAX_BOUNDARY_SHAPES
-        terminates by pos
-    {
-        transition pos > 0u64 {
-            false -> {
-                ws.occupied[0] = key;
-                0u64
-            },
-            true -> {
-                let prev: ByteSpan = ws.occupied[pos - 1u64];
-                let prev_gt: bool = prev.start > key.start || (prev.start == key.start && prev.end > key.end);
-                match prev_gt {
-                    false -> {
-                        ws.occupied[pos] = key;
-                        pos
-                    },
-                    true -> {
-                        ws.occupied[pos] = prev;
-                        insert_span(ws, pos - 1u64, key)
-                    }
-                }
-            }
-        }
-    }
-
     machine spans_disjoint(
-        ws: @mutable ShapeGraphWorkspace,
+        occupied: @[ByteSpan],
         n: u64,
         idx: u64
     ) -> bool
-        requires n <= MAX_BOUNDARY_SHAPES && idx >= 1u64 && idx <= n
+        requires n <= occupied.length && idx >= 1u64 && idx <= n
         terminates by n - idx
     {
         transition idx < n {
             false -> true,
             true ->
-                match ws.occupied[idx].start < ws.occupied[idx - 1u64].end {
+                match occupied[idx].start < occupied[idx - 1u64].end {
                     true -> false,
-                    false -> spans_disjoint(ws, n, idx + 1u64)
+                    false -> spans_disjoint(occupied, n, idx + 1u64)
                 }
         }
     }
@@ -378,39 +469,49 @@ public machine validate_shape_graph(
     machine collect_record_spans(
         shapes: @[BoundaryShape],
         fields: @[BoundaryShapeField],
-        ws: @mutable ShapeGraphWorkspace,
+        occupied: @mutable [ByteSpan],
         parent_size: u32,
         first_field: u64,
         field_count: u64,
         idx: u64,
         occ_len: u64
-    ) -> u64
-        requires shapes.length <= MAX_BOUNDARY_SHAPES
-            && first_field <= fields.length
-            && field_count <= fields.length - first_field
-            && idx <= field_count
-            && occ_len <= MAX_BOUNDARY_SHAPES
+    ) -> CollectSpansResult
+        requires first_field <= fields.length && field_count <= fields.length - first_field && idx <= field_count && occ_len <= occupied.length
+        ensures result.len <= occupied.length
         terminates by field_count - idx
     {
         transition idx < field_count {
-            false -> occ_len,
+            false -> CollectSpansResult { status: CALL_OK, len: occ_len },
             true -> {
                 let f: BoundaryShapeField = fields[first_field + idx];
                 let ci: u64 = f.shape as u64;
                 match ci >= shapes.length {
-                    true -> 999u64,
+                    true -> CollectSpansResult { status: CALL_ERR_RECORD_FIELD_EXTENT, len: 0u64 },
                     false -> {
                         let start: u32 = f.byte_offset as u32;
                         let end: u32 = start + (shapes[ci].byte_size as u32);
                         match end > parent_size {
-                            true -> 999u64,
+                            true -> CollectSpansResult { status: CALL_ERR_RECORD_FIELD_EXTENT, len: 0u64 },
                             false ->
-                                match start < end && occ_len < MAX_BOUNDARY_SHAPES {
-                                    true -> {
-                                        ws.occupied[occ_len] = ByteSpan { start: start, end: end };
-                                        collect_record_spans(shapes, fields, ws, parent_size, first_field, field_count, idx + 1u64, occ_len + 1u64)
-                                    },
-                                    false -> collect_record_spans(shapes, fields, ws, parent_size, first_field, field_count, idx + 1u64, occ_len)
+                                match start < end {
+                                    false -> collect_record_spans(shapes, fields, occupied, parent_size, first_field, field_count, idx + 1u64, occ_len),
+                                    true ->
+                                        match occ_len < occupied.length {
+                                            false -> CollectSpansResult { status: CALL_ERR_SHAPE_CAPACITY, len: 0u64 },
+                                            true -> {
+                                                occupied[occ_len] = ByteSpan { start: start, end: end };
+                                                collect_record_spans(
+                                                    shapes,
+                                                    fields,
+                                                    occupied,
+                                                    parent_size,
+                                                    first_field,
+                                                    field_count,
+                                                    idx + 1u64,
+                                                    occ_len + 1u64
+                                                )
+                                            }
+                                        }
                                 }
                         }
                     }
@@ -422,10 +523,11 @@ public machine validate_shape_graph(
     machine finish_node(
         shapes: @[BoundaryShape],
         fields: @[BoundaryShapeField],
-        ws: @mutable ShapeGraphWorkspace,
+        colors: @mutable [u8],
+        occupied: @mutable [ByteSpan],
         node: u64
     ) -> u8
-        requires shapes.length <= MAX_BOUNDARY_SHAPES && node < shapes.length
+        requires shapes.length <= colors.length && node < shapes.length
         reaches none
     {
         let s: BoundaryShape = shapes[node];
@@ -440,7 +542,7 @@ public machine validate_shape_graph(
                         match expected != (s.byte_size as u32) || child.alignment != s.alignment {
                             true -> CALL_ERR_ARRAY_GEOMETRY,
                             false -> {
-                                ws.colors[node] = 2u8;
+                                colors[node] = 2u8;
                                 CALL_OK
                             }
                         }
@@ -453,21 +555,21 @@ public machine validate_shape_graph(
                 match ff > fields.length || fc > fields.length - ff {
                     true -> CALL_ERR_RECORD_FIELD_SPAN,
                     false -> {
-                        let occ_len: u64 = collect_record_spans(shapes, fields, ws, s.byte_size as u32, ff, fc, 0u64, 0u64);
-                        match occ_len > MAX_BOUNDARY_SHAPES {
-                            true -> CALL_ERR_RECORD_FIELD_EXTENT,
+                        let collected: CollectSpansResult = collect_record_spans(shapes, fields, occupied, s.byte_size as u32, ff, fc, 0u64, 0u64);
+                        match collected.status != CALL_OK {
+                            true -> collected.status,
                             false ->
-                                match occ_len <= 1u64 {
+                                match collected.len <= 1u64 {
                                     true -> {
-                                        ws.colors[node] = 2u8;
+                                        colors[node] = 2u8;
                                         CALL_OK
                                     },
                                     false -> {
-                                        let _sr: u64 = sort_spans(ws, occ_len, 1u64);
-                                        match spans_disjoint(ws, occ_len, 1u64) {
+                                        sort_spans_heapsort(occupied, collected.len);
+                                        match spans_disjoint(occupied, collected.len, 1u64) {
                                             false -> CALL_ERR_RECORD_FIELD_OVERLAP,
                                             true -> {
-                                                ws.colors[node] = 2u8;
+                                                colors[node] = 2u8;
                                                 CALL_OK
                                             }
                                         }
@@ -478,7 +580,7 @@ public machine validate_shape_graph(
                 }
             },
             _ -> {
-                ws.colors[node] = 2u8;
+                colors[node] = 2u8;
                 CALL_OK
             }
         }
@@ -487,11 +589,19 @@ public machine validate_shape_graph(
     machine dfs_run(
         shapes: @[BoundaryShape],
         fields: @[BoundaryShapeField],
-        ws: @mutable ShapeGraphWorkspace,
+        colors: @mutable [u8],
+        occupied: @mutable [ByteSpan],
+        stack_node: @mutable [u16],
+        stack_child: @mutable [u16],
         sp: u64,
         budget: u64
     ) -> u8
-        requires shapes.length <= MAX_BOUNDARY_SHAPES && sp <= MAX_BOUNDARY_SHAPES
+        requires shapes.length <= 65535u64
+            && shapes.length <= colors.length
+            && shapes.length <= stack_node.length
+            && shapes.length <= stack_child.length
+            && sp <= stack_node.length
+            && sp <= stack_child.length
         terminates by budget
     {
         transition sp > 0u64 && budget > 0u64 {
@@ -502,8 +612,8 @@ public machine validate_shape_graph(
                 },
             true -> {
                 let top: u64 = sp - 1u64;
-                let node: u64 = ws.stack_node[top] as u64;
-                let ci: u64 = ws.stack_child[top] as u64;
+                let node: u64 = stack_node[top] as u64;
+                let ci: u64 = stack_child[top] as u64;
                 match node >= shapes.length {
                     true -> CALL_ERR_SHAPE_OOB,
                     false -> {
@@ -515,10 +625,10 @@ public machine validate_shape_graph(
                         };
                         match !has_child {
                             true -> {
-                                let ferr: u8 = finish_node(shapes, fields, ws, node);
+                                let ferr: u8 = finish_node(shapes, fields, colors, occupied, node);
                                 match ferr != CALL_OK {
                                     true -> ferr,
-                                    false -> dfs_run(shapes, fields, ws, top, budget - 1u64)
+                                    false -> dfs_run(shapes, fields, colors, occupied, stack_node, stack_child, top, budget - 1u64)
                                 }
                             },
                             false -> {
@@ -528,18 +638,18 @@ public machine validate_shape_graph(
                                         let ff: u64 = s.child_or_first_field as u64;
                                         let fc: u64 = s.length_or_field_count as u64;
                                         match ff > fields.length || fc > fields.length - ff || ci >= fc || ci > 18446744073709551615u64 - ff {
-                                            true -> 999u64,
+                                            true -> 18446744073709551615u64,
                                             false -> {
                                                 let fslot: u64 = ff + ci;
                                                 match fslot < fields.length {
-                                                    false -> 999u64,
+                                                    false -> 18446744073709551615u64,
                                                     true -> fields[fslot].shape as u64
                                                 }
                                             }
                                         }
                                     }
                                 };
-                                match child_idx == 999u64 {
+                                match child_idx == 18446744073709551615u64 {
                                     true -> CALL_ERR_RECORD_FIELD_SPAN,
                                     false ->
                                         match child_idx >= shapes.length {
@@ -549,10 +659,10 @@ public machine validate_shape_graph(
                                                     true -> (ci + 1u64) as u16,
                                                     false -> 65535u16
                                                 };
-                                                ws.stack_child[top] = next_ci;
-                                                let ccol: u8 = ws.colors[child_idx];
+                                                stack_child[top] = next_ci;
+                                                let ccol: u8 = colors[child_idx];
                                                 match ccol == 2u8 {
-                                                    true -> dfs_run(shapes, fields, ws, sp, budget - 1u64),
+                                                    true -> dfs_run(shapes, fields, colors, occupied, stack_node, stack_child, sp, budget - 1u64),
                                                     false ->
                                                         match ccol == 1u8 {
                                                             true -> CALL_ERR_SHAPE_CYCLE,
@@ -560,13 +670,22 @@ public machine validate_shape_graph(
                                                                 match !is_power_of_two_u64(shapes[child_idx].alignment as u64) {
                                                                     true -> CALL_ERR_SHAPE_ALIGNMENT,
                                                                     false ->
-                                                                        match sp >= MAX_BOUNDARY_SHAPES {
+                                                                        match sp >= stack_node.length || sp >= stack_child.length {
                                                                             true -> CALL_ERR_SHAPE_CYCLE,
                                                                             false -> {
-                                                                                ws.colors[child_idx] = 1u8;
-                                                                                ws.stack_node[sp] = child_idx as u16;
-                                                                                ws.stack_child[sp] = 0u16;
-                                                                                dfs_run(shapes, fields, ws, sp + 1u64, budget - 1u64)
+                                                                                colors[child_idx] = 1u8;
+                                                                                stack_node[sp] = child_idx as u16;
+                                                                                stack_child[sp] = 0u16;
+                                                                                dfs_run(
+                                                                                    shapes,
+                                                                                    fields,
+                                                                                    colors,
+                                                                                    occupied,
+                                                                                    stack_node,
+                                                                                    stack_child,
+                                                                                    sp + 1u64,
+                                                                                    budget - 1u64
+                                                                                )
                                                                             }
                                                                         }
                                                                 }
@@ -586,33 +705,74 @@ public machine validate_shape_graph(
     machine visit_all(
         shapes: @[BoundaryShape],
         fields: @[BoundaryShapeField],
-        ws: @mutable ShapeGraphWorkspace,
+        colors: @mutable [u8],
+        occupied: @mutable [ByteSpan],
+        stack_node: @mutable [u16],
+        stack_child: @mutable [u16],
         idx: u64
     ) -> u8
-        requires shapes.length <= MAX_BOUNDARY_SHAPES && idx <= shapes.length
+        requires shapes.length <= 65535u64
+            && shapes.length <= colors.length
+            && shapes.length <= stack_node.length
+            && shapes.length <= stack_child.length
+            && idx <= shapes.length
         terminates by shapes.length - idx
     {
         transition idx < shapes.length {
             false -> CALL_OK,
             true ->
-                match ws.colors[idx] == 2u8 {
-                    true -> visit_all(shapes, fields, ws, idx + 1u64),
+                match colors[idx] == 2u8 {
+                    true -> visit_all(shapes, fields, colors, occupied, stack_node, stack_child, idx + 1u64),
                     false ->
                         match !is_power_of_two_u64(shapes[idx].alignment as u64) {
                             true -> CALL_ERR_SHAPE_ALIGNMENT,
                             false -> {
-                                ws.colors[idx] = 1u8;
-                                ws.stack_node[0] = idx as u16;
-                                ws.stack_child[0] = 0u16;
-                                let err: u8 = dfs_run(shapes, fields, ws, 1u64, 2048u64);
+                                colors[idx] = 1u8;
+                                stack_node[0u64] = idx as u16;
+                                stack_child[0u64] = 0u16;
+                                let node_steps: u64 = shapes.length * 2u64;
+                                let dfs_budget: u64 = match fields.length <= 18446744073709551614u64 - node_steps {
+                                    true -> node_steps + fields.length + 1u64,
+                                    false -> 18446744073709551615u64
+                                };
+                                let err: u8 = dfs_run(shapes, fields, colors, occupied, stack_node, stack_child, 1u64, dfs_budget);
                                 match err != CALL_OK {
                                     true -> err,
-                                    false -> visit_all(shapes, fields, ws, idx + 1u64)
+                                    false -> visit_all(shapes, fields, colors, occupied, stack_node, stack_child, idx + 1u64)
                                 }
                             }
                         }
                 }
         }
+    }
+}
+
+// Mirrors `calling/application/validation/shapes.rs::validate` with zero-allocation
+// stack scratch `[u8; 256]` colors and `[ByteSpan; 256]` record-field intervals.
+public machine validate_shape_graph(
+    shapes: @[BoundaryShape],
+    fields: @[BoundaryShapeField],
+    param_roots: @[u16],
+    has_result: bool,
+    result_root: u16,
+    ws: @mutable ShapeGraphWorkspace
+) -> u8
+    reaches none
+{
+    match shapes.length > MAX_BOUNDARY_SHAPES || fields.length > MAX_BOUNDARY_SHAPES {
+        true -> CALL_ERR_SHAPE_CAPACITY,
+        false ->
+            validate_shape_graph_into(
+                shapes,
+                fields,
+                param_roots,
+                has_result,
+                result_root,
+                @mutable ws.colors[..],
+                @mutable ws.occupied[..],
+                @mutable ws.stack_node[..],
+                @mutable ws.stack_child[..]
+            )
     }
 }
 
@@ -673,33 +833,51 @@ public machine verify_opaque_shape_path(
     }
 }
 
-// Mirrors `calling/application/validation.rs:174-245` using a single-pass stack
-// `[u16; 256]` formal count table (`O(S + N)` instead of `O(S * N)`).
-public machine validate_calling_native_formal_correspondence(
+// Unbounded caller-slice formal correspondence validation (`O(S + N)`).
+// Fails closed with `CALL_ERR_SHAPE_CAPACITY` if `formal_counts.length < semantic_formals.length`.
+public machine validate_calling_native_formal_correspondence_into(
     target: RepresentationTarget,
     shapes: @[BoundaryShape],
     semantic_formals: @[SemanticFormalSummary],
     native_params: @[NativeParamSummary],
     callback_binder_count: u64,
     has_dispatch_only: bool,
-    dispatch_only_formal: u32
+    dispatch_only_formal: u32,
+    formal_counts: @mutable [u16]
 ) -> u8
     reaches none
 {
-    match semantic_formals.length > MAX_BOUNDARY_SHAPES || native_params.length > MAX_BOUNDARY_SHAPES {
+    match formal_counts.length < semantic_formals.length {
         true -> CALL_ERR_SHAPE_CAPACITY,
         false ->
             match has_dispatch_only && (dispatch_only_formal as u64) >= semantic_formals.length {
                 true -> CALL_ERR_TELESCOPE_MISMATCH,
                 false -> {
-                    mutable counts: [u16; 256];
-                    let n_err: u8 = scan_native(target, shapes, semantic_formals, native_params, callback_binder_count, @mutable counts[..], 0u64);
+                    clear_counts(formal_counts, 0u64, semantic_formals.length);
+                    let n_err: u8 = scan_native(target, shapes, semantic_formals, native_params, callback_binder_count, formal_counts, 0u64);
                     match n_err != CALL_OK {
                         true -> n_err,
-                        false -> check_counts(semantic_formals.length, has_dispatch_only, dispatch_only_formal, @counts[..], 0u64)
+                        false -> check_counts(semantic_formals.length, has_dispatch_only, dispatch_only_formal, formal_counts, 0u64)
                     }
                 }
             }
+    }
+
+    machine clear_counts(
+        counts: @mutable [u16],
+        idx: u64,
+        n: u64
+    )
+        requires n <= counts.length && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> {},
+            true -> {
+                counts[idx] = 0u16;
+                clear_counts(counts, idx + 1u64, n)
+            }
+        }
     }
 
     machine scan_native(
@@ -787,8 +965,150 @@ public machine validate_calling_native_formal_correspondence(
     }
 }
 
+// Mirrors `calling/application/validation.rs:174-245` using a single-pass stack
+// `[u16; 256]` formal count table (`O(S + N)` instead of `O(S * N)`).
+public machine validate_calling_native_formal_correspondence(
+    target: RepresentationTarget,
+    shapes: @[BoundaryShape],
+    semantic_formals: @[SemanticFormalSummary],
+    native_params: @[NativeParamSummary],
+    callback_binder_count: u64,
+    has_dispatch_only: bool,
+    dispatch_only_formal: u32
+) -> u8
+    reaches none
+{
+    match semantic_formals.length > MAX_BOUNDARY_SHAPES || native_params.length > MAX_BOUNDARY_SHAPES {
+        true -> CALL_ERR_SHAPE_CAPACITY,
+        false -> {
+            mutable counts: [u16; 256];
+            validate_calling_native_formal_correspondence_into(
+                target,
+                shapes,
+                semantic_formals,
+                native_params,
+                callback_binder_count,
+                has_dispatch_only,
+                dispatch_only_formal,
+                @mutable counts[..]
+            )
+        }
+    }
+}
+
+machine range_gt(
+    a: CallbackRange,
+    b: CallbackRange
+) -> bool
+    reaches none
+{
+    a.native_ordinal > b.native_ordinal || (a.native_ordinal == b.native_ordinal && a.start > b.start) || (a.native_ordinal == b.native_ordinal
+        && a.start == b.start && a.end > b.end)
+}
+
+machine ranges_already_sorted(
+    ranges: @[CallbackRange],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= ranges.length && idx >= 1u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match range_gt(ranges[idx - 1u64], ranges[idx]) {
+                true -> false,
+                false -> ranges_already_sorted(ranges, count, idx + 1u64)
+            }
+    }
+}
+
+machine sift_down_range(
+    ranges: @mutable [CallbackRange],
+    root: u64,
+    end: u64,
+    steps_left: u64
+)
+    requires end <= ranges.length && root < end
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && root < 9223372036854775807u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_l: u64 = match range_gt(ranges[left], ranges[root]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end && best_l < end {
+                        true ->
+                            match range_gt(ranges[right], ranges[best_l]) {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    match best != root && best < end {
+                        false -> {},
+                        true -> {
+                            let tmp: CallbackRange = ranges[root];
+                            ranges[root] = ranges[best];
+                            ranges[best] = tmp;
+                            sift_down_range(ranges, best, end, steps_left - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_heap_ranges(
+    ranges: @mutable [CallbackRange],
+    count: u64,
+    remaining: u64
+)
+    requires count <= ranges.length && remaining <= count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let root: u64 = remaining - 1u64;
+            sift_down_range(ranges, root, count, count);
+            build_heap_ranges(ranges, count, root)
+        }
+    }
+}
+
+machine drain_heap_ranges(
+    ranges: @mutable [CallbackRange],
+    end: u64
+)
+    requires end <= ranges.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: CallbackRange = ranges[0u64];
+            ranges[0u64] = ranges[last];
+            ranges[last] = tmp;
+            sift_down_range(ranges, 0u64, last, last);
+            drain_heap_ranges(ranges, last)
+        }
+    }
+}
+
 // Mirrors `validate_disjoint_layouts`: sorts non-empty `(native_ordinal, start, end)`
-// callback ranges once in place and checks adjacent same-ordinal overlaps.
+// callback ranges once in place (`O(N log N)` heapsort with `O(N)` already-sorted fast path)
+// and checks adjacent same-ordinal overlaps.
 public machine validate_disjoint_callback_ranges(
     ranges: @mutable [CallbackRange],
     count: u64
@@ -799,57 +1119,14 @@ public machine validate_disjoint_callback_ranges(
     match count <= 1u64 {
         true -> CALL_OK,
         false -> {
-            let _s: u64 = sort_ranges(ranges, count, 1u64);
-            check_adj(ranges, count, 1u64)
-        }
-    }
-
-    machine insert_range(
-        ranges: @mutable [CallbackRange],
-        pos: u64,
-        key: CallbackRange
-    ) -> u64
-        requires pos < ranges.length
-        terminates by pos
-    {
-        transition pos > 0u64 {
-            false -> {
-                ranges[0] = key;
-                0u64
-            },
-            true -> {
-                let p: CallbackRange = ranges[pos - 1u64];
-                let gt: bool = p.native_ordinal > key.native_ordinal || (p.native_ordinal == key.native_ordinal && p.start > key.start) || (p.native_ordinal == key.native_ordinal
-                    && p.start == key.start && p.end > key.end);
-                match gt {
-                    false -> {
-                        ranges[pos] = key;
-                        pos
-                    },
-                    true -> {
-                        ranges[pos] = p;
-                        insert_range(ranges, pos - 1u64, key)
-                    }
+            match ranges_already_sorted(ranges, count, 1u64) {
+                true -> {},
+                false -> {
+                    build_heap_ranges(ranges, count, count / 2u64);
+                    drain_heap_ranges(ranges, count);
                 }
-            }
-        }
-    }
-
-    machine sort_ranges(
-        ranges: @mutable [CallbackRange],
-        count: u64,
-        i: u64
-    ) -> u64
-        requires count <= ranges.length && i <= count
-        terminates by count - i
-    {
-        transition i < count {
-            false -> i,
-            true -> {
-                let key: CallbackRange = ranges[i];
-                let _r: u64 = insert_range(ranges, i, key);
-                sort_ranges(ranges, count, i + 1u64)
-            }
+            };
+            check_adj(ranges, count, 1u64)
         }
     }
 
