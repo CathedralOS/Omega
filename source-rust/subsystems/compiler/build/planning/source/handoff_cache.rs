@@ -22,6 +22,27 @@ const LANE: &str = "handoff";
 const KEY: &[u8] = b"omega-admitted-handoff-v4";
 const PAYLOAD: &[u8] = b"omega-admitted-handoff-payload-v2";
 
+thread_local! {
+    static HANDOFF_BYTES: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+// Take the buffer out before encoding. A nested package load cannot observe
+// the outer writer, even when the backend calls back on this worker.
+fn handoff_writer() -> RecordWriter {
+    let bytes = HANDOFF_BYTES
+        .try_with(std::cell::Cell::take)
+        .unwrap_or_default();
+    RecordWriter::with_buffer(RecordLimits::default(), bytes)
+}
+
+fn recycle(mut bytes: Vec<u8>) {
+    // Bound only idle capacity. Larger records retain the ordinary wire limits.
+    if bytes.capacity() <= 8 << 20 {
+        bytes.clear();
+        let _ = HANDOFF_BYTES.try_with(|slot| slot.set(bytes));
+    }
+}
+
 pub(super) struct Entry<'store> {
     backend: &'store dyn CoreArtifactBackend,
     key: [u8; 32], // Domain hash binding source key, initial handoff, and Build handoff policy.
@@ -34,12 +55,14 @@ impl<'store> Entry<'store> {
         initial: &PackageBuildHandoff,
         build: &ComputedBuildConfig,
     ) -> Option<Self> {
-        let mut writer = RecordWriter::new(RecordLimits::default());
+        let mut writer = handoff_writer();
         // The initial handoff binds both profiles, package, closure, generated
         // sources, source consumption commitment and enabled unsafe atoms.
         write_build_handoff(initial, &mut writer).ok()?;
         write_handoff_policy(build, &mut writer).ok()?;
-        let key = backend.hash_domain(KEY, &[&source, &writer.finish()]);
+        let bytes = writer.finish();
+        let key = backend.hash_domain(KEY, &[&source, &bytes]);
+        recycle(bytes);
         Some(Self { backend, key })
     }
 
@@ -62,16 +85,35 @@ impl<'store> Entry<'store> {
         if !self.backend.is_writable() {
             return;
         }
-        let mut writer = RecordWriter::new(RecordLimits::default());
+        let mut writer = handoff_writer();
         if write_build_handoff(handoff, &mut writer).is_err() {
             return;
         }
-        let payload = writer.finish();
-        let digest = self.backend.hash_domain(PAYLOAD, &[&self.key, &payload]);
-        let mut bytes = Vec::with_capacity(32 + payload.len());
-        bytes.extend_from_slice(&digest);
-        bytes.extend_from_slice(&payload);
+        let mut bytes = writer.finish();
+        let digest = self.backend.hash_domain(PAYLOAD, &[&self.key, &bytes]);
+        // The digest is outside the payload's byte budget. Prefix it only
+        // after encoding so record offsets and bounds stay payload-relative.
+        bytes.splice(..0, digest);
         self.backend
             .write_entry(LANE, &format_hex_digest(&self.key), &bytes);
+        recycle(bytes);
     }
+}
+
+#[test]
+fn package_writers_isolate_nested_records_and_reuse_capacity() {
+    let mut outer = handoff_writer();
+    outer.extend(&[7; 4096]).unwrap();
+    let mut nested = handoff_writer();
+    nested.push(3).unwrap();
+    assert_eq!(nested.finish(), [3]);
+    let bytes = outer.finish();
+    assert_eq!(bytes, [7; 4096]);
+    let pointer = bytes.as_ptr();
+    recycle(bytes);
+    let mut next = handoff_writer();
+    next.push(9).unwrap();
+    let bytes = next.finish();
+    assert_eq!(bytes.as_ptr(), pointer);
+    assert_eq!(bytes, [9]);
 }

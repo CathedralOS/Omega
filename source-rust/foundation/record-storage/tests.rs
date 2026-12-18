@@ -846,3 +846,17 @@ fn shared_values_flat_table_grows_across_rehashes_and_resets_cleanly() {
         assert!(Arc::ptr_eq(&decoded_fwd[index], &decoded_rev[39 - index]));
     }
 }
+
+#[test]
+fn reused_bytes_start_with_fresh_limits_and_shared_identities() {
+    let shared = Arc::new("same allocation".to_owned());
+    let limits = RecordLimits::default();
+    let expected = encode(&shared, limits).unwrap();
+    let mut writer = crate::RecordWriter::with_buffer(limits, expected.clone());
+    shared.write(&mut writer).unwrap();
+    assert_eq!(writer.finish(), expected);
+    let mut short = crate::RecordWriter::with_buffer(RecordLimits { bytes: 1, ..limits }, expected);
+    short.push(7).unwrap();
+    assert!(short.push(8).is_err());
+    assert_eq!(short.finish(), [7]);
+}

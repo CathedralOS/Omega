@@ -7,6 +7,44 @@ use crate::storage::record::storage::ConstructorStorage;
 use crate::storage::structural_storage::contents::{self, StorageLeaf, StorageLeafKind};
 use crate::{TerminalBoundaryStorageValue, TerminalStorageContents};
 
+// A nested sequence can stage another description while its parent is live.
+// Take ownership for the entire validation, returning only empty capacity.
+thread_local! {
+    static ENTRY_LEAVES: std::cell::Cell<Vec<StorageLeaf>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+#[derive(Default)]
+struct EntryDescription(contents::StorageDescription);
+
+impl EntryDescription {
+    fn new() -> Self {
+        let mut description = Self::default();
+        description.0.leaves = ENTRY_LEAVES
+            .try_with(std::cell::Cell::take)
+            .unwrap_or_default();
+        description
+    }
+}
+
+impl Drop for EntryDescription {
+    fn drop(&mut self) {
+        let leaves = &mut self.0.leaves;
+        // Limit idle memory per worker without limiting admitted input size.
+        if leaves.capacity() > (8 << 20) / size_of::<StorageLeaf>() {
+            return;
+        }
+        leaves.clear();
+        let _ = ENTRY_LEAVES.try_with(|slot| {
+            let idle = slot.take();
+            slot.set(if idle.capacity() > leaves.capacity() {
+                idle
+            } else {
+                std::mem::take(leaves)
+            });
+        });
+    }
+}
+
 fn partition_point_sorted<T>(entries: &[T], mut predicate: impl FnMut(&T) -> bool) -> usize {
     let Some(first) = entries.first() else {
         return 0;
@@ -286,20 +324,23 @@ impl TerminalExecution<'_> {
                 "contents differ from the complete declared leaf count",
             ));
         }
-        let description = contents::describe_at(
-            self,
-            root,
-            terminal_psi::StructuralAccess::MutableBorrow,
-            Some(values),
-            prefix,
-        )
-        .map_err(|error| error.in_argument_preparation("describe complete entry contents"))?;
+        let mut entry = EntryDescription::new();
+        let description = &mut entry.0;
+        description
+            .collect(
+                self,
+                root,
+                terminal_psi::StructuralAccess::MutableBorrow,
+                Some(values),
+                prefix,
+            )
+            .map_err(|error| error.in_argument_preparation("describe complete entry contents"))?;
         if description.requires_erased_establishment {
             return Err(invalid(
                 "scalar/case contents cannot establish erased bindings",
             ));
         }
-        let leaves = description.leaves;
+        let leaves = description.leaves.as_slice();
         let has_backing = values.iter().any(|value| {
             matches!(
                 &value.contents,
@@ -312,7 +353,7 @@ impl TerminalExecution<'_> {
         let mut byte_array_count = 0;
         let mut deferred_arrays = Vec::new();
         let mut has_opaque_or_byte_field = false;
-        for leaf in &leaves {
+        for leaf in leaves {
             match &leaf.kind {
                 StorageLeafKind::Scalar { .. } | StorageLeafKind::Case { .. } => {}
                 StorageLeafKind::ByteField { .. } | StorageLeafKind::Opaque { .. } => {
@@ -339,7 +380,7 @@ impl TerminalExecution<'_> {
             ));
         }
         let mut in_byte_array = byte_array_prefix_cursor(&deferred_arrays, byte_array_count);
-        for (leaf, value) in ordered_contents_leaves(&leaves, visible_count).zip(values) {
+        for (leaf, value) in ordered_contents_leaves(leaves, visible_count).zip(values) {
             let plain_root;
             let root = if matches!(
                 value.contents,
@@ -653,6 +694,34 @@ mod tests {
         StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
         TerminalIdentityIndex,
     };
+
+    #[test]
+    fn entry_scratch_retains_capacity_without_leaves_or_establishments() {
+        let mut outer = EntryDescription::new();
+        outer.0.requires_erased_establishment = true;
+        outer.0.requires_atomic_storage = true;
+        outer.0.leaves.push(StorageLeaf {
+            path: vec![Path::FixedIndex(1)],
+            kind: StorageLeafKind::Opaque {
+                destination: StructuralRuntimePlace {
+                    opaque_identity: 7,
+                    path: Vec::new(),
+                },
+                declaration: StructuralTypeId::new(1).unwrap(),
+            },
+        });
+        let pointer = outer.0.leaves.as_ptr();
+        let nested = EntryDescription::new();
+        assert!(nested.0.leaves.is_empty());
+        assert_eq!(outer.0.leaves.len(), 1);
+        drop(nested);
+        drop(outer);
+        let next = EntryDescription::new();
+        assert_eq!(next.0.leaves.as_ptr(), pointer);
+        assert!(next.0.leaves.is_empty());
+        assert!(!next.0.requires_erased_establishment);
+        assert!(!next.0.requires_atomic_storage);
+    }
 
     #[test]
     fn sequence_element_groups_preserve_gaps_and_nested_paths() {
