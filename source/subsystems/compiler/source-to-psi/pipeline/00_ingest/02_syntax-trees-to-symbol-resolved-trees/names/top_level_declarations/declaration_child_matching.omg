@@ -154,6 +154,21 @@ public data TemplateSubjectTable {
     slots: [u64; 128];
 }
 
+public data TemplateSubjectsSliceState [copy] {
+    row_count: u64;
+    using_open_slots: bool;
+}
+
+public data TemplateSubjectsInsertResult [copy] {
+    ok: bool;
+    state: TemplateSubjectsSliceState;
+}
+
+public machine template_subjects_slice_init(
+) -> TemplateSubjectsSliceState {
+    TemplateSubjectsSliceState { row_count: 0u64, using_open_slots: false }
+}
+
 public machine template_subjects_init(
     table: @mutable TemplateSubjectTable
 ) {
@@ -169,125 +184,128 @@ machine template_subject_hash(
     step_two ^ (step_two >> 31u64)
 }
 
-machine template_subjects_clear_slots_step(
-    table: @mutable TemplateSubjectTable,
+machine template_subjects_clear_slots_slice(
+    slots: @mutable [u64],
     slot_index: u64
 )
-    requires slot_index <= TEMPLATE_SUBJECTS_SLOT_COUNT
-    terminates by TEMPLATE_SUBJECTS_SLOT_COUNT - slot_index
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index
 {
-    transition slot_index == TEMPLATE_SUBJECTS_SLOT_COUNT {
+    transition slot_index == slots.length {
         true -> {},
         false -> {
-            table.slots[slot_index] = TEMPLATE_SUBJECTS_EMPTY_SLOT;
-            template_subjects_clear_slots_step(table, slot_index + 1u64)
+            slots[slot_index] = TEMPLATE_SUBJECTS_EMPTY_SLOT;
+            template_subjects_clear_slots_slice(slots, slot_index + 1u64)
         }
     }
 }
 
-machine template_subjects_place_slot_step(
-    table: @mutable TemplateSubjectTable,
+machine template_subjects_place_slot_slice(
+    slots: @mutable [u64],
     probe_step: u64,
     slot_index: u64,
     row_position: u64
-)
-    requires slot_index < TEMPLATE_SUBJECTS_SLOT_COUNT
-    requires probe_step <= TEMPLATE_SUBJECTS_SLOT_COUNT
-    terminates by TEMPLATE_SUBJECTS_SLOT_COUNT - probe_step
+) -> bool
+    requires slots.length > 0u64
+    requires slot_index < slots.length
+    requires probe_step <= slots.length
+    terminates by slots.length - probe_step
 {
-    transition probe_step == TEMPLATE_SUBJECTS_SLOT_COUNT {
-        true -> {},
+    transition probe_step == slots.length {
+        true -> false,
         false ->
-            match table.slots[slot_index] == TEMPLATE_SUBJECTS_EMPTY_SLOT {
+            match slots[slot_index] == TEMPLATE_SUBJECTS_EMPTY_SLOT {
                 true -> {
-                    table.slots[slot_index] = row_position;
+                    slots[slot_index] = row_position;
+                    true
                 },
                 false -> {
-                    let next_slot: u64 = (slot_index + 1u64) & 127u64;
-                    template_subjects_place_slot_step(table, probe_step + 1u64, next_slot, row_position)
+                    let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                        true -> slot_index + 1u64,
+                        false -> 0u64
+                    };
+                    template_subjects_place_slot_slice(slots, probe_step + 1u64, next_slot, row_position)
                 }
             }
     }
 }
 
-machine template_subjects_rebuild_slots_step(
-    table: @mutable TemplateSubjectTable,
+machine template_subjects_rebuild_slots_slice_step(
+    rows: @[TemplateSubjectRow],
+    slots: @mutable [u64],
     row_position: u64,
     row_count: u64
-)
-    requires row_count <= TEMPLATE_SUBJECTS_MAX_ROWS
+) -> bool
+    requires slots.length > 0u64
+    requires row_count <= rows.length
     requires row_position <= row_count
     terminates by row_count - row_position
 {
     transition row_position == row_count {
-        true -> {},
+        true -> true,
         false -> {
-            let start_slot: u64 = table.rows[row_position].name_hash & 127u64;
-            template_subjects_place_slot_step(table, 0u64, start_slot, row_position);
-            template_subjects_rebuild_slots_step(table, row_position + 1u64, row_count)
+            let start_slot: u64 = rows[row_position].name_hash % slots.length;
+            match template_subjects_place_slot_slice(slots, 0u64, start_slot, row_position) {
+                false -> false,
+                true -> template_subjects_rebuild_slots_slice_step(rows, slots, row_position + 1u64, row_count)
+            }
         }
     }
 }
 
-machine template_subjects_rebuild_slots(
-    table: @mutable TemplateSubjectTable,
-    row_count: u64
-)
-    requires row_count <= TEMPLATE_SUBJECTS_MAX_ROWS
-{
-    template_subjects_clear_slots_step(table, 0u64);
-    template_subjects_rebuild_slots_step(table, 0u64, row_count);
-    table.using_open_slots = true;
-}
-
-machine template_subjects_find_linear_step(
-    table: @TemplateSubjectTable,
+machine template_subjects_find_linear_slice(
+    rows: @[TemplateSubjectRow],
     row_position: u64,
     row_count: u64,
     name_hash: u64,
     name_id: u64
 ) -> u64
-    requires row_count <= TEMPLATE_SUBJECTS_MAX_ROWS
+    requires row_count <= rows.length
     requires row_position <= row_count
-    ensures result <= TEMPLATE_SUBJECTS_MAX_ROWS
+    ensures result <= row_count
     terminates by row_count - row_position
 {
     transition row_position == row_count {
-        true -> TEMPLATE_SUBJECTS_MAX_ROWS,
+        true -> row_count,
         false ->
-            match table.rows[row_position].name_hash == name_hash && table.rows[row_position].name_id == name_id {
+            match rows[row_position].name_hash == name_hash && rows[row_position].name_id == name_id {
                 true -> row_position,
-                false -> template_subjects_find_linear_step(table, row_position + 1u64, row_count, name_hash, name_id)
+                false -> template_subjects_find_linear_slice(rows, row_position + 1u64, row_count, name_hash, name_id)
             }
     }
 }
 
-machine template_subjects_find_open_step(
-    table: @TemplateSubjectTable,
+machine template_subjects_find_open_slice(
+    rows: @[TemplateSubjectRow],
+    slots: @[u64],
     probe_step: u64,
     slot_index: u64,
     row_count: u64,
     name_hash: u64,
     name_id: u64
 ) -> u64
-    requires row_count <= TEMPLATE_SUBJECTS_MAX_ROWS
-    requires slot_index < TEMPLATE_SUBJECTS_SLOT_COUNT
-    requires probe_step <= TEMPLATE_SUBJECTS_SLOT_COUNT
-    ensures result <= TEMPLATE_SUBJECTS_MAX_ROWS
-    terminates by TEMPLATE_SUBJECTS_SLOT_COUNT - probe_step
+    requires row_count <= rows.length
+    requires slots.length > 0u64
+    requires slot_index < slots.length
+    requires probe_step <= slots.length
+    ensures result <= row_count
+    terminates by slots.length - probe_step
 {
-    transition probe_step == TEMPLATE_SUBJECTS_SLOT_COUNT {
-        true -> TEMPLATE_SUBJECTS_MAX_ROWS,
+    transition probe_step == slots.length {
+        true -> row_count,
         false -> {
-            let candidate_row: u64 = table.slots[slot_index];
+            let candidate_row: u64 = slots[slot_index];
             match candidate_row == TEMPLATE_SUBJECTS_EMPTY_SLOT {
-                true -> TEMPLATE_SUBJECTS_MAX_ROWS,
+                true -> row_count,
                 false ->
-                    match candidate_row < row_count && table.rows[candidate_row].name_hash == name_hash && table.rows[candidate_row].name_id == name_id {
+                    match candidate_row < row_count && rows[candidate_row].name_hash == name_hash && rows[candidate_row].name_id == name_id {
                         true -> candidate_row,
                         false -> {
-                            let next_slot: u64 = (slot_index + 1u64) & 127u64;
-                            template_subjects_find_open_step(table, probe_step + 1u64, next_slot, row_count, name_hash, name_id)
+                            let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            template_subjects_find_open_slice(rows, slots, probe_step + 1u64, next_slot, row_count, name_hash, name_id)
                         }
                     }
             }
@@ -295,21 +313,130 @@ machine template_subjects_find_open_step(
     }
 }
 
-machine template_subjects_find_row(
-    table: @TemplateSubjectTable,
+machine template_subjects_find_row_slices(
+    using_open_slots: bool,
+    rows: @[TemplateSubjectRow],
+    slots: @[u64],
     row_count: u64,
     name_hash: u64,
     name_id: u64
 ) -> u64
-    requires row_count <= TEMPLATE_SUBJECTS_MAX_ROWS
-    ensures result <= TEMPLATE_SUBJECTS_MAX_ROWS
+    requires row_count <= rows.length
+    ensures result <= row_count
 {
-    match table.using_open_slots {
-        true -> {
-            let start_slot: u64 = name_hash & 127u64;
-            template_subjects_find_open_step(table, 0u64, start_slot, row_count, name_hash, name_id)
-        },
-        false -> template_subjects_find_linear_step(table, 0u64, row_count, name_hash, name_id)
+    match using_open_slots {
+        true ->
+            match slots.length == 0u64 {
+                true -> row_count,
+                false -> {
+                    let start_slot: u64 = name_hash % slots.length;
+                    template_subjects_find_open_slice(rows, slots, 0u64, start_slot, row_count, name_hash, name_id)
+                }
+            },
+        false -> template_subjects_find_linear_slice(rows, 0u64, row_count, name_hash, name_id)
+    }
+}
+
+public machine template_subjects_get_slices(
+    state: TemplateSubjectsSliceState,
+    rows: @[TemplateSubjectRow],
+    slots: @[u64],
+    name_id: u64
+) -> u32 {
+    match state.row_count > rows.length || (state.using_open_slots && slots.length == 0u64) {
+        true -> DECLARATION_ABSENT,
+        false -> {
+            let row_position: u64 = template_subjects_find_row_slices(
+                state.using_open_slots,
+                rows,
+                slots,
+                state.row_count,
+                template_subject_hash(name_id),
+                name_id
+            );
+            match row_position < state.row_count {
+                true -> rows[row_position].subject_symbol,
+                false -> DECLARATION_ABSENT
+            }
+        }
+    }
+}
+
+// Inserts or overwrites `(name_id -> subject_symbol)` in caller-owned `rows` and
+// open-addressed `slots` slices (supports arbitrary/prime sizes and 100% load;
+// clears `slots` on promotion for dirty-scratch reuse; fails closed on overflow).
+public machine template_subjects_insert_slices(
+    state: TemplateSubjectsSliceState,
+    rows: @mutable [TemplateSubjectRow],
+    slots: @mutable [u64],
+    name_id: u64,
+    subject_symbol: u32
+) -> TemplateSubjectsInsertResult
+    ensures result.state.row_count <= rows.length || !result.ok
+{
+    let row_count: u64 = state.row_count;
+    match row_count > rows.length || (state.using_open_slots && slots.length == 0u64) {
+        true -> TemplateSubjectsInsertResult { ok: false, state: state },
+        false -> {
+            let name_hash: u64 = template_subject_hash(name_id);
+            let existing_position: u64 = template_subjects_find_row_slices(state.using_open_slots, @rows[..], @slots[..], row_count, name_hash, name_id);
+            match existing_position < row_count {
+                true -> {
+                    rows[existing_position].subject_symbol = subject_symbol;
+                    TemplateSubjectsInsertResult { ok: true, state: state }
+                },
+                false ->
+                    match row_count < rows.length {
+                        false -> TemplateSubjectsInsertResult { ok: false, state: state },
+                        true -> {
+                            let next_count: u64 = row_count + 1u64;
+                            let needs_open: bool = state.using_open_slots || next_count > TEMPLATE_SUBJECTS_INLINE_LIMIT;
+                            match needs_open && slots.length < next_count {
+                                true -> TemplateSubjectsInsertResult { ok: false, state: state },
+                                false -> {
+                                    rows[row_count] = TemplateSubjectRow {
+                                        name_hash: name_hash,
+                                        name_id: name_id,
+                                        subject_symbol: subject_symbol
+                                    };
+                                    match state.using_open_slots {
+                                        true -> {
+                                            let start_slot: u64 = name_hash % slots.length;
+                                            match template_subjects_place_slot_slice(slots, 0u64, start_slot, row_count) {
+                                                true ->
+                                                    TemplateSubjectsInsertResult {
+                                                        ok: true,
+                                                        state: TemplateSubjectsSliceState { row_count: next_count, using_open_slots: true }
+                                                    },
+                                                false -> TemplateSubjectsInsertResult { ok: false, state: state }
+                                            }
+                                        },
+                                        false ->
+                                            match next_count > TEMPLATE_SUBJECTS_INLINE_LIMIT {
+                                                true -> {
+                                                    template_subjects_clear_slots_slice(slots, 0u64);
+                                                    match template_subjects_rebuild_slots_slice_step(@rows[..], slots, 0u64, next_count) {
+                                                        true ->
+                                                            TemplateSubjectsInsertResult {
+                                                                ok: true,
+                                                                state: TemplateSubjectsSliceState { row_count: next_count, using_open_slots: true }
+                                                            },
+                                                        false -> TemplateSubjectsInsertResult { ok: false, state: state }
+                                                    }
+                                                },
+                                                false ->
+                                                    TemplateSubjectsInsertResult {
+                                                        ok: true,
+                                                        state: TemplateSubjectsSliceState { row_count: next_count, using_open_slots: false }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
     }
 }
 
@@ -317,15 +444,15 @@ public machine template_subjects_get(
     table: @TemplateSubjectTable,
     name_id: u64
 ) -> u32 {
-    let row_count: u64 = match table.row_count <= TEMPLATE_SUBJECTS_MAX_ROWS {
+    let clamped_count: u64 = match table.row_count <= TEMPLATE_SUBJECTS_MAX_ROWS {
         true -> table.row_count,
         false -> TEMPLATE_SUBJECTS_MAX_ROWS
     };
-    let row_position: u64 = template_subjects_find_row(table, row_count, template_subject_hash(name_id), name_id);
-    match row_position < row_count {
-        true -> table.rows[row_position].subject_symbol,
-        false -> DECLARATION_ABSENT
-    }
+    let state: TemplateSubjectsSliceState = TemplateSubjectsSliceState {
+        row_count: clamped_count,
+        using_open_slots: table.using_open_slots
+    };
+    template_subjects_get_slices(state, @table.rows[..], @table.slots[..], name_id)
 }
 
 public machine template_subjects_insert(
@@ -333,43 +460,17 @@ public machine template_subjects_insert(
     name_id: u64,
     subject_symbol: u32
 ) -> bool {
-    let row_count: u64 = table.row_count;
-    match row_count <= TEMPLATE_SUBJECTS_MAX_ROWS {
+    let state: TemplateSubjectsSliceState = TemplateSubjectsSliceState {
+        row_count: table.row_count,
+        using_open_slots: table.using_open_slots
+    };
+    let res: TemplateSubjectsInsertResult = template_subjects_insert_slices(state, @mutable table.rows[..], @mutable table.slots[..], name_id, subject_symbol);
+    match res.ok {
         false -> false,
         true -> {
-            let name_hash: u64 = template_subject_hash(name_id);
-            let existing_position: u64 = template_subjects_find_row(table, row_count, name_hash, name_id);
-            match existing_position < row_count {
-                true -> {
-                    table.rows[existing_position].subject_symbol = subject_symbol;
-                    true
-                },
-                false ->
-                    match row_count < TEMPLATE_SUBJECTS_MAX_ROWS {
-                        false -> false,
-                        true -> {
-                            table.rows[row_count] = TemplateSubjectRow {
-                                name_hash: name_hash,
-                                name_id: name_id,
-                                subject_symbol: subject_symbol
-                            };
-                            let next_count: u64 = row_count + 1u64;
-                            table.row_count = next_count;
-                            match table.using_open_slots {
-                                true -> {
-                                    let start_slot: u64 = name_hash & 127u64;
-                                    template_subjects_place_slot_step(table, 0u64, start_slot, row_count);
-                                },
-                                false ->
-                                    match next_count > TEMPLATE_SUBJECTS_INLINE_LIMIT {
-                                        true -> template_subjects_rebuild_slots(table, next_count),
-                                        false -> {}
-                                    }
-                            };
-                            true
-                        }
-                    }
-            }
+            table.row_count = res.state.row_count;
+            table.using_open_slots = res.state.using_open_slots;
+            true
         }
     }
 }

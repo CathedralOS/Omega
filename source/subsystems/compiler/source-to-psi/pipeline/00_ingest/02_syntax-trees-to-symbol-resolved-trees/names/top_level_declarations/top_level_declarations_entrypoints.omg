@@ -13,3 +13,29 @@ public machine top_level_should_merge_owner_type_parameters(
 ) -> bool {
     |mso|::should_merge_owner_type_parameters(has_owner, owner_type_param_count)
 }
+
+public machine top_level_template_subjects_slice_init(
+) -> |dcm|::TemplateSubjectsSliceState {
+    |dcm|::template_subjects_slice_init()
+}
+
+public machine top_level_template_subjects_get_slices(
+    state: |dcm|::TemplateSubjectsSliceState,
+    rows: @[|dcm|::TemplateSubjectRow],
+    slots: @[u64],
+    name_id: u64
+) -> u32 {
+    |dcm|::template_subjects_get_slices(state, rows, slots, name_id)
+}
+
+public machine top_level_template_subjects_insert_slices(
+    state: |dcm|::TemplateSubjectsSliceState,
+    rows: @mutable [|dcm|::TemplateSubjectRow],
+    slots: @mutable [u64],
+    name_id: u64,
+    subject_symbol: u32
+) -> |dcm|::TemplateSubjectsInsertResult
+    ensures result.state.row_count <= rows.length || !result.ok
+{
+    |dcm|::template_subjects_insert_slices(state, rows, slots, name_id, subject_symbol)
+}
