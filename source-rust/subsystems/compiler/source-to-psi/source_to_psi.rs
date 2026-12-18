@@ -7,6 +7,7 @@
 mod driver;
 mod inspection;
 
+pub use checked_program_to_psi::Section6InterfaceBundle;
 pub use driver::compile_build::{
     BuildSourceCheck, BuildStageSource, PendingBuildImport, ProductDeclarationFrontier,
     ProductDeclarationSource, SideTableBuildInterval, SideTableBuildInvocation,
@@ -19,6 +20,13 @@ pub use driver::declaration_usage::DeclarationUsageAdvisories;
 pub use driver::frontend_stats::{
     FrontendStageStats, LoweredPsiStageCounts, PreparedStageCounts, ResolvedStageCounts,
     StageBaselineSnapshot, SyntaxStageCounts, TypedStageCounts,
+};
+pub use driver::interface_summary_store::{
+    InterfaceStoreMissReason, RetainedUpstreamInterface, SECTION6_STORE_SUBLANE,
+    UpstreamInterfaceLoadOutcome, UpstreamSourceUnit, admit_section6_interface_bytes,
+    clear_in_process_interface_summaries, decode_and_verify_store_envelope, encode_store_envelope,
+    load_or_compile_upstream_interface, load_retained_upstream_interface,
+    package_interface_source_key, store_retained_upstream_interface,
 };
 pub use driver::package_handoff::{InterpretedProviderSelections, PackageHandoffDeclarations};
 pub use driver::parse_source_batch::{

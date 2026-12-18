@@ -30,6 +30,9 @@ impl ResolutionRequest {
 #[path = "side_table/side_table.rs"]
 mod side_table;
 
-pub use side_table::{MemberTypes, resolve_member_types, resolve_to_side_table};
+pub use side_table::{
+    MemberTypes, resolve_member_types, resolve_to_side_table,
+    resolve_to_side_table_with_imported_interfaces,
+};
 
 pub use side_table::index_product_declarations;

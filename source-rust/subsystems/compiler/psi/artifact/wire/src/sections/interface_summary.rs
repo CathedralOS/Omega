@@ -1245,6 +1245,40 @@ impl AlignedMachineSummaryBuffer {
             expected_content_sha256: self.content_sha256,
         }
     }
+
+    /// Copies raw `PSIALN\0\0` bytes into a naturally 64-byte-aligned backing allocation
+    /// and verifies header, bounds, canonical ordering, `abi_hash`, `content_sha256`, and
+    /// explicit host trust (`stage_trust.md`) before returning.
+    pub fn from_bytes_verified(
+        bytes: &[u8],
+        policy: &InterfaceSummaryTrustPolicy,
+    ) -> Result<Self, InterfaceSummaryError> {
+        let byte_len = bytes.len();
+        let mut storage = vec![
+            0u8;
+            byte_len.checked_add(63).ok_or(
+                InterfaceSummaryError::InvalidAlignedHeader("aligned buffer byte length overflow",)
+            )?
+        ];
+        let base_address = storage.as_ptr() as usize;
+        let start_offset = (64 - (base_address % 64)) % 64;
+        storage[start_offset..start_offset + byte_len].copy_from_slice(bytes);
+        let (semantic, abi_hash, content_sha256) = {
+            let view = AlignedMachineSummaryView::open(
+                &storage[start_offset..start_offset + byte_len],
+                policy,
+            )?;
+            (view.semantic, view.abi_hash, view.content_sha256)
+        };
+        Ok(Self {
+            storage,
+            start_offset,
+            byte_len,
+            semantic,
+            abi_hash,
+            content_sha256,
+        })
+    }
 }
 
 /// Computes the canonical domain-separated digest over the raw 64-byte-aligned `MachineSummary`

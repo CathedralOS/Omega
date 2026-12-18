@@ -1190,6 +1190,10 @@ impl SideTableSymbolIndex {
         self.names.intern(identifier.as_str(syntax))
     }
 
+    pub(crate) fn intern_str(&mut self, text: &str) -> u32 {
+        self.names.intern(text)
+    }
+
     pub(crate) fn mark_toolchain_source(&mut self, source_id: SourceId) {
         if let Err(position) = self
             .toolchain_sources

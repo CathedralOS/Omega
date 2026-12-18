@@ -274,6 +274,80 @@ pub enum ResolveRefusalKind {
     InvalidRootBinding = 17,
     InvalidComputedMeasure = 18,
     InvalidCompilerMachineDeclaration = 19,
+    InvalidImportedInterface = 20,
+}
+
+/// Strongly-typed public declaration kind projected from a verified Section 6
+/// `.psi` (`PSISUM\0\0`) interface summary into Stage 02.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+#[repr(u8)]
+pub enum ImportedDeclarationKind {
+    Data = 1,
+    Machine = 2,
+    Trait = 3,
+    Conformance = 4,
+    Domain = 5,
+    Const = 6,
+    Proposition = 7,
+}
+
+/// One verified public declaration row from an upstream Section 6 `.psi` interface summary.
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub struct ImportedPublicDeclaration {
+    pub decl_id: u64,
+    pub kind: ImportedDeclarationKind,
+    pub name: String,
+    pub flags: u32,
+    pub abi_hash: u64,
+}
+
+/// Verified 64-byte `MachineSummary` fields plus per-machine `content_sha256` projected
+/// from an admitted Section 6 `.psi` (`PSISUM\0\0` / `PSIALN\0\0`) artifact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub struct ImportedMachineSummary {
+    pub decl_id: u64,
+    pub reaches_mask: u64,
+    pub write_frame: u64,
+    pub ret_lo: i64,
+    pub ret_hi: i64,
+    pub abi_hash: u64,
+    pub crashes_mask: u32,
+    pub flags: u32,
+    pub frame_bytes: u32,
+    pub code_offset: u32,
+    pub content_sha256: [u8; 32],
+}
+
+/// Verified upstream package interface summary admitted for O(interface size) Stage 02
+/// resolution without lexing, parsing, or body-resolving upstream source files.
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub struct ImportedInterfaceSummary {
+    pub package_name: String,
+    pub program_fingerprint: [u8; 32],
+    pub abi_hash: [u8; 32],
+    pub content_sha256: [u8; 32],
+    pub declarations: Vec<ImportedPublicDeclaration>,
+    pub machines: Vec<ImportedMachineSummary>,
+}
+
+/// Stage 02 symbol binding linking an allocated [`SymbolId`] to an imported Section 6
+/// public declaration row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub struct ImportedSymbolBinding {
+    pub symbol: SymbolId,
+    pub interface_index: u32,
+    pub decl_id: u64,
+    pub kind: ImportedDeclarationKind,
+    pub abi_hash: u64,
+}
+
+/// Stage 02 binding linking an allocated [`SymbolId`] to its verified upstream
+/// 64-byte [`ImportedMachineSummary`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+pub struct ResolvedImportedMachine {
+    pub symbol: SymbolId,
+    pub interface_index: u32,
+    pub summary: ImportedMachineSummary,
 }
 
 /// The written name and its enclosing declaration survive the resolver's
@@ -618,6 +692,12 @@ pub struct ResolvedSideTable {
     pub core_observations: Vec<(SymbolId, CoreObservation)>,
     /// At most one row per selected sealed boundary intrinsic, in declaration order.
     pub sealed_boundary_intrinsics: Vec<(SymbolId, SealedBoundaryIntrinsic)>,
+    /// Verified upstream Section 6 `.psi` interfaces loaded without parsing upstream bodies.
+    pub imported_interfaces: Vec<ImportedInterfaceSummary>,
+    /// Sorted by `symbol` for O(log K) lookup of imported public declarations.
+    pub imported_symbol_bindings: Vec<ImportedSymbolBinding>,
+    /// Sorted by `symbol` for O(log K) lookup of imported 64-byte machine summaries.
+    pub imported_machine_summaries: Vec<ResolvedImportedMachine>,
     pub resolve_refusals: Vec<ResolveRefusal>,
     #[record(skip)]
     call_route_index: SparseKeyIndex,
@@ -673,6 +753,9 @@ impl PartialEq for ResolvedSideTable {
             && self.build_prelude_members == other.build_prelude_members
             && self.core_observations == other.core_observations
             && self.sealed_boundary_intrinsics == other.sealed_boundary_intrinsics
+            && self.imported_interfaces == other.imported_interfaces
+            && self.imported_symbol_bindings == other.imported_symbol_bindings
+            && self.imported_machine_summaries == other.imported_machine_summaries
             && self.resolve_refusals == other.resolve_refusals
     }
 }
@@ -721,6 +804,9 @@ impl ResolvedSideTable {
             build_prelude_members: Vec::new(),
             core_observations: Vec::new(),
             sealed_boundary_intrinsics: Vec::new(),
+            imported_interfaces: Vec::new(),
+            imported_symbol_bindings: Vec::new(),
+            imported_machine_summaries: Vec::new(),
             resolve_refusals: Vec::new(),
             call_route_index: SparseKeyIndex::default(),
             constraint_domain_index: SparseKeyIndex::default(),
@@ -747,6 +833,34 @@ impl ResolvedSideTable {
         self.sealed_boundary_intrinsics
             .iter()
             .find_map(|&(declaration, intrinsic)| (declaration == symbol).then_some(intrinsic))
+    }
+
+    #[inline]
+    pub fn imported_interface_count(&self) -> usize {
+        self.imported_interfaces.len()
+    }
+
+    /// O(log K) lookup of an imported Section 6 public declaration binding by Stage 02 [`SymbolId`].
+    #[inline]
+    pub fn lookup_imported_symbol(&self, symbol: SymbolId) -> Option<&ImportedSymbolBinding> {
+        let index = self
+            .imported_symbol_bindings
+            .binary_search_by_key(&symbol, |binding| binding.symbol)
+            .ok()?;
+        Some(&self.imported_symbol_bindings[index])
+    }
+
+    /// O(log K) lookup of an imported 64-byte [`ImportedMachineSummary`] by Stage 02 [`SymbolId`].
+    #[inline]
+    pub fn lookup_imported_machine_summary(
+        &self,
+        symbol: SymbolId,
+    ) -> Option<&ResolvedImportedMachine> {
+        let index = self
+            .imported_machine_summaries
+            .binary_search_by_key(&symbol, |entry| entry.symbol)
+            .ok()?;
+        Some(&self.imported_machine_summaries[index])
     }
 
     /// Pre-sizes all dense sentinel tables directly from a frozen [`DenseSyntaxIndex`].
