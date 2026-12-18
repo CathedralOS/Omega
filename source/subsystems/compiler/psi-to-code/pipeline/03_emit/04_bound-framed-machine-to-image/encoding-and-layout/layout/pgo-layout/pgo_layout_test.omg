@@ -1852,3 +1852,105 @@ public machine test_kahn_in_place_csr_and_no_cold_fast_path()
     );
     require_ok(entry_cold_count == 2u64 && !is_cold[0u64] && is_cold[1u64] && is_cold[2u64]);
 }
+
+public machine test_sort_control_overrides_heapsort_and_lookup()
+    satisfies PgoLayoutTests::run
+    crashes? Trap
+{
+    let base_entries: [|bflip|::ControlOverrideEntry; 1] = [make_entry(2048u32, 999u32)];
+    mutable overrides: [|bflip|::ControlOverrideEntry; 48];
+    fill_unsorted(@mutable overrides[..], 0u64);
+
+    // 1. Unsorted 48-entry table sorts via heapsort and resolves all 48 entries.
+    |bflip|::sort_control_overrides(@mutable overrides[..], 48u64);
+    verify_sorted_and_lookup(@base_entries[..], @overrides[..], 0u64);
+
+    // 2. Fallback to base table and miss on absent ID.
+    let base_hit: |bflip|::OptControlAlternatives = |bflip|::resolved_controls_get(@base_entries[..], 1u64, @overrides[..], 48u64, 2048u32);
+    require_ok(base_hit.some && base_hit.alternatives.baseline.alternative_variant == 999u32);
+    let absent: |bflip|::OptControlAlternatives = |bflip|::resolved_controls_get(@base_entries[..], 1u64, @overrides[..], 48u64, 4096u32);
+    require_ok(!absent.some);
+
+    // 3. Sorted fast-path re-sort leaves all 48 entries unchanged.
+    |bflip|::sort_control_overrides(@mutable overrides[..], 48u64);
+    verify_sorted_and_lookup(@base_entries[..], @overrides[..], 0u64);
+
+    // 4. Prefix sort (override_count < overrides.length) preserves untouched tail.
+    mutable prefix_entries: [|bflip|::ControlOverrideEntry; 4] = [
+        make_entry(30u32, 3u32),
+        make_entry(10u32, 1u32),
+        make_entry(20u32, 2u32),
+        make_entry(5u32, 99u32)
+    ];
+    |bflip|::sort_control_overrides(@mutable prefix_entries[..], 3u64);
+    require_ok(prefix_entries[0u64].instruction_id == 10u32);
+    require_ok(prefix_entries[1u64].instruction_id == 20u32);
+    require_ok(prefix_entries[2u64].instruction_id == 30u32);
+    require_ok(prefix_entries[3u64].instruction_id == 5u32 && prefix_entries[3u64].alternatives.baseline.alternative_variant == 99u32);
+
+    machine make_entry(
+        inst_id: u32,
+        variant: u32
+    ) -> |bflip|::ControlOverrideEntry {
+        let base_alt: |bflip|::EncodedBranchAlternative = |bflip|::EncodedBranchAlternative {
+            alternative_family: |bflip|::FAMILY_CONDITIONAL_BRANCH_ZERO,
+            alternative_variant: variant,
+            field: |bflip|::FIELD_RELATIVE8,
+            byte_length: 2u8,
+            bytes: [0x74u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+        };
+        |bflip|::ControlOverrideEntry {
+            instruction_id: inst_id,
+            alternatives: |bflip|::EncodedControlAlternatives {
+                baseline: base_alt,
+                has_widened: false,
+                widened: base_alt,
+                has_shortened: false,
+                shortened: base_alt
+            }
+        }
+    }
+
+    machine fill_unsorted(
+        entries: @mutable [|bflip|::ControlOverrideEntry],
+        idx: u64
+    )
+        requires idx <= entries.length && entries.length == 48u64
+        terminates by entries.length - idx
+    {
+        transition idx < entries.length {
+            true -> {
+                // Reverse-interleaved unique instruction IDs: 1000..1047.
+                let perm: u64 = ((47u64 - idx) * 7u64 + 13u64) % 48u64;
+                let id: u32 = (1000u64 + perm) as u32;
+                let variant: u32 = (500u64 + perm) as u32;
+                entries[idx] = make_entry(id, variant);
+                fill_unsorted(entries, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine verify_sorted_and_lookup(
+        base_entries: @[|bflip|::ControlOverrideEntry],
+        overrides: @[|bflip|::ControlOverrideEntry],
+        idx: u64
+    )
+        requires idx <= overrides.length && overrides.length == 48u64
+        terminates by overrides.length - idx
+        crashes? Trap
+    {
+        transition idx < overrides.length {
+            true -> {
+                let expected_id: u32 = (1000u64 + idx) as u32;
+                let expected_variant: u32 = (500u64 + idx) as u32;
+                require_ok(overrides[idx].instruction_id == expected_id);
+                require_ok(overrides[idx].alternatives.baseline.alternative_variant == expected_variant);
+                let found: |bflip|::OptControlAlternatives = |bflip|::resolved_controls_get(base_entries, base_entries.length, overrides, 48u64, expected_id);
+                require_ok(found.some && found.alternatives.baseline.alternative_variant == expected_variant);
+                verify_sorted_and_lookup(base_entries, overrides, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+}

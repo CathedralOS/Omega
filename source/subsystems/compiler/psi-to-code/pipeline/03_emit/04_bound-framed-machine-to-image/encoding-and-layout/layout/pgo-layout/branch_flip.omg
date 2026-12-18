@@ -312,6 +312,8 @@ public machine invert_control_alternatives(
     }
 }
 
+const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
+
 // Sort control-alternative override entries by `instruction_id` in ascending order
 // (mirrors `ResolvedControls::with_overrides`).
 public machine sort_control_overrides(
@@ -321,49 +323,117 @@ public machine sort_control_overrides(
     requires override_count <= overrides.length
 {
     match override_count > 1u64 {
-        true -> sort_outer(overrides, override_count, 1u64),
+        true ->
+            match is_overrides_sorted(overrides, override_count, 1u64) {
+                true -> {},
+                false -> {
+                    heapify_overrides(overrides, override_count, override_count / 2u64);
+                    extract_overrides(overrides, override_count)
+                }
+            },
         _ -> {}
     }
 
-    machine sift_left(
-        entries: @mutable [ControlOverrideEntry],
-        cursor: u64
-    )
-        requires cursor < entries.length
-        terminates by cursor
+    machine is_overrides_sorted(
+        entries: @[ControlOverrideEntry],
+        count: u64,
+        index: u64
+    ) -> bool
+        requires count <= entries.length && index <= count
+        terminates by count - index
     {
-        transition cursor > 0u64 {
+        transition index < count {
             true -> {
-                let previous_index: u64 = cursor - 1u64;
-                let current_entry: ControlOverrideEntry = entries[cursor];
-                let previous_entry: ControlOverrideEntry = entries[previous_index];
-                transition current_entry.instruction_id < previous_entry.instruction_id {
+                transition index > 0u64 {
                     true -> {
-                        entries[previous_index] = current_entry;
-                        entries[cursor] = previous_entry;
-                        sift_left(entries, previous_index)
+                        transition entries[index - 1u64].instruction_id <= entries[index].instruction_id {
+                            true -> is_overrides_sorted(entries, count, index + 1u64),
+                            false -> false
+                        }
                     },
-                    _ -> {}
+                    false -> is_overrides_sorted(entries, count, index + 1u64)
                 }
             },
-            _ -> {}
+            false -> true
         }
     }
 
-    machine sort_outer(
+    machine sift_down_overrides(
+        entries: @mutable [ControlOverrideEntry],
+        root: u64,
+        heap_len: u64,
+        fuel: u64
+    )
+        requires heap_len <= entries.length && root < heap_len
+        terminates by fuel
+    {
+        transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+            true -> {
+                let doubled: u64 = root + root;
+                let left: u64 = doubled + 1u64;
+                transition left < heap_len {
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let largest: u64 = match right < heap_len {
+                            true ->
+                                match entries[right].instruction_id > entries[left].instruction_id {
+                                    true -> right,
+                                    false -> left
+                                },
+                            false -> left
+                        };
+                        transition entries[largest].instruction_id > entries[root].instruction_id {
+                            true -> {
+                                let tmp: ControlOverrideEntry = entries[root];
+                                entries[root] = entries[largest];
+                                entries[largest] = tmp;
+                                sift_down_overrides(entries, largest, heap_len, fuel - 1u64)
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine heapify_overrides(
         entries: @mutable [ControlOverrideEntry],
         count: u64,
-        position: u64
+        remaining: u64
     )
-        requires count <= entries.length && position <= count
-        terminates by count - position
+        requires count <= entries.length && remaining <= count
+        terminates by remaining
     {
-        transition position < count {
+        transition remaining > 0u64 {
             true -> {
-                sift_left(entries, position);
-                sort_outer(entries, count, position + 1u64)
+                let idx: u64 = remaining - 1u64;
+                sift_down_overrides(entries, idx, count, 64u64);
+                heapify_overrides(entries, count, idx)
             },
-            _ -> {}
+            false -> {}
+        }
+    }
+
+    machine extract_overrides(
+        entries: @mutable [ControlOverrideEntry],
+        end: u64
+    )
+        requires end <= entries.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let max_entry: ControlOverrideEntry = entries[0u64];
+                entries[0u64] = entries[last];
+                entries[last] = max_entry;
+                sift_down_overrides(entries, 0u64, last, 64u64);
+                extract_overrides(entries, last)
+            },
+            false -> {}
         }
     }
 }
