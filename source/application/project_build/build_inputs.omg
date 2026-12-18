@@ -247,7 +247,7 @@ public machine import_member(
     transition {
         inventory.count > inventory.entries.length || inventory.used > inventory.paths.length -> Member::Unsupported,
         inventory.count > 0 && !contains (@inventory.paths[..inventory.used], @inventory.entries[..inventory.count], @path[start..], 0) -> Member::Unsupported,
-        _ -> blocks? lookup(path, start, start, start)
+        _ -> blocks? implicit_member(path, start)
     }
 
     machine contains(
@@ -272,6 +272,20 @@ public machine import_member(
             }
         }
     }
+}
+
+// A dependency has its own implicit inventory. Its metadata walk still
+// checks every component below the selected package directory.
+public machine implicit_member(
+    path: @[u8],
+    start: u64
+) -> Member
+    requires start <= path.length
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    blocks? lookup(path, start, start, start)
 }
 
 // Walk each prefix with symlink_metadata. A non-directory cannot grant

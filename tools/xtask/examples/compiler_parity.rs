@@ -9,7 +9,8 @@ Four modes are supported:
   successor refusals, closed package graphs, bound `Application` runs, and
   Psi vs. native execution on trap/return call chains.
 - `--interchange <rust-cli> <hosted-cli>`: verifies `psi inspect` fingerprint
-  and artifact-byte parity, then publishes saved `.psi` artifacts from each
+  and artifact-byte parity, then publishes saved call chains and nested
+  package applications as `.psi` artifacts from each
   compiler and runs/compiles them through both compilers using only the
   artifact and its `--trusted-artifact` manifest ID.
 - `--supplied [--explicit-alias] <rust-cli> <hosted-cli>`: tests bundled
@@ -736,6 +737,14 @@ machine build(builder: @mutable BuildPlan) {{
             total += 1;
             failures += calls(&app, cli, "build.omg", false);
         }
+        for wrong in [false, true] {
+            for (index, cli) in compilers.iter().enumerate() {
+                let app = case.join(format!("import-{index}-{wrong}"));
+                write_nested_application(&case, &app, wrong);
+                total += 1;
+                failures += calls(&app, cli, "build.omg", wrong);
+            }
+        }
         println!("{}/{total} closed package checks passed", total - failures);
         failures
     }
@@ -1048,6 +1057,34 @@ public machine start() crashes? Trap {
         .unwrap();
     }
 
+    // Only left registered leaf. Both own main.omg, and leaf's relative
+    // helper.omg must not resolve to the client's file of the same name.
+    fn write_nested_application(case: &Path, app: &Path, wrong: bool) {
+        fs::create_dir(app).unwrap();
+        write_bound_application(app, false, &["left"]);
+        fs::write(
+            app.join("helper.omg"),
+            "use {left}/main.omg;\npublic machine one() -> u64 { |main|::value() }",
+        )
+        .unwrap();
+        fs::write(
+            case.join("left/main.omg"),
+            "use {leaf}/main.omg as nested;\npublic machine value() -> u64 { |nested|::value() }",
+        )
+        .unwrap();
+        fs::write(
+            case.join("leaf/main.omg"),
+            "use helper.omg;\npublic machine value() -> u64 { |helper|::one() }",
+        )
+        .unwrap();
+        let value = if wrong { 2 } else { 1 };
+        fs::write(
+            case.join("leaf/helper.omg"),
+            format!("public machine one() -> u64 {{ {value}u64 }}"),
+        )
+        .unwrap();
+    }
+
     fn calls(dir: &Path, cli: &Path, source: &str, wrong: bool) -> usize {
         let psi = run(dir, cli, &["run", source]);
         let build = run(
@@ -1187,7 +1224,13 @@ public machine start() crashes? Trap {
         failures
     }
 
-    fn interchange(dir: &Path, producer: &Path, compilers: &[PathBuf], wrong: bool) -> usize {
+    fn interchange(
+        dir: &Path,
+        source: &str,
+        producer: &Path,
+        compilers: &[PathBuf],
+        wrong: bool,
+    ) -> usize {
         let emitted = run(
             dir,
             producer,
@@ -1197,7 +1240,7 @@ public machine start() crashes? Trap {
                 "linux_x86_64",
                 "--emit-psi",
                 "chain.psi",
-                "chain.omg",
+                source,
             ],
         );
         let stdout = String::from_utf8_lossy(&emitted.stdout);
@@ -1414,7 +1457,7 @@ public machine start() crashes? Trap {
                 fs::create_dir(&case).unwrap();
                 write_chain(&case, depth, wrong);
                 if saved {
-                    failures += interchange(&case, cli, &args, wrong);
+                    failures += interchange(&case, "chain.omg", cli, &args, wrong);
                     publications += 1;
                 } else {
                     failures += calls(&case, cli, "chain.omg", wrong);
@@ -1423,6 +1466,24 @@ public machine start() crashes? Trap {
             }
         }
         if saved {
+            // Readers receive only the sealed application. No source or
+            // dependency paths are supplied to either execution mode.
+            for wrong in [false, true] {
+                let case = dir.join(format!("nested-{wrong}"));
+                for (name, deps) in [("left", &["leaf"][..]), ("leaf", &[][..])] {
+                    let package = case.join(name);
+                    fs::create_dir_all(&package).unwrap();
+                    fs::write(
+                        package.join("build.omg"),
+                        build_source("Package", name, deps, None),
+                    )
+                    .unwrap();
+                }
+                let app = case.join("client");
+                write_nested_application(&case, &app, wrong);
+                failures += interchange(&app, "build.omg", cli, &args, wrong);
+                publications += 1;
+            }
             // A call with a proved argument must preserve the requirement
             // and its obligation when the reader has only the artifact.
             for wrong in [false, true] {
@@ -1442,7 +1503,7 @@ machine main() crashes? Trap {{
                     ),
                 )
                 .unwrap();
-                failures += interchange(&case, cli, &args, wrong);
+                failures += interchange(&case, "chain.omg", cli, &args, wrong);
                 publications += 1;
             }
             continue;

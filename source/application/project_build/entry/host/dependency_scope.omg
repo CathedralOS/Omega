@@ -36,7 +36,6 @@ public data Stack {
     depth: u64;
     frames: [Frame; |acquisition|::MAX_CLOSURE_DEPTH];
     completed: |checked|::Table;
-    packages: |closure|::Closure;
     count: u64;
     rows: [Row; |publish|::CANONICAL_MAX_STRUCT_OPS];
     used: u64;
@@ -44,9 +43,10 @@ public data Stack {
 }
 
 public machine reset(
-    stack: @mutable Stack
+    stack: @mutable Stack,
+    packages: @mutable |closure|::Closure
 ) {
-    |closure|::reset(@mutable stack.packages);
+    |closure|::reset(packages);
     |checked|::reset(@mutable stack.completed);
     stack.depth = 0;
     stack.count = 0;
@@ -251,6 +251,7 @@ public data Return [copy] {
 // the caller to consume the held acquisition cursor. Pop only on success.
 public machine leave(
     stack: @mutable Stack,
+    packages: @mutable |closure|::Closure,
     issuer: @mutable |requests|::Host,
     siblings: @mutable |children|::Workspace,
     product: @mutable [u8]
@@ -273,9 +274,9 @@ public machine leave(
                     // issued registration bytes. Own the edges before either.
                     let root: u64 = frame.directory.offset;
                     match base <= stack.used && stack.used <= stack.text.length && root < base && frame.directory.length == base - root {
-                        true -> |closure|::retain(@mutable stack.packages, @stack.text[base..stack.used], @stack.text[root..base], issuer, siblings),
+                        true -> |closure|::retain(packages, @stack.text[base..stack.used], @stack.text[root..base], issuer, siblings),
                         false -> {
-                            stack.packages.status = |closure|::Status::Invalid;
+                            packages.status = |closure|::Status::Invalid;
                         }
                     };
                     |children|::reset(siblings);

@@ -98,6 +98,7 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/build_execution/build-observations" })
     );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/source/anonymous-owner" }));
     _ = Build::dependency(

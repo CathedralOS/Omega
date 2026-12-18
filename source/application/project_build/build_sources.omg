@@ -1,3 +1,4 @@
+use {build_entry}/host/package_closure.omg as packages;
 use {build_entry}/host/bundled_entry.omg as entered;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {build_entry}/build_entry.omg as entry;
@@ -58,6 +59,9 @@ data RootInput {
 }
 
 public data Workspace {
+    // Only a registered Product capture can read this snapshot. Ordinary
+    // source and Build callers never inherit the previous target's grants.
+    packages: |packages|::Closure;
     child: bool;
     selected: |execution|::BuildMachineSelectResult;
     entered_machine: |execution|::TypedMachineCandidate;
@@ -99,19 +103,42 @@ machine copy_into(
     }
 }
 
+// Registered sources are available only to an ordinary bound Product.
+// A frozen successor never obtains new filesystem grants.
 public data Origin<'stage> [copy] {
     case Build;
     case Product;
-    case Bound(inputs: @'stage Workspace, frozen: bool, author: |custody|::SourceFile);
+    case Bound(inputs: @'stage Workspace, frozen: bool, registered: bool, author: |custody|::SourceFile);
 }
 
-// Capture the Build author once. Only the file reader needs access to
-// the borrowed workspace. Product assembly uses the copied owner.
 public machine bound<'stage>(
     inputs: @'stage Workspace,
     frozen: bool
 ) -> Origin<'stage> {
-    Origin::Bound { inputs: inputs, frozen: frozen, author: inputs.files[0] }
+    Origin::Bound {
+        inputs: inputs,
+        frozen: frozen,
+        registered: false,
+        author: inputs.files[0]
+    }
+}
+
+machine has_packages<'stage>(
+    origin: Origin<'stage>
+) -> bool {
+    match origin {
+        Origin::Bound { registered, frozen,.. } -> registered && !frozen,
+        _ -> false
+    }
+}
+
+machine owner_file<'stage>(
+    origin: Origin<'stage>
+) -> |custody|::SourceFile {
+    match origin {
+        Origin::Bound { author,.. } -> author,
+        _ -> |custody|::SourceFile { .. }
+    }
 }
 
 public machine retain<'stage>(
@@ -148,7 +175,7 @@ public machine retain<'stage>(
         source.length == 0 || source.length > workspace.pool.length -> |batch|::BatchResult::InvalidSource,
         product && !|local_sources|::begin(logical_path, @mutable workspace.requests) -> |batch|::BatchResult::InvalidSource,
         !product && !scan_literals(source, parsed, 1, @mutable workspace.successors.reservations, 0) -> |batch|::BatchResult::PageCapacity,
-        !page_imports(source, @parsed.roots, 0, 1, product, @mutable workspace.requests, 0) -> |batch|::BatchResult::InvalidSource,
+        !page_imports(source, @parsed.roots, 0, 1, origin, @workspace.packages, @mutable workspace.requests, 0) -> |batch|::BatchResult::InvalidSource,
         _ -> {
             copy_into(@mutable workspace.pool[..], source, 0);
             workspace.source_length = source.length;
@@ -205,10 +232,10 @@ machine discover<'stage>(
         workspace.captured.used == 0 || cursor > limit -> |batch|::BatchResult::InvalidSource,
         cursor == limit -> |batch|::BatchResult::Complete { count: first },
         end > workspace.files.length || limit > workspace.captured.files.length -> |batch|::BatchResult::PageCapacity,
-        !blocks? read(origin, @workspace.requests, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.captured, cursor) ->
+        !blocks? read(origin, @workspace.packages, @workspace.requests, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.captured, cursor) ->
             |batch|::BatchResult::InvalidSource,
         _ -> {
-            let parsed: |batch|::BatchResult = admit_pages(workspace, cursor, limit, first, end);
+            let parsed: |batch|::BatchResult = admit_pages(origin, workspace, cursor, limit, first, end);
             transition parsed {
                 |batch|::BatchResult::Complete { .. } -> blocks? discover(origin, prefix, inventory, workspace, limit),
                 _ -> parsed
@@ -219,6 +246,7 @@ machine discover<'stage>(
 
 public machine read<'stage>(
     origin: Origin<'stage>,
+    graph: @|packages|::Closure,
     imports: @|authored|::EntryImports,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
@@ -235,8 +263,7 @@ public machine read<'stage>(
 {
     transition {
         slot == imports.local_count -> true,
-        slot >= captured.files.length || slot >= imports.local_paths.length || slot >= imports.owners.length || imports.owners[slot] != 0 || captured.used > pool.length ->
-            false,
+        slot >= captured.files.length || slot >= imports.local_paths.length || slot >= imports.owners.length || captured.used > pool.length -> false,
         _ -> {
             let path: |custody|::TextSpan = imports.local_paths[slot];
             let first: u64 = path.start;
@@ -245,23 +272,27 @@ public machine read<'stage>(
                 first >= end || end > imports.used || end > imports.paths.length || end - first != path.len -> false,
                 _ -> {
                     let name: @[u8] = @imports.paths[first..end];
+                    let owner: u64 = imports.owners[slot];
                     let stored: bool = match origin {
-                        Origin::Bound { inputs, frozen,.. } -> blocks? bound_file(inputs, frozen, name, inventory, prefix, pool, captured, slot),
-                        _ -> blocks? |local|::read_file(inventory, prefix, name, pool, captured, slot) in |local|::Stored::Present
+                        Origin::Bound { inputs, frozen, registered,.. } ->
+                            match owner == 0 {
+                                true -> blocks? bound_file(inputs, frozen, name, inventory, prefix, pool, captured, slot),
+                                false -> registered && !frozen && blocks? |local|::read_member(graph, owner, name, pool, captured, slot)
+                            },
+                        _ -> owner == 0 && blocks? |local|::read_file(inventory, prefix, name, pool, captured, slot) in |local|::Stored::Present
                     };
                     transition stored {
                         false -> false,
                         true -> {
-                            // Only an authorized read can add a Product member.
-                            // The Build owns it even when its bytes were frozen.
-                            match origin {
-                                Origin::Bound { author,.. } -> {
+                            match owner == 0 && origin in Origin::Bound {
+                                true -> {
+                                    let author: |custody|::SourceFile = owner_file(origin);
                                     captured.files[slot].has_package_identity = author.has_package_identity;
                                     captured.files[slot].package_identity = author.package_identity;
                                 },
-                                _ -> {}
+                                false -> {}
                             };
-                            blocks? read(origin, imports, inventory, prefix, pool, captured, slot + 1)
+                            blocks? read(origin, graph, imports, inventory, prefix, pool, captured, slot + 1)
                         }
                     }
                 }
@@ -333,7 +364,8 @@ machine reuse_member(
 
 // Use the same page IDs, prelude and authored import selection for the
 // root and each successor. Only the original read may grow the capture.
-machine admit_pages(
+machine admit_pages<'stage>(
+    origin: Origin<'stage>,
     workspace: @mutable Workspace,
     cursor: u64,
     limit: u64,
@@ -359,7 +391,7 @@ machine admit_pages(
             let start: u64 = base +| cursor;
             transition {
                 !(parsed in |batch|::BatchResult::Complete) -> parsed,
-                start > end || !scan_pages(workspace, start, end) -> |batch|::BatchResult::InvalidSource,
+                start > end || !scan_pages(origin, workspace, start, end) -> |batch|::BatchResult::InvalidSource,
                 _ -> parsed
             }
         }
@@ -677,7 +709,8 @@ machine parse_retained<'source, 'catalog>(
             let result: |syntax|::ParseResult = |syntax|::parse_text(@workspace.pool[..length], parsed);
             transition {
                 !(result in |syntax|::ParseResult::Complete) -> |batch|::BatchResult::Refused { source_id: 0, error: result },
-                !page_imports(@workspace.pool[..length], @parsed.roots, 0, 1, false, @mutable workspace.requests, 0) -> |batch|::BatchResult::InvalidSource,
+                !page_imports(@workspace.pool[..length], @parsed.roots, 0, 1, Origin::Build, @workspace.packages, @mutable workspace.requests, 0) ->
+                    |batch|::BatchResult::InvalidSource,
                 _ -> {
                     workspace.captured.used = match workspace.requests.local_count == 0 {
                         true -> length,
@@ -714,7 +747,7 @@ machine discover_retained<'source, 'catalog>(
         !load_retained(@workspace.requests, @workspace.successors, origin, @mutable workspace.pool[..], @mutable workspace.captured, cursor) ->
             |batch|::BatchResult::InvalidSource,
         _ -> {
-            let parsed: |batch|::BatchResult = admit_pages(workspace, cursor, limit, first, end);
+            let parsed: |batch|::BatchResult = admit_pages(Origin::Build, workspace, cursor, limit, first, end);
             transition parsed {
                 |batch|::BatchResult::Complete { .. } -> discover_retained(workspace, origin, limit),
                 _ -> parsed
@@ -768,7 +801,8 @@ machine load_retained<'source, 'catalog>(
     }
 }
 
-public machine scan_pages(
+public machine scan_pages<'stage>(
+    origin: Origin<'stage>,
     workspace: @mutable Workspace,
     index: u64,
     end: u64
@@ -784,28 +818,30 @@ public machine scan_pages(
             let start: u64 = body.start;
             transition {
                 start > workspace.pool.length || body.len > workspace.pool.length - start -> false,
-                !page_imports(@workspace.pool[start..start + body.len], @workspace.additional[index - 1].parsed.roots, index, (index + 1) as u32, workspace.captured.product, @mutable workspace.requests, 0) ->
+                !page_imports(@workspace.pool[start..start + body.len], @workspace.additional[index - 1].parsed.roots, index, (index + 1) as u32, origin, @workspace.packages, @mutable workspace.requests, 0) ->
                     false,
                 !workspace.captured.product && !workspace.child && workspace.successor_name.len == 0 && !scan_literals(@workspace.pool[start..start + body.len], @workspace.additional[index - 1].parsed, (index + 1) as u32, @mutable workspace.successors.reservations, 0) ->
                     false,
-                _ -> scan_pages(workspace, index + 1, end)
+                _ -> scan_pages(origin, workspace, index + 1, end)
             }
         }
     }
 }
 
-public machine page_imports(
+public machine page_imports<'stage>(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     source_id: u64,
     generation: u32,
-    product: bool,
+    origin: Origin<'stage>,
+    graph: @|packages|::Closure,
     imports: @mutable |authored|::EntryImports,
     i: u64
 ) -> bool
     requires i <= |authored|::IMPORT_CAPACITY
     terminates by |authored|::IMPORT_CAPACITY - i
 {
+    let product: bool = !(origin in Origin::Build);
     transition {
         i == roots.import_count -> true,
         i >= |authored|::IMPORT_CAPACITY || i >= roots.imports.length || (roots.used as u64) > roots.members.length -> false,
@@ -820,12 +856,34 @@ public machine page_imports(
                     let end: u64 = begin +| count;
                     transition {
                         begin >= end || end > roots.members.length || end >(roots.used as u64) || end - begin != count -> false,
-                        product && roots.imports[i].qualifiers.count == 0 -> page_imports(source, roots, source_id, generation, product, imports, i + 1),
-                        product && !|local_sources|::request(source, source_id, generation, roots.imports[i].root, @roots.members[begin..end], i, imports) ->
+                        product && roots.imports[i].qualifiers.count == 0 -> page_imports(source, roots, source_id, generation, origin, graph, imports, i + 1),
+                        product -> {
+                            let selected: bool = match has_packages(origin) {
+                                true ->
+                                    |packages|::readable(graph) && graph.count <= graph.packages.length && graph.length <= graph.edges.length
+                                        && graph.used <= graph.aliases.length && |authored|::select_import(
+                                        source,
+                                        source_id,
+                                        generation,
+                                        roots.imports[i].root,
+                                        @roots.members[begin..end],
+                                        i,
+                                        imports,
+                                        |authored|::Scope::Product { root: graph.root },
+                                        @graph.packages[..graph.count],
+                                        @graph.edges[..graph.length],
+                                        @graph.aliases[..graph.used]
+                                    ),
+                                false -> |local_sources|::request(source, source_id, generation, roots.imports[i].root, @roots.members[begin..end], i, imports)
+                            };
+                            transition selected {
+                                false -> false,
+                                true -> page_imports(source, roots, source_id, generation, origin, graph, imports, i + 1)
+                            }
+                        },
+                        (imports.capture_only || !|qualifiers|::product_only(@roots.qualifiers, roots.imports[i], generation)) && !|authored|::request(source, source_id, generation, roots.imports[i].root, @roots.members[begin..end], i, imports) ->
                             false,
-                        !product && (imports.capture_only || !|qualifiers|::product_only(@roots.qualifiers, roots.imports[i], generation)) && !|authored|::request(source, source_id, generation, roots.imports[i].root, @roots.members[begin..end], i, imports) ->
-                            false,
-                        _ -> page_imports(source, roots, source_id, generation, product, imports, i + 1)
+                        _ -> page_imports(source, roots, source_id, generation, origin, graph, imports, i + 1)
                     }
                 }
             }
@@ -923,7 +981,7 @@ machine capture_successors(
                     };
                     let ok: bool = match result {
                         |local|::Stored::Capacity -> false,
-                        |local|::Stored::Present -> scan_successor(@mutable workspace.successors, @mutable workspace.successor_page, slot),
+                        |local|::Stored::Present -> scan_successor(@workspace.packages, @mutable workspace.successors, @mutable workspace.successor_page, slot),
                         _ -> {
                             workspace.successors.captured.files[slot] = |custody|::SourceFile { .. };
                             true
@@ -977,6 +1035,7 @@ machine capture_file(
 }
 
 machine scan_successor(
+    graph: @|packages|::Closure,
     future: @mutable Successors,
     page: @mutable |syntax|::ParsedText,
     slot: u64
@@ -996,13 +1055,8 @@ machine scan_successor(
                     let generation: u32 = (slot + 1) as u32;
                     transition |syntax|::parse_page(source, slot as u32, generation, true, page) {
                         |syntax|::ParseResult::Complete ->
-                            page_imports(source, @page.roots, slot, generation, false, @mutable future.reservations.requests, 0) && scan_literals(
-                                source,
-                                page,
-                                generation,
-                                @mutable future.reservations,
-                                0
-                            ),
+                            page_imports(source, @page.roots, slot, generation, Origin::Build, graph, @mutable future.reservations.requests, 0)
+                                && scan_literals(source, page, generation, @mutable future.reservations, 0),
                         _ -> true
                     }
                 }
@@ -1082,7 +1136,7 @@ public machine parse_supplied(
                 mutable imports: |authored|::EntryImports;
                 transition {
                     limit > workspace.pool.length || start > limit || size > limit - start -> |prelude|::PRELUDE_INVALID_SOURCE,
-                    !page_imports(@workspace.pool[start..start + size], @workspace.additional[id - 1].parsed.roots, id, (id + 1) as u32, false, @mutable imports, 0) ->
+                    !page_imports(@workspace.pool[start..start + size], @workspace.additional[id - 1].parsed.roots, id, (id + 1) as u32, Origin::Build, @workspace.packages, @mutable imports, 0) ->
                         |prelude|::PRELUDE_INVALID_SOURCE,
                     _ -> {
                         let status: u8 = |prelude|::retain_supplied_core(file, @imports, selection, prepared);
@@ -1152,10 +1206,7 @@ machine prepare_product<'stage>(
         _ -> {
             let used: u64 = offset + logical_path.length;
             copy_into(@mutable workspace.pool[offset..used], logical_path, 0);
-            let author: |custody|::SourceFile = match origin {
-                Origin::Bound { author,.. } -> author,
-                _ -> |custody|::SourceFile { .. }
-            };
+            let author: |custody|::SourceFile = owner_file(origin);
             workspace.files[0] = |custody|::SourceFile {
                 has_package_identity: author.has_package_identity,
                 package_identity: author.package_identity,
@@ -1169,19 +1220,34 @@ machine prepare_product<'stage>(
             // The capture loop parsed all local files. Only the installed
             // suffix is new, including imports of other core declarations.
             mutable prepared: |prelude|::PreparedSources;
+            let graph: @|packages|::Closure = @workspace.packages;
             let assembled: bool = match {
-                count == 1 && origin in Origin::Bound ->
+                count == 1 && origin in Origin::Bound && !has_packages(origin) ->
                     |local_sources|::assemble_member(@workspace.requests, @mutable workspace.files[..], @mutable workspace.pool[..], used, @mutable prepared),
                 author.has_package_identity ->
-                    |local_sources|::assemble_package(
-                        author.package_identity,
-                        @workspace.requests,
-                        @mutable workspace.files[..],
-                        count,
-                        @mutable workspace.pool[..],
-                        used,
-                        @mutable prepared
-                    ),
+                    match has_packages(origin) {
+                        true ->
+                            |packages|::readable(graph) && graph.count <= graph.packages.length && |local_sources|::assemble_product(
+                                author.package_identity,
+                                @graph.packages[..graph.count],
+                                @workspace.requests,
+                                @mutable workspace.files[..],
+                                count,
+                                @mutable workspace.pool[..],
+                                used,
+                                @mutable prepared
+                            ),
+                        false ->
+                            |local_sources|::assemble_package(
+                                author.package_identity,
+                                @workspace.requests,
+                                @mutable workspace.files[..],
+                                count,
+                                @mutable workspace.pool[..],
+                                used,
+                                @mutable prepared
+                            )
+                    },
                 _ -> |local_sources|::assemble(@workspace.requests, @mutable workspace.files[..], count, @mutable workspace.pool[..], used, @mutable prepared)
             };
             transition {

@@ -162,8 +162,8 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
         @mutable buffers.work
     ) in |children|::Result::Retained);
     mutable product_name: [u8; 6];
-    check(|descent|::leave(@mutable buffers.stack, @mutable buffers.host, @mutable buffers.work, @mutable product_name[..]) in |descent|::Return::Joined);
-    check(buffers.stack.packages.length == 1 && buffers.stack.packages.count == 2);
+    check(|descent|::leave(@mutable buffers.stack, @mutable buffers.packages, @mutable buffers.host, @mutable buffers.work, @mutable product_name[..]) in |descent|::Return::Joined);
+    check(buffers.packages.length == 1 && buffers.packages.count == 2);
     check(|children|::retain_external(
         @buffers.host,
         0,
@@ -195,17 +195,30 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
     plan.product_name = |planner|::ManifestTextSpan { offset: 1, length: 3 };
     check(|codec|::patch_bytes(@mutable plan.normalized_pool[..], 0, "/app"));
     plan.normalized_pool_len = 4;
-    check(|closure|::finish_application(@mutable buffers.stack.packages, "/project", @buffers.host, @buffers.work, @mutable plan) in |closure|::Status::Closed);
-    check(!buffers.stack.packages.requires_admission);
+    check(|closure|::finish_application(@mutable buffers.packages, "/project", @buffers.host, @buffers.work, @mutable plan) in |closure|::Status::Closed);
+    check(!buffers.packages.requires_admission);
     let root: [u8; 32] = |identity|::package_key_identity_local_project("app", "/project");
     check(|views|::view_bytes_equal(@plan.root_package_digest.bytes[..], |views|::FieldSpan { offset: 0, length: 32 }, @root[..]));
     |children|::reset(@mutable buffers.work);
     check(|codec|::patch_bytes(@mutable buffers.host.text[..], 0, "broken"));
-    check(buffers.stack.packages.count == 3 && buffers.stack.packages.length == 2);
-    check(|views|::view_bytes_equal(@buffers.stack.packages.aliases[..], |views|::FieldSpan { offset: 0, length: 12 }, "clocksclocks"));
-    |descent|::reset(@mutable buffers.stack);
-    check(buffers.stack.packages.length == 0 && buffers.stack.packages.count == 0 && buffers.stack.packages.used == 0);
-    check(|closure|::validate(@mutable buffers.stack.packages, |graph|::DECL_APPLICATION) in |closure|::Status::Invalid);
+    check(buffers.packages.count == 3 && buffers.packages.length == 2);
+    check(|codec|::patch_bytes(@mutable buffers.work.names[..], 0, "overwritten child workspace"));
+    let timing: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: expected };
+    let source: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest {
+        bytes: |identity|::package_key_identity_local_project("source", "/project/lib/lib")
+    };
+    let parent: u64 = 1 +| |graph|::binary_search_package(@buffers.packages.packages[..3], @timing);
+    let nested: u64 = 1 +| |graph|::binary_search_package(@buffers.packages.packages[..3], @source);
+    check(|views|::view_bytes_equal(@buffers.packages.paths[..], |closure|::directory(@buffers.packages, parent), "/project/lib"));
+    check(|views|::view_bytes_equal(@buffers.packages.paths[..], |closure|::directory(@buffers.packages, nested), "/project/lib/lib"));
+    check(|closure|::directory(@buffers.packages, 0).length == 0 && |closure|::directory(@buffers.packages, 4).length == 0);
+    buffers.packages.requires_admission = true;
+    check(|closure|::directory(@buffers.packages, nested).length == 0);
+    check(|views|::view_bytes_equal(@buffers.packages.aliases[..], |views|::FieldSpan { offset: 0, length: 12 }, "clocksclocks"));
+    |descent|::reset(@mutable buffers.stack, @mutable buffers.packages);
+    check(buffers.packages.length == 0 && buffers.packages.count == 0 && buffers.packages.used == 0);
+    check(buffers.packages.extent == 0 && |closure|::directory(@buffers.packages, parent).length == 0);
+    check(|closure|::validate(@mutable buffers.packages, |graph|::DECL_APPLICATION) in |closure|::Status::Invalid);
 }
 
 public machine test_nested_admission_requests_survive_the_return_to_an_ordinary_issuer(
@@ -215,25 +228,25 @@ public machine test_nested_admission_requests_survive_the_return_to_an_ordinary_
     crashes? Trap
 {
     issue(@mutable buffers.host);
-    |closure|::reset(@mutable buffers.stack.packages);
+    |closure|::reset(@mutable buffers.packages);
     buffers.host.dependencies[0].source = |requests|::Source::Path;
     buffers.host.dependencies[0].deferred_count = 1;
-    |closure|::retain_requests(@mutable buffers.stack.packages, @buffers.host, false);
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
     buffers.host.dependencies[0].deferred_count = 0;
-    |closure|::retain_requests(@mutable buffers.stack.packages, @buffers.host, true);
-    check(buffers.stack.packages.requires_admission);
-    |closure|::reset(@mutable buffers.stack.packages);
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
+    check(buffers.packages.requires_admission);
+    |closure|::reset(@mutable buffers.packages);
     buffers.host.roots.issued = 1;
     buffers.host.roots.consumed = 1;
     buffers.host.roots.committed = 1;
-    |closure|::retain_requests(@mutable buffers.stack.packages, @buffers.host, true);
-    check(!buffers.stack.packages.requires_admission);
-    |closure|::retain_requests(@mutable buffers.stack.packages, @buffers.host, false);
-    check(buffers.stack.packages.requires_admission);
-    |closure|::reset(@mutable buffers.stack.packages);
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
+    check(!buffers.packages.requires_admission);
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+    |closure|::reset(@mutable buffers.packages);
     buffers.host.roots.provider_count = 1;
-    |closure|::retain_requests(@mutable buffers.stack.packages, @buffers.host, true);
-    check(buffers.stack.packages.requires_admission);
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
+    check(buffers.packages.requires_admission);
 }
 
 public machine test_successor_uses_the_normalized_dependency_alias_for_each_import(
