@@ -46,6 +46,18 @@ public machine binary_arithmetic_pos_add_into(
     |badl|::pos_add_into(nodes, left_root, right_root, next_slot, left_bits, right_bits, output_bits)
 }
 
+public machine binary_arithmetic_pos_add_carry_into(
+    nodes: @mutable [|bn|::BinPosNode],
+    left_root: u32,
+    right_root: u32,
+    next_slot: u64,
+    left_bits: @mutable [u8],
+    right_bits: @mutable [u8],
+    output_bits: @mutable [u8]
+) -> |badl|::BinPosOpResult {
+    |badl|::pos_add_carry_into(nodes, left_root, right_root, next_slot, left_bits, right_bits, output_bits)
+}
+
 public machine binary_arithmetic_pos_sub_nonneg_into(
     nodes: @mutable [|bn|::BinPosNode],
     greater_root: u32,
@@ -83,4 +95,13 @@ public machine binary_arithmetic_proof_shift_into(
     step_budget: u64
 ) -> u32 {
     |badl|::proof_shift_into(terms, state, root_handle, cutoff, shift_amount, work_stack, result_stack, step_budget)
+}
+
+public machine binary_arithmetic_proof_apply_slice(
+    terms: @mutable [|badl|::ProofTermNode],
+    state: @mutable |badl|::ProofArenaState,
+    head_term: u32,
+    arguments: @[u32]
+) -> u32 {
+    |badl|::proof_apply_slice(terms, state, head_term, arguments)
 }
