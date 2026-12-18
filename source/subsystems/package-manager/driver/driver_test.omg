@@ -2719,3 +2719,316 @@ public machine test_transaction_driver_end_to_end_and_refusals()
     require_condition(foot_out.ok);
     require_condition(|review_render|::bytes_eq(@footer_buf[0u64..foot_out.written], "\nPublished build.omg and omega.lock for 1 packages across 2 targets."));
 }
+
+machine fill_12_lru_entries(
+    entries: @mutable [|artifact_store|::LruEntry],
+    entry_cursor: u64,
+    entry_count: u64
+)
+    requires entry_count == 12u64 && entries.length >= 12u64 && entry_cursor <= entry_count
+    terminates by entry_count - entry_cursor
+{
+    transition (entry_cursor < entry_count) {
+        false -> {},
+        true -> {
+            entries[entry_cursor] = |artifact_store|::LruEntry {
+                mtime_secs: 100u64 + entry_cursor * 10u64,
+                name_id: entry_cursor + 1u64,
+                byte_len: 1000u64,
+                is_stage: false,
+                is_symlink: false,
+                is_regular_file: true,
+                is_protected: entry_cursor == 0u64
+            };
+            fill_12_lru_entries(entries, entry_cursor + 1u64, entry_count)
+        }
+    }
+}
+
+machine fill_20_product_occurrences(
+    occurrences: @mutable [|host_packages|::ReviewedOccurrenceRow],
+    occ_cursor: u64,
+    occ_count: u64
+)
+    requires occ_count == 20u64 && occurrences.length >= 20u64 && occ_cursor <= occ_count
+    terminates by occ_count - occ_cursor
+{
+    transition (occ_cursor < occ_count) {
+        false -> {},
+        true -> {
+            occurrences[occ_cursor] = |host_packages|::ReviewedOccurrenceRow {
+                is_product_purpose: true,
+                package_identity: 10u64 + occ_cursor,
+                native_binding_count: match occ_cursor == 0u64 {
+                    true -> 1u64,
+                    false -> 0u64
+                },
+                semantic_grant_start: 0u64,
+                semantic_grant_count: match occ_cursor == 0u64 {
+                    true -> 1u64,
+                    false -> 0u64
+                }
+            };
+            fill_20_product_occurrences(occurrences, occ_cursor + 1u64, occ_count)
+        }
+    }
+}
+
+machine fill_10_build_sections(
+    sections: @mutable [|build_grants|::SectionOriginMatch],
+    sec_cursor: u64,
+    sec_count: u64
+)
+    requires sec_count == 10u64 && sections.length >= 10u64 && sec_cursor <= sec_count
+    terminates by sec_count - sec_cursor
+{
+    transition (sec_cursor < sec_count) {
+        false -> {},
+        true -> {
+            sections[sec_cursor] = |build_grants|::SectionOriginMatch {
+                match_count: 1u64,
+                package_name_id: 100u64,
+                has_occurrence: true,
+                accepted_row_mask: 3u64
+            };
+            fill_10_build_sections(sections, sec_cursor + 1u64, sec_count)
+        }
+    }
+}
+
+machine fill_20_resume_keys(
+    keys: @mutable [u64],
+    key_cursor: u64,
+    key_count: u64
+)
+    requires key_count == 20u64 && keys.length >= 20u64 && key_cursor <= key_count
+    terminates by key_count - key_cursor
+{
+    transition (key_cursor < key_count) {
+        false -> {},
+        true -> {
+            keys[key_cursor] = 100u64 + key_cursor * 10u64;
+            fill_20_resume_keys(keys, key_cursor + 1u64, key_count)
+        }
+    }
+}
+
+machine fill_12_review_rows(
+    rows: @mutable [|txn_state|::TargetReviewRow],
+    row_cursor: u64,
+    row_count: u64
+)
+    requires row_count == 12u64 && rows.length >= 12u64 && row_cursor <= row_count
+    terminates by row_count - row_cursor
+{
+    transition (row_cursor < row_count) {
+        false -> {},
+        true -> {
+            rows[row_cursor] = |txn_state|::TargetReviewRow {
+                rendered_bytes: 128u64,
+                disk_present: true,
+                disk_bytes: 128u64,
+                recovery_outcome: |txn_state|::RECOVER_ALL_ACCEPTED
+            };
+            fill_12_review_rows(rows, row_cursor + 1u64, row_count)
+        }
+    }
+}
+
+public machine test_driver_policy_and_publication_unbounded_with_scratch()
+    satisfies PackageManagerDriverTests::run
+    crashes? Trap
+{
+    // 1. evaluate_cache_custody_policy_with_scratch handles 12 LRU entries (past legacy 8-entry cap).
+    let valid_identity: |cache_locks|::FileIdentity = |cache_locks|::FileIdentity { volume: 7u64, inode: 42u64, valid: true };
+    mutable clean_acl: [u64; 8];
+    let cache_input: |cache_policy|::CacheCustodyPolicyInput = |cache_policy|::CacheCustodyPolicyInput {
+        is_unix: true,
+        ancestor_is_symlink: false,
+        ancestor_is_dir: true,
+        ancestor_uid: 1000u64,
+        effective_uid: 1000u64,
+        ancestor_mode: 493u64,
+        private_dir_is_dir: true,
+        private_dir_identity_matches: true,
+        private_dir_mode: 448u64,
+        lock_is_symlink: false,
+        lock_is_regular_file: true,
+        lock_handle_is_file: true,
+        lock_handle_identity: valid_identity,
+        lock_path_identity: valid_identity,
+        lock_owner_uid: 1000u64,
+        lock_mode: 384u64,
+        has_extended_acl: false,
+        acl_tags: clean_acl,
+        acl_tag_count: 0u64,
+        parent_identity_matches: true,
+        observed_entries: 12u64,
+        pending_entries: 2u64,
+        has_storage_override: true,
+        override_absolute: true,
+        has_storage_fallback: true,
+        fallback_absolute: true,
+        artifact_exists: true,
+        artifact_is_symlink: false,
+        artifact_is_regular_file: true,
+        artifact_declared_bytes: 512u64,
+        artifact_read_bytes: 512u64,
+        artifact_max_bytes: 4096u64
+    };
+    mutable lru_entries: [|artifact_store|::LruEntry; 12];
+    mutable lru_candidates: [|artifact_store|::LruCandidate; 12];
+    mutable lru_evicted: [bool; 12];
+    fill_12_lru_entries(@mutable lru_entries[..], 0u64, 12u64);
+    // Total 12,000 bytes > 10,000 max -> target 7,500 (3/4) -> evicts 5 oldest unprotected (indices 1..5).
+    let cache_ok: |cache_policy|::CacheCustodyPolicySummary = |cache_policy|::evaluate_cache_custody_policy_with_scratch(
+        "source-v2-abcd",
+        @cache_input,
+        @lru_entries[..],
+        12u64,
+        10000u64,
+        @mutable lru_candidates[..],
+        @mutable lru_evicted[..]
+    );
+    require_condition(cache_ok.status == |cache_policy|::CACHE_POLICY_OK);
+    require_condition(cache_ok.eviction_count == 5u64 && cache_ok.evicted_bytes == 5000u64);
+    require_condition(!lru_evicted[0u64] && lru_evicted[1u64] && lru_evicted[5u64] && !lru_evicted[6u64]);
+
+    // Undersized candidate scratch fails closed with CACHE_POLICY_EVICTION_PLAN_INVALID.
+    let cache_short: |cache_policy|::CacheCustodyPolicySummary = |cache_policy|::evaluate_cache_custody_policy_with_scratch(
+        "source-v2-abcd",
+        @cache_input,
+        @lru_entries[..],
+        12u64,
+        10000u64,
+        @mutable lru_candidates[0u64..11u64],
+        @mutable lru_evicted[..]
+    );
+    require_condition(cache_short.status == |cache_policy|::CACHE_POLICY_EVICTION_PLAN_INVALID);
+
+    // 2. evaluate_host_and_build_audit_policy_with_scratch handles 20 product packages and 10 build sections
+    //    (exceeding legacy 16-package and 8-deployment caps).
+    let expected_pin_hex: @[u8] = "1111111111111111111111111111111111111111111111111111111111111111";
+    let expected_pin_digest: [u8; 32] = filled_digest32(17u8);
+    mutable occurrences: [|host_packages|::ReviewedOccurrenceRow; 20];
+    fill_20_product_occurrences(@mutable occurrences[..], 0u64, 20u64);
+    let grants: [|host_packages|::SemanticGrantRow; 1] = [|host_packages|::SemanticGrantRow { package_identity: 29u64, semantic_role: 5u64 }];
+    mutable build_sections: [|build_grants|::SectionOriginMatch; 10];
+    fill_10_build_sections(@mutable build_sections[..], 0u64, 10u64);
+    mutable prod_scratch: [u64; 20];
+    mutable roles_scratch: [u64; 20];
+    mutable dep_masks_scratch: [u64; 10];
+    let audit_ok: |cache_policy|::HostAndBuildAuditPolicySummary = |cache_policy|::evaluate_host_and_build_audit_policy_with_scratch(
+        true,
+        expected_pin_hex,
+        512u64,
+        4096u64,
+        @expected_pin_digest,
+        true,
+        true,
+        |host_packages|::ROOT_ROLE_APPLICATION,
+        10u64,
+        @occurrences[..],
+        @grants[..],
+        @build_sections[..],
+        false,
+        2u64,
+        "decision build 1111111111111111111111111111111111111111111111111111111111111111 accept\n",
+        "decision build 1111111111111111111111111111111111111111111111111111111111111111 accept",
+        @expected_pin_digest,
+        @mutable prod_scratch[..],
+        @mutable roles_scratch[..],
+        @mutable dep_masks_scratch[..]
+    );
+    require_condition(audit_ok.host_providers_status == |host_packages|::PROVIDER_STATUS_OK);
+    require_condition(audit_ok.product_package_count == 20u64 && audit_ok.root_grant_count == 1u64);
+    require_condition(audit_ok.build_grants_selected && audit_ok.build_request_admitted);
+
+    // Undersized deployment mask slice fails closed on build grant selection.
+    let audit_short_dep: |cache_policy|::HostAndBuildAuditPolicySummary = |cache_policy|::evaluate_host_and_build_audit_policy_with_scratch(
+        true,
+        expected_pin_hex,
+        512u64,
+        4096u64,
+        @expected_pin_digest,
+        true,
+        true,
+        |host_packages|::ROOT_ROLE_APPLICATION,
+        10u64,
+        @occurrences[..],
+        @grants[..],
+        @build_sections[..],
+        false,
+        2u64,
+        "decision build 1111111111111111111111111111111111111111111111111111111111111111 accept\n",
+        "decision build 1111111111111111111111111111111111111111111111111111111111111111 accept",
+        @expected_pin_digest,
+        @mutable prod_scratch[..],
+        @mutable roles_scratch[..],
+        @mutable dep_masks_scratch[0u64..9u64]
+    );
+    require_condition(!audit_short_dep.build_grants_selected && !audit_short_dep.build_request_admitted);
+
+    // 3. plan_publication_transaction_with_scratch handles 20 matched resume keys and 12 review rows
+    //    (exceeding legacy 16-key and 8-row caps).
+    let ordered_targets: [u64; 2] = [4u64, 15u64];
+    mutable wide_keys: [u64; 20];
+    fill_20_resume_keys(@mutable wide_keys[..], 0u64, 20u64);
+    mutable wide_review_rows: [|txn_state|::TargetReviewRow; 12];
+    fill_12_review_rows(@mutable wide_review_rows[..], 0u64, 12u64);
+    let old_source_input: |txn_state|::OldSourceRecoveryInput = |txn_state|::OldSourceRecoveryInput {
+        candidate_matches_resolution: true,
+        candidate_matches_navigation: true,
+        resolution_kind: |txn_state|::RES_LOCAL,
+        local_cache_hit: false,
+        has_git_edge: false,
+        recovered_matches_expected: true
+    };
+    mutable matched_scratch: [u64; 20];
+    let wide_plan: |publication_lifecycle|::PublicationPlanSummary = |publication_lifecycle|::plan_publication_transaction_with_scratch(
+        @ordered_targets[..],
+        4u64,
+        true,
+        @wide_keys[..],
+        true,
+        @wide_keys[..],
+        @wide_review_rows[..],
+        12u64,
+        true,
+        4096u64,
+        old_source_input,
+        true,
+        false,
+        true,
+        true,
+        true,
+        true,
+        @mutable matched_scratch[..]
+    );
+    require_condition(wide_plan.status == |publication_lifecycle|::PUBLICATION_PLAN_READY);
+    require_condition(wide_plan.matched_resume_count == 20u64 && wide_plan.reviewed_target_count == 12u64);
+    require_condition(wide_plan.review_document_bytes == 1536u64);
+
+    // Undersized matched_keys_scratch fails closed with PUBLICATION_PLAN_RESUME_MISMATCH.
+    let short_plan: |publication_lifecycle|::PublicationPlanSummary = |publication_lifecycle|::plan_publication_transaction_with_scratch(
+        @ordered_targets[..],
+        4u64,
+        true,
+        @wide_keys[..],
+        true,
+        @wide_keys[..],
+        @wide_review_rows[..],
+        12u64,
+        true,
+        4096u64,
+        old_source_input,
+        true,
+        false,
+        true,
+        true,
+        true,
+        true,
+        @mutable matched_scratch[0u64..19u64]
+    );
+    require_condition(short_plan.status == |publication_lifecycle|::PUBLICATION_PLAN_RESUME_MISMATCH);
+}
