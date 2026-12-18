@@ -203,6 +203,11 @@ pub(super) fn project(
         PackageReviewNominalIdentity,
         semantic_vocabulary::MachineId,
         &[syntax_trees::identifier::Identifier],
+        Option<(
+            &[syntax_trees::item::TypeParameter],
+            &syntax_trees::item::StateSignature,
+            Option<String>,
+        )>,
     )> = Vec::new();
     let mut generic_public_entries = Vec::new();
     let mut deferred_helpers = Vec::new();
@@ -210,6 +215,7 @@ pub(super) fn project(
     let mut public_domains = Vec::new();
     let mut public_traits = Vec::new();
     let mut public_conformances = Vec::new();
+    let mut public_mathematical_definitions = Vec::new();
     let mut cleanups = Vec::new();
     let mut opaque = Vec::new();
     let mut candidates_by_conformance = Vec::new();
@@ -237,7 +243,13 @@ pub(super) fn project(
                 DependencyScope::Product,
             )
         {
-            return Err(unavailable("a complete public mathematical definition"));
+            public_mathematical_definitions.push(public_mathematical_definition_shape(
+                declarations,
+                files,
+                file,
+                definition,
+                input.sources().exact_toolchain_sources(),
+            )?);
         }
     }
     for &handle in ast.root_item_handles() {
@@ -323,7 +335,7 @@ pub(super) fn project(
                     .map(|(_, body)| *body)
                 {
                     retained.push(body);
-                    entries.push((machine, identity, body, &[]));
+                    entries.push((machine, identity, body, &[], None));
                 } else if machine.is_public && !machine.type_parameters.is_empty() {
                     generic_public_entries.push((machine, identity));
                 } else {
@@ -362,6 +374,12 @@ pub(super) fn project(
                             let mut member_identity = identity.clone();
                             member_identity.path.push_str("::");
                             member_identity.path.push_str(member.name.as_str(ast));
+                            let inherited = conformance_member_requirement(
+                                declarations,
+                                files,
+                                witness,
+                                member.name.as_str(ast),
+                            );
                             retained.push(instance);
                             retained_members.push(instance);
                             entries.push((
@@ -369,6 +387,7 @@ pub(super) fn project(
                                 member_identity,
                                 instance,
                                 &witness.lifetime_parameters,
+                                inherited,
                             ));
                         }
                     }
@@ -421,6 +440,12 @@ pub(super) fn project(
                                 let mut member_identity = conformance_identity.clone();
                                 member_identity.path.push_str("::");
                                 member_identity.path.push_str(member.name.as_str(ast));
+                                let inherited = conformance_member_requirement(
+                                    declarations,
+                                    files,
+                                    witness,
+                                    member.name.as_str(ast),
+                                );
                                 retained.push(instance);
                                 retained_members.push(instance);
                                 entries.push((
@@ -428,6 +453,7 @@ pub(super) fn project(
                                     member_identity,
                                     instance,
                                     &witness.lifetime_parameters,
+                                    inherited,
                                 ));
                             }
                         }
@@ -516,8 +542,8 @@ pub(super) fn project(
         };
         let mut hooks = entries
             .iter()
-            .filter(|(_, _, candidate, _)| candidate == body);
-        let (Some((hook, identity, _, _)), None) = (hooks.next(), hooks.next()) else {
+            .filter(|(_, _, candidate, _, _)| candidate == body);
+        let (Some((hook, identity, _, _, _)), None) = (hooks.next(), hooks.next()) else {
             return Err(incomplete());
         };
         let state = ast.items.state(
@@ -586,6 +612,7 @@ pub(super) fn project(
         PackagePolicyCallableRole::Build,
         entry,
         &[],
+        None,
     )?);
     let reachable = reachable_from_retained(module, &retained);
     let mut checked_helpers = Vec::with_capacity(deferred_helpers.len());
@@ -601,14 +628,24 @@ pub(super) fn project(
         files,
     };
     let mut public_retained_ids: Vec<semantic_vocabulary::MachineId> = Vec::new();
-    for (machine, identity, body, owner_lifetimes) in entries {
+    for (machine, identity, body, owner_lifetimes, inherited) in entries {
         let role = if machine.is_public {
             public_retained_ids.push(body);
             PackagePolicyCallableRole::Public
         } else {
             PackagePolicyCallableRole::PrivateChecked
         };
-        callables.push(inventory.callable(machine, identity, role, body, owner_lifetimes)?);
+        let inherited_ref = inherited
+            .as_ref()
+            .map(|(params, sig, owner)| (*params, *sig, owner.as_deref()));
+        callables.push(inventory.callable(
+            machine,
+            identity,
+            role,
+            body,
+            owner_lifetimes,
+            inherited_ref,
+        )?);
     }
     for (machine, identity) in generic_public_entries {
         callables.push(inventory.public_generic_callable(machine, identity)?);
@@ -1092,13 +1129,14 @@ pub(super) fn project(
             .map(|candidate| candidate.conformance.clone()),
     );
     public_conformances.sort_by(|left, right| left.identity.cmp(&right.identity));
+    public_mathematical_definitions.sort_by(|left, right| left.identity.cmp(&right.identity));
     type_aliases.sort_by(|left, right| left.identity.cmp(&right.identity));
     let public_api = PackagePolicyPublicApi {
         traits: public_traits,
         conformances: public_conformances,
         domains: public_domains,
         propositions: Vec::new(),
-        mathematical_definitions: Vec::new(),
+        mathematical_definitions: public_mathematical_definitions,
         consts,
         operators: Vec::new(),
         data: public_data,
@@ -1545,4 +1583,231 @@ fn data_shape(
         retired_identities,
         members,
     })
+}
+
+fn public_mathematical_definition_shape(
+    declarations: &PackageDeclarations,
+    files: &source_compiler::representations::source_inputs::SourceMap,
+    file: &source_admission::SourceFile,
+    definition: &syntax_trees::item::MathematicalDefinition,
+    toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+) -> Result<review_evidence::record::PackagePolicyMathematicalDefinition, Vec<Diagnostic>> {
+    use syntax_trees::item::{MathematicalDefinitionBody, MathematicalTypeNode};
+    let incomplete = || unavailable("a complete public mathematical definition");
+    let ast = &declarations.syntax.ast;
+    if !definition.type_parameters.is_empty() {
+        return Err(incomplete());
+    }
+    let MathematicalDefinitionBody::Definition(body_handle) = definition.body else {
+        return Err(incomplete());
+    };
+    if !body_handle.is_valid() {
+        return Err(incomplete());
+    }
+    let path = format!(
+        "{}::{}",
+        file.logical_filename().map_err(unavailable)?,
+        definition.name.as_str(ast)
+    );
+    let identity = declarations::nominal_identity_from_parts(file, &path, toolchain_sources)?;
+    let mut parameter_types = Vec::new();
+    for &param_handle in ast.items.mathematical_parameters(definition.parameters) {
+        let param = ast.items.mathematical_parameter(param_handle);
+        let MathematicalTypeNode::Ordinary(type_ref) = ast.items.mathematical_type(param.ty) else {
+            return Err(incomplete());
+        };
+        let canonical = mathematical_type_canonical(
+            declarations,
+            files,
+            *type_ref,
+            &identity.path,
+            toolchain_sources,
+        )?;
+        parameter_types.push(PackageReviewTypeIdentity { canonical });
+    }
+    let MathematicalTypeNode::Ordinary(result_ref) = ast.items.mathematical_type(definition.result)
+    else {
+        return Err(incomplete());
+    };
+    let result_canonical = mathematical_type_canonical(
+        declarations,
+        files,
+        *result_ref,
+        &identity.path,
+        toolchain_sources,
+    )?;
+    let body = super::contracts::mathematical_definition_body(
+        declarations,
+        files,
+        &identity.path,
+        definition,
+        body_handle,
+    )?;
+    Ok(
+        review_evidence::record::PackagePolicyMathematicalDefinition {
+            identity,
+            parameter_types,
+            result_type: PackageReviewTypeIdentity {
+                canonical: result_canonical,
+            },
+            body,
+        },
+    )
+}
+
+fn conformance_member_requirement<'a>(
+    declarations: &'a PackageDeclarations,
+    files: &source_compiler::representations::source_inputs::SourceMap,
+    witness: &syntax_trees::item::ConformanceItem,
+    member_name: &str,
+) -> Option<(
+    &'a [syntax_trees::item::TypeParameter],
+    &'a syntax_trees::item::StateSignature,
+    Option<String>,
+)> {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let (_, trait_symbol) = syntax
+        .resolved
+        .static_conformance_argument(witness.trait_name.source_span())?;
+    let mut matches = ast
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter(|&candidate| {
+            syntax.resolved.item_symbol(&syntax.dense_index, candidate) == Some(trait_symbol)
+        });
+    let (Some(trait_handle), None) = (matches.next(), matches.next()) else {
+        return None;
+    };
+    let Item::Trait(schema) = ast.root_item(trait_handle) else {
+        return None;
+    };
+    let trait_file = files
+        .file_at(schema.name.source_span())
+        .filter(|file| files.source_is_selected(file.source_id))?;
+    let public_owner = schema
+        .is_public
+        .then(|| {
+            trait_file
+                .logical_filename()
+                .ok()
+                .map(|logical| format!("{logical}::{}", schema.name.as_str(ast)))
+        })
+        .flatten();
+    let owner_params = ast.items.type_parameters(schema.type_parameters);
+    for &sig_handle in ast.items.state_signatures(schema.machines) {
+        let sig = ast.items.state_signature(sig_handle);
+        if sig.name.as_str(ast) == member_name {
+            return Some((owner_params, sig, public_owner));
+        }
+    }
+    None
+}
+
+fn mathematical_type_canonical(
+    declarations: &PackageDeclarations,
+    files: &source_compiler::representations::source_inputs::SourceMap,
+    reference: syntax_trees::types::TypeReferenceHandle,
+    public_owner: &str,
+    toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+) -> Result<String, Vec<Diagnostic>> {
+    use application_identity::type_identity::{
+        encoding::{atom, byte_atom, compound},
+        vocabulary::{IndexForm, Label, NameForm, OwnerForm, TypeForm},
+    };
+    use review_evidence::record::PackageReviewNominalOwner;
+    use syntax_trees::types::TypeReferenceNode;
+
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    if syntax.type_reference_type(reference).is_some() {
+        return callables::declared_type(declarations, files, reference, Some(public_owner));
+    }
+    let incomplete = || unavailable("a complete public mathematical definition");
+    match ast.type_references.type_reference(reference) {
+        TypeReferenceNode::Generic {
+            base_name,
+            arguments,
+            ..
+        } if super::domains::library_member(
+            declarations,
+            files,
+            std::slice::from_ref(base_name),
+            &["language", "core", "proof", "foundation"],
+            "Type",
+        ) =>
+        {
+            let [arg] = ast.type_references.type_reference_handles(*arguments) else {
+                return Err(incomplete());
+            };
+            let TypeReferenceNode::ConstExpression(expr) = ast.type_references.type_reference(*arg)
+            else {
+                return Err(incomplete());
+            };
+            let syntax_trees::expression::ExpressionNode::Integer(level) =
+                ast.expressions.expression(*expr)
+            else {
+                return Err(incomplete());
+            };
+            let decimal = level.value_bignum().ok_or_else(incomplete)?.to_string();
+            let nominal = compound(NameForm::CompilerType, [atom(Label::Atom, "Type")]);
+            Ok(compound(
+                TypeForm::Generic,
+                [
+                    atom(Label::Name, &nominal),
+                    atom(IndexForm::Integer, &decimal),
+                ],
+            ))
+        }
+        TypeReferenceNode::Named(_) => {
+            let symbol = syntax
+                .resolved
+                .type_symbol(&syntax.dense_index, reference)
+                .ok_or_else(incomplete)?;
+            let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
+                syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
+            });
+            let (Some(handle), None) = (matches.next(), matches.next()) else {
+                return Err(incomplete());
+            };
+            let (name, is_public) = match ast.root_item(handle) {
+                Item::Data(data) => (&data.name, data.is_public),
+                Item::TypeAlias(alias) => (&alias.name, alias.is_public),
+                _ => return Err(incomplete()),
+            };
+            let file = files
+                .file_at(name.source_span())
+                .filter(|file| files.source_is_selected(file.source_id))
+                .ok_or_else(incomplete)?;
+            if !is_public && !file.origin.is_toolchain() {
+                return Err(unavailable(format!(
+                    "private declaration `{}` in the public type of `{public_owner}`",
+                    name.as_str(ast)
+                )));
+            }
+            let path = format!(
+                "{}::{}",
+                file.logical_filename().map_err(unavailable)?,
+                name.as_str(ast)
+            );
+            let identity =
+                declarations::nominal_identity_from_parts(file, &path, toolchain_sources)?;
+            let owner_atom = match &identity.owner {
+                PackageReviewNominalOwner::Package(package) => {
+                    byte_atom(OwnerForm::Package, &package.digest())
+                }
+                PackageReviewNominalOwner::ToolchainSource(source) => {
+                    byte_atom(OwnerForm::ToolchainSource, &source.digest)
+                }
+                PackageReviewNominalOwner::Unresolved => return Err(incomplete()),
+            };
+            let nominal = compound(
+                NameForm::Nominal,
+                [owner_atom, atom(Label::Path, &identity.path)],
+            );
+            Ok(compound(TypeForm::Named, [atom(Label::Name, &nominal)]))
+        }
+        _ => Err(incomplete()),
+    }
 }

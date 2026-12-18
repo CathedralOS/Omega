@@ -434,8 +434,8 @@ terminates by remaining_steps
 }
 machine policy_member_matches(kind: @FieldKind, placement: @FieldPlan, number: u64) -> bool {
     transition placement {
-        FieldPlan::Varint { tag } -> (tag == number && kind == FieldKind::Scalar),
-        FieldPlan::LengthPrefixed { tag } -> (tag == number && kind != FieldKind::Scalar),
+        FieldPlan::Varint { tag } -> (tag == number && $kind == FieldKind::Scalar),
+        FieldPlan::LengthPrefixed { tag } -> (tag == number && $kind != FieldKind::Scalar),
         _ -> false
     }
 }

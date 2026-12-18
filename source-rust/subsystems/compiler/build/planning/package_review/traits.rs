@@ -366,7 +366,7 @@ fn trait_requirement(
             files,
             owner_parameters,
             signature,
-            &owner.path,
+            Some(&owner.path),
         )?,
         published_crash,
         service_reach,

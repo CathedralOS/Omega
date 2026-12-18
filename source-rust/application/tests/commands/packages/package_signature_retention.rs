@@ -1311,3 +1311,92 @@ ensures Outcome::Ok -> { value >= 5 }
     );
     assert!(!diagnostic.is_empty(), "expected refusal diagnostic");
 }
+
+#[test]
+fn retains_public_math_defs_erased_proofs_and_inherited_trait_requires() {
+    let update = [
+        "packages",
+        "update",
+        "--target",
+        "macos_x86_64",
+        "--dangerously-accept-all",
+    ];
+    let positive = project::stage(
+        "pkgrev-final5-pos",
+        &[
+            ("build.omg", PACKAGE_BUILD),
+            (
+                "math_defs.omg",
+                r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+
+public let SameNat(left: |nat|::Nat, right: |nat|::Nat): |proof|::Type<0> =
+    |proof|::Identity::<|nat|::Nat>(left, right);
+
+public machine imported_proof(value: |nat|::Nat)
+ensures SameNat(value, value)
+{
+}
+"#,
+            ),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/math/nat.omg;
+use math_defs.omg as defs;
+
+public trait CheckedSink {
+    machine write_tag(tag: [u8; 4]) -> u8
+    requires tag[3] == 0;
+}
+
+public LocalSink satisfies CheckedSink {
+    machine write_tag(tag: [u8; 4]) -> u8 {
+        tag[0]
+    }
+}
+
+public machine reflect_u32(value: u32) -> u32
+ensures |defs|::SameNat(embed(value) as |nat|::Nat, embed(result) as |nat|::Nat)
+{
+    value
+}
+"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
+    assert!(accepted, "{diagnostic}");
+    let lock = std::fs::read_to_string(positive.path().join("omega.lock")).unwrap();
+    assert!(
+        lock.contains("omega-policy-decisions") && lock.contains("decisions 0"),
+        "expected clean accepted package review lock:\n{lock}"
+    );
+
+    let negative = project::stage(
+        "pkgrev-final5-neg",
+        &[
+            ("build.omg", PACKAGE_BUILD),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+data PrivateCarrier { value: u64; }
+
+public let LeaksPrivate(item: PrivateCarrier): |proof|::Type<0> =
+    |proof|::Identity::<PrivateCarrier>(item, item);
+
+public machine entry(value: u64) -> u64 { value }
+"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
+    assert!(
+        !accepted,
+        "public mathematical definition referencing private type must fail closed"
+    );
+    assert!(
+        diagnostic.contains("private declaration"),
+        "expected private declaration refusal, got:\n{diagnostic}"
+    );
+}

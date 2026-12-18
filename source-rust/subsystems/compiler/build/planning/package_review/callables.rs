@@ -41,6 +41,11 @@ impl Inventory<'_> {
         role: PackagePolicyCallableRole,
         entry: MachineId,
         owner_lifetimes: &[syntax_trees::identifier::Identifier],
+        inherited_requirement: Option<(
+            &[syntax_trees::item::TypeParameter],
+            &syntax_trees::item::StateSignature,
+            Option<&str>,
+        )>,
     ) -> Result<PackagePolicyCallable, Vec<Diagnostic>> {
         let syntax = &self.declarations.syntax.ast;
         let module = self.module;
@@ -71,15 +76,33 @@ impl Inventory<'_> {
         {
             return Err(incomplete());
         }
+        let inherited_requires: Vec<PackageReviewCallableContract> =
+            if let Some((owner_params, requirement_sig, requirement_owner)) = inherited_requirement
+                && !requirement_sig.contracts.is_empty()
+            {
+                super::contracts::requirement_clauses(
+                    self.declarations,
+                    self.files,
+                    owner_params,
+                    requirement_sig,
+                    requirement_owner,
+                )?
+                .into_iter()
+                .filter(|clause| clause.kind == PackageReviewContractKind::Requires)
+                .collect()
+            } else {
+                Vec::new()
+            };
         let authored = !machine.contracts.is_empty() || !state.contracts.is_empty();
         // Without an authored clause, every checked header proposition must
         // come from something else this record already retains.
         let mut derived_ensures = Vec::new();
         if role == PackagePolicyCallableRole::Build || !authored {
             let signature_requires = role != PackagePolicyCallableRole::Build
-                && source_parameters.iter().any(|&handle| {
-                    constrained(syntax, syntax.items.state_parameter(handle).type_reference)
-                });
+                && (!inherited_requires.is_empty()
+                    || source_parameters.iter().any(|&handle| {
+                        constrained(syntax, syntax.items.state_parameter(handle).type_reference)
+                    }));
             if (!header.requires.is_empty() || !header.source_checked_requires.is_empty())
                 && !signature_requires
             {
@@ -113,7 +136,8 @@ impl Inventory<'_> {
         };
         let mut contracts =
             super::contracts::clauses(self.declarations, self.files, machine, state, header)?;
-        if !derived_ensures.is_empty() {
+        if !inherited_requires.is_empty() || !derived_ensures.is_empty() {
+            contracts.extend(inherited_requires);
             for expr in derived_ensures {
                 contracts.push(PackageReviewCallableContract {
                     kind: PackageReviewContractKind::Ensures,

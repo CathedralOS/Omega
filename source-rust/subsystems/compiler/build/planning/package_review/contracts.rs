@@ -47,6 +47,22 @@ enum Scope<'a> {
         &'a [syntax_trees::item::TypeParameter],
         &'a [MatchArmCaptureBinding],
     ),
+    MathematicalDefinition(
+        &'a syntax_trees::item::MathematicalDefinition,
+        &'a str,
+        &'a SourceMap,
+    ),
+}
+
+pub(super) fn mathematical_definition_body(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    owner: &str,
+    definition: &syntax_trees::item::MathematicalDefinition,
+    body: ExpressionHandle,
+) -> Result<Expression, Vec<Diagnostic>> {
+    let scope = Scope::MathematicalDefinition(definition, owner, files);
+    scope.predicate(declarations, body, 0)
 }
 
 pub(super) fn domain_facts(
@@ -143,7 +159,7 @@ pub(super) fn requirement_clauses(
     files: &SourceMap,
     owner_parameters: &[syntax_trees::item::TypeParameter],
     signature: &syntax_trees::item::StateSignature,
-    owner: &str,
+    public_owner: Option<&str>,
 ) -> Result<Vec<PackageReviewCallableContract>, Vec<Diagnostic>> {
     let state = State {
         parameters: signature.parameters,
@@ -155,7 +171,7 @@ pub(super) fn requirement_clauses(
         declarations,
         files,
         &state,
-        Some(owner),
+        public_owner,
         owner_parameters,
         items.type_parameters(signature.type_parameters),
         None,
@@ -468,6 +484,9 @@ impl<'a> Scope<'a> {
                         &[][..],
                         ast.items.type_parameters(data.type_parameters),
                     ),
+                    Scope::MathematicalDefinition(_, owner, files) => {
+                        (*files, Some(*owner), &[][..], &[][..])
+                    }
                 };
                 let is_bare_self = matches!(
                     ast.expressions.expression(membership.value),
@@ -728,6 +747,15 @@ impl<'a> Scope<'a> {
                 if let (Scope::Data(_, _, _, files), ExpressionNode::Call(call)) =
                     (self, ast.expressions.expression(*handle))
                 {
+                    if let Some(expr) = self.proof_or_callback_predicate_call(
+                        declarations,
+                        files,
+                        *handle,
+                        call,
+                        0,
+                    )? {
+                        return Ok(Fact::Expression(expr));
+                    }
                     return self
                         .mathematical_predicate_call(declarations, files, true, *handle, call)?
                         .map(Fact::Expression)
@@ -1073,7 +1101,9 @@ impl<'a> Scope<'a> {
                             call,
                         );
                     }
-                    Scope::Domain(_, files) => {
+                    Scope::Domain(_, files)
+                    | Scope::MathematicalDefinition(_, _, files)
+                    | Scope::Data(_, _, _, files) => {
                         if let Some(expr) = self.proof_or_callback_predicate_call(
                             declarations,
                             files,
@@ -1100,7 +1130,6 @@ impl<'a> Scope<'a> {
                             call,
                         );
                     }
-                    Scope::Data(..) => {}
                 }
             }
             if matches!(
@@ -1120,6 +1149,7 @@ impl<'a> Scope<'a> {
                 Scope::Data(..) => "a complete public contract-call signature",
                 Scope::Domain(..) => "a complete public domain predicate",
                 Scope::Callable(..) => "the checked named target of a contract call",
+                Scope::MathematicalDefinition(..) => "a complete public mathematical definition",
             }));
         };
         if binary.negation
@@ -1223,6 +1253,7 @@ impl<'a> Scope<'a> {
                 Scope::Data(..) => "a complete public contract-call signature",
                 Scope::Domain(..) => "a complete public domain predicate",
                 Scope::Callable(..) => "the checked named target of a contract call",
+                Scope::MathematicalDefinition(..) => "a complete public mathematical definition",
             })
         };
         let Some(symbol) = syntax
@@ -1434,7 +1465,8 @@ impl<'a> Scope<'a> {
         match self {
             Scope::Data(_, _, _, files)
             | Scope::Domain(_, files)
-            | Scope::Callable(_, _, files, _, _, _, _) => files,
+            | Scope::Callable(_, _, files, _, _, _, _)
+            | Scope::MathematicalDefinition(_, _, files) => files,
         }
     }
 
@@ -1443,6 +1475,7 @@ impl<'a> Scope<'a> {
             Scope::Data(identity, _, _, _) => Some(identity.path.as_str()),
             Scope::Domain(..) => None,
             Scope::Callable(_, _, _, public_owner, _, _, _) => *public_owner,
+            Scope::MathematicalDefinition(_, owner, _) => Some(*owner),
         }
     }
 
@@ -1750,13 +1783,45 @@ impl<'a> Scope<'a> {
             PackageReviewContractCallTarget, PackageReviewFloatLiteral,
             PackageReviewReferenceAccess,
         };
-        if depth > 32 {
+        if depth > 64 {
             return Err(unavailable("the checked named target of a contract call"));
         }
         let syntax = &declarations.syntax;
         let ast = &syntax.ast;
         let incomplete = || unavailable("the checked named target of a contract call");
         match ast.expressions.expression(handle) {
+            ExpressionNode::Cast(cast) => {
+                use language_core::cast_form::CastForm;
+                use review_evidence::record::{
+                    PackageReviewArithmeticDomain, PackageReviewCastForm,
+                };
+                if let Ok((expr, _)) = self.arithmetic_operand(declarations, handle, depth + 1) {
+                    return Ok(expr);
+                }
+                if cast.form == CastForm::Value
+                    && cast.semantic_domain.is_empty()
+                    && cast.semantic_domain_arguments.is_empty()
+                    && cast.target_type.is_valid()
+                {
+                    let value_expr =
+                        self.contract_argument(declarations, files, cast.value, depth + 1)?;
+                    let canonical = super::callables::declared_type(
+                        declarations,
+                        files,
+                        cast.target_type,
+                        self.public_owner(),
+                    )?;
+                    return Ok(Expression::Cast {
+                        value: Box::new(value_expr),
+                        target: PackageReviewTypeIdentity { canonical },
+                        arithmetic_domain: PackageReviewArithmeticDomain::Exact,
+                        semantic_domain: None,
+                        semantic_domain_arguments: Vec::new(),
+                        form: PackageReviewCastForm::Value,
+                    });
+                }
+                Err(incomplete())
+            }
             ExpressionNode::Borrow(borrow) => {
                 let access = match borrow.access {
                     ReferenceAccess::Shared => PackageReviewReferenceAccess::Shared,
@@ -1939,6 +2004,10 @@ impl<'a> Scope<'a> {
                     fields,
                 })
             }
+            ExpressionNode::Call(_) if declarations.is_integer_embed(handle) => {
+                let (expr, _) = self.arithmetic_operand(declarations, handle, depth + 1)?;
+                Ok(expr)
+            }
             ExpressionNode::Call(call) => {
                 // Content proof builtins: `old(@place)` and `separate(a, b, ...)`.
                 if call.callee.is_valid()
@@ -1991,7 +2060,7 @@ impl<'a> Scope<'a> {
                     self.public_owner().is_some(),
                     handle,
                     call,
-                    depth + 1,
+                    depth,
                     true,
                 )?;
                 Ok(expr)
@@ -2046,7 +2115,7 @@ impl<'a> Scope<'a> {
             PackageReviewContractCallTarget, PackageReviewLayoutQueryKind,
         };
 
-        if depth > 16 {
+        if depth > 64 {
             return Err(unavailable("the checked named target of a contract call"));
         }
         let syntax = &declarations.syntax;
@@ -2829,6 +2898,24 @@ impl<'a> Scope<'a> {
                 }
                 Ok((current, reference))
             }
+            Scope::MathematicalDefinition(definition, _, files) => {
+                let (mut current, mut reference) =
+                    mathematical_binding(declarations, definition, receiver)?;
+                while let Some(next_field) = fields.pop() {
+                    if syntax.type_reference_type(reference).is_none() {
+                        return Err(unavailable("a checked field receiver"));
+                    }
+                    let (field_identity, case_variant, child) =
+                        comparison_field(declarations, files, reference, next_field)?;
+                    current = Expression::Member {
+                        receiver: Box::new(current),
+                        member: field_identity,
+                        case_variant,
+                    };
+                    reference = child;
+                }
+                Ok((current, reference))
+            }
         }
     }
 
@@ -3203,6 +3290,45 @@ impl<'a> Scope<'a> {
                 }
                 let (expression, reference) = self.place_expression(declarations, handle)?;
                 Ok((expression, comparison_scalar(declarations, reference)?))
+            }
+            Scope::MathematicalDefinition(definition, owner, files) => {
+                let mut root = handle;
+                let mut fields = Vec::new();
+                while let ExpressionNode::Member(field) = ast.expressions.expression(root) {
+                    if fields.len() >= 64
+                        || field.qualifier.is_some()
+                        || field.position.is_some()
+                        || field.case_variant.is_some()
+                    {
+                        return Err(unavailable("a direct field path in a comparison"));
+                    }
+                    fields.push(field.member.as_str(ast));
+                    root = field.receiver;
+                }
+                if fields.is_empty()
+                    && let Some(constant) =
+                        constant_operand(declarations, files, Some(*owner), root)?
+                {
+                    return Ok(constant);
+                }
+                let receiver = name(root)
+                    .ok_or_else(|| unavailable("a complete public mathematical definition"))?;
+                let (mut current, mut reference) =
+                    mathematical_binding(declarations, definition, receiver)?;
+                while let Some(next_field) = fields.pop() {
+                    if syntax.type_reference_type(reference).is_none() {
+                        return Err(unavailable("a checked field receiver"));
+                    }
+                    let (field_identity, case_variant, child) =
+                        comparison_field(declarations, files, reference, next_field)?;
+                    current = Expression::Member {
+                        receiver: Box::new(current),
+                        member: field_identity,
+                        case_variant,
+                    };
+                    reference = child;
+                }
+                Ok((current, comparison_scalar(declarations, reference)?))
             }
             Scope::Domain(domain, files) => {
                 if member.is_none()
@@ -4026,6 +4152,33 @@ impl OperandType {
             _ => self == other,
         }
     }
+}
+
+fn mathematical_binding(
+    declarations: &PackageDeclarations,
+    definition: &syntax_trees::item::MathematicalDefinition,
+    receiver: &str,
+) -> Result<(Expression, TypeReferenceHandle), Vec<Diagnostic>> {
+    let ast = &declarations.syntax.ast;
+    for (index, &parameter_handle) in ast
+        .items
+        .mathematical_parameters(definition.parameters)
+        .iter()
+        .enumerate()
+    {
+        let parameter = ast.items.mathematical_parameter(parameter_handle);
+        if parameter.name.as_str(ast) == receiver {
+            let syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref) =
+                ast.items.mathematical_type(parameter.ty)
+            else {
+                return Err(unavailable("a complete public mathematical definition"));
+            };
+            let parameter_index = u32::try_from(index)
+                .map_err(|_| unavailable("a complete public mathematical definition"))?;
+            return Ok((Expression::Parameter(parameter_index), *type_ref));
+        }
+    }
+    Err(unavailable("a complete public mathematical definition"))
 }
 
 #[cfg(test)]

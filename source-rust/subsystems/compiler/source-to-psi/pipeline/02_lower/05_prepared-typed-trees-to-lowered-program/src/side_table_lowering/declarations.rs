@@ -710,6 +710,14 @@ pub(crate) fn lower_declarations_and_signatures(
             }
             if let Some(decl) = context.machine_decl(source) {
                 if is_imported_proof_machine(context, decl) {
+                    if !context
+                        .erased_private_machines
+                        .contains(&entry.declaration_symbol_id)
+                    {
+                        context
+                            .erased_private_machines
+                            .push(entry.declaration_symbol_id);
+                    }
                     continue;
                 }
                 if entry.type_args.is_empty()
@@ -768,8 +776,14 @@ pub(crate) fn lower_declarations_and_signatures(
             {
                 continue;
             }
-            if let Some(decl) = context.machine_decl(source)
-                && (needs_static_arguments(context, decl)
+            if let Some(decl) = context.machine_decl(source) {
+                if is_imported_proof_machine(context, decl) {
+                    if !context.erased_private_machines.contains(&symbol_id) {
+                        context.erased_private_machines.push(symbol_id);
+                    }
+                    continue;
+                }
+                if needs_static_arguments(context, decl)
                     || matches!(
                         source,
                         MachineSource::ConformanceMember {
@@ -781,10 +795,10 @@ pub(crate) fn lower_declarations_and_signatures(
                         )
                     )
                     || matches!(source, MachineSource::Item(h) if nested_in_generic.contains(&h))
-                    || is_imported_proof_machine(context, decl)
-                    || machine_has_uninstantiated_generic_param(context, decl, &[]))
-            {
-                continue;
+                    || machine_has_uninstantiated_generic_param(context, decl, &[])
+                {
+                    continue;
+                }
             }
             plan_machine_states(
                 context,
@@ -819,10 +833,15 @@ pub(crate) fn lower_declarations_and_signatures(
                 .pending_cleanups
                 .iter()
                 .any(|&(_, cleanup, _)| cleanup.raw() == symbol_id);
+            if is_imported_proof_machine(context, decl) {
+                if !context.erased_private_machines.contains(&symbol_id) {
+                    context.erased_private_machines.push(symbol_id);
+                }
+                continue;
+            }
             if (!is_operator && !is_pending_cleanup)
                 || !decl.type_parameters.is_empty()
                 || matches!(source, MachineSource::Item(h) if nested_in_generic.contains(&h))
-                || is_imported_proof_machine(context, decl)
                 || machine_has_uninstantiated_generic_param(context, decl, &[])
             {
                 continue;
@@ -842,8 +861,14 @@ pub(crate) fn lower_declarations_and_signatures(
             if matches!(source, MachineSource::Item(handle) if proof_steps.contains(&handle)) {
                 continue;
             }
-            if let Some(decl) = context.machine_decl(source)
-                && (needs_static_arguments(context, decl)
+            if let Some(decl) = context.machine_decl(source) {
+                if is_imported_proof_machine(context, decl) {
+                    if !context.erased_private_machines.contains(&symbol_id) {
+                        context.erased_private_machines.push(symbol_id);
+                    }
+                    continue;
+                }
+                if needs_static_arguments(context, decl)
                     || matches!(
                         source,
                         MachineSource::ConformanceMember {
@@ -855,10 +880,10 @@ pub(crate) fn lower_declarations_and_signatures(
                         )
                     )
                     || matches!(source, MachineSource::Item(h) if nested_in_generic.contains(&h))
-                    || is_imported_proof_machine(context, decl)
-                    || machine_has_uninstantiated_generic_param(context, decl, &[]))
-            {
-                continue;
+                    || machine_has_uninstantiated_generic_param(context, decl, &[])
+                {
+                    continue;
+                }
             }
             plan_machine_states(
                 context,
