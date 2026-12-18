@@ -270,3 +270,219 @@ public machine test_wired_spin_predicates_and_resident_custody_entrypoints()
     assert_true(|ep|::spin_predicates_slot_same_location(s1, s1));
     assert_true(!|ep|::spin_predicates_slot_same_location(s1, s2));
 }
+
+machine fill_u64_loop(
+    buf: @mutable [u64],
+    idx: u64,
+    val: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition (idx < buf.length) {
+        false -> {},
+        true -> {
+            buf[idx] = val;
+            fill_u64_loop(buf, idx + 1u64, val)
+        }
+    }
+}
+
+machine init_true_leaves_loop(
+    nodes: @mutable [|opd|::PredNode],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= nodes.length
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> {},
+        true -> {
+            let nev: |opd|::Guard = |opd|::guard_never();
+            nodes[idx] = |opd|::PredNode {
+                kind: |opd|::NODE_LEAF,
+                a: nev,
+                b: nev,
+                c: nev,
+                leaf_obs: |opd|::OBS_TRUE
+            };
+            init_true_leaves_loop(nodes, idx + 1u64, count)
+        }
+    }
+}
+
+machine init_both_chain_loop(
+    nodes: @mutable [|opd|::PredNode],
+    step: u64,
+    total_steps: u64,
+    base_idx: u64
+)
+    requires step <= total_steps && base_idx <= 1000u64 && total_steps <= 1000u64 && base_idx + total_steps <= nodes.length
+    terminates by total_steps - step
+{
+    transition (step < total_steps) {
+        false -> {},
+        true -> {
+            let nev: |opd|::Guard = |opd|::guard_never();
+            let prev_node: u64 = match step == 0u64 {
+                true -> 1u64,
+                false -> base_idx + step
+            };
+            let leaf_node: u64 = step + 2u64;
+            nodes[base_idx + step] = |opd|::PredNode {
+                kind: |opd|::NODE_BOTH,
+                a: |opd|::Guard { node: prev_node, inverted: false },
+                b: |opd|::Guard { node: leaf_node, inverted: false },
+                c: nev,
+                leaf_obs: |opd|::OBS_UNPROVED
+            };
+            init_both_chain_loop(nodes, step + 1u64, total_steps, base_idx)
+        }
+    }
+}
+
+public machine test_observation_predicate_dag_unbounded_slices()
+    satisfies SpinPredicatesAndResidentCustodyTests::run
+    crashes? Trap
+{
+    let nev: |opd|::Guard = |opd|::guard_never();
+    let alw: |opd|::Guard = |opd|::guard_always();
+
+    // Build a 40-node DAG (> 15-node legacy cap):
+    // - nodes[0..18]  (1-based 1..=18): OBS_TRUE leaves
+    // - nodes[18..20] (1-based 19, 20): OBS_UNPROVED leaves driven by StableTest
+    // - nodes[20..37] (1-based 21..=37): 17-step NODE_BOTH chain ANDing leaves 1..=18
+    // - nodes[37]     (1-based 38): NODE_BOTH(37, 19)
+    // - nodes[38]     (1-based 39): NODE_BOTH(38, 20)
+    // - nodes[39]     (1-based 40): NODE_SELECT(37, 39, ALWAYS)
+    mutable nodes: [|opd|::PredNode; 40];
+    init_true_leaves_loop(@mutable nodes[..], 0u64, 18u64);
+    nodes[18u64] = |opd|::PredNode {
+        kind: |opd|::NODE_LEAF,
+        a: nev,
+        b: nev,
+        c: nev,
+        leaf_obs: |opd|::OBS_UNPROVED
+    };
+    nodes[19u64] = |opd|::PredNode {
+        kind: |opd|::NODE_LEAF,
+        a: nev,
+        b: nev,
+        c: nev,
+        leaf_obs: |opd|::OBS_UNPROVED
+    };
+    init_both_chain_loop(@mutable nodes[..], 0u64, 17u64, 20u64);
+    nodes[37u64] = |opd|::PredNode {
+        kind: |opd|::NODE_BOTH,
+        a: |opd|::Guard { node: 37u64, inverted: false },
+        b: |opd|::Guard { node: 19u64, inverted: false },
+        c: nev,
+        leaf_obs: |opd|::OBS_UNPROVED
+    };
+    nodes[38u64] = |opd|::PredNode {
+        kind: |opd|::NODE_BOTH,
+        a: |opd|::Guard { node: 38u64, inverted: false },
+        b: |opd|::Guard { node: 20u64, inverted: false },
+        c: nev,
+        leaf_obs: |opd|::OBS_UNPROVED
+    };
+    nodes[39u64] = |opd|::PredNode {
+        kind: |opd|::NODE_SELECT,
+        a: |opd|::Guard { node: 37u64, inverted: false },
+        b: |opd|::Guard { node: 39u64, inverted: false },
+        c: alw,
+        leaf_obs: |opd|::OBS_UNPROVED
+    };
+
+    // Dirty caller scratch buffer (48 > 40 + 1).
+    mutable answers: [u64; 48];
+    fill_u64_loop(@mutable answers[..], 0u64, 999u64);
+
+    let g37: |opd|::Guard = |opd|::Guard { node: 37u64, inverted: false };
+    let g40: |opd|::Guard = |opd|::Guard { node: 40u64, inverted: false };
+    let g41: |opd|::Guard = |opd|::Guard { node: 41u64, inverted: false };
+
+    let r37: |opd|::PredEvalResult = |opd|::reduce_predicate_dag_slice(@nodes[..], g37, @mutable answers[..]);
+    assert_true(r37.status == |opd|::PRED_OK);
+    assert_true(r37.obs == |opd|::OBS_TRUE);
+
+    let r40: |opd|::PredEvalResult = |opd|::reduce_predicate_dag_slice(@nodes[..], g40, @mutable answers[..]);
+    assert_true(r40.status == |opd|::PRED_OK);
+    assert_true(r40.obs == |opd|::OBS_UNPROVED);
+
+    // Out-of-active-range guard must return OBS_UNPROVED instead of reading dirty trailing slot 41.
+    let r41: |opd|::PredEvalResult = |opd|::reduce_predicate_dag_slice(@nodes[..], g41, @mutable answers[..]);
+    assert_true(r41.status == |opd|::PRED_OK);
+    assert_true(r41.obs == |opd|::OBS_UNPROVED);
+
+    // Disjoint stable-word tests on leaves 19 and 20 (> 15-node legacy cap): (word < 5) && (word > 10) => OBS_FALSE.
+    mutable tests_disjoint: [|opd|::StableTest; 2];
+    tests_disjoint[0u64] = |opd|::StableTest {
+        node_idx: 19u64,
+        order: |opd|::ORDER_LESS,
+        positive: true,
+        pivot: 5u64
+    };
+    tests_disjoint[1u64] = |opd|::StableTest {
+        node_idx: 20u64,
+        order: |opd|::ORDER_GREATER,
+        positive: true,
+        pivot: 10u64
+    };
+    fill_u64_loop(@mutable answers[..], 0u64, 999u64);
+    let d_disjoint: |opd|::PredEvalResult = |opd|::decide_stable_word_slice(@nodes[..], g40, @tests_disjoint[..], 0u64, 100u64, @mutable answers[..]);
+    assert_true(d_disjoint.status == |opd|::PRED_OK);
+    assert_true(d_disjoint.obs == |opd|::OBS_FALSE);
+
+    // Overlapping stable-word tests on leaves 19 and 20 => OBS_UNPROVED.
+    mutable tests_overlap: [|opd|::StableTest; 2];
+    tests_overlap[0u64] = |opd|::StableTest {
+        node_idx: 19u64,
+        order: |opd|::ORDER_LESS,
+        positive: true,
+        pivot: 10u64
+    };
+    tests_overlap[1u64] = |opd|::StableTest {
+        node_idx: 20u64,
+        order: |opd|::ORDER_GREATER,
+        positive: true,
+        pivot: 5u64
+    };
+    let d_overlap: |opd|::PredEvalResult = |opd|::decide_stable_word_slice(@nodes[..], g40, @tests_overlap[..], 0u64, 100u64, @mutable answers[..]);
+    assert_true(d_overlap.status == |opd|::PRED_OK);
+    assert_true(d_overlap.obs == |opd|::OBS_UNPROVED);
+
+    // Fail-closed capacity checks (40 slots < 40 + 1 needed).
+    let r_cap: |opd|::PredEvalResult = |opd|::reduce_predicate_dag_slice(@nodes[..], g37, @mutable answers[0u64..40u64]);
+    assert_true(r_cap.status == |opd|::PRED_ERR_CAPACITY);
+    assert_true(r_cap.obs == |opd|::OBS_UNPROVED);
+
+    let d_cap: |opd|::PredEvalResult = |opd|::decide_stable_word_slice(@nodes[..], g40, @tests_disjoint[..], 0u64, 100u64, @mutable answers[0u64..40u64]);
+    assert_true(d_cap.status == |opd|::PRED_ERR_CAPACITY);
+    assert_true(d_cap.obs == |opd|::OBS_UNPROVED);
+
+    // Fail-closed invalid StableTest node_idx (>= active_len = 41).
+    mutable tests_oob: [|opd|::StableTest; 2];
+    tests_oob[0u64] = tests_disjoint[0u64];
+    tests_oob[1u64] = |opd|::StableTest {
+        node_idx: 41u64,
+        order: |opd|::ORDER_GREATER,
+        positive: true,
+        pivot: 10u64
+    };
+    let d_oob: |opd|::PredEvalResult = |opd|::decide_stable_word_slice(@nodes[..], g40, @tests_oob[..], 0u64, 100u64, @mutable answers[..]);
+    assert_true(d_oob.status == |opd|::PRED_ERR_INVALID_NODE);
+    assert_true(d_oob.obs == |opd|::OBS_UNPROVED);
+
+    // Legacy fixed-cap wrappers fail closed on > 15 nodes instead of silently truncating.
+    assert_true(|opd|::reduce_predicate_dag(@nodes[..], g37) == |opd|::OBS_UNPROVED);
+    assert_true(|opd|::decide_stable_word(@nodes[..], g40, @tests_disjoint[..], 0u64, 100u64) == |opd|::OBS_UNPROVED);
+
+    // Empty DAG works even with a 0-length scratch slice.
+    mutable empty_nodes: [|opd|::PredNode; 0];
+    mutable empty_answers: [u64; 0];
+    let r_empty: |opd|::PredEvalResult = |opd|::reduce_predicate_dag_slice(@empty_nodes[..], alw, @mutable empty_answers[..]);
+    assert_true(r_empty.status == |opd|::PRED_OK);
+    assert_true(r_empty.obs == |opd|::OBS_TRUE);
+}
