@@ -1,8 +1,4 @@
-//! Mixed-width maps count lanes in the store type. Each narrow load supplies
-//! exactly that many lanes, even when the next scalar index is out of bounds.
-//! Keep the conversion in the value graph until both multiply inputs are
-//! known. A long multiply consumes narrow inputs directly. A full-width
-//! coefficient still needs an ordinary multiplication after extension.
+// Recognizes and selects widening extensions, long multiplies, and widening multiply-accumulates for mixed-width vector loops.
 
 use super::*;
 use SelectedInstructionKind as Kind;
@@ -223,8 +219,8 @@ fn visit_inputs(node: &mut VecDagNode, mut visit: impl FnMut(&mut usize)) {
 }
 
 enum LiveMask {
-    Inline(u64),
-    Spill(Vec<u64>),
+    Inline(u64),     // Fast path for DAGs with <= 64 nodes without heap allocation.
+    Spill(Vec<u64>), // Fallback bitset for DAGs exceeding 64 nodes.
 }
 
 impl LiveMask {

@@ -1,4 +1,5 @@
-//! Source obligations for independent installed-handler fault readback.
+// Pre-encoding fault origin records used for independent installed-handler fault readback.
+
 use selected_instructions::{SelectedCallTarget, SelectedInstructionId};
 use semantic_vocabulary::MachineId;
 
@@ -7,7 +8,7 @@ pub struct PhysicalFaultOrigins {
     pub psi: terminal_psi::TerminalPsiIdentity,
     pub entry: MachineId,
     pub target: target::NativeTarget,
-    pub physical_identity: [u8; 32],
+    pub physical_identity: [u8; 32], // Binds these fault origins to one specific physical plan digest.
     pub functions: Vec<PhysicalFunctionFaultOrigins>,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]

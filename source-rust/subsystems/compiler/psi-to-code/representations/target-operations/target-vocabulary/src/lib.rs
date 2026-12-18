@@ -1,20 +1,18 @@
 #![forbid(unsafe_code)]
 
-/*
-The records a target program is made of, without the program.
+// `target-vocabulary` holds the shared record types that make up a target-lowered
+// program, without the program graph itself. Native stage 04 lowers Terminal Psi
+// to target operations and then prepares execution plans from them; instruction
+// selection and every later native form (prepared, selected, and physical) reuse
+// these exact records — calling contracts, argument sources, boundary realizations,
+// call-site owners, structural homes, value expressions, sealed publication rosters,
+// and their canonical byte encoders. Defining them here lets every downstream stage
+// share one vocabulary and one canonical encoding without taking a dependency on
+// the mutable target-operation graph in `target-operations`.
 
-Native stage 04 lowers to target operations, then prepares the execution plan from
-them; instruction selection and every later form carry many of the same
-records (call contracts and argument sources, boundary realizations, call-site
-owners, structural homes, value expressions). They are defined here, apart
-from `TargetOperationPlan` and its control graph in `target-operations`, so a
-later form can use the same record types without depending on the working
-target-operation graph.
-
-Prepared, selected and physical forms also share structural contracts, closed
-scalar operands and function calling contracts here. Their canonical encoders
-belong with these records; this crate contains no prepared instruction graph.
-*/
+// Scope boundary: this crate intentionally contains no `TargetOperationPlan`, no
+// target-operation control-flow graph, and no prepared instruction graph. Those
+// graph containers live in `target-operations` and the downstream lowering crates.
 
 pub use calling_conventions::MachineRegister;
 pub use operation_evidence::completion_claims::CompletionClaimSource;

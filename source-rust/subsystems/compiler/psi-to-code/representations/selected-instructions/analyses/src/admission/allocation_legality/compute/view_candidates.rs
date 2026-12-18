@@ -1,3 +1,6 @@
+// Per-function cache of legal physical register view sets partitioned by
+// register class, architectural-unit boundary cell, and block.
+
 use std::sync::Arc;
 
 use register_model::{
@@ -11,32 +14,35 @@ use selected_instructions::{
     ArchitecturalUnitLiveRange, FunctionLiveRanges, LiveRangePoint, VirtualLiveRange,
 };
 
+// Cached unconstrained candidate state for one `(class, boundary_cell)`.
+// Separating `AllBaseViews` and `SingleBlock` avoids allocating a `Vec` when a
+// cell has no active architectural units or is only queried in one block.
 #[derive(Clone, Default)]
 enum CellCandidates {
     #[default]
     Unknown,
-    AllBaseViews,
-    SingleBlock(SelectedBlockId, Arc<[RegisterViewId]>),
-    PerBlock(Vec<(SelectedBlockId, Arc<[RegisterViewId]>)>),
+    AllBaseViews, // No architectural unit for this class is active at this cell in any block.
+    SingleBlock(SelectedBlockId, Arc<[RegisterViewId]>), // First block queried for this cell; promoted to `PerBlock` on a second block.
+    PerBlock(Vec<(SelectedBlockId, Arc<[RegisterViewId]>)>), // Distinct candidate sets when multiple blocks share a boundary cell.
 }
 
 pub(super) struct CandidateViews<'a> {
     function: &'a FunctionLiveRanges,
     physical: &'a ValidatedPhysicalRegisterModel,
     reservations: &'a ValidatedRegisterReservationProfile,
-    base_views_by_class: Vec<Arc<[RegisterViewId]>>,
-    base_view_mask_spans: Vec<Option<(usize, usize)>>,
-    base_view_masks: Vec<(RegisterViewId, u64, u64)>,
-    has_extra_write_units_by_class: Vec<bool>,
-    arch_unit_spans: Vec<(usize, usize)>,
-    arch_units: Vec<usize>,
-    cell_spans: Vec<(usize, usize)>,
-    cells: Vec<CellCandidates>,
-    write_cell_spans: Vec<(usize, usize)>,
-    write_cells: Vec<CellCandidates>,
-    boundary_spans: Vec<(usize, usize)>,
-    boundaries: Vec<LiveRangePoint>,
-    singleton_views: Vec<Option<Arc<[RegisterViewId]>>>,
+    base_views_by_class: Vec<Arc<[RegisterViewId]>>, // Unconstrained, unreserved allocatable views per class id.
+    base_view_mask_spans: Vec<Option<(usize, usize)>>, // `Some` slice into `base_view_masks` when class touches <= 64 active arch units; `None` falls back to `unconstrained()`.
+    base_view_masks: Vec<(RegisterViewId, u64, u64)>, // `(view_id, read_unit_mask, write_unit_mask)` over `class_arch_units` bit positions.
+    has_extra_write_units_by_class: Vec<bool>, // True if any view in the class has `write_units` not already in `units`.
+    arch_unit_spans: Vec<(usize, usize)>,      // Per-class slices into `arch_units`.
+    arch_units: Vec<usize>, // Indices into `function.architectural_units` relevant to each class.
+    cell_spans: Vec<(usize, usize)>, // Per-class slices into `cells` (length = `boundaries.len() + 1`).
+    cells: Vec<CellCandidates>,      // Read/use candidate cache per `(class, cell)`.
+    write_cell_spans: Vec<(usize, usize)>, // Per-class slices into `write_cells` (non-empty only when `has_extra_write_units_by_class` is true).
+    write_cells: Vec<CellCandidates>, // Write/def candidate cache per `(class, cell)` when write units differ from read units.
+    boundary_spans: Vec<(usize, usize)>, // Per-class slices into `boundaries`.
+    boundaries: Vec<LiveRangePoint>, // Sorted, deduplicated architectural-unit change points per class.
+    singleton_views: Vec<Option<Arc<[RegisterViewId]>>>, // Lazily allocated 1-element `Arc` per `RegisterViewId` for fixed-view sites.
 }
 
 impl<'a> CandidateViews<'a> {
@@ -139,6 +145,9 @@ impl<'a> CandidateViews<'a> {
             }
             let boundary_end = boundaries.len();
             let class_arch_units = &arch_units[arch_start..arch_end];
+            // When a class touches at most 64 active architectural units in this
+            // function, pack each base view's read/write unit overlap into u64
+            // bitmasks so per-cell filtering is a single `(mask & active_mask) == 0`.
             if class_arch_units.len() <= 64 {
                 let mask_start = base_view_masks.len();
                 for &view_id in &base_views {
@@ -267,6 +276,9 @@ impl<'a> CandidateViews<'a> {
             return Ok(slot.get_or_insert_with(|| Arc::from([view_id])));
         }
         let class_idx = usize::from(class.id.0);
+        // Only consult `write_cells` when this class actually has views whose
+        // `write_units` extend beyond `units`; otherwise read and write legal
+        // sets are identical and share `cells`.
         let check_write_units = is_write && self.has_extra_write_units_by_class[class_idx];
         let flat_cell_index = if check_write_units {
             self.write_cell_spans[class_idx].0 + cell

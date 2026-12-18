@@ -1,4 +1,4 @@
-//! Entry, private-callable, and foreign-adapter object records issued by stage 14.
+// Issued entry, private-callable, hosted/physical program, and foreign-adapter object records.
 
 use crate::issuer::ObjectPublisher;
 use machine_code::{
@@ -13,8 +13,8 @@ use physical_recipes::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BridgeCallRelocation {
-    pub offset: usize,
-    pub kind: RelocationKind,
+    pub offset: usize, // Byte offset of the call relocation field within the bridge code.
+    pub kind: RelocationKind, // Architecture-specific relocation encoding expected by image emission.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,7 +130,7 @@ pub struct HostedProgramObject<Context> {
     context: Context,
     entry: EncodedHostedEntry,
     imports: EncodedImportProgram,
-    relocations: Vec<RelocationKind>,
+    relocations: Vec<RelocationKind>, // Parallel 1:1 with `entry.fixups`; zipped by `relocations()`.
 }
 
 impl<Context> HostedProgramObject<Context> {

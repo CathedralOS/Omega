@@ -1,3 +1,5 @@
+// Unit tests verifying canonical catalog reuse, foreign-catalog rejection, and architecture-mismatch propagation.
+
 use super::{MachineEffectStageError, prepared_machine_effect_catalog};
 use register_environment::baseline_target_register_environment;
 use selected_instructions::{

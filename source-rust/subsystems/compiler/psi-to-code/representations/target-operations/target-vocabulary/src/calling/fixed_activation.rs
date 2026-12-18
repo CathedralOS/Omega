@@ -1,4 +1,5 @@
-//! Native field assignments for an authenticated core activation call.
+// Native field assignments, receipt encoding, and wrapper stack-frame layouts for authenticated
+// core fixed-activation calls.
 use language_core::sealed_intrinsics::ActivationOperation;
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 
@@ -136,6 +137,7 @@ pub struct FixedActivationBinding {
 }
 
 impl FixedActivationBinding {
+    // @Volatile: operation tags are hashed into activation receipts; keep append-only.
     pub fn encode(self, bytes: &mut Vec<u8>) {
         bytes.extend_from_slice(&self.boundary.get().to_le_bytes());
         bytes.push(match self.operation {
@@ -164,6 +166,8 @@ impl FixedActivationCall {
         }
     }
 
+    // @Volatile: target-profile and action tags are hashed into fixed-activation receipts;
+    // keep tag assignments append-only (note `StepSplit` uses tag 8 after tags 0..=7).
     pub fn encode(&self, bytes: &mut Vec<u8>) {
         use FixedActivationAction as Action;
         fn field(bytes: &mut Vec<u8>, field: FixedField) {
@@ -472,6 +476,7 @@ const fn finalize_fixed_frame(
         | target::Architecture::Wasm32
         | target::Architecture::Wasm64 => (aligned, aligned, aligned as u64),
     };
+    // Keep frame offsets within signed 32-bit immediate displacements with 16-byte headroom.
     if frame_bytes <= i32::MAX as u32 - 16 {
         Some((frame_bytes, stack_bias, caller_stack_bytes))
     } else {

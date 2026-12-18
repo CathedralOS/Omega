@@ -1,13 +1,4 @@
-/*
-We define the mutable arena-backed object plan (`ObjectPlan`, `ObjectFileLayout`)
-and relocation plan (`RelocationPlan`, `RelocationRecord`, `RelocationOrigin`)
-consumed by the image builders, along with the object output record
-(`ObjectContainerOutput`), section vocabulary (`SectionPlan`, `SectionKind`),
-and symbol/import side tables (`SymbolPlan`, `NormalizedImportPlan`,
-`FunctionSymbolPlan`). We keep `RelocationOrigin::SemanticOperation` and
-`RelocationOrigin::SemanticEdge` as separate variants so raw integer collisions
-between operation and edge identity namespaces never conflate relocation origins.
-*/
+// Arena-backed object plans, relocation records, symbol/import side tables, and binding-consistency checks for image builders.
 
 use arena::{Arena, Handle};
 use function_identity::MachineFunctionIdentity;
@@ -19,7 +10,7 @@ pub struct ObjectFileLayout {
     pub symbols: Arena<SymbolPlan>,
     pub function_symbols: Arena<FunctionSymbolPlan>,
     pub normalized_imports: Vec<NormalizedImportPlan>,
-    pub entry_symbol: ObjectSymbolHandle,
+    pub entry_symbol: ObjectSymbolHandle, // Invalid handle until an entry symbol is attached.
     /// The frame each compiled function establishes, for container unwind records.
     pub function_unwinds: Vec<FunctionUnwindPlan>,
 }
@@ -127,6 +118,9 @@ impl ObjectPlan {
                 }
             }
             _ => {
+                // Fast path: when both sides are already in identical, strictly
+                // increasing digest order we verify uniqueness and equality in one
+                // pass without allocating temporary sort buffers.
                 let mut aligned_and_strictly_increasing = true;
                 let mut previous_digest = None;
                 for (entry, symbol) in imports.iter().zip(&layout.normalized_imports) {
@@ -511,6 +505,8 @@ impl Default for RelocationRecord {
     }
 }
 
+// Keep operation and edge origins as separate variants so raw u64 ID collisions
+// between operation and edge namespaces never conflate relocation origins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RelocationOrigin {
     Instruction {
@@ -610,6 +606,8 @@ struct ImportRelocationIndexes {
     callbacks_by_identity: Option<Vec<(MachineFunctionIdentity, ObjectSymbolHandle)>>,
 }
 
+// Open-addressed linear-probing FNV-1a table over `object.layout.normalized_imports`
+// ordinals (`usize::MAX` marks an empty slot), kept at <= 50% load factor.
 struct FlatImportDigestIndex {
     buckets: Vec<usize>,
     entry_count: usize,
@@ -693,6 +691,8 @@ impl FlatImportDigestIndex {
     }
 }
 
+// Open-addressed linear-probing table over symbol names so import insertion
+// detects name collisions in O(1) average time instead of scanning the arena.
 struct FlatSymbolNameIndex {
     buckets: Vec<Option<ObjectSymbolHandle>>,
     entry_count: usize,

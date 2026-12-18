@@ -1,3 +1,5 @@
+// Unit tests for `SelectedProgramContracts` roster validation, identity commitments, feature flags, and external-entry exclusions.
+
 use super::*;
 use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
 use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, ValueId, WidthParameter};

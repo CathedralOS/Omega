@@ -1,3 +1,6 @@
+// We verify that integer-width identity encoding preserves fixed-width bytes
+// and distinguishes parameterized width owners and address carriers.
+
 use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ValueId, WidthParameter};
 
 fn identity(integer: IntegerType) -> Vec<u8> {

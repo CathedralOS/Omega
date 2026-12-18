@@ -1,3 +1,5 @@
+// Computes structural storage-extent scalar application demands for in-scope machines and boundaries.
+
 use super::ScalarDemand;
 use semantic_vocabulary::ScalarApplicationId;
 use terminal_psi::{StructuralAccess, StructuralTypeShape, TerminalModule};
@@ -53,6 +55,8 @@ impl ScalarDemand<'_> {
             .iter()
             .map(|declaration| (declaration.id, declaration))
             .collect::<FlatIdMap<_, _>>();
+        // Admitted target layouts carry concrete resolved record shapes that
+        // supersede the module's abstract structural declarations.
         for resolved in layouts.resolved_records() {
             declarations.insert(resolved.id, resolved);
         }

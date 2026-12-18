@@ -1,8 +1,17 @@
-//! Source identities, quoted bytes and code catalogs for native publication.
-//!
-//! These rows contain no executable body. Target lowering records them while
-//! it owns the current source function; later forms share the sealed roster
-//! rather than reopening that function to recover an ordinal or quoted bytes.
+// Sealed publication rosters, entry custody facts, and emission provenance for
+// native code generation. While target lowering still owns the source function,
+// we snapshot its source-site ordinals, quoted byte literals, evaluated structural
+// call targets, and code catalogs into `NativePublicationFacts::seal`. Sealing
+// verifies strict ordering and alignment invariants, freezes the rows behind an
+// `Arc` slice for cheap cloning across stages, and hashes the canonical byte
+// encoding under `NATIVE_PUBLICATION_DOMAIN` into a 32-byte content identity.
+// Lookup methods (`ordinal`, `byte_literal`, `call_target`, `function`) rely on
+// that sealed sort order for binary search.
+
+// Scope boundary: these records carry no executable bodies and no source lookup
+// capability. Later stages consult this sealed roster and `NativeEntryFacts`
+// instead of reopening earlier executable graphs to recover ordinals, quoted
+// bytes, or deployment custody.
 
 mod admission;
 mod emission;
@@ -25,8 +34,8 @@ use semantic_vocabulary::{MachineId, OperationId, PlaceId};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeploymentEntryFacts {
     pub terminal: terminal_psi::TerminalPsiIdentity,
-    pub profile: Result<target::TargetProfile, Box<str>>,
-    pub machine: Result<MachineId, &'static str>,
+    pub profile: Result<target::TargetProfile, Box<str>>, // `Err` carries the unrecognized deployment tag string.
+    pub machine: Result<MachineId, &'static str>, // `Err` carries the entry-resolution failure reason.
 }
 
 /// Entry and execution facts projected from a checked program. The original
@@ -41,7 +50,7 @@ pub struct NativeEntryFacts {
     pub identities: terminal_psi::TerminalIdentityTable,
     pub entry_declaration: Option<terminal_psi::CheckedMachineDeclaration>,
     pub native_execution_scope: Option<std::sync::Arc<ExecutionReach>>,
-    pub selected_provider_closure: Option<[u8; 32]>,
+    pub selected_provider_closure: Option<[u8; 32]>, // Digest binding the reach scope to one provider selection.
 }
 
 impl NativeEntryFacts {
@@ -143,14 +152,14 @@ pub const NATIVE_PUBLICATION_DOMAIN: &[u8] = b"omega.native-publication-facts.v3
 pub struct NativeByteLiteral {
     pub operation: OperationId,
     pub place: PlaceId,
-    pub alignment: u8,
+    pub alignment: u8, // Power of two in 1..=16; enforced by `NativePublicationFacts::seal`.
     pub bytes: Arc<[u8]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeFunctionPublication {
     pub machine: MachineId,
-    pub operation_count: u32,
+    pub operation_count: u32, // Strict upper bound for every ordinal in `sites`.
     /// Ordered by site, with one exact original operation ordinal per site.
     /// Several control edges can belong to the same source operation.
     pub sites: Vec<(PsiProvenance, u32)>,
@@ -185,9 +194,9 @@ impl NativeFunctionPublication {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativePublicationFacts {
-    functions: Arc<[NativeFunctionPublication]>,
+    functions: Arc<[NativeFunctionPublication]>, // Strictly sorted by `machine`; verified in `seal`.
     code_catalogs: crate::code_catalogs::NativeCodeCatalogs,
-    identity: [u8; 32],
+    identity: [u8; 32], // Content digest of `encode(functions, code_catalogs)`.
 }
 
 impl NativePublicationFacts {
@@ -244,6 +253,8 @@ impl NativePublicationFacts {
                 prev_literal = Some(literal.operation);
             }
         }
+        // `encode` already prepends `NATIVE_PUBLICATION_DOMAIN`, so we pass an
+        // empty domain here to keep `identity` equal to `content_identity(&encoded)`.
         let mut digest = DomainDigestEncoder::new(b"");
         encode(&functions, &code_catalogs, |bytes| digest.raw(bytes));
         Ok(Self {
@@ -286,6 +297,8 @@ impl Default for NativePublicationFacts {
     }
 }
 
+// :PublicationWireLayout — `encoded_len` pre-sizes the output buffer in `encode`
+// and must match the exact byte counts written by `encode` below.
 fn encoded_len(
     functions: &[NativeFunctionPublication],
     code_catalogs: &crate::code_catalogs::NativeCodeCatalogs,
@@ -306,6 +319,7 @@ fn encoded_len(
     total
 }
 
+// :PublicationWireLayout
 fn encode(
     functions: &[NativeFunctionPublication],
     code_catalogs: &crate::code_catalogs::NativeCodeCatalogs,

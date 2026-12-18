@@ -1,3 +1,7 @@
+// Translates each `AllocatorAvailabilityRequirement` into a concrete
+// `AllocatorAvailabilityPolicy` and materializes it against the target register
+// environment.
+
 use crate::{ValidatedAllocatorAvailability, materialize_allocator_availability};
 use register_homes::AllocatorAvailabilityPolicy;
 use target_aarch64::aarch64_preservation_convention_for_target;
@@ -17,6 +21,11 @@ pub(super) fn all_environment_allocatable_views(
             .iter()
             .any(|row| row.call.binding.fixed_activation().is_some())
     });
+    // When any function has a fixed-activation foreign call, withhold the
+    // architecture's activation-owner register (`r12` on x86-64, `x19` on
+    // AArch64) and any view overlapping its units from unconstrained allocation
+    // so `fixed_views::pinned_execution_owner` can keep the owner pinned without
+    // cross-register copies.
     let policy = if needs_owner {
         let model = environment.physical().model();
         let owner_name = match environment.target().architecture {
@@ -79,6 +88,8 @@ pub(super) fn frameless_leaf_caller_saved_views(
         | target::Architecture::Wasm64 => None,
     }
     .ok_or(OptimizedAllocationLegalityCustodyError::UnsupportedFramelessLeafConvention)?;
+    // Pack caller-saved unit IDs < 128 into a `u128` bitmask for O(1) testing,
+    // spilling any higher unit IDs into a sorted overflow vec.
     let mut caller_saved_mask = 0u128;
     let mut high_caller_saved = Vec::new();
     for &unit in &convention.caller_saved {

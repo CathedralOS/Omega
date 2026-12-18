@@ -1,3 +1,15 @@
+// We encode every `AbstractOperation` variant and all of its operands into
+// `CanonicalBytes` in declaration order. `encode_operation` expands
+// `abstract_operations::visit_abstract_operation_fields!`, emitting the
+// variant's `u8` tag followed by `OperationField::encode` for each field.
+// Atomic events and residency edges are delegated to `atomic`.
+
+// We drive encoding through the generated field-visitor macro and a closed
+// `OperationField` trait instead of hashing derived graph metadata: bare
+// abstract plans can supply every operand independently, so forcing every
+// operand type through `OperationField` guarantees at compile time that adding
+// a field to `AbstractOperation` cannot silently drop it from unit identity.
+
 use super::CanonicalBytes;
 use super::carrier_encoding::*;
 use super::proposition_encoding::{encode_canonical_path, encode_float_format};

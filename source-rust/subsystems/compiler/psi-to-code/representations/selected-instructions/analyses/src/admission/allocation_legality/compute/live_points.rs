@@ -1,3 +1,7 @@
+// Sweeps each virtual live-range fragment across architectural-unit, fixed-view,
+// and extra-write-unit boundaries, coalescing adjacent points with identical
+// candidate view sets into `VirtualLegalitySpan`s.
+
 use std::sync::Arc;
 
 use register_model::{RegisterClass, RegisterOperandAccess, RegisterViewId};
@@ -65,6 +69,9 @@ pub fn compute(
         let mut last_candidates_ptr: Option<(*const RegisterViewId, usize)> = None;
         let mut point = fragment.start;
         let arch_boundaries = views.boundaries_for(class.id);
+        // Consecutive fragments usually advance only a few boundaries forward,
+        // so we scan up to 4 steps linearly before falling back to binary
+        // search (`partition_point`) on larger jumps.
         let mut architectural_index = if arch_cursor > 0 && arch_boundaries[arch_cursor - 1] > point
         {
             arch_boundaries.partition_point(|boundary| *boundary <= point)
@@ -145,6 +152,9 @@ pub fn compute(
                     point: point.0,
                 });
             }
+            // Adjacent cells usually return the same cached `Arc<[RegisterViewId]>`
+            // from `CandidateViews`; checking the raw `(ptr, len)` avoids
+            // comparing slice contents on the common path.
             let cand_key = (candidates.as_ptr(), candidates.len());
             if spans.len() > fragment_offset
                 && (last_candidates_ptr == Some(cand_key)

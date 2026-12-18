@@ -1,21 +1,30 @@
-/*
-Layout-independent instruction encoding (`SelectedFormEncoding`), row spans (`SelectedFormEncodingRow`),
-and the deduplicated byte-and-footprint store (`SelectedFormEncodedRowStore`).
+// Layout-independent instruction encoding (`SelectedFormEncoding`), row spans
+// (`SelectedFormEncodingRow`), and the deduplicated byte-and-footprint store
+// (`SelectedFormEncodedRowStore`).
+//
+// One `SelectedFormEncoding` owns a single contiguous byte buffer and a deduplicated
+// decoded-footprint table (`SharedFootprints`). Each `SelectedFormEncodingRow` points
+// to its instruction bytes via an offset span (`SelectedFormEncodedByteSpan`) and to
+// its decoded register/effect footprint via a 1-based handle
+// (`SelectedFormDecodedFootprintHandle`, where `0` is absent). That layout avoids
+// per-row heap allocations and lets cloned encodings share immutable footprints via
+// `Arc`, detaching only mutated slots through `Arc::make_mut`. Once encoding finishes,
+// `seal()` drops the open-addressed deduplication table (`SharedFootprints::interned`)
+// so later stages keep only the flat `rows` array. Downstream layout and relaxation
+// records refer back to their source encoding via `SelectedFormEncodingHandle`
+// (`Weak<SelectedFormEncoding>`), which lets ordinary placement free the encoding
+// before object emission while still checking handle agreement.
 
-One `SelectedFormEncoding` owns a single contiguous byte buffer and a deduplicated decoded-footprint
-table (`SharedFootprints`). Each `SelectedFormEncodingRow` references its instruction bytes via an
-offset span (`SelectedFormEncodedByteSpan`) and its decoded register/effect footprint via a handle
-(`SelectedFormDecodedFootprintHandle`), avoiding per-row heap allocations and allowing cloned
-encodings to share immutable footprints while detaching only mutated slots via `Arc::make_mut`.
-*/
-
-/*
-Why sparse fixup and address payloads are boxed out of line:
-Every ordinary instruction row carries a `SelectedFormEncodingState`, a `SelectedFormMachineDisposition`,
-and an optional `ResolvedPhysicalAddress`. Boxing the rare fixup, rewrite, and address payloads
-keeps the common `SelectedFormEncodingRow` stride compact without changing value equality or
-cloning. Later stages share the encoding through an `Arc` and compare it; it carries no content hash.
-*/
+// Why sparse fixup and address payloads are boxed out of line:
+// Every ordinary instruction row carries `SelectedFormEncodingState`,
+// `SelectedFormMachineDisposition`, and `Option<Box<ResolvedPhysicalAddress>>`.
+// Boxing the rare fixup, rewrite, and address payloads keeps the common
+// `SelectedFormEncodingRow` stride compact without changing value equality or cloning.
+// Likewise, `SharedFootprints` uses an open-addressed table at <= 70% load with
+// `FootprintBucket::Single(usize)` for the common non-colliding hash slot, promoting
+// to `FootprintBucket::Many(Vec<usize>)` only on a 64-bit digest collision. Later
+// stages share the encoding through `Arc` and compare it structurally; the encoding
+// itself carries no content hash.
 
 pub mod branch_encoding;
 pub mod companion_code;
@@ -124,13 +133,15 @@ pub struct SelectedFormEncodedByteSpan {
     pub byte_count: u32,
 }
 
+// :FootprintHandleOneBased
+// `0` is the empty/absent sentinel; valid handles store `rows_index + 1` so `Default` is invalid.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SelectedFormDecodedFootprintHandle(u32);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SelectedFormEncodedRowStore {
-    bytes: Vec<u8>,
-    footprints: SharedFootprints,
+    bytes: Vec<u8>, // Contiguous backing buffer indexed by `SelectedFormEncodedByteSpan`.
+    footprints: SharedFootprints, // Deduplicated footprints indexed by `SelectedFormDecodedFootprintHandle`.
 }
 
 impl SelectedFormEncodedRowStore {
@@ -164,6 +175,7 @@ impl SelectedFormEncodedRowStore {
         };
         self.bytes.extend_from_slice(bytes);
         let index = self.footprints.intern(footprint);
+        // :FootprintHandleOneBased
         let handle = SelectedFormDecodedFootprintHandle(
             u32::try_from(index + 1).expect("footprint handle exceeds u32"),
         );
@@ -190,6 +202,7 @@ impl SelectedFormEncodedRowStore {
         let index = self
             .footprints
             .intern_parts(register_reads, register_writes, encoded);
+        // :FootprintHandleOneBased
         let handle = SelectedFormDecodedFootprintHandle(
             u32::try_from(index + 1).expect("footprint handle exceeds u32"),
         );
@@ -249,6 +262,7 @@ impl SelectedFormEncodedRowStore {
         let mut handle_map = Vec::with_capacity(other.footprints.rows.len());
         for footprint in &other.footprints.rows {
             let index = self.footprints.intern_shared(Arc::clone(footprint));
+            // :FootprintHandleOneBased
             handle_map.push(SelectedFormDecodedFootprintHandle(
                 u32::try_from(index + 1).expect("footprint handle exceeds u32"),
             ));
@@ -270,6 +284,7 @@ impl SelectedFormEncodedRowStore {
     }
 
     fn index(handle: SelectedFormDecodedFootprintHandle) -> Option<usize> {
+        // :FootprintHandleOneBased
         usize::try_from(handle.0.checked_sub(1)?).ok()
     }
 }
@@ -375,9 +390,9 @@ impl FootprintBucket {
 
 #[derive(Clone, Default)]
 pub(super) struct SharedFootprints {
-    rows: Vec<Arc<SelectedFormDecodedFootprint>>,
-    interned: Vec<Option<(u64, FootprintBucket)>>,
-    interned_count: usize,
+    rows: Vec<Arc<SelectedFormDecodedFootprint>>, // Canonical dense table; survives `seal()`.
+    interned: Vec<Option<(u64, FootprintBucket)>>, // Power-of-two open-addressed index; cleared by `seal()`.
+    interned_count: usize, // Occupied slots in `interned` (never decremented except on `seal()`).
 }
 
 impl SharedFootprints {
@@ -386,6 +401,7 @@ impl SharedFootprints {
         self.interned_count = 0;
     }
 
+    // XOR-fold the upper 32 bits into the low bits so power-of-two masking uses the full 64-bit FNV-1a digest.
     #[inline]
     fn digest_slot(digest: u64, mask: usize) -> usize {
         ((digest ^ (digest >> 32)) as usize) & mask
@@ -393,6 +409,7 @@ impl SharedFootprints {
 
     fn ensure_intern_capacity(&mut self) {
         let cap = self.interned.len();
+        // Keep load factor <= 70% using integer multiplication to avoid division on every intern.
         if cap != 0 && (self.interned_count + 1) * 10 <= cap * 7 {
             return;
         }

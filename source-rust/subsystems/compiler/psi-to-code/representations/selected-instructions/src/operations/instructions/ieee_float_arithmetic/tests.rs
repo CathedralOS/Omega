@@ -1,3 +1,5 @@
+// Unit tests verifying dense `IeeeFloatArithmeticForm` payload round-trips, arity counts, and float bit-transfer properties.
+
 use crate::IeeeFloatArithmeticForm;
 
 #[test]

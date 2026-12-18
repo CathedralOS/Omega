@@ -1,3 +1,5 @@
+// Boundary execution role records and completion-receipt custody derivation.
+
 use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +30,8 @@ impl From<BoundaryExecutionBinding> for BoundaryExecutionRecord {
     }
 }
 
+// Joins each completion receipt to its first matching claim source under an admitted provider.
+// Non-provider executions cannot carry completion claims or receipts and fail closed if present.
 pub fn derive_completion_provider_custody(
     execution: BoundaryExecutionRecord,
     sources: &[CompletionClaimSource],
@@ -39,6 +43,8 @@ pub fn derive_completion_provider_custody(
     if receipts.is_empty() {
         return Some(Vec::new());
     }
+    // Avoid O(receipts * sources) linear scans on larger tables while preserving
+    // first-match semantics for duplicate claim IDs via `partition_point` + index tie-break.
     if receipts.len() > 1 && sources.len() > 8 {
         if sources.is_sorted_by_key(|source| source.claim()) {
             let mut bindings = Vec::with_capacity(receipts.len());
@@ -95,6 +101,7 @@ pub fn derive_completion_provider_custody(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProviderExecutionRecord {
+    // All five report identities and fingerprints are non-zero when built via `new`.
     pub provider_plan_report_identity: u64,
     pub provider_execution_report_identity: u64,
     pub provider_execution_report_fingerprint: u64,

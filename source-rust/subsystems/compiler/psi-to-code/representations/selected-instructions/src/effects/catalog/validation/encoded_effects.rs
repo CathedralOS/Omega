@@ -1,4 +1,4 @@
-//! Encoded operand, implicit-unit, call, and control-effect validation for catalog alternatives.
+// Encoded operand, implicit-unit, call, and control-effect validation for catalog alternatives.
 
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
 
@@ -224,9 +224,14 @@ pub(super) fn validate_encoded_effects(
         })
         .collect::<Vec<u16>>();
     match declaration.semantic {
+        // Returns consume their ABI return registers at the call boundary
+        // rather than as explicit instruction operand reads.
         MachineSemanticKind::ReturnScalar
         | MachineSemanticKind::ReturnAggregate
         | MachineSemanticKind::ReturnUnit => contracted_reads.clear(),
+        // Subtracting a register from itself (`sub r, r`) zeros it without
+        // depending on the incoming register value, so the aliased inputs are
+        // omitted from `external_operand_reads`.
         MachineSemanticKind::ExactSubtractI64 | MachineSemanticKind::WrappingSubtractI64 => {
             if let MachineAlternativeApplicability::ResultAliasesOperands { left, right, .. } =
                 applicability

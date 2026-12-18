@@ -1,5 +1,5 @@
-//! Move completed analysis records across the stage boundary without walking plans.
-//! Allocation computes legality when absent or when required register availability differs.
+// Translates staged liveness, live-range, and legality carriers across the `selected_analysis_facts` stage boundary without re-walking plans.
+
 use crate::{
     AllocatorAvailabilityRequirement, OptimizedAllocationLegalityCustodyError,
     PreparedAllocationLegality, SelectedOptimizationInput, StagedOptimizedAllocationLegality,

@@ -1,8 +1,4 @@
-/*
-Target-lowered values pair semantic scalar, Boolean, integer, view, and structural expressions with their resolved ABI parameter placements, byte offsets, and reference custody origins. We consolidate structural parameter/argument records, reference roots and origins, byte/element view descriptors, and scalar/Boolean/integer expression trees into one module.
-
-Keeping `ReferenceRoot` alongside `TargetReferenceOrigin` and view/scalar expressions ensures that target lowering and selection's reference-custody audit share one canonical definition of storage vs. incoming-contents provenance.
-*/
+// Target-lowered structural parameters and arguments, reference-custody roots and origins, byte/element view descriptors, and scalar/Boolean/integer expression trees.
 
 use crate::ScalarParameterLocation;
 use calling_conventions::{ValuePlacement, ValueShape};
@@ -100,6 +96,10 @@ impl TargetReferenceOriginBase {
 }
 
 impl TargetReferenceOrigin {
+    // Returns `(root, exact_prefix, exact, indirect)`: stops at the first `Element`
+    // wildcard so `exact_prefix` is the deepest concrete path, marks `exact = false`
+    // whenever truncated or `WithinRegion`, and marks `indirect = true` if the path
+    // crosses a `Referent` dereference (or comes from `IncomingContents`).
     pub fn storage_envelope(&self) -> Option<(PlaceId, Vec<StructuralPathSegment>, bool, bool)> {
         let root = self.base.root_place()?;
         if let TargetReferenceOriginBase::IncomingContents { slot, .. } = &self.base {
@@ -197,11 +197,15 @@ impl ReferenceRoot {
         }
         let mut origins = self.origins();
         for origin in &mut origins {
+            // Once an origin is already `WithinRegion`, further projections stay
+            // inside that region rather than narrowing its path.
             if origin.extent == semantic_vocabulary::ReferenceOriginExtent::Projected {
                 origin.path.extend_from_slice(suffix);
                 origin.extent = extent;
             }
         }
+        // Collapse a single exact storage origin back to `Ingress`; otherwise keep
+        // `Alternatives` strictly sorted and deduplicated for canonical equality.
         if origins.len() == 1
             && let Some(path) = origins[0].exact_path()
             && let Some(root) = origins[0].base.root_place()

@@ -1,8 +1,5 @@
-/*
-Ordered nonterminal operations inside a target basic block combine Terminal Psi operation identities with evaluated ABI call plans, boundary realizations, resolved byte offsets, and durable result-home requirements. We define `TargetUnitOperation`, `NativeCallOrigin`, `TargetFloatResultPolicy`, `TargetInstallationCall`, `TargetStructuralRuntimeIndex`, and `atomic_storage_integer_type` in one module.
-
-Every operation that establishes a structural value exposes its exact `structural_result` and `structural_result_home` queries so downstream legalization and home assignment can replay producer identities across both ordinary and boundary calls.
-*/
+// Ordered nonterminal target instructions (`TargetInstruction`, `TargetUnitOperation`) and
+// producer/result-home queries used by legalization and home assignment.
 
 use crate::{
     BoundaryByteSequenceArgument, BoundaryExecutionBinding, BoundaryRealization,

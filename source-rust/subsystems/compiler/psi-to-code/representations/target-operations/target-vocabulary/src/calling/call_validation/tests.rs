@@ -1,3 +1,5 @@
+// Unit tests for float call-result register widths and large claim-source uniqueness checks.
+
 use super::{LegalizedScalarCall, LegalizedScalarCallShapeError, ValueLocation, ValueShape};
 
 #[test]

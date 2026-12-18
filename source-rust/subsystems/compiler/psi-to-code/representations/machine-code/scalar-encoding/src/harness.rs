@@ -1,11 +1,4 @@
-/*
-We provide the shared conformance sweep (`rejects_every_single_bit_mutation`)
-that an instruction set runs over its `LoadEncodedScalar` and
-`StoreEncodedScalar` encoder and validator. The caller supplies its six
-admitted operand register views and its `encode` and `validate` functions; we
-verify single-bit stream corruption refusal, scratch-register aliasing
-rejection, and acceptance of shared input registers.
-*/
+// Shared bit-flip, scratch-aliasing, and input-sharing conformance sweep for ISA encoded-scalar codecs.
 
 use register_model::RegisterViewId;
 use selected_instructions::{
@@ -61,6 +54,7 @@ pub fn rejects_every_single_bit_mutation<E: std::fmt::Debug>(
         let kind = kind(load);
         let alternative = alternative(load);
         let encoded = emit(&encode, load, &operands);
+        // Every single-bit flip in the emitted instruction stream must be rejected by the validator.
         for bit in 0..encoded.len() * 8 {
             let mut changed = encoded.clone();
             changed[bit / 8] ^= 1 << (bit % 8);
@@ -69,6 +63,9 @@ pub fn rejects_every_single_bit_mutation<E: std::fmt::Debug>(
                 "{kind:?} bit {bit}"
             );
         }
+        // Loads take 2 inputs (`address`, `codec`) + 4 scratch registers; stores take 3 inputs
+        // (`address`, `codec`, `value`) + 3 scratch registers. A scratch register aliasing any
+        // earlier operand would clobber live state mid-loop and must fail both encode and validate.
         let input_count = if load { 2 } else { 3 };
         for scratch in input_count..6 {
             for prior in 0..scratch {
@@ -84,6 +81,7 @@ pub fn rejects_every_single_bit_mutation<E: std::fmt::Debug>(
                 );
             }
         }
+        // Read-only inputs may safely alias one another because the loop never overwrites them.
         for input in 1..input_count {
             let mut shared = operands;
             shared[input] = operands[0];

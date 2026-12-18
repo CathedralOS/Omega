@@ -1,11 +1,11 @@
-/*
-The ownership facts the descriptor and reference graphs read from a function's
-current operations: whether a call's argument storage is closed, which storage
-cannot retain a loan, and the dominators of each reachable block. Live
-ownership-frontier replay and the address-range scalar ordering
-(`RangeRelations`) used to live here as well; they served only the native
-abstract-operations optimizer.
-*/
+// We compute the ownership facts that descriptor and reference flow graphs read
+// from a function's current operations: whether a call's argument storage is
+// closed (`call_accesses`) and which structural types can never retain a loan
+// (`storage_regions`).
+
+// Scope boundary: live ownership-frontier replay and address-range scalar
+// ordering (`RangeRelations`) are intentionally excluded; they served only the
+// retired native abstract-operations optimizer.
 
 mod call_accesses;
 pub(crate) use call_accesses::argument_storage_is_closed;

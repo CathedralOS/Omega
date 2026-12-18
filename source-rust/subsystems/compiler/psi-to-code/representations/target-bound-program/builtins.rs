@@ -1,4 +1,5 @@
 //! Builtins selected for reachable Psi boundaries, before native instruction selection.
+// Role: reconciles selected compiler-builtin provider plans against direct boundary custody or external realizations before native instruction selection.
 use build_providers::plans::{ProviderPlan, ServiceSchema};
 use build_providers::selections::SelectedProviderPlanFacts;
 use diagnostics::Diagnostic;
@@ -10,16 +11,16 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedCompilerBuiltin {
-    requirement: String,
-    plan_index: usize,
-    selection: Arc<SelectedProviderPlanFacts>,
-    artifact: terminal_psi::TerminalPsiIdentity,
-    boundary: BoundaryMachineId,
+    requirement: String, // Terminal requirement identity satisfied by this builtin.
+    plan_index: usize,   // Index into `selection.plans()`.
+    selection: Arc<SelectedProviderPlanFacts>, // Owning provider selection; retained so `belongs_to` checks full provenance, not just ABI digest.
+    artifact: terminal_psi::TerminalPsiIdentity, // Canonical artifact identity this boundary belongs to.
+    boundary: BoundaryMachineId,                 // Reached boundary machine lowered as a builtin.
     // A selected row can lack a closed identity. The receiving callable refuses
     // it when its execution actually reaches this boundary.
     identity: Option<CompilerIntrinsicExecutionIdentity>,
-    format: Option<IeeeFloatFormat>,
-    satisfied_schema: Option<ServiceSchema>,
+    format: Option<IeeeFloatFormat>, // IEEE float format derived from `boundary.numeric_intrinsic`, if numeric.
+    satisfied_schema: Option<ServiceSchema>, // Present only when the semantic schema differs from `plan().schema`.
 }
 
 impl SelectedCompilerBuiltin {

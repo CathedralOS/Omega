@@ -1,3 +1,5 @@
+// Yields a `SelectedTerminator`'s outgoing `SelectedSuccessor` edges in canonical polarity order.
+
 use selected_instructions::{SelectedSuccessor, SelectedTerminator};
 
 pub(super) fn successors(

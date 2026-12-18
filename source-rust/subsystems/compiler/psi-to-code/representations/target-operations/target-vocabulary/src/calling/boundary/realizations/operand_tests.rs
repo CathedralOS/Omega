@@ -1,3 +1,5 @@
+// Unit tests for `ForeignCallOperands` dispatch-slot indexing and private-callback skipping.
+
 use super::ForeignCallOperands;
 use calling_conventions::{ValuePlacement, ValueShape};
 

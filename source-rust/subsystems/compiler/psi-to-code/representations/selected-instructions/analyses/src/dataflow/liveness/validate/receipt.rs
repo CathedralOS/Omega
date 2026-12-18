@@ -1,3 +1,5 @@
+// Stamps a `LivenessValidationReceipt` from a computed `LivenessPlan` to construct `ValidatedLiveness`.
+
 use crate::liveness::{LivenessValidationReceipt, ValidatedLiveness};
 use selected_instructions::LivenessPlan;
 

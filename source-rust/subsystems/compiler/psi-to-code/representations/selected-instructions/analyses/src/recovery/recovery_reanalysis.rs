@@ -1,3 +1,7 @@
+// Incrementally reanalyzes liveness, live ranges, and allocation legality for
+// only the functions whose selected body or ABI changed across rewrites,
+// deferring full `FunctionLiveness` materialization until sealing.
+
 //! Incremental per-function reanalysis across selected rewrites and allocation recovery.
 
 use std::sync::Arc;
@@ -27,10 +31,10 @@ pub struct NoCandidateViewsSite {
 pub struct PartialLegalityRecoveryFacts {
     selected: Arc<selected_instructions::SelectedInstructionPlan>,
     availability: register_homes::AllocatorAvailabilityIdentity,
-    liveness_functions: Vec<Arc<selected_instructions::FunctionLiveness>>,
-    liveness_materialized: Vec<bool>,
+    liveness_functions: Vec<Arc<selected_instructions::FunctionLiveness>>, // Empty placeholder when `liveness_materialized[i]` is `false`.
+    liveness_materialized: Vec<bool>, // `false` for recomputed functions whose full `FunctionLiveness` is deferred until `seal_inner`.
     range_functions: Vec<Arc<selected_instructions::FunctionLiveRanges>>,
-    legality_functions: Vec<Option<Arc<register_homes::FunctionAllocationLegality>>>,
+    legality_functions: Vec<Option<Arc<register_homes::FunctionAllocationLegality>>>, // `None` for functions that hit `NoCandidateViews`.
     no_candidate_views: Vec<NoCandidateViewsSite>,
 }
 
@@ -264,8 +268,8 @@ pub fn reanalyze_single_function_legality(
 pub struct UnsealedRecoveryFacts {
     selected: Arc<selected_instructions::SelectedInstructionPlan>,
     availability: register_homes::AllocatorAvailabilityIdentity,
-    liveness_functions: Vec<Arc<selected_instructions::FunctionLiveness>>,
-    liveness_materialized: Vec<bool>,
+    liveness_functions: Vec<Arc<selected_instructions::FunctionLiveness>>, // Empty placeholder when `liveness_materialized[i]` is `false`.
+    liveness_materialized: Vec<bool>, // `false` for functions rebuilt via compact flow; materialized on demand in `seal_inner`.
     range_functions: Vec<Arc<selected_instructions::FunctionLiveRanges>>,
     legality_functions: Vec<Arc<register_homes::FunctionAllocationLegality>>,
 }

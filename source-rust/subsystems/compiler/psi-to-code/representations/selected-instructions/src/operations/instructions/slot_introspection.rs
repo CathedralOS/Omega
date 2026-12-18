@@ -1,14 +1,6 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 
-/*
-  Exhaustive frame-slot and local-slot introspection on `SelectedInstructionKind`.
-
-  Every method here matches `SelectedInstructionKind` exhaustively with NO `_ =>`
-  wildcard arm. Adding any new instruction variant fails to compile until it is
-  classified here as either a frame/local slot operation or a non-slot operation,
-  so inlining, compaction, copy removal, dead-store elimination, vector promotion,
-  and invariant verification automatically stay in sync.
-*/
+// Exhaustive frame-slot and dedicated-local-slot introspection and remapping for `SelectedInstructionKind`; `#![deny(clippy::wildcard_enum_match_arm)]` forces every new variant to be classified at compile time.
 
 use super::SelectedInstructionKind;
 use crate::{FrameStorageSlotId, LocalStorageSlotId};

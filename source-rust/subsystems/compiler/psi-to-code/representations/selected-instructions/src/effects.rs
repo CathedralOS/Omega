@@ -1,7 +1,17 @@
-/*
-  Target machine-effect catalog vocabulary (`catalog`) and per-program
-  pre-allocation machine effects (`program`).
-*/
+// Target machine-effect catalog vocabulary (`catalog`), compact encoded memory
+// effects (`memory`), and per-program pre-allocation machine effects (`program`).
+//
+// We separate target-level machine-effect declarations (which describe what each
+// `MachineSemanticKind` and its ISA encoding alternatives can read, write,
+// clobber, trap, or branch to) from program-level `PreAllocationMachineEffectPlan`
+// tables (which bind those declarations onto every selected instruction in a
+// `SelectedInstructionPlan`).
+
+// Target backends build and cache their own `MachineEffectCatalog` through
+// `canonical_machine_effect_catalog` and validate separately supplied catalogs
+// through `validate_isa_machine_effect_catalog`; this module owns the shared
+// schema, canonical BLAKE3 identity encoding, and structural admission checks,
+// not any target-specific ISA table.
 
 #[path = "effects/catalog/catalog.rs"]
 pub mod catalog;

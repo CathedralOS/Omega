@@ -1,4 +1,4 @@
-//! Semantic code attribution mapping emitted byte ranges back to Psi sites.
+// Semantic code attribution records mapping emitted byte ranges back to Psi sites.
 
 use semantic_vocabulary::InvocationSite;
 
@@ -17,6 +17,6 @@ pub fn semantic_code_site(site: InvocationSite) -> SemanticCodeSite {
 pub struct SemanticCodeAttribution {
     pub site: SemanticCodeSite,
     pub operation_ordinal: usize,
-    pub code_offset: usize,
+    pub code_offset: usize, // Byte offset within the owning emitted code buffer.
     pub byte_count: usize,
 }

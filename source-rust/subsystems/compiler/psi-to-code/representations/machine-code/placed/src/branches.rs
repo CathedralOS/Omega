@@ -1,4 +1,5 @@
-//! Checked relative-branch records carried with placed body evidence.
+// Checked relative-branch spans and byte verification records carried with placed body evidence.
+
 use crate::placed_body::issuer::PlacementIssuer;
 use selected_instructions::{SelectedBlockId, SelectedInstructionId};
 use semantic_vocabulary::MachineId;
@@ -26,18 +27,18 @@ impl std::error::Error for RelativeBranchError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedBranchSpan {
     pub instruction: SelectedInstructionId,
-    pub offset: usize,
-    pub checked_bytes: std::ops::Range<usize>,
+    pub offset: usize, // Byte offset of this branch within the installed function body.
+    pub checked_bytes: std::ops::Range<usize>, // Slice into `CheckedFunctionBranches::bytes`.
 }
 
 /// Instruction identities and exact bytes proven to branch within this function.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedFunctionBranches {
-    body_length: usize,
-    rows: Vec<CheckedBranchSpan>,
+    body_length: usize, // Byte length of the function body before trailing alignment padding.
+    rows: Vec<CheckedBranchSpan>, // Always sorted by `instruction` so `contains` can binary-search.
     // Keep the canonical alignment suffix after the packed branch bytes.
-    padding_start: usize,
-    bytes: Vec<u8>,
+    padding_start: usize, // Byte offset in `bytes` where the expected alignment padding begins.
+    bytes: Vec<u8>, // Packed expected branch bytes `[0..padding_start]` followed by padding `[padding_start..]`.
 }
 
 impl CheckedFunctionBranches {
@@ -80,6 +81,8 @@ impl CheckedFunctionBranches {
     }
 
     pub fn contains(&self, instruction: SelectedInstructionId) -> bool {
+        // Try O(1) direct indexing first when branch instruction IDs are dense `0..N`,
+        // falling back to binary search for sparse subsets.
         let probe = instruction.0 as usize;
         if self
             .rows

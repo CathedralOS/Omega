@@ -1,5 +1,4 @@
-// Scalar parameter, result and successor-binding identities shared by the
-// native program forms.
+// Support module defining scalar parameter, result, and edge-binding identities shared across native program forms.
 
 use semantic_vocabulary::{ScalarType, ValueId};
 use terminal_psi::StructuralResultDeclaration;
@@ -46,8 +45,8 @@ impl AbstractFunctionResult {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ValueBinding {
-    pub parameter: ValueId,
-    pub argument: ValueId,
+    pub parameter: ValueId, // Destination block parameter receiving the value.
+    pub argument: ValueId,  // Incoming value supplied by the predecessor edge.
     pub scalar_type: ScalarType,
 }
 

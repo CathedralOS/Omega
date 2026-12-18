@@ -1,3 +1,5 @@
+// Adapts individual `OptimizationNode` operations into `DescriptorFlowStep` entries, recording scalar observations, payload invalidations, and structural derivations.
+
 use super::*;
 use optimization_unit::OptimizationNode;
 
@@ -669,6 +671,9 @@ where
                 *self.graph.place_types.get(&root)?,
                 path,
             )?;
+            // Writing through an element view can mutate any element behind the
+            // view, whereas writing to a descriptor-backed byte sequence has no
+            // narrower cell query and must fail closed to a full invalidation.
             match selected.shape {
                 StructuralTypeShape::ElementView { element, .. } => {
                     query
@@ -906,6 +911,9 @@ where
         } else {
             step.may_escape = true;
         }
+        // `record_structural_result` seeds a fresh `Argument` origination for
+        // non-descriptor results; drop it once this reference or view derives
+        // directly from `source`.
         if let Some(origins) = self.graph.originations.get_mut(&position) {
             origins.retain(|(location, _)| location != &destination);
         }
@@ -1097,6 +1105,8 @@ where
             if !cases.iter().any(|case| case.id == *result_case) {
                 return None;
             }
+            // Inactive sum variants can never hold a live descriptor after
+            // constructing `result_case`, so mark their slots `Empty` here.
             for slot in self
                 .slot_kind
                 .inventory_indexed(self.type_index, result.place, result.structural_type)?

@@ -1,4 +1,4 @@
-//! Identities, arguments and completion claims retained from an admitted provider call.
+// Retains caller coordinates, arguments, and completion claims for an admitted provider call.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledProviderCallEvidence {

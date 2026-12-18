@@ -1,3 +1,6 @@
+// We encode propositions, scalar terms, integer math terms, content terms,
+// and IEEE float contract identities into `CanonicalBytes` for unit hashing.
+
 use super::carrier_encoding::{
     encode_integer_type, encode_integer_value, encode_optional, encode_scalar_type,
 };

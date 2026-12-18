@@ -1,4 +1,5 @@
-//! Current legal operations and the optimization configuration admitted for physical selection.
+// Pairs a sealed `PreparedExecutionPlan` with the optimization rules, selections, and pass budget admitted for instruction selection.
+
 use crate::PreparedExecutionPlan;
 use optimization_core::{OptimizationSelections, OptimizationWorkBudget};
 

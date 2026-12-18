@@ -1,3 +1,5 @@
+// Dynamic callable-dispatch helpers: selector register choice, constraint patching, and encoded table-call effects.
+
 use crate::{
     MachineEffectDeclaration, MachineEncodedControlEffect, MachineEncodedMemoryEffect,
     MachineEncodedTrapBehavior, MachineMemoryEffect, MachineSizeKnowledge, MachineTrapBehavior,
@@ -21,6 +23,9 @@ pub fn call_record<'function>(
         .then_some(record)
 }
 
+// Pick the architecture's intra-procedure scratch register to carry the
+// descriptor pointer into the indirect table-call sequence without clobbering
+// ABI argument registers.
 pub fn selector(
     physical: &ValidatedPhysicalRegisterModel,
 ) -> Option<&register_model::RegisterView> {
@@ -58,9 +63,11 @@ pub fn instantiate_declaration(
     declaration.trap = MachineTrapBehavior::MayArchitecturalFaultV1;
     declaration
         .map_alternatives(|alternative| {
+            // Variant 1 distinguishes dynamic indirect dispatch from direct call variant 0.
             alternative.key.variant = 1;
             alternative.size =
                 MachineSizeKnowledge::ExactBytes(match physical.model().architecture {
+                    // Exact emitted byte lengths of the indirect table-call/trap sequences.
                     target::Architecture::Aarch64 => 36,
                     target::Architecture::X86_64 => 24,
                     target::Architecture::Riscv64
@@ -80,6 +87,7 @@ pub fn encoded_effects(
     base: &crate::MachineEncodedEffects,
     architecture: target::Architecture,
 ) -> Option<crate::MachineEncodedEffects> {
+    // Inserting the selector at the end of the read prefix shifts every output operand index by 1.
     let position = u16::try_from(base.external_operand_reads.len()).ok()?;
     let mut effects = base.clone();
     effects.external_operand_reads.push(position);
@@ -88,7 +96,7 @@ pub fn encoded_effects(
     }
     effects.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
         pointer_operand: position,
-        byte_count: 8,
+        byte_count: 8, // One 64-bit code pointer loaded from descriptor offset 0.
     };
     effects.control = MachineEncodedControlEffect::IndirectTableCallOrTrapV1;
     effects.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;

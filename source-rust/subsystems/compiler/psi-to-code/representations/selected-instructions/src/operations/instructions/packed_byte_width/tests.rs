@@ -1,3 +1,5 @@
+// Unit tests verifying `PackedByteWidth` admits only exact odd/non-power-of-two widths 3, 5, 6, and 7.
+
 use crate::PackedByteWidth;
 #[test]
 fn packed_widths_admit_only_exact_odd_fragments() {

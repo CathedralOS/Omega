@@ -1,16 +1,15 @@
-/*
-Native forms reuse these canonical bytes for the contracts and operands they
-carry unchanged. Program graphs add their own domain and row order around
-these encodings. Optional fields retain their tagged `0` / `1 + payload` frame
-(`encode_option`), so absence and an empty payload never share bytes.
-*/
+// Canonical identity byte encoders for the contracts, operands, layouts, and calling plans
+// carried unchanged across native forms. Every optional field uses a `0` / `1 + payload` frame
+// (`encode_option`) so `None` and `Some(empty)` never produce identical bytes.
+// `encode_structural_contract` pointer-caches the serialized `StructuralTypeCatalog` across
+// functions in the same plan (`cached_catalog`) via `ptr_eq`, while still binding the catalog's
+// canonical Terminal access-view, lifecycle, and placed-formal encodings so a copied or mutated
+// catalog cannot borrow another unit's identity.
 
-/*
-Shared structural type catalogs (`StructuralTypeCatalog`) are pointer-cached across functions in
-the same plan (`cached_catalog`) while still binding the actual retained access-view catalog
-identity bytes (their canonical Terminal encodings), ensuring a stale copied catalog cannot
-borrow a unit's identity.
-*/
+// Scope boundary: this module only encodes individual contracts, operands, and sub-records;
+// enclosing program graphs own domain separation and top-level row ordering. Subordinate modules
+// split the encoders by domain (`calling`, `function_abi`, `normalized_foreign`, `structural`,
+// and `structural_types`).
 
 pub mod calling;
 pub mod function_abi;
@@ -99,6 +98,7 @@ pub fn encode_work(bytes: &mut Vec<u8>, work: &[WorkSettlement]) {
     }
 }
 
+// Reserve an 8-byte length prefix up front and backpatch it after streaming the iterator in one pass.
 pub fn encode_ids(bytes: &mut Vec<u8>, values: impl IntoIterator<Item = u64>) {
     let iter = values.into_iter();
     let (lower, _) = iter.size_hint();

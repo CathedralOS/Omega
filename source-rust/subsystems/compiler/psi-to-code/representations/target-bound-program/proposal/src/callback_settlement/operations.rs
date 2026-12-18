@@ -1,14 +1,16 @@
+// Role: indexes requested `(MachineId, OperationId)` registrar sites in one sorted pass so placement and import settlement can enforce exact multiplicity 1.
+
 use semantic_vocabulary::{MachineId, OperationId};
 use terminal_psi::Operation;
 
 struct RequestedCallbackOperation<'terminal> {
-    identity: (MachineId, OperationId),
-    first_match: Option<&'terminal Operation>,
-    match_count: usize,
+    identity: (MachineId, OperationId), // Keyed by both machine and local op ID because `OperationId` is only unique per machine.
+    first_match: Option<&'terminal Operation>, // Retained first matching operation; returned only when `match_count == 1`.
+    match_count: usize, // Exact number of matching operations observed; != 1 causes `find()` to fail closed.
 }
 
 pub struct CallbackTerminalOperations<'terminal> {
-    requested: Vec<RequestedCallbackOperation<'terminal>>,
+    requested: Vec<RequestedCallbackOperation<'terminal>>, // Sorted and deduplicated by `identity` for binary search.
 }
 
 impl<'terminal> CallbackTerminalOperations<'terminal> {

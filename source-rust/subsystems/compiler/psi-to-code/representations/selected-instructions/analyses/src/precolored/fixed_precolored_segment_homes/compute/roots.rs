@@ -1,3 +1,6 @@
+// Verifies that live ranges, allocation legality, split requirements, and the
+// physical register environment all agree on the same program and target.
+
 use register_model::{
     PreparedRegisterConstraintCatalog, TargetRegisterEnvironmentConstraintKeys,
     TargetRegisterEnvironmentIdentity, ValidatedPhysicalRegisterModel,

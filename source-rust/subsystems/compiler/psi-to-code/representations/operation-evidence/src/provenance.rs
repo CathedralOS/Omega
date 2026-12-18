@@ -1,7 +1,4 @@
-// Where a row of a native program form came from and what it is charged:
-// its Psi operation or edge, its logical work, its place in effect order, and
-// the ownership events it carries. Every form from the optimization unit to
-// selected instructions keeps these unchanged, so they have one owner.
+// Shared Psi provenance, work-settlement, effect-ordering, value-definition, and ownership-event records preserved across native lowering forms.
 
 use semantic_vocabulary::{BlockId, ClaimId, EdgeId, OperationId, ScalarType, ValueId};
 use terminal_psi::TerminalAffineCleanupAction;
@@ -21,13 +18,13 @@ impl From<OperationId> for PsiProvenance {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WorkSettlement {
     pub site: PsiProvenance,
-    pub units: u64,
+    pub units: u64, // Logical work units charged to `site`.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EffectLink {
-    pub input: u64,
-    pub output: u64,
+    pub input: u64,  // Effect token consumed by this row.
+    pub output: u64, // Effect token produced by this row to preserve effect order.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

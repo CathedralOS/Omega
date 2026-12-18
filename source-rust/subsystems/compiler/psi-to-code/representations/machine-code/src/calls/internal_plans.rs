@@ -1,5 +1,4 @@
-//! Physical argument and result obligations for published internal calls.
-//! Byte positions are resolved only after layout; source graphs are not retained.
+// Pre-layout physical argument and result obligations for published internal calls.
 
 use crate::{
     InternalUnitCallSource, InternalUnitScalarArgumentSourceRecord,
@@ -20,17 +19,18 @@ pub enum InternalCallPlanError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhysicalInternalCallPlans {
-    pub functions: Vec<PhysicalFunctionInternalCalls>,
+    pub functions: Vec<PhysicalFunctionInternalCalls>, // Expected unique by `machine`; duplicates are rejected by `function()`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhysicalFunctionInternalCalls {
     pub machine: MachineId,
-    pub unpublished_calls: Vec<SelectedInstructionId>,
-    pub publication: Result<InternalCallPublication, InternalCallPlanError>,
+    pub unpublished_calls: Vec<SelectedInstructionId>, // Call instructions intentionally excluded from publication.
+    pub publication: Result<InternalCallPublication, InternalCallPlanError>, // Deferred per-function error until queried.
 }
 
 impl PhysicalInternalCallPlans {
+    // Rejects missing or duplicate `MachineId` rows so publication cannot silently pick one of two plans.
     pub fn function(
         &self,
         machine: MachineId,
@@ -57,7 +57,7 @@ pub struct InternalCallPublication {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhysicalInternalCall {
-    pub instruction: SelectedInstructionId,
+    pub instruction: SelectedInstructionId, // Byte position is resolved only after layout.
     pub source: InternalUnitCallSource,
     pub owner: target_vocabulary::CallSiteOwner,
     pub target: MachineId,
@@ -76,10 +76,10 @@ pub struct PhysicalScalarCallArgument {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PhysicalArgumentSpan {
-    Call,
+    Call, // Argument is materialized inline at the call instruction itself.
     Copy {
-        extent: Vec<SelectedInstructionId>,
-        transfers: Vec<SelectedInstructionId>,
+        extent: Vec<SelectedInstructionId>, // Full span covering the structural argument setup.
+        transfers: Vec<SelectedInstructionId>, // Concrete copy/store instructions within `extent`.
     },
 }
 

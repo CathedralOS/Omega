@@ -1,3 +1,5 @@
+// Extracts coalescing `CopyAffinity` hints from copies and tied-destination SIMD ops, plus `ConsecutiveRegisterTuple` constraints from multi-register SIMD ops.
+
 use crate::LiveRangeError;
 use selected_instructions::{
     ConsecutiveRegisterTuple, CopyAffinity, SelectedFunction, SelectedInstructionKind,

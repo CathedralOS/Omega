@@ -1,3 +1,5 @@
+// Unit tests for x86-64 SSE/AVX2 map vectorization, SIB element-indexed addressing, and target-feature gating across hosted profiles.
+
 use super::super::tests::{TestLoopKind, build_loop_fixture, set_uniform_operand};
 use super::*;
 use selected_instructions::{

@@ -1,16 +1,18 @@
+// Role: binds and verifies the unique checked physical arrival adapter machine (`PhysicalProgramEntry`) for a settled program entry.
+
 use super::ValidatedNativeProgramEntrySettlement;
 use psi_publication_records::CheckedProgramEntryTerminalReceipt;
 use semantic_vocabulary::MachineId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhysicalProgramEntry {
-    pub(crate) provider_selection: build_providers::selections::SelectedProviderClosureDigest,
-    artifact: terminal_codec::TerminalArtifactIdentity,
-    checked_entry: CheckedProgramEntryTerminalReceipt,
-    calling_application: [u8; 32],
-    machine: MachineId,
-    parameter_formals: Vec<u32>,
-    candidate: terminal_psi::ProviderCandidateConformance,
+    pub(crate) provider_selection: build_providers::selections::SelectedProviderClosureDigest, // Digest of the provider selection that supplied this adapter.
+    artifact: terminal_codec::TerminalArtifactIdentity, // Canonical artifact identity owning the adapter machine.
+    checked_entry: CheckedProgramEntryTerminalReceipt, // Checked program entry receipt paired with this adapter.
+    calling_application: [u8; 32], // Commitment of the physical `BoundaryCallingApplication` verified at bind time.
+    machine: MachineId,            // Concrete adapter machine invoked by the physical entry shell.
+    parameter_formals: Vec<u32>, // Scalar-then-structural formal ordinals verified against `body.runtime_parameter_formals()`.
+    candidate: terminal_psi::ProviderCandidateConformance, // Exact checked provider-candidate conformance row for `machine`.
 }
 
 impl PhysicalProgramEntry {

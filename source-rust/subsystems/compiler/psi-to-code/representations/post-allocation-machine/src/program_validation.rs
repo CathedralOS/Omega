@@ -1,5 +1,4 @@
-//! Explicit replay checks the current physical columns against their original
-//! admitted artifacts. Ordinary encoding never reconstructs those artifacts.
+// Support module validating post-allocation program integrity and replay correspondence against original admitted artifacts.
 
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_homes::AllocatedCalleeSavedRequirements;
@@ -90,6 +89,8 @@ pub fn validate_current_program(
     if program.functions.len() != selected.plan.functions.len() {
         return Err(Error::FunctionRosterMismatch);
     }
+    // When the first function row shares storage with the admitted plan, the shared
+    // `SelectedFunctions` backing guarantees every row matches without a deep walk.
     if !program
         .functions
         .iter()

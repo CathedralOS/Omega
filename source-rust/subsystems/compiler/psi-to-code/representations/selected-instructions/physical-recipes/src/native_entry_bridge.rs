@@ -1,4 +1,4 @@
-//! Calling contract and physical instructions for an inbound entry bridge.
+// Inbound native-entry bridge contracts, adapter recipes, interrupt-effect checks, and encoded bridge metadata.
 use arena::Arena;
 use calling_conventions::{BoundaryEntryPlan, CallPlan, StateEffectsEvidence};
 use post_allocation_machine::adapters::AdapterInstructions;
@@ -153,6 +153,8 @@ impl NativeEntryBridgeRequest {
     }
 }
 
+// x86-64 `call` pushes an 8-byte return address (biasing RSP by 8 mod 16 at callee entry),
+// while AArch64 passes the return address in `x30` with zero stack bias.
 pub fn call_stack_bias(architecture: Architecture) -> u32 {
     u32::from(architecture == Architecture::X86_64) * 8
 }

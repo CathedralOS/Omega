@@ -1,12 +1,16 @@
-/*
-Physical ABI parameter homes, durable scalar homes, and target stack-frame
-layouts and protocols.
+// Physical ABI parameter homes, durable scalar homes, and target stack-frame
+// layouts and protocols.
+//
+// We group two halves of physical storage evidence under `storage`:
+//   - parameter and scalar residence records defined here (`UnitParameterHomeRecord`,
+//     `StructuralSourceLocation`, `UnitScalarHomeRecord`) that distinguish local
+//     stack homes from incoming ABI pointers, and
+//   - target stack-frame geometry, callee-save storage plans, packed prologue/epilogue
+//     byte/step arenas, and applied frame records (`frames`, re-exported here).
 
-We represent the physical storage evidence attached to emitted machine
-functions (`storage`) along with the target stack-frame geometry,
-callee-save preservation plans, encoded prologue/epilogue protocols, and
-applied frame records (`frames`, re-exported at `storage`).
-*/
+// All records in this module are non-authoritative representation data; frame
+// invariants, stack-probe geometry, and unwind rosters are independently verified
+// by the backend rather than trusted by construction.
 
 mod frames;
 

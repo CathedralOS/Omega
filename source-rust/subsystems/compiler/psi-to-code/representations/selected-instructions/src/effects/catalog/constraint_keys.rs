@@ -1,3 +1,5 @@
+// Mapping between `MachineSemanticKind` and `SelectedConstraintKeys` plus canonical key ordering for catalog hashing and roster validation.
+
 use crate::{SaturatingCarrier, TrappingOperation};
 use register_model::RegisterConstraintKey;
 
@@ -63,6 +65,9 @@ impl SelectedConstraintKeys {
             self.atomic_compare_exchange,
             self.atomic_compare_exchange_once,
             self.atomic_compare_exchange_wide,
+            // Omit optional keys that alias a primary constraint row so
+            // `validate_machine_effect_catalog`'s duplicate-key check does not
+            // reject targets that share one constraint across related forms.
             if self.atomic_bitwise_update == self.atomic_update {
                 None
             } else {

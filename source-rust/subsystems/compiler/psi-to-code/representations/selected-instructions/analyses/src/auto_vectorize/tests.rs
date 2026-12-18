@@ -1,3 +1,7 @@
+// End-to-end fixture builders and unit tests for scalar-loop auto-vectorization
+// across ARM64 NEON and x86-64 SSE/AVX2 (positive/negative twins, broadcasts,
+// dynamic byte offsets, literal bounds, narrowing, signed field maps, and `SmallMap`).
+
 mod saturating_stores;
 
 use super::*;

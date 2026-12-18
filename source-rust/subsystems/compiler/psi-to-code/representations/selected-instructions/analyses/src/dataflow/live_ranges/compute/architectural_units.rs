@@ -1,9 +1,12 @@
+// Builds per-architectural-register-unit live ranges (actions, point fragments, and edge connectors) from implicit uses, defs, and clobbers in a function's liveness.
+
 use super::{
     ArchitecturalUnitAction, ArchitecturalUnitActionKind, ArchitecturalUnitLiveRange,
     LiveRangeFragment, LiveRangePoint, RegisterUnitId,
 };
 use super::{LiveRangeError, after_point, before_point, connector};
 
+// Physical unit IDs below 128 fit in a single `u128` bitmask; higher IDs fall back to linear slice scans.
 #[inline]
 pub(super) fn unit_set_low_mask(units: &[RegisterUnitId]) -> (u128, bool) {
     let mut low_mask = 0u128;
@@ -128,6 +131,8 @@ pub(super) fn architectural_units(
                 open_unit_end[slot] = block_end;
             }
             unit_effect_indices.clear();
+            // When liveness positions are contiguous from `first.position`, we can compute `before`/`after`
+            // directly from `inst_idx` and read `SelectedBlock` instructions without per-instruction lookups.
             let dense_selected = selected_block
                 .filter(|sb| last.position.0 == first.position.0 + sb.instructions.len() as u32);
             if let Some(sb) = dense_selected {

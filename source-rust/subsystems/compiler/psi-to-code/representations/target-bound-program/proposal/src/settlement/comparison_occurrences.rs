@@ -1,5 +1,4 @@
-//! Verify the provider plan and operand types selected for each comparison
-//! before accepting the abstract program's native execution scope.
+// Validates IEEE float and integer comparison occurrence proposals against a Terminal module and execution scope.
 
 use native_intrinsics::{CompilerNumericType, CompilerPrimitiveIntegerComparisonOperation};
 use semantic_vocabulary::{IntegerType, ScalarType};
@@ -8,8 +7,8 @@ use semantic_vocabulary::{IntegerType, ScalarType};
 pub struct TerminalIeeeFloatComparisonOccurrenceProposal {
     pub terminal_machine: semantic_vocabulary::MachineId,
     pub terminal_operation: semantic_vocabulary::OperationId,
-    pub provider_plan_index: usize,
-    pub provider_plan_commitment: semantic_vocabulary::provider_identity::ProviderPlanDigest,
+    pub provider_plan_index: usize, // Index into the selected provider plans slice.
+    pub provider_plan_commitment: semantic_vocabulary::provider_identity::ProviderPlanDigest, // Must match the identity digest of `plans[provider_plan_index]`.
     pub comparison: semantic_vocabulary::IeeeFloatComparisonOperation,
     pub format: semantic_vocabulary::IeeeFloatFormat,
 }
@@ -166,10 +165,10 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
 pub struct TerminalIntegerComparisonOccurrenceProposal {
     pub terminal_machine: semantic_vocabulary::MachineId,
     pub terminal_operation: semantic_vocabulary::OperationId,
-    pub provider_plan_index: usize,
-    pub provider_plan_commitment: semantic_vocabulary::provider_identity::ProviderPlanDigest,
+    pub provider_plan_index: usize, // Index into the selected provider plans slice.
+    pub provider_plan_commitment: semantic_vocabulary::provider_identity::ProviderPlanDigest, // Must match the identity digest of `plans[provider_plan_index]`.
     pub comparison: CompilerPrimitiveIntegerComparisonOperation,
-    pub integer_type: CompilerNumericType,
+    pub integer_type: CompilerNumericType, // Must be `CompilerNumericType::Integer` with a fixed carrier.
 }
 
 impl TerminalIntegerComparisonOccurrenceProposal {
@@ -311,6 +310,9 @@ impl TerminalIntegerComparisonOccurrenceProposal {
             if result.scalar_type != ScalarType::Boolean {
                 return Err("Terminal integer comparison changed its result type");
             }
+            // Terminal Psi lowers integer `!=` as `IntegerEqual` followed by a
+            // single `BooleanNot` of its boolean result, so we verify that exact
+            // negation still exists in the machine.
             if occurrence.comparison == Comparison::NotEqual {
                 let negations = match indexed {
                     Some(entry) => entry.boolean_not_count(result.id),
@@ -366,9 +368,12 @@ type OccurrenceKey = (
     semantic_vocabulary::OperationId,
 );
 
+// Tracks unique `(MachineId, OperationId)` pairs without allocating hash
+// buckets as long as keys arrive in strictly increasing order; lazily upgrades
+// to a power-of-two linear-probing table on the first out-of-order key.
 struct FlatUniqueOccurrenceSet {
     entries: Vec<OccurrenceKey>,
-    buckets: Vec<usize>,
+    buckets: Vec<usize>, // Empty while strictly monotonic; otherwise power-of-two indices into `entries` or `Self::EMPTY`.
 }
 
 impl FlatUniqueOccurrenceSet {
@@ -446,6 +451,8 @@ impl FlatUniqueOccurrenceSet {
     }
 }
 
+// Fast-path direct lookup when `execution_machines` is dense and 0-based;
+// falls back to binary search on the strictly sorted slice otherwise.
 fn lookup_execution_machine(
     execution_machines: &[semantic_vocabulary::MachineId],
     machine: semantic_vocabulary::MachineId,
@@ -509,14 +516,16 @@ fn unique_scalar_type(
     Some(scalar_type)
 }
 
+// Per-machine sorted lookup tables cached across consecutive occurrences in
+// the same machine so we avoid rescanning blocks for every comparison.
 struct IndexedComparisonMachine<'a> {
-    machine_ptr: *const terminal_psi::TerminalMachine,
+    machine_ptr: *const terminal_psi::TerminalMachine, // Identity key for cache invalidation across iterations.
     operations: Vec<(
         semantic_vocabulary::OperationId,
         &'a terminal_psi::Operation,
-    )>,
-    scalars: Vec<(semantic_vocabulary::ValueId, ScalarType)>,
-    boolean_nots: Vec<semantic_vocabulary::ValueId>,
+    )>, // Sorted by `OperationId`.
+    scalars: Vec<(semantic_vocabulary::ValueId, ScalarType)>, // Sorted by `ValueId`; duplicates are rejected by `unique_scalar_type`.
+    boolean_nots: Vec<semantic_vocabulary::ValueId>, // Sorted operand IDs of every `BooleanNot` in the machine.
 }
 
 impl<'a> IndexedComparisonMachine<'a> {

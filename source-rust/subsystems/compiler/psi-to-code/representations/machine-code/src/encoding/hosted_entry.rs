@@ -1,7 +1,9 @@
-//! Hosted entry fixups and completed bytes used by object placement.
+// Hosted entry stub bytes, fixups, and Windows receiver import declarations used by object placement.
+
 use calling_conventions::StateEffectsEvidence;
 use target::NativeTarget;
 
+// @Volatile: Must stay in sync with the hosted test runner's pipe env var and Win32 API constants.
 pub const WINDOWS_OBSERVATION_PIPE_ENV: &[u8] = b"OMEGA_PRIVATE_OBSERVATION_PIPE\0";
 pub const WINDOWS_OBSERVATION_PIPE_BUFFER_BYTES: u32 = 128;
 pub const WINDOWS_OBSERVATION_GENERIC_WRITE: u32 = 0x4000_0000;
@@ -10,6 +12,7 @@ pub const HOSTED_OBSERVATION_FAILURE_EXIT_CODE: u32 = 200;
 
 /// Ordered `kernel32.dll` imports shared by Windows x86-64 and Windows ARM64
 /// hosted receiver entries to write private entry RAM observations.
+// @Volatile: `EntrySymbol::Import(index)` addresses this table by position; do not reorder without updating the entry encoders.
 pub const WINDOWS_RECEIVER_IMPORTS: [&str; 5] = [
     "GetEnvironmentVariableA",
     "CreateFileA",
@@ -74,7 +77,7 @@ pub enum EntryFixupKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntryFixup {
-    pub offset: usize,
+    pub offset: usize, // Byte offset within `EncodedHostedEntry::bytes` to patch.
     pub destination: EntrySymbol,
     pub addend: i64,
     pub kind: EntryFixupKind,

@@ -1,3 +1,5 @@
+// Closed form table for scalar IEEE-754 floating-point arithmetic and float/integer bit-transfer classification.
+
 use crate::MachineAlternativeFamily;
 use crate::SelectedInstructionKind;
 pub use semantic_vocabulary::IeeeFloatFormat;
@@ -35,6 +37,7 @@ impl IeeeFloatArithmeticForm {
         forms
     };
 
+    // @Volatile: dense payload numbering (`operation * 2 + format`); pre-extension payloads 0..88 must remain stable.
     pub const fn ordinal(self) -> u8 {
         let operation = self.operation.ordinal();
         let format = match self.format {
@@ -44,6 +47,7 @@ impl IeeeFloatArithmeticForm {
         operation * 2 + format
     }
 
+    // @Volatile: must remain unique across machine-effect family tags.
     pub const FAMILY_TAG: u8 = 230;
 
     pub const fn machine_tag(self) -> u8 {

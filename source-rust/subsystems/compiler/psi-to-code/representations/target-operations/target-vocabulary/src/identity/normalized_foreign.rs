@@ -1,12 +1,4 @@
-// Evaluated normalized foreign call identity encoding.
-//
-// `encode` serializes a `LegalizedNormalizedForeignCall` — its import/component/table/kernel
-// mechanism, admitted provider execution, boundary-entry plan, exact scalar and structural
-// argument homes, runtime indices, result home, callback roster rows, and descriptor input guard
-// — as one indivisible record. Empty target names cannot be import locators, so `encode_call_binding`
-// reserves the empty target-name discriminant for `SystemCall` entries while keeping existing
-// import encodings unchanged. Admitted same-stack contributions encode the requirement identity
-// index directly so encode and decode round-trip without consulting the module identity table.
+// Canonical identity byte encoders for normalized foreign calls, callbacks, and import locators.
 
 use super::calling::{encode_call_plan, encode_native_place, encode_placement, encode_shape};
 use super::structural::encode_external_execution;
@@ -215,6 +207,8 @@ pub fn encode_call_binding(bytes: &mut Vec<u8>, binding: &NormalizedForeignCallB
             return;
         }
         crate::NormalizedForeignCallMechanism::SystemCall(kernel) => {
+            // Empty target names are never valid import locators, so `""` discriminates syscalls
+            // without shifting existing import encodings.
             encode_string(bytes, "");
             encode_string(bytes, kernel.target.target_name());
             crate::codec_bytes::push_encoded(bytes, kernel.number.to_le_bytes());
@@ -236,6 +230,7 @@ pub fn encode_call_binding(bytes: &mut Vec<u8>, binding: &NormalizedForeignCallB
     bytes.extend_from_slice(&contribution.commitment().as_bytes());
     bytes.extend_from_slice(&contribution.provider_plan_report_identity().to_le_bytes());
     bytes.extend_from_slice(&contribution.provider_plan_commitment().as_bytes());
+    // Encode the requirement identity index directly so round-tripping needs no identity table.
     crate::codec_bytes::push_encoded(bytes, contribution.requirement_identity().0.to_le_bytes());
     crate::codec_bytes::push_encoded(
         bytes,

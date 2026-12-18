@@ -1,3 +1,6 @@
+// Builds per-function `Domain` groups from split-requirement segments by
+// stitching incoming block-edge connectors and intersecting candidate view sets.
+
 use register_model::{RegisterClassId, RegisterViewId};
 use selected_instructions::{SelectedBlockId, VirtualRegisterId};
 
@@ -10,8 +13,10 @@ use selected_instructions::LiveRangePoint;
 
 use crate::work_accounting::Work;
 
+// Small-table threshold before `BlockDomainTable` allocates an open-addressed
+// hash index; up to 16 entries are scanned linearly in `entries`.
 const BLOCK_TABLE_INLINE_LIMIT: usize = 16;
-const EMPTY_SLOT: u32 = u32::MAX;
+const EMPTY_SLOT: u32 = u32::MAX; // Sentinel for unoccupied open-addressing slots.
 
 #[inline]
 fn hash_block_id(block: SelectedBlockId) -> u64 {
@@ -20,8 +25,8 @@ fn hash_block_id(block: SelectedBlockId) -> u64 {
 
 #[derive(Default)]
 struct BlockDomainTable {
-    entries: Vec<(SelectedBlockId, usize)>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<(SelectedBlockId, usize)>, // Dense `(block, closing_domain_index)` pairs.
+    slots: Option<Box<[u32]>>, // Power-of-two open-addressing table into `entries`, allocated past `BLOCK_TABLE_INLINE_LIMIT`.
 }
 
 impl BlockDomainTable {
@@ -130,8 +135,8 @@ pub(super) struct Domain {
     pub(super) id: FixedPrecoloredHomeDomainId,
     pub(super) virtual_register: VirtualRegisterId,
     pub(super) class: RegisterClassId,
-    pub(super) segments: Vec<Segment>,
-    pub(super) candidates: Vec<RegisterViewId>,
+    pub(super) segments: Vec<Segment>, // Non-empty once built; `first_point`/`first_segment` rely on this.
+    pub(super) candidates: Vec<RegisterViewId>, // Non-empty, sorted ascending so `intersect` can binary-search.
 }
 
 impl Domain {

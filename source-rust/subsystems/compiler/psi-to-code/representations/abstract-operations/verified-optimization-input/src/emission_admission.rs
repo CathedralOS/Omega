@@ -1,4 +1,4 @@
-//! Admission identities needed after executable source graphs have been dropped.
+// Support module projecting `AdmittedLoweringFacts` into standalone `EmissionAdmission` records after source graphs are dropped.
 
 pub use target_vocabulary::publication::EmissionAdmission;
 use target_vocabulary::publication::{DeploymentEntryFacts, NativeEntryFacts};
@@ -63,6 +63,8 @@ impl super::AdmittedLoweringFacts {
     /// Equal reached IDs from independent provider selections have distinct owners.
     pub fn owns_emission_admission(&self, admission: &EmissionAdmission) -> bool {
         let entry_facts = admission.entry_facts();
+        // We check `Arc::ptr_eq` on `emitted_reach()` before value equality so two independent
+        // lowerings that happen to reach the same machine IDs cannot spoof each other's ownership.
         let same_scope = match (
             &entry_facts.native_execution_scope,
             &self.native_execution_scope,

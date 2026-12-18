@@ -1,7 +1,4 @@
-// We hold the immutable shared structural declarations, referent identities,
-// access view plans, quotient catalogs, and placement lifecycles across native
-// compilation stages. Cloning shares the underlying `Arc` allocations; callers
-// request copy-on-write explicitly via `make_mut`.
+// Role: copy-on-write `StructuralTypeCatalog` container and its `StorageLayoutInputs` projection over shared `Arc` tables.
 
 use std::ops::Deref;
 use std::sync::{Arc, OnceLock};
@@ -15,13 +12,13 @@ use terminal_psi::{
 
 #[derive(Clone, Debug, Eq)]
 pub struct StructuralTypeCatalog(
-    Arc<Vec<StructuralTypeDeclaration>>,
-    Arc<Vec<StructuralReferentIdentity>>,
-    Arc<Vec<TerminalAccessViewPlan>>,
-    Arc<Vec<TerminalAccessViewInput>>,
-    Option<Arc<RetainedQuotients>>,
-    Option<Arc<RetainedAccessLifecycles>>,
-    Arc<LayoutFacts>,
+    Arc<Vec<StructuralTypeDeclaration>>, // Retained structural type declarations in catalog order.
+    Arc<Vec<StructuralReferentIdentity>>, // Referent identities paired with the declarations.
+    Arc<Vec<TerminalAccessViewPlan>>, // Placed access view plans keyed by carrier `StructuralTypeId`.
+    Arc<Vec<TerminalAccessViewInput>>, // Per-machine runtime parameter inputs demanding an access view.
+    Option<Arc<RetainedQuotients>>, // Absent when the quotient catalog is empty; carries canonical bytes for identity checks.
+    Option<Arc<RetainedAccessLifecycles>>, // Absent when no access lifecycles exist; carries canonical bytes for identity checks.
+    Arc<LayoutFacts>,                      // Extra native layout facts beyond declared type shapes.
 );
 
 fn empty_declarations() -> Arc<Vec<StructuralTypeDeclaration>> {
@@ -85,10 +82,10 @@ impl PartialEq for StructuralTypeCatalog {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct LayoutFacts {
-    owned_sequences: Vec<(StructuralTypeId, u64)>,
-    package_witnesses: Vec<StructuralTypeId>,
-    execution_owners: Vec<runtime_abi::ExecutionOwnerHome>,
-    disable_x86_64_internal_vector128: bool,
+    owned_sequences: Vec<(StructuralTypeId, u64)>, // Closed-roster byte capacities for owned sequence carriers.
+    package_witnesses: Vec<StructuralTypeId>, // Sorted so `StorageLayoutInputs::is_package_witness` can binary-search.
+    execution_owners: Vec<runtime_abi::ExecutionOwnerHome>, // Execution-owner home metadata bound to native storage.
+    disable_x86_64_internal_vector128: bool, // Suppresses x86_64 128-bit internal vector layout when true.
 }
 
 impl LayoutFacts {
@@ -103,10 +100,10 @@ impl LayoutFacts {
 /// Facts that affect native storage beyond a type's declared shape.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StorageLayoutInputs<'a> {
-    pub owned_sequences: &'a [(StructuralTypeId, u64)],
-    pub package_witnesses: &'a [StructuralTypeId],
-    pub execution_owners: &'a [runtime_abi::ExecutionOwnerHome],
-    pub disable_x86_64_internal_vector128: bool,
+    pub owned_sequences: &'a [(StructuralTypeId, u64)], // Closed-roster capacities for owned sequence carriers.
+    pub package_witnesses: &'a [StructuralTypeId], // Must remain sorted; `is_package_witness` binary-searches this slice.
+    pub execution_owners: &'a [runtime_abi::ExecutionOwnerHome], // Execution-owner homes affecting native storage layout.
+    pub disable_x86_64_internal_vector128: bool, // Opts out of x86_64 128-bit internal vector layout.
 }
 
 impl StorageLayoutInputs<'_> {
@@ -298,6 +295,8 @@ impl StructuralTypeCatalog {
         self.3.as_slice()
     }
 
+    // We require a unique match at every lookup (input, carrier, plan) so duplicate
+    // catalog entries fail closed instead of silently picking the first match.
     pub fn access_parameter_demand(
         &self,
         machine: semantic_vocabulary::MachineId,

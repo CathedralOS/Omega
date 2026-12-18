@@ -1,13 +1,4 @@
-/*
-  Exact structural case custody and physical transport of edge-produced case
-  payloads.
-
-  `SelectedStructuralCaseEdge` records where a selected case edge reads the
-  dispatched sum (`SelectedCaseDispatchSource`), which `StructuralCaseId` and
-  discriminant tag it matches, how each case payload field is transported
-  (`SelectedCasePayloadBinding`), and any affine cleanup actions settled on the
-  branch.
-*/
+// Structural sum-type case-dispatch custody (`SelectedStructuralCaseEdge`), dispatch source, and payload transport records on selected edges.
 
 use crate::{LocalStorageSlotId, VirtualRegisterId};
 use semantic_vocabulary::{PlaceId, StructuralCaseId};
@@ -17,7 +8,7 @@ use target_vocabulary::LegalizedStructuralCasePayload;
 pub struct SelectedStructuralCaseEdge {
     pub source: SelectedCaseDispatchSource,
     pub case: StructuralCaseId,
-    pub case_tag: u64,
+    pub case_tag: u64, // Concrete discriminant tag matched on this branch.
     pub payloads: Vec<SelectedCasePayloadBinding>,
     pub cleanup_actions: Vec<terminal_psi::TerminalAffineCleanupAction>,
 }

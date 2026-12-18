@@ -1,7 +1,20 @@
-//! Facts carried with the current machine form after source graphs are dropped.
-//!
-//! Each row states a particular publication or verification obligation. There
-//! are no blocks, executable operation sequences, source artifacts or callbacks.
+// Anchor for post-selection body facts carried through framing and encoding
+// after source graphs are dropped.
+//
+// Target lowering closes each body's private-body references and semantic
+// obligations, and instruction selection pairs them with
+// `PlannedInstallationResources` inside `NativeBodyFacts`. When frame binding
+// consumes those facts via `into_framed_body_facts`, we check that physical
+// selection did not add or drop any closed private-body reference. Once the
+// frame is bound, `BoundBodyContracts` couples `EmissionFacts` (semantic plus
+// frame-derived physical facts) with `BoundInstallationAuthority`; calling
+// `encoding_subject` verifies that installation scope, execution roots,
+// call/stack/foreign-call plans, admission hooks, and the frame layout all name
+// the exact same program before handing a `BoundEncodingSubject` to encoding.
+//
+// Scope boundary: every row here states a publication or verification
+// obligation only. We intentionally retain no basic blocks, executable
+// operation sequences, source artifacts, or callbacks.
 
 use target_vocabulary::publication::SemanticEmissionFacts;
 

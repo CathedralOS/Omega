@@ -1,3 +1,5 @@
+// Closed form table for floating-point result policies (trapping vs. saturating) across IEEE binary32 and binary64.
+
 use semantic_vocabulary::IeeeFloatFormat;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -39,12 +41,15 @@ impl FloatResultPolicyForm {
         forms
     };
 
+    // @Volatile: must remain unique across machine-effect family tags.
     pub const FAMILY_TAG: u8 = 231;
 
     pub const fn machine_tag(self) -> u8 {
         Self::FAMILY_TAG
     }
 
+    // @Volatile: saturating starts at policy index 3 (payloads 6, 7), leaving 2..=5
+    // unassigned so existing catalog/wire payloads stay stable.
     pub const fn ordinal(self) -> u8 {
         let policy = match self.policy {
             FloatResultPolicyKind::Trapping => 0,

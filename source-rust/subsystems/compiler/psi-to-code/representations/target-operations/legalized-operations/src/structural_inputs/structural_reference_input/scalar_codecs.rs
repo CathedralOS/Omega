@@ -1,3 +1,5 @@
+// Resolves `ScalarStorageCodec`, authored bit fragments, and conventional sum layouts for projected structural fields.
+
 use super::*;
 
 pub fn projected_scalar_codec_at(
@@ -70,6 +72,8 @@ pub fn scalar_field_codec(
     declarations: &NativeGeometry<'_>,
 ) -> Option<runtime_abi::ScalarStorageCodec> {
     let field = scalar_field_declaration(root, path, field, declarations)?;
+    // Bit-fragmented fields do not have a single contiguous storage codec;
+    // callers read their fragments via `scalar_field_fragments` instead.
     if matches!(
         field.storage.as_ref(),
         Some(semantic_vocabulary::AuthoredFieldStorage::Fragmented(_))
@@ -92,6 +96,7 @@ pub fn scalar_field_fragments<'declarations>(
     declarations: &'declarations NativeGeometry<'_>,
 ) -> Option<&'declarations semantic_vocabulary::AuthoredBitFragments> {
     let field = scalar_field_declaration(root, path, field, declarations)?;
+    // Atomic fields cannot be split across non-contiguous bit fragments.
     if matches!(
         field.field_type,
         StructuralFieldType::Atomic(_) | StructuralFieldType::AtomicBoundedInteger(_)

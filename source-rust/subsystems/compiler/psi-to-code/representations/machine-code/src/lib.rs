@@ -1,23 +1,31 @@
+// Machine-code representation crate for native instruction encoding, layout,
+// and placement.
+//
+// After register home assignment and post-allocation instruction realization
+// (`PostAllocationMachinePlan`), native code moves through three distinct
+// resolution levels owned here:
+//   1. `encoding` — layout-independent instruction byte rows (`SelectedFormEncoding`),
+//      branch alternatives, image-address fixups, entry/import/companion code, and
+//      settled encoding context.
+//   2. `layout` — function-relative block and instruction layouts (`ResolvedMachineLayout`),
+//      x86 branch relaxation records, layout requirements, code-layout attribution,
+//      and dense text-section placement (`layout::text_section`).
+//   3. `fragments` — realized function fragments (`FunctionFragmentEmissionPlan`),
+//      fragment origins, and framed placed-body evidence (`fragments::placed_body`).
+//
+// Supporting modules carry whole-function exit contracts and frame demands
+// (`functions`), target stack-frame layouts (`storage`), internal and foreign
+// call plans (`calls`), boundary settlements and physical readback origins
+// (`boundary`), and semantic code attribution (`provenance`). The hosted
+// compiler mirrors this progression in
+// `source/subsystems/compiler/psi-to-code/representations/machine-code/README.md`.
+
+// This crate holds pure representation records and narrow structural helpers;
+// it does not encode instructions, solve layouts, or validate stage contracts
+// on its own. Records here are non-authoritative data compared and verified by
+// downstream stages.
+
 //! Machine-code records for native instruction encoding, layout, and placement.
-//! The hosted compiler follows the same progression in
-//! [machine code](../../../../../../../source/subsystems/compiler/psi-to-code/representations/machine-code/README.md).
-//!
-//! After register home assignment and post-allocation instruction realization
-//! (`PostAllocationMachinePlan`), machine code progresses through three distinct
-//! resolution levels owned by this crate:
-//! 1. `encoding` — layout-independent instruction byte rows (`SelectedFormEncoding`),
-//!    branch alternatives, image-address fixups, entry/import/companion code, and
-//!    settled encoding context.
-//! 2. `layout` — function-relative block and instruction layouts (`ResolvedMachineLayout`),
-//!    x86 branch relaxation records, layout requirements, code-layout attribution, and
-//!    dense text-section placement (`layout::text_section`).
-//! 3. `fragments` — realized function fragments (`FunctionFragmentEmissionPlan`),
-//!    fragment origins, and framed placed-body evidence (`fragments::placed_body`).
-//!
-//! Supporting domain modules hold whole-function exit contracts and frame demands
-//! (`functions`), target stack-frame layouts (`storage`), internal and foreign call
-//! plans (`calls`), boundary settlements and physical readback origins (`boundary`),
-//! and semantic code attribution (`provenance`).
 //!
 //! Legacy forwarding submodules (`exit_contract`, `storage::frame_layout`) have
 //! been removed; import those types directly from `machine_code`, `functions`,

@@ -1,3 +1,5 @@
+// Recovers structural case-membership predicates forwarded into `Conditional` branches across side-effect-free spans.
+
 use super::*;
 use terminal_psi::StructuralTypeDeclaration;
 use terminal_semantics::descriptor_results::{DescriptorCasePredicate, DescriptorMachine};
@@ -8,9 +10,9 @@ type Position = (BlockId, usize);
 
 #[derive(Clone, PartialEq, Eq)]
 struct CapturedTest {
-    observation: Position,
+    observation: Position, // Node where `StructuralCaseMembership` was originally observed.
     predicate: DescriptorCasePredicate,
-    truth: bool,
+    truth: bool, // Polarity of the boolean value relative to `predicate` (flipped by `BooleanNot`).
 }
 
 impl ScalarExpressions<'_> {
@@ -73,6 +75,8 @@ impl ScalarExpressions<'_> {
         position: Position,
         active: &mut Vec<(ValueId, Position)>,
     ) -> Option<CapturedTest> {
+        // Break block-parameter cycles so a loop-carried boolean cannot recurse
+        // forever; all predecessors must agree on the same observation to succeed.
         let key = (value, position);
         if active.contains(&key) {
             return None;
@@ -145,6 +149,8 @@ impl ScalarExpressions<'_> {
         result
     }
 
+    // Require every intervening node between the membership test and the branch
+    // to be completely inert so the observed sum tag cannot have been overwritten.
     fn unchanged(
         &self,
         graph: &DescriptorMachine,

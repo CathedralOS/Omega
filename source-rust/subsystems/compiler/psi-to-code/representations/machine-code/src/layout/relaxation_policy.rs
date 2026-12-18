@@ -1,3 +1,5 @@
+// Function-relative layout optimization catalog, target guards, and error types shared by layout and replay.
+
 use crate::ResolvedMachineLayout;
 use optimization_core::{
     Optimization, OptimizationCatalogDescriptor, OptimizationExecutionPhase,

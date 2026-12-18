@@ -1,8 +1,10 @@
+// Resolves native storage geometry, element strides, and representation-recast scaling for collection and element views.
+
 use super::*;
 
 pub struct ProjectedCollection<'types> {
     pub shape: std::borrow::Cow<'types, StructuralTypeShape>,
-    pub offset: u32,
+    pub offset: u32, // Byte offset from the enclosing storage region root.
     pub elements: Vec<RuntimeElement>,
     pub pointer_slots: Vec<PointerSlot>,
     pub byte_size: u32,
@@ -94,12 +96,12 @@ pub fn projected_collection<'types>(
 
 pub struct CollectionViewGeometry {
     pub offset: u32,
-    pub live_length_header: u32,
+    pub live_length_header: u32, // Byte offset of the first element past the live-length header (8 by default, or `owned.elements_offset`).
     pub elements: Vec<RuntimeElement>,
     pub pointer_slots: Vec<PointerSlot>,
     pub extent: terminal_semantics::CollectionExtent,
-    pub stride: u32,
-    pub length_scale: u64,
+    pub stride: u32,       // Aligned element stride in bytes.
+    pub length_scale: u64, // Element count multiplier when viewing a whole representation at a smaller element size.
     pub storage: terminal_semantics::CollectionStorage,
 }
 
@@ -375,6 +377,8 @@ pub fn collection_view_region_geometry(
                 element_count.checked_mul(u64::from(element_stride))?
             }
         }
+        // Borrowed views occupy 16 bytes `(ptr, len)` when carrying a stored
+        // length, or an 8-byte pointer alone when the extent is statically fixed.
         terminal_semantics::CollectionStorage::Borrowed => {
             if extent == terminal_semantics::CollectionExtent::StoredLength {
                 16

@@ -1,3 +1,5 @@
+// Builds a single function's `FunctionLiveRanges` from `SelectedFunction`, materialized `FunctionLiveness`, and optional `LegalizedFunctionAbi`.
+
 use super::{
     FunctionLiveRanges, LiveRangeError, RegisterOperandAccess, VirtualFixedConstraint,
     VirtualFixedConstraintSite, VirtualLiveRange, VirtualOccurrence, architectural_units,
@@ -72,6 +74,8 @@ pub(crate) fn compute_function(
     }
     let fragment_rows =
         register_fragments(function_index, liveness, register_count, &register_index)?;
+    // Bucket flat operand-arena rows by canonical register slot via a 2-pass counting CSR
+    // so we avoid allocating a `Vec` per register up front.
     let operand_slice = liveness.operand_positions.storage_slice();
     let mut operand_offsets = vec![0u32; register_count + 1];
     for row in operand_slice {

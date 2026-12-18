@@ -1,6 +1,4 @@
-// We define machine functions and basic blocks in the post-allocation physical
-// program, together with their frame-local storage slots and outgoing call
-// argument slots.
+// Support module defining post-allocation machine functions and basic blocks with their frame-local and outgoing argument slots.
 
 use crate::PostAllocationMachineInstruction;
 use selected_instructions::{SelectedBlockId, SelectedOutgoingArgumentSlot};

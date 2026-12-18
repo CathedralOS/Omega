@@ -1,4 +1,4 @@
-//! Selected physical stack transfers for a single entry bridge.
+// Stack-switch plans, encoded switch bytes, and inline entry-bridge validation for physical image entries.
 use crate::native_entry_bridge::{NativeEntryBridgeCode, NativeEntryBridgePlan};
 use arena::Arena;
 use diagnostics::Diagnostic;
@@ -42,6 +42,7 @@ impl<Origin> StackSwitchPlan<Origin> {
     pub fn incoming(&self) -> PhysicalIncomingStackRequirement {
         self.instructions.incoming
     }
+    // Adds 8 bytes on top of `outgoing_frame_bytes` for the return-address slot pushed by the body call.
     pub fn stack_overhead_bytes(&self) -> u64 {
         u64::from(self.instructions.outgoing_frame_bytes) + 8
     }
@@ -87,7 +88,9 @@ impl StackSwitch {
 }
 
 impl StackSwitch {
-    /// Verify the encoded inline bridge and the one field patched to the body.
+    // Verifies that the inline entry bridge sits verbatim at the tail of `self.bytes`, that
+    // exactly one `Destination::Body` fixup exists at `offset + bridge.call_field_offset()`,
+    // and that composing `self.effects` with the bridge's body footprint reproduces `complete_effects`.
     pub fn validate_bridge(&self, bridge: &NativeEntryBridgeCode) -> Result<(), Diagnostic> {
         let offset = self
             .bytes

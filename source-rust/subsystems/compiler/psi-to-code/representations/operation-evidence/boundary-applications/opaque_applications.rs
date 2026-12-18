@@ -1,21 +1,12 @@
-/*
-We retain strong selected-application custody for by-value opaque boundary
-edges. Each `BoundaryOpaqueRepresentationApplication` records the exact
-`selected_application_commitment` for one calling ABI and signature shape-graph root,
-alongside its published requirement identity so independently compiled producer and consumer
-artifacts compare the same application at every edge. Equal size, alignment, or
-report fingerprints never establish agreement; canonicalization deduplicates
-identical rows and fails closed when one edge coordinate carries two distinct
-commitments.
-*/
+// Canonicalizes and conflict-checks selected-application commitments for by-value opaque boundary edges.
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct BoundaryOpaqueRepresentationApplication {
     pub abi: semantic_vocabulary::CallingAbiIdentity,
     pub requirement_identity: terminal_psi::TerminalIdentityIndex,
-    pub shape_root: u16,
+    pub shape_root: u16, // Signature shape-graph root; `(abi, shape_root)` must map to one commitment.
     pub application_report_fingerprint: u64,
-    pub selected_application_commitment: [u8; 32],
+    pub selected_application_commitment: [u8; 32], // Authoritative application digest; size/alignment/fingerprint alone never prove agreement.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -45,6 +36,8 @@ impl BoundaryOpaqueRepresentationApplications {
                 if chunk.len() <= 1 {
                     continue;
                 }
+                // Avoid scratch-buffer allocation for small ABI chunks (<= 32 rows)
+                // via pairwise scan; sort into the reused `roots` buffer above that.
                 if chunk.len() <= 32 {
                     for (index, row) in chunk.iter().enumerate() {
                         if chunk[index + 1..]

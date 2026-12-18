@@ -1,11 +1,4 @@
-// A native optimization phase stops when its work passes the budget, so a pass
-// that grows superlinearly fails deterministically instead of stalling the build.
-//
-// `OptimizationWorkBudget` holds five nonzero ceilings calibrated for a
-// reference extent of `1 << 16` input units. `for_extent` multiplies every
-// ceiling by the number of started reference extents, so a linear pass that
-// fits at the reference extent fits at every size. `OptimizationWorkUsage`
-// counts the work a pass did on the same five axes.
+// Support module defining reference-extent work budgets and usage counters for native optimization passes.
 
 const OPTIMIZATION_REFERENCE_EXTENT: u64 = 1 << 16;
 
@@ -56,6 +49,7 @@ impl OptimizationWorkBudget {
 
     pub const fn for_extent(self, extent: u64) -> Self {
         let blocks = extent.div_ceil(OPTIMIZATION_REFERENCE_EXTENT);
+        // An empty extent still gets one reference block so we never hand back a zero ceiling.
         let multiple = if blocks == 0 { 1 } else { blocks };
         Self {
             rule_evaluations: self.rule_evaluations.saturating_mul(multiple),
@@ -114,6 +108,7 @@ impl OptimizationWorkUsage {
     }
 }
 
+// Fixed 5x8-byte little-endian layout shared by budget and usage so digests hash both identically.
 const fn encode_work_counters(fields: [u64; 5]) -> [u8; 40] {
     let mut encoded = [0u8; 40];
     let mut index = 0;

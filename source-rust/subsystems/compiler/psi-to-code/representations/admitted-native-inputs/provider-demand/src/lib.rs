@@ -1,4 +1,17 @@
-//! Closed logical choices a publisher issues for one portable program.
+// We package a complete, closed set of logical provider choices and host execution origins
+// into `IssuedProviderDemand<Publisher>`, paired with a one-way `ProviderDemandAuthority`.
+// Consuming the request via `into_parts` hands out the inputs alongside an `Arc` to the
+// authority without yielding the owned publisher needed to mint a second demand.
+//
+// Two paths construct a demand: `from_publication` projects an in-memory `SourceProviderDemand`
+// directly from the source publisher, while `from_saved_program` and `from_saved_shared_library`
+// re-close a serialized `CanonicalTerminalArtifact` on the receiving host using
+// `ProviderReach::close_roots_with_numeric_support`. For non-UEFI programs whose entry slot
+// defines a physical arrival requirement, we also add that arrival provider's boundary as an
+// independent root because the environment invokes it before the semantic program root.
+//
+// Scope boundary: this crate closes logical provider reach and bundles host execution origins
+// into an issued demand. It does not lower functions or admit native callbacks and interrupts.
 #![forbid(unsafe_code)]
 
 use diagnostics::Diagnostic;
@@ -166,8 +179,8 @@ impl IssuedProviderDemand<()> {
         {
             let method = schema.surface.entry_requirement(arrival).map_err(refuse)?;
             let requirement = schema.surface.identity_text(method.requirement_identity);
-            // The environment calls a selected physical entry before the program's
-            // semantic root. Its provider is an independent invocation root.
+            // The environment calls the selected physical arrival provider before the program's
+            // semantic root, so we must close it as an independent invocation root.
             let candidates = &module.interfaces.provider_candidates;
             for choice in module
                 .interfaces

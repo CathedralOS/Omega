@@ -1,11 +1,13 @@
+// Resolves native byte offsets, sizes, and runtime index strides for primitive scalar and atomic-cell accesses.
+
 use super::*;
 
 pub struct PrimitiveAccessGeometry {
-    pub byte_offset: u32,
+    pub byte_offset: u32, // Byte offset within the final storage region (after dereferencing `pointer_slots`).
     pub byte_size: u32,
     pub elements: Vec<RuntimeElement>,
     pub pointer_slots: Vec<PointerSlot>,
-    pub uses_borrowed_backing: bool,
+    pub uses_borrowed_backing: bool, // True when the path crosses a borrowed view or reference descriptor.
 }
 
 pub fn atomic_cell_geometry(
@@ -157,6 +159,8 @@ pub fn primitive_geometry(
         {
             return None;
         }
+        // `BoundedOwned` leads with an 8-byte length word before its bytes;
+        // `BoundedView` and `BorrowedView` point directly at byte 0.
         let (payload_offset, extent) = match carrier {
             terminal_psi::ByteSequenceCarrier::BoundedOwned { capacity } => (8u32, Some(capacity)),
             terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. } => {

@@ -1,8 +1,4 @@
-// We define physical register storage, read/write unit footprints, and
-// instruction-qualified physical dependency reads (`QualifiedPhysicalRead`).
-// A fused branch has no selected operands of its own, so its dependency is
-// qualified by its owning selected instruction rather than represented as
-// branch operand zero.
+// Support module defining physical operand register-unit footprints and instruction-qualified dependency reads.
 
 use register_model::{
     RegisterClassId, RegisterOperandAccess, RegisterUnitId, RegisterUnitList, RegisterViewId,
@@ -10,6 +6,8 @@ use register_model::{
 };
 use selected_instructions::{SelectedInstructionId, VirtualRegisterId};
 
+// A fused branch has no selected operands of its own, so we qualify its read
+// dependency by `source_instruction` rather than overloading branch operand zero.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct QualifiedPhysicalRead {
     pub source_instruction: SelectedInstructionId,

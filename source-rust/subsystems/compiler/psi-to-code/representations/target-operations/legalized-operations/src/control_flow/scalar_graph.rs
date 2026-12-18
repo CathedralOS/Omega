@@ -1,11 +1,4 @@
-// Scalar and Unit CFG instructions, block parameters, and control edges for
-// legalized target operations.
-//
-// `LegalizedScalarFunction` keeps basic blocks in strictly increasing `BlockId`
-// order. `visit_scalar_operands` visits each instruction's scalar operands in
-// evaluation order: indexed stores and copies visit index operands before the
-// stored value, and calls visit the target selector (if any) before arguments.
-// `get_structural_result` returns an instruction's structural result declaration.
+// Defines the legalized scalar and Unit CFG IR (`LegalizedScalarFunction`, blocks, instructions, terminators, and operand visitors).
 
 use super::SaturatingCarrier;
 use calling_conventions::{CallPlan, ValuePlacement};
@@ -33,7 +26,7 @@ pub struct LegalizedScalarFunction {
     pub parameters: Vec<LegalizedScalarParameter>,
     pub structural: Option<crate::LegalizedStructuralContract>,
     pub entry_block: BlockId,
-    pub blocks: Vec<LegalizedScalarBlock>,
+    pub blocks: Vec<LegalizedScalarBlock>, // Strictly increasing `BlockId` order; `block_index` relies on this.
 }
 
 impl LegalizedScalarFunction {
@@ -41,6 +34,8 @@ impl LegalizedScalarFunction {
         self.block_index(block).map(|index| &self.blocks[index])
     }
 
+    // Fast-path 1-based dense `BlockId` indexing before falling back to binary
+    // search when blocks are sparse or renumbered.
     pub fn block_index(&self, block: BlockId) -> Option<usize> {
         if self.blocks.is_empty() {
             return None;
@@ -123,6 +118,9 @@ impl LegalizedScalarFunction {
                         scalar_type,
                         ..
                     } => {
+                        // Boolean atomic cells lower to unsigned 8-bit storage,
+                        // so check the structural cell type to report `Boolean`
+                        // rather than `u8` to closed-type validators.
                         if scalar_type.sign() == semantic_vocabulary::IntegerSign::Unsigned
                             && scalar_type.bits() == 8
                             && self.atomic_access_is_boolean(location)
@@ -202,6 +200,7 @@ pub struct LegalizedScalarBlock {
 }
 
 impl PartialEq for LegalizedScalarBlock {
+    // Compare cheap lengths and `Arc::ptr_eq` before deep instruction equality.
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
             && self.parameters.len() == other.parameters.len()
@@ -254,6 +253,9 @@ impl LegalizedScalarInstruction {
         });
     }
 
+    // Visits scalar operands in evaluation order: indexed stores and copies
+    // visit index operands before the stored value, and calls visit the target
+    // selector (if any) before arguments.
     pub fn try_visit_scalar_operands(
         &self,
         mut visit: impl FnMut(ValueId) -> std::ops::ControlFlow<()>,

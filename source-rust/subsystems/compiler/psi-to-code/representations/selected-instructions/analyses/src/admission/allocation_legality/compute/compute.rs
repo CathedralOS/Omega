@@ -1,3 +1,6 @@
+// Program-level driver for allocation-legality computation: verifies root
+// identities and dispatches per-function legality across the worker pool.
+
 mod early_clobbers;
 mod fixed_views;
 mod function;
@@ -56,6 +59,8 @@ pub(crate) fn compute_terminal_allocation_legality(
         )
         .map(std::sync::Arc::new)
     };
+    // Only fan out across workers when there are at least two functions to
+    // amortize parallel scheduling overhead.
     let functions = if worker_budget::current_workers() > 1 && ranges.plan().functions.len() >= 2 {
         use worker_budget::prelude::*;
         ranges

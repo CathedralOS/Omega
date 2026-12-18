@@ -1,16 +1,23 @@
-//! A native callback is identified by its published Psi program and placement.
-//! Its 42-byte encoding carries the vocabulary marker, program fingerprint and
-//! placement index in that order. A zero program fingerprint marks absence.
+// We identify a native callback thunk by its published `TerminalPsiIdentity` (vocabulary
+// marker plus 32-byte semantic program fingerprint) and its `placement_index`.
+//
+// Its fixed 42-byte little-endian encoding packs the fields in order:
+//   [0..2]   vocabulary marker (`u16` LE)
+//   [2..34]  program fingerprint (`[u8; 32]`)
+//   [34..42] placement index (`u64` LE)
+// An all-zero 32-byte program fingerprint is the sentinel for absence: `Default` produces this
+// invalid sentinel, `callback_thunk` and `from_bytes` reject it, and
+// `callback_thunk_placement_index` returns `None` when it is present.
 
 #![forbid(unsafe_code)]
 
 use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
 
-pub const ENCODED_LEN: usize = 42;
+pub const ENCODED_LEN: usize = 42; // 2-byte vocabulary marker + 32-byte fingerprint + 8-byte placement index.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MachineFunctionIdentity {
-    caller: TerminalPsiIdentity,
+    caller: TerminalPsiIdentity, // All-zero `program_fingerprint` marks an absent/invalid identity.
     placement_index: usize,
 }
 

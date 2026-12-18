@@ -1,4 +1,4 @@
-//! Check the production optimized projection, including its actual entry roots.
+// Tests the production optimized callable-value projection from entry roots without eligible-code rosters.
 
 use super::*;
 use abstract_operations::{

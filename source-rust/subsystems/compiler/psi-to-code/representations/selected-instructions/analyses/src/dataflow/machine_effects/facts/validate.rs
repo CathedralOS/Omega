@@ -1,3 +1,5 @@
+// Seals a computed `PreAllocationMachineEffectPlan` into `ValidatedPreAllocationMachineEffects`.
+
 use super::{MachineEffectError, ValidatedPreAllocationMachineEffects};
 use selected_instructions::PreAllocationMachineEffectPlan;
 

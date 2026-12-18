@@ -1,13 +1,4 @@
-//! Select a steady-state cover of unit-stride vector iterations. A map
-//! carries only the induction variable. A NEON sum also carries one vector
-//! accumulator per copy. The original one-vector body handles cleanup,
-//! including for nonzero starts.
-//!
-//! One state covers one vector. At each doubling, compare two repeats of
-//! the best smaller body with a single wider body. NEON can pair Q transfers
-//! to save a decode slot. x86 uses one scaled address per XMM or YMM transfer.
-//! The same register budget and spill prices govern SIMD DAG extraction in
-//! the selected rewrite stage.
+// Selects and emits an unrolled steady-state vector group loop ahead of the single-vector cleanup body, pricing issue pressure, recurrences, and register spills.
 
 use super::*;
 use crate::simd_cost::{OpCost, SimdProfile};
@@ -15,28 +6,28 @@ use selected_instructions::PackedDifferenceOp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Layout {
-    vectors: u32,
-    paired: bool,
+    vectors: u32, // Unroll factor: 1, 2, or 4 vectors per group iteration.
+    paired: bool, // True when AArch64 LDP/STP pairs two adjacent 128-bit transfers.
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Demand {
     x86: bool,
-    wide: bool,
+    wide: bool, // True for 256-bit AVX2 YMM registers; false for 128-bit XMM/Q.
     profile: &'static SimdProfile,
     loads: u32,
     // Narrow streams cover two or four result vectors per Q load.
     half_loads: u32,
     quarter_loads: u32,
-    shared_extensions: u32,
-    reused_addresses: u32,
+    shared_extensions: u32, // Low/high widen pairs that share one 128-bit input across two slots.
+    reused_addresses: u32, // Widening transfers that reuse a base+offset already computed in this group.
     arithmetic: u32,
-    arithmetic_q4: u32,
+    arithmetic_q4: u32, // Quarter-cycles (`4 * recip_throughput`) summed across one vector's DAG ops.
     reduction: Option<OpCost>,
-    invariant_vectors: u16,
-    peak_vectors: u16,
-    live_gprs: u16,
-    register_cutoff: bool,
+    invariant_vectors: u16, // Broadcasts hoisted to the preheader that occupy vector regs across the loop.
+    peak_vectors: u16,      // Peak simultaneous live vector temps within one copy of the DAG.
+    live_gprs: u16, // Distinct bases, IV, step, bounds, and GPR broadcasts live across the loop.
+    register_cutoff: bool, // True when the single-vector cutoff lives in a GPR rather than an immediate.
 }
 
 impl Demand {
@@ -303,8 +294,8 @@ impl Demand {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Score {
-    cycles_q4: u32,
-    instructions: u32,
+    cycles_q4: u32,    // Quarter-cycles per group; primary sort key in `Ord`.
+    instructions: u32, // Static instruction count per group; breaks throughput ties.
 }
 
 impl Score {
@@ -362,12 +353,12 @@ pub(super) struct GroupLoop<'a> {
     pub(super) last_use: &'a [usize],
     pub(super) place_index: &'a MemoryPlaceIndex,
     pub(super) counter: VirtualRegisterId,
-    pub(super) cutoff: LoopLimit,
+    pub(super) cutoff: LoopLimit, // First invalid start in `counter`'s units (elements, bytes, or groups).
     pub(super) preheader: SelectedBlockId,
     pub(super) tail: SelectedBlockId,
-    pub(super) tail_update: usize,
+    pub(super) tail_update: usize, // Instruction index in `tail` before the IV increment, where reductions splice in.
     pub(super) exit: SelectedBlockId,
-    pub(super) overlap_entry: Option<(SelectedBlockId, SelectedBlockId)>,
+    pub(super) overlap_entry: Option<(SelectedBlockId, SelectedBlockId)>, // `(vec_guard, scalar_header)` when a write-only map may rewind `iv` to `end - width`.
     pub(super) remaining: Option<VirtualRegisterId>,
 }
 

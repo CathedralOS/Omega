@@ -1,13 +1,6 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 
-/*
-  Exhaustive static effect and pointer-access introspection on `SelectedInstructionKind`.
-
-  Every match here covers all `SelectedInstructionKind` variants explicitly with
-  NO `_ =>` wildcard arm (enforced by `#[deny(clippy::wildcard_enum_match_arm)]`).
-  Adding any new instruction kind fails to compile until its memory, trap, flag,
-  DCE, LICM, if-conversion, and pointer-access behavior is classified here.
-*/
+// Exhaustive static effect, rematerialization, and pointer-access classification for `SelectedInstructionKind`; `#![deny(clippy::wildcard_enum_match_arm)]` forces every new variant to be classified at compile time.
 
 use super::SelectedInstructionKind;
 

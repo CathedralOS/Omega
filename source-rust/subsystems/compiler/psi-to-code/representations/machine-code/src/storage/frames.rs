@@ -1,14 +1,5 @@
-/*
-Target stack-frame layouts, callee-save storage plans, encoded frame protocols,
-applied prologue/epilogue spans, and content identities.
-
-We define the immutable frame geometry (`TargetFrameLayoutPlan`), abstract
-callee-save preservation storage (`NonAuthoritativeCalleeSaveStoragePlan`),
-packed prologue/epilogue byte arenas (`TargetFrameProtocolEncodingPlan`), and
-applied function fragment frame records (`FunctionFragmentFrameApplication`).
-All records remain non-authoritative representation data whose invariants and
-unwind rosters (`FrameUnwindPlan`) are independently replayed by the backend.
-*/
+// Target stack-frame geometry, abstract callee-save storage plans, packed
+// prologue/epilogue protocol arenas, and applied function-fragment frame records.
 
 use calling_conventions::frame_unwind::FrameProtocolStep;
 use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
@@ -115,6 +106,9 @@ pub struct LocalStorageFrameSlot {
 }
 
 impl LocalStorageFrameSlot {
+    // When a local requires stricter alignment than the ABI guarantees for the
+    // frame base, we reserve `alignment - abi_alignment` extra bytes so runtime
+    // address rounding upward stays inside the slot's interval.
     #[inline]
     pub const fn reserved_size_bytes(&self, abi_alignment_bytes: u16) -> u64 {
         (self.size_bytes as u64) + (self.alignment_bytes.saturating_sub(abi_alignment_bytes) as u64)
@@ -164,6 +158,8 @@ impl FunctionTargetFrameLayout {
         &self,
         id: selected_instructions::LocalStorageSlotId,
     ) -> Option<&LocalStorageFrameSlot> {
+        // Slots are canonically sorted by id, so binary search hits in O(log n);
+        // fall back to linear scan only if a caller constructed an unsorted fixture.
         if let Ok(slot_index) = self
             .local_storage_slots
             .binary_search_by_key(&id, |slot| slot.id)

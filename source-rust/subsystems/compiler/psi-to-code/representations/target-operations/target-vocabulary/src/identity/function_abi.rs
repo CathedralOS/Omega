@@ -1,4 +1,4 @@
-//! Canonical bytes for the per-function target ABI rows.
+// Canonical identity byte encoder for per-function `LegalizedFunctionAbi` rows.
 
 use super::calling::{encode_call_plan, encode_placement};
 use super::structural_types::encode_target_structural_parameter;

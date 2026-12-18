@@ -1,3 +1,5 @@
+// Unit tests for per-axis work accumulation, overflow refusal, budget checking, and `usize`-to-`u64` count conversion.
+
 use super::*;
 
 fn budget(

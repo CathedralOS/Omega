@@ -1,16 +1,4 @@
-/*
-We classify borrowed block-parameter joins whose runtime carrier is the
-referent's address, and resolve the referent type and access ceiling along
-projected paths.
-
-Shared and exclusive joins admit primitive scalars, service binding leaves,
-bounded byte owners, and aggregate storage through projections without copying
-the referent, whereas canonical byte and element views keep their `{base, extent}`
-descriptor carriers. When resolving a loan across reference crossings
-(`PathSegment::Referent`), enclosing shared access attenuates descendants to
-shared access, and reading a stored pointer through write-only storage is
-refused.
-*/
+// Role: classifies address vs. descriptor block-parameter joins and checks loan access ceilings across referent crossings.
 
 use semantic_vocabulary::StructuralTypeId;
 use structural_storage::structural_type_catalog::unique_structural_type;
@@ -114,6 +102,8 @@ pub fn loan_access_permitted<'a>(
         if *segment != PathSegment::Referent {
             continue;
         }
+        // Reading a stored pointer through write-only storage is forbidden, and a
+        // write-only reference cannot be projected past its immediate referent.
         if ceiling == WriteOnlyBorrow {
             return false;
         }
@@ -134,6 +124,7 @@ pub fn loan_access_permitted<'a>(
         {
             return false;
         }
+        // Enclosing shared access attenuates every nested reference crossing to shared.
         ceiling = match ceiling {
             SharedBorrow => SharedBorrow,
             Owned | MutableBorrow => permission,

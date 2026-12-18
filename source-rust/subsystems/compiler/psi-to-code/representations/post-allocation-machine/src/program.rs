@@ -1,6 +1,4 @@
-//! Physical forms retain the exact immutable instruction and function-contract
-//! chunks they still use. The machine plan shares the final selected program
-//! whose rows these are; no earlier program is retained.
+// Support module defining `PostAllocationMachineProgram`, pairing a machine plan with its settled contracts and root identity.
 
 use std::sync::Arc;
 
@@ -97,6 +95,7 @@ impl PostAllocationMachineProgram {
     }
 }
 
+// @Volatile: domain tag and field order (including 4-byte `work_schedule_marker`) must match the Omega-side program identity encoder.
 fn recompute_program_identity_bytes(
     psi_fingerprint: &[u8; 32],
     psi_vocabulary_marker: u16,

@@ -1,4 +1,4 @@
-//! The exact order, ABI, effects and optional adapter of a callable physical entry.
+// Callable physical entry recipes, inbound-to-internal parameter permutation validation, and identity-transport detection.
 use crate::PhysicalRecipe;
 use crate::native_entry_bridge::{
     NativeEntryBridgePlan, NativeEntryBridgeRequest, NativeEntryParameter,
@@ -12,7 +12,7 @@ pub struct CallableContext {
     pub entry: semantic_vocabulary::MachineId,
     pub effects: calling_conventions::StateEffectsEvidence,
     pub inbound: BoundaryEntryPlan,
-    pub ordinals: Vec<u32>,
+    pub ordinals: Vec<u32>, // Permutation mapping each internal parameter index to its inbound ABI parameter ordinal.
 }
 
 pub type CallableEntry<Origin, Cpu> = PhysicalRecipe<Origin, CallableInstructions<Origin, Cpu>>;
@@ -63,6 +63,9 @@ impl std::fmt::Display for EntryRequestError {
 }
 impl std::error::Error for EntryRequestError {}
 
+// Validates that `inbound_ordinals` is a bijection over `inbound.call.parameters` and pairs
+// each internal parameter with its entry scalar codec. Uses a single `u64` bitmask for the
+// common `<= 64` parameter case to avoid heap allocation, falling back to `Vec<bool>` above 64.
 pub fn native_entry_request_from_abi(
     target: target::NativeTarget,
     abi: &target_vocabulary::LegalizedFunctionAbi,
@@ -133,6 +136,8 @@ pub fn native_entry_request_from_abi(
     })
 }
 
+// True when the inbound ABI and internal call plan agree on policy, control, result, stack
+// geometry, clobbers, and every permuted parameter's transport, so no bridge thunk is needed.
 pub fn identity_transport(request: &NativeEntryBridgeRequest) -> bool {
     let internal = &request.internal;
     let inbound = &request.inbound.call;

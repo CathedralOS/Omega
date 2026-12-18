@@ -1,6 +1,4 @@
-//! A placeholder selected plan for unit tests whose records must point at a
-//! plan but never read its rows. `marker` fills the Psi fingerprint, so tests
-//! can build two plans that compare unequal; no compilation produces one.
+// Placeholder `SelectedInstructionPlan` constructor for unit tests whose records need a distinct plan identity without reading plan rows.
 use std::sync::Arc;
 
 use semantic_vocabulary::{MachineId, WorkScheduleIdentity};

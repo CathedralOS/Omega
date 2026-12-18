@@ -1,8 +1,19 @@
-//! Shared arithmetic and spill costs for counted-loop selection and the
-//! selected-expression extractor. The latter's cost calibrator measures
-//! latency in dependent chains and reciprocal throughput in independent ones.
-//! Keep fractional throughput until comparing alternatives. Rounding every
-//! operation to a cycle hides the difference between one and four issue slots.
+// Shared arithmetic, issue-port, and spill-cost models for counted-loop selection and the
+// selected-expression extractor. `OpCost` separates dependent-chain latency (whole cycles)
+// from independent issue rate (`recip_throughput_q4`, in quarter cycles) because rounding
+// every operation to whole cycles erases the difference between 1-wide and 4-wide vector
+// issue. `RegisterBudget` models GPR and vector register files as disjoint banks that cannot
+// borrow capacity from each other, adding L1 spill/reload round-trip cycles on top of
+// `max(critical_path, port_pressure)`. `WasmSimd128` compares unroll widths 1, 2, and 4 on
+// equal work by doubling the narrower winner's `(cycles, instructions)` before comparing.
+//
+// Scope boundary: these tables are tuning estimates for loop-width and expression selection
+// only. They never admit instructions, alter legality, or probe the host CPU at compile time.
+//
+// Provenance: Apple M4 integer and f32x4 kernel bounds live in
+// `wiki/benchmarks/simd_unroll_m4.md` and `wiki/benchmarks/simd_f32_m4.md`; per-target CPU
+// profiles and source spreadsheets live in `simd_cost/profiles.rs` and
+// `wiki/benchmarks/simd_target_costs.md`.
 
 mod profiles;
 pub use profiles::SimdProfile;
@@ -37,10 +48,10 @@ impl OpCost {
 /// The two banks cannot borrow spare capacity from one another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RegisterBudget {
-    pub gpr: u16,
-    pub vector: u16,
-    pub gpr_spill_cycles: u32,
-    pub vector_spill_cycles: u32,
+    pub gpr: u16,                 // Effective allocatable GPRs before spilling starts.
+    pub vector: u16,              // Effective allocatable vector registers; disjoint from `gpr`.
+    pub gpr_spill_cycles: u32,    // Estimated L1 store+reload round-trip cycles per spilled GPR.
+    pub vector_spill_cycles: u32, // Estimated L1 store+reload round-trip cycles per spilled vector.
 }
 
 impl RegisterBudget {
@@ -81,12 +92,12 @@ impl RegisterBudget {
 /// model a JIT overlapping independent load-to-store chains across copies.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WasmSimd128 {
-    pub loads: u16,
-    pub multiplies: u16,
-    pub other_arithmetic: u16,
-    pub broadcasts: u16,
-    pub peak_vectors: u16,
-    pub reduction: bool,
+    pub loads: u16,            // Vector loads per unrolled lane group.
+    pub multiplies: u16, // Vector multiplies (charged separately from adds; Wasm lacks integer MLA).
+    pub other_arithmetic: u16, // Non-multiply vector ALU ops per lane group.
+    pub broadcasts: u16, // Loop-invariant splat vectors held live across the loop.
+    pub peak_vectors: u16, // Peak live expression temporaries per unrolled copy (or shared in reductions).
+    pub reduction: bool, // True when independent vector accumulators break a loop-carried add chain.
 }
 
 impl WasmSimd128 {

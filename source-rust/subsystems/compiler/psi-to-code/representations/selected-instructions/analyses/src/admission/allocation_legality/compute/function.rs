@@ -1,3 +1,6 @@
+// Computes per-function `FunctionAllocationLegality`, with incremental reuse of
+// unchanged virtual registers from a prior live-range snapshot.
+
 use register_model::{ValidatedPhysicalRegisterModel, ValidatedRegisterReservationProfile};
 
 use super::{early_clobbers, fixed_views, live_points, view_candidates::CandidateViews};
@@ -5,6 +8,8 @@ use crate::{AllocationLegalityError, ValidatedAllocatorAvailability};
 use register_homes::{FunctionAllocationLegality, VirtualRegisterAllocationLegality};
 use selected_instructions::{ArchitecturalUnitLiveRange, FunctionLiveRanges, LiveRangePoint};
 
+// Finds the earliest live-range point where two snapshots of the same
+// architectural unit diverge in either fragments or point actions.
 fn first_unit_diff_point(
     left: &ArchitecturalUnitLiveRange,
     right: &ArchitecturalUnitLiveRange,
@@ -50,6 +55,10 @@ fn first_unit_diff_point(
     limit
 }
 
+// Returns the largest `LiveRangePoint` such that every block domain and
+// architectural-unit live range is identical in `previous` and `current` up to
+// that point. Any virtual register whose fragments end at or before this limit
+// sees the exact same architectural interference as before.
 fn unchanged_point_limit(
     previous: &FunctionLiveRanges,
     current: &FunctionLiveRanges,
@@ -136,6 +145,9 @@ pub(crate) fn compute_reusing(
     reservations: &ValidatedRegisterReservationProfile,
     previous: Option<(&FunctionLiveRanges, &FunctionAllocationLegality)>,
 ) -> Result<FunctionAllocationLegality, AllocationLegalityError> {
+    // Reuse is only sound when neither snapshot has early-clobber constraints
+    // and the machine/register-count shape matches; otherwise fall back to a
+    // full recompute for the function.
     let reuse_state = previous.and_then(|(prev_ranges, prev_legality)| {
         if prev_ranges.machine != function.machine
             || prev_legality.machine != function.machine
@@ -155,6 +167,9 @@ pub(crate) fn compute_reusing(
         .map(|early| early.def_virtual_register.0 as usize)
         .max()
         .unwrap_or(0);
+    // Group early-clobber constraints by `def_virtual_register` into a flat CSR
+    // table (`early_offsets` / `early_items`) so each virtual register can slice
+    // its early clobbers in O(1) without a hash map.
     let (early_offsets, early_items): (
         Vec<usize>,
         Vec<&selected_instructions::EarlyClobberConstraint>,

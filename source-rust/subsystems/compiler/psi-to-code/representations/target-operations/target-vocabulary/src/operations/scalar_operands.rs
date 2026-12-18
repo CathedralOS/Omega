@@ -1,4 +1,4 @@
-//! Scalar and call operands shared by the current native forms.
+// Legalized scalar, runtime-index, call, foreign-call, and case-payload operand records shared across native forms.
 
 pub use crate::TargetDescriptorOrigin as LegalizedDescriptorOrigin;
 use calling_conventions::{CallPlan, ValuePlacement};
@@ -18,10 +18,10 @@ pub struct LegalizedValueDefinition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LegalizedRuntimeIndexOperand {
     pub operand: operation_operands::values::AbstractResult,
-    pub stride: u32,
-    pub extent: Option<u64>,
-    pub obligation: semantic_vocabulary::ObligationId,
-    pub accepted_fact: optimization_core::AcceptedObligationFactIdentity,
+    pub stride: u32,                                   // Element stride in bytes.
+    pub extent: Option<u64>, // Fixed collection bound, or `None` when descriptor-carried.
+    pub obligation: semantic_vocabulary::ObligationId, // Admitted bounds-proof obligation id.
+    pub accepted_fact: optimization_core::AcceptedObligationFactIdentity, // Fact identity tying this index to the checked proof.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

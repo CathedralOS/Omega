@@ -1,16 +1,6 @@
-/*
-We represent normalized atomic memory events, their proof-static ordering
-plans, and the independent happens-before coherence verifier over `reads_from`
-and `modification_after` residency edges.
-
-Each atomic event retains its admitted ordering (`AbstractAtomicEvent::ordering_is_legal`)
-and result custody (`AbstractAtomicEvent::custody_is_consistent`) so downstream
-stages re-verify concurrency legality rather than trusting producer assertion.
-For per-location coherence inside an activation, `happens_before_atomic_coherence_violation`
-replays a backward worklist across the control-flow graph to verify that every
-claimed `AtomicResidencyEdge` (`InitialResidency`, `Write`, `AfterEffect`, or
-`PathAlternatives`) matches the exact reaching modification-order frontier.
-*/
+// We define normalized atomic memory events, alias classification over
+// structural types, and the independent happens-before coherence verifier over
+// `reads_from` and `modification_after` residency edges.
 
 use language_core::atomic::{AtomicCompareExchangeOnceResultCustody, MemoryOrdering};
 use semantic_vocabulary::{
@@ -604,12 +594,13 @@ fn hash_visited_state(block: BlockId, end: usize, location: &AbstractAtomicLocat
 
 #[derive(Default)]
 struct FlatVisitedLocations {
-    entries: Vec<(u64, BlockId, usize, AbstractAtomicLocation)>,
-    buckets: Vec<usize>,
-    touched_buckets: Vec<usize>,
+    entries: Vec<(u64, BlockId, usize, AbstractAtomicLocation)>, // Precomputed FNV-1a hash beside key to avoid re-hashing on grow/probe.
+    buckets: Vec<usize>, // Open-addressed power-of-two table storing indices into `entries`, or `EMPTY_VISITED_BUCKET`.
+    touched_buckets: Vec<usize>, // Occupied slots recorded so `clear` resets only touched buckets instead of zeroing the full table.
 }
 
 impl FlatVisitedLocations {
+    // Linear scan up to 16 entries avoids allocating a hash table on small CFG walks.
     const INLINE_LIMIT: usize = 16;
 
     fn clear(&mut self) {
@@ -660,6 +651,7 @@ impl FlatVisitedLocations {
             }
             return Some(&self.entries[entry_index].3);
         }
+        // Grow at 70% load (`(len + 1) / cap >= 7/10`) using integer math to avoid division.
         if (self.entries.len() + 1) * 10 >= self.buckets.len() * 7 {
             self.grow();
         }

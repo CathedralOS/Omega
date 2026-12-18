@@ -1,15 +1,23 @@
-/*
-A native receipt identifies the checked Psi program, the inputs Stage 02 used to
-lower it and the accepted facts attached for target lowering. Changing the
-target, selected reach, admitted scalar values or laid-out storage can change
-the unit even when the Psi program is the same.
+// We compute `OptimizationUnitIdentity`, the canonical content digest that
+// seals a `PsiOptimizationUnit` for native receipts. It binds the checked Psi
+// program, the Stage 02 lowering inputs (target, selected provider closure,
+// admitted scalar values, structural storage geometry), the kept boundary and
+// provider declarations, any attached accepted obligation facts, and a
+// one-time digest of the ordered `AbstractFunction` list. Changing any of
+// those inputs changes the unit identity even when the Psi program itself is
+// unchanged.
+//
+// Because the seed constructor also accepts independently built abstract plans,
+// construction hashes the ordered functions once in `unit_encoding::function_digest`
+// and retains that digest alongside the read-only graph; module-context and
+// fact attachment then reuse it rather than re-encoding every operation.
 
-The seed constructor also accepts independently built abstract plans. Their
-operands need a content identity of their own. Construction hashes the ordered
-functions once and retains that digest with the read-only graph. Module and
-fact attachment reuse it. Definitions, uses, effect links, edges and ownership
-events are determined by construction from those same functions.
-*/
+// Derived graph tables (scalar definitions, uses, effect links, CFG edges, and
+// ownership events) are intentionally excluded from the hash because
+// construction determines them completely from the ordered functions. Rows
+// copied verbatim from the verified Terminal module (such as `structural_domains`,
+// `services`, `callables`, and `identities`) are likewise already committed by
+// `unit.psi`.
 
 use abstract_operations::{AbstractFunctionResult, CompletionClaimSource, ValueBinding};
 use arena::NumericId;

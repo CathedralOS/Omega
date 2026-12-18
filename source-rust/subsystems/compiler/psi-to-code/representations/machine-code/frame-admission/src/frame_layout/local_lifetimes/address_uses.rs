@@ -1,4 +1,4 @@
-//! Track one physical address until it is overwritten, clobbered, or the activation returns.
+// Support module tracking a materialized local-slot address until overwritten, clobbered, or returned to admit only confined memory and non-escaping call uses.
 use post_allocation_machine::{
     PhysicalAddressOperation as Op, PhysicalOperandFootprint, PostAllocationMachineFunction,
     PostAllocationMachineInstruction,
@@ -10,6 +10,7 @@ use selected_instructions::{
     SelectedValueTransport, terminator_instruction, terminator_successors,
 };
 
+// Bitset fast path for register unit IDs < 128, falling back to slice scan only if high units exist.
 struct PointerUnitMask<'a> {
     low_mask: u128,
     has_high: bool,
@@ -384,6 +385,7 @@ fn classify_pointer_use(
 const INLINE_VISITED_LIMIT: usize = 128;
 const INLINE_PENDING_LIMIT: usize = 16;
 
+// Avoids heap allocation during CFG traversal for functions with <= 128 blocks.
 enum VisitedBlocks {
     Inline(u128),
     Large(Vec<bool>),
@@ -423,6 +425,7 @@ impl VisitedBlocks {
     }
 }
 
+// Avoids heap allocation when the DFS worklist stays within 16 active blocks.
 enum PendingBlocks {
     Inline {
         buf: [usize; INLINE_PENDING_LIMIT],

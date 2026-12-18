@@ -1,3 +1,5 @@
+// Unit tests for `SharedFootprints` copy-on-write detaching, hash-collision isolation, and bucket hygiene.
+
 use super::*;
 use register_model::RegisterViewId;
 use selected_instructions::MachineEncodedEffects;

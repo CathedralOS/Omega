@@ -1,3 +1,5 @@
+// Unit tests verifying float result-policy trapping and saturating admission rules in `validate_declaration`.
+
 use super::validate_declaration;
 use crate::{
     FloatResultPolicyForm, MachineAlternative, MachineAlternativeApplicability,

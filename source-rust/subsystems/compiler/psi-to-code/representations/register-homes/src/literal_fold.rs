@@ -1,4 +1,5 @@
-//! Selected literal-fold records for in-process selected-instruction rewrites.
+// Support module defining selected literal-fold policy bitmasks and rewrite plans.
+
 use crate::AllocatorAvailabilityIdentity;
 use optimization_core::{OptimizationUnitIdentity, OptimizationWorkBudget, OptimizationWorkUsage};
 use register_model::{RegisterConstraintKey, TargetRegisterEnvironmentIdentity};
@@ -138,6 +139,7 @@ impl LiteralFoldPolicy {
     }
 
     pub const fn contains(self, other: Self) -> bool {
+        // An empty mask never counts as a contained rule set so callers cannot pass `empty()` as a wildcard.
         other.enabled_rules != 0 && self.enabled_rules & other.enabled_rules == other.enabled_rules
     }
 

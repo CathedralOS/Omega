@@ -1,11 +1,4 @@
-/*
-We derive and replay the domain-separated coverage identities that join each
-canonical Terminal boundary-operator demand to its selected-plan and
-role-specific realization companion. We keep `OperatorApplicationCoverageRef`
-free of duplicated demand or companion payloads so native physical children can
-retain compact, independently reconstructible references without claiming
-realization authority on their own.
-*/
+// Derives and replays domain-separated BLAKE3 coverage identities joining each Terminal boundary demand to its realization companion.
 
 use super::realization::{
     BoundaryApplicationRealization, BoundaryApplicationRealizationCompanion,
@@ -28,6 +21,8 @@ impl BoundaryApplicationCoverageIdentity {
     }
 }
 
+// Compact, reconstructible reference carrying no duplicated demand or companion
+// payloads so downstream physical records cannot claim realization authority alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OperatorApplicationCoverageRef {
     terminal: terminal_psi::TerminalPsiIdentity,

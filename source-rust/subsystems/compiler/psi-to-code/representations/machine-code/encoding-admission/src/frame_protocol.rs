@@ -1,4 +1,4 @@
-//! Check frame byte arenas against exact target recipes and issued layouts.
+// Support module reconstructing target prologue/epilogue byte sequences and unwind steps to validate `TargetFrameProtocolEncodingPlan` arenas.
 use calling_conventions::frame_unwind::{EncodedFrameProtocol, FrameProtocolStep};
 use machine_code::FrameProtocolStepSpan;
 use register_environment::ValidatedTargetRegisterEnvironment;

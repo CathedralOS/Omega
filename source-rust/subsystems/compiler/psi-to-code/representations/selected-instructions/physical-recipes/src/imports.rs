@@ -1,4 +1,4 @@
-//! Target import recipes and their resources.
+// Target import-stub recipes, resource footprints, and hosted AArch64 CPU-probe locators.
 use machine_code::import_code::ImportBodyResources;
 use target::{NativeTarget, NormalizedImportLocator};
 pub type PhysicalImportProgram<Origin> = crate::PhysicalRecipe<Origin, ImportInstructions>;
@@ -38,7 +38,8 @@ impl<Origin> PhysicalImportProgram<Origin> {
     }
 }
 
-/// The hosted ISA query and its import thunk must use the same OS ABI.
+// Maps each hosted AArch64 OS ABI to its canonical runtime CPU-feature query symbol and
+// rejects other architectures so the probe import thunk and ISA query always share an ABI.
 pub fn cpu_probe(target: NativeTarget) -> Result<target::NormalizedForeignLocator, &'static str> {
     use target::{ForeignLocatorCandidate, ObjectFormat, TargetProfile};
     let profile = match target.object_format {

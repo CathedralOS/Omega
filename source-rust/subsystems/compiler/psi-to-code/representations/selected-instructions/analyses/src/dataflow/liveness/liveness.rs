@@ -1,11 +1,18 @@
-/*
-  Selected-CFG dataflow liveness analysis (`analyze_liveness`,
-  `ValidatedLiveness`, `StagedOptimizedLiveness`).
+// Selected-CFG backward liveness analysis (`analyze_liveness`,
+// `ValidatedLiveness`, `StagedOptimizedLiveness`).
+//
+// `analyze_liveness` runs `compute::compute_terminal_liveness` over virtual
+// registers and physical architectural units across `SelectedInstructionPlan`
+// control flow, edge bindings, and structural case payloads, then seals the
+// resulting `LivenessPlan` with a `LivenessValidationReceipt` via `validate`.
+// `staging` pairs that sealed liveness with `SelectedOptimizationInput` custody
+// so downstream stages can either compute fresh liveness or admit a plan that
+// an earlier rewrite already validated.
 
-  Computes bounded backward liveness over virtual registers and physical
-  architectural units across `SelectedInstructionPlan` control flow, edge
-  bindings, and structural case payloads.
-*/
+// Scope boundary: this module proves liveness sets and edge-value transport
+// legality on selected instructions. It does not build live-range intervals or
+// interference graphs (that lives in `dataflow::live_ranges`) and does not
+// rewrite instructions.
 
 use crate::SelectedProgramView;
 #[path = "compute/compute.rs"]

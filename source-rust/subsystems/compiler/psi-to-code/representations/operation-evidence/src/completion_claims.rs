@@ -1,7 +1,4 @@
-// We retain the exact caller claim sources needed to replay boundary-completion
-// custody after the verified Terminal module is discarded. Content-bearing
-// sources keep their full entry-version subject and owner-unique projection and
-// algebra catalog rather than collapsing to a generic whole-root claim identity.
+// Retains caller structural and content-bearing claim sources needed to replay boundary-completion custody after the Terminal module is discarded.
 
 use semantic_vocabulary::{ClaimId, PlaceId};
 use terminal_psi::{ContentEntryClaim, EntryClaim};
@@ -10,7 +7,7 @@ use terminal_psi::{ContentEntryClaim, EntryClaim};
 pub struct CompletionClaimSource {
     pub claim: ClaimId,
     pub entry: Option<EntryClaim>, // Ordinary structural claim source when participating in the whole-value frontier.
-    pub content: Option<ContentEntryClaim>, // Exact content subject and projection/algebra catalog when participating in content conservation.
+    pub content: Option<ContentEntryClaim>, // Exact content subject and projection/algebra catalog when participating in content conservation; at least one of `entry` or `content` must be `Some`.
 }
 
 impl CompletionClaimSource {

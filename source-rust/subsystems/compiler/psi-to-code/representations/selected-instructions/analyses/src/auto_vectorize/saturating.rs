@@ -4,6 +4,9 @@
 //! One optional invariant branch may choose the word or a biased, shifted copy.
 //! Both arms must read the same element and have no other observable effects.
 
+// Recognizes signed-to-narrow clamping sequences (`i32 -> i16`/`u8`), optional
+// biased right-shifts (`Scale`), and invariant mode diamonds (`Diamond`).
+
 use super::*;
 use selected_instructions::{SelectI64Condition, SelectedInstructionKind as Kind};
 
@@ -24,9 +27,9 @@ impl Range {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Scale {
-    pub(super) bias: u32,
-    pub(super) shift: u8,
-    pub(super) when: Option<(VirtualRegisterId, bool)>,
+    pub(super) bias: u32, // Constant offset added before sign-extending and arithmetic right-shifting.
+    pub(super) shift: u8, // Arithmetic right-shift count in `1..=31`.
+    pub(super) when: Option<(VirtualRegisterId, bool)>, // Optional `(mode_vreg, apply_when_nonzero)` guard from a recognized `Diamond`.
 }
 
 impl Scale {
@@ -82,11 +85,11 @@ impl Scale {
 }
 
 pub(super) struct Diamond {
-    pub(super) raw: SelectedBlockId,
-    pub(super) adjusted: SelectedBlockId,
-    pub(super) join: SelectedBlockId,
-    pub(super) result: VirtualRegisterId,
-    pub(super) scale: Scale,
+    pub(super) raw: SelectedBlockId, // Arm that copies the loaded signed word unchanged.
+    pub(super) adjusted: SelectedBlockId, // Arm that applies `scale` before copying into `result`.
+    pub(super) join: SelectedBlockId, // Common successor block where both arms converge.
+    pub(super) result: VirtualRegisterId, // Joined register defined by the final `CopyI64` of both arms.
+    pub(super) scale: Scale, // Parsed scaling parameters with `when` populated from the branch condition.
 }
 
 fn plain(edge: &SelectedSuccessor) -> bool {
@@ -273,6 +276,10 @@ fn bound(
         Some(register) => literal(register)?,
         None => immediate_threshold,
     };
+    // Collapse operand order (`reversed`), select-arm polarity (`inverted`),
+    // and strict vs. inclusive comparisons onto one canonical cut: a lower-bound
+    // clamp replaces `x < adjusted`, and an upper-bound clamp replaces `x >= adjusted`,
+    // so `adjusted` must equal either `endpoint` or `endpoint + 1`.
     let lower = below ^ reversed ^ inverted;
     let includes_equal = inclusive ^ inverted;
     let adjusted = if lower == includes_equal {

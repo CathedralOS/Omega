@@ -1,18 +1,24 @@
-/*
-Resolved function-relative machine layout, branch displacement evidence, layout
-ordering policy, and post-layout x86 branch relaxation evidence.
+// Resolved function-relative machine layout, branch displacement evidence,
+// layout ordering policy, and post-layout x86 branch relaxation records.
+//
+// We represent the resolved machine layout (`ResolvedMachineLayout`), the
+// staged program bundles (`FramedMachineProgram`, `EncodedMachineProgram`,
+// `ResolvedMachineProgram`, `OptimizedMachineLayout`), and the sealed
+// publication handoff (`BoundEncodingRequirements` -> `EncodedBodyContracts` ->
+// `FramePlacementContracts`) independently of the producing stage history.
+// Each function layout (`ResolvedSelectedFunctionLayout`) owns ordered block
+// spans (`ResolvedSelectedBlockLayout`) and encoded instruction rows
+// (`ResolvedSelectedFormRow`) with exact function-relative byte offsets,
+// resolved branch evidence (`ResolvedBranchEvidence`), and unresolved call or
+// image-address fixups. Submodules supply layout requirements (`requirements`),
+// relaxation policies (`relaxation_policy`), relaxation evidence/digests
+// (`evidence`, `relaxation_record`), code-layout attribution (`code_layout`),
+// and dense text-section placement (`text_section`).
 
-We represent the resolved machine layout (`ResolvedMachineLayout`) and program
-bundle (`ResolvedMachineProgram`) independently of the producing stage history.
-Each function layout (`ResolvedSelectedFunctionLayout`) owns ordered block spans
-(`ResolvedSelectedBlockLayout`) and encoded instruction rows
-(`ResolvedSelectedFormRow`) with exact byte offsets, resolved branch evidence
-(`ResolvedBranchEvidence`), and unresolved call or image-address fixup records.
-We also define the post-layout x86 branch relaxation evidence and identity
-contracts (`evidence`) used to replay six-byte-near to two-byte-short branch
-rewrites without embedding optimizer heuristics into the baseline layout.
-Layouts carry no content hash: checks compare the retained rows and roots.
-*/
+// Layouts carry no content hash of their own: downstream checks compare the
+// retained rows and upstream roots (`ResolvedLayoutRoots`) directly. Optimizer
+// heuristics stay out of baseline layouts; post-layout rewrites record their
+// work usage and optional replay artifacts alongside the active layout.
 
 pub mod code_layout;
 mod relaxation_record;
@@ -230,6 +236,10 @@ impl ResolvedMachineLayout {
     }
 
     pub fn function(&self, machine: MachineId) -> Option<&ResolvedSelectedFunctionLayout> {
+        // :DenseMachineLookup
+        // MachineId values are 1-based and normally stored in dense roster order,
+        // so probe `machine - 1` in O(1) and fall back to a linear scan for sparse
+        // or reordered fixtures.
         if let Ok(index) = usize::try_from(machine.get().saturating_sub(1))
             && let Some(function) = self.functions.get(index)
             && function.machine == machine

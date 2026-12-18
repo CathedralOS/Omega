@@ -1,9 +1,4 @@
-// We retain the semantic storage authority of scalar field stores, primitive
-// stores, restoration windows, and unrestricted leaf copy paths. A borrowed
-// parameter and an owned operation or block-entry result have distinct custody;
-// keeping their exact declarations prevents an owned home from acquiring a
-// borrowed ABI identity when written, and keeps case-qualified copy paths from
-// collapsing into flat field names.
+// Structural store destinations, restoration window roots, leaf copy paths, and witness-instantiated record field types.
 
 use semantic_vocabulary::{
     BlockId, CanonicalStructuralPathSegment, OperationId, PlaceId, StructuralFieldId,
@@ -87,6 +82,8 @@ impl StructuralScalarStoreDestination {
         }
     }
 
+    // Returns `Some` only for borrowed parameters so owned homes never acquire
+    // a borrowed ABI identity when written.
     pub fn parameter(&self) -> Option<&StructuralParameterDeclaration> {
         match self {
             Self::Parameter(parameter) if parameter.access != StructuralAccess::Owned => {

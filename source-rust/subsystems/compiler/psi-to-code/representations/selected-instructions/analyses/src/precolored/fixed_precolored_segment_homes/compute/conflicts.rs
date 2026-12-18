@@ -1,3 +1,6 @@
+// Builds sorted domain-interference tables and physical register-footprint
+// conflict indices for a function's home domains.
+
 use register_model::{RegisterView, RegisterViewId, ValidatedPhysicalRegisterModel};
 
 use crate::FixedPrecoloredSegmentHomeError;
@@ -16,10 +19,10 @@ type ViewConflict = (
 );
 
 pub(super) struct Conflicts {
-    constrained: Vec<DomainPair>,
-    views: Vec<ViewConflict>,
-    conflicting_keys: Vec<(DomainView, u32, u32)>,
-    conflicting_vals: Vec<DomainView>,
+    constrained: Vec<DomainPair>, // Sorted canonical `(low, high)` interfering domain pairs.
+    views: Vec<ViewConflict>, // Sorted canonical tuples where two interfering domains' candidate views overlap in physical footprint.
+    conflicting_keys: Vec<(DomainView, u32, u32)>, // Sorted CSR index `(key, start, end)` into `conflicting_vals`.
+    conflicting_vals: Vec<DomainView>, // Flat adjacency list of `(neighbor_domain, conflicting_view)` entries.
 }
 
 type DomainView = (FixedPrecoloredHomeDomainId, RegisterViewId);

@@ -1,4 +1,17 @@
-//! Liveness, live ranges, machine effects, register writes, and tied-register constraints.
+// Selected-instruction dataflow analyses: backward liveness, live ranges,
+// pre-allocation machine effects, allocated callee-saved register-write
+// witnesses, and tied-register component queries.
+//
+// Each child module owns one analysis over `SelectedInstructionPlan` (or, for
+// `register_writes`, a selected plan paired with assigned register homes).
+// `early_clobber_operands_compatible` lives here because both liveness and
+// live-range validation enforce the same operand-aliasing rule for early-def
+// instructions.
+
+// Scope boundary: this module computes and validates read-only facts over
+// selected instructions. It never rewrites instructions or allocates homes;
+// callers in stages 06 and 07 consume the sealed plans to drive rewrites and
+// register allocation.
 
 #[path = "live_ranges/live_ranges.rs"]
 pub mod live_ranges;

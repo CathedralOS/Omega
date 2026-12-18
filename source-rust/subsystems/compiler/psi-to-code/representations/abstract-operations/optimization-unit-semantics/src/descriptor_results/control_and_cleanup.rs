@@ -1,3 +1,5 @@
+// Adapts case-dispatch successors, owned cleanup rosters, normal-exit handbacks, and control-flow edges into `DescriptorMachine`.
+
 use super::*;
 use optimization_unit::OptimizationNode;
 
@@ -53,6 +55,8 @@ where
         operation: &O,
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
+        // Terminators with outgoing edges attach cleanup actions to each edge;
+        // normal exits have no successors so their cleanups live on the operation itself.
         if node.successors.is_empty() {
             if self.graph.normal_exits.contains(&position) {
                 for (edge, actions) in operation.cleanup_rosters() {
@@ -335,6 +339,9 @@ where
                     binding.argument.access,
                     parameter.access,
                 )?;
+                // When a structural block argument indexes at runtime, we cannot name
+                // a single static cell; capture the static prefix plus the runtime
+                // suffix projection anchored at this step instead.
                 if flow_binding.source.exact_location().is_none()
                     && let Some(index) = binding
                         .argument

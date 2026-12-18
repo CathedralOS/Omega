@@ -1,3 +1,6 @@
+// We encode `AbstractAtomicEvent`, `AtomicResidencyEdge`, memory orderings,
+// and atomic locations into `CanonicalBytes` for `operation_encoding`.
+
 use crate::identity::carrier_encoding::{encode_abstract_result, encode_structural_path_segment};
 use crate::identity::structural_encoding::encode_structural_operation_result;
 

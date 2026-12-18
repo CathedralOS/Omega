@@ -1,32 +1,28 @@
+// Target-neutral step program for variable-width encoded scalar loads and stores.
+//
+// We define the `Step` vocabulary and fixed-length `load_plan` / `store_plan`
+// sequences that both x86-64 and AArch64 lower when realizing `LoadEncodedScalar`
+// and `StoreEncodedScalar`. A load walks the admitted byte count from high byte
+// down to low byte, sign-extending the leading byte when the codec word marks
+// the scalar signed and shifting each subsequent byte in from the low end; a
+// store walks low-to-high under the same byte count, shifting the payload right
+// by 8 bits per iteration. Each ISA supplies only its concrete instruction
+// encodings and terminal load step, resolving step-index branch targets in its
+// own stream unit (bytes on x86-64, 32-bit words on AArch64).
+
+// We keep the byte-loop program in one shared crate so architectures with
+// different instruction widths and condition-flag rules cannot drift in the byte
+// addresses they touch, the endianness order in which they walk multi-byte
+// scalars, or how signed and unsigned widths extend into a 64-bit destination
+// register. That reduces each ISA backend to a direct one-to-one step encoder
+// and validator.
+
+// `isa-aarch64` and `isa-x86_64` consume `Step`, `load_plan`, `store_plan`, and
+// `plan` in their `selected_form_encoding` modules. Under the `test-support`
+// feature, `harness` provides the shared single-bit-flip and scratch-aliasing
+// conformance sweep.
+
 #![forbid(unsafe_code)]
-
-/*
-We define the target-neutral step program (`Step` and `plan`) that both the
-x86-64 and AArch64 selected-form encoders lower when realizing variable-width
-encoded scalar loads and stores (`LoadEncodedScalar` and `StoreEncodedScalar`).
-A load walks the admitted byte count from high byte to low byte and sign-extends
-the leading byte through constant shifts when the codec word marks the scalar
-signed; a store walks low-to-high under the same byte count. Each instruction
-set supplies only its concrete instruction encodings and terminal load step,
-resolving step-index branch targets in its own stream unit (bytes on x86-64,
-32-bit words on AArch64).
-*/
-
-/*
-We state the encoded-scalar byte-loop program once in this crate so that two
-architectures with different instruction widths and condition-flag rules cannot
-drift in the byte addresses they access, the order in which they walk multi-byte
-scalars, or how signed and unsigned widths extend into a 64-bit destination
-register. Keeping the step vocabulary and control flow shared reduces each ISA's
-encoded-scalar implementation to a direct one-to-one step table and decoder.
-*/
-
-/*
-`isa-aarch64` and `isa-x86_64` consume `Step` and `plan` in their
-`selected_form_encoding` modules to emit and validate encoded-scalar instruction
-streams. Under the `test-support` feature, `harness` drives the shared bit-flip
-rejection and scratch-aliasing test sweep.
-*/
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -42,10 +38,10 @@ pub enum Step {
     ShiftRight8(u8),
     Or(u8, u8),
     Compare(u8, u8),
-    TestSigned(u8, usize),
-    ZeroBranch(u8, usize),
-    LessBranch(usize),
-    Branch(usize),
+    TestSigned(u8, usize), // Target is a step index in the enclosing plan, not a byte offset.
+    ZeroBranch(u8, usize), // Target is a step index in the enclosing plan.
+    LessBranch(usize),     // Target is a step index in the enclosing plan.
+    Branch(usize),         // Target is a step index in the enclosing plan.
 }
 
 pub const LOAD_STEPS: usize = 16;
@@ -54,36 +50,36 @@ pub const STORE_STEPS: usize = 8;
 pub const fn load_plan(registers: [u8; 6], finish: Step) -> [Step; LOAD_STEPS] {
     let [address, codec, cursor, count, byte, result] = registers;
     [
-        Step::ByteCount(count, codec),
-        Step::Copy(cursor, count),
-        Step::Zero(byte),
-        Step::Zero(result),
-        Step::SubOne(cursor),
-        Step::LoadByte(result, address, cursor),
-        Step::TestSigned(codec, 8),
-        Step::SignByte(result),
-        Step::ZeroBranch(cursor, 15),
-        Step::SubOne(cursor),
-        Step::ShiftLeft8(result),
-        Step::LoadByte(byte, address, cursor),
-        Step::Or(result, byte),
-        Step::ZeroBranch(cursor, 15),
-        Step::Branch(9),
-        finish,
+        Step::ByteCount(count, codec),           // 0
+        Step::Copy(cursor, count),               // 1
+        Step::Zero(byte),                        // 2
+        Step::Zero(result),                      // 3
+        Step::SubOne(cursor), // 4: start at the most-significant byte (`count - 1`).
+        Step::LoadByte(result, address, cursor), // 5
+        Step::TestSigned(codec, 8), // 6: unsigned scalars skip `SignByte` at step 7.
+        Step::SignByte(result), // 7
+        Step::ZeroBranch(cursor, 15), // 8: 1-byte scalar already done; jump to `finish`.
+        Step::SubOne(cursor), // 9: loop header for remaining lower bytes.
+        Step::ShiftLeft8(result), // 10
+        Step::LoadByte(byte, address, cursor), // 11
+        Step::Or(result, byte), // 12
+        Step::ZeroBranch(cursor, 15), // 13: exit once byte 0 has been folded in.
+        Step::Branch(9),      // 14
+        finish,               // 15
     ]
 }
 
 pub const fn store_plan(registers: [u8; 6]) -> [Step; STORE_STEPS] {
     let [address, codec, value, cursor, count, payload] = registers;
     [
-        Step::Zero(cursor),
-        Step::ByteCount(count, codec),
-        Step::Copy(payload, value),
-        Step::StoreByte(payload, address, cursor),
-        Step::ShiftRight8(payload),
-        Step::AddOne(cursor),
-        Step::Compare(cursor, count),
-        Step::LessBranch(3),
+        Step::Zero(cursor),            // 0: start at the least-significant byte (`0`).
+        Step::ByteCount(count, codec), // 1
+        Step::Copy(payload, value),    // 2
+        Step::StoreByte(payload, address, cursor), // 3: loop header.
+        Step::ShiftRight8(payload),    // 4
+        Step::AddOne(cursor),          // 5
+        Step::Compare(cursor, count),  // 6
+        Step::LessBranch(3),           // 7
     ]
 }
 

@@ -1,8 +1,11 @@
-/*
-Realizing a Terminal Psi boundary machine on a native target requires binding the selected provider or compiler builtin to its exact execution coordinates, normalized foreign or system-call mechanism, and conventional structural output geometry. We organize boundary execution bindings (`execution`), concrete builtin and foreign-call realizations (`realizations`), boundary invocation arguments, and conventional sum layouts for float classification and atomic compare-exchange outcomes under `boundary`.
+// `boundary` binds each Terminal Psi boundary machine to its admitted execution target
+// (`execution`), its concrete builtin, system-call, or foreign-call realization (`realizations`),
+// and the boundary-specific invocation arguments carried into instruction selection.
 
-Keeping conventional `FloatClass` and single-attempt atomic outcome layout derivations alongside boundary settlement arguments ensures that admission and instruction selection derive identical sum geometry from structural declarations without relying on source type names.
-*/
+// We also derive conventional sum layouts for `FloatClass` and single-attempt atomic
+// compare-exchange outcomes directly from structural type declarations here so admission and
+// instruction selection agree on exact tag offsets and payload geometry without matching source
+// type names.
 
 use calling_conventions::{ConventionalSumLayout, MachineRegister, ValueShape};
 use semantic_vocabulary::{BoundaryMachineId, IntegerValue, OperationId, ScalarType, ValueId};
@@ -76,6 +79,8 @@ pub fn conventional_float_class_layout(
         ],
     )
     .ok()?;
+    // `FloatClass` is a 5-case sum where case 0 is unit (NaN) and cases 1..=4 each carry a
+    // 1-byte sign flag at offset 4 after a 4-byte discriminant, yielding an 8-byte, 4-aligned value.
     if layout.shape != ValueShape::integer(8, 4)
         || layout.tag_byte_offset != 0
         || layout.tag_shape != ValueShape::integer(4, 4)
@@ -100,6 +105,8 @@ pub fn conventional_atomic_once_layout_closed(
         return None;
     }
     let field = ValueShape::for_closed_integer(integer)?;
+    // `AtomicBool` uses an unsigned 8-bit storage carrier, so fall back to matching a `Boolean`
+    // logical payload when the source declaration did not spell `u8`.
     terminal_psi::types::atomic_once_outcome_cases(
         declaration,
         ScalarType::Integer(integer.as_checking()),
@@ -108,6 +115,8 @@ pub fn conventional_atomic_once_layout_closed(
     .or_else(|| {
         (integer.sign() == semantic_vocabulary::IntegerSign::Unsigned && integer.bits() == 8)
             .then(|| {
+                // `AtomicBool` uses an unsigned 8-bit storage carrier, so fall back to matching a `Boolean`
+                // logical payload when the source declaration did not spell `u8`.
                 terminal_psi::types::atomic_once_outcome_cases(
                     declaration,
                     ScalarType::Boolean,

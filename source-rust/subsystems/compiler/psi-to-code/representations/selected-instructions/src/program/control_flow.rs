@@ -1,15 +1,4 @@
-/*
-  Selected functions, source and implementation blocks, terminators, and
-  explicitly identified successor edges.
-
-  `SelectedFunction` owns a machine's selected basic-block graph (`SelectedBlocks`),
-  virtual-register table, frame storage slots, call and memory-access contracts,
-  and boundary settlements. `SelectedBlock` pairs a dense `SelectedBlockId` and
-  `SelectedBlockOrigin` with its linear instruction sequence and `SelectedTerminator`,
-  while `SelectedSuccessor` records the semantic or implementation continuation
-  role, scalar/structural edge transports, case dispatch bindings, and logical
-  work settlements.
-*/
+// Selected functions, per-function contract chunks, basic blocks, terminators, and typed successor edge transports.
 
 use crate::SelectedInstructionId;
 use crate::SelectedMemoryAccessRole::{ReadIndexedPrimitive, ReadPlace};
@@ -21,7 +10,7 @@ use target_vocabulary::TerminalPsiProvenance;
 
 #[derive(Debug, Clone)]
 pub struct SelectedFunction {
-    pub contracts: std::sync::Arc<SelectedFunctionContracts>,
+    pub contracts: std::sync::Arc<SelectedFunctionContracts>, // Shared across clones; detached on `DerefMut`.
     pub entry_block: SelectedBlockId,
     pub blocks: crate::SelectedBlocks,
 }
@@ -253,6 +242,9 @@ impl SelectedBlock {
     }
 
     pub fn instruction_index(&self, instruction: SelectedInstructionId) -> Option<usize> {
+        // Freshly selected blocks have contiguous instruction IDs starting at
+        // `first.id`; probe that offset in O(1) before falling back to linear
+        // scan when spill/elision rewrites have introduced gaps.
         if let Some(first) = self.instructions.first()
             && let Some(offset) = instruction.0.checked_sub(first.id.0)
             && let Some(row) = self.instructions.get(offset as usize)

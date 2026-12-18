@@ -1,3 +1,5 @@
+// Emitted internal Unit call records and their provenance sources.
+
 use super::*;
 use crate::{InternalUnitCallArgumentRecord, InternalUnitScalarCallArgumentRecord};
 
@@ -18,8 +20,8 @@ pub struct InternalUnitCallRecord {
     pub arguments: Vec<InternalUnitCallArgumentRecord>,
     pub claim_transfers: Vec<ClaimTransfer>,
     pub operation_ordinal: usize,
-    pub code_offset: usize,
-    pub byte_count: usize,
+    pub code_offset: usize, // Function-relative byte offset of the emitted call sequence.
+    pub byte_count: usize,  // Byte length of the emitted call sequence at `code_offset`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

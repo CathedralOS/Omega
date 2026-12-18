@@ -1,3 +1,5 @@
+// Role: settles `NativeCallbackPlacement`s for foreign callback applications by joining inbound and registrar `BoundaryCallingApplication` telescopes.
+
 use super::CallbackTerminalOperations;
 use calling_conventions::{
     BoundaryCallingApplication, BoundaryNativeParameterGeometry, BoundaryNativeParameterOrigin,
@@ -48,6 +50,8 @@ pub fn settle_native_callback_placements(
             .ok_or("callback registrar has no boundary identity")?;
         let selected_schema =
             if let Some((selected_plan, row)) = selected.selected_requirement_row(requirement) {
+                // Checked adapters handle callback registration inside Omega code,
+                // so they do not need a foreign registrar placement.
                 if matches!(
                     row.binding,
                     build_providers::plans::ProviderBinding::CheckedAdapter { .. }

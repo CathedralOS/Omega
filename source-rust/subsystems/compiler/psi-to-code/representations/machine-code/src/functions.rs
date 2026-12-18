@@ -1,15 +1,18 @@
-/*
-Whole-function exit contracts (`WholeFunctionExitContract`).
+// Whole-function exit contracts (`WholeFunctionExitContract`) and supporting
+// exit, frame-demand, and resource-metadata modules.
+//
+// Every emitted machine function must account for how its frame, body stack
+// delta, modified callee-saved register units, returns (`WholeFunctionReturnEvidence`),
+// process exits (`WholeFunctionProcessExitEvidence`), and traps
+// (`WholeFunctionCrashEvidence`) terminate execution under the target ABI's
+// entry assumption and frame disposition (`WholeFunctionFrameDisposition`).
+// Recording this contract alongside its upstream layout custody
+// (`WholeFunctionExitLayoutCustody`) lets fragment and text-section admission
+// verify return/epilogue correspondence without re-running frame layout synthesis.
 
-Every emitted machine function must account for how its frame, stack delta, callee-saved register
-units, returns (`WholeFunctionReturnEvidence`), process exits (`WholeFunctionProcessExitEvidence`),
-and traps (`WholeFunctionCrashEvidence`) terminate execution under the target ABI's entry assumption
-and frame disposition (`WholeFunctionFrameDisposition`). Recording this exit contract alongside its
-upstream layout custody (`WholeFunctionExitLayoutCustody`) lets fragment and text-section admission
-verify return/epilogue correspondence without re-running frame layout synthesis. The contract
-holds the machine plan, resolved layout, frame plan and frame protocol it was built from; checks
-compare those plans and the contract itself, not a digest of it.
-*/
+// We hold direct handles to the upstream machine plan, resolved layout, frame
+// plan, and frame protocol rather than hashing the contract; downstream checks
+// compare those plans and the contract fields directly.
 
 pub mod exit_requirements;
 pub mod frame_demands;

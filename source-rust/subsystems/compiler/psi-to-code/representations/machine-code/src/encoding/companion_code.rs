@@ -1,5 +1,4 @@
-//! Encoded auxiliary exports carried to container construction. Planning and
-//! instruction encoding belong to the physical compiler, never file publication.
+// Encoded auxiliary exports carried to container construction so file publication never encodes instructions.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodedAuxiliaryExport {

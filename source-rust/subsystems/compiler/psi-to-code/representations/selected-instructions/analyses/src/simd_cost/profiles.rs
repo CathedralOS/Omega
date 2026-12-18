@@ -1,11 +1,10 @@
-//! Prices for the forms emitted by the native selectors. A deployment target
-//! fixes an ISA and an object format, but does not identify a CPU. The default
-//! is a tuning choice only. It never admits an instruction or queries the host.
-//!
-//! See wiki/benchmarks/simd_target_costs.md for the source rows, input
-//! dependencies, spill estimates and the previous tables. OpCost stores
-//! (cycles, quarter cycles). Round issue time to the nearest quarter cycle
-//! for arithmetic, but divide whole groups by the exact memory rates.
+// Target-indexed SIMD latency, throughput, and register-budget profiles for native selectors.
+//
+// A deployment target fixes an ISA and object format rather than a specific CPU, so
+// `SimdProfile::for_target` is a tuning default only and never admits an instruction or
+// queries the host. Source rows, input dependencies, and spill estimates live in
+// `wiki/benchmarks/simd_target_costs.md`. Arithmetic issue times round to quarter cycles,
+// while memory and dispatch ceilings divide whole groups by exact port rates.
 
 use super::{OpCost, RegisterBudget};
 use target::{Architecture, NativeTarget, ObjectFormat};

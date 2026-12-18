@@ -1,3 +1,5 @@
+// Summarizes per-function virtual register and fragment totals into `FunctionCounts` for live-range receipts.
+
 use selected_instructions::FunctionLiveRanges;
 
 pub use selected_analysis_facts::LiveRangeFunctionCounts as FunctionCounts;

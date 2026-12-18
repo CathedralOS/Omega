@@ -1,3 +1,7 @@
+// Verifies per-function consistency across selected code, live ranges,
+// legality, and spill choices, determines the victim's role, and delegates
+// immediate-rematerialization eligibility checks.
+
 use crate::RecoveryClassificationError;
 use register_homes::{
     FunctionRecoveryClassification, PressureRecoveryClassification, RecoveryVictimRole,

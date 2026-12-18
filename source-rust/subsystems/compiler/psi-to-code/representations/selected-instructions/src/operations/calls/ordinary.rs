@@ -1,3 +1,5 @@
+// Frame/local storage slot identities, ordinary call contracts, memory-access evidence, and boundary settlements.
+
 use crate::{SelectedBlockId, SelectedInstructionId};
 use operation_evidence::provenance::EffectLink;
 use operation_evidence::provenance::OwnershipEvent;
@@ -109,6 +111,7 @@ impl LocalStorageSlotId {
         }
     }
 
+    // @Volatile: tag bytes (0..=12) feed content-identity digests; keep unique and stable across variants.
     pub fn encode_identity(self, bytes: &mut Vec<u8>) {
         match self {
             Self::InvocationResult { edge } => {
@@ -227,7 +230,7 @@ pub enum FrameStorageSlotId {
 pub struct SelectedLocalStorageSlot {
     pub id: LocalStorageSlotId,
     pub byte_size: u32,
-    pub alignment: u16,
+    pub alignment: u16, // Power-of-two byte alignment required by the slot's value layout.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,10 +238,13 @@ pub struct SelectedOutgoingArgumentSlot {
     pub id: OutgoingArgumentSlotId,
     pub byte_size: u32,
     pub alignment: u16,
-    pub abi_stack_byte_offset: u32,
+    pub abi_stack_byte_offset: u32, // Byte offset relative to outgoing SP at the call boundary.
 }
 
 impl SelectedOutgoingArgumentSlot {
+    // A `ValueCopy` slot with alignment exceeding the ABI stack alignment cannot
+    // rely on SP alignment alone, so we pad the reservation by the difference
+    // and let frame lowering align the pointer dynamically inside that window.
     pub const fn reserved_byte_size(&self, stack_alignment: u16) -> Option<u32> {
         let padding = if matches!(self.id.role, OutgoingArgumentSlotRole::ValueCopy) {
             self.alignment.saturating_sub(stack_alignment) as u32
@@ -412,6 +418,7 @@ impl SelectedBoundarySettlementPayload {
         }
     }
 
+    // @Volatile: discriminant bytes (0..=2) feed canonical settlement commitments.
     pub fn canonical_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(48);
         match self {

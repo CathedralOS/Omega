@@ -1,8 +1,4 @@
-/*
-Target-lowered calls must join semantic scalar and structural arguments, callback materializations, access-view inputs, and result custody to evaluated native ABI placements. We consolidate function ABI shapes, scalar call argument sources, boundary and direct call result roles, native callback and access-view inputs, and access-call bindings into one module.
-
-Keeping all call-boundary contracts together makes the relationship between `CallPlan` placements, semantic value/place identities, and post-call custody transfers explicit in one place.
-*/
+// Call-boundary operand, result, callback-argument, access-view, and function-ABI records.
 
 use crate::{
     TargetReferenceResult, TargetStructuralHomeRequirement, TargetStructuralParameter,

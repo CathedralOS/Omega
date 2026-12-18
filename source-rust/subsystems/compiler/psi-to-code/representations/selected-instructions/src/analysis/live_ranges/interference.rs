@@ -1,3 +1,5 @@
+// Run-compressed CSR storage for `(lower, higher)` virtual-register interference pairs.
+
 use std::cmp::Ordering;
 use std::fmt;
 
@@ -6,9 +8,9 @@ use crate::VirtualRegisterId;
 
 #[derive(Clone, Default)]
 pub struct VirtualInterferences {
-    lower_ids: Vec<VirtualRegisterId>,
-    run_ends: Vec<usize>,
-    higher_ids: Vec<VirtualRegisterId>,
+    lower_ids: Vec<VirtualRegisterId>, // One entry per contiguous run of a `lower` register ID.
+    run_ends: Vec<usize>, // Parallel to `lower_ids`; `run_ends[r]` is the exclusive end index into `higher_ids`.
+    higher_ids: Vec<VirtualRegisterId>, // Flattened `higher` register IDs across all runs; `len() == run_ends.last().copied().unwrap_or(0)`.
 }
 
 impl VirtualInterferences {
@@ -107,6 +109,8 @@ impl VirtualInterferences {
 
     /// O(1)/O(log R) + O(log K) membership test when pairs are sorted and run-coalesced.
     pub fn contains_sorted(&self, pair: VirtualInterference) -> bool {
+        // Dense interference graphs often have `lower_ids[k] == k`, so probe
+        // directly before falling back to binary search.
         let probe = pair.lower.0 as usize;
         let run = if self.lower_ids.get(probe) == Some(&pair.lower) {
             probe

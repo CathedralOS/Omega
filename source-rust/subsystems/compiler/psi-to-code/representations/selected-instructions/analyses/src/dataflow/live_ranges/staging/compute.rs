@@ -1,3 +1,5 @@
+// Adapts `analyze_live_ranges` for `StagedOptimizedLiveness`, wrapping analysis failures in `OptimizedLiveRangeCustodyError`.
+
 use crate::{ValidatedLiveRanges, analyze_live_ranges};
 
 use crate::StagedOptimizedLiveness;

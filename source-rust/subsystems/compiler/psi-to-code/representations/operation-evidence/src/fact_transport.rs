@@ -1,10 +1,4 @@
-//! Zero-copy `Arc`-backed native semantic fact transport side-tables,
-//! entry-contract provenance records, general validated sealed-site facts,
-//! many-to-one physical carrier provenance sets, and stage-boundary accounting
-//! over [`ProvedValueRanges`].
-//!
-//! Default compilation leaves `ProvedValueRanges`'s side-table as `None`,
-//! paying zero heap allocations and zero traversal cost.
+// Opt-in `Arc`-backed entry-contract provenance, sealed-site facts, CSR physical-carrier origin sets, and stage-boundary fact accounting over `ProvedValueRanges`.
 
 use std::fmt;
 use std::sync::Arc;
@@ -35,6 +29,9 @@ const CARRIER_PROOF_DISPOSITION_WITNESS_DOMAIN: &[u8] =
 const CARRIER_SUBJECT_WITNESS_DOMAIN: &[u8] = b"omega.carrier-subject-witness.v1\0";
 const BOUNDARY_LEDGER_WITNESS_DOMAIN: &[u8] = b"omega.boundary-ledger-witness.v1\0";
 
+// Top 2 bits of a `u32` tag the carrier kind (`00` vreg, `01` selected
+// instruction, `10` e-class), leaving 30 bits for the raw handle and reserving
+// `0b11...` (including `UNASSIGNED_CARRIER_ID`) as invalid/unassigned.
 const MAX_CARRIER_HANDLE: u32 = (1u32 << 30) - 1;
 const VIRTUAL_REGISTER_TAG_BITS: u32 = 0x0000_0000;
 const SELECTED_INSTRUCTION_TAG_BITS: u32 = 0x4000_0000;
@@ -635,11 +632,11 @@ impl fmt::Display for FactTransportIntegrityError {
 /// optionally to [`ProvedValueRanges`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NativeFactTransportTable {
-    entry_range_provenance: Arc<[EntryContractRangeProvenance]>,
-    entry_order_provenance: Arc<[EntryContractOrderProvenance]>,
-    sealed_site_facts: Arc<[SealedSiteFact]>,
+    entry_range_provenance: Arc<[EntryContractRangeProvenance]>, // Sorted by `EntryContractRangeProvenance::sort_key` for binary-search lookup.
+    entry_order_provenance: Arc<[EntryContractOrderProvenance]>, // Sorted by `EntryContractOrderProvenance::sort_key` with `left < right`.
+    sealed_site_facts: Arc<[SealedSiteFact]>, // Sorted by `Ord` so per-machine queries partition cleanly.
     obligation_origins: Arc<[RetainedObligation]>,
-    carrier_entries: Arc<[PhysicalCarrierEntry]>,
+    carrier_entries: Arc<[PhysicalCarrierEntry]>, // Sorted by `(machine, carrier)`; CSR index into `carrier_subjects` and `carrier_proofs`.
     carrier_subjects: Arc<[FactSubjectIdentity]>,
     carrier_proofs: Arc<[RetainedProofIdentity]>,
     boundary_ledgers: Arc<[FactBoundaryLedger]>,
@@ -1015,6 +1012,8 @@ impl NativeFactTransportBuilder {
                 merged_subjects.extend_from_slice(&batch.subjects);
                 let subject_count = merged_subjects.len();
                 for &(mut proof) in &batch.proofs {
+                    // Keep out-of-bounds indices invalid (`UNASSIGNED_CARRIER_ID - 1`)
+                    // rather than letting a later merged batch accidentally make them in-bounds.
                     if proof.subject_index != UNASSIGNED_CARRIER_ID
                         && (proof.subject_index as usize) >= subject_count
                     {

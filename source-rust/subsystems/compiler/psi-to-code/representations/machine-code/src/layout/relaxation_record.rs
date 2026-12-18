@@ -1,8 +1,6 @@
-//! Issued branch-relaxation layout and work usage. This record is not an admission
-//! seal: explicit verification checks its roots, budget, content identity and
-//! layout against the current program or the requested original baseline.
-//! The record names its output by holding that layout; the baseline it started
-//! from is checked against the first sweep's input revision.
+// Issued x86 branch-relaxation record and optional replay audit history.
+// This record is non-authoritative: verification checks its roots, budget,
+// output layout, and (when audited) sweep history against the baseline.
 
 use super::evidence::{
     X86BranchRelaxationAction, X86BranchRelaxationAttempt, X86BranchRelaxationIdentity,

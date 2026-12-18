@@ -1,10 +1,18 @@
-/*
-  Bounded optimization work-usage accounting (`WorkDefect`, `charge_step`,
-  `admit_budget`) shared across selected-instruction analyses and rewrites.
+// Bounded optimization work-usage accounting (`Work`, `WorkDefect`, `combine`,
+// `admit`, `count`) shared across selected-instruction analyses and rewrites.
+//
+// `Work` accumulates per-axis step counts (`rule_evaluations`, `candidates`,
+// `validation_steps`, `commits`, `iterations`) using checked `u64` addition so
+// arithmetic overflow fails closed with `WorkDefect::Overflow` instead of
+// wrapping. `Work::finish` and `admit` enforce `usage.within(budget)` and
+// return the exact required usage and budget on refusal.
 
-  Accumulates visitor step counts into an `OptimizationWorkUsage` receipt and
-  enforces deterministic refusal on arithmetic overflow or budget exhaustion.
-*/
+// Scope boundary: this module only tracks and checks step counts against an
+// `OptimizationWorkBudget`. Policy for choosing budgets or deciding how to
+// recover from budget exhaustion belongs to the calling pass driver.
+
+// Provenance: unit tests for per-axis accumulation, overflow refusal, and exact
+// budget-axis failure live in `work_accounting/tests.rs`.
 
 use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 
@@ -58,7 +66,7 @@ pub fn admit<E>(
 }
 
 pub(crate) struct Work {
-    usage: OptimizationWorkUsage,
+    usage: OptimizationWorkUsage, // Monotonically increasing per-axis step counts; never wraps.
 }
 
 impl Work {

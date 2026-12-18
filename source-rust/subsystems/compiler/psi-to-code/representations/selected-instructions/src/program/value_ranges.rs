@@ -1,13 +1,4 @@
-/*
-  Stage-05 converged per-virtual-register proved integer intervals carried from
-  instruction selection (`ScopedValueRanges`) into downstream optimization
-  stages.
-
-  Stored as flat sorted `Arc` slices and a CSR block-refinement table with zero
-  maps and zero heap allocations when absent. Every entry is projected only for
-  strictly single-definition virtual registers after all Stage-05 post-selection
-  passes have completed, respecting entry integer normalization requirements.
-*/
+// Flat CSR per-virtual-register proved integer intervals (`SelectedValueRanges`) carried from Stage-05 selection into downstream optimization stages.
 
 use std::sync::Arc;
 
@@ -77,6 +68,8 @@ impl SelectedValueRanges {
             .binary_search_by_key(&register, |(candidate, _)| *candidate)
             .ok()
             .map(|position| block_slice[position].1);
+        // If a branch refinement is disjoint from the base range (dead branch),
+        // fall back to `base` rather than returning an empty/inverted interval.
         match (base_range, refinement) {
             (Some(base), Some(refined)) => base.intersect(refined).or(Some(base)),
             (Some(base), None) => Some(base),
@@ -161,6 +154,10 @@ enum DeclaredRegisterLookup<'a> {
 }
 
 impl<'a> DeclaredRegisterLookup<'a> {
+    // Pick the cheapest membership strategy for the function's register table:
+    // O(1) bounds check when dense, zero-alloc binary search when already sorted,
+    // a sorted ID scratch buffer only when both table and query count are large,
+    // and linear scan otherwise.
     fn new(function: &'a SelectedFunction, query_count: usize) -> Self {
         let registers = function.virtual_registers.as_slice();
         if function.ids_are_positions() {

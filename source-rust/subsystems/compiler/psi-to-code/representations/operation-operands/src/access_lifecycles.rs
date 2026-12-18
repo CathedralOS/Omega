@@ -1,8 +1,4 @@
-// We classify the exact value operands of compiler-owned placement lifecycle
-// operations (`Relocate`, `Initialize`, `MoveOut`, `View`). `Initialize` and
-// `MoveOut` consume the original owner while `View` retains its shared or
-// exclusive loan; each borrows a completed profile, and initialization also
-// consumes its value.
+// Classifies and validates structural operand ownership roles for compiler-owned placement lifecycle operations (`Relocate`, `Initialize`, `MoveOut`, `View`).
 
 use terminal_psi::{
     StructuralAccess, StructuralArgument, TerminalAccessLifecycleOperation as LifecycleOperation,
@@ -11,23 +7,23 @@ use terminal_psi::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccessLifecycleOperands {
     Relocate {
-        source: StructuralArgument,
-        destination: StructuralArgument,
-        source_profile: StructuralArgument,
-        destination_profile: StructuralArgument,
+        source: StructuralArgument, // Owned source storage consumed by relocation.
+        destination: StructuralArgument, // Owned destination storage consumed by relocation.
+        source_profile: StructuralArgument, // Shared borrow of the source placement profile.
+        destination_profile: StructuralArgument, // Shared borrow of the destination placement profile.
     },
     Initialize {
-        storage: StructuralArgument,
-        value: StructuralArgument,
-        profile: StructuralArgument,
+        storage: StructuralArgument, // Owned uninitialized storage consumed by initialization.
+        value: StructuralArgument,   // Owned value moved into `storage`.
+        profile: StructuralArgument, // Shared borrow of the placement profile.
     },
     MoveOut {
-        storage: StructuralArgument,
-        profile: StructuralArgument,
+        storage: StructuralArgument, // Owned resident storage consumed by extraction.
+        profile: StructuralArgument, // Shared borrow of the placement profile.
     },
     View {
-        storage: StructuralArgument,
-        profile: StructuralArgument,
+        storage: StructuralArgument, // Shared or exclusive reading borrow retained across the view.
+        profile: StructuralArgument, // Shared borrow of the placement profile.
     },
 }
 

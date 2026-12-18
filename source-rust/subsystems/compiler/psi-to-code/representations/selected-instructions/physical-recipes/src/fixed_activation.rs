@@ -1,4 +1,4 @@
-//! Locations retained by a hosted x86-64 or AArch64 activation while its worker or caller is parked.
+// Control-block register layouts and transfer/call recipes for hosted x86-64 and AArch64 fixed activations.
 use calling_conventions::{CallingPolicy, MachineRegister};
 pub use target_vocabulary::FixedActivationAction;
 
@@ -165,13 +165,13 @@ pub struct FixedTransfer {
     pub storage: terminal_psi::TerminalActivationStorage,
     pub worker: semantic_vocabulary::MachineId,
     pub root_may_suspend: bool,
-    pub stack_top: u32,
-    pub alignment: u32,
-    pub execution_stack_bytes: u32,
-    pub execution_alignment: u32,
-    pub argument_offset: u32,
+    pub stack_top: u32, // Initial worker stack-top offset within the activation backing.
+    pub alignment: u32, // Required alignment for the activation backing region.
+    pub execution_stack_bytes: u32, // Borrowed execution stack size required under `Split` storage.
+    pub execution_alignment: u32, // Required alignment for the borrowed execution stack.
+    pub argument_offset: u32, // Byte offset of the marshaled worker arguments in backing.
     pub argument_bytes: u32,
-    pub result_offset: u32,
+    pub result_offset: u32, // Byte offset where the worker writes its return payload.
     pub result_bytes: u32,
     pub job: post_allocation_machine::adapters::AdapterInstructions,
     pub split_switches: Vec<SplitSwitchSite>,

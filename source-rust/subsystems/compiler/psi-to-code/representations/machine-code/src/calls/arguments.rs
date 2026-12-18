@@ -1,3 +1,5 @@
+// Scalar and structural call-argument source descriptors and emitted transfer byte intervals.
+
 use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -5,8 +7,8 @@ pub struct ForeignCallScalarArgumentRecord {
     pub parameter_index: u32,
     pub source: InternalUnitScalarArgumentSourceRecord,
     pub placement: ValuePlacement,
-    pub code_offset: usize,
-    pub byte_count: usize,
+    pub code_offset: usize, // Byte offset of the argument-setup instructions within the function body.
+    pub byte_count: usize,  // Byte length of the argument-setup interval starting at `code_offset`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,9 +26,9 @@ pub struct InternalUnitCallArgumentRecord {
     pub element_stride: Option<u32>,
     pub source: InternalUnitStructuralArgumentSourceRecord,
     pub destination: ValuePlacement,
-    pub code_offset: usize,
-    pub byte_count: usize,
-    pub bytes: Vec<u8>,
+    pub code_offset: usize, // Byte offset of the structural copy/setup sequence within the function body.
+    pub byte_count: usize,  // Byte length of the transfer sequence at `code_offset`.
+    pub bytes: Vec<u8>,     // Exact emitted transfer bytes captured for replay verification.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

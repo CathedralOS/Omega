@@ -1,3 +1,6 @@
+// Computes and validates `FixedPrecoloredIntervalPlan` rows per function from
+// `ValidatedLiveRanges` and `ValidatedAllocationLegality`.
+
 use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 
 use crate::work_accounting::Work;
@@ -42,6 +45,8 @@ fn roots(
     ranges: &ValidatedLiveRanges,
     legality: &ValidatedAllocationLegality,
 ) -> Result<(), FixedPrecoloredIntervalError> {
+    // Fast-path Arc pointer equality before falling back to full structural
+    // comparison on `SelectedInstructionPlan`.
     if ranges.plan().functions.len() != legality.plan().functions.len()
         || (!std::sync::Arc::ptr_eq(&legality.plan().selected, &ranges.plan().selected)
             && legality.plan().selected != ranges.plan().selected)
@@ -177,6 +182,8 @@ fn resolve_point(
         register: range.virtual_register.0,
         point: 0,
     })?;
+    // Scan every fragment rather than returning on the first hit so overlapping
+    // fragments covering the same constraint point fail closed.
     let mut found = None;
     for row in &range.fragments {
         if row.start <= point && point < row.end {
@@ -208,6 +215,8 @@ fn require_view(
     view: register_model::RegisterViewId,
     legality: &register_homes::VirtualRegisterAllocationLegality,
 ) -> Result<(), FixedPrecoloredIntervalError> {
+    // Scan all legality spans to fail closed on duplicate coverage, and require
+    // an exact singleton `[view]` candidate list rather than mere membership.
     let mut found = None;
     for row in &legality.spans {
         if row.block == block && row.start <= point && point < row.end {
@@ -238,6 +247,8 @@ fn require_view(
     Ok(())
 }
 
+// Canonical sort key per function: entry constraints (`0`) precede operand
+// constraints (`1`) for the same virtual register.
 fn interval_key(row: &FixedPrecoloredInterval) -> (u32, u8, u32, u32, u16, u8) {
     match row.site {
         VirtualFixedConstraintSite::Entry => (row.virtual_register.0, 0, 0, 0, 0, 0),

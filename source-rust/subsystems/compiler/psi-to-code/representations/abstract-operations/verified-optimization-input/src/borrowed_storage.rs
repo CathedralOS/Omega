@@ -1,6 +1,6 @@
-//! The admitted boundary and its reachable, target-bound types determine host
-//! borrow geometry. Keep those inputs before optimization can remove a backing
-//! local or a call. Both execution modes and object replay resolve this subject.
+// We capture and replay host borrowed-storage layouts (`AdmittedBorrowedStorage`)
+// from the admitted boundary and reachable owned backing types before
+// downstream stages can remove a backing local or call.
 
 use abstract_operations::{AbstractOperationPlan, StructuralTypeCatalog};
 use calling_conventions::terminal_layout::NativeGeometry;
@@ -10,9 +10,9 @@ use terminal_psi::{BoundaryMachineResult, StructuralAccess, StructuralTypeShape}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmittedBorrowedStorage {
-    layouts: NativeBorrowedStorageLayouts,
-    catalog: StructuralTypeCatalog,
-    roots: Vec<StructuralTypeId>,
+    layouts: NativeBorrowedStorageLayouts, // Sealed host borrow layouts resolved from `catalog` and `roots`.
+    catalog: StructuralTypeCatalog, // Retained verbatim so `replay` can recompute `layouts` independently.
+    roots: Vec<StructuralTypeId>, // Sorted, deduplicated boundary and backing root types feeding `NativeGeometry`.
 }
 
 impl AdmittedBorrowedStorage {

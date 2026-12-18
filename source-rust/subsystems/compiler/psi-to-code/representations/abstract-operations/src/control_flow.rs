@@ -1,12 +1,6 @@
-/*
-An abstract function records its blocks and control-flow successor edges.
-
-A receiver may reuse its entrance place across states while a named state
-parameter receives a fresh place. `AbstractFunction::arrival_parameter` resolves
-both across the function entrance roster and every non-entry block's ordered
-`(block, position)` coordinates, failing closed on any duplicate place spelling
-or entry-block parameter collision.
-*/
+// We define `AbstractFunction`, `AbstractBlock`, and successor edge records,
+// including fail-closed arrival parameter lookup across function entry and
+// non-entry blocks.
 
 use crate::{AbstractFunctionResult, AbstractOperation, AbstractParameter, ValueBinding};
 use semantic_vocabulary::{

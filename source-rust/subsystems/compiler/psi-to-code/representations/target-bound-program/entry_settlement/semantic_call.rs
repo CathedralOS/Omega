@@ -1,3 +1,5 @@
+// Role: locates and validates the unique `ProgramStorageEntry` intrinsic boundary call for a UEFI storage-application program entry.
+
 use super::ValidatedNativeProgramEntrySettlement;
 use crate::SelectedProgramEntryCall;
 use build_providers::plans::ProviderBinding;

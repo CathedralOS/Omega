@@ -1,3 +1,16 @@
+// Anchor for backward liveness computation over `SelectedFunction`s.
+//
+// `compute_terminal_liveness` dispatches `compute_function` across a program (in parallel
+// via `worker_budget` when multiple workers and functions are present). Each function
+// first rejects unsupported operand constraints (`UseDef`, malformed ties, and incompatible
+// early-clobbers) and validates edge value transports, then solves backward block-level
+// liveness in `flow::FunctionFlow`. Full `compute_function` assigns dense `LivenessPosition`s
+// across each block's instructions plus terminator and materializes `BlockLiveness` and
+// `SuccessorLiveness`; `compute_function_flow_compact` stops at the bitset `FunctionFlow`
+// so `live_ranges::compute::from_flow` can build live ranges directly without materializing
+// per-block vectors. `compute_function_units_filtered` computes per-instruction liveness
+// restricted to a caller-supplied subset of architectural register units and blocks.
+
 use std::sync::Arc;
 
 use crate::liveness::LivenessError;
@@ -536,7 +549,7 @@ fn block_instructions(
 /// IDs exceed the single-`u128` fast path (`>= 128`).
 #[derive(Default)]
 struct UnitLiveSet {
-    dense_words: Vec<u64>,
+    dense_words: Vec<u64>, // Bit `unit.0 & 63` in word `unit.0 >> 6`; grown lazily on insert.
 }
 
 impl UnitLiveSet {

@@ -1,4 +1,4 @@
-//! Shared domain-digest encoders for register views, register units, and resolved branch arms.
+// Shared domain-digest encoders for register views, register units, and resolved branch arms.
 
 use register_model::{RegisterUnitId, RegisterViewId};
 use wire::digest_encoder;
@@ -23,6 +23,9 @@ pub(crate) fn encode_units<Sink: selected_instructions::MachineIdentityBytes + ?
     }
 }
 
+// Discriminant byte `1` separates conditional branches from `0` (no branch) and `2` (jump)
+// in `relaxation_identity::encode_functions`. `EdgeId` is non-zero, so `0` unambiguously
+// encodes an absent Psi edge.
 pub(crate) fn encode_conditional_branch_arm(
     hasher: &mut digest_encoder::DomainDigestEncoder,
     branch: &crate::ResolvedConditionalBranchEvidence,
@@ -49,6 +52,7 @@ pub(crate) fn encode_conditional_branch_arm(
     hasher.raw(&branch.byte_displacement.to_le_bytes());
 }
 
+// Discriminant byte `2` separates unconditional jumps from `0` (no branch) and `1` (conditional).
 pub(crate) fn encode_jump_arm(
     hasher: &mut digest_encoder::DomainDigestEncoder,
     jump: &crate::ResolvedJumpEvidence,

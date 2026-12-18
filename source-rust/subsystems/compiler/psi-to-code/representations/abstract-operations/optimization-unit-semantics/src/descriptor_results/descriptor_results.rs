@@ -1,18 +1,22 @@
-/*
-We adapt current abstract and optimization-unit function bodies into cohort
-descriptor flow graphs (`DescriptorMachine`) for views, ordinary references,
-and borrowed storage. By reconstructing place definitions, scalar payload reads
-and writes, call guarantees, and escaped-invocation invalidations directly from
-current operations rather than retained source summaries, we let optimization
-and target-lowering consumers query returned descriptor origins and access
-results after transformations have mutated the program.
+// We adapt current abstract and optimization-unit function bodies into cohort
+// descriptor flow graphs (`DescriptorMachine`) for views, ordinary references,
+// and borrowed storage. For each function we register every structural place
+// (parameters, block arrivals, operation results, byte literals, and trivial
+// affine locals), walk every node via `UnitFlowAdapter` to record scalar
+// observations, payload invalidations, derivations, calls, cleanups, and
+// successor edges, then finish by attaching forwarded case-membership
+// conditions and index literals.
+//
+// - `operations`: per-node scalar observations, payload invalidations, and structural operations.
+// - `calls`: callable, module, and boundary call adaptation plus scalar call guarantees.
+// - `control_and_cleanup`: case successors, cleanup rosters, exit handbacks, and successor edges.
+// - `access_results`: access-origin graph queries.
+// - `scalar_expressions`: unit-level scalar expression and native-address reconstruction.
 
-- `operations`: per-node scalar observations, payload invalidations and structural operations.
-- `calls`: callable, dynamic, module and boundary call adaptation plus dynamic effects selection.
-- `control_and_cleanup`: case successors, cleanup rosters, exit handbacks and successor edges.
-- `access_results`: access-origin graph queries.
-- `scalar_expressions`: unit-level scalar expression reconstruction.
-*/
+// We reconstruct every graph directly from current operations rather than from
+// retained source summaries so target lowering and emission still get exact
+// returned descriptor origins and access results after transformations mutate
+// the unit. Owned-cleanup graph tests live in `owned_cleanup_graph_tests.rs`.
 
 use abstract_operations::{AbstractFunction, AbstractOperation as O, StructuralCopyPath};
 use optimization_unit::{
@@ -245,6 +249,10 @@ fn catalog_graph<'function, 'boundary>(
     Some(initial)
 }
 
+// :DenseIdFastPath
+// IDs are usually dense and 1-based, so we probe `id - 1` before falling back
+// to linear or binary search; this keeps common lookups at one bounds-checked
+// array load instead of O(log N) comparisons.
 #[inline]
 pub(super) fn find_boundary_machine_ref<'b>(
     boundaries: &[&'b BoundaryMachineDeclaration],
@@ -265,17 +273,18 @@ struct UnitFlowAdapter<'a, F, P> {
     boundaries: &'a [&'a BoundaryMachineDeclaration],
     callables: &'a terminal_psi::TerminalCallableCatalog,
     functions: &'a [&'a PsiOptimizationFunction],
-    sorted_functions: &'a [(MachineId, usize)],
+    sorted_functions: &'a [(MachineId, usize)], // Empty when `functions` is already strictly sorted by `MachineId`.
     function: &'a PsiOptimizationFunction,
-    operation_projection: &'a F,
+    operation_projection: &'a F, // Projects each `OptimizationNode` to the `AbstractOperation` view being analyzed.
     slot_kind: kernel::DescriptorSlotKind,
-    preserves_boundary: &'a P,
-    track_native_address_effects: bool,
+    preserves_boundary: &'a P, // Caller hook for boundary calls known to preserve descriptor storage.
+    track_native_address_effects: bool, // Enabled only when at least one function in the cohort contains `BorrowAt`.
     scalar_expressions: ScalarExpressions<'a>,
     graph: DescriptorMachine,
 }
 
 impl<'a, F, P> UnitFlowAdapter<'a, F, P> {
+    // :DenseIdFastPath
     #[inline]
     fn find_function(&self, identity: MachineId) -> Option<&'a PsiOptimizationFunction> {
         if let Some(direct_index) = (identity.get() as usize).checked_sub(1)

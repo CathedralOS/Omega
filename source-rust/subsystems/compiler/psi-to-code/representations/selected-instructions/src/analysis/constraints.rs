@@ -1,12 +1,4 @@
-/*
-  Target register-constraint key inventories and fixed-input parameter
-  constraints for selected instruction plans.
-
-  `SelectedConstraintKeys` wraps the target register environment's declared
-  constraint rows (`TargetRegisterEnvironmentConstraintKeys`) and adds the
-  nonreturning-call roster (`invoke_no_normal`) alongside `SelectedFixedInputConstraint`
-  bindings for fixed ABI parameter views.
-*/
+// Target register-constraint key inventories and fixed ABI parameter-input constraints for selected plans.
 
 use register_model::{
     RegisterConstraintKey, RegisterViewId, TargetRegisterEnvironmentConstraintKeys,
@@ -16,8 +8,8 @@ use target_vocabulary::MachineRegister;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedConstraintKeys {
-    pub rows: TargetRegisterEnvironmentConstraintKeys,
-    pub invoke_no_normal: Vec<RegisterConstraintKey>,
+    pub rows: TargetRegisterEnvironmentConstraintKeys, // Target environment's declared instruction/call/return constraint keys.
+    pub invoke_no_normal: Vec<RegisterConstraintKey>, // Must match `ordinary_call_constraints()` in validated catalogs.
 }
 
 impl std::ops::Deref for SelectedConstraintKeys {

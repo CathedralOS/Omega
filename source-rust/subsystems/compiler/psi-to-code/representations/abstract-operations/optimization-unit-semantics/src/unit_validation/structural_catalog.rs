@@ -1,3 +1,5 @@
+// Groups structural path resolution and borrowed-storage projection queries.
+
 mod paths;
 mod storage_projection;
 

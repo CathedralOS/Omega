@@ -1,4 +1,5 @@
 //! Keep each entry's reachable machines with the program and provider choices used to find them.
+// Role: binds native roots, scope sources, assembly call/hardware-entry plans, and scoped provider selections into a `NativeExecutionScope`.
 use crate::entry_settlement::ValidatedNativeProgramEntrySettlement;
 use crate::{SelectedProviderAdapter, SelectedProviderAdapters, TargetBoundReach};
 use build_providers::selections::SelectedProviderPlanFacts;
@@ -69,14 +70,14 @@ impl NativeRoot {
 /// These inputs are fixed when the native proposal is published. Private entries reuse them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeScopeSource {
-    artifact: TerminalArtifactIdentity,
-    root: NativeRoot,
-    entry_call: Option<crate::SelectedProgramEntryCall>,
-    cohort_extra_roots: Vec<MachineId>,
-    selection: Arc<SelectedProviderPlanFacts>,
-    adapters: SelectedProviderAdapters,
-    callbacks: Arc<[provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal]>,
-    native_bindings: [u8; 32],
+    artifact: TerminalArtifactIdentity, // Canonical artifact identity every binding and scope must match.
+    root: NativeRoot, // Top-level external nomination (program, component export, or shared library).
+    entry_call: Option<crate::SelectedProgramEntryCall>, // Settled program-entry call when `root` is a Program with an entry boundary.
+    cohort_extra_roots: Vec<MachineId>, // Extra free `Unit` roots admitted for cohort program builds.
+    selection: Arc<SelectedProviderPlanFacts>, // Proposal-time provider selection shared across all entries in this scope.
+    adapters: SelectedProviderAdapters, // Local provider adapters verified against `selection`.
+    callbacks: Arc<[provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal]>, // Settled callback occurrence proposals.
+    native_bindings: [u8; 32], // Digest of the native binding inputs fixed at proposal time.
 }
 
 impl NativeScopeSource {
@@ -371,14 +372,14 @@ impl<'a> NativeScopeBinding<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeExecutionScope {
-    direct_only: Vec<MachineId>,
-    assembly_returns: Vec<AssemblyCallingPlan>,
-    assembly_hardware_entries: Vec<AssemblyHardwareEntryPlan>,
-    prepared_workers: Vec<crate::PreparedWorker>,
-    reach: TargetBoundReach,
-    source: Arc<NativeScopeSource>,
-    program_entry: bool,
-    selected_provider_closure: [u8; 32],
+    direct_only: Vec<MachineId>, // Sorted machine IDs eligible for extended arguments (program entry only); binary-searched.
+    assembly_returns: Vec<AssemblyCallingPlan>, // Sorted by `machine` for binary search in `assembly_call_plan`.
+    assembly_hardware_entries: Vec<AssemblyHardwareEntryPlan>, // Sorted by `machine` for binary search in `assembly_hardware_entry`.
+    prepared_workers: Vec<crate::PreparedWorker>, // Sorted and deduplicated by `shape().selected.preparation`.
+    reach: TargetBoundReach, // Target-bound reach, layouts, and scalar demand for this entry.
+    source: Arc<NativeScopeSource>, // Shared immutable proposal inputs.
+    program_entry: bool, // True for the root deployment scope; false for private callable scopes.
+    selected_provider_closure: [u8; 32], // Digest of the verified direct-provider closure bound to this scope.
 }
 
 impl NativeExecutionScope {

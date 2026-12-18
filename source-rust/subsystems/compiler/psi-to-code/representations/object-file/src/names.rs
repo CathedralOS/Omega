@@ -1,11 +1,4 @@
-/*
-We derive symbol and section spellings from compiler-private identities and the
-declared target policy matrix (`object_target_policy`), and we provide fail-closed
-symbol lookups (`object_symbol_handle_by_foreign_locator`,
-`object_symbol_handle_by_import_locator`, `object_function_symbol`,
-`object_function_reference`) that reject missing, malformed, or duplicate rows
-by returning an invalid handle or `None`.
-*/
+// Derives canonical symbol and section spellings from compiler-private identities and provides fail-closed object symbol lookups.
 
 use crate::{
     ObjectPlan, ObjectSymbolHandle, SectionKind, SymbolPlan, SymbolSection, object_target_policy,
@@ -35,6 +28,7 @@ pub fn object_symbol_handle_by_import_locator(
     let Some(import) = matches.next() else {
         return arena::Handle::invalid();
     };
+    // Reject duplicate exact-coordinate rows rather than picking arbitrarily.
     if matches.next().is_some() {
         return arena::Handle::invalid();
     }

@@ -1,5 +1,4 @@
-// Unit tests for `MachineFunctionIdentity` scoping, 42-byte round-trip codec,
-// and rejection of zero-fingerprint or unknown-vocabulary encodings.
+// Support test module verifying `MachineFunctionIdentity` scoping, 42-byte round-trip encoding, and rejection of absent or unknown-vocabulary encodings.
 
 use super::{MachineFunctionIdentity, SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
 

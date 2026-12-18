@@ -1,3 +1,5 @@
+// Block-level resolution and verification of normalized foreign-call return transport and floating-control envelopes.
+
 use crate::FrameStorageSlotId::Local;
 #[cfg(test)]
 use crate::SelectedFunction;
@@ -258,10 +260,10 @@ impl<'a> IntoIterator for &'a ReturnResultRegisters {
 }
 
 pub struct ReturnTransport {
-    pub call_position: usize,
-    pub restore_position: Option<usize>,
-    pub normalization_position: usize,
-    pub result_registers: ReturnResultRegisters,
+    pub call_position: usize, // Index of the `NormalizedForeignCall` instruction in the block.
+    pub restore_position: Option<usize>, // Present iff the binding requires floating-control preservation.
+    pub normalization_position: usize, // First instruction index after return transport and copies settle.
+    pub result_registers: ReturnResultRegisters, // Final virtual registers carrying the call result after copies.
 }
 
 pub fn resolve(
@@ -278,6 +280,9 @@ pub fn resolve(
     if calls.next().is_some() {
         return None;
     }
+    // An external completion exits the process and never returns to user code,
+    // so the call must sit last before a `HostedExitProcess` / `Crash` terminator
+    // with no floating-control restore or result registers.
     if let semantic_vocabulary::InvocationSite::ExternalCompletion(edge) = record.invocation_site {
         if !matches!(record.call.result, Unit)
             || record.result_placement().is_some()
@@ -643,6 +648,8 @@ fn copy_result(
     Some(output.virtual_register)
 }
 
+// Target constraint rows authorizing private spill/reload instructions between
+// a floating-control save and its foreign call.
 #[derive(Clone, Copy, Default)]
 pub struct SpillRows<'a> {
     pub word: Option<&'a register_model::RegisterInstructionConstraint>,

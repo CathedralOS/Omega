@@ -1,3 +1,5 @@
+// Computes `FunctionLiveRanges` directly from compact `FunctionFlow` bitsets and `SelectedFunction`, bypassing full `FunctionLiveness` materialization.
+
 use super::{
     ArchitecturalUnitAction, ArchitecturalUnitActionKind, ArchitecturalUnitLiveRange,
     BlockPointDomain, DistinctUseDefTie, EarlyClobberConstraint, EarlyClobberUse,
@@ -226,6 +228,8 @@ pub(crate) fn compute_function_from_flow(
         .iter()
         .map(|&count| Vec::with_capacity(count as usize))
         .collect();
+    // Most virtual registers have no fixed-register constraints; store them in an intrusive
+    // linked list allocated lazily on the first constraint rather than one `Vec` per register.
     const EMPTY_FIXED_NODE: u32 = u32::MAX;
     let mut fixed_head: Vec<u32> = Vec::new();
     let mut fixed_tail: Vec<u32> = Vec::new();

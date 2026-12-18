@@ -1,5 +1,5 @@
-//! Compare the final code of the allocation finalist against ordinary recovery.
-//! Only replace a completed ordinary plan. A failed probe has no authority.
+// Support module comparing final emitted cost of an allocation finalist against ordinary recovery.
+
 use std::sync::Mutex;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +30,7 @@ enum Phase {
 struct Pair {
     candidate: Option<Cost>,
     ordinary: Option<Cost>,
-    ambiguous: bool,
+    ambiguous: bool, // Set if one machine id records two distinct costs in the same phase; disqualifies the pair.
 }
 #[derive(Default)]
 struct State {
@@ -127,6 +127,7 @@ impl Comparison {
         }
         match (s.phase, p.candidate, p.ordinary) {
             (Phase::Ordinary, Some(_), _) => true,
+            // Ties stay with ordinary recovery; a finalist must strictly beat the baseline to replace it.
             (Phase::Publish, Some(c), Some(o)) => o.score() <= c.score(),
             _ => false,
         }

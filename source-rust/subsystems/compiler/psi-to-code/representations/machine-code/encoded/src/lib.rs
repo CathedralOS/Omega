@@ -1,4 +1,10 @@
-//! Issued selected-form encoding records produced by stage 11 and consumed by stage 12.
+// We transport the encoded machine program, `EncodedBodyContracts`, and shared fixed-activation
+// routines issued by stage 11 (selected-form encoding) into stage 12. Construction is gated on
+// `EncodingIssuer` from `issuer` so downstream stages cannot fabricate unverified machine code.
+//
+// Scope boundary: this crate only carries issued encoded bodies and entries across the
+// stage 11 to stage 12 boundary. Instruction encoding and relocation resolution belong to the
+// pipeline stages.
 #![forbid(unsafe_code)]
 
 #[path = "../issuer/src/lib.rs"]

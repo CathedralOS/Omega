@@ -1,3 +1,5 @@
+// Support tests verifying that `FixedViewCopyPlan` equality compares both source and transformed selected programs.
+
 use super::{FixedViewCopy, FixedViewCopyDestination, FixedViewCopyPlan, FixedViewCopyPolicy};
 use ::selected_instructions::{
     LiveRangePoint, LivenessPosition, SelectedBlockId, SelectedInstructionId,

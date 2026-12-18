@@ -1,5 +1,12 @@
-//! Stage 09's installation binding binds the selected frame and installation resources
-//! before stage 11 encodes them.
+// We bind a checked `PlannedFunctionBody`, its shared installation resources, bound
+// fixed-activation calls, and `BoundEncodingRequirements` into `BoundFunctionBody` at stage 09
+// (installation binding) before stage 11 encodes them. Construction requires the `BindingIssuer`
+// capability so downstream stages cannot forge unbound bodies, and the `Publication` payload
+// inside `requirements` stays opaque while the encoder checks the emitted bytes.
+//
+// Scope boundary: this crate only carries bound function bodies and entry wrappers across the
+// stage 09 to stage 11 boundary. Selecting frame protocols, emitting machine bytes, and
+// inspecting the opaque publication payload belong to the pipeline stages.
 #![forbid(unsafe_code)]
 
 #[path = "issuer/issuer.rs"]

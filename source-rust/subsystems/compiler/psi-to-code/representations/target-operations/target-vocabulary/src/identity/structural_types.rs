@@ -1,10 +1,4 @@
-// Structural type, parameter, place, path, and field-initializer identity encoders.
-//
-// `encode_structural_type`, `encode_structural_place`, and `encode_authored_field_storage`
-// serialize structural type declarations, place declarations, and authored field storage recipes
-// so the plan identity and recovery codec share a single canonical wire format. Equal element-view
-// geometry does not make stored backing permissions equal, so `ElementView` shapes encode their
-// optional access ceiling alongside the element type.
+// Canonical byte encoders for structural types, parameters, places, paths, and authored field storage recipes.
 
 use super::calling::{encode_placement, encode_shape};
 use super::{
@@ -341,6 +335,8 @@ pub fn encode_structural_type(bytes: &mut Vec<u8>, declaration: &StructuralTypeD
             encode_byte_sequence_carrier(bytes, *carrier);
         }
         StructuralTypeShape::ElementView { element, access } => {
+            // Equal element-view geometry does not imply equal backing permissions, so we
+            // bind the optional access ceiling alongside the element type.
             bytes.push(8);
             crate::codec_bytes::push_encoded(bytes, element.get().to_le_bytes());
             bytes.push(u8::from(access.is_some()));

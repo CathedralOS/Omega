@@ -1,3 +1,5 @@
+// Unit tests ensuring only direct local stack residence reports a stack home offset.
+
 use super::{MachineRegister, StructuralSourceLocation};
 
 #[test]

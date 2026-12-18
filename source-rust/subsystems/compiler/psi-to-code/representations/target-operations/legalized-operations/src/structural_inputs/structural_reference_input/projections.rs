@@ -1,11 +1,13 @@
+// Walks static and runtime structural paths through records, sums, arrays, and references to compute byte offsets and index strides.
+
 use super::*;
 
 pub struct ReferenceProjection {
     pub selected: StructuralTypeId,
-    pub pointer_slots: Vec<PointerSlot>,
+    pub pointer_slots: Vec<PointerSlot>, // Pointer dereferences crossed along the path, in order.
     pub elements: Vec<RuntimeElement>,
-    pub referent_offset: u32,
-    pub scalar_descriptor: bool,
+    pub referent_offset: u32, // Byte offset inside the final referent region.
+    pub scalar_descriptor: bool, // True when the last pointer slot carries a `ScalarReferenceLayout` descriptor.
 }
 
 pub fn reference_projection(
@@ -42,6 +44,8 @@ pub fn reference_projection(
         {
             return None;
         }
+        // A write-only borrow cannot dereference another pointer past this
+        // crossing because loading the inner pointer would read through it.
         if granted == StructuralAccess::WriteOnlyBorrow
             && path[crossing + 1..].contains(&StructuralPathSegment::Referent)
         {
@@ -234,6 +238,8 @@ pub(super) fn project_storage<'types>(
         Cow::Owned(StructuralFieldType::Structural(root));
     let mut offset = 0_u32;
     let mut elements = Vec::new();
+    // `repeated_stride` carries an authored `Repeated` element stride from a
+    // field declaration to the immediately following index segment.
     let mut repeated_stride = None;
     shape(root, declarations)?;
     let mut path = path;

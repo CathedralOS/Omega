@@ -4,6 +4,9 @@
 //! Products and partial sums then live in Z/(2^32), so all groups can start
 //! at zero and the scalar seed is needed only once, after the horizontal add.
 
+// Provenance: end-to-end reduction tests live in `reduction/tests.rs` and
+// `finish_tests` below.
+
 use super::*;
 use selected_instructions::{
     SelectedAddressBase, SelectedInstructionKind as Kind, SelectedStructuralBinding,
@@ -72,10 +75,10 @@ impl ForwardedBases {
 
 #[derive(Clone, Copy)]
 pub(super) struct Recurrence {
-    pub(super) accumulator: VirtualRegisterId,
-    pub(super) update: SelectedInstructionId,
-    pub(super) term: VirtualRegisterId,
-    normalize: Kind,
+    pub(super) accumulator: VirtualRegisterId, // Header block parameter carrying the 32-bit modular sum.
+    pub(super) update: SelectedInstructionId, // `WrappingAddI64` instruction combining `accumulator` and `term`.
+    pub(super) term: VirtualRegisterId, // Loop-body operand added into `accumulator` each iteration.
+    normalize: Kind, // `SignExtendI32` or `ZeroExtendU32` normalizing the sum after `update`.
 }
 
 impl Recurrence {
@@ -275,10 +278,10 @@ impl Recurrence {
 
 #[derive(Clone, Copy)]
 pub(super) struct Reduction {
-    pub(super) reloads: usize,
-    pub(super) accumulator: VirtualRegisterId,
-    pub(super) normalize: Kind,
-    pub(super) multiplier: Option<usize>,
+    pub(super) reloads: usize, // Number of leading header base-reload instructions preserved before both paths.
+    pub(super) accumulator: VirtualRegisterId, // Scalar accumulator register combined once after horizontal vector reduction.
+    pub(super) normalize: Kind, // Word normalization applied after folding the vector sum into `accumulator`.
+    pub(super) multiplier: Option<usize>, // Second DAG leaf index when a terminal `MulI32x4` was folded into MLA.
 }
 
 #[cfg(test)]

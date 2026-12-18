@@ -1,3 +1,5 @@
+// Exhaustively verifies packed `DominatorSets` against direct fixed-point sets on small graphs and across 64-bit word boundaries.
+
 use super::*;
 use crate::dominators;
 

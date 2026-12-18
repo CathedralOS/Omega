@@ -1,3 +1,5 @@
+// Reconstructs scalar expressions, constant literals, and native-address origins across a `PsiOptimizationFunction`.
+
 use super::{O, kernel};
 use optimization_unit::{OptimizationEdge, OptimizationNode, PsiOptimizationFunction};
 use semantic_vocabulary::{BlockId, IntegerValue, ScalarTerm as T, ScalarType, ValueId};
@@ -64,6 +66,7 @@ fn build_last_wins<K: Copy + Ord, V>(mut rows: Vec<(K, V)>) -> Vec<(K, V)> {
     rows
 }
 
+// :DenseIdFastPath
 #[inline]
 fn lookup<K: DenseKey, V>(rows: &[(K, V)], key: K) -> Option<&V> {
     if let Some(direct_index) = (key.raw() as usize).checked_sub(1)
@@ -91,6 +94,8 @@ fn storage_home(
     {
         return StorageHome::Formal(ordinal, parameter.access, parameter.structural_type);
     }
+    // Recognize a fresh reference established immediately before the address
+    // observation so native-borrow tracing can look through it to its source.
     if let Some(previous) = at.1.checked_sub(1)
         && let Some(node) = function
             .block(at.0)
@@ -130,15 +135,15 @@ fn storage_home(
 
 pub(crate) struct ScalarExpressions<'function> {
     entry: BlockId,
-    formals: Vec<ValueId>,
-    types: Vec<(ValueId, ScalarType)>,
-    constants: std::cell::RefCell<terminal_semantics::ScalarConstants>,
-    definitions: Vec<(ValueId, ScalarDefinition<'function>)>,
-    booleans: Vec<(ValueId, bool)>,
-    integers: Vec<(ValueId, (ScalarType, IntegerValue))>,
-    owners: Vec<(ValueId, BlockId)>,
-    incoming: Vec<(BlockId, IncomingEdge<'function>)>,
-    blocks: Vec<(BlockId, &'function optimization_unit::OptimizationBlock)>,
+    formals: Vec<ValueId>,             // Sorted function scalar parameter IDs.
+    types: Vec<(ValueId, ScalarType)>, // Sorted by `ValueId` (last-wins on duplicate IDs).
+    constants: std::cell::RefCell<terminal_semantics::ScalarConstants>, // Lazy constant-propagation memo table.
+    definitions: Vec<(ValueId, ScalarDefinition<'function>)>, // Sorted by `ValueId` (first-wins).
+    booleans: Vec<(ValueId, bool)>,                           // Sorted by `ValueId` (first-wins).
+    integers: Vec<(ValueId, (ScalarType, IntegerValue))>,     // Sorted by `ValueId` (first-wins).
+    owners: Vec<(ValueId, BlockId)>, // Maps each block parameter `ValueId` to its owning block (sorted, first-wins).
+    incoming: Vec<(BlockId, IncomingEdge<'function>)>, // Sorted by target `BlockId` for range lookup via `partition_point`.
+    blocks: Vec<(BlockId, &'function optimization_unit::OptimizationBlock)>, // Sorted by `BlockId` (last-wins).
 }
 
 impl<'function> ScalarExpressions<'function> {

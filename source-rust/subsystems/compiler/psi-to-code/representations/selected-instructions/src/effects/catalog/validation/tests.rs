@@ -1,3 +1,5 @@
+// Unit tests verifying declaration, operand-custody, control-flow, memory, stack, and foreign-call validation rules.
+
 use super::{
     MachineAlternativeApplicability, MachineBarrier, MachineEffectCatalogValidationError,
     MachineEffectDeclaration, MachineEncodedControlEffect, MachineEncodedEffects,

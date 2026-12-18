@@ -1,5 +1,4 @@
-//! Encoded control alternatives and their displacement fields. Layout chooses
-//! a supplied alternative and patches its field; it cannot invent instructions.
+// Encoded branch alternatives, displacement-field patching/readback, and per-function control indexes.
 
 use crate::SelectedFormDecodedFootprint;
 use selected_instructions::{MachineAlternativeKey, SelectedInstructionId};
@@ -15,9 +14,9 @@ pub enum BranchDisplacementField {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodedBranchAlternative {
     pub alternative: MachineAlternativeKey,
-    pub bytes: Vec<u8>,
+    pub bytes: Vec<u8>, // Template instruction bytes; displacement bits inside `field` must be zero.
     pub field: BranchDisplacementField,
-    pub field_offset: u32,
+    pub field_offset: u32, // Byte offset of the displacement field within `bytes`.
     /// Position relative to the instruction start from which the field counts.
     pub reference_offset: u32,
     pub footprint: SelectedFormDecodedFootprint,
@@ -26,8 +25,8 @@ pub struct EncodedBranchAlternative {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodedControlAlternatives {
     pub baseline: EncodedBranchAlternative,
-    pub widened: Option<EncodedBranchAlternative>,
-    pub shortened: Option<EncodedBranchAlternative>,
+    pub widened: Option<EncodedBranchAlternative>, // Larger-reach form when `baseline` overflows.
+    pub shortened: Option<EncodedBranchAlternative>, // Smaller form tried before `baseline` during relaxation.
 }
 
 impl EncodedControlAlternatives {
@@ -71,7 +70,7 @@ pub struct EncodedControlIndex {
     rows: Vec<(
         SelectedInstructionId,
         std::sync::Arc<EncodedControlAlternatives>,
-    )>,
+    )>, // Strictly sorted by `SelectedInstructionId` with no duplicates, enabling binary search in `get`.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,6 +176,7 @@ pub enum BranchPatchError {
 }
 
 impl BranchDisplacementField {
+    // Returns `(byte_width, bit_shift, signed_bits, byte_scale)` for the displacement field.
     fn geometry(self) -> (usize, u32, u32, i64) {
         match self {
             BranchDisplacementField::Relative8 => (1, 0, 8, 1),
@@ -231,6 +231,7 @@ impl EncodedBranchAlternative {
                 if word & !mask != fixed {
                     return None;
                 }
+                // Sign-extend the `bits`-wide two's-complement immediate, then scale by 4 bytes per AArch64 word.
                 let immediate = i64::from((word & mask) >> shift);
                 let sign = 1_i64 << (bits - 1);
                 ((immediate ^ sign) - sign) * 4
@@ -284,6 +285,7 @@ impl EncodedBranchAlternative {
             encoded |= u64::from(*byte) << (position * 8);
         }
         let mask = ((1_u64 << bits) - 1) << shift;
+        // Refuse non-zero template bits inside the field so an already-patched encoding cannot be silently overwritten.
         if encoded & mask != 0 {
             return Err(BranchPatchError::NonzeroTemplateField);
         }

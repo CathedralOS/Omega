@@ -1,6 +1,4 @@
-//! Issued body object publications and optional replay containers.
-//! Only stage 12 (`selected-form-encoding-to-resolved-layout`) holds
-//! `crate::issuer::ObjectPublisher` and may construct these records.
+// Issued body object publications, optional audit-replay containers, and placement verification.
 
 use crate::issuer::ObjectPublisher;
 use crate::placed_body::{
@@ -29,7 +27,7 @@ pub type PlacedFunctionText = IssuedPlacedText<BodyPublication>;
 pub struct PublishedFunctionObject {
     publication: ObjectPublication,
     sections: Arc<FunctionObjectSections>,
-    replay: Option<Arc<StagedOptimizedRelocationFreeObjectContainer>>,
+    replay: Option<Arc<StagedOptimizedRelocationFreeObjectContainer>>, // Present only when audit retention is requested.
 }
 
 impl PublishedFunctionObject {
@@ -220,6 +218,8 @@ pub struct ObjectPublication {
     fixed_activations: Arc<[encoded_body::entries::IssuedFixedActivationCall]>,
 }
 
+// Short-circuit each Arc field by pointer identity before falling back to
+// deep structural comparison, since clones of one issuance share every Arc.
 impl PartialEq for ObjectPublication {
     fn eq(&self, other: &Self) -> bool {
         (Arc::ptr_eq(&self.object, &other.object) || *self.object == *other.object)

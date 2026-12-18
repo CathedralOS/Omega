@@ -1,3 +1,5 @@
+// Physical settlement, result, and byte-sequence argument records for emitted boundary calls.
+
 use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,11 +53,11 @@ pub struct BoundarySettlementRecord {
     pub byte_sequence_arguments: Vec<BoundaryByteSequenceArgumentRecord>,
     pub completion_claim_sources: Vec<CompletionClaimSource>,
     pub completion_receipts: Vec<CompletionReceipt>,
-    pub completion_provider_custody: Vec<CompletionProviderCustodyBinding>,
+    pub completion_provider_custody: Vec<CompletionProviderCustodyBinding>, // Non-authoritative cache; verifiers rederive via `derive_completion_provider_custody`.
     pub native_result: BoundaryResultRecord,
     pub operation_ordinal: usize,
-    pub code_offset: usize,
-    pub byte_count: usize,
+    pub code_offset: usize, // Byte offset of this settlement's emitted sequence within the function body.
+    pub byte_count: usize,  // Byte length of this settlement's emitted sequence.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,8 +66,8 @@ pub struct BoundaryByteSequenceArgumentRecord {
     pub literal_operation: OperationId,
     pub structural_type: StructuralTypeDeclaration,
     pub bytes: Vec<u8>,
-    pub code_offset: usize,
-    pub code_byte_count: usize,
-    pub data_offset: usize,
-    pub data_byte_count: usize,
+    pub code_offset: usize, // Byte offset in the function body where the argument address/length is materialized.
+    pub code_byte_count: usize, // Byte length of the materialization code at `code_offset`.
+    pub data_offset: usize, // Byte offset of `bytes` in the companion read-only data section.
+    pub data_byte_count: usize, // Byte length of the stored slice in the data section.
 }

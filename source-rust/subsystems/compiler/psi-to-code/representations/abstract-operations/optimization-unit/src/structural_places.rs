@@ -1,10 +1,5 @@
-/*
-We provide structural-place, dominance, and field-value evidence queries over a
-`PsiOptimizationFunction` (`FunctionAnalysis`, `FieldEvidence`, `dominators`,
-`established_case_at`, `field_value_reads`, and `sole_case_at_path`). Both
-specialization passes and their independent replay validators query these routines
-so neither side duplicates CFG dominance walks or structural path resolution.
-*/
+// We answer structural-place declaration, root-producer, path-descent, and
+// CFG dominator queries over a `PsiOptimizationFunction` and its unit.
 
 use abstract_operations::AbstractOperation as O;
 use semantic_vocabulary::{
@@ -39,8 +34,8 @@ impl RootProducer {
 
 pub struct FieldEvidence<'a> {
     pub declaration: &'a StructuralPlaceDeclaration,
-    pub root_type: Option<StructuralTypeId>,
-    pub root_producer: RootProducer,
+    pub root_type: Option<StructuralTypeId>, // `None` if the place kind references a parameter or result absent from the function.
+    pub root_producer: RootProducer, // `RootProducer::None` for non-operation places or producers outside `EstablishRecord`/`Case`/`Zeroed`.
 }
 
 pub fn field_evidence<'a>(

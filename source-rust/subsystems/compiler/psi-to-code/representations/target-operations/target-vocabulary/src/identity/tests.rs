@@ -1,3 +1,5 @@
+// Tests verifying canonical integer-width identity bytes, width-parameter scoping, and numeric work-settlement wire encoding.
+
 #[test]
 fn raw_width_identity_keeps_fixed_bytes_and_scopes_parameters() {
     use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ValueId, WidthParameter};

@@ -1,5 +1,19 @@
-//! Physical publication replays each native realization against the operation
-//! and application required by the published Psi artifact.
+// Boundary-operator application coverage pairing published Terminal Psi demands
+// with their native realizations and by-value opaque representation commitments.
+//
+// When a Terminal module invokes boundary operators, `TerminalBoundaryApplicationDemands`
+// records every required operation. `TerminalBoundaryApplicationCoverage` binds
+// those demands one-to-one with `TerminalBoundaryApplicationRealizations`
+// (checked bodies, specialized bodies, compiler intrinsics, or native bindings),
+// computes compact domain-separated BLAKE3 `OperatorApplicationCoverageRef`
+// digests over each `(terminal, demand, realization)` pair, and attaches any
+// `BoundaryOpaqueRepresentationApplications` for by-value opaque edges.
+// `validate_for_terminal` replays the entire binding and rejects any drift.
+//
+// Scope boundary: this module records and verifies coverage bindings only; it
+// does not select providers, specialize bodies, or emit call instructions.
+// `source_guards.rs` enforces that native boundary records carry interned
+// identity indices rather than raw `String` identity fields.
 
 #![forbid(unsafe_code)]
 
@@ -22,8 +36,8 @@ use terminal_psi::TerminalBoundaryApplicationDemands;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalBoundaryApplicationCoverage {
     demands: TerminalBoundaryApplicationDemands,
-    realizations: TerminalBoundaryApplicationRealizations,
-    references: Vec<OperatorApplicationCoverageRef>,
+    realizations: TerminalBoundaryApplicationRealizations, // Aligned 1:1 with `demands.rows()` by `terminal_operation`.
+    references: Vec<OperatorApplicationCoverageRef>, // Reconstructed and checked against `(demands, realizations)` on validation.
     opaque_applications: opaque_applications::BoundaryOpaqueRepresentationApplications,
 }
 

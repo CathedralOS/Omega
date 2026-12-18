@@ -1,11 +1,4 @@
-// Native stages name what an optimization phase consumed and produced by
-// 32-byte digests, so a later stage can refuse a record from another run.
-//
-// Every identity hashes its own NUL-terminated domain string, the `u64`
-// little-endian canonical byte length and the canonical bytes, so equal bytes
-// under two identity types never collide. `CanonicalIdentityEncoder` lets a
-// caller that knows the length up front stream the same bytes without
-// building one buffer.
+// Support module defining domain-separated 32-byte canonical digest identities for native optimization records.
 
 const IDENTITY_WIDTH: usize = 32;
 
@@ -20,6 +13,7 @@ pub struct CanonicalIdentityEncoder(::wire::digest_encoder::DomainDigestEncoder)
 impl CanonicalIdentityEncoder {
     fn new(domain: &[u8], canonical_len: u64) -> Self {
         let mut digest = ::wire::digest_encoder::DomainDigestEncoder::new(domain);
+        // Must match `DomainDigestEncoder::bytes`, which length-prefixes with `u64` before the payload.
         digest.u64(canonical_len);
         Self(digest)
     }
@@ -66,6 +60,7 @@ macro_rules! canonical_identity {
     };
 }
 
+// @Volatile: bumping a domain string version invalidates persisted digests for that identity kind.
 canonical_identity!(OptimizationUnitIdentity => b"omega.optimization-unit-identity.v1\0");
 canonical_identity!(OptimizationValidatorIdentity => b"omega.optimization-validator-identity.v1\0");
 canonical_identity!(

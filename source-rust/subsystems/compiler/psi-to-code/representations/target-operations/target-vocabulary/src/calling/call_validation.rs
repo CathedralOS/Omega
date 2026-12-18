@@ -1,4 +1,4 @@
-//! Call contract shape and ownership checks stay with their shared records.
+// Call-shape, access-binding, and ownership-origin validation for `LegalizedScalarCall`.
 
 use crate::{LegalizedScalarArgument, LegalizedScalarCall, NativeCallOrigin};
 use calling_conventions::{EntryControl, ValueLocation, ValuePlacement, ValueShape};
@@ -214,6 +214,8 @@ fn validate_call_source(
     }
 }
 
+// Avoid heap allocation on small (<= 8) or already strictly sorted claim lists before falling back
+// to sorting a temporary copy.
 fn source_claims_unique(
     claim_sources: &[operation_evidence::completion_claims::CompletionClaimSource],
 ) -> bool {

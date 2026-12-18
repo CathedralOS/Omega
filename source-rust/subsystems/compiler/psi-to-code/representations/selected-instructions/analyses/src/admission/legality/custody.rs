@@ -1,3 +1,6 @@
+// Builds a `StagedOptimizedAllocationLegalityCustodyReceipt` by pairing the
+// upstream live-range custody core with the materialized availability identity.
+
 use register_homes::AllocatorAvailabilityIdentity;
 
 use crate::StagedOptimizedLiveRangeCustodyReceipt;

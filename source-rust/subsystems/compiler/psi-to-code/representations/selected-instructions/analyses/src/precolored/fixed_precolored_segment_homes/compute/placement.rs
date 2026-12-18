@@ -1,3 +1,7 @@
+// Implements the deterministic most-constrained-first segment-home solver with
+// lookahead forced-assignment propagation, clique-bound pruning, and
+// copy-affinity tie-breaking.
+
 use super::super::{AffinityAdjacency, affinity_edges};
 use std::cmp::Reverse;
 
@@ -134,6 +138,9 @@ fn select(
             .as_ref()
             .expect("unassigned domain has viables")
             .len();
+        // Most-constrained-first tie-break key: fewest viable views, highest
+        // unassigned conflict degree, earliest live point, lowest register and
+        // segment ID so domain selection order is completely deterministic.
         let key = (
             viable_len,
             Reverse(degree),
@@ -225,6 +232,9 @@ fn preferred_view(
             }
         }
     }
+    // If every viable view would strand a neighbor, fall back to `viable`
+    // rather than failing here so the current domain still makes a
+    // deterministic choice and real pressure surfaces on the stranded domain.
     let pool: &[RegisterViewId] = if keeping.is_empty() {
         viable
     } else {
@@ -296,8 +306,8 @@ fn preferred_view(
 }
 
 struct AssignedPartnerViews {
-    members: Vec<(usize, u32, u32)>,
-    counts: Vec<(RegisterViewId, usize)>,
+    members: Vec<(usize, u32, u32)>, // Sorted CSR index `(unassigned_domain, start, end)` into `counts`.
+    counts: Vec<(RegisterViewId, usize)>, // Compacted `(view, assigned_partner_count)` slices sorted by view.
 }
 
 impl AssignedPartnerViews {
@@ -393,10 +403,10 @@ fn stolen_coalesces(
 
 #[derive(Default)]
 struct PartnerOutlook {
-    pending: usize,
-    assigned: Vec<(RegisterViewId, usize)>,
-    peak: usize,
-    peak_view: Option<RegisterViewId>,
+    pending: usize, // Number of copy-affinity edges between the current domain and this unassigned partner.
+    assigned: Vec<(RegisterViewId, usize)>, // Sorted counts of views already chosen by this partner's assigned neighbors.
+    peak: usize, // Highest assigned-neighbor count among this partner's viable views.
+    peak_view: Option<RegisterViewId>, // Lowest `RegisterViewId` achieving `peak`, used for deterministic tie-breaking.
 }
 
 fn partner_outlooks(
@@ -526,12 +536,12 @@ fn residual_base(
     Ok(Some(retained))
 }
 
-const QUEUED_INLINE_BITS: usize = 256;
+const QUEUED_INLINE_BITS: usize = 256; // Covers domain IDs `0..256` without heap allocation.
 
 #[derive(Default)]
 struct QueuedDomainSet {
-    inline_words: [u64; 4],
-    overflow_words: Vec<u64>,
+    inline_words: [u64; 4], // Inline bitset for domain IDs `< QUEUED_INLINE_BITS`.
+    overflow_words: Vec<u64>, // Lazily grown bitset for domain IDs `>= QUEUED_INLINE_BITS`.
 }
 
 impl QueuedDomainSet {
@@ -627,6 +637,9 @@ fn propagate_forced(
     Ok(false)
 }
 
+// Pigeonhole feasibility check: if a mutually conflicting clique of unassigned
+// domains all draw their viable views from a subset of `base`'s pool and the
+// clique outnumbers the pool, no valid coloring exists.
 fn clique_bound_violated(retained: &RetainedDomains, conflicts: &Conflicts) -> bool {
     for &(base, ref pool) in retained {
         if pool.len() < 2 {

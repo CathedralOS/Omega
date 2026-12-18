@@ -1,3 +1,5 @@
+// Unit tests verifying `VirtualInterferences` run compression, search, dedup, and equivalence to flat pair lists.
+
 use super::*;
 
 fn pair(lower: u32, higher: u32) -> VirtualInterference {

@@ -1,3 +1,5 @@
+// Role: validates that a two-surface `ProgramEntry` pairs its semantic and physical calling applications with its target slot and storage contract.
+
 use super::model::ValidatedNativeProgramEntryCallingPlans;
 use build_providers::plans::{ServiceMethod, ServiceSchema};
 use calling_conventions::ValidatedBoundaryEntryPlan;
@@ -98,6 +100,9 @@ pub(crate) fn validate_paired_calling_plans(
                 && physical_plan.plan().call.result.is_some()
         }
         target::ProgramEntrySchema::HostedApplication => {
+            // Hosted applications pass two `{ptr, len}` extents; Darwin AAPCS64
+            // classifies the 16-byte pair as an integer aggregate whereas other
+            // targets pass it as a 16-byte integer shape.
             let expected_extent_shape = if semantic_plan.plan().call.policy
                 == calling_conventions::CallingPolicy::DarwinAapcs64
             {

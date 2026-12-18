@@ -1,9 +1,9 @@
-//! Settled physical storage and preservation demands carried through encoding.
-//! Frame checking needs these resources, not the instructions which caused them.
-//! `plan` shares the machine plan so later records can be compared against it.
+// Settled per-function stack, call, and local-overlay demands carried through
+// encoding so frame checking does not re-scan instructions.
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MachineFrameDemands {
-    pub plan: post_allocation_machine::PostAllocationMachinePlanHandle,
+    pub plan: post_allocation_machine::PostAllocationMachinePlanHandle, // Shared with later records for identity checks.
     pub selected: selected_instructions::SelectedInstructionPlanHandle,
     pub homes: register_homes::RegisterHomePlanHandle,
     pub post_allocation_manifest:

@@ -1,3 +1,7 @@
+// Lazily populated CFG predecessor/block lookup (`LoopCfgIndex`), pointer-origin
+// and memory-access index (`MemoryPlaceIndex`), and target vector memory
+// descriptor (`VectorMemory`).
+
 use super::*;
 
 pub(super) fn row(
@@ -17,8 +21,8 @@ pub(super) enum BlockPredecessor {
 }
 
 pub(super) struct LoopCfgIndex {
-    pub(super) predecessors: Vec<BlockPredecessor>,
-    pub(super) block_index_by_id: Vec<usize>,
+    pub(super) predecessors: Vec<BlockPredecessor>, // Indexed by `SelectedBlockId.0`; distinguishes single-pred linear chains from merges.
+    pub(super) block_index_by_id: Vec<usize>, // Maps `SelectedBlockId.0` to its position in `function.blocks` (`usize::MAX` if absent).
 }
 
 impl LoopCfgIndex {
@@ -143,12 +147,12 @@ impl PointerOrigin {
 }
 
 pub(super) struct MemoryPlaceIndex {
-    pub(super) pointer_origins: std::cell::OnceCell<Vec<PointerOrigin>>,
+    pub(super) pointer_origins: std::cell::OnceCell<Vec<PointerOrigin>>, // Populated lazily only when parameter-projection proofs are needed.
     // Memory rows are appended during emission, so their dense indices
     // remain stable while the function's access table grows.
-    pub(super) access_by_inst: Vec<u32>,
+    pub(super) access_by_inst: Vec<u32>, // Maps `SelectedInstructionId.0` to index in `function.memory_accesses` (`u32::MAX` if none).
     copy_or_load0_def_by_vreg:
-        std::cell::OnceCell<Vec<Option<(SelectedInstructionId, VirtualRegisterId)>>>,
+        std::cell::OnceCell<Vec<Option<(SelectedInstructionId, VirtualRegisterId)>>>, // Lazily indexes first `CopyI64` / `Load64 { byte_offset: 0 }` def per vreg.
 }
 
 impl MemoryPlaceIndex {

@@ -1,7 +1,4 @@
-//! Liveness for a single scalar register class with explicit parallel copies.
-//! Selection names the sources of an edge transfer as reads in the predecessor
-//! and its destinations as simultaneous definitions at the successor's entry.
-//! The selector marks calls after argument staging and before result copies.
+// Computes single-class SSA scalar live ranges, call-crossing flags, and interference from `ScalarBlock`s with explicit parallel edge copies.
 
 use register_model::RegisterClassId;
 use selected_instructions::{
@@ -13,8 +10,8 @@ use semantic_vocabulary::{BlockId, MachineId, ValueId};
 /// Supply blocks in increasing source identity order, as in the input function.
 #[derive(Debug, Clone)]
 pub struct ScalarBlock {
-    pub source: BlockId,
-    pub parameters: Vec<ValueId>,
+    pub source: BlockId, // Must be strictly increasing across the slice; successors resolve via binary search.
+    pub parameters: Vec<ValueId>, // Simultaneous definitions at block entry (`point = 0`).
     pub instructions: Vec<ScalarInstruction>,
     pub successors: Vec<BlockId>,
 }
@@ -23,13 +20,13 @@ pub struct ScalarBlock {
 pub struct ScalarInstruction {
     pub reads: Vec<ValueId>,
     pub write: Option<ValueId>,
-    pub call: bool,
+    pub call: bool, // Marks a call boundary separating argument reads from result writes.
 }
 
 /// Dense virtual register indices address all three tables in value order.
 pub struct ScalarRanges {
-    pub values: Vec<ValueId>,
-    pub crosses_call: Vec<bool>,
+    pub values: Vec<ValueId>, // Sorted, unique SSA value IDs; index `i` maps to `VirtualRegisterId(i)`.
+    pub crosses_call: Vec<bool>, // Parallel to `values`; true iff any fragment strictly straddles a call point.
     pub ranges: FunctionLiveRanges,
 }
 

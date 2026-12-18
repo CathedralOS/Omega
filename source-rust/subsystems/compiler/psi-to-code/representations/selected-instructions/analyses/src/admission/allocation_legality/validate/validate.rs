@@ -1,3 +1,6 @@
+// Admits an `AllocationLegalityPlan` by aggregating per-function legality
+// counts into `AllocationLegalityValidationReceipt` and `ValidatedAllocationLegality`.
+
 mod counts;
 pub(crate) use counts::{FunctionCounts, count_function};
 
@@ -19,6 +22,8 @@ pub fn admit(
         let overflow = || AllocationLegalityError::PointOverflow {
             function: function_index,
         };
+        // Reuse carried counts for unchanged functions so incremental re-admission
+        // does not rescan every virtual register span across the whole program.
         let counts = match previous_counts.get(function_index) {
             Some(counts) if carried.get(function_index) == Some(&true) => *counts,
             _ => count_function(function, function_index)?,

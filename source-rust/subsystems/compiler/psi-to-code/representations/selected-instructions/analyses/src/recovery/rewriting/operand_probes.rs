@@ -1,3 +1,5 @@
+// Effect-catalog and operand-history probes for selected-instruction rewriting passes.
+
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
     MachineBarrier, MachineCallEffect, MachineCleanupEffect, MachineEffectDeclaration,
@@ -5,6 +7,8 @@ use selected_instructions::{
     SelectedInstruction, VirtualRegisterId,
 };
 
+// We require a unique `(semantic, constraint)` match and fail closed on ambiguity rather than
+// picking an arbitrary first declaration from the catalog.
 pub fn effect_declaration(
     catalog: &PreparedMachineEffectCatalog,
     semantic: MachineSemanticKind,
@@ -20,6 +24,8 @@ pub fn effect_declaration(
     Some(declaration)
 }
 
+// Scans backwards from `position`, treating any non-`Use` access (`Def` or `UseDef`) as a
+// write so callers see the most recent defining instruction for `register`.
 pub fn last_definition_before(
     instructions: &[SelectedInstruction],
     position: usize,
@@ -32,6 +38,7 @@ pub fn last_definition_before(
     })
 }
 
+// Rewrites may only move or drop an instruction when all five effect axes are clean.
 pub fn isolated_declaration(declaration: &MachineEffectDeclaration) -> bool {
     declaration.memory == MachineMemoryEffect::NoneV1
         && declaration.trap == MachineTrapBehavior::NeverV1

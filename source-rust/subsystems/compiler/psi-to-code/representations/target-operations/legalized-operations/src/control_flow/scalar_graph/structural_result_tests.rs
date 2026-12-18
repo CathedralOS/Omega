@@ -1,3 +1,5 @@
+// Unit tests for `LegalizedScalarInstructionKind::get_structural_result` across reference, call, and lifecycle forms.
+
 use super::{LegalizedScalarCall, LegalizedScalarInstructionKind};
 use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
 use semantic_vocabulary::{MachineId, PlaceId, StructuralTypeId};

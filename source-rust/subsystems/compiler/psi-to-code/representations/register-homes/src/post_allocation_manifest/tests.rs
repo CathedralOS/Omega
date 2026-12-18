@@ -1,3 +1,5 @@
+// Support tests verifying that `PostAllocationOptimizationManifest` structural comparison observes every recorded decision and ledger order.
+
 use super::{
     PostAllocationManifestStage, PostAllocationOptimizationManifest,
     PostAllocationSelectedTransformation, PostAllocationSpillStatus, PostAllocationStatistics,

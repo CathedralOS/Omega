@@ -1,3 +1,5 @@
+// Unit tests verifying atomic access and atomic fence admission rules in `validate_declaration`.
+
 use super::validate_declaration;
 use crate::{
     AtomicForm, AtomicOperation, AtomicWidth, MachineAlternative, MachineAlternativeApplicability,

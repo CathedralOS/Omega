@@ -1,3 +1,6 @@
+// We test `call_source` borrow/projection behavior and `AbstractCallTarget`
+// canonical byte distinctness across direct and callable targets.
+
 use super::AbstractCallTarget;
 use semantic_vocabulary::{CallableContractId, MachineId, ValueId};
 

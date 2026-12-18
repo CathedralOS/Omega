@@ -1,5 +1,4 @@
-// Leaf records target operations carry: call origins, float result policies,
-// installation calls, runtime-index selectors and atomic storage widths.
+// Leaf operation records shared by target operations: call origins, float result policies, installation calls, runtime-index selectors, and atomic storage width resolution.
 
 use crate::{TargetStructuralArgument, TargetUnitScalarArgumentSource};
 use calling_conventions::{CallPlan, ValueShape};
@@ -102,6 +101,8 @@ pub fn atomic_storage_integer_type_closed(
     }
     // Artifact-backed consumers supply their retained closed descriptor;
     // independent metadata callers close once in the wrapper above.
+    // Booleans live in an 8-bit unsigned slot and disallow arithmetic RMW;
+    // 128-bit cells require explicit event support; address integers are excluded.
     match logical_type {
         ClosedScalarType::Boolean
             if !matches!(event, AtomicAccessEvent::ReadModifyWrite { .. }) =>

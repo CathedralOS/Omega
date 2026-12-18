@@ -1,9 +1,4 @@
-//! Facts object publication needs after instruction selection has finished.
-//!
-//! Preparation owns the ordered ABI rows. Selection shares that immutable
-//! slice and the sealed storage geometry; later native forms retain this
-//! contract chunk rather than reopening the prepared program. The metadata
-//! commitment is derived here once, never supplied by a caller.
+// Sealed program-wide ABI rosters, publication/execution facts, target feature flags, and proved/selected value ranges carried past instruction selection.
 
 use std::sync::{Arc, OnceLock};
 
@@ -24,19 +19,19 @@ pub struct InlinedCalleeRecord {
 pub struct SelectedProgramContracts {
     pub borrowed_storage_layouts: runtime_abi::NativeBorrowedStorageLayouts,
     profile: Option<TargetProfile>,
-    function_abis: Arc<[LegalizedFunctionAbi]>,
+    function_abis: Arc<[LegalizedFunctionAbi]>, // Strictly sorted by `MachineId` with no duplicates.
     publication: target_vocabulary::NativePublicationFacts,
-    execution: Option<target_vocabulary::NativeExecutionFacts>,
+    execution: Option<target_vocabulary::NativeExecutionFacts>, // `Some` iff `function_abis` is non-empty.
     allow_opportunistic_vector_registers: bool,
     allow_auto_vectorization: bool,
     x86_deployment_features: target::X86FeatureSet,
     proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
-    selected_value_ranges: Option<Arc<[(MachineId, Arc<crate::SelectedValueRanges>)]>>,
+    selected_value_ranges: Option<Arc<[(MachineId, Arc<crate::SelectedValueRanges>)]>>, // Sorted unique by `MachineId`.
     inlined_callees: Option<Arc<[InlinedCalleeRecord]>>,
     // Reuse selection's closed-world entry census in later rewrites.
     // Absent execution facts require normalization on every entry.
     external_entries: Option<ExternalEntries>,
-    metadata_identity: [u8; 32],
+    metadata_identity: [u8; 32], // Derived once in `new()` over `profile` and `function_abis`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +63,7 @@ impl SelectedProgramContracts {
         {
             return Err("publication functions differ from the ABI roster");
         }
+        // @Volatile: domain separator and field encoding feed `SelectedProgramContracts::identity_bytes`.
         let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
             b"omega.selected-program-publication-metadata.v1\0",
         );
@@ -325,6 +321,7 @@ impl SelectedProgramContracts {
 
     /// Bind every publication field using only fixed-size commitments. Layout
     /// replacement remains visible without rehashing either roster's body.
+    // @Volatile: bump the domain tag whenever committed contract fields change.
     pub fn identity_bytes(&self) -> [u8; 32] {
         let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
             b"omega.selected-program-contracts.v5\0",

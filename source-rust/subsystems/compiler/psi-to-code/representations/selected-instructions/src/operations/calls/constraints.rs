@@ -1,3 +1,5 @@
+// Instantiation of physical `RegisterInstructionConstraint` rows from evaluated normalized foreign call placements.
+
 use calling_conventions::{
     CallSignature, IndirectPointerLocation, MachineRegister, NativePlace, ValueClass,
     ValueLocation, ValueShape,
@@ -25,6 +27,9 @@ pub fn foreign_argument_registers(
         })
     };
     let mut registers = Vec::with_capacity(operands.len());
+    // Emit integer/pointer register arguments before float register arguments
+    // so operand numbering matches the ABI order expected by
+    // `table_pointer_register_operand` and encoded memory effects.
     for want_float in [false, true] {
         for (position, placement) in operands.iter().enumerate() {
             if (placement.shape.class == ValueClass::Float) != want_float
@@ -245,6 +250,8 @@ fn append_operand(
         early_clobber: false,
     });
     if access == RegisterOperandAccess::Def {
+        // A physical register explicitly written as a `Def` operand is tracked
+        // by that operand rather than as an implicit clobber.
         row.clobbers.retain(|unit| !view.write_units.contains(unit));
     }
     Some(())

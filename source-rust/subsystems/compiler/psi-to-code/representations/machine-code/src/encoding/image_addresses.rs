@@ -1,4 +1,4 @@
-//! Image-address patch fields and fixups for byte literals, implementation tables, and descriptors.
+// Image-address patch fields and fixup records for byte literals, implementation tables, and machine descriptors.
 
 use selected_instructions::{SelectedBlockId, SelectedInstructionId};
 use semantic_vocabulary::{MachineId, OperationId, PlaceId};
@@ -111,6 +111,8 @@ impl PlacedImageAddress {
     }
 
     pub fn byte_literal_owner(&self) -> MachineId {
+        // Inlined byte literals keep the original callee's MachineId so object
+        // construction resolves them against the owning function's literal table.
         match self.reference {
             selected_instructions::SelectedImageAddressReference::InlinedByteLiteral {
                 owner,

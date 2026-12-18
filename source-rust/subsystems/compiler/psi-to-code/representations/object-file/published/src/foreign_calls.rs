@@ -1,5 +1,4 @@
-//! Resolve the foreign-call physical plan against current placed instruction
-//! spans. No selected function or earlier executable program is read here.
+// Places physical foreign-call plans onto emitted text-section instruction spans and verifies transport obligations.
 
 use machine_code::foreign_call_plans::{
     ForeignCallPlanError, InstructionSpanObligation, InstructionSpanSequence,
@@ -15,13 +14,13 @@ pub struct ObjectForeignCall {
     pub operation_ordinal: usize,
     pub binding: target_vocabulary::NormalizedForeignCallBinding,
     pub provider_execution: machine_code::ExternalExecutionRecord,
-    pub caller_live_bytes: u32,
+    pub caller_live_bytes: u32, // Caller frame bytes live at the call site for stack accounting.
     pub scalar_arguments: Vec<machine_code::ForeignCallScalarArgumentRecord>,
     pub callback_addresses: Vec<machine_code::CallbackAddressMaterialization>,
     pub scalar_result: Option<machine_code::ForeignCallScalarResultRecord>,
     pub x86_floating_control: Option<machine_code::ForeignCallFloatingControlRecord>,
     pub aarch64_floating_control: Option<machine_code::ForeignCallFloatingControlRecord>,
-    pub text_offset: usize,
+    pub text_offset: usize, // Relocation field offset for import/fixed-activation calls, or call instruction start otherwise.
     /// Text-section offset of the byte after the call instruction: the
     /// return address a host stack trace shows for a frame inside the callee.
     pub return_text_offset: usize,
@@ -54,6 +53,8 @@ pub fn derive_normalized_foreign_call_custody(
         return Err(ForeignCallPlacementError::ForeignCallProgramMismatch);
     }
     let mut placed = Vec::with_capacity(plans.calls.len());
+    // Reuse the resolved fragment and lazily built span index across consecutive
+    // foreign calls emitted in the same caller machine.
     let mut cached_fragment: Option<(MachineId, usize, Option<FragmentSpanIndex>)> = None;
     for plan in &plans.calls {
         placed.push(place_foreign_call_with_cache(
@@ -72,6 +73,10 @@ enum IndexedSpan {
     Invalid,
 }
 
+// Indexes emitted instruction spans by `SelectedInstructionId`, choosing a
+// direct-mapped dense table when IDs are compact and falling back to a sorted
+// slice when IDs are sparse. Duplicate IDs collapse to `Invalid` so lookups
+// fail closed in both modes.
 enum FragmentSpanIndex {
     Dense(Vec<IndexedSpan>),
     Sorted(Vec<(u32, IndexedSpan)>),
@@ -85,6 +90,8 @@ impl FragmentSpanIndex {
             count += 1;
             max_id = max_id.max(span.instruction.0);
         }
+        // Cap the dense table at 4096 slots and <= 4x the actual span count so
+        // sparse instruction IDs do not waste memory on a mostly-empty array.
         let dense_len = (max_id as usize).saturating_add(1);
         if dense_len <= 4096 && dense_len <= count.saturating_mul(4).max(64) {
             let mut table = vec![IndexedSpan::Absent; dense_len];

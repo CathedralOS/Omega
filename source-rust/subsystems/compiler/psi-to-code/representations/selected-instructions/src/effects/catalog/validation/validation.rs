@@ -1,9 +1,19 @@
-/*
-  Admission validation (`validate_declaration`) for one `MachineEffectCatalog`
-  declaration against its target register constraint and ISA encodings.
-  `validate_machine_effect_catalog` in `catalog.rs` calls it for every row, and
-  `validate_isa_machine_effect_catalog` there admits a separately supplied catalog.
-*/
+// Per-declaration admission validation (`validate_declaration`) for a
+// `MachineEffectCatalog` entry against its target register constraint and ISA
+// encoding rules.
+//
+// We check each declaration in four stages: `declaration` verifies the row's
+// barrier, memory, trap, call, cleanup, and size-knowledge header;
+// `applicability` verifies operand-aliasing and post-allocation optimization
+// predicates; `encoded_effects` verifies canonical operand/implicit-unit
+// rosters and control-flow shapes; and `encoded_memory` /
+// `encoded_packed_memory` verify that every encoded memory/stack/trap triple
+// matches the semantic kind's allowed footprint.
+
+// Cross-declaration invariants — target architecture match, register-constraint
+// root match, duplicate selected keys, declaration roster completeness, and
+// canonical ISA catalog equality — live in `catalog.rs`
+// (`validate_machine_effect_catalog` and `validate_isa_machine_effect_catalog`).
 
 #[cfg(test)]
 use register_model::RegisterOperandAccess;

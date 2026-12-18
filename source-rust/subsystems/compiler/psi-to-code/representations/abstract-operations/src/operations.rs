@@ -1,19 +1,6 @@
-/*
-We define the executable `AbstractOperation` vocabulary—including structural
-establishments, moves, restoration windows, leaf copies, byte and element view
-accesses, atomic memory events, scalar arithmetic, calls, and control transfers—
-along with structural result metadata and exhaustiveness-preserving pattern
-macros.
-
-Every operation that produces a structural result classifies its carrier role
-via `AbstractOperation::structural_result_metadata` (`OwnedValue`,
-`PrimitiveLocalStorage`, or `ViewRecipe`) so downstream stages share one
-authoritative table instead of guessing storage custody from variant names.
-Every runtime-selected path element (`RuntimeIndex { index, obligation }`) is
-visited in operand order by `AbstractOperation::for_each_runtime_index` so optimizer
-rewrites preserve the exact selector values named by discharged bounds
-proof_evidence.
-*/
+// We define the `AbstractOperation` enum, its structural result role table,
+// its declaration-order field and structural-path visitors, and pattern macros
+// shared across lowering and verification.
 
 use crate::{
     AbstractAtomicEvent, AbstractBoundaryResult, AbstractCallTarget, AbstractResult,

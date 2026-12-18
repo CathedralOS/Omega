@@ -1,4 +1,5 @@
-//! Pressure-recovery records for in-process allocation recovery.
+// Support module defining in-process pressure-rematerialization plans and per-use rewrite records.
+
 use crate::AllocatorAvailabilityIdentity;
 use optimization_core::{OptimizationUnitIdentity, OptimizationWorkBudget, OptimizationWorkUsage};
 use register_model::{RegisterConstraintKey, RegisterViewId, TargetRegisterEnvironmentIdentity};

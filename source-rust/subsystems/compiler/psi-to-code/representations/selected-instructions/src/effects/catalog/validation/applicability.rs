@@ -1,4 +1,4 @@
-//! Applicability predicate validation for `MachineEffectCatalog` instruction alternatives.
+// Applicability predicate validation for `MachineEffectCatalog` instruction alternatives.
 
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
 
@@ -115,6 +115,8 @@ pub(super) fn validate_applicability(
                 .then_some(())
                 .ok_or(())
         }
+        // Only post-allocation machine optimizations may gate alternative selection
+        // because applicability is evaluated after register home assignment.
         MachineAlternativeApplicability::OptimizationSelected { optimization } => (optimization
             .execution_phase()
             == optimization_core::OptimizationExecutionPhase::PostAllocationMachine)

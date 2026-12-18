@@ -1,3 +1,5 @@
+// Tests that `operation_place_inputs` retains byte-sequence observations and `TransformContent` parent places.
+
 use super::*;
 use abstract_operations::AbstractResult;
 use semantic_vocabulary::{OperationId, ScalarType, ValueId};

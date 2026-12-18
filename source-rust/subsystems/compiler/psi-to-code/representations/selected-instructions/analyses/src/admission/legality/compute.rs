@@ -1,3 +1,6 @@
+// Runs `analyze_allocation_legality` for staged live ranges, either propagating
+// exhaustion errors or surfacing `NoCandidateViews` for recovery passes.
+
 use crate::{AllocationLegalityError, ValidatedAllocatorAvailability, analyze_allocation_legality};
 
 use crate::StagedOptimizedLiveRanges;
@@ -32,6 +35,10 @@ pub(super) fn compute_allocation_legality(
     })
 }
 
+// Same legality derivation as `compute_allocation_legality`, but turns
+// `NoCandidateViews` into `PreparedAllocationLegality::NoCandidateViews` so a
+// caller can widen availability or run a recovery rewrite without losing
+// ownership of `ranges` and `availability`.
 pub(super) fn compute_allocation_legality_for_recovery(
     ranges: StagedOptimizedLiveRanges,
     availability: ValidatedAllocatorAvailability,

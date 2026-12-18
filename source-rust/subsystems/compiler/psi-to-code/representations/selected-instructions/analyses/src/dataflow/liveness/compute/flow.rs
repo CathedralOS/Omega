@@ -1,3 +1,5 @@
+// Solves backward fixpoint liveness over virtual registers (bounded word-range `u64` bitsets) and architectural register units (`u128` fast path with `FallbackUnitBitsets` above unit 127).
+
 use std::collections::VecDeque;
 
 use register_model::RegisterUnitId;
@@ -7,33 +9,33 @@ use super::{LivenessError, control};
 
 #[derive(Default)]
 pub(crate) struct BlockFlow {
-    pub(crate) virtual_entry: Vec<VirtualRegisterId>,
-    pub(crate) virtual_exit: Vec<VirtualRegisterId>,
+    pub(crate) virtual_entry: Vec<VirtualRegisterId>, // Empty in compact mode (`virtual_entry_bits` is authoritative).
+    pub(crate) virtual_exit: Vec<VirtualRegisterId>, // Empty in compact mode; computed on demand via `for_each_virtual_exit`.
     pub(crate) unit_entry: Vec<RegisterUnitId>,
     pub(crate) unit_exit: Vec<RegisterUnitId>,
-    pub(super) unit_entry_mask: u128,
+    pub(super) unit_entry_mask: u128, // Valid when all architectural units in the function have ID < 128.
     pub(super) unit_exit_mask: u128,
 }
 
 pub(crate) struct FunctionFlow {
     pub(crate) blocks: Vec<BlockFlow>,
-    edge_offsets: Vec<u32>,
-    edge_targets: Vec<u32>,
-    edge_sub_offsets: Vec<u32>,
-    edge_subs: Vec<(VirtualRegisterId, VirtualRegisterId)>,
-    valid_register_bits: Vec<u64>,
-    virtual_entry_bits: Vec<u64>,
-    entry_lo: Vec<u32>,
-    entry_hi: Vec<u32>,
-    word_count: usize,
+    edge_offsets: Vec<u32>, // CSR offsets into `edge_targets` / `edge_sub_offsets` per block.
+    edge_targets: Vec<u32>, // Target block ordinal for each outgoing edge.
+    edge_sub_offsets: Vec<u32>, // CSR offsets into `edge_subs` per edge.
+    edge_subs: Vec<(VirtualRegisterId, VirtualRegisterId)>, // Sorted `(parameter, argument)` pairs per edge.
+    valid_register_bits: Vec<u64>, // Bitset of uniquely declared virtual registers (duplicates cleared).
+    virtual_entry_bits: Vec<u64>, // Populated in compact mode: `num_blocks * word_count` flat bitset.
+    entry_lo: Vec<u32>,           // First non-zero word index per block (`word_count` if empty).
+    entry_hi: Vec<u32>,           // One past last non-zero word index per block (`0` if empty).
+    word_count: usize, // `u64` words per block needed to cover all referenced virtual registers.
 }
 
 #[derive(Default)]
 struct BlockTransfer<'a> {
-    virtual_uses_words: &'a [(u32, u64)],
-    virtual_kills_words: &'a [(u32, u64)],
-    use_lo: usize,
-    use_hi: usize,
+    virtual_uses_words: &'a [(u32, u64)], // Sparse `(word_index, mask)` upward-exposed virtual uses.
+    virtual_kills_words: &'a [(u32, u64)], // Sparse `(word_index, mask)` virtual defs/kills.
+    use_lo: usize, // Lowest word index in `virtual_uses_words` (`word_count` if empty).
+    use_hi: usize, // One past highest word index in `virtual_uses_words` (`0` if empty).
     unit_uses_mask: u128,
     unit_kills_mask: u128,
 }

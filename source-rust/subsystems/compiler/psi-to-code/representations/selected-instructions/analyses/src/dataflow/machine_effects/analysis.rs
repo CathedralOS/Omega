@@ -1,3 +1,5 @@
+// Bridges `ValidatedTargetRegisterEnvironment` and the canonical catalog into `analyze_pre_allocation_machine_effects`.
+
 use crate::ValidatedPreAllocationMachineEffects;
 use crate::analyze_pre_allocation_machine_effects;
 

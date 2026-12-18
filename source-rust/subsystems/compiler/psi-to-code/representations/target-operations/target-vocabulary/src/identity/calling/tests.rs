@@ -1,3 +1,6 @@
+// Unit tests verifying `encode_boundary_execution_identity` distinguishes boundaries, lifecycle
+// operations, and builtin variants.
+
 use super::{
     BoundaryExecutionBinding, CompilerBuiltinExecution, encode_boundary_execution_identity,
 };

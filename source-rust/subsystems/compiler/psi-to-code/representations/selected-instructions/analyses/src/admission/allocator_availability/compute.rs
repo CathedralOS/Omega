@@ -1,3 +1,6 @@
+// Validates register-environment root identities and filters each register
+// class's views against the requested `AllocatorAvailabilityPolicy`.
+
 use register_model::{
     PreparedRegisterConstraintCatalog, RegisterViewId, TargetRegisterEnvironmentConstraintKeys,
     TargetRegisterEnvironmentIdentity, ValidatedPhysicalRegisterModel,
@@ -10,9 +13,11 @@ use register_homes::{
     AllocatorAvailabilityPlan, AllocatorAvailabilityPolicy, RegisterClassAvailability,
 };
 
+// Membership predicate for the two availability policies without allocating a
+// second table when an explicit allowlist is already sorted.
 enum AdmittedViews<'a> {
-    DenseFlags(Vec<bool>),
-    SortedAllowlist(&'a [RegisterViewId]),
+    DenseFlags(Vec<bool>), // O(1) lookup by `RegisterViewId` for `AllEnvironmentAllocatableViewsV1`.
+    SortedAllowlist(&'a [RegisterViewId]), // Strictly ascending validated allowlist slice queried via binary search.
 }
 
 impl AdmittedViews<'_> {
@@ -103,6 +108,8 @@ fn admitted_views<'a>(
             Ok(AdmittedViews::DenseFlags(flags))
         }
         AllocatorAvailabilityPolicy::ExplicitUnconstrainedViewAllowlistV1 { views } => {
+            // Require strict ascending order (sorted and duplicate-free) so
+            // downstream binary searches are sound and policy identities stay canonical.
             if views.windows(2).any(|pair| pair[0] >= pair[1]) {
                 return Err(AllocatorAvailabilityError::NonCanonicalAllowlist);
             }

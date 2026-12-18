@@ -1,12 +1,8 @@
-/*
-We capture the source-independent declaration and value-layout signature of a
-selected `ProgramEntry` slot, including the address-free `Extent` record graph
-and plan-local identity table needed to compute a durable signature join key
-without crossing frontend arena coordinates.
-*/
+// Support module capturing the source-independent declaration, value layout, and durable digest of a selected ProgramEntry slot.
 
 use crate::ProgramStorageEntryRootRole;
 
+// @Volatile: changing this schema tag or the hashed field layout breaks join keys against checked terminal receipts.
 const SOURCE_SIGNATURE_SCHEMA: &[u8] = b"omega.program-entry.source-signature.v4\0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

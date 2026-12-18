@@ -1,3 +1,6 @@
+// We verify that proposition identity encoding commits mere-proposition
+// operands and cited declaration identities.
+
 use super::*;
 use semantic_vocabulary::{
     ClauseCarrier, ClauseDeclaration, ClauseIdentity, ClauseOperand, ClauseValue,

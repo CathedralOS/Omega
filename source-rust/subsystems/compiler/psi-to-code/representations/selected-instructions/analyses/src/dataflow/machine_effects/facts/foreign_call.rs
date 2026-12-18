@@ -1,3 +1,5 @@
+// Instantiates per-call-site register constraints and machine-effect declarations for tail calls, indirect calls, suspension crossings, and normalized foreign calls.
+
 use std::borrow::Cow;
 
 use register_model::{
@@ -38,6 +40,10 @@ pub(super) fn constraint<'catalog>(
             Cow::Borrowed(base)
         };
         return if record.is_some_and(|record| record.call.suspension_crossing.is_some()) {
+            // A suspension-crossing call appends the private `ActivationOwner`
+            // register right after the ordinary `Use` operands; we verify that
+            // it still carries the target's fixed owner view and pointer type
+            // before augmenting the constraint row.
             let owner = private_inputs::execution_owner(physical).ok_or_else(invalid)?;
             let position = row
                 .operands

@@ -1,4 +1,4 @@
-//! Replay omission against the original jump destination and independently derived block offsets.
+// Support module validating x86_64 fallthrough-jump elision against original jump targets, independently derived block offsets, and work-usage counts.
 use machine_code::layout::relaxation_policy::OptimizedX86BranchRelaxationError as Error;
 use machine_code::{
     EncodedControlIndex, ResolvedBranchEvidence, ResolvedMachineLayout, ResolvedSelectedFormRow,

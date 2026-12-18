@@ -1,5 +1,20 @@
-//! Object plans, symbol and section naming rules, and relocation-free object
-//! records produced by stage 14 and consumed by stage 15.
+// Object plans, symbol and section naming rules, target policy rows, and
+// relocation-free object validation shared between stage 14 (`object-file`)
+// and stage 15 (`image-emission`).
+//
+// We separate two layers of object representation: `ObjectPlan` + `RelocationPlan`
+// hold the arena-backed mutable sections, symbols, unwind frames, and relocations
+// consumed by container/image builders, while `RelocationFreeObjectPlan` captures
+// a dense, validated text-section object whose internal control flow is already
+// resolved and whose only remaining patch fields are explicit normalized foreign
+// imports, fixed activations, or image addresses. Target-specific entry spellings,
+// section names, and text alignments come from the exhaustive `object_target_policy`
+// matrix so adding a new architecture or format forces an explicit policy row.
+//
+// Scope boundary: this crate defines object-level plans, canonical symbol naming,
+// and structural validation only. Emitting ELF/Mach-O/COFF container bytes and
+// rebasing object-relative offsets into final images live in stage 15.
+
 #![forbid(unsafe_code)]
 
 mod names;

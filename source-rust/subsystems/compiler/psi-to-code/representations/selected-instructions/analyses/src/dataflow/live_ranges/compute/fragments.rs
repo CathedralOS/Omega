@@ -1,3 +1,5 @@
+// Maps liveness positions to half-open `[start, end)` `LiveRangePoint` intervals (`before = 2*pos`, `after = 2*pos + 1`) and packs per-register fragments into a flat CSR table.
+
 use super::{
     BlockLiveness, BlockPointDomain, LiveRangeEdgeConnector, LiveRangeFragment, LiveRangePoint,
     LivenessPosition, RegisterOperandAccess, SelectedBlockId,
@@ -34,8 +36,8 @@ pub(super) fn block_domain(
 /// Flat 2-allocation CSR of per-register `LiveRangeFragment` slices, replacing
 /// `vec![Vec::<LiveRangeFragment>::new(); register_count]`.
 pub(super) struct RegisterFragmentTable {
-    offsets: Vec<u32>,
-    items: Vec<LiveRangeFragment>,
+    offsets: Vec<u32>, // Length `register_count + 1` (or empty); `offsets[r]..offsets[r + 1]` indexes `items`.
+    items: Vec<LiveRangeFragment>, // Contiguous fragments ordered by register slot, then ascending point order.
 }
 
 impl RegisterFragmentTable {
@@ -115,6 +117,8 @@ pub(super) fn register_fragments(
                 open_end[idx as usize] = block_end;
             }
         }
+        // Walking instructions backward lets us close each fragment at its defining instruction using
+        // `open_end[idx]`, then reversing `block_frags` restores ascending point order for the block.
         for instruction in block.instructions.iter().rev() {
             let _before = before_point(function, instruction.position)?.0;
             let after = after_point(function, instruction.position)?.0;

@@ -1,3 +1,7 @@
+// Support macros that stamp out receipt structs, `Validated*` plan carriers,
+// forwarding accessors, and sealed-analysis trait impls across this crate,
+// stage 06, and stage 07.
+
 //! Shared receipt, plan-carrier, and sealed-analysis macros exported at the
 //! crate root for `selected-instruction-analyses`, stage 06, and stage 07.
 

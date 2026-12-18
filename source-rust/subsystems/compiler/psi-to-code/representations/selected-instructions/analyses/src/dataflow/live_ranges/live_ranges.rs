@@ -1,13 +1,18 @@
-/*
-  Block-local live-range, constraint, copy-affinity, edge-transfer, and
-  interference analysis (`analyze_live_ranges`, `ValidatedLiveRanges`,
-  `StagedOptimizedLiveRanges`).
-
-  Constructs `LiveRangePlan` facts from `SelectedInstructionPlan` and
-  `ValidatedLiveness`. `UnsealedRecoveryFacts` and
-  `reanalyze_rewritten_functions` in `lib.rs` reuse unchanged function rows
-  through `compute::compute_function`.
-*/
+// Anchor for block-local live-range, constraint, copy-affinity, edge-transfer, and
+// interference analysis (`analyze_live_ranges`, `ValidatedLiveRanges`, and
+// `StagedOptimizedLiveRanges`).
+//
+// `analyze_live_ranges` verifies that the supplied `ValidatedLiveness` belongs to the
+// same `SelectedInstructionPlan` (`validate::require_liveness_of`), builds a
+// `LiveRangePlan` across all functions (`compute::compute_terminal_live_ranges`), and
+// seals it with a `LiveRangeValidationReceipt` plus per-function counts (`validate::admit`).
+// Rewrite recovery (`UnsealedRecoveryFacts` and `reanalyze_rewritten_functions` in
+// `lib.rs`) reuses unchanged function rows and counts while recomputing only edited
+// functions through `compute::compute_function`.
+//
+// `staging` carries validated live ranges forward alongside `StagedOptimizedLiveness`
+// with a custody receipt so downstream passes do not recompute live ranges for an
+// already-staged program.
 
 use crate::{SelectedProgramView, ValidatedLiveness};
 

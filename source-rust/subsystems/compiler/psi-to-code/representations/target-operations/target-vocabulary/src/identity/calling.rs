@@ -1,12 +1,5 @@
-// Calling-plan, ordinary call, and boundary execution/realization identity encoders for
-// legalized operations.
-//
-// `encode_call_plan`, `encode_placement`, and `encode_shape` serialize target ABI calling plans
-// and value shapes. `encode_call` binds a `LegalizedScalarCall`'s access bindings, structural
-// result, descriptor origins, call source, target, ABI plan, arguments, claim transfers,
-// requirement obligations, and crash continuations. `encode_boundary_execution_identity`,
-// `encode_binding`, and `encode_accessor_scalar_demand` serialize boundary execution and
-// realization custody independent of the invocation site.
+// Canonical identity byte encoders for calling plans, legalized calls, and boundary execution
+// and realization bindings.
 
 use super::structural::encode_call_source;
 use super::structural_types::{
@@ -301,6 +294,7 @@ impl LegalizedBoundarySettlement {
     }
 }
 
+// @Volatile: discriminant tags are hashed into unit identities; keep existing tag numbers fixed.
 pub fn encode_boundary_execution_identity(
     bytes: &mut Vec<u8>,
     execution: BoundaryExecutionBinding,

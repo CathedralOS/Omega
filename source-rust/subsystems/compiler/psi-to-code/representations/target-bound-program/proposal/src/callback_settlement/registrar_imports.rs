@@ -1,3 +1,5 @@
+// Role: pairs settled callback registrar occurrences with their target-closed calling applications and updates the matching external import rows.
+
 use super::CallbackTerminalOperations;
 use calling_conventions::BoundaryCallingApplication;
 use calling_conventions::ExternalBindingRow;
@@ -7,9 +9,9 @@ use terminal_psi::TerminalModule;
 
 #[derive(Clone, Copy)]
 pub struct CallbackRegistrarOccurrence {
-    pub placement_index: usize,
-    pub registrar_machine: MachineId,
-    pub terminal_operation: OperationId,
+    pub placement_index: usize, // Index into the settled `callback_placements` slice.
+    pub registrar_machine: MachineId, // Machine owning the `BoundaryCall` that registers the callback.
+    pub terminal_operation: OperationId, // Local operation ID of the registrar `BoundaryCall` within `registrar_machine`.
 }
 
 pub fn settle_callback_registrar_imports(

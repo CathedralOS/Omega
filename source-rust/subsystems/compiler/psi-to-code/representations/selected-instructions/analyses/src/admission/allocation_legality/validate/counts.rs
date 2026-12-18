@@ -1,3 +1,6 @@
+// Tallies virtual registers, covered live points, candidate-view pairings, and
+// entry transitions for one function's allocation legality using checked math.
+
 use crate::AllocationLegalityError;
 use register_homes::FunctionAllocationLegality;
 

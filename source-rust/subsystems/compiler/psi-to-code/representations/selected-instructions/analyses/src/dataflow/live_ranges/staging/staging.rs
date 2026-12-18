@@ -1,3 +1,13 @@
+// Anchor for staging validated live ranges onto an optimized selected program.
+//
+// `StagedOptimizedLiveRanges` binds a `StagedOptimizedLiveness` carrier, its
+// `ValidatedLiveRanges`, and a `StagedOptimizedLiveRangeCustodyReceipt` derived from
+// the liveness custody core. Callers either compute fresh ranges with
+// `stage_optimized_live_ranges` or reuse ranges already validated by a rewrite pass
+// via `admit_optimized_live_ranges`, which checks `Arc::ptr_eq` (falling back to value
+// equality) on both `ranges` and `liveness` against the staged `SelectedInstructionPlan`
+// before issuing the receipt.
+
 mod compute;
 
 use crate::{LiveRangeError, StagedOptimizedLiveness, ValidatedLiveRanges, ValidatedLiveness};

@@ -1,3 +1,5 @@
+// Unit tests verifying `NativeCodeCatalogs` Arc sharing and canonical callable wire encoding.
+
 use super::*;
 use semantic_vocabulary::{ContractId, ServiceId};
 use terminal_psi::{

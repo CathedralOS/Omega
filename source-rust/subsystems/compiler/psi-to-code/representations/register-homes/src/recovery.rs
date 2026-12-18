@@ -1,9 +1,4 @@
-/*
-We represent pressure-victim evidence (`SpillChoicePlan`), recovery
-eligibility classification (`RecoveryClassificationPlan`), and in-process
-fixed-view copy insertion (`FixedViewCopyPlan`). Later checks compare these
-plans and the programs they share, not digests of them.
-*/
+// Support module defining pressure-victim spill choices, recovery eligibility classifications, and fixed-view copy plans.
 
 use ::selected_instructions::{
     LiveRangePoint, SelectedBlockId, SelectedInstructionId, SelectedInstructionPlan,

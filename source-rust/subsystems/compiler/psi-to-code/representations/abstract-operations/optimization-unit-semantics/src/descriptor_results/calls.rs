@@ -1,3 +1,5 @@
+// Adapts callable, module, and boundary calls into descriptor-flow invocations and computes scalar call postconditions.
+
 use super::*;
 use crate::unit_validation::operation_contracts::structural_source_contract;
 use optimization_unit::OptimizationNode;
@@ -175,6 +177,10 @@ where
                 self.record_escaped_invocation(step, structural_arguments, position)?;
             }
         } else {
+            // The callee is outside this cohort, so we cannot trace its body. We
+            // only keep `step.may_escape` false when the call returns no structural
+            // result, transfers no claims, and every non-shared structural argument
+            // points to loan-free storage.
             struct IndexedTypes<'a>(
                 &'a [StructuralTypeDeclaration],
                 &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
@@ -220,6 +226,9 @@ where
         completion_receipts: &[terminal_psi::CompletionReceipt],
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
+        // View placements and activation lease gets originate fresh access-formed
+        // references directly from the boundary call rather than forwarding an
+        // existing descriptor slot.
         if self.slot_kind == kernel::DescriptorSlotKind::References
             && let abstract_operations::AbstractBoundaryResult::Structural(result) = result
             && let Some(declaration) = find_boundary_machine_ref(self.boundaries, boundary)
@@ -444,6 +453,8 @@ pub(crate) fn scalar_call_guarantees<'function>(
     let callee = callee(identity)?;
     let contract = callee.verified_contract.as_ref()?;
     let signature = callee.result.scalar()?;
+    // Reject self-aliasing results or contracts with erased formals because we
+    // only have concrete scalar actuals to substitute into the postcondition.
     if arguments.contains(&result.value)
         || signature.scalar_type != result.scalar_type
         || arguments.len() != callee.parameters.len()

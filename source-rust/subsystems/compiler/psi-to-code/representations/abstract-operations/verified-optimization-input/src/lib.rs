@@ -1,14 +1,20 @@
 #![forbid(unsafe_code)]
 
-/*
-  Native lowering must use the complete set of selected providers, callbacks,
-  component calls and entry calls. This owner checks that set once and keeps it
-  with the lowered program, so later stages cannot substitute a smaller scope.
-
-  The checked native proposal supplies execution coverage here. Omega 00 lowers
-  the selected functions and admits realization; subsequent stages read the
-  resulting input without depending on that earlier pipeline stage.
-*/
+// We bind a lowered `AbstractOperationPlan` to the host-authorized `AdmittedTerminalArtifact`,
+// target context, scalar applications, execution scope, provider closure, admitted callbacks,
+// installed interrupts, and optional obligation evidence seals that produced it.
+//
+// At construction (`VerifiedPsiOptimizationInput::lowered`), we check three invariants before
+// any optimization pass can rewrite or prune the plan: the plan's Psi identity matches the
+// artifact, every `InvokeOwned` affine cleanup action in the plan matches the source
+// `TerminalModule` (`validate_cleanup_source`), and borrowed-storage layouts extract cleanly.
+// Once downstream lowering takes ownership of the plan (`into_plan_and_lowering_facts`), the
+// sealed custody moves into `AdmittedLoweringFacts` so later stages can only query or borrow
+// the original association rather than substituting a narrower scope or different providers.
+//
+// Scope boundary: this crate does not verify host producer trust or run optimization passes.
+// It only preserves the checked custody of an already-authorized artifact and its lowering
+// selections across the boundary into optimization and native emission.
 
 use abstract_operations::AbstractOperationPlan;
 use psi_scalar_applications::AdmittedScalarApplications;
@@ -38,15 +44,15 @@ pub struct NativeLoweringSelection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedPsiOptimizationInput {
     borrowed_storage: borrowed_storage::AdmittedBorrowedStorage,
-    native_execution_scope: Option<std::sync::Arc<NativeExecutionScope>>,
-    selected_provider_closure: Option<[u8; 32]>,
+    native_execution_scope: Option<std::sync::Arc<NativeExecutionScope>>, // When present, bounds the exact machine reach and must match `selected_provider_closure`.
+    selected_provider_closure: Option<[u8; 32]>, // SHA-256 digest of the closed provider selection.
     scalar_applications: Option<AdmittedScalarApplications>,
     selected_program_entry_call: Option<SelectedProgramEntryCall>,
     plan: AbstractOperationPlan,
     context: VerifiedPsiOptimizationContext,
     admitted_native_callbacks: provider_admission::AdmittedNativeCallbackCohort,
     admitted_installed_interrupts: provider_admission::AdmittedInstalledInterruptCohort,
-    target_context: Option<TerminalTargetContext>,
+    target_context: Option<TerminalTargetContext>, // Required whenever `native_execution_scope` is set.
     x86_features: target::X86FeatureSet,
     external_requirement_applications:
         Vec<build_providers::selections::SelectedExternalRequirementApplication>,
@@ -76,9 +82,12 @@ pub enum ObligationEvidence {
     },
 }
 
+// Deduplicates `MachineId` values without allocating a hash table when inputs arrive in
+// strictly increasing order (the common lowered-plan case). On the first out-of-order ID, we
+// spill into a power-of-two linear-probing table kept at <= 50% load.
 struct FlatUniqueMachines {
     entries: Vec<semantic_vocabulary::MachineId>,
-    buckets: Vec<usize>,
+    buckets: Vec<usize>, // Empty while strictly monotonic; otherwise power-of-two indices into `entries` or `Self::EMPTY`.
 }
 
 impl FlatUniqueMachines {
@@ -155,9 +164,9 @@ impl FlatUniqueMachines {
     }
 }
 
-// The authorization belongs to the original module, not to a plan that merely
-// repeats its fingerprint. Preserve every original cleanup requirement and
-// exact subject at the first native boundary, before optimization may prune edges.
+// Authorization belongs to the original `TerminalModule`, not to a plan that merely repeats
+// its fingerprint. We verify every `InvokeOwned` cleanup action and exact subject here at the
+// first native boundary, before optimization passes are allowed to prune unreachable edges.
 fn validate_cleanup_source(
     plan: &AbstractOperationPlan,
     module: &terminal_psi::TerminalModule,

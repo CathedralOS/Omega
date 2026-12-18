@@ -1,3 +1,5 @@
+// Per-function, per-block, and per-instruction pre-allocation machine-effect records.
+
 use crate::{
     MachineAlternative, MachineBarrier, MachineCallEffect, MachineCleanupEffect,
     MachineMemoryEffect, MachineTrapBehavior, SelectedBlockId, SelectedInstructionId,
@@ -38,5 +40,5 @@ pub struct InstructionMachineEffects {
     pub call: MachineCallEffect,
     pub cleanup: MachineCleanupEffect,
     pub provenance: SelectedInstructionProvenance,
-    pub alternatives: Arc<[Arc<MachineAlternative>]>,
+    pub alternatives: Arc<[Arc<MachineAlternative>]>, // Shared directly from the target `MachineEffectCatalog` declaration.
 }

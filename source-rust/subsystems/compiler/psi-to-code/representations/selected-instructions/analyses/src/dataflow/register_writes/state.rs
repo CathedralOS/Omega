@@ -1,3 +1,5 @@
+// Walks selected functions and assigned register homes to collect sorted callee-saved modification witnesses and traversal counts.
+
 use register_model::{RegisterOperandAccess, RegisterUnitId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{SelectedBlockId, SelectedInstruction, terminator_instruction};
 
@@ -7,7 +9,7 @@ use super::{
 };
 
 pub(crate) struct HomeIndex<'homes> {
-    sorted: Vec<&'homes register_homes::VirtualRegisterHome>,
+    sorted: Vec<&'homes register_homes::VirtualRegisterHome>, // Sorted by `virtual_register` with duplicates rejected at construction.
 }
 
 impl<'homes> HomeIndex<'homes> {
@@ -36,6 +38,8 @@ impl<'homes> HomeIndex<'homes> {
         register: selected_instructions::VirtualRegisterId,
     ) -> Result<&'homes register_homes::VirtualRegisterHome, AllocatedCalleeSavedRequirementError>
     {
+        // Most functions have dense virtual-register IDs `0..N`, so check the
+        // direct slot first to avoid binary search on the common path.
         let dense_index = register.0 as usize;
         if let Some(home) = self.sorted.get(dense_index)
             && home.virtual_register == register
@@ -59,8 +63,8 @@ impl<'homes> HomeIndex<'homes> {
 /// using a stack-resident O(1) dense lookup table for units `< 128` and a
 /// single sort at finalization instead of per-unit sorted-vector shifts.
 pub(crate) struct ModifiedUnitWitnesses {
-    dense_slots: [u16; 128],
-    units: Vec<(RegisterUnitId, Vec<CalleeSavedModificationWitness>)>,
+    dense_slots: [u16; 128], // Maps `unit.0 < 128` to its index in `units`; `u16::MAX` means not yet seen.
+    units: Vec<(RegisterUnitId, Vec<CalleeSavedModificationWitness>)>, // Appended in first-seen order, sorted once by `RegisterUnitId` in `into_sorted_units`.
 }
 
 impl ModifiedUnitWitnesses {
@@ -107,9 +111,12 @@ impl ModifiedUnitWitnesses {
 }
 
 pub struct DirectTraversal<'model> {
+    // Target model and callee-saved membership filter.
     pub(crate) physical: &'model ValidatedPhysicalRegisterModel,
-    callee_saved_mask: u128,
-    callee_saved_high: Vec<RegisterUnitId>,
+    callee_saved_mask: u128, // Bitset for `RegisterUnitId < 128` so hot-path membership checks stay a single shift-and-mask.
+    callee_saved_high: Vec<RegisterUnitId>, // Sorted, deduplicated overflow list for any callee-saved unit ID `>= 128`.
+
+    // Accumulated outputs and checked work-accounting counters.
     pub(crate) functions: Vec<FunctionAllocatedCalleeSavedRequirements>,
     pub(crate) function_count: u64,
     pub(crate) block_count: u64,

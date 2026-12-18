@@ -1,3 +1,18 @@
+// Pre-allocation machine-effect computation and sealing
+// (`analyze_pre_allocation_machine_effects`, `ValidatedPreAllocationMachineEffects`,
+// `MachineEffectError`).
+//
+// `analyze_pre_allocation_machine_effects` checks that the selected program,
+// target register environment, constraint catalog, and machine-effect catalog
+// all share matching root identities, then delegates per-function computation
+// to `compute` (using `foreign_call` for call-site constraint/declaration
+// instantiation) and seals the resulting `PreAllocationMachineEffectPlan`
+// through `validate`.
+
+// Scope boundary: this module owns instruction-level effect derivation and
+// constraint verification against an already-prepared catalog. Target catalog
+// lookup and architecture dispatch live one level up in `machine_effects`.
+
 mod compute;
 mod foreign_call;
 mod validate;
@@ -39,7 +54,7 @@ pub fn analyze_pre_allocation_machine_effects<S: SelectedProgramView>(
 /// Machine effects analysis checked for the program its plan shares.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedPreAllocationMachineEffects {
-    plan: Arc<PreAllocationMachineEffectPlan>,
+    plan: Arc<PreAllocationMachineEffectPlan>, // Shared across downstream stages; constructed only after root and instruction-constraint checks pass.
 }
 
 impl ValidatedPreAllocationMachineEffects {

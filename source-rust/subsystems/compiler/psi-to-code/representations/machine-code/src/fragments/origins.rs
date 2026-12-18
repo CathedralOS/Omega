@@ -1,4 +1,5 @@
-//! Attribution and relocation obligations carried into byte placement.
+// Pre-placement attribution and relocation obligations carried from selection into fragment emission.
+
 use crate::FunctionFragmentControlProvenance;
 use selected_instructions::{
     SelectedBlockId, SelectedImageAddressReference, SelectedInstructionId,
@@ -68,8 +69,8 @@ pub struct FragmentInstructionMetadata {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FragmentInstructionOrigin {
     pub id: SelectedInstructionId,
-    pub provenance: Option<Box<SelectedInstructionProvenance>>,
-    pub metadata: Option<Box<FragmentInstructionMetadata>>,
+    pub provenance: Option<Box<SelectedInstructionProvenance>>, // `None` means empty provenance; avoids heap allocation for ordinary instructions.
+    pub metadata: Option<Box<FragmentInstructionMetadata>>, // `None` means `control = None`, no call/image fixup, and `import_free = false`.
 }
 
 const DEFAULT_CONTROL: FunctionFragmentControlProvenance = FunctionFragmentControlProvenance::None;

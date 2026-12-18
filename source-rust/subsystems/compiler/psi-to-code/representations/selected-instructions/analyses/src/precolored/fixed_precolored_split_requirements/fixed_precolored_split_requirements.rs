@@ -1,11 +1,23 @@
-/*
-  Fixed-constraint live-range split requirement analysis
-  (`analyze_fixed_precolored_split_requirements`,
-  `ValidatedFixedPrecoloredSplitRequirements`).
-
-  Partitions authenticated source live points and records cut boundaries where
-  incoming and fixed-use exact-view domains are incompatible.
-*/
+// Fixed-constraint live-range split requirement analysis
+// (`analyze_fixed_precolored_split_requirements`,
+// `ValidatedFixedPrecoloredSplitRequirements`). For each virtual register, we:
+// 1. Validate (`topology::tree`) that live-range fragments and legality spans
+//    cover each block contiguously and that `edge_connectors` form a
+//    topologically ordered tree (at most one incoming edge per target block,
+//    with its source block already admitted).
+// 2. Partition (`partition::register`) each fragment into contiguous source
+//    segments by intersecting candidate `RegisterViewId` sets across incoming
+//    edges and consecutive legality spans. Whenever an intersection becomes
+//    empty, we authenticate the break through `CutIndex`: it must land on a
+//    unique fixed-use operand constraint (and, across a block edge, match
+//    exactly one `EntryFixedViewTransition` from the parent closing set),
+//    opening an `IncompatibleFixedUseDomainBoundaryV1` segment.
+//
+// This analysis fails closed on tied registers (`UnsupportedTiedRegister`),
+// multi-predecessor merge graphs or back-edges (`UnsupportedCrossBlockRange`),
+// and non-use fixed transitions (`UnsupportedFixedTransitionAccess`). It only
+// records required cut boundaries and segment domains; it does not insert
+// copies or assign physical register homes.
 
 #[path = "compute/compute.rs"]
 mod compute;

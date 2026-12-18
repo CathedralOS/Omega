@@ -1,5 +1,13 @@
-//! Stage 04 publishes the prepared instructions, their emission facts and the
-//! private functions they reference together for instruction selection.
+// Stage 04 publication bundle pairing legalized instructions with emission facts and private references.
+//
+// `NativeBodyPlan` keeps a body's `PreparedInstructionSelection`, its
+// `SemanticEmissionFacts`, and the private machine functions it references
+// behind private fields so callers cannot mutate or detach them independently.
+// Construction is gated on `issuer::LoweringIssuer`, which only target lowering
+// can supply; instruction selection consumes the bundle via `into_selection`.
+
+// Scope boundary: this crate only seals and transfers the lowering-to-selection
+// handoff. It does not validate instruction legality or perform code emission.
 #![forbid(unsafe_code)]
 
 #[path = "../issuer/src/lib.rs"]
@@ -16,8 +24,8 @@ use target_vocabulary::publication::SemanticEmissionFacts;
 /// ```
 pub struct NativeBodyPlan {
     selection: legalized_operations::PreparedInstructionSelection,
-    facts: SemanticEmissionFacts,
-    private_references: Vec<function_identity::MachineFunctionIdentity>,
+    facts: SemanticEmissionFacts, // Carries the target audit token until `release_audit_token` or `into_selection`.
+    private_references: Vec<function_identity::MachineFunctionIdentity>, // Private callees referenced by `selection`; kept private so callers cannot drop them.
 }
 
 impl NativeBodyPlan {

@@ -1,12 +1,23 @@
-/*
-  Pre-allocation machine-effect analysis and catalog admission
-  (`analyze_machine_effects`, `analyze_pre_allocation_machine_effects`,
-  `prepared_machine_effect_catalog`, `ValidatedPreAllocationMachineEffects`).
+// Pre-allocation machine-effect analysis and catalog admission
+// (`analyze_machine_effects`, `analyze_pre_allocation_machine_effects`,
+// `prepared_machine_effect_catalog`, `ValidatedPreAllocationMachineEffects`).
+//
+// `prepared_machine_effect_catalog` resolves the canonical ISA-owned
+// `PreparedMachineEffectCatalog` for a `NativeTarget` and its constraint
+// catalog. `analyze_machine_effects` feeds that catalog and a
+// `ValidatedTargetRegisterEnvironment` into `facts` to verify every selected
+// instruction's operand/implicit-register constraints and derive its
+// per-instruction unit uses/defs/clobbers, memory footprints, trap behaviors,
+// barriers, call effects, cleanup actions, and ISA encoding alternatives.
 
-  Derives per-instruction register-unit uses/defs/clobbers, memory footprints,
-  trap behaviors, barriers, call effects, cleanup actions, and ISA encoding
-  alternatives from a `SelectedInstructionPlan` and its target environment.
-*/
+// Scope boundary: this module computes pre-allocation machine effects over
+// virtual-register selected instructions. It does not choose among encoding
+// alternatives or assign physical register homes; register allocation and
+// post-allocation encoding consume the sealed `PreAllocationMachineEffectPlan`.
+
+// Provenance: catalog-handoff identity and foreign-validation tests live in
+// `catalog_handoff_tests.rs`; indirect-call and suspension-crossing tests live
+// in `indirect_call_tests.rs`.
 
 mod analysis;
 mod catalog;

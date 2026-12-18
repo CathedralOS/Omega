@@ -1,13 +1,4 @@
-/*
-Shared cleanup for a selected function whose instructions a rewrite removed or
-cloned. Instruction selection (parameter slot sharing) and the Stage 06
-structural rewrites (call inlining, vector promotion) both leave unused
-registers, slots and sparse ids behind, and every later stage requires dense
-ids (`SelectedFunction::ids_are_positions`). `prune_dead_metadata` drops the
-registers and inlined or structural slots nothing names, then numbers the
-registers densely; `renumber_function` numbers blocks and instructions densely
-and rewrites every reference to them.
-*/
+// Post-rewrite metadata pruning, origin rebinding, and dense ID renumbering for `SelectedFunction`.
 
 use crate::{
     LocalStorageSlotId, SelectedBlock, SelectedBlockId, SelectedCaseDispatchSource,
@@ -303,6 +294,9 @@ fn prune_dead_metadata_inner(
 
     if let Some(flags) = register_flags {
         let kept_len = function.virtual_registers.len();
+        // When every surviving register's old ID is at or after its new dense
+        // position, reading `flags[old_id]` while writing `flags[idx]` left to
+        // right never overwrites an unread entry, so we compact in place.
         let can_compact_in_place = function
             .virtual_registers
             .iter()
@@ -643,8 +637,11 @@ impl DenseIdSet {
 /// A reference to an id the function no longer defines is a broken function,
 /// so `get` panics on it as the map lookup it replaces did.
 enum DenseRenumbering {
-    Inline { slots: [u32; 64], len: usize },
-    Heap(Vec<u32>),
+    Inline {
+        slots: [u32; 64], // Indexed by old ID; `ABSENT` marks undefined slots.
+        len: usize,       // Active prefix of `slots` (`<= INLINE_CAP`).
+    },
+    Heap(Vec<u32>), // Indexed by old ID for functions with > 64 IDs; `ABSENT` marks undefined slots.
 }
 
 impl DenseRenumbering {

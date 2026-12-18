@@ -1,4 +1,4 @@
-//! The validated target slot, arrival types and calling plan retained together.
+// Support module retaining a validated target entry slot, interned arrival type identities, and its boundary calling plan.
 
 use calling_conventions::{BoundaryEntryPlan, process_entry::physical_arrival};
 use target::entry_contract::ProgramEntryPhysicalContractPackageSourceDigest;

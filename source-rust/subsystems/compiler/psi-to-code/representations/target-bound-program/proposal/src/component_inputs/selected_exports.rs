@@ -1,4 +1,6 @@
 //! Join a selected native provider plan to exports independently verified from a component.
+// Role: validates that every row of a selected `ProviderPlan` is a checked adapter backed by an exported candidate in `VerifiedComponent` with no unresolved installation dependencies.
+
 use build_providers::plans::{ProviderBinding, ProviderPlan};
 use component_description::VerifiedComponent;
 

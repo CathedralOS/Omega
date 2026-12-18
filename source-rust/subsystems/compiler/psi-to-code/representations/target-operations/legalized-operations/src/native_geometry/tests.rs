@@ -1,3 +1,5 @@
+// Unit tests for `NativeGeometry`, `NativeGeometries` catalog sharing, and storage/projection layout rules.
+
 use super::{NativeGeometries, NativeGeometry, StorageLayoutInputs};
 use crate::structural_inputs::structural_reference_input as geometry;
 use calling_conventions::ValueShape;

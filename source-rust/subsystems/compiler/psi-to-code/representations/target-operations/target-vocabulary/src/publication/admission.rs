@@ -1,5 +1,4 @@
-//! Closed entry, installation, and emission-facts records carried after
-//! executable source and target graphs are dropped.
+// Closed entry, installation, and emission-facts records carried after executable source and target graphs are dropped.
 
 use std::sync::Arc;
 
@@ -79,7 +78,7 @@ pub struct SemanticEmissionFacts {
     pub admission: EmissionAdmission,
     pub program: EmissionProgramFacts,
     pub projection: OptimizedProgramProjection,
-    target_audit: Option<Arc<()>>,
+    target_audit: Option<Arc<()>>, // Per-compilation capability token matched by `Arc::ptr_eq`, excluded from `PartialEq`.
 }
 
 impl SemanticEmissionFacts {

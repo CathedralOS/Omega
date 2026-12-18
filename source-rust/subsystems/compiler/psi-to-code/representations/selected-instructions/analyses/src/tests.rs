@@ -1,3 +1,5 @@
+// Unit tests for selected-instruction recovery reanalysis and receipt-count projection.
+
 use crate::*;
 use std::sync::Arc;
 

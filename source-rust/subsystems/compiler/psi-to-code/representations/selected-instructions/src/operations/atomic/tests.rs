@@ -1,3 +1,5 @@
+// Unit tests verifying `AtomicForm` width admission, dense ordinals, tag round-trips, and ordering legality.
+
 use super::*;
 use semantic_vocabulary::{IntegerSign, ValueId};
 use terminal_psi::MemoryOrdering;

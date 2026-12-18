@@ -1,3 +1,5 @@
+// Tests verifying fixed-word width filtering, saturating carrier acceptance, and dense `TrappingForm` ordinal bijections.
+
 use super::{SaturatingCarrier, TrappingForm, TrappingOperation};
 
 #[test]

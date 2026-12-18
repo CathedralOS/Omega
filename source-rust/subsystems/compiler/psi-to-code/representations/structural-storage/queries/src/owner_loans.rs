@@ -1,9 +1,4 @@
-// We classify bounded byte owner storage at invocation (borrowed as an owner
-// loan or passed by value) and shared loans of records whose members are plain
-// storage or shared-view descriptors. Keeping borrowed owner loans distinct
-// from by-value `{length, bytes}` parameters prevents readable owner storage
-// from authorizing an address join or turning an owned argument into a borrowed
-// pointer.
+// Role: classifies bounded byte-owner parameters and recursively checks shared view-carrier record shapes.
 
 use semantic_vocabulary::StructuralTypeId;
 use structural_storage::structural_type_catalog::unique_structural_type;
@@ -76,10 +71,12 @@ pub fn is_shared_view_carrier_loan<'a>(
 
 const ACTIVE_STACK_INLINE: usize = 8;
 
+// Keeps cycle detection on the stack for typical record nesting (<= 8 levels)
+// and spills to `overflow` only for deeper recursive chains.
 struct ActiveTypeStack {
-    inline: [Option<StructuralTypeId>; ACTIVE_STACK_INLINE],
-    inline_len: usize,
-    overflow: Vec<StructuralTypeId>,
+    inline: [Option<StructuralTypeId>; ACTIVE_STACK_INLINE], // Active type IDs for depth 0..`inline_len`.
+    inline_len: usize,               // Number of populated slots in `inline`.
+    overflow: Vec<StructuralTypeId>, // Spill storage when nesting exceeds `ACTIVE_STACK_INLINE`.
 }
 
 impl ActiveTypeStack {

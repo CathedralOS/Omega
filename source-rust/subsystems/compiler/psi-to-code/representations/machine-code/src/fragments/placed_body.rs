@@ -1,4 +1,4 @@
-//! Current, framed native code and the records needed to interpret its bytes.
+// Framed native body readback exposing per-instruction decoded effects to object and image readers.
 
 use crate::{
     FunctionFragmentFrameApplication, ResolvedMachineLayout, TargetFrameLayoutPlan,

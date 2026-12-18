@@ -1,18 +1,34 @@
+// Union-find index over tied virtual-register pairs (`TiedRegisters`) used by
+// early-clobber validation in liveness and live-range analyses.
+//
+// We deduplicate the directed `(source, definition)` tie edges, collect the
+// sorted set of participating registers, union each pair by component size,
+// flatten every parent pointer to its root, and count how many early-clobber
+// definitions land in each connected component. Queries then run in O(log E)
+// binary search plus a single direct root lookup with no mutation.
+
+// Scope boundary: this module only tracks tie membership and per-component
+// early-definition counts. Register coalescing and home assignment live in the
+// allocator.
+
+// Provenance: unit tests for cycle chains and independent component counts
+// live in `tied_registers/tests.rs`.
+
 use selected_instructions::VirtualRegisterId;
 
 /// Early-clobber validation needs both direct, directed ties and the number of
 /// tied early definitions connected through any chain of ties. Resolve the
 /// chains once and use compact indices for the registers that participate.
 pub(crate) struct TiedRegisters {
-    edges: Vec<(VirtualRegisterId, VirtualRegisterId)>,
-    registers: Vec<VirtualRegisterId>,
-    components: Vec<Component>,
+    edges: Vec<(VirtualRegisterId, VirtualRegisterId)>, // Sorted, deduplicated directed `(source, definition)` tie pairs.
+    registers: Vec<VirtualRegisterId>, // Sorted, deduplicated participating registers; index matches `components`.
+    components: Vec<Component>, // Parallel to `registers`; every `root` is flattened before `new` returns.
 }
 
 struct Component {
-    root: usize,
-    size: usize,
-    early_definitions: usize,
+    root: usize, // Index in `components` of this node's representative (finalized to the true root).
+    size: usize, // Union-by-size weight; only meaningful on component roots during construction.
+    early_definitions: usize, // Count of early-clobber definitions in this component; stored on the root.
 }
 
 impl TiedRegisters {
@@ -61,6 +77,8 @@ impl TiedRegisters {
             components[right].root = left;
             components[left].size += components[right].size;
         }
+        // Flatten every node directly to its root so `is_only_early_definition`
+        // can read `components[components[index].root]` with `&self` and one hop.
         for index in 0..components.len() {
             component_root(&mut components, index);
         }

@@ -1,3 +1,5 @@
+// Role: defines the unvalidated `NativeProgramEntrySettlement` input, sealed `ValidatedNativeProgramEntrySettlement` record, and settlement error enum.
+
 use super::PhysicalProgramEntry;
 use super::calling_plans::validate_paired_calling_plans;
 use calling_conventions::{
@@ -122,18 +124,18 @@ pub(crate) struct ValidatedNativeProgramEntryCallingPlans {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedNativeProgramEntrySettlement {
-    pub(crate) artifact: terminal_codec::TerminalArtifactIdentity,
-    pub(crate) checked_entry: CheckedProgramEntryTerminalReceipt,
-    pub(crate) physical_adapter: Option<PhysicalProgramEntry>,
-    pub(crate) direct_physical_inbound_ordinals: Option<Vec<u32>>,
-    pub(crate) target: target::NativeTarget,
-    pub(crate) source: SelectedProgramEntrySignature,
-    pub(crate) semantic_calling_application: Option<BoundaryCallingApplication>,
-    pub(crate) admitted_calling_plans: Option<ValidatedNativeProgramEntryCallingPlans>,
-    pub(crate) physical_calling_application: Option<BoundaryCallingApplication>,
-    pub(crate) storage_entry: Option<SelectedProgramStorageEntryPlan>,
-    pub(crate) access_view_establishments: Vec<TerminalAccessViewEstablishment>,
-    pub(crate) private_entry_ram: Vec<CheckedPrivateEntryRamRecipe>,
+    pub(crate) artifact: terminal_codec::TerminalArtifactIdentity, // Canonical artifact identity sealed at validation time.
+    pub(crate) checked_entry: CheckedProgramEntryTerminalReceipt, // Checked entry receipt whose Terminal entry was verified unique.
+    pub(crate) physical_adapter: Option<PhysicalProgramEntry>, // Selected physical arrival adapter, bound after initial settlement if needed.
+    pub(crate) direct_physical_inbound_ordinals: Option<Vec<u32>>, // Populated only for `UefiPhysicalImage` direct entries (no separate adapter).
+    pub(crate) target: target::NativeTarget, // Native target owned by `source.target_slot()`.
+    pub(crate) source: SelectedProgramEntrySignature, // Source-level entry signature and target slot declaration.
+    pub(crate) semantic_calling_application: Option<BoundaryCallingApplication>, // Present iff the target slot declares two calling surfaces.
+    pub(crate) admitted_calling_plans: Option<ValidatedNativeProgramEntryCallingPlans>, // Paired semantic/physical plans validated from the two surfaces.
+    pub(crate) physical_calling_application: Option<BoundaryCallingApplication>, // Present iff the target slot declares two calling surfaces.
+    pub(crate) storage_entry: Option<SelectedProgramStorageEntryPlan>, // Storage contract backing hosted or two-surface entry admission.
+    pub(crate) access_view_establishments: Vec<TerminalAccessViewEstablishment>, // Access-view establishments attached after settlement.
+    pub(crate) private_entry_ram: Vec<CheckedPrivateEntryRamRecipe>, // Private entry RAM recipes attached after settlement.
 }
 
 impl ValidatedNativeProgramEntrySettlement {

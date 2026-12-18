@@ -1,8 +1,8 @@
-// Boundary execution bindings, compiler builtin roles, and the append-only IEEE-754 float arithmetic operation catalog.
-// `IeeeFloatArithmeticOperation` orders and encodes the nearest-even and directed floating-point operations by stable append-only ordinals so machine-effect catalogs, selected-form wire tags, and admission checks never drift when narrow integer carriers or directed square-root modes are added.
+// Boundary execution bindings, compiler builtin roles, and the append-only IEEE-754 float
+// arithmetic operation catalog.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ProviderPlanReportIdentity(u64);
+pub struct ProviderPlanReportIdentity(u64); // Non-zero; `0` is rejected by `new`.
 
 impl ProviderPlanReportIdentity {
     pub const fn new(raw: u64) -> Option<Self> {
@@ -27,9 +27,9 @@ pub struct ProviderExecutionBinding {
 /// application independently admitted for a native requirement binding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NativeBindingExecution {
-    receipt: [u8; 32],
-    contract: [u8; 32],
-    calling: [u8; 32],
+    receipt: [u8; 32], // Non-zero commitment; `from_commitments` rejects all-zero digests.
+    contract: [u8; 32], // Non-zero commitment.
+    calling: [u8; 32], // Non-zero commitment.
 }
 
 impl NativeBindingExecution {
@@ -83,6 +83,10 @@ pub enum IeeeFloatBinaryOperation {
 
 impl IeeeFloatBinaryOperation {
     pub const ALL: [Self; 4] = [Self::Add, Self::Subtract, Self::Multiply, Self::Divide];
+    // @Volatile: ordinals are append-only and non-contiguous because narrow integer carriers,
+    // trapping/saturating truncations, comparisons, and directed rounding modes were added after
+    // the initial set; machine-effect catalogs, selected-form wire tags, and admission checks
+    // depend on these exact numbers never shifting.
     pub const fn ordinal(self) -> u8 {
         match self {
             Self::Add => 0,
@@ -102,6 +106,10 @@ pub enum IeeeFloatRoundingDirection {
 
 impl IeeeFloatRoundingDirection {
     pub const ALL: [Self; 3] = [Self::TowardZero, Self::TowardPositive, Self::TowardNegative];
+    // @Volatile: ordinals are append-only and non-contiguous because narrow integer carriers,
+    // trapping/saturating truncations, comparisons, and directed rounding modes were added after
+    // the initial set; machine-effect catalogs, selected-form wire tags, and admission checks
+    // depend on these exact numbers never shifting.
     pub const fn ordinal(self) -> u8 {
         match self {
             Self::TowardZero => 0,
@@ -179,6 +187,10 @@ impl IeeeFloatIntegerCarrier {
         Self::U64,
     ];
 
+    // @Volatile: ordinals are append-only and non-contiguous because narrow integer carriers,
+    // trapping/saturating truncations, comparisons, and directed rounding modes were added after
+    // the initial set; machine-effect catalogs, selected-form wire tags, and admission checks
+    // depend on these exact numbers never shifting.
     pub const fn ordinal(self) -> u8 {
         match self {
             Self::I32 => 0,
@@ -304,6 +316,10 @@ impl IeeeFloatArithmeticOperation {
         Self::TruncateToInteger { target, domain }
     }
 
+    // @Volatile: ordinals are append-only and non-contiguous because narrow integer carriers,
+    // trapping/saturating truncations, comparisons, and directed rounding modes were added after
+    // the initial set; machine-effect catalogs, selected-form wire tags, and admission checks
+    // depend on these exact numbers never shifting.
     pub const fn ordinal(self) -> u8 {
         match self {
             Self::Add => 0,

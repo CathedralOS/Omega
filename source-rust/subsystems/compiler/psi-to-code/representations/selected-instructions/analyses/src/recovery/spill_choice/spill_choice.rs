@@ -1,11 +1,14 @@
-/*
-  Deterministic bounded register-pressure spill-victim selection
-  (`choose_spill_victims`, `ValidatedSpillChoices`).
-
-  Evaluates allocation legality deficits and interference degree under a
-  `SpillChoicePolicy` to select deterministic spill candidates within the
-  configured optimization work budget.
-*/
+// Deterministic, work-budgeted spill-victim selection for register-pressure recovery
+// (`choose_spill_victims`, `ValidatedSpillChoices`). Given validated allocation legality,
+// live ranges, and the target register environment, we run the linear-scan pressure
+// simulation in `compute` to identify at most one spill point per function and seal the
+// resulting `SpillChoicePlan` with a `SpillChoiceValidationReceipt` that binds the target
+// environment, allocator availability, policy, and recorded work usage.
+//
+// Scope boundary: only `SpillChoicePolicy::SingleBlockFarthestEndThenHighestVregV1` is
+// implemented here. Functions with tied operands, early-clobber pressure points, unresolved
+// entry transitions, or multi-block pressure shapes fail closed with an explicit
+// `SpillChoiceError` rather than emitting an approximate victim.
 
 use crate::{ValidatedAllocationLegality, ValidatedLiveRanges};
 use register_homes::SpillChoicePolicy;
@@ -61,10 +64,10 @@ seal_plan!(
 copy_receipt! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct SpillChoiceValidationReceipt {
-        pub(crate) register_environment: TargetRegisterEnvironmentIdentity,
-        pub(crate) allocator_availability: AllocatorAvailabilityIdentity,
-        pub(crate) policy: SpillChoicePolicy,
-        pub(crate) usage: OptimizationWorkUsage,
+        pub(crate) register_environment: TargetRegisterEnvironmentIdentity, // Target register model the choices were computed against.
+        pub(crate) allocator_availability: AllocatorAvailabilityIdentity,   // Reservation/availability slice inherited from allocation legality.
+        pub(crate) policy: SpillChoicePolicy,                               // Policy rule used to rank contenders at the pressure point.
+        pub(crate) usage: OptimizationWorkUsage,                            // Actual rule evaluations, candidates, commits, and validation steps spent.
     }
 }
 

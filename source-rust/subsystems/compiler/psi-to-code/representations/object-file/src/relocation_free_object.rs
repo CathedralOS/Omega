@@ -1,11 +1,4 @@
-/*
-We define the relocation-free object plan (`RelocationFreeObjectPlan`) that
-image construction links, and its five-pair 64-bit target admission rules
-(`validate_relocation_free_object`). We verify dense object-local function
-symbol intervals, unique semantic entry roles, canonical sorted foreign-import
-symbol sequences, and in-bounds foreign and image-address patch fields before
-publishing an object.
-*/
+// Relocation-free object plans and fail-closed structural validation over dense text-section symbols, imports, and patch fields.
 
 use crate::object_target_policy;
 use machine_code::{NormalizedForeignCallResolutionKind, PlacedNormalizedForeignCallResolution};
@@ -15,7 +8,7 @@ use target::NativeTarget;
 use terminal_psi::TerminalPsiIdentity;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ObjectLocalSymbolId(u64);
+pub struct ObjectLocalSymbolId(u64); // 1-based dense ordinal; 0 is rejected by `new`.
 
 impl ObjectLocalSymbolId {
     pub const fn new(value: u64) -> Option<Self> {
@@ -133,14 +126,14 @@ pub struct RelocationFreeObjectPlan {
     pub target: NativeTarget,
     pub text_section: RelocationFreeObjectTextSection,
     pub symbol_policy: RelocationFreeObjectSymbolPolicy,
-    pub symbols: Vec<RelocationFreeFunctionSymbol>,
+    pub symbols: Vec<RelocationFreeFunctionSymbol>, // Dense, contiguous intervals covering `[0, text_section.byte_count)` with 1-based IDs.
     pub semantic_entry: MachineId,
-    pub semantic_entry_symbol: ObjectLocalSymbolId,
-    pub normalized_imports: Vec<RelocationFreeObjectNormalizedImport>,
+    pub semantic_entry_symbol: ObjectLocalSymbolId, // Must match the single `SemanticEntryV1` row in `symbols`.
+    pub normalized_imports: Vec<RelocationFreeObjectNormalizedImport>, // Strictly sorted by `(boundary, ordinal)`; IDs continue after `symbols.len()`.
     pub unresolved_normalized_foreign_calls: Vec<RelocationFreeObjectUnresolvedForeignCall>,
     pub unresolved_fixed_activation_calls: Vec<PlacedNormalizedForeignCallResolution>,
     pub unresolved_image_addresses: Vec<machine_code::PlacedImageAddress>,
-    pub relocation_record_count: u64,
+    pub relocation_record_count: u64, // Must equal the exact count of unresolved patch fields required by `relocation_requirements`.
     pub relocation_requirements: RelocationFreeObjectRelocationRequirements,
 }
 
@@ -349,6 +342,9 @@ pub fn validate_relocation_free_object(
         hash as usize
     }
 
+    // Small-object fast path: keep <= 8 keys inline on the stack with linear
+    // scan, and promote to an open-addressed 1-based bucket table (`0` = empty)
+    // only when an object has more than 8 symbols or names.
     enum FlatUniqueSet<K: Copy + Eq> {
         Empty,
         Inline {
@@ -562,6 +558,8 @@ pub fn validate_relocation_free_object(
     let import_base = u64::try_from(object.symbols.len())
         .ok()
         .and_then(|count| count.checked_add(1));
+    // Track whether every declared import is actually referenced: use a single
+    // u64 bitset for <= 64 imports and only allocate a `Vec<bool>` beyond that.
     let mut used_inline: u64 = 0;
     let mut used_overflow = if object.normalized_imports.len() > 64 {
         vec![false; object.normalized_imports.len()]

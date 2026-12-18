@@ -1,3 +1,5 @@
+// Non-power-of-two sub-word transfer widths (3, 5, 6, 7 bytes) used by `LoadPacked` and `StorePacked`.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PackedByteWidth {
     Three,

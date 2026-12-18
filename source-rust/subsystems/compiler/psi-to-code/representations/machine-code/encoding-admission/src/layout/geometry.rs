@@ -1,6 +1,4 @@
-//! Compute byte spans of already encoded alternatives. The producer and
-//! checker retain their separate block-order derivations; both use these exact
-//! displacement equations and monotone AArch64 widening bounds.
+// Support module computing function-relative block/instruction byte spans, baseline trampoline resolution, fallthrough jump elision, and monotone AArch64 branch-widening fixpoints.
 
 use super::OptimizedResolvedSelectedFormLayoutError as Error;
 use machine_code::layout_requirements::*;
@@ -30,8 +28,8 @@ pub struct ConditionalBranchDescriptor<'a> {
 /// transfers into straight-line fallthrough.
 #[derive(Debug, Clone, Default)]
 pub struct BaselineBranchTargets {
-    resolved: Vec<(SelectedBlockId, SelectedBlockId)>,
-    elided_jumps: Vec<(SelectedInstructionId, SelectedBlockId)>,
+    resolved: Vec<(SelectedBlockId, SelectedBlockId)>, // Sorted map from trampoline block ID to its terminal non-trampoline target.
+    elided_jumps: Vec<(SelectedInstructionId, SelectedBlockId)>, // Sorted map from zero-byte fallthrough jump instruction to its target block.
 }
 
 impl BaselineBranchTargets {
@@ -163,9 +161,9 @@ impl<T> InstructionTable<T> {
 /// All overflow keys satisfy `raw >= 256`, so `0u32` is an unambiguous empty sentinel.
 #[derive(Debug, Clone, Default)]
 pub struct WidenedBranches {
-    inline_words: [u64; 4],
-    overflow_slots: Option<Box<[u32]>>,
-    overflow_count: usize,
+    inline_words: [u64; 4], // Direct bitset for instruction IDs `0..256`.
+    overflow_slots: Option<Box<[u32]>>, // Power-of-two linear-probing table for IDs `>= 256`; `0` is empty.
+    overflow_count: usize,              // Populated entries in `overflow_slots`; grown at 75% load.
 }
 
 impl PartialEq for WidenedBranches {

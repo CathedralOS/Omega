@@ -1,6 +1,4 @@
-// Publication needs to know which optimization selections the post-allocation
-// phase ran. The rewritten plan itself travels beside this receipt, so the
-// receipt names only the selections, not a hash of the result.
+// Support module holding the optimization-selection receipt that travels beside a post-allocation machine plan.
 
 use optimization_core::OptimizationSelectionIdentity;
 

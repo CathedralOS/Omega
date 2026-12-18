@@ -1,4 +1,4 @@
-//! Final code attribution carried into object metadata and image placement.
+// Final text-section code attribution regions carried into object metadata and image placement.
 
 use semantic_vocabulary::MachineId;
 

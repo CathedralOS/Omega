@@ -1,4 +1,5 @@
 //! Keep the selected worker and result fields together for native lowering.
+// Role: pairs prepared owned-activation workers with their step/open-lease owner homes for native target layout admission.
 use language_core::sealed_intrinsics::ActivationOperation;
 use semantic_vocabulary::BoundaryMachineId;
 use terminal_semantics::calls::owned_activation::{
@@ -88,8 +89,8 @@ pub(super) fn owner_homes(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PreparedWorker {
-    artifact: terminal_psi::TerminalPsiIdentity,
-    shape: PreparationShape,
+    artifact: terminal_psi::TerminalPsiIdentity, // Canonical artifact that owns this preparation boundary.
+    shape: PreparationShape, // Validated ready-owner and entry-machine shape for the preparation.
 }
 
 impl PreparedWorker {

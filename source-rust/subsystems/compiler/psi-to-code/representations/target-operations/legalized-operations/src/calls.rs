@@ -1,4 +1,4 @@
-//! Shared call contracts live apart from the prepared program graph.
+// Re-exports shared call contracts and boundary-settlement types from `target_vocabulary`.
 
 pub use target_vocabulary::{
     LegalizedBoundarySettlement, LegalizedCallUnitParameter, LegalizedStructuralContract,

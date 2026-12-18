@@ -1,12 +1,14 @@
+// Memoizes and evaluates whether a structural type's storage graph is statically incapable of retaining a loan.
+
 use crate::StructuralTypes;
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{StructuralFieldDeclaration, StructuralFieldType, StructuralTypeShape};
 
 #[derive(Default)]
 pub(crate) struct EstablishedLoanFreedom {
-    dense: Vec<u8>,
-    sparse_slots: Option<Box<[Option<(StructuralTypeId, bool)>]>>,
-    sparse_count: usize,
+    dense: Vec<u8>, // Indexed by raw `StructuralTypeId` (< `DENSE_LIMIT`): 0 = unknown, 1 = false, 2 = true.
+    sparse_slots: Option<Box<[Option<(StructuralTypeId, bool)>]>>, // Power-of-two open-addressed table for IDs >= `DENSE_LIMIT`; resized at 75% load.
+    sparse_count: usize, // Occupied entries in `sparse_slots`.
 }
 
 impl EstablishedLoanFreedom {
@@ -88,6 +90,7 @@ impl EstablishedLoanFreedom {
     }
 }
 
+// SplitMix64 finalizer to spread sequential or strided sparse IDs across power-of-two slots.
 #[inline]
 fn mix_structural_type_id(id: StructuralTypeId) -> u64 {
     let mut state = id.get();
@@ -106,6 +109,8 @@ pub(crate) fn storage_cannot_retain_loan(
     if let Some(result) = established.get(structural_type) {
         return result;
     }
+    // Seed `false` before recursing so any recursive structural type cycle
+    // breaks immediately and fails closed instead of looping infinitely.
     established.set(structural_type, false);
     let Some(declaration) = types.declaration(structural_type) else {
         return false;

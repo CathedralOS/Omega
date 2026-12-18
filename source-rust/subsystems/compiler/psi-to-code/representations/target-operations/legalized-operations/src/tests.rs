@@ -1,12 +1,5 @@
-// Unit tests and shared fixtures for `legalized_operations` call-source validation, scalar call
-// ABI shape checks, and value references.
-//
-// `call_aware_plan`, `installed_provider_plan`, and `scalar_call_unit_plan` construct baseline
-// `LegalizedOperationPlan` fixtures for testing call-source validation (`validate_source`),
-// ABI placement shape checks (`validate_shape`), and value references. Origin consistency
-// uses structural argument ordinals even when a scalar argument prefix is present, and empty
-// aggregate results (`ValueShape::integer(0, 1)`) retain `Some` result placement while rejecting
-// fabricated register or stack locations.
+// Unit tests and shared `LegalizedOperationPlan` fixtures for call-source validation,
+// scalar call ABI shape checks, and value-reference queries.
 
 use super::{
     LegalizedCallSourceError, LegalizedCallUnitParameter, LegalizedOperationPlan,

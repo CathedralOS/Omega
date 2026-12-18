@@ -1,4 +1,4 @@
-//! Issued entry encodings produced by stage 11 and resolved by stage 12.
+// Support module defining capability-gated wrappers for stage 11's encoded entry routines and fixed-activation calls consumed by stage 12.
 use crate::issuer::EncodingIssuer;
 use function_identity::MachineFunctionIdentity;
 use machine_code::{

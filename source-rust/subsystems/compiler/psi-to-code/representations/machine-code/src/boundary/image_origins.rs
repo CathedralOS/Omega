@@ -1,4 +1,5 @@
-//! Current image-address provenance, projected before machine encoding.
+// Pre-encoding image-address provenance table used to validate placed image-address references.
+
 use crate::PlacedImageAddress;
 use selected_instructions::{
     SelectedBlockId, SelectedImageAddressReference, SelectedInstructionId,
@@ -22,10 +23,11 @@ impl ImageAddressOrigin {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageAddressOrigins {
-    pub rows: Vec<ImageAddressOrigin>,
+    pub rows: Vec<ImageAddressOrigin>, // Must be sorted by `ImageAddressOrigin::key()` for binary search in `require`.
 }
 
 impl ImageAddressOrigins {
+    // Only descriptor and native-code-layout references are indexed here; other references are checked elsewhere.
     pub fn indexes(reference: SelectedImageAddressReference) -> bool {
         matches!(
             reference,

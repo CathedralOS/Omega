@@ -1,3 +1,5 @@
+// Tests verifying that atomic storage integer resolution requires closed widths, legal memory orderings, and excludes address integers and boolean RMW.
+
 use super::*;
 use semantic_vocabulary::{ClosedIntegerType, WidthParameter};
 use semantic_vocabulary::{

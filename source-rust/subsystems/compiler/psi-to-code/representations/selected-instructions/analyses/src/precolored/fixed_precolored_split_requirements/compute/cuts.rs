@@ -1,3 +1,6 @@
+// Indexes fixed-precolored intervals and entry view transitions to authenticate
+// domain breaks at fixed-use operand sites.
+
 use super::super::{SiteKey, site_key, site_point};
 
 use register_model::{RegisterOperandAccess, RegisterViewId};
@@ -7,8 +10,8 @@ use register_homes::{EntryFixedViewTransition, FixedPrecoloredInterval, VirtualL
 use selected_instructions::VirtualFixedConstraintSite;
 
 pub(super) struct CutIndex<'a> {
-    fixed: Vec<((u32, u32), &'a FixedPrecoloredInterval)>,
-    transitions: Vec<((SiteKey, u16), u16)>,
+    fixed: Vec<((u32, u32), &'a FixedPrecoloredInterval)>, // Sorted by `(block, start_point)` for range lookup.
+    transitions: Vec<((SiteKey, u16), u16)>, // Sorted, deduplicated `((to_site, to_view), from_view)` rows.
 }
 
 impl<'a> CutIndex<'a> {
@@ -125,6 +128,8 @@ impl<'a> CutIndex<'a> {
                 }
             }
         }
+        // Require exactly one matching `from_view` in `source` so ambiguous
+        // multi-source transitions fail closed as `UnauthenticatedDomainBreak`.
         if matches == 1 {
             Ok(())
         } else {

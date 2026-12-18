@@ -1,3 +1,6 @@
+// We verify that `Proposition::DeclarationIdentity` encoding binds all clause
+// values, cited supplier/member declarations, and equation sides.
+
 use semantic_vocabulary::{
     ClauseCarrier, ClauseDeclaration, ClauseIdentity, ClauseOperand, ClauseValue, IntegerSign,
     IntegerType, Proposition, ScalarTerm, ScalarType, ValueId,

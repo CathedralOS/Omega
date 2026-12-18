@@ -1,3 +1,6 @@
+// Unit tests verifying disjoint `CallSiteOwner` identities across operations, edges, and
+// installation helper roles.
+
 use super::{CallSiteOwner, InstallationCallRole};
 use semantic_vocabulary::{EdgeId, OperationId};
 

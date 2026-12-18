@@ -1,12 +1,4 @@
-/*
-  Semantic operations, values, edges, proof obligations, and logical work
-  settlements retained by a `SelectedInstruction`.
-
-  `SelectedInstructionProvenance::work_settles_only_claimed_sites` verifies
-  that every `WorkSettlement` on an instruction names a `PsiProvenance` site
-  already claimed in `operations` or `edges`, settles each site at most once,
-  and charges a nonzero unit count.
-*/
+// Copy-on-write 8-byte instruction provenance (`SelectedInstructionProvenance`) retaining Psi operations, values, edges, obligations, inlined call chains, and work settlements.
 
 use operation_evidence::provenance::PsiProvenance;
 use operation_evidence::provenance::WorkSettlement;
@@ -209,6 +201,9 @@ impl SelectedInstructionProvenance {
         }) {
             return false;
         }
+        // Most instructions settle only a handful of sites, so check duplicates
+        // inline up to 16 entries and avoid allocating a sort buffer unless an
+        // unsorted batch is larger than that.
         if data.work.len() <= 16 {
             for (index, settlement) in data.work.iter().enumerate() {
                 if data.work[..index]

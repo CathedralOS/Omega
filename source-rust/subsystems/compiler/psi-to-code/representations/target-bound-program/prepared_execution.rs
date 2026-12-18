@@ -1,5 +1,6 @@
 //! Issued target-bound execution and callable records produced by stage 01 and
 //! consumed by stage 02 and the native driver.
+// Role: capability-gated `PreparedNativeExecution` and `BoundNativeCallable` outputs constructed only by stage 01 via `TargetBindingIssuer`.
 use crate::issuer::TargetBindingIssuer;
 use crate::{
     NativeExecutionScope, ScopedProviderBindings, ScopedProviderSelection, SelectedProviderAdapter,
@@ -19,8 +20,8 @@ use diagnostics::Diagnostic;
 /// }
 /// ```
 pub struct PreparedNativeExecution {
-    checked: ScopedProviderSelection,
-    providers: ScopedProviderBindings,
+    checked: ScopedProviderSelection, // Authorized artifact, scope, and verified provider selection.
+    providers: ScopedProviderBindings, // External bindings, builtins, and boundary coverage checked against `checked`.
 }
 
 impl PreparedNativeExecution {
@@ -106,12 +107,12 @@ impl PreparedNativeExecution {
 
 /// An independently lowered callable inheriting the selected providers of its owning execution.
 pub struct BoundNativeCallable<'a, Proposal> {
-    proposal: &'a Proposal,
-    execution: &'a PreparedNativeExecution,
-    artifact: &'a terminal_codec::CanonicalTerminalArtifact,
-    entry: terminal_psi::TargetMachineCallable,
-    scope: NativeExecutionScope,
-    coverage: boundary_applications::TerminalBoundaryApplicationCoverage,
+    proposal: &'a Proposal, // Owning native proposal being lowered.
+    execution: &'a PreparedNativeExecution, // Parent execution whose provider bindings this callable inherits.
+    artifact: &'a terminal_codec::CanonicalTerminalArtifact, // Canonical artifact containing `entry`.
+    entry: terminal_psi::TargetMachineCallable,              // Callable entry lowered in isolation.
+    scope: NativeExecutionScope, // Private execution scope rooted at `entry`.
+    coverage: boundary_applications::TerminalBoundaryApplicationCoverage, // Boundary coverage for `scope`.
 }
 
 impl<'a, Proposal> BoundNativeCallable<'a, Proposal> {
