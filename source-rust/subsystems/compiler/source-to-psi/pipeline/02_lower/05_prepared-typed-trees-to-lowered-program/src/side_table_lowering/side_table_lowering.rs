@@ -2724,6 +2724,33 @@ fn lower_from_side_tables_internal(
             && *storage == terminal_psi::StructuralRecordStorage::Packed
         {
             *storage = terminal_psi::StructuralRecordStorage::TargetLayout(app_id);
+            let data_identity = declarations[index].identity;
+            let native_realizations: Vec<_> = target_inputs
+                .iter()
+                .zip(&realizations)
+                .map(
+                    |(target_input, realization)| terminal_psi::NativeLayoutRealization {
+                        target: Some(target_input.clone()),
+                        report: layout_plans::NativeLayoutPlanReport {
+                            layout: layout_plans::LayoutPlanReport {
+                                schema_report_fingerprint: 0,
+                                entries: Vec::new(),
+                                offsets: None,
+                                size: Some(realization.storage.byte_size),
+                                align: realization.storage.byte_alignment,
+                            },
+                            private_callback_demands: Vec::new(),
+                        },
+                    },
+                )
+                .collect();
+            elaboration.module.layouts.native_layouts.set_target_layout(
+                layout_row.record_id,
+                data_identity,
+                policy_identity,
+                data_identity,
+                native_realizations,
+            );
             elaboration.module.layouts.target_layout_applications.push(
                 terminal_psi::TargetLayoutApplication {
                     id: app_id,

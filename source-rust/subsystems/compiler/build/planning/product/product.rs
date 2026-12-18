@@ -520,7 +520,7 @@ impl<'a> ProductStage<'a> {
         entry_contracts_ready && provider_work_ready && dependency_reach_admitted
     }
 
-    pub(super) fn published_side_table_program(
+    pub(crate) fn published_side_table_program(
         &self,
         profile: TargetProfile,
         compiled: Arc<compiler::SideTableCompiledProduct>,
