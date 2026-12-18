@@ -482,15 +482,10 @@ public machine test_policy_exclusions_and_retained_applications_into_exceed_lega
     init_service_exclusions_40_loop(@mutable cands40[..], @mutable events40[..], 0u64);
 
     mutable out_excl40: [|exclusions|::AdmittedBehaviorExclusion; 40];
-    let admitted40: |exclusions|::BehaviorExclusionOutcome = |exclusions|::admit_service_exclusions_into(
-        @cands40[..],
-        @events40[..],
-        @mutable out_excl40[..],
-        0u64
-    );
+    let admitted40: |exclusions|::BehaviorExclusionOutcome = |ep|::admit_service_exclusions_into(@cands40[..], @events40[..], @mutable out_excl40[..], 0u64);
     require_true(admitted40.status == |exclusions|::ADMISSION_OK && admitted40.count == 40u64 && out_excl40[0u64].value_code == 2000u64 && out_excl40[39u64].value_code == 2039u64);
     // Re-admitting duplicates succeeds without growing count beyond 40.
-    let deduped40: |exclusions|::BehaviorExclusionOutcome = |exclusions|::admit_service_exclusions_into(
+    let deduped40: |exclusions|::BehaviorExclusionOutcome = |ep|::admit_service_exclusions_into(
         @cands40[..],
         @events40[..],
         @mutable out_excl40[..],
@@ -500,7 +495,7 @@ public machine test_policy_exclusions_and_retained_applications_into_exceed_lega
 
     // Undersized 39-entry slice and legacy 32-entry set fail closed with ADMISSION_CAPACITY_EXCEEDED.
     mutable short_excl39: [|exclusions|::AdmittedBehaviorExclusion; 39];
-    require_true(|exclusions|::admit_service_exclusions_into(@cands40[..], @events40[..], @mutable short_excl39[..], 0u64).status == |exclusions|::ADMISSION_CAPACITY_EXCEEDED);
+    require_true(|ep|::admit_service_exclusions_into(@cands40[..], @events40[..], @mutable short_excl39[..], 0u64).status == |exclusions|::ADMISSION_CAPACITY_EXCEEDED);
     mutable legacy_set: |exclusions|::BehaviorExclusionSet;
     legacy_set.count = 0u64;
     require_true(|exclusions|::admit_service_exclusions(@cands40[..], @events40[..], @mutable legacy_set) == |exclusions|::ADMISSION_CAPACITY_EXCEEDED);
@@ -514,7 +509,7 @@ public machine test_policy_exclusions_and_retained_applications_into_exceed_lega
 
     mutable out_files24: [|retained|::SourceFileDescriptor; 24];
     mutable out_spans40: [|retained|::AnchorSpan; 40];
-    let canon: |retained|::CanonicalizedApplicationSummary = |retained|::canonicalize_application_sources_into(
+    let canon: |retained|::CanonicalizedApplicationSummary = |ep|::canonicalize_application_sources_into(
         @ambient24[..],
         @spans40[..],
         @mutable out_files24[..],
@@ -524,7 +519,7 @@ public machine test_policy_exclusions_and_retained_applications_into_exceed_lega
     require_true(out_spans40[23u64].source_id == 23u64 && out_spans40[24u64].source_id == 0u64);
 
     mutable reopened40: [|retained|::AnchorSpan; 40];
-    let reop: |retained|::ReopenedAnchorsSummary = |retained|::reopen_retained_anchors_into(
+    let reop: |retained|::ReopenedAnchorsSummary = |ep|::reopen_retained_anchors_into(
         @out_files24[..],
         @out_spans40[..],
         @receiving24[..],
@@ -538,9 +533,9 @@ public machine test_policy_exclusions_and_retained_applications_into_exceed_lega
 
     // Undersized slices and legacy 16/32 wrappers fail closed with RETAINED_CAPACITY_EXCEEDED.
     mutable short_files23: [|retained|::SourceFileDescriptor; 23];
-    require_true(|retained|::canonicalize_application_sources_into(@ambient24[..], @spans40[..], @mutable short_files23[..], @mutable out_spans40[..]).status == |retained|::RETAINED_CAPACITY_EXCEEDED);
+    require_true(|ep|::canonicalize_application_sources_into(@ambient24[..], @spans40[..], @mutable short_files23[..], @mutable out_spans40[..]).status == |retained|::RETAINED_CAPACITY_EXCEEDED);
     mutable short_spans39: [|retained|::AnchorSpan; 39];
-    require_true(|retained|::reopen_retained_anchors_into(
+    require_true(|ep|::reopen_retained_anchors_into(
         @out_files24[..],
         @out_spans40[..],
         @receiving24[..],
@@ -561,4 +556,93 @@ public machine test_policy_exclusions_and_retained_applications_into_exceed_lega
         99u64,
         @mutable legacy_reop
     ) == |retained|::RETAINED_CAPACITY_EXCEEDED);
+
+    // 3. Direct facade coverage for append_unique_exclusion_into and admit_enum_exclusions_into.
+    mutable direct_excls: [|exclusions|::AdmittedBehaviorExclusion; 2];
+    let first_entry: |exclusions|::AdmittedBehaviorExclusion = |exclusions|::AdmittedBehaviorExclusion {
+        kind: |exclusions|::EXCLUSION_KIND_CRASH_CAUSE,
+        value_code: 0u64,
+        subject_symbol_id: 101u64,
+        selecting_machine_id: 10u64,
+        source_id: 0u64,
+        span_start: 10u64,
+        span_end: 20u64
+    };
+    let app_one: |exclusions|::BehaviorExclusionOutcome = |ep|::append_unique_exclusion_into(@mutable direct_excls[..], 0u64, first_entry);
+    require_true(app_one.status == |exclusions|::ADMISSION_OK && app_one.count == 1u64);
+    let app_dup: |exclusions|::BehaviorExclusionOutcome = |ep|::append_unique_exclusion_into(@mutable direct_excls[..], app_one.count, first_entry);
+    require_true(app_dup.status == |exclusions|::ADMISSION_OK && app_dup.count == 1u64);
+
+    let enum_occs: [|exclusions|::EnumExclusionOccurrenceKey; 2] = [
+        |exclusions|::EnumExclusionOccurrenceKey {
+            author_symbol_id: 10u64,
+            source_id: 0u64,
+            span_start: 10u64,
+            span_end: 20u64,
+            vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE
+        },
+        |exclusions|::EnumExclusionOccurrenceKey {
+            author_symbol_id: 20u64,
+            source_id: 1u64,
+            span_start: 30u64,
+            span_end: 45u64,
+            vocabulary_tag: |exclusions|::VOCABULARY_PHYSICAL_AUTHORITY_CLASS
+        }
+    ];
+    let enum_events: [|exclusions|::ExecutedEnumExclusionEvent; 2] = [
+        |exclusions|::ExecutedEnumExclusionEvent {
+            has_valid_author: true,
+            author_symbol_id: 10u64,
+            author_in_build_scope: true,
+            source_id: 0u64,
+            span_start: 10u64,
+            span_end: 20u64,
+            vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE,
+            case_code: 0u64,
+            exact_toolchain_enum_count: 1u64,
+            exact_variant_count: 1u64,
+            variant_parent_matches: true,
+            variant_payload_field_count: 0u64,
+            case_symbol_id: 101u64
+        },
+        |exclusions|::ExecutedEnumExclusionEvent {
+            has_valid_author: true,
+            author_symbol_id: 20u64,
+            author_in_build_scope: true,
+            source_id: 1u64,
+            span_start: 30u64,
+            span_end: 45u64,
+            vocabulary_tag: |exclusions|::VOCABULARY_PHYSICAL_AUTHORITY_CLASS,
+            case_code: 15u64,
+            exact_toolchain_enum_count: 1u64,
+            exact_variant_count: 1u64,
+            variant_parent_matches: true,
+            variant_payload_field_count: 0u64,
+            case_symbol_id: 215u64
+        }
+    ];
+    let enum_ok: |exclusions|::BehaviorExclusionOutcome = |ep|::admit_enum_exclusions_into(
+        true,
+        @enum_occs[..],
+        @enum_events[..],
+        @mutable direct_excls[..],
+        app_dup.count
+    );
+    require_true(enum_ok.status == |exclusions|::ADMISSION_OK && enum_ok.count == 2u64 && direct_excls[1u64].value_code == 15u64);
+    let enum_cap: |exclusions|::BehaviorExclusionOutcome = |ep|::admit_enum_exclusions_into(
+        true,
+        @enum_occs[..],
+        @enum_events[..],
+        @mutable direct_excls[0u64..1u64],
+        1u64
+    );
+    require_true(enum_cap.status == |exclusions|::ADMISSION_CAPACITY_EXCEEDED);
+    let enum_no_act: |exclusions|::BehaviorExclusionOutcome = |ep|::admit_enum_exclusions_into(
+        false,
+        @enum_occs[..],
+        @enum_events[..],
+        @mutable direct_excls[..],
+        0u64
+    );
+    require_true(enum_no_act.status == |exclusions|::ADMISSION_ACTIVATION_MISSING);
 }

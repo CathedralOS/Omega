@@ -96,6 +96,39 @@ public machine admit_enum_exclusions(
     |exclusions|::admit_enum_exclusions(has_valid_build_activation, sorted_occurrences, executed_enum_events, result_set)
 }
 
+public machine append_unique_exclusion_into(
+    entries: @mutable [|exclusions|::AdmittedBehaviorExclusion],
+    current_count: u64,
+    entry: |exclusions|::AdmittedBehaviorExclusion
+) -> |exclusions|::BehaviorExclusionOutcome
+    reaches none
+{
+    |exclusions|::append_unique_exclusion_into(entries, current_count, entry)
+}
+
+public machine admit_service_exclusions_into(
+    declared_candidates: @[|exclusions|::ServiceExclusionCandidate],
+    executed_events: @[|exclusions|::ExecutedServiceExclusionEvent],
+    out_entries: @mutable [|exclusions|::AdmittedBehaviorExclusion],
+    initial_count: u64
+) -> |exclusions|::BehaviorExclusionOutcome
+    reaches none
+{
+    |exclusions|::admit_service_exclusions_into(declared_candidates, executed_events, out_entries, initial_count)
+}
+
+public machine admit_enum_exclusions_into(
+    has_valid_build_activation: bool,
+    sorted_occurrences: @[|exclusions|::EnumExclusionOccurrenceKey],
+    executed_enum_events: @[|exclusions|::ExecutedEnumExclusionEvent],
+    out_entries: @mutable [|exclusions|::AdmittedBehaviorExclusion],
+    initial_count: u64
+) -> |exclusions|::BehaviorExclusionOutcome
+    reaches none
+{
+    |exclusions|::admit_enum_exclusions_into(has_valid_build_activation, sorted_occurrences, executed_enum_events, out_entries, initial_count)
+}
+
 // --- retained_application.omg ---
 
 public machine origin_is_toolchain(
@@ -166,4 +199,37 @@ public machine reopen_retained_anchors(
     reaches none
 {
     |retained|::reopen_retained_anchors(retained_files, retained_anchors, receiving_files, target_scope, expected_identity_id, resolved_identity_id, output)
+}
+
+public machine canonicalize_application_sources_into(
+    ambient_files: @[|retained|::SourceFileDescriptor],
+    input_spans: @[|retained|::AnchorSpan],
+    out_retained_files: @mutable [|retained|::SourceFileDescriptor],
+    out_remapped_spans: @mutable [|retained|::AnchorSpan]
+) -> |retained|::CanonicalizedApplicationSummary
+    reaches none
+{
+    |retained|::canonicalize_application_sources_into(ambient_files, input_spans, out_retained_files, out_remapped_spans)
+}
+
+public machine reopen_retained_anchors_into(
+    retained_files: @[|retained|::SourceFileDescriptor],
+    retained_anchors: @[|retained|::AnchorSpan],
+    receiving_files: @[|retained|::SourceFileDescriptor],
+    target_scope: u8,
+    expected_identity_id: u64,
+    resolved_identity_id: u64,
+    out_reopened_anchors: @mutable [|retained|::AnchorSpan]
+) -> |retained|::ReopenedAnchorsSummary
+    reaches none
+{
+    |retained|::reopen_retained_anchors_into(
+        retained_files,
+        retained_anchors,
+        receiving_files,
+        target_scope,
+        expected_identity_id,
+        resolved_identity_id,
+        out_reopened_anchors
+    )
 }
