@@ -1401,3 +1401,115 @@ fn elision_preserves_the_edge_and_reflows_only_a_jump_to_the_next_block() {
     after.functions[0].blocks[1].instructions[0].bytes[2] ^= 1;
     assert!(check(&after).is_err());
 }
+
+#[test]
+fn branch_relaxation_and_reflow_agree_for_sparse_sorted_and_unsorted_block_ids() {
+    let mut sparse_sorted = branch_chain_function(3, 100);
+    let remap_block = |id: SelectedBlockId| SelectedBlockId((id.0 + 1) * 10);
+    for block in &mut sparse_sorted.blocks {
+        block.block = remap_block(block.block);
+        for row in &mut block.instructions {
+            if let Some(branch) = row.branch.as_deref_mut() {
+                match branch {
+                    machine_code::ResolvedBranchEvidence::Jump(jump) => {
+                        jump.source_block = remap_block(jump.source_block);
+                        jump.target_block = remap_block(jump.target_block);
+                    }
+                    machine_code::ResolvedBranchEvidence::Conditional(cond) => {
+                        cond.source_block = remap_block(cond.source_block);
+                        cond.when_taken_block = remap_block(cond.when_taken_block);
+                        cond.when_fallthrough_block = remap_block(cond.when_fallthrough_block);
+                    }
+                }
+            }
+        }
+    }
+    assert!(sparse_sorted.blocks.is_sorted_by_key(|block| block.block));
+    reflow_production_functions(std::slice::from_mut(&mut sparse_sorted), physical()).unwrap();
+    assert_eq!(
+        sweep_report(vec![sparse_sorted.clone()]),
+        "sweeps=2 commits=3 branches=7568 7566 7564"
+    );
+
+    // Permute block IDs so the block slice is unsorted while preserving physical layout order.
+    let mut unsorted = sparse_sorted;
+    let invert_block = |id: SelectedBlockId| SelectedBlockId(1000 - id.0);
+    for block in &mut unsorted.blocks {
+        block.block = invert_block(block.block);
+        for row in &mut block.instructions {
+            if let Some(branch) = row.branch.as_deref_mut() {
+                match branch {
+                    machine_code::ResolvedBranchEvidence::Jump(jump) => {
+                        jump.source_block = invert_block(jump.source_block);
+                        jump.target_block = invert_block(jump.target_block);
+                    }
+                    machine_code::ResolvedBranchEvidence::Conditional(cond) => {
+                        cond.source_block = invert_block(cond.source_block);
+                        cond.when_taken_block = invert_block(cond.when_taken_block);
+                        cond.when_fallthrough_block = invert_block(cond.when_fallthrough_block);
+                    }
+                }
+            }
+        }
+    }
+    assert!(!unsorted.blocks.is_sorted_by_key(|block| block.block));
+    reflow_production_functions(std::slice::from_mut(&mut unsorted), physical()).unwrap();
+    assert_eq!(
+        sweep_report(vec![unsorted]),
+        "sweeps=2 commits=3 branches=7568 7566 7564"
+    );
+}
+
+#[test]
+fn jump_threading_handles_sparse_sorted_blocks_and_missing_target_errors() {
+    let mut before = threading_fixture(false, false);
+    let remap_block = |id: SelectedBlockId| SelectedBlockId((id.0 + 1) * 10);
+    for block in &mut before.functions[0].blocks {
+        block.block = remap_block(block.block);
+        for row in &mut block.instructions {
+            if let Some(branch) = row.branch.as_deref_mut() {
+                match branch {
+                    machine_code::ResolvedBranchEvidence::Jump(jump) => {
+                        jump.source_block = remap_block(jump.source_block);
+                        jump.target_block = remap_block(jump.target_block);
+                    }
+                    machine_code::ResolvedBranchEvidence::Conditional(cond) => {
+                        cond.source_block = remap_block(cond.source_block);
+                        cond.when_taken_block = remap_block(cond.when_taken_block);
+                        cond.when_fallthrough_block = remap_block(cond.when_fallthrough_block);
+                    }
+                }
+            }
+        }
+    }
+    assert!(before.functions[0].blocks.is_sorted_by_key(|b| b.block));
+    let forms =
+        [
+            machine_code::EncodedControlIndex::new(&control_rows(&before.functions, physical()))
+                .unwrap(),
+        ];
+    let mut result = before.clone();
+    let budget = sweep_budget();
+    let usage = crate::jump_threading::thread(&mut result.functions, &forms, budget).unwrap();
+    assert_eq!(usage.commits, 2);
+    encoding_admission::layout::jump_threading::validate(&before, &result, &forms, budget, usage)
+        .unwrap();
+
+    // Missing target block on the forwarding path must fail closed with MissingTargetBlock.
+    let missing = SelectedBlockId(999);
+    let mut broken = before;
+    let Some(machine_code::ResolvedBranchEvidence::Jump(jump)) = broken.functions[0].blocks[0]
+        .instructions[0]
+        .branch
+        .as_deref_mut()
+    else {
+        unreachable!()
+    };
+    jump.target_block = missing;
+    assert_eq!(
+        crate::jump_threading::thread(&mut broken.functions, &forms, budget),
+        Err(OptimizedX86BranchRelaxationError::MissingTargetBlock(
+            missing
+        ))
+    );
+}

@@ -16,6 +16,21 @@ enum Destination {
     End(SelectedBlockId, u64),
 }
 
+#[derive(Clone, Copy)]
+enum BlockIndex<'a> {
+    Direct(&'a [machine_code::ResolvedSelectedBlockLayout]),
+    Sorted(&'a [(SelectedBlockId, usize)]),
+}
+
+impl BlockIndex<'_> {
+    fn lookup(self, block: SelectedBlockId) -> Option<usize> {
+        match self {
+            Self::Direct(blocks) => lookup_sorted_block(blocks, block),
+            Self::Sorted(indices) => lookup_block_index(indices, block),
+        }
+    }
+}
+
 fn fill_block_indices(
     function: &ResolvedSelectedFunctionLayout,
     indices: &mut Vec<(SelectedBlockId, usize)>,
@@ -47,7 +62,7 @@ fn lookup_block_index(
 
 fn destinations(
     function: &ResolvedSelectedFunctionLayout,
-    indices: &[(SelectedBlockId, usize)],
+    block_index: BlockIndex<'_>,
     result: &mut Vec<Destination>,
     path: &mut Vec<usize>,
 ) -> Result<(), Error> {
@@ -62,7 +77,8 @@ fn destinations(
             {
                 any_forward = true;
                 Destination::Forward(
-                    lookup_block_index(indices, jump.target_block)
+                    block_index
+                        .lookup(jump.target_block)
                         .ok_or(Error::MissingTargetBlock(jump.target_block))?,
                 )
             }
@@ -136,11 +152,16 @@ pub(super) fn thread(
     let mut exits = Vec::new();
     let mut path = Vec::new();
     for (function, forms) in functions.iter_mut().zip(controls) {
+        let blocks_sorted = function.blocks.is_sorted_by_key(|block| block.block);
+        if !blocks_sorted {
+            fill_block_indices(function, &mut indices);
+        }
         if !has_forwarding_block(function) {
-            let blocks_sorted = function.blocks.is_sorted_by_key(|block| block.block);
-            if !blocks_sorted {
-                fill_block_indices(function, &mut indices);
-            }
+            let block_index = if blocks_sorted {
+                BlockIndex::Direct(&function.blocks)
+            } else {
+                BlockIndex::Sorted(&indices)
+            };
             for row in function.blocks.iter().flat_map(|b| &b.instructions) {
                 let Some(branch) = row.branch.as_deref() else {
                     continue;
@@ -154,85 +175,101 @@ pub(super) fn thread(
                     ResolvedBranchEvidence::Jump(j) => j.target_block,
                     ResolvedBranchEvidence::Conditional(c) => c.when_taken_block,
                 };
-                let found = if blocks_sorted {
-                    lookup_sorted_block(&function.blocks, target).is_some()
-                } else {
-                    lookup_block_index(&indices, target).is_some()
-                };
-                if !found {
+                if block_index.lookup(target).is_none() {
                     return Err(Error::MissingTargetBlock(target));
                 }
             }
             continue;
         }
-        fill_block_indices(function, &mut indices);
-        destinations(function, &indices, &mut exits, &mut path)?;
-        for row in function.blocks.iter_mut().flat_map(|b| &mut b.instructions) {
-            let Some(branch) = row.branch.as_deref_mut() else {
-                continue;
-            };
-            charge(
-                &mut usage.rule_evaluations,
-                budget.rule_evaluations(),
-                Axis::RuleEvaluations,
-            )?;
-            let elided_jump =
-                row.bytes.is_empty() && matches!(branch, ResolvedBranchEvidence::Jump(_));
-            let (target, offset, displacement) = match branch {
-                ResolvedBranchEvidence::Jump(j) => (
-                    &mut j.target_block,
-                    &mut j.target_offset,
-                    &mut j.byte_displacement,
-                ),
-                ResolvedBranchEvidence::Conditional(c) => (
-                    &mut c.when_taken_block,
-                    &mut c.when_taken_offset,
-                    &mut c.byte_displacement,
-                ),
-            };
-            let index =
-                lookup_block_index(&indices, *target).ok_or(Error::MissingTargetBlock(*target))?;
-            // Baseline layout may have elided a jump into a relay. Threading
-            // preserves widths, so this edge has no displacement to patch.
-            if elided_jump {
-                if *offset != row.offset || *displacement != 0 {
-                    return Err(Error::MalformedBranch(row.instruction));
+        let block_index = if blocks_sorted {
+            BlockIndex::Direct(&function.blocks)
+        } else {
+            BlockIndex::Sorted(&indices)
+        };
+        destinations(function, block_index, &mut exits, &mut path)?;
+        for block_idx in 0..function.blocks.len() {
+            for row_idx in 0..function.blocks[block_idx].instructions.len() {
+                let target_id = {
+                    let row = &function.blocks[block_idx].instructions[row_idx];
+                    let Some(branch) = row.branch.as_deref() else {
+                        continue;
+                    };
+                    match branch {
+                        ResolvedBranchEvidence::Jump(j) => j.target_block,
+                        ResolvedBranchEvidence::Conditional(c) => c.when_taken_block,
+                    }
+                };
+                charge(
+                    &mut usage.rule_evaluations,
+                    budget.rule_evaluations(),
+                    Axis::RuleEvaluations,
+                )?;
+                let index = if blocks_sorted {
+                    lookup_sorted_block(&function.blocks, target_id)
+                } else {
+                    lookup_block_index(&indices, target_id)
                 }
-                continue;
+                .ok_or(Error::MissingTargetBlock(target_id))?;
+                let row = &mut function.blocks[block_idx].instructions[row_idx];
+                let Some(branch) = row.branch.as_deref_mut() else {
+                    return Err(Error::MalformedBranch(row.instruction));
+                };
+                let elided_jump =
+                    row.bytes.is_empty() && matches!(branch, ResolvedBranchEvidence::Jump(_));
+                let (target, offset, displacement) = match branch {
+                    ResolvedBranchEvidence::Jump(j) => (
+                        &mut j.target_block,
+                        &mut j.target_offset,
+                        &mut j.byte_displacement,
+                    ),
+                    ResolvedBranchEvidence::Conditional(c) => (
+                        &mut c.when_taken_block,
+                        &mut c.when_taken_offset,
+                        &mut c.byte_displacement,
+                    ),
+                };
+                // Baseline layout may have elided a jump into a relay. Threading
+                // preserves widths, so this edge has no displacement to patch.
+                if elided_jump {
+                    if *offset != row.offset || *displacement != 0 {
+                        return Err(Error::MalformedBranch(row.instruction));
+                    }
+                    continue;
+                }
+                let Destination::End(end, end_offset) = exits[index] else {
+                    continue;
+                };
+                if *target == end {
+                    continue;
+                }
+                let form = forms
+                    .get(row.instruction)
+                    .and_then(|forms| forms.matching(row.alternative, row.bytes.len()))
+                    .ok_or(Error::MalformedBranch(row.instruction))?;
+                let delta = i64::try_from(i128::from(end_offset) - i128::from(row.offset))
+                    .map_err(|_| Error::OffsetOverflow)?;
+                if !form
+                    .reaches(delta)
+                    .map_err(|_| Error::MalformedBranch(row.instruction))?
+                {
+                    continue;
+                }
+                charge(&mut usage.candidates, budget.candidates(), Axis::Candidates)?;
+                charge(
+                    &mut usage.validation_steps,
+                    budget.validation_steps(),
+                    Axis::ValidationSteps,
+                )?;
+                charge(&mut usage.commits, budget.commits(), Axis::Commits)?;
+                row.bytes = form
+                    .patch(delta)
+                    .map_err(|_| Error::MalformedBranch(row.instruction))?;
+                *target = end;
+                *offset = end_offset;
+                *displacement = delta
+                    .checked_sub(i64::from(form.reference_offset))
+                    .ok_or(Error::OffsetOverflow)?;
             }
-            let Destination::End(end, end_offset) = exits[index] else {
-                continue;
-            };
-            if *target == end {
-                continue;
-            }
-            let form = forms
-                .get(row.instruction)
-                .and_then(|forms| forms.matching(row.alternative, row.bytes.len()))
-                .ok_or(Error::MalformedBranch(row.instruction))?;
-            let delta = i64::try_from(i128::from(end_offset) - i128::from(row.offset))
-                .map_err(|_| Error::OffsetOverflow)?;
-            if !form
-                .reaches(delta)
-                .map_err(|_| Error::MalformedBranch(row.instruction))?
-            {
-                continue;
-            }
-            charge(&mut usage.candidates, budget.candidates(), Axis::Candidates)?;
-            charge(
-                &mut usage.validation_steps,
-                budget.validation_steps(),
-                Axis::ValidationSteps,
-            )?;
-            charge(&mut usage.commits, budget.commits(), Axis::Commits)?;
-            row.bytes = form
-                .patch(delta)
-                .map_err(|_| Error::MalformedBranch(row.instruction))?;
-            *target = end;
-            *offset = end_offset;
-            *displacement = delta
-                .checked_sub(i64::from(form.reference_offset))
-                .ok_or(Error::OffsetOverflow)?;
         }
     }
     Ok(usage)

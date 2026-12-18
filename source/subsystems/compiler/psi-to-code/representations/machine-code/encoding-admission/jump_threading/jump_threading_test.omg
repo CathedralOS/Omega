@@ -5,6 +5,14 @@ public trait JumpThreadingTests {
         crashes? Trap;
 }
 
+public data JumpThreadingTestFn = machine() crashes? Trap;
+
+public machine run_jump_threading_test<const Test: JumpThreadingTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
@@ -355,4 +363,148 @@ public machine test_elided_fallthrough_jump_into_relay()
     let bad_before_3: [|jt|::BranchRow; 1] = [bad_cond];
     let bad_after_3: [|jt|::BranchRow; 1] = [bad_cond];
     assert_true(|jt|::validate_jump_threading(@blocks[..], @exits[..], @bad_before_3[..], @bad_after_3[..]).code == |jt|::ERR_ARTIFACT_MISMATCH);
+}
+
+public machine test_sorted_binary_lookup_and_unsorted_fallback()
+    satisfies JumpThreadingTests::run
+    crashes? Trap
+{
+    // Sparse strictly-increasing block IDs where direct hint misses on every lookup:
+    //   100 -> 300 -> 500 -> 700 (terminal @ 64)
+    //   200 -> 600 -> 200 (cycle)
+    //   400 -> 999 (missing target -> no exit)
+    let sorted_blocks: [|jt|::BlockTrampolineRow; 7] = [
+        |jt|::BlockTrampolineRow {
+            block_id: 100u32,
+            offset: 0u64,
+            is_trampoline: true,
+            trampoline_target_block: 300u32
+        },
+        |jt|::BlockTrampolineRow {
+            block_id: 200u32,
+            offset: 5u64,
+            is_trampoline: true,
+            trampoline_target_block: 600u32
+        },
+        |jt|::BlockTrampolineRow {
+            block_id: 300u32,
+            offset: 10u64,
+            is_trampoline: true,
+            trampoline_target_block: 500u32
+        },
+        |jt|::BlockTrampolineRow {
+            block_id: 400u32,
+            offset: 15u64,
+            is_trampoline: true,
+            trampoline_target_block: 999u32
+        },
+        |jt|::BlockTrampolineRow {
+            block_id: 500u32,
+            offset: 20u64,
+            is_trampoline: true,
+            trampoline_target_block: 700u32
+        },
+        |jt|::BlockTrampolineRow {
+            block_id: 600u32,
+            offset: 25u64,
+            is_trampoline: true,
+            trampoline_target_block: 200u32
+        },
+        |jt|::BlockTrampolineRow {
+            block_id: 700u32,
+            offset: 64u64,
+            is_trampoline: false,
+            trampoline_target_block: 0u32
+        }
+    ];
+    assert_true(|jt|::blocks_sorted_by_id(@sorted_blocks[..], 0u64));
+
+    mutable state_kind: [u8; 8];
+    mutable state_next: [u64; 8];
+    mutable exit_block: [u32; 8];
+    mutable exit_offset: [u64; 8];
+    mutable trail: [u64; 8];
+    mutable exits: [|jt|::TrampolineExit; 8];
+    assert_true(|jt|::resolve_trampoline_exits(
+        @sorted_blocks[..],
+        @mutable state_kind[..],
+        @mutable state_next[..],
+        @mutable exit_block[..],
+        @mutable exit_offset[..],
+        @mutable trail[..],
+        @mutable exits[..]
+    ) == |jt|::OK);
+    assert_true(exits[0].has_exit && exits[0].block_id == 700u32 && exits[0].offset == 64u64);
+    assert_true(!exits[1].has_exit);
+    assert_true(exits[2].has_exit && exits[2].block_id == 700u32 && exits[2].offset == 64u64);
+    assert_true(!exits[3].has_exit);
+    assert_true(exits[4].has_exit && exits[4].block_id == 700u32 && exits[4].offset == 64u64);
+    assert_true(!exits[5].has_exit);
+    assert_true(exits[6].has_exit && exits[6].block_id == 700u32 && exits[6].offset == 64u64);
+
+    // Unsorted permutation must trigger linear fallback and produce identical exits.
+    let unsorted_blocks: [|jt|::BlockTrampolineRow; 4] = [
+        |jt|::BlockTrampolineRow {
+            block_id: 500u32,
+            offset: 20u64,
+            is_trampoline: true,
+            trampoline_target_block: 700u32
+        },
+        |jt|::BlockTrampolineRow {
+            block_id: 100u32,
+            offset: 0u64,
+            is_trampoline: true,
+            trampoline_target_block: 500u32
+        },
+        |jt|::BlockTrampolineRow {
+            block_id: 700u32,
+            offset: 64u64,
+            is_trampoline: false,
+            trampoline_target_block: 0u32
+        },
+        |jt|::BlockTrampolineRow {
+            block_id: 300u32,
+            offset: 10u64,
+            is_trampoline: true,
+            trampoline_target_block: 100u32
+        }
+    ];
+    assert_true(!|jt|::blocks_sorted_by_id(@unsorted_blocks[..], 0u64));
+    assert_true(|jt|::resolve_trampoline_exits(
+        @unsorted_blocks[..],
+        @mutable state_kind[..],
+        @mutable state_next[..],
+        @mutable exit_block[..],
+        @mutable exit_offset[..],
+        @mutable trail[..],
+        @mutable exits[..]
+    ) == |jt|::OK);
+    assert_true(exits[0].has_exit && exits[0].block_id == 700u32 && exits[0].offset == 64u64);
+    assert_true(exits[1].has_exit && exits[1].block_id == 700u32 && exits[1].offset == 64u64);
+    assert_true(exits[2].has_exit && exits[2].block_id == 700u32 && exits[2].offset == 64u64);
+    assert_true(exits[3].has_exit && exits[3].block_id == 700u32 && exits[3].offset == 64u64);
+
+    // Duplicate IDs fail the strict sorted check so linear fallback preserves first-match order.
+    let dup_blocks: [|jt|::BlockTrampolineRow; 2] = [
+        |jt|::BlockTrampolineRow {
+            block_id: 10u32,
+            offset: 0u64,
+            is_trampoline: false,
+            trampoline_target_block: 0u32
+        },
+        |jt|::BlockTrampolineRow {
+            block_id: 10u32,
+            offset: 8u64,
+            is_trampoline: false,
+            trampoline_target_block: 0u32
+        }
+    ];
+    assert_true(!|jt|::blocks_sorted_by_id(@dup_blocks[..], 0u64));
+
+    // Validate redirected branch against the unsorted table too.
+    let before: [|jt|::BranchRow; 1] = [|jt|::BranchRow { instruction_id: 7u32, alternative_key: 0u32, offset: 10u64, byte_len: 5u64, reference_offset: 5u64, branch_kind: |jt|::BRANCH_JUMP, source_block: 300u32, target_block: 100u32, target_offset: 0u64, fallthrough_block: 0u32, fallthrough_offset: 0u64, byte_displacement: -15i64, decoded_target_offset: 0u64, reaches_rel8: true }];
+    let after: [|jt|::BranchRow; 1] = [|jt|::BranchRow { instruction_id: 7u32, alternative_key: 0u32, offset: 10u64, byte_len: 5u64, reference_offset: 5u64, branch_kind: |jt|::BRANCH_JUMP, source_block: 300u32, target_block: 700u32, target_offset: 64u64, fallthrough_block: 0u32, fallthrough_offset: 0u64, byte_displacement: 49i64, decoded_target_offset: 64u64, reaches_rel8: true }];
+    let vr: |jt|::ValidateThreadingResult = |jt|::validate_jump_threading(@unsorted_blocks[..], @exits[..], @before[..], @after[..]);
+    assert_true(vr.code == |jt|::OK);
+    assert_true(vr.usage.commits == 1u64);
 }

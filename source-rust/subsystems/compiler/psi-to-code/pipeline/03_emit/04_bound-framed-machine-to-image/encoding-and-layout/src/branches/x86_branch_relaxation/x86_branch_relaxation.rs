@@ -122,6 +122,21 @@ fn malformed(instruction: SelectedInstructionId) -> OptimizedX86BranchRelaxation
     OptimizedX86BranchRelaxationError::MalformedBranch(instruction)
 }
 
+#[derive(Clone, Copy)]
+enum BlockOffsets<'a> {
+    Direct(&'a [machine_code::ResolvedSelectedBlockLayout]),
+    Sorted(&'a [(SelectedBlockId, u64)]),
+}
+
+impl BlockOffsets<'_> {
+    fn lookup(self, target: SelectedBlockId) -> Result<u64, OptimizedX86BranchRelaxationError> {
+        match self {
+            Self::Direct(blocks) => lookup_sorted_block_offset(blocks, target),
+            Self::Sorted(offsets) => lookup_block_offset(offsets, target),
+        }
+    }
+}
+
 #[cfg(test)]
 fn inspect_production_branch(
     function: &ResolvedSelectedFunctionLayout,
@@ -130,10 +145,15 @@ fn inspect_production_branch(
     controls: &EncodedControlIndex,
 ) -> Result<(X86BranchRelaxationAttemptOutcome, Option<i64>), OptimizedX86BranchRelaxationError> {
     let mut block_offsets = Vec::new();
-    collect_block_offsets(function, &mut block_offsets);
+    let offsets = if function.blocks.is_sorted_by_key(|block| block.block) {
+        BlockOffsets::Direct(&function.blocks)
+    } else {
+        collect_block_offsets(function, &mut block_offsets);
+        BlockOffsets::Sorted(&block_offsets)
+    };
     inspect_production_branch_with_offsets(
         function,
-        &block_offsets,
+        offsets,
         block_index,
         instruction_index,
         controls,
@@ -142,7 +162,7 @@ fn inspect_production_branch(
 
 fn inspect_production_branch_with_offsets(
     function: &ResolvedSelectedFunctionLayout,
-    block_offsets: &[(SelectedBlockId, u64)],
+    block_offsets: BlockOffsets<'_>,
     block_index: usize,
     instruction_index: usize,
     controls: &EncodedControlIndex,
@@ -238,11 +258,11 @@ fn inspect_production_branch_with_offsets(
 }
 
 fn prospective_short_displacement(
-    block_offsets: &[(SelectedBlockId, u64)],
+    block_offsets: BlockOffsets<'_>,
     row: &ResolvedSelectedFormRow,
     target: SelectedBlockId,
 ) -> Result<i64, OptimizedX86BranchRelaxationError> {
-    let target_offset = lookup_block_offset(block_offsets, target)?;
+    let target_offset = block_offsets.lookup(target)?;
     let shifted_target = if target_offset > row.offset {
         target_offset
             .checked_sub(4)
@@ -265,6 +285,21 @@ fn collect_block_offsets(
     if !out.is_sorted_by_key(|row| row.0) {
         out.sort_unstable_by_key(|row| row.0);
     }
+}
+
+fn lookup_sorted_block_offset(
+    blocks: &[machine_code::ResolvedSelectedBlockLayout],
+    target: SelectedBlockId,
+) -> Result<u64, OptimizedX86BranchRelaxationError> {
+    if let Some(block) = blocks.get(target.0 as usize)
+        && block.block == target
+    {
+        return Ok(block.offset);
+    }
+    blocks
+        .binary_search_by_key(&target, |block| block.block)
+        .map(|index| blocks[index].offset)
+        .map_err(|_| OptimizedX86BranchRelaxationError::MissingTargetBlock(target))
 }
 
 fn lookup_block_offset(
@@ -309,7 +344,7 @@ fn relax_branches(
         let previous_bytes = total_bytes(functions)?;
         swept.clear();
         for (function_index, function) in functions.iter().enumerate() {
-            let mut offsets_ready = false;
+            let mut blocks_sorted: Option<bool> = None;
             for (block_index, block) in function.blocks.iter().enumerate() {
                 for (instruction_index, row) in block.instructions.iter().enumerate() {
                     let Some(branch) = row
@@ -319,14 +354,22 @@ fn relax_branches(
                     else {
                         continue;
                     };
-                    if !offsets_ready {
-                        collect_block_offsets(function, &mut block_offsets);
-                        offsets_ready = true;
-                    }
+                    let sorted = *blocks_sorted.get_or_insert_with(|| {
+                        let sorted = function.blocks.is_sorted_by_key(|entry| entry.block);
+                        if !sorted {
+                            collect_block_offsets(function, &mut block_offsets);
+                        }
+                        sorted
+                    });
+                    let offsets = if sorted {
+                        BlockOffsets::Direct(&function.blocks)
+                    } else {
+                        BlockOffsets::Sorted(&block_offsets)
+                    };
                     charge_axis!(usage, budget, rule_evaluations, RuleEvaluations);
                     let (outcome, short_displacement) = inspect_production_branch_with_offsets(
                         &functions[function_index],
-                        &block_offsets,
+                        offsets,
                         block_index,
                         instruction_index,
                         &controls[function_index],
@@ -485,16 +528,42 @@ fn reflow_production_function(
     controls: &EncodedControlIndex,
     offsets: &mut Vec<(SelectedBlockId, u64)>,
 ) -> Result<(), OptimizedX86BranchRelaxationError> {
-    assign_dense_offsets(function, offsets)?;
-    for block in &mut function.blocks {
-        for row in &mut block.instructions {
-            let Some(branch) = row.branch.as_deref_mut() else {
-                continue;
+    enum BranchTargets {
+        Jump(SelectedBlockId),
+        Conditional {
+            taken: SelectedBlockId,
+            fallthrough: SelectedBlockId,
+        },
+    }
+
+    let blocks_sorted = assign_dense_offsets(function, offsets)?;
+    for block_index in 0..function.blocks.len() {
+        for row_index in 0..function.blocks[block_index].instructions.len() {
+            let targets = {
+                let row = &function.blocks[block_index].instructions[row_index];
+                let Some(branch) = row.branch.as_deref() else {
+                    continue;
+                };
+                match branch {
+                    ResolvedBranchEvidence::Jump(jump) => BranchTargets::Jump(jump.target_block),
+                    ResolvedBranchEvidence::Conditional(branch) => BranchTargets::Conditional {
+                        taken: branch.when_taken_block,
+                        fallthrough: branch.when_fallthrough_block,
+                    },
+                }
             };
-            let branch = match branch {
-                ResolvedBranchEvidence::Conditional(branch) => branch,
-                ResolvedBranchEvidence::Jump(jump) => {
-                    let target = lookup_block_offset(offsets, jump.target_block)?;
+            let block_offsets = if blocks_sorted {
+                BlockOffsets::Direct(&function.blocks)
+            } else {
+                BlockOffsets::Sorted(offsets)
+            };
+            match targets {
+                BranchTargets::Jump(target_block) => {
+                    let target = block_offsets.lookup(target_block)?;
+                    let row = &mut function.blocks[block_index].instructions[row_index];
+                    let Some(ResolvedBranchEvidence::Jump(jump)) = row.branch.as_deref_mut() else {
+                        return Err(malformed(row.instruction));
+                    };
                     let end = advance(row.offset, row.bytes.len())?;
                     let displacement = checked_delta(target, end)?;
                     if row.bytes.is_empty() {
@@ -521,28 +590,38 @@ fn reflow_production_function(
                     row.bytes = template
                         .patch(checked_delta(target, row.offset)?)
                         .map_err(|_| malformed(row.instruction))?;
-                    continue;
                 }
-            };
-            rewrite_branch_offsets(
-                branch,
-                row.offset,
-                row.bytes.len(),
-                offsets,
-                row.instruction,
-            )?;
-            let template = controls
-                .get(row.instruction)
-                .and_then(|forms| forms.matching(row.alternative, row.bytes.len()))
-                .ok_or_else(|| malformed(row.instruction))?;
-            if template.footprint.encoded != branch.decoded_effects {
-                return Err(OptimizedX86BranchRelaxationError::BranchEffectsMismatch(
-                    row.instruction,
-                ));
+                BranchTargets::Conditional { taken, fallthrough } => {
+                    let taken_offset = block_offsets.lookup(taken)?;
+                    let fallthrough_offset = block_offsets.lookup(fallthrough)?;
+                    let row = &mut function.blocks[block_index].instructions[row_index];
+                    let Some(ResolvedBranchEvidence::Conditional(branch)) =
+                        row.branch.as_deref_mut()
+                    else {
+                        return Err(malformed(row.instruction));
+                    };
+                    rewrite_branch_offsets(
+                        branch,
+                        row.offset,
+                        row.bytes.len(),
+                        taken_offset,
+                        fallthrough_offset,
+                        row.instruction,
+                    )?;
+                    let template = controls
+                        .get(row.instruction)
+                        .and_then(|forms| forms.matching(row.alternative, row.bytes.len()))
+                        .ok_or_else(|| malformed(row.instruction))?;
+                    if template.footprint.encoded != branch.decoded_effects {
+                        return Err(OptimizedX86BranchRelaxationError::BranchEffectsMismatch(
+                            row.instruction,
+                        ));
+                    }
+                    row.bytes = template
+                        .patch(checked_delta(branch.when_taken_offset, row.offset)?)
+                        .map_err(|_| malformed(row.instruction))?;
+                }
             }
-            row.bytes = template
-                .patch(checked_delta(branch.when_taken_offset, row.offset)?)
-                .map_err(|_| malformed(row.instruction))?;
         }
     }
     Ok(())
@@ -551,13 +630,18 @@ fn reflow_production_function(
 fn assign_dense_offsets(
     function: &mut ResolvedSelectedFunctionLayout,
     offsets: &mut Vec<(SelectedBlockId, u64)>,
-) -> Result<(), OptimizedX86BranchRelaxationError> {
-    offsets.clear();
-    offsets.reserve(function.blocks.len());
+) -> Result<bool, OptimizedX86BranchRelaxationError> {
     let mut offset = 0_u64;
+    let mut blocks_sorted = true;
+    let mut prev_block: Option<SelectedBlockId> = None;
     for block in &mut function.blocks {
+        if let Some(prev) = prev_block
+            && block.block < prev
+        {
+            blocks_sorted = false;
+        }
+        prev_block = Some(block.block);
         block.offset = offset;
-        offsets.push((block.block, offset));
         let start = offset;
         for row in &mut block.instructions {
             row.offset = offset;
@@ -566,21 +650,25 @@ fn assign_dense_offsets(
         block.byte_count = offset - start;
     }
     function.byte_count = offset;
-    if !offsets.is_sorted_by_key(|row| row.0) {
+    if !blocks_sorted {
+        offsets.clear();
+        offsets.reserve(function.blocks.len());
+        for block in &function.blocks {
+            offsets.push((block.block, block.offset));
+        }
         offsets.sort_unstable_by_key(|row| row.0);
     }
-    Ok(())
+    Ok(blocks_sorted)
 }
 
 fn rewrite_branch_offsets(
     branch: &mut ResolvedConditionalBranchEvidence,
     instruction_offset: u64,
     instruction_size: usize,
-    offsets: &[(SelectedBlockId, u64)],
+    taken: u64,
+    fallthrough: u64,
     instruction: SelectedInstructionId,
 ) -> Result<(), OptimizedX86BranchRelaxationError> {
-    let taken = lookup_block_offset(offsets, branch.when_taken_block)?;
-    let fallthrough = lookup_block_offset(offsets, branch.when_fallthrough_block)?;
     let end = advance(instruction_offset, instruction_size)?;
     if fallthrough != end {
         return Err(OptimizedX86BranchRelaxationError::BranchFallthroughMismatch(instruction));

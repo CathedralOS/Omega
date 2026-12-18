@@ -103,12 +103,37 @@ data FindBlockResult [copy] {
     idx: u64;
 }
 
+public machine blocks_sorted_by_id(
+    blocks: @[BlockTrampolineRow],
+    idx: u64
+) -> bool
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match blocks.length <= 1u64 {
+        true -> true,
+        false ->
+            match idx < blocks.length - 1u64 {
+                false -> true,
+                true ->
+                    match blocks[idx].block_id < blocks[idx + 1u64].block_id {
+                        false -> false,
+                        true -> blocks_sorted_by_id(blocks, idx + 1u64)
+                    }
+            }
+    }
+}
+
 machine find_block_by_id_linear(
     blocks: @[BlockTrampolineRow],
     target_id: u32,
     idx: u64
 ) -> FindBlockResult
     requires idx <=
+    blocks.length
+    ensures !result.found || result.idx <
     blocks.length
     terminates by
     blocks.length - idx
@@ -123,19 +148,65 @@ machine find_block_by_id_linear(
     }
 }
 
-machine find_block_by_id(
+machine find_block_by_id_binary(
     blocks: @[BlockTrampolineRow],
-    target_id: u32
-) -> FindBlockResult {
+    target_id: u32,
+    lo: u64,
+    len: u64
+) -> FindBlockResult
+    requires lo <=
+    blocks.length
+    requires len <=
+    blocks.length - lo
+    ensures !result.found || result.idx <
+    blocks.length
+    terminates by len
+{
+    match len == 0u64 {
+        true -> FindBlockResult { found: false, idx: 0u64 },
+        false -> {
+            let half: u64 = len / 2u64;
+            match half < len && half < blocks.length - lo {
+                false -> FindBlockResult { found: false, idx: 0u64 },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur_id: u32 = blocks[mid].block_id;
+                    match cur_id == target_id {
+                        true -> FindBlockResult { found: true, idx: mid },
+                        false ->
+                            match cur_id < target_id {
+                                true -> find_block_by_id_binary(blocks, target_id, mid + 1u64, len - half - 1u64),
+                                false -> find_block_by_id_binary(blocks, target_id, lo, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_block_by_id_with_order(
+    blocks: @[BlockTrampolineRow],
+    target_id: u32,
+    sorted: bool
+) -> FindBlockResult
+    ensures !result.found || result.idx <
+    blocks.length
+{
     let hint: u64 = target_id as u64;
     match hint < blocks.length && blocks[hint].block_id == target_id {
         true -> FindBlockResult { found: true, idx: hint },
-        false -> find_block_by_id_linear(blocks, target_id, 0u64)
+        false ->
+            match sorted {
+                true -> find_block_by_id_binary(blocks, target_id, 0u64, blocks.length),
+                false -> find_block_by_id_linear(blocks, target_id, 0u64)
+            }
     }
 }
 
 machine init_states(
     blocks: @[BlockTrampolineRow],
+    blocks_sorted: bool,
     idx: u64,
     state_kind: @mutable [u8],
     state_next: @mutable [u64],
@@ -165,24 +236,24 @@ machine init_states(
                     state_next[idx] = 0u64;
                     exit_block[idx] = b.block_id;
                     exit_offset[idx] = b.offset;
-                    init_states(blocks, idx + 1u64, state_kind, state_next, exit_block, exit_offset)
+                    init_states(blocks, blocks_sorted, idx + 1u64, state_kind, state_next, exit_block, exit_offset)
                 },
                 true -> {
-                    let f: FindBlockResult = find_block_by_id(blocks, b.trampoline_target_block);
+                    let f: FindBlockResult = find_block_by_id_with_order(blocks, b.trampoline_target_block, blocks_sorted);
                     match f.found {
                         false -> {
                             state_kind[idx] = STATE_CYCLE;
                             state_next[idx] = 0u64;
                             exit_block[idx] = 0u32;
                             exit_offset[idx] = 0u64;
-                            init_states(blocks, idx + 1u64, state_kind, state_next, exit_block, exit_offset)
+                            init_states(blocks, blocks_sorted, idx + 1u64, state_kind, state_next, exit_block, exit_offset)
                         },
                         true -> {
                             state_kind[idx] = STATE_FORWARD;
                             state_next[idx] = f.idx;
                             exit_block[idx] = 0u32;
                             exit_offset[idx] = 0u64;
-                            init_states(blocks, idx + 1u64, state_kind, state_next, exit_block, exit_offset)
+                            init_states(blocks, blocks_sorted, idx + 1u64, state_kind, state_next, exit_block, exit_offset)
                         }
                     }
                 }
@@ -422,7 +493,8 @@ public machine resolve_trampoline_exits(
                     OK
                 },
                 false -> {
-                    init_states(blocks, 0u64, state_kind, state_next, exit_block, exit_offset);
+                    let blocks_sorted: bool = blocks_sorted_by_id(blocks, 0u64);
+                    init_states(blocks, blocks_sorted, 0u64, state_kind, state_next, exit_block, exit_offset);
                     compress_all(n, 0u64, state_kind, @state_next[..], exit_block, exit_offset, trail);
                     finalize_exits(n, 0u64, @state_kind[..], @exit_block[..], @exit_offset[..], out_exits);
                     OK
@@ -525,46 +597,25 @@ public machine check_redirected_row(
     }
 }
 
-machine lookup_exit_linear(
+machine lookup_exit_with_order(
     blocks: @[BlockTrampolineRow],
-    exits: @[TrampolineExit],
-    target_id: u32,
-    idx: u64
-) -> TrampolineExit
-    requires
-    blocks.length <= exits.length
-    requires idx <=
-    blocks.length
-    terminates by
-    blocks.length - idx
-{
-    match idx < blocks.length {
-        false -> empty_exit(),
-        true ->
-            match blocks[idx].block_id == target_id {
-                true -> exits[idx],
-                false -> lookup_exit_linear(blocks, exits, target_id, idx + 1u64)
-            }
-    }
-}
-
-machine lookup_exit(
-    blocks: @[BlockTrampolineRow],
+    blocks_sorted: bool,
     exits: @[TrampolineExit],
     target_id: u32
 ) -> TrampolineExit
     requires
     blocks.length <= exits.length
 {
-    let hint: u64 = target_id as u64;
-    match hint < blocks.length && blocks[hint].block_id == target_id {
-        true -> exits[hint],
-        false -> lookup_exit_linear(blocks, exits, target_id, 0u64)
+    let f: FindBlockResult = find_block_by_id_with_order(blocks, target_id, blocks_sorted);
+    match f.found {
+        true -> exits[f.idx],
+        false -> empty_exit()
     }
 }
 
 machine validate_rows_loop(
     blocks: @[BlockTrampolineRow],
+    blocks_sorted: bool,
     exits: @[TrampolineExit],
     before_rows: @[BranchRow],
     after_rows: @[BranchRow],
@@ -590,7 +641,7 @@ machine validate_rows_loop(
                         true ->
                             match row_unchanged(src, dst) {
                                 false -> ValidateThreadingResult { code: ERR_ARTIFACT_MISMATCH, usage: usage },
-                                true -> validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, usage)
+                                true -> validate_rows_loop(blocks, blocks_sorted, exits, before_rows, after_rows, idx + 1u64, usage)
                             },
                         false -> {
                             let u_eval: WorkUsage = WorkUsage {
@@ -600,12 +651,12 @@ machine validate_rows_loop(
                                 commits: usage.commits,
                                 validation_steps: usage.validation_steps
                             };
-                            let ex: TrampolineExit = lookup_exit(blocks, exits, src.target_block);
+                            let ex: TrampolineExit = lookup_exit_with_order(blocks, blocks_sorted, exits, src.target_block);
                             match !ex.has_exit || ex.block_id == src.target_block {
                                 true ->
                                     match row_unchanged(src, dst) {
                                         false -> ValidateThreadingResult { code: ERR_ARTIFACT_MISMATCH, usage: u_eval },
-                                        true -> validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, u_eval)
+                                        true -> validate_rows_loop(blocks, blocks_sorted, exits, before_rows, after_rows, idx + 1u64, u_eval)
                                     },
                                 false ->
                                     // A baseline fallthrough must keep its original edge and empty encoding (#16170).
@@ -613,7 +664,7 @@ machine validate_rows_loop(
                                         true ->
                                             match !row_unchanged(src, dst) || src.target_offset != src.offset || src.byte_displacement != 0i64 {
                                                 true -> ValidateThreadingResult { code: ERR_ARTIFACT_MISMATCH, usage: u_eval },
-                                                false -> validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, u_eval)
+                                                false -> validate_rows_loop(blocks, blocks_sorted, exits, before_rows, after_rows, idx + 1u64, u_eval)
                                             },
                                         false ->
                                             match src.byte_len == 0u64 {
@@ -623,7 +674,16 @@ machine validate_rows_loop(
                                                         true ->
                                                             match row_unchanged(src, dst) {
                                                                 false -> ValidateThreadingResult { code: ERR_ARTIFACT_MISMATCH, usage: u_eval },
-                                                                true -> validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, u_eval)
+                                                                true ->
+                                                                    validate_rows_loop(
+                                                                        blocks,
+                                                                        blocks_sorted,
+                                                                        exits,
+                                                                        before_rows,
+                                                                        after_rows,
+                                                                        idx + 1u64,
+                                                                        u_eval
+                                                                    )
                                                             },
                                                         false -> {
                                                             let rc: u32 = check_redirected_row(src, dst, ex.block_id, ex.offset);
@@ -637,7 +697,15 @@ machine validate_rows_loop(
                                                                         commits: u_eval.commits + 1u64,
                                                                         validation_steps: u_eval.validation_steps + 1u64
                                                                     };
-                                                                    validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, u_next)
+                                                                    validate_rows_loop(
+                                                                        blocks,
+                                                                        blocks_sorted,
+                                                                        exits,
+                                                                        before_rows,
+                                                                        after_rows,
+                                                                        idx + 1u64,
+                                                                        u_next
+                                                                    )
                                                                 }
                                                             }
                                                         }
@@ -663,9 +731,11 @@ public machine validate_jump_threading(
         true ->
             match before_rows.length == after_rows.length {
                 false -> ValidateThreadingResult { code: ERR_ARTIFACT_MISMATCH, usage: zero_usage() },
-                true ->
+                true -> {
+                    let blocks_sorted: bool = blocks_sorted_by_id(blocks, 0u64);
                     validate_rows_loop(
                         blocks,
+                        blocks_sorted,
                         exits,
                         before_rows,
                         after_rows,
@@ -678,6 +748,7 @@ public machine validate_jump_threading(
                             validation_steps: 0u64
                         }
                     )
+                }
             }
     }
 }

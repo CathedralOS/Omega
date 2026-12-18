@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "encoding_admission_jump_threading" };
-    _ = builder.tests.group::<|jttest|::JumpThreadingTests::run>();
+    _ = builder.tests.group::<|jttest|::JumpThreadingTests::run, |jttest|::run_jump_threading_test>();
 }
