@@ -189,3 +189,180 @@ public machine test_wired_all_opaque_representations_and_root_grants_entrypoints
     let miss_cnt: u64 = |ep|::collect_grant_selected_targets(|grants|::GRANT_SUBJECT_PROVIDER, 99u64, @sels[..], @mutable out);
     require_true(miss_cnt == 0u64);
 }
+
+machine init_carrier_chain_40_loop(
+    nodes: @mutable [|opaque|::CarrierTypeNode],
+    idx: u64
+)
+    requires idx <= 40u64 && nodes.length == 40u64
+    terminates by 40u64 - idx
+{
+    match idx == 40u64 {
+        true -> {},
+        false -> {
+            let is_leaf: bool = idx == 39u64;
+            let next_idx: u64 = match is_leaf {
+                true -> 0u64,
+                false -> idx + 1u64
+            };
+            nodes[idx] = |opaque|::CarrierTypeNode {
+                is_valid: true,
+                node_kind: match is_leaf {
+                    true -> |opaque|::NODE_PRIMITIVE,
+                    false -> |opaque|::NODE_FIXED_ARRAY
+                },
+                domain_is_plain_no_cleanup_no_alias: true,
+                base_type_index: 0u64,
+                fixed_array_has_closed_length: true,
+                element_type_index: next_idx,
+                is_closed_checked_shape: false,
+                has_cleanup_selection: false,
+                multiplicity: |opaque|::MULTIPLICITY_UNRESTRICTED,
+                runtime_child_count: 0u64,
+                runtime_child_indices: [0u64, 0u64, 0u64, 0u64]
+            };
+            init_carrier_chain_40_loop(nodes, idx + 1u64)
+        }
+    }
+}
+
+machine init_24_targets_loop(
+    rows: @mutable [|grants|::ProviderSelectionTargetRow],
+    idx: u64
+)
+    requires idx <= 24u64 && rows.length == 24u64
+    terminates by 24u64 - idx
+{
+    match idx == 24u64 {
+        true -> {},
+        false -> {
+            rows[idx] = |grants|::ProviderSelectionTargetRow {
+                provider_symbol_id: 77u64,
+                has_target: true,
+                target_id: 24u64 - idx
+            };
+            init_24_targets_loop(rows, idx + 1u64)
+        }
+    }
+}
+
+public machine test_inert_carrier_and_root_grants_with_scratch_exceed_legacy_caps()
+    satisfies CompilerDriverOpaqueRepresentationsAndRootGrantsTests::run
+    crashes? Trap
+{
+    // 1. 40-deep inert carrier chain (> MAX_DFS_STACK = 32): succeeds with 48-entry scratch, fails closed on legacy 32-entry wrapper.
+    mutable chain40: [|opaque|::CarrierTypeNode; 40];
+    init_carrier_chain_40_loop(@mutable chain40[..], 0u64);
+    mutable p_nodes: [u64; 48];
+    mutable p_leaving: [bool; 48];
+    mutable active48: [u64; 48];
+    mutable checked48: [u64; 48];
+    require_true(|opaque|::validate_inert_carrier_with_scratch(
+        @chain40[..],
+        0u64,
+        |opaque|::COPY_CHECKED_SEMANTIC,
+        @mutable p_nodes[..],
+        @mutable p_leaving[..],
+        @mutable active48[..],
+        @mutable checked48[..],
+        512u64
+    ) == |opaque|::CARRIER_OK);
+    require_true(|opaque|::validate_inert_carrier(@chain40[..], 0u64, |opaque|::COPY_CHECKED_SEMANTIC) == |opaque|::CARRIER_CAPACITY_EXCEEDED);
+
+    // Fail-closed: record with 2 children where child 1 is linear MUST return CARRIER_CAPACITY_EXCEEDED (not CARRIER_OK) when pending stack only fits 2 slots.
+    let overflow_rec: [|opaque|::CarrierTypeNode; 3] = [
+        |opaque|::CarrierTypeNode {
+            is_valid: true,
+            node_kind: |opaque|::NODE_DATA_RECORD,
+            domain_is_plain_no_cleanup_no_alias: true,
+            base_type_index: 0u64,
+            fixed_array_has_closed_length: false,
+            element_type_index: 0u64,
+            is_closed_checked_shape: true,
+            has_cleanup_selection: false,
+            multiplicity: |opaque|::MULTIPLICITY_UNRESTRICTED,
+            runtime_child_count: 2u64,
+            runtime_child_indices: [1u64, 2u64, 0u64, 0u64]
+        },
+        |opaque|::CarrierTypeNode {
+            is_valid: true,
+            node_kind: |opaque|::NODE_PRIMITIVE,
+            domain_is_plain_no_cleanup_no_alias: true,
+            base_type_index: 0u64,
+            fixed_array_has_closed_length: false,
+            element_type_index: 0u64,
+            is_closed_checked_shape: false,
+            has_cleanup_selection: false,
+            multiplicity: |opaque|::MULTIPLICITY_UNRESTRICTED,
+            runtime_child_count: 0u64,
+            runtime_child_indices: [0u64, 0u64, 0u64, 0u64]
+        },
+        |opaque|::CarrierTypeNode {
+            is_valid: true,
+            node_kind: |opaque|::NODE_DATA_RECORD,
+            domain_is_plain_no_cleanup_no_alias: true,
+            base_type_index: 0u64,
+            fixed_array_has_closed_length: false,
+            element_type_index: 0u64,
+            is_closed_checked_shape: true,
+            has_cleanup_selection: false,
+            multiplicity: |opaque|::MULTIPLICITY_LINEAR,
+            runtime_child_count: 0u64,
+            runtime_child_indices: [0u64, 0u64, 0u64, 0u64]
+        }
+    ];
+    mutable tiny_p: [u64; 2];
+    mutable tiny_l: [bool; 2];
+    require_true(|opaque|::validate_inert_carrier_with_scratch(
+        @overflow_rec[..],
+        0u64,
+        |opaque|::COPY_CHECKED_SEMANTIC,
+        @mutable tiny_p[..],
+        @mutable tiny_l[..],
+        @mutable active48[..],
+        @mutable checked48[..],
+        64u64
+    ) == |opaque|::CARRIER_CAPACITY_EXCEEDED);
+    // With sufficient pending scratch (48), the linear child is reached and rejected as CARRIER_FIELD_OWNERSHIP_OR_CLEANUP.
+    require_true(|opaque|::validate_inert_carrier_with_scratch(
+        @overflow_rec[..],
+        0u64,
+        |opaque|::COPY_CHECKED_SEMANTIC,
+        @mutable p_nodes[..],
+        @mutable p_leaving[..],
+        @mutable active48[..],
+        @mutable checked48[..],
+        64u64
+    ) == |opaque|::CARRIER_FIELD_OWNERSHIP_OR_CLEANUP);
+
+    // Fail-closed: record declaring runtime_child_count > MAX_CHILD_FIELDS (5 > 4) must return CARRIER_CAPACITY_EXCEEDED.
+    let too_many_fields: [|opaque|::CarrierTypeNode; 1] = [|opaque|::CarrierTypeNode { is_valid: true, node_kind: |opaque|::NODE_DATA_RECORD, domain_is_plain_no_cleanup_no_alias: true, base_type_index: 0u64, fixed_array_has_closed_length: false, element_type_index: 0u64, is_closed_checked_shape: true, has_cleanup_selection: false, multiplicity: |opaque|::MULTIPLICITY_UNRESTRICTED, runtime_child_count: 5u64, runtime_child_indices: [0u64, 0u64, 0u64, 0u64] }];
+    require_true(|opaque|::validate_inert_carrier_with_scratch(
+        @too_many_fields[..],
+        0u64,
+        |opaque|::COPY_CHECKED_SEMANTIC,
+        @mutable p_nodes[..],
+        @mutable p_leaving[..],
+        @mutable active48[..],
+        @mutable checked48[..],
+        64u64
+    ) == |opaque|::CARRIER_CAPACITY_EXCEEDED);
+
+    // 2. 24 distinct grant targets (> MAX_GRANT_TARGETS = 16): succeeds in sorted order via _into, overflows legacy 16-entry wrapper.
+    mutable rows24: [|grants|::ProviderSelectionTargetRow; 24];
+    init_24_targets_loop(@mutable rows24[..], 0u64);
+    mutable out24: [u64; 24];
+    let res24: |grants|::GrantTargetCollectOutcome = |grants|::collect_grant_selected_targets_into(
+        |grants|::GRANT_SUBJECT_PROVIDER,
+        77u64,
+        @rows24[..],
+        @mutable out24[..]
+    );
+    require_true(!res24.overflowed && res24.count == 24u64 && out24[0u64] == 1u64 && out24[23u64] == 24u64);
+
+    mutable legacy_targets: |grants|::GrantSelectedTargets;
+    let legacy_cnt: u64 = |grants|::collect_grant_selected_targets(|grants|::GRANT_SUBJECT_PROVIDER, 77u64, @rows24[..], @mutable legacy_targets);
+    require_true(legacy_targets.overflowed && legacy_cnt == 16u64);
+    mutable empty_out: [u64; 0];
+    require_true(|grants|::collect_grant_selected_targets_into(|grants|::GRANT_SUBJECT_PROVIDER, 77u64, @rows24[..], @mutable empty_out[..]).overflowed);
+}
