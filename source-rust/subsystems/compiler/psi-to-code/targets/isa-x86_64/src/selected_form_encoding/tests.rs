@@ -4479,3 +4479,78 @@ fn hosted_exit_omits_only_the_edi_identity_copy() {
         assert!(validate("rdi", &redundant).is_err());
     }
 }
+
+#[test]
+fn ieee_float_arithmetic_and_policy_sizes_cover_all_register_banks() {
+    use selected_instructions::MachineSizeKnowledge;
+    let p = phys();
+    let bank_combos: [&[&str]; 4] = [
+        &["rax", "rcx", "rdx", "rsi"],
+        &["r12", "r13", "r14", "r15"],
+        &["rax", "r13", "rdx", "r15"],
+        &["r12", "rcx", "r14", "rsi"],
+    ];
+    let mut mismatches = Vec::new();
+    for form in IeeeFloatArithmeticForm::ALL {
+        let kind = Kind::NearestIeeeFloatArithmetic { form };
+        let key = Key {
+            family: Family::NearestIeeeFloatArithmetic(form),
+            variant: 0,
+        };
+        let declared = target_x86_64::float_sizes::ieee_float_arithmetic_size(form);
+        for combo in bank_combos {
+            let ops = views(p, &combo[..form.operand_count() + 1]);
+            let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+            let actual = enc.bytes().len() as u16;
+            let ok = match declared {
+                MachineSizeKnowledge::ExactBytes(expected) => actual == expected,
+                MachineSizeKnowledge::EncoderResolved {
+                    minimum_bytes,
+                    maximum_bytes,
+                } => actual >= minimum_bytes && maximum_bytes.is_none_or(|max| actual <= max),
+            };
+            if !ok {
+                mismatches.push(format!(
+                    "form={form:?} combo={:?} actual={actual} declared={declared:?}",
+                    &combo[..form.operand_count() + 1]
+                ));
+            }
+        }
+    }
+    for form in FloatResultPolicyForm::ALL {
+        let kind = Kind::FloatResultPolicy { form };
+        let key = Key {
+            family: Family::FloatResultPolicy(form),
+            variant: 0,
+        };
+        let declared = target_x86_64::float_sizes::float_result_policy_size(form);
+        for combo in bank_combos {
+            let ops = views(p, &combo[..form.operand_count() + 1]);
+            let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+            let actual = enc.bytes().len() as u16;
+            let ok = match declared {
+                MachineSizeKnowledge::ExactBytes(expected) => actual == expected,
+                MachineSizeKnowledge::EncoderResolved {
+                    minimum_bytes,
+                    maximum_bytes,
+                } => actual >= minimum_bytes && maximum_bytes.is_none_or(|max| actual <= max),
+            };
+            if !ok {
+                mismatches.push(format!(
+                    "policy={form:?} combo={:?} actual={actual} declared={declared:?}",
+                    &combo[..form.operand_count() + 1]
+                ));
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "x86-64 float size declaration mismatches ({}):
+{}",
+        mismatches.len(),
+        mismatches.join(
+            "
+"
+        )
+    );
+}
