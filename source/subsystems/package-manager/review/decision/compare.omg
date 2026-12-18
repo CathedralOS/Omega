@@ -24,6 +24,7 @@ public const CHANGE_MODIFIED: u8 = 2u8;
 
 public const MAX_MERGE_ROWS: u64 = 32u64;
 public const MAX_BINDINGS: u64 = 32u64;
+public const MAX_UNBOUNDED_MERGE_LEN: u64 = 4294967295u64;
 
 public data PackagePolicyChangeLimits [copy] {
     maximum_packages: u64;
@@ -208,6 +209,11 @@ public data PackagePolicyRowChange [copy] {
     audit_recommended: bool;
 }
 
+public data MergeRowsSliceResult [copy] {
+    len: u64;
+    status: u8;
+}
+
 public data MergeRowsResult [copy] {
     rows: [PackagePolicyRowChange; 32];
     len: u64;
@@ -294,14 +300,9 @@ machine count_row_changes_step(
     ri: u64,
     acc: @mutable CountBytesAcc
 ) -> bool
-    requires baseline.length <= MAX_MERGE_ROWS
-        && candidate.length <= MAX_MERGE_ROWS
-        && li <= baseline.length
-        && ri <= candidate.length
-        && li <= 32u64
-        && ri <= 32u64
+    requires baseline.length <= MAX_UNBOUNDED_MERGE_LEN && candidate.length <= MAX_UNBOUNDED_MERGE_LEN && li <= baseline.length && ri <= candidate.length
     reaches none
-    terminates by 64u64 - li - ri
+    terminates by baseline.length - li + candidate.length - ri
 {
     transition li < baseline.length {
         true -> {
@@ -360,7 +361,7 @@ machine count_row_changes_step(
     }
 }
 
-// Pass 2: emit merged `PackagePolicyRowChange` records.
+// Pass 2: emit merged `PackagePolicyRowChange` records into caller-owned `out`.
 machine emit_row_changes_step(
     baseline: @[AcceptanceRowSummary],
     candidate: @[AcceptanceRowSummary],
@@ -370,18 +371,16 @@ machine emit_row_changes_step(
     candidate_context: u64,
     li: u64,
     ri: u64,
-    out: @mutable [PackagePolicyRowChange; 32],
+    out: @mutable [PackagePolicyRowChange],
     w: u64
-) -> u64
-    requires baseline.length <= MAX_MERGE_ROWS
-        && candidate.length <= MAX_MERGE_ROWS
+) -> MergeRowsSliceResult
+    requires baseline.length <= MAX_UNBOUNDED_MERGE_LEN
+        && candidate.length <= MAX_UNBOUNDED_MERGE_LEN
         && li <= baseline.length
         && ri <= candidate.length
-        && li <= 32u64
-        && ri <= 32u64
-        && w <= MAX_MERGE_ROWS
+        && w <= out.length
     reaches none
-    terminates by 64u64 - li - ri
+    terminates by baseline.length - li + candidate.length - ri
 {
     transition li < baseline.length {
         true -> {
@@ -392,10 +391,8 @@ machine emit_row_changes_step(
                     let cmp: i8 = row_key_cmp(b, c);
                     transition cmp < 0i8 {
                         true -> {
-                            transition w < MAX_MERGE_ROWS {
-                                false -> {
-                                    MAX_MERGE_ROWS + 1u64
-                                },
+                            transition w < out.length {
+                                false -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                                 true -> {
                                     out[w] = PackagePolicyRowChange {
                                         change_kind: CHANGE_REMOVED,
@@ -427,10 +424,8 @@ machine emit_row_changes_step(
                         _ -> {
                             transition cmp > 0i8 {
                                 true -> {
-                                    transition w < MAX_MERGE_ROWS {
-                                        false -> {
-                                            MAX_MERGE_ROWS + 1u64
-                                        },
+                                    transition w < out.length {
+                                        false -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                                         true -> {
                                             let req: bool = match existing_package {
                                                 true -> c.update_requires_decision,
@@ -479,10 +474,8 @@ machine emit_row_changes_step(
                                                 w
                                             ),
                                         _ -> {
-                                            transition w < MAX_MERGE_ROWS {
-                                                false -> {
-                                                    MAX_MERGE_ROWS + 1u64
-                                                },
+                                            transition w < out.length {
+                                                false -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                                                 true -> {
                                                     let req: bool = match existing_package {
                                                         true -> b.update_requires_decision || c.update_requires_decision,
@@ -522,10 +515,8 @@ machine emit_row_changes_step(
                     }
                 },
                 _ -> {
-                    transition w < MAX_MERGE_ROWS {
-                        false -> {
-                            MAX_MERGE_ROWS + 1u64
-                        },
+                    transition w < out.length {
+                        false -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                         true -> {
                             let b: AcceptanceRowSummary = baseline[li];
                             out[w] = PackagePolicyRowChange {
@@ -560,10 +551,8 @@ machine emit_row_changes_step(
         _ -> {
             transition ri < candidate.length {
                 true -> {
-                    transition w < MAX_MERGE_ROWS {
-                        false -> {
-                            MAX_MERGE_ROWS + 1u64
-                        },
+                    transition w < out.length {
+                        false -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                         true -> {
                             let c: AcceptanceRowSummary = candidate[ri];
                             let req: bool = match existing_package {
@@ -597,7 +586,53 @@ machine emit_row_changes_step(
                         }
                     }
                 },
-                _ -> w
+                _ -> MergeRowsSliceResult { len: w, status: COMPARE_OK }
+            }
+        }
+    }
+}
+
+// Unbounded slice-backed acceptance row merge. Fails closed with `COMPARE_ERR_ALLOCATION_FAILED`
+// if `out` cannot hold every emitted change or input lengths exceed `MAX_UNBOUNDED_MERGE_LEN`.
+public machine merge_acceptance_rows_into(
+    baseline: @[AcceptanceRowSummary],
+    candidate: @[AcceptanceRowSummary],
+    existing_package: bool,
+    has_baseline_context: bool,
+    baseline_context: u64,
+    has_candidate_context: bool,
+    candidate_context: u64,
+    budget: @mutable ChangeBudget,
+    out: @mutable [PackagePolicyRowChange]
+) -> MergeRowsSliceResult
+    reaches none
+{
+    transition baseline.length > MAX_UNBOUNDED_MERGE_LEN || candidate.length > MAX_UNBOUNDED_MERGE_LEN {
+        true -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
+        _ -> {
+            let occurrence_changed: bool = has_baseline_context != has_candidate_context || (has_baseline_context && baseline_context != candidate_context);
+            mutable acc: CountBytesAcc = CountBytesAcc { count: 0u64, bytes: 0u64 };
+            transition !count_row_changes_step(baseline, candidate, occurrence_changed, 0u64, 0u64, @mutable acc) {
+                true -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
+                _ -> {
+                    let st: u8 = budget_charge_changed(budget, acc.count, acc.bytes);
+                    transition st != COMPARE_OK {
+                        true -> MergeRowsSliceResult { len: 0u64, status: st },
+                        _ ->
+                            emit_row_changes_step(
+                                baseline,
+                                candidate,
+                                existing_package,
+                                occurrence_changed,
+                                baseline_context,
+                                candidate_context,
+                                0u64,
+                                0u64,
+                                out,
+                                0u64
+                            )
+                    }
+                }
             }
         }
     }
@@ -619,35 +654,18 @@ public machine merge_acceptance_rows(
     transition baseline.length > MAX_MERGE_ROWS || candidate.length > MAX_MERGE_ROWS {
         true -> MergeRowsResult { rows: out, len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
         _ -> {
-            let occurrence_changed: bool = has_baseline_context != has_candidate_context || (has_baseline_context && baseline_context != candidate_context);
-            mutable acc: CountBytesAcc = CountBytesAcc { count: 0u64, bytes: 0u64 };
-            transition !count_row_changes_step(baseline, candidate, occurrence_changed, 0u64, 0u64, @mutable acc) {
-                true -> MergeRowsResult { rows: out, len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
-                _ -> {
-                    let st: u8 = budget_charge_changed(budget, acc.count, acc.bytes);
-                    transition st != COMPARE_OK {
-                        true -> MergeRowsResult { rows: out, len: 0u64, status: st },
-                        _ -> {
-                            let written: u64 = emit_row_changes_step(
-                                baseline,
-                                candidate,
-                                existing_package,
-                                occurrence_changed,
-                                baseline_context,
-                                candidate_context,
-                                0u64,
-                                0u64,
-                                @mutable out,
-                                0u64
-                            );
-                            transition written > MAX_MERGE_ROWS {
-                                true -> MergeRowsResult { rows: out, len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
-                                _ -> MergeRowsResult { rows: out, len: written, status: COMPARE_OK }
-                            }
-                        }
-                    }
-                }
-            }
+            let slice_res: MergeRowsSliceResult = merge_acceptance_rows_into(
+                baseline,
+                candidate,
+                existing_package,
+                has_baseline_context,
+                baseline_context,
+                has_candidate_context,
+                candidate_context,
+                budget,
+                @mutable out[..]
+            );
+            MergeRowsResult { rows: out, len: slice_res.len, status: slice_res.status }
         }
     }
 }
@@ -666,6 +684,11 @@ public data SourceReplacement [copy] {
     alias_id: u64;
     baseline_key: u64;
     candidate_key: u64;
+}
+
+public data ReplacementsSliceResult [copy] {
+    len: u64;
+    status: u8;
 }
 
 public data ReplacementsResult [copy] {
@@ -718,15 +741,9 @@ machine count_binding_replacements(
     ni: u64,
     acc: u64
 ) -> u64
-    requires old_b.length <= MAX_BINDINGS
-        && new_b.length <= MAX_BINDINGS
-        && oi <= old_b.length
-        && ni <= new_b.length
-        && oi <= 32u64
-        && ni <= 32u64
-        && acc <= 1u64 + oi
+    requires old_b.length <= MAX_UNBOUNDED_MERGE_LEN && new_b.length <= MAX_UNBOUNDED_MERGE_LEN && oi <= old_b.length && ni <= new_b.length && acc <= 1u64 + oi
     reaches none
-    terminates by 64u64 - oi - ni
+    terminates by old_b.length - oi + new_b.length - ni
 {
     transition oi < old_b.length && ni < new_b.length {
         false -> acc,
@@ -756,15 +773,15 @@ machine emit_binding_replacements(
     new_b: @[BindingSelection],
     oi: u64,
     ni: u64,
-    out: @mutable [SourceReplacement; 32],
+    out: @mutable [SourceReplacement],
     w: u64
-) -> u64
-    requires old_b.length <= MAX_BINDINGS && new_b.length <= MAX_BINDINGS && oi <= old_b.length && ni <= new_b.length && w <= MAX_BINDINGS
+) -> ReplacementsSliceResult
+    requires old_b.length <= MAX_UNBOUNDED_MERGE_LEN && new_b.length <= MAX_UNBOUNDED_MERGE_LEN && oi <= old_b.length && ni <= new_b.length && w <= out.length
     reaches none
-    terminates by 64u64 - oi - ni
+    terminates by old_b.length - oi + new_b.length - ni
 {
     transition oi < old_b.length && ni < new_b.length {
-        false -> w,
+        false -> ReplacementsSliceResult { len: w, status: COMPARE_OK },
         true -> {
             let prev: BindingSelection = old_b[oi];
             let curr: BindingSelection = new_b[ni];
@@ -778,10 +795,8 @@ machine emit_binding_replacements(
                             transition prev.selected_key != curr.selected_key {
                                 false -> emit_binding_replacements(old_b, new_b, oi + 1u64, ni + 1u64, out, w),
                                 true -> {
-                                    transition w < MAX_BINDINGS {
-                                        false -> {
-                                            MAX_BINDINGS + 1u64
-                                        },
+                                    transition w < out.length {
+                                        false -> ReplacementsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                                         true -> {
                                             out[w] = SourceReplacement {
                                                 is_root: false,
@@ -795,6 +810,62 @@ machine emit_binding_replacements(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded slice-backed version of `replacements.rs::compare`: detects root replacement
+// plus shared `(requester, purpose, alias)` binding replacements in canonical order.
+public machine compare_source_replacements_into(
+    has_baseline: bool,
+    old_root: u64,
+    new_root: u64,
+    old_bindings: @[BindingSelection],
+    new_bindings: @[BindingSelection],
+    budget: @mutable ChangeBudget,
+    out: @mutable [SourceReplacement]
+) -> ReplacementsSliceResult
+    reaches none
+{
+    transition !has_baseline {
+        true -> ReplacementsSliceResult { len: 0u64, status: COMPARE_OK },
+        _ -> {
+            transition old_bindings.length > MAX_UNBOUNDED_MERGE_LEN || new_bindings.length > MAX_UNBOUNDED_MERGE_LEN {
+                true -> ReplacementsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
+                _ -> {
+                    let root_changed: bool = old_root != new_root;
+                    let init_count: u64 = match root_changed {
+                        true -> 1u64,
+                        _ -> 0u64
+                    };
+                    let total_count: u64 = count_binding_replacements(old_bindings, new_bindings, 0u64, 0u64, init_count);
+                    let st: u8 = budget_charge_source_replacements(budget, total_count);
+                    transition st != COMPARE_OK {
+                        true -> ReplacementsSliceResult { len: 0u64, status: st },
+                        _ -> {
+                            transition root_changed {
+                                true -> {
+                                    transition out.length > 0u64 {
+                                        false -> ReplacementsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
+                                        true -> {
+                                            out[0u64] = SourceReplacement {
+                                                is_root: true,
+                                                requester: 0u64,
+                                                purpose: 0u8,
+                                                alias_id: 0u64,
+                                                baseline_key: old_root,
+                                                candidate_key: new_root
+                                            };
+                                            emit_binding_replacements(old_bindings, new_bindings, 0u64, 0u64, out, 1u64)
+                                        }
+                                    }
+                                },
+                                false -> emit_binding_replacements(old_bindings, new_bindings, 0u64, 0u64, out, 0u64)
                             }
                         }
                     }
@@ -827,41 +898,16 @@ public machine compare_source_replacements(
                         status: COMPARE_ERR_ALLOCATION_FAILED
                     },
                 _ -> {
-                    let root_changed: bool = old_root != new_root;
-                    let init_count: u64 = match root_changed {
-                        true -> 1u64,
-                        _ -> 0u64
-                    };
-                    let total_count: u64 = count_binding_replacements(old_bindings, new_bindings, 0u64, 0u64, init_count);
-                    let st: u8 = budget_charge_source_replacements(budget, total_count);
-                    transition st != COMPARE_OK {
-                        true -> ReplacementsResult { items: items, len: 0u64, status: st },
-                        _ -> {
-                            let start_w: u64 = match root_changed {
-                                true -> {
-                                    items[0u64] = SourceReplacement {
-                                        is_root: true,
-                                        requester: 0u64,
-                                        purpose: 0u8,
-                                        alias_id: 0u64,
-                                        baseline_key: old_root,
-                                        candidate_key: new_root
-                                    };
-                                    1u64
-                                },
-                                _ -> 0u64
-                            };
-                            let written: u64 = emit_binding_replacements(old_bindings, new_bindings, 0u64, 0u64, @mutable items, start_w);
-                            transition written > MAX_BINDINGS {
-                                true -> ReplacementsResult {
-                                        items: items,
-                                        len: 0u64,
-                                        status: COMPARE_ERR_ALLOCATION_FAILED
-                                    },
-                                _ -> ReplacementsResult { items: items, len: written, status: COMPARE_OK }
-                            }
-                        }
-                    }
+                    let slice_res: ReplacementsSliceResult = compare_source_replacements_into(
+                        true,
+                        old_root,
+                        new_root,
+                        old_bindings,
+                        new_bindings,
+                        budget,
+                        @mutable items[..]
+                    );
+                    ReplacementsResult { items: items, len: slice_res.len, status: slice_res.status }
                 }
             }
         }

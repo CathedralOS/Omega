@@ -188,3 +188,66 @@ public machine dec_extract_dependency_path_into(
 {
     |pth|::extract_dependency_path_into(root_idx, pkg_count, parents, edges, target_idx, budget, steps_out)
 }
+
+public machine dec_resolve_package_policy_decisions_into(
+    changes_fingerprint: [u8; 32],
+    subjects_in: @[|dec|::PackagePolicyChangeSubjectSpec],
+    comparison: [u8; 32],
+    decisions_in: @[|dec|::PackagePolicyDecision],
+    sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
+    out_decisions: @mutable [|dec|::PackagePolicyDecision]
+) -> |dec|::PackagePolicySliceResolution
+    reaches none
+{
+    |dec|::resolve_package_policy_decisions_into(changes_fingerprint, subjects_in, comparison, decisions_in, sorted_subjects, out_decisions)
+}
+
+public machine dec_all_decisions_accepted(
+    error: u8,
+    decisions: @[|dec|::PackagePolicyDecision],
+    decisions_len: u64
+) -> bool
+    reaches none
+{
+    |dec|::all_decisions_accepted(error, decisions, decisions_len)
+}
+
+public machine dec_merge_acceptance_rows_into(
+    baseline: @[|cmp|::AcceptanceRowSummary],
+    candidate: @[|cmp|::AcceptanceRowSummary],
+    existing_package: bool,
+    has_baseline_context: bool,
+    baseline_context: u64,
+    has_candidate_context: bool,
+    candidate_context: u64,
+    budget: @mutable |cmp|::ChangeBudget,
+    out: @mutable [|cmp|::PackagePolicyRowChange]
+) -> |cmp|::MergeRowsSliceResult
+    reaches none
+{
+    |cmp|::merge_acceptance_rows_into(
+        baseline,
+        candidate,
+        existing_package,
+        has_baseline_context,
+        baseline_context,
+        has_candidate_context,
+        candidate_context,
+        budget,
+        out
+    )
+}
+
+public machine dec_compare_source_replacements_into(
+    has_baseline: bool,
+    old_root: u64,
+    new_root: u64,
+    old_bindings: @[|cmp|::BindingSelection],
+    new_bindings: @[|cmp|::BindingSelection],
+    budget: @mutable |cmp|::ChangeBudget,
+    out: @mutable [|cmp|::SourceReplacement]
+) -> |cmp|::ReplacementsSliceResult
+    reaches none
+{
+    |cmp|::compare_source_replacements_into(has_baseline, old_root, new_root, old_bindings, new_bindings, budget, out)
+}
