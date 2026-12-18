@@ -1,5 +1,6 @@
 use emit.omg;
 use core_module.omg;
+use lowering/arithmetic.omg as arith;
 use lowering/atomics_and_memory64.omg as am;
 use components/cabi_realloc.omg as cr;
 use lowering/cfg_stackifier.omg as cfg;
@@ -2997,4 +2998,192 @@ public machine test_wasm_reduction_balanced_and_square(
     require_ok(out_ops[2u64].kind == |am|::OP_I64_MUL && out_ops[3u64].kind == |am|::OP_I64_CONST && out_ops[3u64].imm_u64 == 1u64);
     require_ok(out_ops[4u64].kind == |am|::OP_I64_SHL && out_ops[7u64].kind == |am|::OP_I64_MUL && out_ops[8u64].kind == |am|::OP_I64_ADD);
     require_ok(out_ops[9u64].kind == |am|::OP_LOCAL_SET && out_ops[9u64].imm_u32 == 8u32);
+}
+
+public machine test_wasm_arithmetic_exposure(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    require_ok(|entry|::wasm_is_binary_arithmetic_op(|am|::OP_I64_ADD));
+    require_ok(|entry|::wasm_is_binary_arithmetic_op(|am|::OP_I64_ROTL));
+    require_ok(!|entry|::wasm_is_binary_arithmetic_op(|am|::OP_I64_DIV_U));
+
+    // Verify OP_I64_GE_U encodes canonically as 0x5A.
+    let enc_geu: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I64_GE_U));
+    require_ok(enc_geu.status == |leb|::CODEC_OK && enc_geu.next_cursor == 1u64 && bufs.bytes_buf[0u64] == 0x5Au8);
+
+    mutable ranges: [|ia|::WasmHelperRange; 3] = zero_value::<[|ia|::WasmHelperRange; 3]>();
+    mutable pool: [|am|::WasmOp; 16] = zero_value::<[|am|::WasmOp; 16]>();
+    mutable expr_buf: [|am|::WasmOp; 6] = zero_value::<[|am|::WasmOp; 6]>();
+    mutable out_ops: [|am|::WasmOp; 32] = zero_value::<[|am|::WasmOp; 32]>();
+    require_ok(|ia|::wasm_helper_ranges_init(@mutable ranges[..], 3u64));
+
+    // Pass 1: primitive helper def[2] (wasm func index 3 with imported=1): (i64, i64) -> i64 { local.get 0; local.get 1; i64.shl; return }
+    bufs.ops[0u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    bufs.ops[1u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32);
+    bufs.ops[2u64] = |am|::wasm_op_simple(|am|::OP_I64_SHL);
+    bufs.ops[3u64] = |am|::wasm_op_simple(|am|::OP_RETURN);
+
+    let s_prim: |arith|::ArithmeticSummaryOutcome = |entry|::wasm_summarize_arithmetic_helper(
+        @bufs.ops[..],
+        4u64,
+        4u64,
+        |am|::VALTYPE_I64,
+        |am|::VALTYPE_I64,
+        2u64,
+        |am|::VALTYPE_I64,
+        1u64,
+        @ranges[..],
+        3u64,
+        1u32,
+        @pool[..],
+        0u64,
+        @mutable expr_buf[..]
+    );
+    require_ok(s_prim.ok && s_prim.len == 1u64 && expr_buf[0u64].kind == |am|::OP_I64_SHL);
+    let ins_prim: |ia|::WasmHelperInsertOutcome = |ia|::wasm_helper_ranges_insert(@mutable ranges[..], @mutable pool[..], 0u64, 2u64, @expr_buf[..], s_prim.len);
+    require_ok(ins_prim.ok && ins_prim.next_pool_len == 1u64);
+
+    // Pass 2: caller helper def[1] (wasm func index 2): calls func 3 (i64.shl) + guarded i64.shr_s by constant 36.
+    bufs.ops[0u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 36u64);
+    bufs.ops[1u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 1u32);
+    bufs.ops[2u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    bufs.ops[3u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32);
+    bufs.ops[4u64] = |am|::wasm_op_u32(|am|::OP_CALL, 3u32);
+    bufs.ops[5u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 2u32);
+    bufs.ops[6u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 36u64);
+    bufs.ops[7u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 3u32);
+    bufs.ops[8u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 3u32);
+    bufs.ops[9u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 64u64);
+    bufs.ops[10u64] = |am|::wasm_op_simple(|am|::OP_I64_GE_U);
+    bufs.ops[11u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
+    bufs.ops[12u64] = |am|::wasm_op_simple(|am|::OP_UNREACHABLE);
+    bufs.ops[13u64] = |am|::wasm_op_simple(|am|::OP_END);
+    bufs.ops[14u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 2u32);
+    bufs.ops[15u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 3u32);
+    bufs.ops[16u64] = |am|::wasm_op_simple(|am|::OP_I64_SHR_S);
+    bufs.ops[17u64] = |am|::wasm_op_simple(|am|::OP_RETURN);
+
+    let s_wrap: |arith|::ArithmeticSummaryOutcome = |entry|::wasm_summarize_arithmetic_helper(
+        @bufs.ops[..],
+        18u64,
+        4u64,
+        |am|::VALTYPE_I64,
+        0u8,
+        1u64,
+        |am|::VALTYPE_I64,
+        1u64,
+        @ranges[..],
+        3u64,
+        1u32,
+        @pool[..],
+        ins_prim.next_pool_len,
+        @mutable expr_buf[..]
+    );
+    require_ok(s_wrap.ok && s_wrap.len == 4u64);
+    require_ok(expr_buf[0u64].kind == |am|::OP_I64_CONST && expr_buf[0u64].imm_u64 == 36u64 && expr_buf[1u64].kind == |am|::OP_I64_SHL);
+    require_ok(expr_buf[2u64].kind == |am|::OP_I64_CONST && expr_buf[2u64].imm_u64 == 36u64 && expr_buf[3u64].kind == |am|::OP_I64_SHR_S);
+
+    let ins_wrap: |ia|::WasmHelperInsertOutcome = |ia|::wasm_helper_ranges_insert(
+        @mutable ranges[..],
+        @mutable pool[..],
+        ins_prim.next_pool_len,
+        1u64,
+        @expr_buf[..],
+        s_wrap.len
+    );
+    require_ok(ins_wrap.ok && ins_wrap.next_pool_len == 5u64);
+
+    // Pass 3: rewrite caller def[0]: [local.get 0, call 2, return] -> [local.get 0, i64.const 36, i64.shl, i64.const 36, i64.shr_s, return].
+    bufs.ops[0u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    bufs.ops[1u64] = |am|::wasm_op_u32(|am|::OP_CALL, 2u32);
+    bufs.ops[2u64] = |am|::wasm_op_simple(|am|::OP_RETURN);
+
+    let rw: |arith|::ArithmeticRewriteOutcome = |entry|::wasm_rewrite_arithmetic_calls_into(
+        @bufs.ops[..],
+        3u64,
+        @ranges[..],
+        3u64,
+        1u32,
+        @pool[..],
+        ins_wrap.next_pool_len,
+        @mutable out_ops[..]
+    );
+    require_ok(rw.ok && rw.rewritten && rw.written == 6u64);
+    require_ok(out_ops[0u64].kind == |am|::OP_LOCAL_GET && out_ops[1u64].imm_u64 == 36u64 && out_ops[2u64].kind == |am|::OP_I64_SHL);
+    require_ok(out_ops[3u64].imm_u64 == 36u64 && out_ops[4u64].kind == |am|::OP_I64_SHR_S && out_ops[5u64].kind == |am|::OP_RETURN);
+
+    // Negative twins: reordered arguments, duplicate local read, trapping div_u, out-of-range shift guard (64).
+    bufs.ops[0u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32);
+    bufs.ops[1u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    bufs.ops[2u64] = |am|::wasm_op_simple(|am|::OP_I64_SUB);
+    bufs.ops[3u64] = |am|::wasm_op_simple(|am|::OP_RETURN);
+    require_ok(!|entry|::wasm_summarize_arithmetic_helper(
+        @bufs.ops[..],
+        4u64,
+        4u64,
+        |am|::VALTYPE_I64,
+        |am|::VALTYPE_I64,
+        2u64,
+        |am|::VALTYPE_I64,
+        1u64,
+        @ranges[..],
+        3u64,
+        1u32,
+        @pool[..],
+        ins_wrap.next_pool_len,
+        @mutable expr_buf[..]
+    ).ok);
+
+    bufs.ops[0u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    bufs.ops[1u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    bufs.ops[2u64] = |am|::wasm_op_simple(|am|::OP_I64_ADD);
+    bufs.ops[3u64] = |am|::wasm_op_simple(|am|::OP_RETURN);
+    require_ok(!|entry|::wasm_summarize_arithmetic_helper(
+        @bufs.ops[..],
+        4u64,
+        4u64,
+        |am|::VALTYPE_I64,
+        |am|::VALTYPE_I64,
+        2u64,
+        |am|::VALTYPE_I64,
+        1u64,
+        @ranges[..],
+        3u64,
+        1u32,
+        @pool[..],
+        ins_wrap.next_pool_len,
+        @mutable expr_buf[..]
+    ).ok);
+
+    bufs.ops[0u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 64u64);
+    bufs.ops[1u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 2u32);
+    bufs.ops[2u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 2u32);
+    bufs.ops[3u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 64u64);
+    bufs.ops[4u64] = |am|::wasm_op_simple(|am|::OP_I64_GE_U);
+    bufs.ops[5u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
+    bufs.ops[6u64] = |am|::wasm_op_simple(|am|::OP_UNREACHABLE);
+    bufs.ops[7u64] = |am|::wasm_op_simple(|am|::OP_END);
+    bufs.ops[8u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    bufs.ops[9u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32);
+    bufs.ops[10u64] = |am|::wasm_op_simple(|am|::OP_I64_SHL);
+    bufs.ops[11u64] = |am|::wasm_op_simple(|am|::OP_RETURN);
+    require_ok(!|entry|::wasm_summarize_arithmetic_helper(
+        @bufs.ops[..],
+        12u64,
+        4u64,
+        |am|::VALTYPE_I64,
+        |am|::VALTYPE_I64,
+        2u64,
+        |am|::VALTYPE_I64,
+        1u64,
+        @ranges[..],
+        3u64,
+        1u32,
+        @pool[..],
+        ins_wrap.next_pool_len,
+        @mutable expr_buf[..]
+    ).ok);
 }

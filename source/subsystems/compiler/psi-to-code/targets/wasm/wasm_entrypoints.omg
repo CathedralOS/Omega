@@ -14,6 +14,7 @@ use components/component_validator.omg as cv;
 use components/wit_and_wasi_p2.omg as wit2;
 use components/wit_kebab_and_render.omg as witk;
 use emit.omg as wemit;
+use lowering/arithmetic.omg as arith;
 use lowering/atomics_and_memory64.omg as am;
 use lowering/cfg/graph.omg as cfgg;
 use lowering/cfg/structure.omg as cfgs;
@@ -426,4 +427,63 @@ public machine wasm_lower_reductions_into(
     ensures result.written <= out_ops.length
 {
     |red|::lower_reductions_into(ops, op_count, local_count, shared, read_counts, terms, out_ops)
+}
+
+public machine wasm_is_binary_arithmetic_op(
+    op_kind: u8
+) -> bool {
+    |arith|::is_binary_arithmetic_op(op_kind)
+}
+
+public machine wasm_summarize_arithmetic_helper(
+    ops: @[|am|::WasmOp],
+    op_count: u64,
+    declared_locals: u64,
+    param0_ty: u8,
+    param1_ty: u8,
+    param_count: u64,
+    result_ty: u8,
+    result_count: u64,
+    ranges: @[|intarith|::WasmHelperRange],
+    func_count: u64,
+    imported: u32,
+    pool: @[|am|::WasmOp],
+    pool_len: u64,
+    out_expr: @mutable [|am|::WasmOp]
+) -> |arith|::ArithmeticSummaryOutcome
+    requires op_count <= ops.length && pool_len <= pool.length
+    ensures result.len <= out_expr.length
+{
+    |arith|::summarize_arithmetic_helper(
+        ops,
+        op_count,
+        declared_locals,
+        param0_ty,
+        param1_ty,
+        param_count,
+        result_ty,
+        result_count,
+        ranges,
+        func_count,
+        imported,
+        pool,
+        pool_len,
+        out_expr
+    )
+}
+
+public machine wasm_rewrite_arithmetic_calls_into(
+    ops: @[|am|::WasmOp],
+    op_count: u64,
+    ranges: @[|intarith|::WasmHelperRange],
+    func_count: u64,
+    imported: u32,
+    pool: @[|am|::WasmOp],
+    pool_len: u64,
+    out_ops: @mutable [|am|::WasmOp]
+) -> |arith|::ArithmeticRewriteOutcome
+    requires op_count <= ops.length && pool_len <= pool.length
+    ensures result.written <= out_ops.length
+{
+    |arith|::rewrite_arithmetic_calls_into(ops, op_count, ranges, func_count, imported, pool, pool_len, out_ops)
 }

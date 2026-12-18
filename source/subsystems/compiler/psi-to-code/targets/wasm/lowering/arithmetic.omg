@@ -1,0 +1,768 @@
+// WebAssembly straight-line non-trapping `i64` arithmetic policy helper
+// summarization and call-site exposure over canonical `WasmOp` streams.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/arithmetic.rs`
+// 1:1 with zero heap allocation and proved totality.
+
+use lowering/atomics_and_memory64.omg as am;
+use integer_arithmetic.omg as ia;
+
+public const MAX_ARITH_HELPER_BODY_OPS: u64 = 36u64;
+public const MAX_ARITH_HELPER_LOCALS: u64 = 32u64;
+public const MAX_ARITH_SUMMARY_OPS: u64 = 4u64;
+
+const NODE_NONE: u8 = 255u8;
+const NODE_LEAF: u8 = 1u8;
+const NODE_BINARY: u8 = 2u8;
+const MAX_NODES: u64 = 40u64;
+const MAX_LOCAL_SLOTS: u64 = 34u64;
+
+public data ArithmeticSummaryOutcome [copy] {
+    ok: bool;
+    len: u64;
+}
+
+public data ArithmeticRewriteOutcome [copy] {
+    ok: bool;
+    written: u64;
+    rewritten: bool;
+}
+
+data ExprNode [copy] {
+    kind: u8;
+    op: |am|::WasmOp;
+    left_node: u8;
+    right_node: u8;
+    op_count: u8;
+}
+
+data SimResult [copy] {
+    ok: bool;
+    root_node: u8;
+    node_count: u64;
+}
+
+data FlattenFrame [copy] {
+    node_id: u8;
+    emit_op_only: bool;
+}
+
+data FlattenResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+public machine is_binary_arithmetic_op(
+    op_kind: u8
+) -> bool {
+    match op_kind {
+        |am|::OP_I64_ADD -> true,
+        |am|::OP_I64_SUB -> true,
+        |am|::OP_I64_MUL -> true,
+        |am|::OP_I64_AND -> true,
+        |am|::OP_I64_OR -> true,
+        |am|::OP_I64_XOR -> true,
+        |am|::OP_I64_SHL -> true,
+        |am|::OP_I64_SHR_U -> true,
+        |am|::OP_I64_SHR_S -> true,
+        |am|::OP_I64_ROTL -> true,
+        |am|::OP_I64_ROTR -> true,
+        _ -> false
+    }
+}
+
+machine sat_add_u8(
+    a: u8,
+    b: u8
+) -> u8 {
+    let sum: u64 = (a as u64) + (b as u64);
+    transition sum >= 255u64 {
+        true -> 255u8,
+        false -> sum as u8
+    }
+}
+
+machine init_locals_none(
+    locals: @mutable [u8],
+    idx: u64,
+    count: u64
+)
+    requires count <= locals.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> {},
+        false -> {
+            locals[idx] = NODE_NONE;
+            init_locals_none(locals, idx + 1u64, count)
+        }
+    }
+}
+
+machine is_safe_shift_guard(
+    ops: @[|am|::WasmOp],
+    idx: u64,
+    body_len: u64,
+    local_total: u64,
+    locals: @[u8],
+    nodes: @[ExprNode],
+    node_count: u64
+) -> bool
+    requires body_len <= ops.length && idx <= body_len
+    requires local_total <= locals.length && node_count <= nodes.length
+{
+    transition body_len >= 6u64 {
+        false -> false,
+        true -> {
+            transition idx <= body_len - 6u64 {
+                false -> false,
+                true -> {
+                    let o0: |am|::WasmOp = ops[idx];
+                    let o1: |am|::WasmOp = ops[idx + 1u64];
+                    let o2: |am|::WasmOp = ops[idx + 2u64];
+                    let o3: |am|::WasmOp = ops[idx + 3u64];
+                    let o4: |am|::WasmOp = ops[idx + 4u64];
+                    let o5: |am|::WasmOp = ops[idx + 5u64];
+                    let shape_ok: bool = o0.kind == |am|::OP_LOCAL_GET && o1.kind == |am|::OP_I64_CONST && o1.imm_u64 == 64u64 && o2.kind == |am|::OP_I64_GE_U
+                        && o3.kind == |am|::OP_IF && o3.block_type == |am|::BLOCK_EMPTY && o4.kind == |am|::OP_UNREACHABLE && o5.kind == |am|::OP_END;
+                    transition shape_ok {
+                        false -> false,
+                        true -> {
+                            let loc_idx: u64 = o0.imm_u32 as u64;
+                            transition loc_idx < local_total {
+                                false -> false,
+                                true -> {
+                                    let node_id: u8 = locals[loc_idx];
+                                    let nid_u64: u64 = node_id as u64;
+                                    transition nid_u64 < node_count {
+                                        false -> false,
+                                        true -> {
+                                            let node: ExprNode = nodes[nid_u64];
+                                            node.kind == NODE_LEAF && node.op.kind == |am|::OP_I64_CONST && node.op.imm_u64 < 64u64
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_binary_op(
+    inst: |am|::WasmOp,
+    ranges: @[|ia|::WasmHelperRange],
+    func_count: u64,
+    imported: u32,
+    pool: @[|am|::WasmOp],
+    pool_len: u64
+) -> |am|::WasmOp
+    requires pool_len <= pool.length
+{
+    transition inst.kind == |am|::OP_CALL {
+        false -> inst,
+        true -> {
+            let found: |ia|::WasmHelperLookupOutcome = |ia|::wasm_helper_ranges_lookup(ranges, func_count, imported, inst.imm_u32);
+            transition found.found {
+                false -> |am|::wasm_op_simple(|am|::OP_UNREACHABLE),
+                true -> {
+                    let start: u64 = found.start as u64;
+                    let end: u64 = found.end as u64;
+                    transition start < pool_len {
+                        false -> |am|::wasm_op_simple(|am|::OP_UNREACHABLE),
+                        true -> {
+                            transition end == start + 1u64 {
+                                true -> pool[start],
+                                false -> |am|::wasm_op_simple(|am|::OP_UNREACHABLE)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sim_body_loop(
+    ops: @[|am|::WasmOp],
+    idx: u64,
+    body_len: u64,
+    local_total: u64,
+    ranges: @[|ia|::WasmHelperRange],
+    func_count: u64,
+    imported: u32,
+    pool: @[|am|::WasmOp],
+    pool_len: u64,
+    locals: @mutable [u8],
+    stack: @mutable [u8],
+    sp: u64,
+    nodes: @mutable [ExprNode],
+    node_count: u64
+) -> SimResult
+    requires body_len <= ops.length && idx <= body_len
+    requires local_total <= locals.length && sp <= stack.length
+    requires node_count <= nodes.length && nodes.length <= MAX_NODES
+    requires pool_len <= pool.length
+    ensures result.node_count <= nodes.length
+    terminates by body_len - idx
+{
+    transition idx >= body_len {
+        true -> {
+            transition sp == 1u64 {
+                true -> SimResult { ok: true, root_node: stack[0u64], node_count: node_count },
+                false -> SimResult { ok: false, root_node: NODE_NONE, node_count: node_count }
+            }
+        },
+        false -> {
+            transition is_safe_shift_guard(ops, idx, body_len, local_total, @locals[..], @nodes[..], node_count) {
+                true -> {
+                    transition body_len >= 6u64 {
+                        false -> SimResult { ok: false, root_node: NODE_NONE, node_count: node_count },
+                        true -> {
+                            transition idx <= body_len - 6u64 {
+                                false -> SimResult { ok: false, root_node: NODE_NONE, node_count: node_count },
+                                true ->
+                                    sim_body_loop(
+                                        ops,
+                                        idx + 6u64,
+                                        body_len,
+                                        local_total,
+                                        ranges,
+                                        func_count,
+                                        imported,
+                                        pool,
+                                        pool_len,
+                                        locals,
+                                        stack,
+                                        sp,
+                                        nodes,
+                                        node_count
+                                    )
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let inst: |am|::WasmOp = ops[idx];
+                    transition inst.kind == |am|::OP_LOCAL_GET {
+                        true -> {
+                            let loc_idx: u64 = inst.imm_u32 as u64;
+                            transition loc_idx < local_total {
+                                false -> SimResult { ok: false, root_node: NODE_NONE, node_count: node_count },
+                                true -> {
+                                    let val_node: u8 = locals[loc_idx];
+                                    transition val_node == NODE_NONE || sp >= stack.length {
+                                        true -> SimResult { ok: false, root_node: NODE_NONE, node_count: node_count },
+                                        false -> {
+                                            locals[loc_idx] = NODE_NONE;
+                                            stack[sp] = val_node;
+                                            sim_body_loop(
+                                                ops,
+                                                idx + 1u64,
+                                                body_len,
+                                                local_total,
+                                                ranges,
+                                                func_count,
+                                                imported,
+                                                pool,
+                                                pool_len,
+                                                locals,
+                                                stack,
+                                                sp + 1u64,
+                                                nodes,
+                                                node_count
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition inst.kind == |am|::OP_LOCAL_SET {
+                                true -> {
+                                    let loc_idx: u64 = inst.imm_u32 as u64;
+                                    transition loc_idx < local_total {
+                                        false -> SimResult { ok: false, root_node: NODE_NONE, node_count: node_count },
+                                        true -> {
+                                            transition sp >= 1u64 {
+                                                false -> SimResult { ok: false, root_node: NODE_NONE, node_count: node_count },
+                                                true -> {
+                                                    locals[loc_idx] = stack[sp - 1u64];
+                                                    sim_body_loop(
+                                                        ops,
+                                                        idx + 1u64,
+                                                        body_len,
+                                                        local_total,
+                                                        ranges,
+                                                        func_count,
+                                                        imported,
+                                                        pool,
+                                                        pool_len,
+                                                        locals,
+                                                        stack,
+                                                        sp - 1u64,
+                                                        nodes,
+                                                        node_count
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition inst.kind == |am|::OP_I64_CONST {
+                                        true -> {
+                                            transition node_count < nodes.length && sp < stack.length {
+                                                false -> SimResult { ok: false, root_node: NODE_NONE, node_count: node_count },
+                                                true -> {
+                                                    nodes[node_count] = ExprNode {
+                                                        kind: NODE_LEAF,
+                                                        op: inst,
+                                                        left_node: NODE_NONE,
+                                                        right_node: NODE_NONE,
+                                                        op_count: 1u8
+                                                    };
+                                                    stack[sp] = node_count as u8;
+                                                    sim_body_loop(
+                                                        ops,
+                                                        idx + 1u64,
+                                                        body_len,
+                                                        local_total,
+                                                        ranges,
+                                                        func_count,
+                                                        imported,
+                                                        pool,
+                                                        pool_len,
+                                                        locals,
+                                                        stack,
+                                                        sp + 1u64,
+                                                        nodes,
+                                                        node_count + 1u64
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let resolved: |am|::WasmOp = resolve_binary_op(inst, ranges, func_count, imported, pool, pool_len);
+                                            transition is_binary_arithmetic_op(resolved.kind) {
+                                                false -> SimResult { ok: false, root_node: NODE_NONE, node_count: node_count },
+                                                true -> {
+                                                    transition sp >= 2u64 {
+                                                        false -> SimResult { ok: false, root_node: NODE_NONE, node_count: node_count },
+                                                        true -> {
+                                                            transition node_count < nodes.length {
+                                                                false -> SimResult { ok: false, root_node: NODE_NONE, node_count: node_count },
+                                                                true -> {
+                                                                    let right_id: u8 = stack[sp - 1u64];
+                                                                    let left_id: u8 = stack[sp - 2u64];
+                                                                    let r_u64: u64 = right_id as u64;
+                                                                    let l_u64: u64 = left_id as u64;
+                                                                    transition r_u64 < node_count && l_u64 < node_count {
+                                                                        false -> SimResult { ok: false, root_node: NODE_NONE, node_count: node_count },
+                                                                        true -> {
+                                                                            let combined_len: u8 = sat_add_u8(
+                                                                                sat_add_u8(nodes[l_u64].op_count, nodes[r_u64].op_count),
+                                                                                1u8
+                                                                            );
+                                                                            nodes[node_count] = ExprNode {
+                                                                                kind: NODE_BINARY,
+                                                                                op: resolved,
+                                                                                left_node: left_id,
+                                                                                right_node: right_id,
+                                                                                op_count: combined_len
+                                                                            };
+                                                                            stack[sp - 2u64] = node_count as u8;
+                                                                            sim_body_loop(
+                                                                                ops,
+                                                                                idx + 1u64,
+                                                                                body_len,
+                                                                                local_total,
+                                                                                ranges,
+                                                                                func_count,
+                                                                                imported,
+                                                                                pool,
+                                                                                pool_len,
+                                                                                locals,
+                                                                                stack,
+                                                                                sp - 1u64,
+                                                                                nodes,
+                                                                                node_count + 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine flatten_expr(
+    nodes: @[ExprNode],
+    node_count: u64,
+    root_node: u8,
+    flat_out: @mutable [|am|::WasmOp]
+) -> FlattenResult
+    requires node_count <= nodes.length && flat_out.length >= 6u64
+    ensures result.len <= flat_out.length
+{
+    mutable frames: [FlattenFrame; 16] = zero_value::<[FlattenFrame; 16]>();
+    frames[0u64] = FlattenFrame { node_id: root_node, emit_op_only: false };
+    step(nodes, node_count, @mutable frames[..], 1u64, 24u64, flat_out, 0u64)
+
+    machine step(
+        ns: @[ExprNode],
+        nc: u64,
+        st: @mutable [FlattenFrame],
+        sp: u64,
+        rem: u64,
+        out: @mutable [|am|::WasmOp],
+        written: u64
+    ) -> FlattenResult
+        requires nc <= ns.length && sp <= st.length && written <= out.length
+        ensures result.len <= out.length
+        terminates by rem
+    {
+        transition sp == 0u64 {
+            true -> FlattenResult { ok: true, len: written },
+            false -> {
+                transition rem == 0u64 {
+                    true -> FlattenResult { ok: false, len: written },
+                    false -> {
+                        let top_idx: u64 = sp - 1u64;
+                        let frame: FlattenFrame = st[top_idx];
+                        let nid: u64 = frame.node_id as u64;
+                        transition nid < nc {
+                            false -> FlattenResult { ok: false, len: written },
+                            true -> {
+                                let node: ExprNode = ns[nid];
+                                transition frame.emit_op_only || node.kind == NODE_LEAF {
+                                    true -> {
+                                        transition written < out.length {
+                                            false -> FlattenResult { ok: false, len: written },
+                                            true -> {
+                                                out[written] = node.op;
+                                                step(ns, nc, st, top_idx, rem - 1u64, out, written + 1u64)
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        transition st.length >= 3u64 {
+                                            false -> FlattenResult { ok: false, len: written },
+                                            true -> {
+                                                transition top_idx <= st.length - 3u64 {
+                                                    false -> FlattenResult { ok: false, len: written },
+                                                    true -> {
+                                                        st[top_idx] = FlattenFrame { node_id: frame.node_id, emit_op_only: true };
+                                                        st[top_idx + 1u64] = FlattenFrame { node_id: node.right_node, emit_op_only: false };
+                                                        st[top_idx + 2u64] = FlattenFrame { node_id: node.left_node, emit_op_only: false };
+                                                        step(ns, nc, st, top_idx + 3u64, rem - 1u64, out, written)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_and_copy_summary(
+    flat: @[|am|::WasmOp],
+    flat_len: u64,
+    arity: u64,
+    out_expr: @mutable [|am|::WasmOp]
+) -> ArithmeticSummaryOutcome
+    requires flat_len <= flat.length && (arity == 1u64 || arity == 2u64)
+    ensures result.len <= out_expr.length
+{
+    transition flat_len > arity && flat_len <= arity + MAX_ARITH_SUMMARY_OPS {
+        false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
+        true -> {
+            let suffix_len: u64 = flat_len - arity;
+            transition suffix_len <= out_expr.length {
+                false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
+                true -> {
+                    let p0_ok: bool = flat[0u64].kind == |am|::OP_LOCAL_GET && flat[0u64].imm_u32 == 0u32;
+                    let p1_ok: bool = match arity == 2u64 {
+                        true -> flat[1u64].kind == |am|::OP_LOCAL_GET && flat[1u64].imm_u32 == 1u32,
+                        false -> true
+                    };
+                    transition p0_ok && p1_ok {
+                        false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
+                        true -> {
+                            transition check_and_copy(flat, arity, suffix_len, out_expr, 0u64) {
+                                true -> ArithmeticSummaryOutcome { ok: true, len: suffix_len },
+                                false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_and_copy(
+        src: @[|am|::WasmOp],
+        base: u64,
+        count: u64,
+        dst: @mutable [|am|::WasmOp],
+        offset: u64
+    ) -> bool
+        requires base <= src.length && count <= src.length - base && count <= dst.length && offset <= count
+        terminates by count - offset
+    {
+        transition offset >= count {
+            true -> true,
+            false -> {
+                let op: |am|::WasmOp = src[base + offset];
+                transition op.kind == |am|::OP_LOCAL_GET {
+                    true -> false,
+                    false -> {
+                        dst[offset] = op;
+                        check_and_copy(src, base, count, dst, offset + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine summarize_arithmetic_helper(
+    ops: @[|am|::WasmOp],
+    op_count: u64,
+    declared_locals: u64,
+    param0_ty: u8,
+    param1_ty: u8,
+    param_count: u64,
+    result_ty: u8,
+    result_count: u64,
+    ranges: @[|ia|::WasmHelperRange],
+    func_count: u64,
+    imported: u32,
+    pool: @[|am|::WasmOp],
+    pool_len: u64,
+    out_expr: @mutable [|am|::WasmOp]
+) -> ArithmeticSummaryOutcome
+    requires op_count <= ops.length && pool_len <= pool.length
+    ensures result.len <= out_expr.length
+{
+    let sig_ok: bool = result_count == 1u64 && result_ty == |am|::VALTYPE_I64 && ((param_count == 1u64 && param0_ty == |am|::VALTYPE_I64) || (param_count == 2u64
+        && param0_ty == |am|::VALTYPE_I64 && param1_ty == |am|::VALTYPE_I64));
+    transition param_count == 1u64 || param_count == 2u64 {
+        false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
+        true -> {
+            transition sig_ok && op_count >= 1u64 && op_count <= MAX_ARITH_HELPER_BODY_OPS && declared_locals <= MAX_ARITH_HELPER_LOCALS {
+                false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
+                true -> {
+                    let body_len: u64 = op_count - 1u64;
+                    transition ops[body_len].kind == |am|::OP_RETURN {
+                        false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
+                        true -> {
+                            let local_total: u64 = param_count + declared_locals;
+                            transition local_total <= MAX_LOCAL_SLOTS {
+                                false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
+                                true -> {
+                                    mutable locals: [u8; 34] = zero_value::<[u8; 34]>();
+                                    mutable stack: [u8; 40] = zero_value::<[u8; 40]>();
+                                    mutable nodes: [ExprNode; 40] = zero_value::<[ExprNode; 40]>();
+                                    init_locals_none(@mutable locals[..], 0u64, MAX_LOCAL_SLOTS);
+                                    nodes[0u64] = ExprNode {
+                                        kind: NODE_LEAF,
+                                        op: |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32),
+                                        left_node: NODE_NONE,
+                                        right_node: NODE_NONE,
+                                        op_count: 1u8
+                                    };
+                                    locals[0u64] = 0u8;
+                                    let init_nodes: u64 = match param_count == 2u64 {
+                                        true -> {
+                                            nodes[1u64] = ExprNode {
+                                                kind: NODE_LEAF,
+                                                op: |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32),
+                                                left_node: NODE_NONE,
+                                                right_node: NODE_NONE,
+                                                op_count: 1u8
+                                            };
+                                            locals[1u64] = 1u8;
+                                            2u64
+                                        },
+                                        false -> 1u64
+                                    };
+                                    let sim: SimResult = sim_body_loop(
+                                        ops,
+                                        0u64,
+                                        body_len,
+                                        local_total,
+                                        ranges,
+                                        func_count,
+                                        imported,
+                                        pool,
+                                        pool_len,
+                                        @mutable locals[..],
+                                        @mutable stack[..],
+                                        0u64,
+                                        @mutable nodes[..],
+                                        init_nodes
+                                    );
+                                    transition sim.ok && sim.node_count <= MAX_NODES {
+                                        false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
+                                        true -> {
+                                            mutable flat: [|am|::WasmOp; 6] = zero_value::<[|am|::WasmOp; 6]>();
+                                            let flattened: FlattenResult = flatten_expr(@nodes[..], sim.node_count, sim.root_node, @mutable flat[..]);
+                                            transition flattened.ok {
+                                                false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
+                                                true -> verify_and_copy_summary(@flat[..], flattened.len, param_count, out_expr)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_op(
+    out_ops: @mutable [|am|::WasmOp],
+    state: |am|::EmitStreamResult,
+    op: |am|::WasmOp
+) -> |am|::EmitStreamResult
+    requires state.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition !state.ok {
+        true -> |am|::EmitStreamResult { ok: false, count: state.count },
+        false -> {
+            transition state.count < out_ops.length {
+                false -> |am|::EmitStreamResult { ok: false, count: state.count },
+                true -> {
+                    out_ops[state.count] = op;
+                    |am|::EmitStreamResult { ok: true, count: state.count + 1u64 }
+                }
+            }
+        }
+    }
+}
+
+machine copy_slice(
+    src: @[|am|::WasmOp],
+    start: u64,
+    end: u64,
+    out_ops: @mutable [|am|::WasmOp],
+    state: |am|::EmitStreamResult
+) -> |am|::EmitStreamResult
+    requires start <= end && end <= src.length && state.count <= out_ops.length
+    ensures result.count <= out_ops.length
+    terminates by end - start
+{
+    transition !state.ok {
+        true -> state,
+        false -> {
+            transition start < end {
+                false -> state,
+                true -> {
+                    let next: |am|::EmitStreamResult = push_op(out_ops, state, src[start]);
+                    copy_slice(src, start + 1u64, end, out_ops, next)
+                }
+            }
+        }
+    }
+}
+
+public machine rewrite_arithmetic_calls_into(
+    ops: @[|am|::WasmOp],
+    op_count: u64,
+    ranges: @[|ia|::WasmHelperRange],
+    func_count: u64,
+    imported: u32,
+    pool: @[|am|::WasmOp],
+    pool_len: u64,
+    out_ops: @mutable [|am|::WasmOp]
+) -> ArithmeticRewriteOutcome
+    requires op_count <= ops.length && pool_len <= pool.length
+    ensures result.written <= out_ops.length
+{
+    let init_state: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: 0u64 };
+    step(ops, op_count, ranges, func_count, imported, pool, pool_len, out_ops, 0u64, 0u64, init_state)
+
+    machine step(
+        src: @[|am|::WasmOp],
+        limit: u64,
+        rgs: @[|ia|::WasmHelperRange],
+        fc: u64,
+        imp: u32,
+        pl: @[|am|::WasmOp],
+        pl_len: u64,
+        dst: @mutable [|am|::WasmOp],
+        pos: u64,
+        copied: u64,
+        cur: |am|::EmitStreamResult
+    ) -> ArithmeticRewriteOutcome
+        requires limit <= src.length && pos <= limit && copied <= pos
+        requires pl_len <= pl.length && cur.count <= dst.length
+        ensures result.written <= dst.length
+        terminates by limit - pos
+    {
+        transition !cur.ok {
+            true -> ArithmeticRewriteOutcome { ok: false, written: cur.count, rewritten: copied != 0u64 },
+            false -> {
+                transition pos >= limit {
+                    true -> {
+                        transition copied == 0u64 {
+                            true -> ArithmeticRewriteOutcome { ok: true, written: 0u64, rewritten: false },
+                            false -> {
+                                let tail: |am|::EmitStreamResult = copy_slice(src, copied, limit, dst, cur);
+                                ArithmeticRewriteOutcome { ok: tail.ok, written: tail.count, rewritten: true }
+                            }
+                        }
+                    },
+                    false -> {
+                        let op: |am|::WasmOp = src[pos];
+                        transition op.kind == |am|::OP_CALL {
+                            false -> step(src, limit, rgs, fc, imp, pl, pl_len, dst, pos + 1u64, copied, cur),
+                            true -> {
+                                let found: |ia|::WasmHelperLookupOutcome = |ia|::wasm_helper_ranges_lookup(rgs, fc, imp, op.imm_u32);
+                                transition found.found {
+                                    false -> step(src, limit, rgs, fc, imp, pl, pl_len, dst, pos + 1u64, copied, cur),
+                                    true -> {
+                                        let h_start: u64 = found.start as u64;
+                                        let h_end: u64 = found.end as u64;
+                                        transition h_start <= h_end && h_end <= pl_len {
+                                            false -> step(src, limit, rgs, fc, imp, pl, pl_len, dst, pos + 1u64, copied, cur),
+                                            true -> {
+                                                let s1: |am|::EmitStreamResult = copy_slice(src, copied, pos, dst, cur);
+                                                let s2: |am|::EmitStreamResult = copy_slice(pl, h_start, h_end, dst, s1);
+                                                step(src, limit, rgs, fc, imp, pl, pl_len, dst, pos + 1u64, pos + 1u64, s2)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
