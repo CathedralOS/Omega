@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/src/assembly_returns/assembly_returns.rs` 1:1.
 
 use {backend_target}/target_profile.omg as tp;
-use assembly_versions.omg as av;
+use assembly/assembly_versions.omg as av;
 
 // Hardware entry contract kinds.
 public const HW_ENTRY_NONE: u32 = 0u32;

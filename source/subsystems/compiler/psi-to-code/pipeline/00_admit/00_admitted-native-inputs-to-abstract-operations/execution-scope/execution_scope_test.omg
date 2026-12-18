@@ -2,10 +2,9 @@
 
 use {backend_target}/target_profile.omg as tp;
 use {native_execution_reach}/reach.omg as ner;
-use assembly_versions.omg as av;
-use assembly_returns.omg as ar;
+use assembly/assembly_versions.omg as av;
+use assembly/assembly_returns.omg as ar;
 use execution_scope.omg as es;
-use execution_scope_entrypoints.omg as entry;
 
 public data Trap [copy] {}
 
@@ -763,7 +762,7 @@ public machine test_wired_all_execution_scope_entrypoints(
     let no_ops: [|av|::AsmOpDesc; 0] = [];
     let no_u64: [u64; 0] = [];
     let no_u32: [u32; 0] = [];
-    let bind_res: |ar|::ScalarReturnBindResult = |entry|::execution_scope_bind_scalar_assembly_return(
+    let bind_res: |ar|::ScalarReturnBindResult = |es|::execution_scope_bind_scalar_assembly_return(
         summary,
         0u64,
         @no_blocks[..],
@@ -775,7 +774,7 @@ public machine test_wired_all_execution_scope_entrypoints(
     );
     require_true(bind_res.status == |ar|::ASM_BIND_NONE);
 
-    let ver_res: |av|::DeriveVersionsResult = |entry|::execution_scope_derive_assembly_register_versions(
+    let ver_res: |av|::DeriveVersionsResult = |es|::execution_scope_derive_assembly_register_versions(
         0u64,
         0u32,
         @no_blocks[..],
@@ -787,9 +786,9 @@ public machine test_wired_all_execution_scope_entrypoints(
     );
     require_true(ver_res.status == |av|::VER_ERR_ENTRY_NOT_FIRST);
 
-    require_true(|entry|::execution_scope_target_accepts(0u8, |tp|::ARCH_X86_64));
-    require_true(|entry|::execution_scope_target_accepts(1u8, |tp|::ARCH_X86_64));
-    require_true(!|entry|::execution_scope_target_accepts(2u8, |tp|::ARCH_X86_64));
+    require_true(|es|::execution_scope_target_accepts(0u8, |tp|::ARCH_X86_64));
+    require_true(|es|::execution_scope_target_accepts(1u8, |tp|::ARCH_X86_64));
+    require_true(!|es|::execution_scope_target_accepts(2u8, |tp|::ARCH_X86_64));
 }
 
 machine init_24_edge_bindings_loop(
@@ -956,7 +955,7 @@ public machine test_unbounded_assembly_versions_and_target_reach_into(
     mutable arrived_scratch: [|av|::IncomingBinding; 24];
 
     // Positive: 24 bindings succeed through both `_into` entrypoints.
-    let v_ok: |av|::DeriveVersionsResult = |entry|::execution_scope_derive_assembly_register_versions_into(
+    let v_ok: |av|::DeriveVersionsResult = |es|::execution_scope_derive_assembly_register_versions_into(
         1u64,
         33u32,
         @asm_blocks[..],
@@ -971,7 +970,7 @@ public machine test_unbounded_assembly_versions_and_target_reach_into(
     require_true(v_ok.status == |av|::VER_OK && v_ok.count == 25u64);
     require_true(out_versions[24u64].value_id == 123u64 && out_versions[24u64].immediate_value == 523u64);
 
-    let b_ok: |ar|::ScalarReturnBindResult = |entry|::execution_scope_bind_scalar_assembly_return_into(
+    let b_ok: |ar|::ScalarReturnBindResult = |es|::execution_scope_bind_scalar_assembly_return_into(
         summary,
         0u64,
         @asm_blocks[..],
@@ -986,7 +985,7 @@ public machine test_unbounded_assembly_versions_and_target_reach_into(
     require_true(b_ok.status == |ar|::ASM_BIND_OK && b_ok.result_view == 33u32 && b_ok.version_count == 25u64);
 
     // Negative twins: undersized scratch slice and legacy 16-entry wrapper fail closed.
-    let v_short: |av|::DeriveVersionsResult = |entry|::execution_scope_derive_assembly_register_versions_into(
+    let v_short: |av|::DeriveVersionsResult = |es|::execution_scope_derive_assembly_register_versions_into(
         1u64,
         33u32,
         @asm_blocks[..],
@@ -1000,7 +999,7 @@ public machine test_unbounded_assembly_versions_and_target_reach_into(
     );
     require_true(v_short.status == |av|::VER_ERR_CAPACITY);
 
-    let v_legacy: |av|::DeriveVersionsResult = |entry|::execution_scope_derive_assembly_register_versions(
+    let v_legacy: |av|::DeriveVersionsResult = |es|::execution_scope_derive_assembly_register_versions(
         1u64,
         33u32,
         @asm_blocks[..],
@@ -1033,7 +1032,7 @@ public machine test_unbounded_assembly_versions_and_target_reach_into(
     mutable out_callbacks: [|ner|::ReachedCallback; 70];
     mutable sel_positions: [u64; 16];
 
-    let r_ok: |es|::ScopeDeriveIntoResult = |entry|::execution_scope_derive_target_reach_into(
+    let r_ok: |es|::ScopeDeriveIntoResult = |es|::execution_scope_derive_target_reach_into(
         |tp|::ARCH_X86_64,
         1000u64,
         @empty_u64[..],
@@ -1063,7 +1062,7 @@ public machine test_unbounded_assembly_versions_and_target_reach_into(
     require_true(out_boundaries[0u64] == 1861u64 && out_boundaries[139u64] == 2000u64);
 
     // Negative twins: undersized out_machines slice and legacy ScopeWorkBufs both fail closed.
-    let r_short: |es|::ScopeDeriveIntoResult = |entry|::execution_scope_derive_target_reach_into(
+    let r_short: |es|::ScopeDeriveIntoResult = |es|::execution_scope_derive_target_reach_into(
         |tp|::ARCH_X86_64,
         1000u64,
         @empty_u64[..],
