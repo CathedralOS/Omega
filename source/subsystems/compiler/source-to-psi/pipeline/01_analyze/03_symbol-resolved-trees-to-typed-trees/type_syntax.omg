@@ -876,6 +876,15 @@ machine literal_owner(
     }
 }
 
+machine unspecialized_generic_data(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    receiver: u32
+) -> bool {
+    let data_symbol: u64 = |tside|::type_data_a(@typed.pool, receiver) as u64;
+    |tside|::type_kind(@typed.pool, receiver) == |tside|::TY_KIND_DATA && data_symbol > 0 && data_symbol <= resolved.type_parameters.length && resolved.type_parameters[data_symbol - 1].count > 0
+}
+
 machine push_struct_field_exprs(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -898,7 +907,7 @@ machine push_struct_field_exprs(
         _ -> {
             let init: |exprs|::TableStructLiteralField = tables.expressions.fields[slot];
             let symbol: u32 = literal_field(source, tables, resolved, owner, init);
-            let expected: u32 = match symbol == 0 {
+            let expected: u32 = match symbol == 0 || unspecialized_generic_data(resolved, typed, receiver) {
                 true -> |tside|::TYPE_NONE,
                 false -> field_type(resolved, typed, receiver, symbol)
             };

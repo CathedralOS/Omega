@@ -4000,3 +4000,136 @@ public machine test_account_record_casts_into_dirty_scratch_and_fail_closed()
         @mutable typed
     ));
 }
+
+public machine test_nested_unspecialized_const_generic_constructor_infers_string_length_twins()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "innernamehello";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    |tside|::init_typed_side_table(@mutable typed);
+
+    let inner_name: u32 = |rside|::intern_name(@mutable resolved.names, "Inner");
+    let inner_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, inner_name, true, 0u32, 0u64, 5u64);
+    let len_name: u32 = |rside|::intern_name(@mutable resolved.names, "Length");
+    let inner_len_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, inner_sym, len_name, false, 0u32, 0u64, 5u64);
+    let pair_name: u32 = |rside|::intern_name(@mutable resolved.names, "Pair");
+    let pair_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, inner_sym, pair_name, true, 0u32, 0u64, 5u64);
+    let name_field_id: u32 = |rside|::intern_name(@mutable resolved.names, "name");
+    let name_field_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, pair_sym, name_field_id, false, 0u32, 5u64, 9u64);
+
+    let outer_name: u32 = |rside|::intern_name(@mutable resolved.names, "Outer");
+    let outer_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, outer_name, true, 1u32, 0u64, 5u64);
+    let outer_len_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, outer_sym, len_name, false, 0u32, 0u64, 5u64);
+    let wrap_name: u32 = |rside|::intern_name(@mutable resolved.names, "Wrap");
+    let wrap_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, outer_sym, wrap_name, true, 0u32, 0u64, 5u64);
+    let inner_field_id: u32 = |rside|::intern_name(@mutable resolved.names, "inner");
+    let inner_field_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, wrap_sym, inner_field_id, false, 0u32, 0u64, 5u64);
+
+    let const_name: u32 = |rside|::intern_name(@mutable resolved.names, "wrapped");
+    let const_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, const_name, false, 2u32, 0u64, 5u64);
+
+    match inner_sym > 0u32 && (inner_sym as u64) <= resolved.type_parameters.length && (inner_sym as u64) <= typed.data_parameters.length && outer_sym > 0u32
+            && (outer_sym as u64) <= resolved.type_parameters.length && (outer_sym as u64) <= typed.data_parameters.length && pair_sym > 0u32
+            && (pair_sym as u64) <= typed.variant_owner.length && (pair_sym as u64) <= typed.variant_arity.length && wrap_sym > 0u32 && (wrap_sym as u64) <= typed.variant_owner.length
+            && (wrap_sym as u64) <= typed.variant_arity.length {
+        true -> {
+            resolved.type_parameters[(inner_sym - 1u32) as u64] = make_span(0, 1);
+            resolved.generic_binders[(inner_sym - 1u32) as u64] = |rside|::GenericBinders { plain_types: false, bounded: false, lifetimes: 0u32 };
+            typed.data_parameters[(inner_sym - 1u32) as u64] = |tside|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
+            typed.variant_owner[(pair_sym - 1u32) as u64] = inner_sym;
+            typed.variant_arity[(pair_sym - 1u32) as u64] = 1u32;
+
+            resolved.type_parameters[(outer_sym - 1u32) as u64] = make_span(0, 1);
+            resolved.generic_binders[(outer_sym - 1u32) as u64] = |rside|::GenericBinders { plain_types: false, bounded: false, lifetimes: 0u32 };
+            typed.data_parameters[(outer_sym - 1u32) as u64] = |tside|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
+            typed.variant_owner[(wrap_sym - 1u32) as u64] = outer_sym;
+            typed.variant_arity[(wrap_sym - 1u32) as u64] = 1u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    let inner_data_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, inner_sym, 0u32, 0u32);
+    let outer_data_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, outer_sym, 0u32, 0u32);
+    let outer_len_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, outer_len_sym, 0u32, 0u32);
+    let name_array_ty: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::ConstParameter { symbol: inner_len_sym });
+    let inner_inst_start: u32 = typed.pool.args_count;
+    _ = |tside|::append_type_arg(@mutable typed.pool, outer_len_ty);
+    let inner_of_outer_len_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, inner_sym, inner_inst_start, 1u32);
+    |type_declarations|::set_sym_type(@mutable typed, inner_sym, inner_data_ty);
+    |type_declarations|::set_sym_type(@mutable typed, inner_len_sym, |tside|::TYPE_U64);
+    |type_declarations|::set_sym_type(@mutable typed, pair_sym, inner_data_ty);
+    |type_declarations|::set_sym_type(@mutable typed, name_field_sym, name_array_ty);
+    |type_declarations|::set_sym_type(@mutable typed, outer_sym, outer_data_ty);
+    |type_declarations|::set_sym_type(@mutable typed, outer_len_sym, |tside|::TYPE_U64);
+    |type_declarations|::set_sym_type(@mutable typed, wrap_sym, outer_data_ty);
+    |type_declarations|::set_sym_type(@mutable typed, inner_field_sym, inner_of_outer_len_ty);
+
+    let inner_ident: |ids|::Identifier = |ids|::Identifier {
+        kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+        source_span: |rel|::SyntaxSourceSpan {
+            source_id: 0u64,
+            span: |rel|::SyntaxSpan { start: 0u64, end: 5u64 }
+        },
+        ..
+    };
+    let name_ident: |ids|::Identifier = |ids|::Identifier {
+        kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+        source_span: |rel|::SyntaxSourceSpan {
+            source_id: 0u64,
+            span: |rel|::SyntaxSpan { start: 5u64, end: 9u64 }
+        },
+        ..
+    };
+
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::String { byte_start: 9u32, byte_end: 14u32 };
+    tables.expressions.fields[0] = |exprs|::TableStructLiteralField {
+        name: name_ident,
+        qualifier: |ids|::ident_missing(),
+        value: make_handle(0)
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::StructLiteral {
+        value: |exprs|::TableStructLiteral { fields: make_span(0, 1), .. }
+    };
+    tables.expressions.fields[1] = |exprs|::TableStructLiteralField {
+        name: inner_ident,
+        qualifier: |ids|::ident_missing(),
+        value: make_handle(1)
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::StructLiteral {
+        value: |exprs|::TableStructLiteral { fields: make_span(1, 1), .. }
+    };
+    tables.expressions.field_count = 2u32;
+    tables.expressions.count = 3u64;
+    resolved.expr_syms[1] = pair_sym;
+    resolved.expr_syms[2] = wrap_sym;
+
+    let decl_node: |decl|::ConstSyntax = |decl|::ConstSyntax {
+        is_public: false,
+        name: make_ident(0, 5),
+        initializer: make_handle(2),
+        ..
+    };
+
+    // Positive: unspecialized Outer::Wrap does not leak Outer::Length into Inner::Pair,
+    // so Inner::Pair infers Length = 5 from "hello" and Outer::Wrap infers Outer<5>.
+    |typer|::type_const_declaration(source, @tables, @resolved, decl_node, const_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
+    require_ok(|tside|::type_kind(@typed.pool, typed.expr_types[1]) == |tside|::TY_KIND_GENERIC_INSTANCE);
+    require_ok(|tside|::type_kind(@typed.pool, typed.expr_types[2]) == |tside|::TY_KIND_GENERIC_INSTANCE);
+
+    // Negative twin: replacing the byte string with a boolean must still fail with TYPE_REFUSAL_TYPE_MISMATCH.
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: true };
+    typed.expr_types[0] = |tside|::TYPE_NONE;
+    typed.expr_types[1] = |tside|::TYPE_NONE;
+    typed.expr_types[2] = |tside|::TYPE_NONE;
+    typed.refusal = |tside|::TypeRefusal { .. };
+    |typer|::type_const_declaration(source, @tables, @resolved, decl_node, const_sym, @mutable typed);
+    require_ok(!|tside|::is_ok(@typed) && typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+}
