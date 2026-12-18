@@ -161,3 +161,43 @@ public machine names_dp_check_exact_single_publisher_slice(
 {
     |dp|::dp_check_exact_single_publisher_slice(edges, len, domain, prior_first)
 }
+
+public machine names_ts_insert_slice(
+    rows: @mutable [|ts|::TemplateSubjectRow],
+    len: u64,
+    pool: @[u8],
+    name_start: u32,
+    name_len: u32,
+    subject: |dp|::SymKey
+) -> |ts|::TemplateSubjectInsertResult
+    requires len <= rows.length
+    ensures result.new_len <= rows.length
+    reaches none
+{
+    |ts|::ts_insert_slice(rows, len, pool, name_start, name_len, subject)
+}
+
+public machine names_ts_get_slice(
+    rows: @[|ts|::TemplateSubjectRow],
+    len: u64,
+    pool: @[u8],
+    query: @[u8]
+) -> |ts|::TemplateSubjectLookup
+    requires len <= rows.length
+    reaches none
+{
+    |ts|::ts_get_slice(rows, len, pool, query)
+}
+
+public machine names_ts_finalize_slices(
+    rows: @mutable [|ts|::TemplateSubjectRow],
+    len: u64,
+    pool: @[u8],
+    scratch: @mutable [|ts|::TemplateSubjectRow]
+) -> u64
+    requires len <= rows.length && len <= scratch.length
+    ensures result <= len
+    reaches none
+{
+    |ts|::ts_finalize_slices(rows, len, pool, scratch)
+}
