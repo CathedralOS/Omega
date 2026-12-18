@@ -4,6 +4,67 @@ use crate::object_input::ObjectEmissionInput;
 use machine_code::{PortEffectRecord, SemanticCodeSite};
 use selected_instructions::{MachineAlternativeFamily, MachineAlternativeKey};
 
+enum PortOriginIndex<'a, T> {
+    DirectSorted(&'a [T]),
+    SortedIndex {
+        rows: &'a [T],
+        order: Vec<(semantic_vocabulary::MachineId, usize)>,
+    },
+}
+
+impl<'a, T> PortOriginIndex<'a, T> {
+    fn new(rows: &'a [T], key: fn(&T) -> semantic_vocabulary::MachineId) -> Self {
+        if rows.is_sorted_by_key(key) {
+            Self::DirectSorted(rows)
+        } else {
+            let mut order: Vec<(semantic_vocabulary::MachineId, usize)> = rows
+                .iter()
+                .enumerate()
+                .map(|(origin_index, row)| (key(row), origin_index))
+                .collect();
+            order.sort_unstable();
+            Self::SortedIndex { rows, order }
+        }
+    }
+
+    fn machine_slice(
+        &self,
+        machine: semantic_vocabulary::MachineId,
+        key: fn(&T) -> semantic_vocabulary::MachineId,
+    ) -> PortOriginSlice<'_, 'a, T> {
+        match self {
+            Self::DirectSorted(rows) => {
+                let first = rows.partition_point(|row| key(row) < machine);
+                let count = rows[first..].partition_point(|row| key(row) == machine);
+                PortOriginSlice::Direct(&rows[first..first + count])
+            }
+            Self::SortedIndex { rows, order } => {
+                let first = order.partition_point(|&(row_machine, _)| row_machine < machine);
+                let count =
+                    order[first..].partition_point(|&(row_machine, _)| row_machine == machine);
+                PortOriginSlice::Indexed {
+                    rows,
+                    order: &order[first..first + count],
+                }
+            }
+        }
+    }
+}
+
+enum PortOriginSlice<'idx, 'a, T> {
+    Direct(&'a [T]),
+    Indexed {
+        rows: &'a [T],
+        order: &'idx [(semantic_vocabulary::MachineId, usize)],
+    },
+}
+
+fn port_write_machine(
+    row: &machine_code::function_metadata::PhysicalPortWrite,
+) -> semantic_vocabulary::MachineId {
+    row.machine
+}
+
 pub(super) fn produce(container: &ObjectEmissionInput) -> Result<Vec<ObjectPortEffect>, Error> {
     let origins = container
         .emission_facts()
@@ -40,33 +101,32 @@ pub(super) fn produce(container: &ObjectEmissionInput) -> Result<Vec<ObjectPortE
         }
         return Ok(effects);
     }
-    let mut origin_order: Vec<(semantic_vocabulary::MachineId, usize)> = origins
-        .iter()
-        .enumerate()
-        .map(|(origin_index, row)| (row.machine, origin_index))
-        .collect();
-    if !origin_order.is_sorted() {
-        origin_order.sort_unstable();
-    }
+    let origin_index = PortOriginIndex::new(origins.as_slice(), port_write_machine);
     for placed in &container.text_section().functions {
         let fragment = source::fragments(container)
             .function(placed.machine)
             .ok_or(Error::Mismatch(
                 "port event lost its current function fragment",
             ))?;
-        let first = origin_order.partition_point(|&(machine, _)| machine < placed.machine);
-        let count =
-            origin_order[first..].partition_point(|&(machine, _)| machine == placed.machine);
-        append_function_effects_with_spans(
-            origin_order[first..first + count]
-                .iter()
-                .map(|&(_, origin_index)| &origins[origin_index]),
-            fragment,
-            source::publication_function(container, placed.machine)?,
-            placed.section_offset,
-            &mut spans,
-            &mut effects,
-        )?;
+        let publication = source::publication_function(container, placed.machine)?;
+        match origin_index.machine_slice(placed.machine, port_write_machine) {
+            PortOriginSlice::Direct(slice) => append_function_effects_with_spans(
+                slice.iter(),
+                fragment,
+                publication,
+                placed.section_offset,
+                &mut spans,
+                &mut effects,
+            )?,
+            PortOriginSlice::Indexed { rows, order } => append_function_effects_with_spans(
+                order.iter().map(|&(_, origin_index)| &rows[origin_index]),
+                fragment,
+                publication,
+                placed.section_offset,
+                &mut spans,
+                &mut effects,
+            )?,
+        }
     }
     Ok(effects)
 }
@@ -173,3 +233,73 @@ fn append_function_effects_with_spans<'input, 'frag>(
 
 #[cfg(test)]
 mod current_event_tests;
+
+#[cfg(test)]
+mod port_origin_index_tests {
+    use super::*;
+    use semantic_vocabulary::MachineId;
+
+    fn m(id: u64) -> MachineId {
+        MachineId::new(id).expect("nonzero machine id")
+    }
+
+    fn row_machine(row: &(MachineId, u32)) -> MachineId {
+        row.0
+    }
+
+    fn collect_values(slice: PortOriginSlice<'_, '_, (MachineId, u32)>) -> Vec<u32> {
+        match slice {
+            PortOriginSlice::Direct(rows) => rows.iter().map(|row| row.1).collect(),
+            PortOriginSlice::Indexed { rows, order } => {
+                order.iter().map(|&(_, idx)| rows[idx].1).collect()
+            }
+        }
+    }
+
+    #[test]
+    fn direct_sorted_and_indexed_modes_preserve_machine_slices_and_order() {
+        let sorted = vec![(m(2), 20), (m(5), 50), (m(5), 51), (m(5), 52), (m(9), 90)];
+        let direct = PortOriginIndex::new(&sorted, row_machine);
+        assert!(matches!(direct, PortOriginIndex::DirectSorted(_)));
+        assert_eq!(
+            collect_values(direct.machine_slice(m(1), row_machine)),
+            Vec::<u32>::new()
+        );
+        assert_eq!(
+            collect_values(direct.machine_slice(m(2), row_machine)),
+            vec![20]
+        );
+        assert_eq!(
+            collect_values(direct.machine_slice(m(5), row_machine)),
+            vec![50, 51, 52]
+        );
+        assert_eq!(
+            collect_values(direct.machine_slice(m(9), row_machine)),
+            vec![90]
+        );
+        assert_eq!(
+            collect_values(direct.machine_slice(m(12), row_machine)),
+            Vec::<u32>::new()
+        );
+
+        let unsorted = vec![(m(5), 50), (m(9), 90), (m(5), 51), (m(2), 20), (m(5), 52)];
+        let indexed = PortOriginIndex::new(&unsorted, row_machine);
+        assert!(matches!(indexed, PortOriginIndex::SortedIndex { .. }));
+        assert_eq!(
+            collect_values(indexed.machine_slice(m(1), row_machine)),
+            Vec::<u32>::new()
+        );
+        assert_eq!(
+            collect_values(indexed.machine_slice(m(2), row_machine)),
+            vec![20]
+        );
+        assert_eq!(
+            collect_values(indexed.machine_slice(m(5), row_machine)),
+            vec![50, 51, 52]
+        );
+        assert_eq!(
+            collect_values(indexed.machine_slice(m(9), row_machine)),
+            vec![90]
+        );
+    }
+}

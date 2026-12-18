@@ -532,3 +532,105 @@ public machine validate_native_code_layout_selections(
             }
     }
 }
+
+public data OriginRange [copy] {
+    start: u64;
+    count: u64;
+}
+
+// Returns true when `machine_ids` is sorted in non-decreasing order so
+// `find_machine_origin_range_soa` can slice per-machine port origins in O(log N).
+public machine port_origins_sorted(
+    machine_ids: @[u64]
+) -> bool {
+    match machine_ids.length <= 1u64 {
+        true -> true,
+        false -> scan_sorted(machine_ids, 1u64)
+    }
+
+    machine scan_sorted(
+        machine_ids: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= machine_ids.length
+        terminates by machine_ids.length - idx
+    {
+        transition idx < machine_ids.length {
+            false -> true,
+            true ->
+                match machine_ids[idx - 1u64] <= machine_ids[idx] {
+                    false -> false,
+                    true -> scan_sorted(machine_ids, idx + 1u64)
+                }
+        }
+    }
+}
+
+// Dense SoA O(log N) per-machine range query over a sorted `machine_ids` column,
+// mirroring `port_effects.rs::PortOriginIndex::machine_slice`.
+public machine find_machine_origin_range_soa(
+    machine_ids: @[u64],
+    target_machine: u64
+) -> OriginRange
+    ensures result.start <= machine_ids.length && result.count <= machine_ids.length - result.start
+{
+    let first: u64 = lower_bound(machine_ids, 0u64, machine_ids.length, target_machine);
+    let end: u64 = upper_bound(machine_ids, first, machine_ids.length - first, target_machine);
+    OriginRange { start: first, count: end - first }
+
+    machine lower_bound(
+        machine_ids: @[u64],
+        lo: u64,
+        len: u64,
+        target: u64
+    ) -> u64
+        requires lo <= machine_ids.length && len <= machine_ids.length - lo
+        ensures result <= machine_ids.length
+        terminates by len
+    {
+        transition len == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = len / 2u64;
+                match half < len && half < machine_ids.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match machine_ids[mid] < target {
+                            true -> lower_bound(machine_ids, mid + 1u64, len - half - 1u64, target),
+                            false -> lower_bound(machine_ids, lo, half, target)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine upper_bound(
+        machine_ids: @[u64],
+        lo: u64,
+        len: u64,
+        target: u64
+    ) -> u64
+        requires lo <= machine_ids.length && len <= machine_ids.length - lo
+        ensures result >= lo && result <= machine_ids.length
+        terminates by len
+    {
+        transition len == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = len / 2u64;
+                match half < len && half < machine_ids.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match machine_ids[mid] <= target {
+                            true -> upper_bound(machine_ids, mid + 1u64, len - half - 1u64, target),
+                            false -> upper_bound(machine_ids, lo, half, target)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

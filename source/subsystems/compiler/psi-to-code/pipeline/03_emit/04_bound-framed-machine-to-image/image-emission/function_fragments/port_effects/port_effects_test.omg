@@ -5,6 +5,14 @@ public trait PortEffectsTests {
         crashes? Trap;
 }
 
+public data PortEffectsTestFn = machine() crashes? Trap;
+
+public machine run_port_effects_test<const Test: PortEffectsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
@@ -179,4 +187,32 @@ public machine test_native_code_layout_selections()
 
     let no_layout_rows: [|pe|::ImageAddressRow; 1] = [|pe|::ImageAddressRow { is_native_code_layout: false, address_id: 1u64 }];
     assert_true(|pe|::validate_native_code_layout_selections(@no_layout_rows[..], false, @empty_pool[..], 0u64, 64u64, 64u64, false) == |pe|::STATUS_OK);
+}
+
+public machine test_port_origin_range_soa()
+    satisfies PortEffectsTests::run
+    crashes? Trap
+{
+    let empty: [u64; 0] = [];
+    assert_true(|pe|::port_origins_sorted(@empty[..]));
+    let r_empty: |pe|::OriginRange = |pe|::find_machine_origin_range_soa(@empty[..], 5u64);
+    assert_true(r_empty.start == 0u64 && r_empty.count == 0u64);
+
+    let sorted: [u64; 5] = [2u64, 5u64, 5u64, 5u64, 9u64];
+    assert_true(|pe|::port_origins_sorted(@sorted[..]));
+    let r_before: |pe|::OriginRange = |pe|::find_machine_origin_range_soa(@sorted[..], 1u64);
+    let r_first: |pe|::OriginRange = |pe|::find_machine_origin_range_soa(@sorted[..], 2u64);
+    let r_mid: |pe|::OriginRange = |pe|::find_machine_origin_range_soa(@sorted[..], 5u64);
+    let r_gap: |pe|::OriginRange = |pe|::find_machine_origin_range_soa(@sorted[..], 7u64);
+    let r_last: |pe|::OriginRange = |pe|::find_machine_origin_range_soa(@sorted[..], 9u64);
+    let r_after: |pe|::OriginRange = |pe|::find_machine_origin_range_soa(@sorted[..], 12u64);
+    assert_true(r_before.start == 0u64 && r_before.count == 0u64);
+    assert_true(r_first.start == 0u64 && r_first.count == 1u64);
+    assert_true(r_mid.start == 1u64 && r_mid.count == 3u64);
+    assert_true(r_gap.start == 4u64 && r_gap.count == 0u64);
+    assert_true(r_last.start == 4u64 && r_last.count == 1u64);
+    assert_true(r_after.start == 5u64 && r_after.count == 0u64);
+
+    let unsorted: [u64; 3] = [5u64, 2u64, 9u64];
+    assert_true(!|pe|::port_origins_sorted(@unsorted[..]));
 }
