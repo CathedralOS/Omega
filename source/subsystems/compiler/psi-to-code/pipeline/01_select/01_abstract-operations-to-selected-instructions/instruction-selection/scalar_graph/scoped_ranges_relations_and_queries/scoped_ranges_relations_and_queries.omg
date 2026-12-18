@@ -573,10 +573,15 @@ public machine empty_order_search_frame(
     }
 }
 
-data GuardWorkItem [copy] {
+public data GuardWorkItem [copy] {
     condition_value_id: u32;
     expected_value: bool;
     depth: u64;
+}
+
+public machine empty_guard_work_item(
+) -> GuardWorkItem {
+    GuardWorkItem { condition_value_id: 0u32, expected_value: false, depth: 0u64 }
 }
 
 machine find_condition_definition_index(
@@ -598,43 +603,36 @@ machine find_condition_definition_index(
     }
 }
 
-machine refine_order_with_guard(
+machine refine_order_with_guard_slice(
     conditions: @[ConditionDefinition],
+    work_stack: @mutable [GuardWorkItem],
+    max_guard_depth: u64,
     root_condition_value_id: u32,
     root_expected_value: bool,
     source_left_value_id: u32,
     source_right_value_id: u32,
     initial_order: ValueOrder
-) -> ValueOrder {
-    let empty_item: GuardWorkItem = GuardWorkItem { condition_value_id: 0u32, expected_value: false, depth: 0u64 };
-    mutable work_stack: [GuardWorkItem; 16] = [
-        empty_item,
-        empty_item,
-        empty_item,
-        empty_item,
-        empty_item,
-        empty_item,
-        empty_item,
-        empty_item,
-        empty_item,
-        empty_item,
-        empty_item,
-        empty_item,
-        empty_item,
-        empty_item,
-        empty_item,
-        empty_item
-    ];
-    work_stack[0u64] = GuardWorkItem {
-        condition_value_id: root_condition_value_id,
-        expected_value: root_expected_value,
-        depth: 0u64
-    };
-    drain_guard_stack(conditions, @mutable work_stack[..], 1u64, source_left_value_id, source_right_value_id, initial_order, 64u64)
+) -> ValueOrder
+    requires work_stack.length <= 1048576u64
+    requires max_guard_depth <= 1048576u64
+{
+    transition work_stack.length == 0u64 {
+        true -> initial_order,
+        false -> {
+            work_stack[0u64] = GuardWorkItem {
+                condition_value_id: root_condition_value_id,
+                expected_value: root_expected_value,
+                depth: 0u64
+            };
+            let step_budget: u64 = work_stack.length * 4u64;
+            drain_guard_stack(conditions, work_stack, max_guard_depth, 1u64, source_left_value_id, source_right_value_id, initial_order, step_budget)
+        }
+    }
 
     machine drain_guard_stack(
         conditions: @[ConditionDefinition],
         work_stack: @mutable [GuardWorkItem],
+        max_guard_depth: u64,
         stack_length: u64,
         source_left_value_id: u32,
         source_right_value_id: u32,
@@ -642,6 +640,7 @@ machine refine_order_with_guard(
         remaining_steps: u64
     ) -> ValueOrder
         requires stack_length <= work_stack.length
+        requires max_guard_depth <= 1048576u64
         terminates by remaining_steps
     {
         transition remaining_steps > 0u64 {
@@ -652,11 +651,12 @@ machine refine_order_with_guard(
                     true -> {
                         let top_index: u64 = stack_length - 1u64;
                         let item: GuardWorkItem = work_stack[top_index];
-                        transition item.depth > 8u64 {
+                        transition item.depth > max_guard_depth {
                             true ->
                                 drain_guard_stack(
                                     conditions,
                                     work_stack,
+                                    max_guard_depth,
                                     top_index,
                                     source_left_value_id,
                                     source_right_value_id,
@@ -670,6 +670,7 @@ machine refine_order_with_guard(
                                         drain_guard_stack(
                                             conditions,
                                             work_stack,
+                                            max_guard_depth,
                                             top_index,
                                             source_left_value_id,
                                             source_right_value_id,
@@ -696,6 +697,7 @@ machine refine_order_with_guard(
                                                 drain_guard_stack(
                                                     conditions,
                                                     work_stack,
+                                                    max_guard_depth,
                                                     top_index,
                                                     source_left_value_id,
                                                     source_right_value_id,
@@ -712,6 +714,7 @@ machine refine_order_with_guard(
                                                 drain_guard_stack(
                                                     conditions,
                                                     work_stack,
+                                                    max_guard_depth,
                                                     top_index + 1u64,
                                                     source_left_value_id,
                                                     source_right_value_id,
@@ -725,6 +728,7 @@ machine refine_order_with_guard(
                                                         drain_guard_stack(
                                                             conditions,
                                                             work_stack,
+                                                            max_guard_depth,
                                                             top_index,
                                                             source_left_value_id,
                                                             source_right_value_id,
@@ -742,6 +746,7 @@ machine refine_order_with_guard(
                                                                 drain_guard_stack(
                                                                     conditions,
                                                                     work_stack,
+                                                                    max_guard_depth,
                                                                     top_index + 1u64,
                                                                     source_left_value_id,
                                                                     source_right_value_id,
@@ -757,6 +762,7 @@ machine refine_order_with_guard(
                                                                 drain_guard_stack(
                                                                     conditions,
                                                                     work_stack,
+                                                                    max_guard_depth,
                                                                     top_index + 2u64,
                                                                     source_left_value_id,
                                                                     source_right_value_id,
@@ -773,6 +779,7 @@ machine refine_order_with_guard(
                                                         drain_guard_stack(
                                                             conditions,
                                                             work_stack,
+                                                            max_guard_depth,
                                                             top_index,
                                                             source_left_value_id,
                                                             source_right_value_id,
@@ -790,6 +797,7 @@ machine refine_order_with_guard(
                                                                 drain_guard_stack(
                                                                     conditions,
                                                                     work_stack,
+                                                                    max_guard_depth,
                                                                     top_index + 1u64,
                                                                     source_left_value_id,
                                                                     source_right_value_id,
@@ -805,6 +813,7 @@ machine refine_order_with_guard(
                                                                 drain_guard_stack(
                                                                     conditions,
                                                                     work_stack,
+                                                                    max_guard_depth,
                                                                     top_index + 2u64,
                                                                     source_left_value_id,
                                                                     source_right_value_id,
@@ -925,9 +934,10 @@ machine lookup_binding_checked(
     }
 }
 
-// Mirrors `ComparisonFacts::possible_order` in `relations.rs` with an explicit
-// DFS frame stack and work-budget termination (default budget = 32).
-public machine resolve_possible_order(
+// Caller-owned unbounded scratch variant of `ComparisonFacts::possible_order`,
+// lifting the 16-item guard work-stack ceiling, 8-level guard depth cap, and
+// 256-budget limit.
+public machine resolve_possible_order_with_guard_scratch(
     entry_block_index: u32,
     loop_headers: @[bool],
     block_incoming_spans: @[BlockIncomingSpan],
@@ -936,13 +946,17 @@ public machine resolve_possible_order(
     conditions: @[ConditionDefinition],
     contracts: @[ParameterOrderContract],
     frame_stack: @mutable [OrderSearchFrame],
+    guard_work_stack: @mutable [GuardWorkItem],
+    max_guard_depth: u64,
     block_index: u32,
     left_value_id: u32,
     right_value_id: u32,
     remaining_budget: u64
 ) -> PossibleOrderResult
-    requires remaining_budget <= 256u64
+    requires remaining_budget <= 1048576u64
     requires frame_stack.length > remaining_budget
+    requires guard_work_stack.length <= 1048576u64
+    requires max_guard_depth <= 1048576u64
 {
     let root_check: ImmediateOrderCheck = check_immediate_block_order(
         entry_block_index,
@@ -981,6 +995,8 @@ public machine resolve_possible_order(
                 conditions,
                 contracts,
                 frame_stack,
+                guard_work_stack,
+                max_guard_depth,
                 1u64,
                 false,
                 value_order_any(),
@@ -999,6 +1015,8 @@ public machine resolve_possible_order(
         conditions: @[ConditionDefinition],
         contracts: @[ParameterOrderContract],
         frame_stack: @mutable [OrderSearchFrame],
+        guard_work_stack: @mutable [GuardWorkItem],
+        max_guard_depth: u64,
         stack_length: u64,
         has_child_result: bool,
         child_result_order: ValueOrder,
@@ -1006,7 +1024,9 @@ public machine resolve_possible_order(
         remaining_steps: u64
     ) -> PossibleOrderResult
         requires stack_length <= frame_stack.length
-        requires remaining_budget <= 256u64
+        requires remaining_budget <= 1048576u64
+        requires guard_work_stack.length <= 1048576u64
+        requires max_guard_depth <= 1048576u64
         terminates by remaining_steps
     {
         transition remaining_steps > 0u64 {
@@ -1025,8 +1045,10 @@ public machine resolve_possible_order(
                                 let refined_path: ValueOrder = match frame.pending_has_guard {
                                     false -> child_result_order,
                                     true ->
-                                        refine_order_with_guard(
+                                        refine_order_with_guard_slice(
                                             conditions,
+                                            guard_work_stack,
+                                            max_guard_depth,
                                             frame.pending_guard_condition_value_id,
                                             frame.pending_guard_expected_value,
                                             frame.pending_source_left_value_id,
@@ -1049,6 +1071,8 @@ public machine resolve_possible_order(
                                             conditions,
                                             contracts,
                                             frame_stack,
+                                            guard_work_stack,
+                                            max_guard_depth,
                                             top_index,
                                             true,
                                             frame.entry_order,
@@ -1079,6 +1103,8 @@ public machine resolve_possible_order(
                                             conditions,
                                             contracts,
                                             frame_stack,
+                                            guard_work_stack,
+                                            max_guard_depth,
                                             stack_length,
                                             false,
                                             value_order_any(),
@@ -1105,6 +1131,8 @@ public machine resolve_possible_order(
                                             conditions,
                                             contracts,
                                             frame_stack,
+                                            guard_work_stack,
+                                            max_guard_depth,
                                             top_index,
                                             true,
                                             completed_order,
@@ -1128,6 +1156,8 @@ public machine resolve_possible_order(
                                                     conditions,
                                                     contracts,
                                                     frame_stack,
+                                                    guard_work_stack,
+                                                    max_guard_depth,
                                                     top_index,
                                                     true,
                                                     frame.entry_order,
@@ -1179,6 +1209,8 @@ public machine resolve_possible_order(
                                                             conditions,
                                                             contracts,
                                                             frame_stack,
+                                                            guard_work_stack,
+                                                            max_guard_depth,
                                                             stack_length,
                                                             true,
                                                             child_check.order,
@@ -1197,6 +1229,8 @@ public machine resolve_possible_order(
                                                                     conditions,
                                                                     contracts,
                                                                     frame_stack,
+                                                                    guard_work_stack,
+                                                                    max_guard_depth,
                                                                     stack_length,
                                                                     true,
                                                                     child_check.entry_order,
@@ -1227,6 +1261,8 @@ public machine resolve_possible_order(
                                                                     conditions,
                                                                     contracts,
                                                                     frame_stack,
+                                                                    guard_work_stack,
+                                                                    max_guard_depth,
                                                                     stack_length + 1u64,
                                                                     false,
                                                                     value_order_any(),
@@ -1248,6 +1284,44 @@ public machine resolve_possible_order(
             }
         }
     }
+}
+
+// Mirrors `ComparisonFacts::possible_order` in `relations.rs` with an explicit
+// DFS frame stack and work-budget termination (default budget = 32).
+public machine resolve_possible_order(
+    entry_block_index: u32,
+    loop_headers: @[bool],
+    block_incoming_spans: @[BlockIncomingSpan],
+    incoming_edges: @[IncomingEdgeRecord],
+    edge_bindings: @[EdgeParameterBinding],
+    conditions: @[ConditionDefinition],
+    contracts: @[ParameterOrderContract],
+    frame_stack: @mutable [OrderSearchFrame],
+    block_index: u32,
+    left_value_id: u32,
+    right_value_id: u32,
+    remaining_budget: u64
+) -> PossibleOrderResult
+    requires remaining_budget <= 256u64
+    requires frame_stack.length > remaining_budget
+{
+    mutable guard_work_stack: [GuardWorkItem; 16];
+    resolve_possible_order_with_guard_scratch(
+        entry_block_index,
+        loop_headers,
+        block_incoming_spans,
+        incoming_edges,
+        edge_bindings,
+        conditions,
+        contracts,
+        frame_stack,
+        @mutable guard_work_stack[..],
+        8u64,
+        block_index,
+        left_value_id,
+        right_value_id,
+        remaining_budget
+    )
 }
 
 public data SignedInterval [copy] {
@@ -1373,6 +1447,11 @@ public data BooleanCompareCandidate [copy] {
     right_value_id: u32;
 }
 
+public data BooleanGuardLookupResult [copy] {
+    found: bool;
+    row: BooleanGuardRow;
+}
+
 data LiteralLookupResult [copy] {
     found: bool;
     invert: bool;
@@ -1384,22 +1463,345 @@ data ScanCounts [copy] {
     candidate_count: u64;
 }
 
-// Mirrors fused single-pass `BooleanGuards::analyze` in `queries.rs`.
+machine literal_entry_less(
+    left: BooleanLiteralEntry,
+    right: BooleanLiteralEntry
+) -> bool {
+    left.value_id < right.value_id || (left.value_id == right.value_id && left.constant_operation_id < right.constant_operation_id)
+}
+
+machine literals_are_sorted(
+    literals: @[BooleanLiteralEntry],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= literals.length
+    requires index >= 1u64
+    requires index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> true,
+        true ->
+            match literals[index - 1u64].value_id > literals[index].value_id {
+                true -> false,
+                false -> literals_are_sorted(literals, count, index + 1u64)
+            }
+    }
+}
+
+machine heapsort_boolean_literals(
+    literals: @mutable [BooleanLiteralEntry],
+    count: u64
+)
+    requires count <= literals.length
+{
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(literals, count, last_parent);
+            drain_max_heap(literals, count);
+        }
+    }
+
+    machine sift_down(
+        heap: @mutable [BooleanLiteralEntry],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match literal_entry_less(heap[left_child], heap[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match literal_entry_less(heap[root_index], heap[largest_child]) {
+                            true -> {
+                                let saved: BooleanLiteralEntry = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap: @mutable [BooleanLiteralEntry],
+        heap_size: u64,
+        parent_index: u64
+    )
+        requires heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
+    {
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [BooleanLiteralEntry],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let next_size: u64 = heap_size - 1u64;
+                let saved: BooleanLiteralEntry = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
+            }
+        }
+    }
+}
+
+machine guard_rows_are_sorted(
+    rows: @[BooleanGuardRow],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= rows.length
+    requires index >= 1u64
+    requires index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> true,
+        true ->
+            match rows[index - 1u64].operation_id > rows[index].operation_id {
+                true -> false,
+                false -> guard_rows_are_sorted(rows, count, index + 1u64)
+            }
+    }
+}
+
+machine heapsort_boolean_guard_rows(
+    rows: @mutable [BooleanGuardRow],
+    count: u64
+)
+    requires count <= rows.length
+{
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(rows, count, last_parent);
+            drain_max_heap(rows, count);
+        }
+    }
+
+    machine sift_down(
+        heap: @mutable [BooleanGuardRow],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match heap[left_child].operation_id < heap[right_child].operation_id {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match heap[root_index].operation_id < heap[largest_child].operation_id {
+                            true -> {
+                                let saved: BooleanGuardRow = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap: @mutable [BooleanGuardRow],
+        heap_size: u64,
+        parent_index: u64
+    )
+        requires heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
+    {
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [BooleanGuardRow],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let next_size: u64 = heap_size - 1u64;
+                let saved: BooleanGuardRow = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
+            }
+        }
+    }
+}
+
+// Mirrors `BooleanGuards::get` in `queries.rs` using O(log N) binary search
+// over rows sorted by `operation_id`.
+public machine lookup_boolean_guard(
+    rows: @[BooleanGuardRow],
+    row_count: u64,
+    operation_id: u32
+) -> BooleanGuardLookupResult
+    requires row_count <= rows.length
+{
+    bsearch_guard_row(rows, row_count, operation_id, 0u64, row_count, 64u64)
+
+    machine bsearch_guard_row(
+        rows: @[BooleanGuardRow],
+        row_count: u64,
+        operation_id: u32,
+        low: u64,
+        high: u64,
+        remaining_depth: u64
+    ) -> BooleanGuardLookupResult
+        requires row_count <= rows.length
+        requires low <= high
+        requires high <= row_count
+        terminates by remaining_depth
+    {
+        transition low == high || remaining_depth == 0u64 {
+            true ->
+                BooleanGuardLookupResult {
+                    found: false,
+                    row: BooleanGuardRow {
+                        operation_id: 0u32,
+                        operand_value_id: 0u32,
+                        constant_value_id: 0u32,
+                        invert: false,
+                        constant_operation_id: 0u32
+                    }
+                },
+            false -> {
+                let half: u64 = (high - low) / 2u64;
+                transition half < high - low {
+                    false ->
+                        BooleanGuardLookupResult {
+                            found: false,
+                            row: BooleanGuardRow {
+                                operation_id: 0u32,
+                                operand_value_id: 0u32,
+                                constant_value_id: 0u32,
+                                invert: false,
+                                constant_operation_id: 0u32
+                            }
+                        },
+                    true -> {
+                        let mid: u64 = low + half;
+                        let entry: BooleanGuardRow = rows[mid];
+                        match entry.operation_id == operation_id {
+                            true -> BooleanGuardLookupResult { found: true, row: entry },
+                            false ->
+                                match entry.operation_id < operation_id {
+                                    true -> bsearch_guard_row(rows, row_count, operation_id, mid + 1u64, high, remaining_depth - 1u64),
+                                    false -> bsearch_guard_row(rows, row_count, operation_id, low, mid, remaining_depth - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors fused single-pass `BooleanGuards::analyze` in `queries.rs` with
+// O(N log N) heapsort + O(log N) binary search and no fixed instruction cap.
 public machine analyze_boolean_guards(
     instructions: @[GuardScanInstruction],
     literals_scratch: @mutable [BooleanLiteralEntry],
     candidates_scratch: @mutable [BooleanCompareCandidate],
     rows_out: @mutable [BooleanGuardRow]
 ) -> u64
-    requires instructions.length <= 256u64
     requires literals_scratch.length >= instructions.length
     requires candidates_scratch.length >= instructions.length
     requires rows_out.length >= instructions.length
+    ensures result <= rows_out.length
 {
     let counts: ScanCounts = scan_instructions(instructions, literals_scratch, candidates_scratch, 0u64, 0u64, 0u64);
     transition counts.literal_count == 0u64 || counts.candidate_count == 0u64 {
         true -> 0u64,
-        false -> resolve_candidates(@literals_scratch[..], counts.literal_count, @candidates_scratch[..], counts.candidate_count, rows_out, 0u64, 0u64)
+        false -> {
+            match literals_are_sorted(@literals_scratch[..], counts.literal_count, 1u64) {
+                true -> {},
+                false -> heapsort_boolean_literals(literals_scratch, counts.literal_count)
+            };
+            let written: u64 = resolve_candidates(
+                @literals_scratch[..],
+                counts.literal_count,
+                @candidates_scratch[..],
+                counts.candidate_count,
+                rows_out,
+                0u64,
+                0u64
+            );
+            match written <= 1u64 || guard_rows_are_sorted(@rows_out[..], written, 1u64) {
+                true -> {},
+                false -> heapsort_boolean_guard_rows(rows_out, written)
+            };
+            written
+        }
     }
 
     machine scan_instructions(
@@ -1410,7 +1812,6 @@ public machine analyze_boolean_guards(
         literal_count: u64,
         candidate_count: u64
     ) -> ScanCounts
-        requires instructions.length <= 256u64
         requires literals.length >= instructions.length
         requires candidates.length >= instructions.length
         requires instruction_index <= instructions.length
@@ -1467,27 +1868,41 @@ public machine analyze_boolean_guards(
         }
     }
 
-    machine find_literal(
+    machine bsearch_literal(
         literals: @[BooleanLiteralEntry],
         literal_count: u64,
         target_value_id: u32,
-        literal_index: u64
+        low: u64,
+        high: u64,
+        remaining_depth: u64
     ) -> LiteralLookupResult
         requires literal_count <= literals.length
-        requires literal_index <= literal_count
-        terminates by literal_count - literal_index
+        requires low <= high
+        requires high <= literal_count
+        terminates by remaining_depth
     {
-        transition literal_index < literal_count {
-            false -> LiteralLookupResult { found: false, invert: false, constant_operation_id: 0u32 },
-            true -> {
-                let entry: BooleanLiteralEntry = literals[literal_index];
-                match entry.value_id == target_value_id {
-                    true -> LiteralLookupResult {
-                            found: true,
-                            invert: entry.invert,
-                            constant_operation_id: entry.constant_operation_id
-                        },
-                    false -> find_literal(literals, literal_count, target_value_id, literal_index + 1u64)
+        transition low == high || remaining_depth == 0u64 {
+            true -> LiteralLookupResult { found: false, invert: false, constant_operation_id: 0u32 },
+            false -> {
+                let half: u64 = (high - low) / 2u64;
+                transition half < high - low {
+                    false -> LiteralLookupResult { found: false, invert: false, constant_operation_id: 0u32 },
+                    true -> {
+                        let mid: u64 = low + half;
+                        let entry: BooleanLiteralEntry = literals[mid];
+                        match entry.value_id == target_value_id {
+                            true -> LiteralLookupResult {
+                                    found: true,
+                                    invert: entry.invert,
+                                    constant_operation_id: entry.constant_operation_id
+                                },
+                            false ->
+                                match entry.value_id < target_value_id {
+                                    true -> bsearch_literal(literals, literal_count, target_value_id, mid + 1u64, high, remaining_depth - 1u64),
+                                    false -> bsearch_literal(literals, literal_count, target_value_id, low, mid, remaining_depth - 1u64)
+                                }
+                        }
+                    }
                 }
             }
         }
@@ -1507,13 +1922,14 @@ public machine analyze_boolean_guards(
         requires candidate_count <= rows_out.length
         requires candidate_index <= candidate_count
         requires written_count <= candidate_index
+        ensures result <= candidate_count
         terminates by candidate_count - candidate_index
     {
         transition candidate_index < candidate_count {
             false -> written_count,
             true -> {
                 let candidate: BooleanCompareCandidate = candidates[candidate_index];
-                let right_lookup: LiteralLookupResult = find_literal(literals, literal_count, candidate.right_value_id, 0u64);
+                let right_lookup: LiteralLookupResult = bsearch_literal(literals, literal_count, candidate.right_value_id, 0u64, literal_count, 64u64);
                 match right_lookup.found {
                     true -> {
                         rows_out[written_count] = BooleanGuardRow {
@@ -1526,7 +1942,7 @@ public machine analyze_boolean_guards(
                         resolve_candidates(literals, literal_count, candidates, candidate_count, rows_out, candidate_index + 1u64, written_count + 1u64)
                     },
                     false -> {
-                        let left_lookup: LiteralLookupResult = find_literal(literals, literal_count, candidate.left_value_id, 0u64);
+                        let left_lookup: LiteralLookupResult = bsearch_literal(literals, literal_count, candidate.left_value_id, 0u64, literal_count, 64u64);
                         match left_lookup.found {
                             true -> {
                                 rows_out[written_count] = BooleanGuardRow {
