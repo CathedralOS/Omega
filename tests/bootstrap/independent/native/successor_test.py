@@ -43,7 +43,7 @@ def main():
                         help="compile the full Omega bootstrap compiler (OCREQ V1) through Profile-2 Delta/native")
     args = parser.parse_args()
     if construction.NATIVE_TARGET is None:
-        parser.error("native successors currently require Linux x86-64, macOS ARM64, or Windows x86-64")
+        parser.error("native successors currently require Linux x86-64, macOS ARM64, macOS x86-64, or Windows x86-64")
     ext = vm.native_extension()
     work = ROOT / "build/independent-successors"
     work.mkdir(parents=True, exist_ok=True)
@@ -86,7 +86,7 @@ def main():
       materialize_gamma_evaluator "$1/reference"
     ''', work)
     reference = predecessor / "reference"
-    if construction.NATIVE_TARGET == "macos":
+    if construction.NATIVE_TARGET in ("macos", "macos-x64"):
         vm.shell('''
           . "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
           tape_in_seed "$1" > "$3/ref-actual.tape"

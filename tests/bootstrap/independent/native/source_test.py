@@ -63,9 +63,11 @@ def realize(artifact, executable):
                 if attempt == 19:
                     raise
                 time.sleep(0.05)
-    elif NATIVE_TARGET == "macos":
-        if len(data) < 0x100 or data[:8] != b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01":
-            raise AssertionError("native compiler failed to produce Mach-O ARM64")
+    elif NATIVE_TARGET in ("macos", "macos-x64"):
+        magic = b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01" if NATIVE_TARGET == "macos" else b"\xcf\xfa\xed\xfe\x07\x00\x00\x01"
+        arch = "Mach-O ARM64" if NATIVE_TARGET == "macos" else "Mach-O x86-64"
+        if len(data) < 0x100 or data[:8] != magic:
+            raise AssertionError(f"native compiler failed to produce {arch}")
         shutil.copyfile(artifact, executable)
         executable.chmod(0o755)
         subprocess.run(["codesign", "-f", "-s", "-", "-i", "gamma", str(executable)],
@@ -134,7 +136,7 @@ def boundaries(work, native_source, compiler, seconds):
         # PE32+ .text VirtualSize at 0x1a0 equals 848-byte startup plus code_size.
         code_size = struct.unpack_from("<I", tiny_bytes, 0x1a0)[0] - 848
         marker = b"(def i_limit () Int 134215857)"
-    elif NATIVE_TARGET == "macos":
+    elif NATIVE_TARGET in ("macos", "macos-x64"):
         # Mach-O __text.size at 0xd8 equals 80-byte startup plus code_size.
         code_size = struct.unpack_from("<Q", tiny_bytes, 0xd8)[0] - 80
         marker = b"(def i_limit () Int 134213553)"
@@ -167,13 +169,13 @@ def boundaries(work, native_source, compiler, seconds):
         resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
 
     checks = [("read", lambda: os.close(0)), ("write", lambda: os.close(1))]
-    if NATIVE_TARGET != "macos":
+    if NATIVE_TARGET not in ("macos", "macos-x64"):
         checks.insert(0, ("mmap", mapping_limit))
     for label, before in checks:
         result = subprocess.run([str(tiny)], input=b"", capture_output=True,
                                 timeout=seconds, preexec_fn=before)
         assert (result.returncode, result.stdout, result.stderr) == (3, b"", b""), label
-    if NATIVE_TARGET == "macos":
+    if NATIVE_TARGET in ("macos", "macos-x64"):
         print("native boundaries: exact/adjacent image capacity and read/write failures", flush=True)
         return 4
     print("native boundaries: exact/adjacent image capacity and mmap/read/write failures", flush=True)
@@ -186,7 +188,7 @@ def main():
     vm.add_invocation_budget(parser)
     args = parser.parse_args()
     if NATIVE_TARGET is None:
-        parser.error("native construction currently requires Linux x86-64, macOS ARM64, or Windows x86-64")
+        parser.error("native construction currently requires Linux x86-64, macOS ARM64, macOS x86-64, or Windows x86-64")
     mode = "accelerated" if args.accelerated else "reference"
     ext = vm.native_extension()
     work = ROOT / "build" / ("independent-native-" + mode)
