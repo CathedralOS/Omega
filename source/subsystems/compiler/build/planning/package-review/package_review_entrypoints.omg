@@ -147,3 +147,189 @@ public machine review_validate_type_parameter_kind(
 ) -> u8 {
     |tt|::validate_type_parameter_kind(kind)
 }
+
+public machine review_validate_public_domain_shape(
+    is_public: bool,
+    type_param_count: u32,
+    index_arg_count: u32,
+    has_alias: bool,
+    has_cleanup_selection: bool,
+    has_access_policy: bool,
+    target_type_valid: bool,
+    target_type_is_constrained: bool,
+    target_type_public_ok: bool,
+    predicate_presence: u8,
+    predicate_fact_count: u64,
+    classification: u8
+) -> |dom|::PublicDomainShapeVerdict {
+    |dom|::validate_public_domain_shape_retention(
+        is_public,
+        type_param_count,
+        index_arg_count,
+        has_alias,
+        has_cleanup_selection,
+        has_access_policy,
+        target_type_valid,
+        target_type_is_constrained,
+        target_type_public_ok,
+        predicate_presence,
+        predicate_fact_count,
+        classification
+    )
+}
+
+public machine review_validate_public_trait_policy_shape(
+    is_public: bool,
+    lifetime_param_count: u32,
+    conformance_bound_count: u32,
+    parent_count: u32,
+    requires_count: u32,
+    field_count: u32,
+    requires_fact_count: u32,
+    has_refines: bool,
+    refinement_clause_count: u32,
+    all_type_params_are_type_kind: bool,
+    requirement_identities_unique: bool
+) -> u8 {
+    |tt|::validate_public_trait_policy_shape(
+        is_public,
+        lifetime_param_count,
+        conformance_bound_count,
+        parent_count,
+        requires_count,
+        field_count,
+        requires_fact_count,
+        has_refines,
+        refinement_clause_count,
+        all_type_params_are_type_kind,
+        requirement_identities_unique
+    )
+}
+
+public machine review_validate_public_service_reach_target(
+    is_named_type_ref: bool,
+    unique_trait_match: bool,
+    target_is_boundary: bool,
+    target_lifetime_param_count: u32,
+    target_type_param_count: u32,
+    target_source_selected: bool,
+    target_is_public: bool,
+    target_is_toolchain: bool
+) -> u8 {
+    |tt|::validate_public_service_reach_target(
+        is_named_type_ref,
+        unique_trait_match,
+        target_is_boundary,
+        target_lifetime_param_count,
+        target_type_param_count,
+        target_source_selected,
+        target_is_public,
+        target_is_toolchain
+    )
+}
+
+public machine review_validate_public_conformance_policy_shape(
+    is_public: bool,
+    has_alias: bool,
+    lifetime_param_count: u32,
+    type_param_count: u32,
+    trait_lifetime_arg_count: u32,
+    witness_symbol_matches: bool,
+    unique_trait_match: bool,
+    trait_source_selected: bool,
+    trait_is_public: bool,
+    trait_is_toolchain: bool,
+    member_count: u64,
+    all_members_are_machines: bool,
+    has_indexed_helper_instances: bool,
+    all_helper_instances_checked_ok: bool,
+    trait_arg_count: u64,
+    trait_type_param_count: u64
+) -> u8 {
+    |tt|::validate_public_conformance_policy_shape(
+        is_public,
+        has_alias,
+        lifetime_param_count,
+        type_param_count,
+        trait_lifetime_arg_count,
+        witness_symbol_matches,
+        unique_trait_match,
+        trait_source_selected,
+        trait_is_public,
+        trait_is_toolchain,
+        member_count,
+        all_members_are_machines,
+        has_indexed_helper_instances,
+        all_helper_instances_checked_ok,
+        trait_arg_count,
+        trait_type_param_count
+    )
+}
+
+public machine review_validate_reviewed_service_declaration(
+    parent_count: u32,
+    has_owner_symbol: bool,
+    unique_trait_match: bool,
+    is_boundary: bool,
+    lifetime_param_count: u32,
+    is_public: bool,
+    type_param_count: u32,
+    source_is_selected: bool
+) -> u8 {
+    |prv|::prv_validate_reviewed_service_declaration(
+        parent_count,
+        has_owner_symbol,
+        unique_trait_match,
+        is_boundary,
+        lifetime_param_count,
+        is_public,
+        type_param_count,
+        source_is_selected
+    )
+}
+
+public machine review_validate_checked_adapter_provider_row(
+    binding_kind: u8,
+    has_nonempty_machine_identity: bool,
+    has_surface_method: bool,
+    sync_invocation_count: u32,
+    termination_premise_count: u32,
+    entry_claim_count: u32,
+    result_claim_count: u32,
+    domain_membership_count: u32,
+    unique_trait_signature: bool,
+    all_static_params_type_or_const: bool,
+    source_param_count: u64,
+    surface_param_count: u64,
+    has_result: bool,
+    result_type_valid: bool,
+    all_reach_services_reviewed: bool
+) -> u8 {
+    |prv|::prv_validate_checked_adapter_provider_row(
+        binding_kind,
+        has_nonempty_machine_identity,
+        has_surface_method,
+        sync_invocation_count,
+        termination_premise_count,
+        entry_claim_count,
+        result_claim_count,
+        domain_membership_count,
+        unique_trait_signature,
+        all_static_params_type_or_const,
+        source_param_count,
+        surface_param_count,
+        has_result,
+        result_type_valid,
+        all_reach_services_reviewed
+    )
+}
+
+public machine review_is_admitted_external_reach(
+    reach_kind: u8,
+    boundary_id: u64,
+    is_effect_free_intrinsic: bool,
+    is_generated_accessor: bool,
+    sorted_provided_boundaries: @[u64]
+) -> bool {
+    |pp|::is_admitted_external_reach(reach_kind, boundary_id, is_effect_free_intrinsic, is_generated_accessor, sorted_provided_boundaries)
+}

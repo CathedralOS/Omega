@@ -104,3 +104,97 @@ public machine prv_structural_access_from_reference_access(
 ) -> u8 {
     |ror|::structural_access_from_reference_access(reference_access)
 }
+
+public machine prv_validate_reviewed_service_declaration(
+    parent_count: u32,
+    has_owner_symbol: bool,
+    unique_trait_match: bool,
+    is_boundary: bool,
+    lifetime_param_count: u32,
+    is_public: bool,
+    type_param_count: u32,
+    source_is_selected: bool
+) -> u8 {
+    |ic|::validate_reviewed_service_declaration(
+        parent_count,
+        has_owner_symbol,
+        unique_trait_match,
+        is_boundary,
+        lifetime_param_count,
+        is_public,
+        type_param_count,
+        source_is_selected
+    )
+}
+
+public machine prv_validate_checked_adapter_provider_plan_header(
+    target_matches: bool,
+    row_count: u64,
+    unique_active_selection: bool,
+    unique_trait_match: bool,
+    unique_conformance_match: bool,
+    trait_is_boundary: bool,
+    trait_lifetime_param_count: u32,
+    trait_parent_count: u32,
+    conf_lifetime_param_count: u32,
+    conf_type_param_count: u32,
+    conf_trait_lifetime_arg_count: u32,
+    static_conformance_matches_selection: bool,
+    trait_source_selected: bool,
+    conf_has_alias: bool,
+    conf_source_selected: bool
+) -> u8 {
+    |ic|::validate_checked_adapter_provider_plan_header(
+        target_matches,
+        row_count,
+        unique_active_selection,
+        unique_trait_match,
+        unique_conformance_match,
+        trait_is_boundary,
+        trait_lifetime_param_count,
+        trait_parent_count,
+        conf_lifetime_param_count,
+        conf_type_param_count,
+        conf_trait_lifetime_arg_count,
+        static_conformance_matches_selection,
+        trait_source_selected,
+        conf_has_alias,
+        conf_source_selected
+    )
+}
+
+public machine prv_validate_checked_adapter_provider_row(
+    binding_kind: u8,
+    has_nonempty_machine_identity: bool,
+    has_surface_method: bool,
+    sync_invocation_count: u32,
+    termination_premise_count: u32,
+    entry_claim_count: u32,
+    result_claim_count: u32,
+    domain_membership_count: u32,
+    unique_trait_signature: bool,
+    all_static_params_type_or_const: bool,
+    source_param_count: u64,
+    surface_param_count: u64,
+    has_result: bool,
+    result_type_valid: bool,
+    all_reach_services_reviewed: bool
+) -> u8 {
+    |ic|::validate_checked_adapter_provider_row(
+        binding_kind,
+        has_nonempty_machine_identity,
+        has_surface_method,
+        sync_invocation_count,
+        termination_premise_count,
+        entry_claim_count,
+        result_claim_count,
+        domain_membership_count,
+        unique_trait_signature,
+        all_static_params_type_or_const,
+        source_param_count,
+        surface_param_count,
+        has_result,
+        result_type_valid,
+        all_reach_services_reviewed
+    )
+}

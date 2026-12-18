@@ -1301,3 +1301,211 @@ public machine test_wired_all_provider_review_entrypoints()
     require_true(|prv_entry|::prv_structural_access_from_reference_access(|reference_outputs_and_requirements|::REFERENCE_ACCESS_SHARED) == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_SHARED_BORROW);
     require_true(|prv_entry|::prv_structural_access_from_reference_access(255u8) == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_INVALID);
 }
+
+public machine test_reviewed_services_and_checked_adapter_provider_plans()
+    satisfies BuildPlanningProviderReviewTests::run
+    crashes? Trap
+{
+    // 1. Reviewed service declaration admission (`providers.rs::reviewed_services`, `#21400`).
+    require_true(|prv_entry|::prv_validate_reviewed_service_declaration(0u32, true, true, true, 0u32, true, 0u32, true) == |inventory_and_calling|::PROVIDER_PLAN_OK);
+    // Private generic boundary service is admitted; public unapplied generic boundary service is refused.
+    require_true(|prv_entry|::prv_validate_reviewed_service_declaration(0u32, true, true, true, 0u32, false, 1u32, true) == |inventory_and_calling|::PROVIDER_PLAN_OK);
+    require_true(|prv_entry|::prv_validate_reviewed_service_declaration(0u32, true, true, true, 0u32, true, 1u32, true) == |inventory_and_calling|::PROVIDER_PLAN_ERR_INVALID_SERVICE);
+    // Service inheritance, non-boundary trait, and lifetimes fail closed.
+    require_true(|prv_entry|::prv_validate_reviewed_service_declaration(1u32, true, true, true, 0u32, true, 0u32, true) == |inventory_and_calling|::PROVIDER_PLAN_ERR_SERVICE_INHERITANCE);
+    require_true(|prv_entry|::prv_validate_reviewed_service_declaration(0u32, true, true, false, 0u32, true, 0u32, true) == |inventory_and_calling|::PROVIDER_PLAN_ERR_INVALID_SERVICE);
+    require_true(|prv_entry|::prv_validate_reviewed_service_declaration(0u32, true, true, true, 1u32, true, 0u32, true) == |inventory_and_calling|::PROVIDER_PLAN_ERR_INVALID_SERVICE);
+
+    // 2. CheckedAdapter provider plan header admission (`providers.rs::selected_provider_plans`, `#21400`).
+    require_true(|prv_entry|::prv_validate_checked_adapter_provider_plan_header(
+        true,
+        2u64,
+        true,
+        true,
+        true,
+        true,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        true,
+        true,
+        true
+    ) == |inventory_and_calling|::PROVIDER_PLAN_OK);
+    require_true(|prv_entry|::prv_validate_checked_adapter_provider_plan_header(
+        false,
+        2u64,
+        true,
+        true,
+        true,
+        true,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        true,
+        true,
+        true
+    ) == |inventory_and_calling|::PROVIDER_PLAN_ERR_INVALID_PLAN_HEADER);
+    require_true(|prv_entry|::prv_validate_checked_adapter_provider_plan_header(
+        true,
+        0u64,
+        true,
+        true,
+        true,
+        true,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        true,
+        true,
+        true
+    ) == |inventory_and_calling|::PROVIDER_PLAN_ERR_INVALID_PLAN_HEADER);
+    require_true(|prv_entry|::prv_validate_checked_adapter_provider_plan_header(
+        true,
+        1u64,
+        true,
+        true,
+        true,
+        true,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        false,
+        true,
+        true,
+        true
+    ) == |inventory_and_calling|::PROVIDER_PLAN_ERR_INVALID_PLAN_HEADER);
+
+    // 3. CheckedAdapter provider row admission (`providers.rs::selected_provider_plans`, `#21400`).
+    require_true(|prv_entry|::prv_validate_checked_adapter_provider_row(
+        |inventory_and_calling|::PROVIDER_BINDING_CHECKED_ADAPTER,
+        true,
+        true,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        true,
+        1u64,
+        1u64,
+        true,
+        true,
+        true
+    ) == |inventory_and_calling|::PROVIDER_PLAN_OK);
+    // Negative twins: native/foreign bindings (Import, Syscall, FunctionField, CompilerIntrinsic) fail closed.
+    require_true(|prv_entry|::prv_validate_checked_adapter_provider_row(
+        |inventory_and_calling|::PROVIDER_BINDING_IMPORT,
+        true,
+        true,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        true,
+        1u64,
+        1u64,
+        true,
+        true,
+        true
+    ) == |inventory_and_calling|::PROVIDER_PLAN_ERR_NON_ADAPTER_BINDING);
+    require_true(|prv_entry|::prv_validate_checked_adapter_provider_row(
+        |inventory_and_calling|::PROVIDER_BINDING_SYSCALL,
+        true,
+        true,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        true,
+        1u64,
+        1u64,
+        true,
+        true,
+        true
+    ) == |inventory_and_calling|::PROVIDER_PLAN_ERR_NON_ADAPTER_BINDING);
+    require_true(|prv_entry|::prv_validate_checked_adapter_provider_row(
+        |inventory_and_calling|::PROVIDER_BINDING_FUNCTION_FIELD,
+        true,
+        true,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        true,
+        1u64,
+        1u64,
+        true,
+        true,
+        true
+    ) == |inventory_and_calling|::PROVIDER_PLAN_ERR_NON_ADAPTER_BINDING);
+    require_true(|prv_entry|::prv_validate_checked_adapter_provider_row(
+        |inventory_and_calling|::PROVIDER_BINDING_COMPILER_INTRINSIC,
+        true,
+        true,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        true,
+        1u64,
+        1u64,
+        true,
+        true,
+        true
+    ) == |inventory_and_calling|::PROVIDER_PLAN_ERR_NON_ADAPTER_BINDING);
+    // Negative twins: method claims and unreviewed reach services fail closed.
+    require_true(|prv_entry|::prv_validate_checked_adapter_provider_row(
+        |inventory_and_calling|::PROVIDER_BINDING_CHECKED_ADAPTER,
+        true,
+        true,
+        0u32,
+        0u32,
+        1u32,
+        0u32,
+        0u32,
+        true,
+        true,
+        1u64,
+        1u64,
+        true,
+        true,
+        true
+    ) == |inventory_and_calling|::PROVIDER_PLAN_ERR_METHOD_CLAIMS);
+    require_true(|prv_entry|::prv_validate_checked_adapter_provider_row(
+        |inventory_and_calling|::PROVIDER_BINDING_CHECKED_ADAPTER,
+        true,
+        true,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        true,
+        true,
+        1u64,
+        1u64,
+        true,
+        true,
+        false
+    ) == |inventory_and_calling|::PROVIDER_PLAN_ERR_INVALID_ROW);
+}

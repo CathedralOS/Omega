@@ -59,6 +59,12 @@ public const DOMAIN_ERR_MISSING_CHECKED_INSTANCE: u8 = 8u8;
 public const DOMAIN_ERR_CAPACITY: u8 = 9u8;
 public const DOMAIN_ERR_INVALID_ROUTE: u8 = 10u8;
 public const DOMAIN_ERR_INVALID_INPUT: u8 = 11u8;
+public const DOMAIN_ERR_UNSUPPORTED_PUBLIC_SHAPE: u8 = 12u8;
+public const DOMAIN_ERR_PRIVATE_TARGET_TYPE: u8 = 13u8;
+
+// `DomainPredicatePresence` tags (`policy.rs::domain_shape`, `#21229`).
+public const DOMAIN_PRED_ABSENT: u8 = 0u8;
+public const DOMAIN_PRED_PRESENT: u8 = 1u8;
 
 // ---------------------------------------------------------------------------
 // 1. Establishment route sorting & deduplication (`review_establishment_routes`)
@@ -493,6 +499,55 @@ public machine classify_byte_sequence_predicate(
         3u8 -> BYTE_PRED_ASCII_ONLY,
         4u8 -> BYTE_PRED_NON_EMPTY,
         _ -> BYTE_PRED_UNKNOWN
+    }
+}
+
+public data PublicDomainShapeVerdict [copy] {
+    status: u8;
+    predicate_presence: u8;
+    classification: u8;
+}
+
+// Mirrors `policy.rs::domain_shape` (`PackagePolicyDomainShape` retention, `#21229`):
+// retains bodyless public domains and scalar/record-field predicate domains while
+// failing closed on private targets, constrained targets, type/index parameters,
+// aliases, cleanup selections, access policies, and inconsistent predicate presence.
+public machine validate_public_domain_shape_retention(
+    is_public: bool,
+    type_param_count: u32,
+    index_arg_count: u32,
+    has_alias: bool,
+    has_cleanup_selection: bool,
+    has_access_policy: bool,
+    target_type_valid: bool,
+    target_type_is_constrained: bool,
+    target_type_public_ok: bool,
+    predicate_presence: u8,
+    predicate_fact_count: u64,
+    classification: u8
+) -> PublicDomainShapeVerdict {
+    let invalid_shape: bool = !is_public || type_param_count != 0u32 || index_arg_count != 0u32 || has_alias || has_cleanup_selection || has_access_policy
+        || !target_type_valid || target_type_is_constrained || (predicate_presence != DOMAIN_PRED_ABSENT && predicate_presence != DOMAIN_PRED_PRESENT)
+        || (predicate_presence == DOMAIN_PRED_ABSENT && predicate_fact_count != 0u64);
+    match invalid_shape {
+        true -> PublicDomainShapeVerdict {
+                status: DOMAIN_ERR_UNSUPPORTED_PUBLIC_SHAPE,
+                predicate_presence: DOMAIN_PRED_ABSENT,
+                classification: 0u8
+            },
+        false ->
+            match !target_type_public_ok {
+                true -> PublicDomainShapeVerdict {
+                        status: DOMAIN_ERR_PRIVATE_TARGET_TYPE,
+                        predicate_presence: DOMAIN_PRED_ABSENT,
+                        classification: 0u8
+                    },
+                false -> PublicDomainShapeVerdict {
+                        status: DOMAIN_OK,
+                        predicate_presence: predicate_presence,
+                        classification: classification
+                    }
+            }
     }
 }
 
