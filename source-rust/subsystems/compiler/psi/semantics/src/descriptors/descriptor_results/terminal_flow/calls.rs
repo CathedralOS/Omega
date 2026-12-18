@@ -114,7 +114,6 @@ impl FlowAdapter<'_> {
         insert_invocation(&mut self.graph.calls, position, call)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn adapt_direct_call(
         &mut self,
         position: DescriptorPosition,
@@ -425,7 +424,6 @@ impl FlowAdapter<'_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn adapt_boundary_call(
         &mut self,
         position: DescriptorPosition,

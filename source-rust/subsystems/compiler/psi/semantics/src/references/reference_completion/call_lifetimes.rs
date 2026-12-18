@@ -159,7 +159,6 @@ fn indexed_descriptor_lifetime(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn retain_provider_inputs(
     type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     result: &terminal_psi::StructuralOperationResult,
@@ -410,7 +409,6 @@ fn callee_may_store_references_indexed(
         .any(|parameter| parameter_accepts_stored_references_indexed(type_index, parameter))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn retain_stored_effect_loans(
     module: &terminal_psi::TerminalModule,
     caller: &terminal_psi::TerminalMachine,

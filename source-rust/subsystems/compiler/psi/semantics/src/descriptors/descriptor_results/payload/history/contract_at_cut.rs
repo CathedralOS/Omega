@@ -2,7 +2,6 @@
 
 use super::*;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn payload_contract_at_cut(
     types: &[StructuralTypeDeclaration],
     domains: &[terminal_psi::StructuralDomainDeclaration],

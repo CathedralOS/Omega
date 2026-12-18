@@ -683,7 +683,6 @@ impl LoanGraph {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn collect_place_backing(
         &self,
         types: &StructuralTypeIndex<'_>,

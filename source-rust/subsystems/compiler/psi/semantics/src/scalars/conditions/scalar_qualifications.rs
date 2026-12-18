@@ -1635,7 +1635,6 @@ fn atomic_resident_domains(
 /// that value computed from the observed prior and established into the
 /// resident's domains, which is how its membership is proved for every
 /// prior the cell can hold.
-#[allow(clippy::too_many_arguments)]
 fn validate_atomic_resident(
     module: &TerminalModule,
     types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,

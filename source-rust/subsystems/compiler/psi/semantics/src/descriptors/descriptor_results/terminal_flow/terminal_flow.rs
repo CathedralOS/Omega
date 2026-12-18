@@ -32,7 +32,6 @@ impl From<DescriptorSlotKind> for RowPurpose {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn adapt(
     tracks_native_addresses: bool,
     module: &TerminalModule,
@@ -240,7 +239,6 @@ impl<'a> FlowAdapter<'a> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn adapt_flow(
     tracks_native_addresses: bool,
     module: &TerminalModule,

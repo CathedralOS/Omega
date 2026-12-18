@@ -377,7 +377,6 @@ fn whole_scalar_domains<'types, 'domain>(
     Some(result)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn primitive_store_preserves_scalar_memberships<'types, 'domain>(
     types: impl crate::StructuralDeclarations<'types>,
     domains: impl Iterator<Item = &'domain StructuralDomainDeclaration> + Clone,

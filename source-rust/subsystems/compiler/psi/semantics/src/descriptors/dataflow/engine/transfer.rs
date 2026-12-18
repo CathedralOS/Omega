@@ -1043,7 +1043,6 @@ impl<'a> DescriptorDataflow<'a> {
         after.contents_invalidated |= invalidate_contents;
         Some(after)
     }
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn transfer_edge(
         &self,
         machine: &DescriptorMachine,
@@ -1251,7 +1250,6 @@ impl<'a> DescriptorDataflow<'a> {
         Some(replacements)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_invocation(
         &mut self,
         machine: &DescriptorMachine,
@@ -1735,7 +1733,6 @@ impl<'a> DescriptorDataflow<'a> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_cleanup_calls(
         &mut self,
         machine: &DescriptorMachine,
@@ -1856,7 +1853,6 @@ impl<'a> SubstitutionKey<'a> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn substitute_origin<'a>(
     dataflow: &DescriptorDataflow<'_>,
     machine: &DescriptorMachine,

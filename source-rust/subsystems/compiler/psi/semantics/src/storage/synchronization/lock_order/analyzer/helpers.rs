@@ -335,7 +335,6 @@ pub(super) fn resource_is_async_backed(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn propagate_cycle_wait_formals(
     callee_formals: &[usize],
     callee_observed: Option<&[LockSubject]>,

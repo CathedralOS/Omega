@@ -99,7 +99,6 @@ impl NormalEffects {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn apply_joined_paths<'a>(
     first: &'a NormalReturn,
     second: &'a NormalReturn,

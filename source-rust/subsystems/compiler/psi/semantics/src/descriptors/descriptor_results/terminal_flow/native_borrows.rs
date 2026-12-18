@@ -394,7 +394,6 @@ impl DescriptorMachine {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn native_address_actual_with<'a, 't, L: StructuralTypeLookup<'t>>(
         &self,
         lookup: L,
@@ -416,7 +415,6 @@ impl DescriptorMachine {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn native_address_borrow_with<'a, 't, L: StructuralTypeLookup<'t>>(
         &mut self,
         lookup: L,
@@ -505,7 +503,6 @@ impl DescriptorMachine {
 
     /// A known address follows the storage that produced it. A native address
     /// whose backing the caller asserts has its own formation identity.
-    #[allow(clippy::too_many_arguments)]
     pub fn native_address_borrow<'a>(
         &mut self,
         types: &[StructuralTypeDeclaration],
@@ -549,7 +546,6 @@ impl DescriptorMachine {
         self.native_address_actual_with(types, parameter, sources, exact, parameters, opaque)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn native_address_borrow_indexed<'a>(
         &mut self,
         types: &StructuralTypeIndex<'_>,

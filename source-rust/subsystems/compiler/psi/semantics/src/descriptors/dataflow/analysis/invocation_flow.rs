@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'a> DescriptorAnalysis<'a> {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn append_invocation_flow(
         &self,
         machine: &DescriptorMachine,

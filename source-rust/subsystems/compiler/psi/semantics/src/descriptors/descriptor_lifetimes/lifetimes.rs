@@ -696,7 +696,6 @@ pub(crate) fn descriptor_location_lifetime_compact_indexed(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn descriptor_lifetime_compact_with_predecessors(
     steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     predecessors: &FlowPredecessors<'_>,
@@ -834,7 +833,6 @@ fn descriptor_lifetime(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn descriptor_lifetime_with_predecessors(
     steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     predecessors: Option<&FlowPredecessors<'_>>,

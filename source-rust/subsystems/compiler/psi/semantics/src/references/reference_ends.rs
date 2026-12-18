@@ -907,7 +907,6 @@ fn candidates_with(
         // Phase 1: prepare descriptor flows and publish callee summaries in
         // callee-first SCC order without blocking callers on local candidate
         // liveness (`machine_candidates`), which only reads completed flows.
-        #[allow(clippy::too_many_arguments)]
         fn run_flow_chain<'scope, 'a, F>(
             scope: &worker_budget::Scope<'scope>,
             start_scc: usize,
@@ -3333,7 +3332,6 @@ fn retained_loan_source(kind: &terminal_psi::OperationKind) -> Option<&Structura
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn add_dependencies(
     type_index: &StructuralTypeIndex<'_>,
     prepared: &crate::descriptor_results::DescriptorMachine,

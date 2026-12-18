@@ -502,7 +502,6 @@ fn region_children<'a>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn child(
     types: &[StructuralTypeDeclaration],
     child_type: StructuralTypeId,
@@ -533,7 +532,6 @@ fn child(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn child_with_regions(
     types: &[StructuralTypeDeclaration],
     child_type: StructuralTypeId,

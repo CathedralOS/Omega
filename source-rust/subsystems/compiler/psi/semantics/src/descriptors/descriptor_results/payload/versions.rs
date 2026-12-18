@@ -630,7 +630,6 @@ pub(crate) fn require_completed_scalar_capture(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn version_flow_from_dense(
     flow: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     incoming: &super::payload_reachability::IncomingFlow,

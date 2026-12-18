@@ -885,7 +885,6 @@ impl<'a> DescriptorDataflow<'a> {
     /// edges (for example, an exhaustive match arm on a callee whose current
     /// body returns only one variant). Never mutates `reachable` or
     /// `normal_exits`, so summaries, frames, and reachable joins stay exact.
-    #[allow(clippy::too_many_arguments)]
     fn analyze_pruned_case_arms(
         &mut self,
         machine: &DescriptorMachine,

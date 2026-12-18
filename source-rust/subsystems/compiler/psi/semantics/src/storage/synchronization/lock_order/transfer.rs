@@ -204,7 +204,6 @@ pub(super) fn substitute_binding(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_callee_summary(
     callee: &LockOrderSummary,
     actuals: &[StructuralArgument],
@@ -936,7 +935,6 @@ impl BlockBindingsTable for Vec<Facts<PlaceId, LockBinding>> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn propagate_edge<
     H: BlockHeldStore + ?Sized,
     S: BlockStoresTable + ?Sized,
