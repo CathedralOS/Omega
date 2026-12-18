@@ -225,3 +225,189 @@ public machine test_wired_all_memory_providers_entrypoints()
     let enc: |vi|::EncodedScalarBytes = |mprove|::mprov_encode_scalar_bytes(4660u64, 2u64, true);
     assert_true(enc.ok && enc.bytes[0u64] == 52u8 && enc.bytes[1u64] == 18u8);
 }
+
+public machine test_provider_backing_unbounded_slices()
+    satisfies InterpreterMemoryProvidersTests::run
+    crashes? Trap
+{
+    mutable primary_bytes: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    mutable secondary_bytes: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    mutable read_buffer: [u8; 24] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let payload: [u8; 20] = [
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8,
+        26u8,
+        27u8,
+        28u8,
+        29u8
+    ];
+
+    let primary_header: |pb|::BackingHeader = |mprove|::mprov_new_backing_header(101u64, 30u64);
+    let secondary_header: |pb|::BackingHeader = |mprove|::mprov_new_backing_header(202u64, 30u64);
+    assert_true(|pb|::same_backing_header_allocation(primary_header, primary_header));
+    assert_true(!|pb|::same_backing_header_allocation(primary_header, secondary_header));
+
+    // Write 20 bytes (> MAX_BACKING_BYTES = 16) at offset 5.
+    let write_outcome: |pb|::BackingHeaderResult = |mprove|::mprov_write_backing_bytes_from(
+        primary_header,
+        @mutable primary_bytes[..],
+        5u64,
+        @payload[..],
+        20u64
+    );
+    assert_true(write_outcome.ok);
+
+    // Read 20 bytes back from offset 5 into read_buffer.
+    let read_outcome: |pb|::BackingSliceReadResult = |mprove|::mprov_read_backing_bytes_into(
+        write_outcome.header,
+        @primary_bytes[..],
+        5u64,
+        20u64,
+        @mutable read_buffer[..]
+    );
+    assert_true(read_outcome.ok && read_outcome.count == 20u64 && read_buffer[0u64] == 10u8 && read_buffer[15u64] == 25u8 && read_buffer[19u64] == 29u8);
+
+    // Copy 20 bytes directly across backing slices into secondary_bytes at offset 8.
+    let copy_outcome: |pb|::BackingHeaderResult = |mprove|::mprov_copy_backing_bytes_between(
+        write_outcome.header,
+        @primary_bytes[..],
+        5u64,
+        secondary_header,
+        @mutable secondary_bytes[..],
+        8u64,
+        20u64
+    );
+    assert_true(copy_outcome.ok && secondary_bytes[8u64] == 10u8 && secondary_bytes[23u64] == 25u8 && secondary_bytes[27u64] == 29u8);
+
+    // Zero a middle sub-range of secondary_bytes.
+    let zero_outcome: |pb|::BackingHeaderResult = |mprove|::mprov_zero_backing_bytes_slice(copy_outcome.header, @mutable secondary_bytes[..], 10u64, 4u64);
+    assert_true(zero_outcome.ok && secondary_bytes[9u64] == 11u8 && secondary_bytes[10u64] == 0u8 && secondary_bytes[13u64] == 0u8 && secondary_bytes[14u64] == 16u8);
+
+    // Reject out-of-bounds read past live header length (30).
+    let oob_read: |pb|::BackingSliceReadResult = |mprove|::mprov_read_backing_bytes_into(
+        write_outcome.header,
+        @primary_bytes[..],
+        20u64,
+        11u64,
+        @mutable read_buffer[..]
+    );
+    assert_true(!oob_read.ok);
+
+    // Retire primary backing: clears all live bytes and rejects subsequent retire/read.
+    let first_retire: |pb|::BackingHeaderResult = |mprove|::mprov_retire_backing_bytes_slice(write_outcome.header, @mutable primary_bytes[..]);
+    let second_retire: |pb|::BackingHeaderResult = |mprove|::mprov_retire_backing_bytes_slice(first_retire.header, @mutable primary_bytes[..]);
+    let post_retire_read: |pb|::BackingSliceReadResult = |mprove|::mprov_read_backing_bytes_into(
+        first_retire.header,
+        @primary_bytes[..],
+        5u64,
+        1u64,
+        @mutable read_buffer[..]
+    );
+    assert_true(first_retire.ok && first_retire.header.retired && first_retire.header.byte_length == 0u64 && primary_bytes[5u64] == 0u8 && primary_bytes[24u64] == 0u8
+        && !second_retire.ok && !post_retire_read.ok);
+}

@@ -202,3 +202,296 @@ public machine retire_backing(
             }
     }
 }
+
+// --- Unbounded slice provider backing ---
+
+public data BackingHeader [copy] {
+    allocation_id: u64;
+    byte_length: u64;
+    retired: bool;
+}
+
+public data BackingSliceReadResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public data BackingHeaderResult [copy] {
+    ok: bool;
+    header: BackingHeader;
+}
+
+public machine new_backing_header(
+    allocation_id: u64,
+    byte_length: u64
+) -> BackingHeader {
+    BackingHeader {
+        allocation_id: allocation_id,
+        byte_length: byte_length,
+        retired: false
+    }
+}
+
+public machine same_backing_header_allocation(
+    left_header: BackingHeader,
+    right_header: BackingHeader
+) -> bool {
+    left_header.allocation_id == right_header.allocation_id
+}
+
+machine copy_bytes_between_slices_loop(
+    source_bytes: @[u8],
+    source_limit: u64,
+    source_offset: u64,
+    destination_bytes: @mutable [u8],
+    destination_limit: u64,
+    destination_offset: u64,
+    copy_length: u64,
+    byte_index: u64
+)
+    requires source_limit <= source_bytes.length
+    requires source_offset <= source_limit
+    requires copy_length <= source_limit - source_offset
+    requires destination_limit <= destination_bytes.length
+    requires destination_offset <= destination_limit
+    requires copy_length <= destination_limit - destination_offset
+    requires byte_index <= copy_length
+    terminates by copy_length - byte_index
+{
+    transition (byte_index == copy_length) {
+        true -> {},
+        false -> {
+            destination_bytes[destination_offset + byte_index] = source_bytes[source_offset + byte_index];
+            copy_bytes_between_slices_loop(
+                source_bytes,
+                source_limit,
+                source_offset,
+                destination_bytes,
+                destination_limit,
+                destination_offset,
+                copy_length,
+                byte_index + 1u64
+            )
+        }
+    }
+}
+
+machine zero_bytes_in_slice_loop(
+    target_bytes: @mutable [u8],
+    target_limit: u64,
+    start_offset: u64,
+    zero_length: u64,
+    byte_index: u64
+)
+    requires target_limit <= target_bytes.length
+    requires start_offset <= target_limit
+    requires zero_length <= target_limit - start_offset
+    requires byte_index <= zero_length
+    terminates by zero_length - byte_index
+{
+    transition (byte_index == zero_length) {
+        true -> {},
+        false -> {
+            target_bytes[start_offset + byte_index] = 0u8;
+            zero_bytes_in_slice_loop(target_bytes, target_limit, start_offset, zero_length, byte_index + 1u64)
+        }
+    }
+}
+
+// Mirrors `TerminalProviderBacking::read_slice` over arbitrary-length byte slices.
+public machine read_backing_bytes_into(
+    header: BackingHeader,
+    backing_bytes: @[u8],
+    offset: u64,
+    length: u64,
+    destination_bytes: @mutable [u8]
+) -> BackingSliceReadResult {
+    transition (header.retired) {
+        true -> BackingSliceReadResult { ok: false, count: 0u64 },
+        false -> {
+            let live_length: u64 = header.byte_length;
+            transition (live_length <= backing_bytes.length) {
+                false -> BackingSliceReadResult { ok: false, count: 0u64 },
+                true -> {
+                    transition (offset <= live_length) {
+                        false -> BackingSliceReadResult { ok: false, count: 0u64 },
+                        true -> {
+                            transition (length <= live_length - offset) {
+                                false -> BackingSliceReadResult { ok: false, count: 0u64 },
+                                true -> {
+                                    transition (length <= destination_bytes.length) {
+                                        false -> BackingSliceReadResult { ok: false, count: 0u64 },
+                                        true -> {
+                                            copy_bytes_between_slices_loop(
+                                                backing_bytes,
+                                                live_length,
+                                                offset,
+                                                destination_bytes,
+                                                destination_bytes.length,
+                                                0u64,
+                                                length,
+                                                0u64
+                                            );
+                                            BackingSliceReadResult { ok: true, count: length }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalProviderBacking::write_slice` over arbitrary-length byte slices.
+public machine write_backing_bytes_from(
+    header: BackingHeader,
+    backing_bytes: @mutable [u8],
+    offset: u64,
+    source_bytes: @[u8],
+    length: u64
+) -> BackingHeaderResult {
+    transition (header.retired) {
+        true -> BackingHeaderResult { ok: false, header: header },
+        false -> {
+            let live_length: u64 = header.byte_length;
+            transition (live_length <= backing_bytes.length) {
+                false -> BackingHeaderResult { ok: false, header: header },
+                true -> {
+                    transition (offset <= live_length) {
+                        false -> BackingHeaderResult { ok: false, header: header },
+                        true -> {
+                            transition (length <= live_length - offset) {
+                                false -> BackingHeaderResult { ok: false, header: header },
+                                true -> {
+                                    transition (length <= source_bytes.length) {
+                                        false -> BackingHeaderResult { ok: false, header: header },
+                                        true -> {
+                                            copy_bytes_between_slices_loop(
+                                                source_bytes,
+                                                source_bytes.length,
+                                                0u64,
+                                                backing_bytes,
+                                                live_length,
+                                                offset,
+                                                length,
+                                                0u64
+                                            );
+                                            BackingHeaderResult { ok: true, header: header }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Zeroes a byte range in an arbitrary-length live backing slice.
+public machine zero_backing_bytes_slice(
+    header: BackingHeader,
+    backing_bytes: @mutable [u8],
+    offset: u64,
+    length: u64
+) -> BackingHeaderResult {
+    transition (header.retired) {
+        true -> BackingHeaderResult { ok: false, header: header },
+        false -> {
+            let live_length: u64 = header.byte_length;
+            transition (live_length <= backing_bytes.length) {
+                false -> BackingHeaderResult { ok: false, header: header },
+                true -> {
+                    transition (offset <= live_length) {
+                        false -> BackingHeaderResult { ok: false, header: header },
+                        true -> {
+                            transition (length <= live_length - offset) {
+                                false -> BackingHeaderResult { ok: false, header: header },
+                                true -> {
+                                    zero_bytes_in_slice_loop(backing_bytes, live_length, offset, length, 0u64);
+                                    BackingHeaderResult { ok: true, header: header }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Copies a byte range directly between two arbitrary-length live backing slices.
+public machine copy_backing_bytes_between(
+    source_header: BackingHeader,
+    source_bytes: @[u8],
+    source_offset: u64,
+    destination_header: BackingHeader,
+    destination_bytes: @mutable [u8],
+    destination_offset: u64,
+    length: u64
+) -> BackingHeaderResult {
+    transition (source_header.retired || destination_header.retired) {
+        true -> BackingHeaderResult { ok: false, header: destination_header },
+        false -> {
+            let source_live_length: u64 = source_header.byte_length;
+            let destination_live_length: u64 = destination_header.byte_length;
+            transition (source_live_length <= source_bytes.length && destination_live_length <= destination_bytes.length) {
+                false -> BackingHeaderResult { ok: false, header: destination_header },
+                true -> {
+                    transition (source_offset <= source_live_length && destination_offset <= destination_live_length) {
+                        false -> BackingHeaderResult { ok: false, header: destination_header },
+                        true -> {
+                            transition (length <= source_live_length - source_offset && length <= destination_live_length - destination_offset) {
+                                false -> BackingHeaderResult { ok: false, header: destination_header },
+                                true -> {
+                                    copy_bytes_between_slices_loop(
+                                        source_bytes,
+                                        source_live_length,
+                                        source_offset,
+                                        destination_bytes,
+                                        destination_live_length,
+                                        destination_offset,
+                                        length,
+                                        0u64
+                                    );
+                                    BackingHeaderResult { ok: true, header: destination_header }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalProviderBacking::retire` over arbitrary-length byte slices.
+public machine retire_backing_bytes_slice(
+    header: BackingHeader,
+    backing_bytes: @mutable [u8]
+) -> BackingHeaderResult {
+    transition (header.retired) {
+        true -> BackingHeaderResult { ok: false, header: header },
+        false -> {
+            let live_length: u64 = header.byte_length;
+            transition (live_length <= backing_bytes.length) {
+                false -> BackingHeaderResult { ok: false, header: header },
+                true -> {
+                    zero_bytes_in_slice_loop(backing_bytes, live_length, 0u64, live_length, 0u64);
+                    BackingHeaderResult {
+                        ok: true,
+                        header: BackingHeader {
+                            allocation_id: header.allocation_id,
+                            byte_length: 0u64,
+                            retired: true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
