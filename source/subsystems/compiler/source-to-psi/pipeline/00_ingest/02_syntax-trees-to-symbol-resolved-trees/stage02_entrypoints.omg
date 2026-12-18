@@ -1,0 +1,80 @@
+// Package facade wiring all sibling Stage 02 (`02_syntax-trees-to-symbol-resolved-trees`)
+// modules (`resolve_syntax.omg` and its 7 helper modules + `syntax_trees_to_symbol_resolved_trees.omg`).
+use resolve_syntax.omg as resolver;
+use syntax_trees_to_symbol_resolved_trees.omg as stage02;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+
+// resolve_syntax.omg (transitively imports build_prelude, declaration_lookup,
+// implementation_arguments, installed_aliases, root_bindings, spelled_integers, stored_view)
+
+public machine is_ok(
+    resolved: @|rside|::ResolvedSyntaxSideTable
+) -> bool {
+    |resolver|::is_ok(resolved)
+}
+
+public machine lookup_name_id(
+    pool: @|rside|::NamePool,
+    text: @[u8]
+) -> u32 {
+    |resolver|::lookup_name_id(pool, text)
+}
+
+public machine intern_name(
+    pool: @mutable |rside|::NamePool,
+    text: @[u8]
+) -> u32 {
+    |resolver|::intern_name(pool, text)
+}
+
+public machine lookup_lexical(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    scope_symbol: u32,
+    name_id: u32,
+    namespace_mask: u32
+) -> u32 {
+    |resolver|::lookup_lexical(resolved, scope_symbol, name_id, namespace_mask)
+}
+
+public machine init_side_table(
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) {
+    |resolver|::init_side_table(resolved);
+}
+
+public machine install_build_prelude(
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) {
+    |resolver|::install_build_prelude(resolved);
+}
+
+public machine init_build_side_table(
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) {
+    |resolver|::init_build_side_table(resolved);
+}
+
+// syntax_trees_to_symbol_resolved_trees.omg
+
+public machine default_stage02_resolve_spec(
+    machine_arg_count: u64
+) -> |stage02|::Stage02ResolveSpec {
+    |stage02|::default_stage02_resolve_spec(machine_arg_count)
+}
+
+public machine admit_stage02_resolve_closure(
+    spec: |stage02|::Stage02ResolveSpec
+) -> |stage02|::Stage02ResolveEnvelopeResult {
+    |stage02|::admit_stage02_resolve_closure(spec)
+}
+
+public machine validate_stage02_resolve_envelope(
+    machine_arg_count: u64
+) -> |stage02|::Stage02ResolveEnvelopeResult {
+    |stage02|::validate_stage02_resolve_envelope(machine_arg_count)
+}
+
+public machine stage02_syntax_trees_to_symbol_resolved_trees_ready(
+) -> bool {
+    |stage02|::stage02_syntax_trees_to_symbol_resolved_trees_ready()
+}

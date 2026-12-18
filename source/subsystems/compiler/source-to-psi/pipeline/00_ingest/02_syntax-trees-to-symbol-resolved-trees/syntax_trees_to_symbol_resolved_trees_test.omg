@@ -1,4 +1,6 @@
+use stage02_entrypoints.omg as ep;
 use syntax_trees_to_symbol_resolved_trees.omg as stage02;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
 
 public trait SyntaxTreesToSymbolResolvedTreesTests {
     machine run()
@@ -78,4 +80,24 @@ public machine test_stage02_resolve_closure_phases()
     let p5: |stage02|::Stage02ResolveEnvelopeResult = |stage02|::admit_stage02_resolve_closure(p5_spec);
     require_ok(p5.status == |stage02|::STAGE02_ERR_TABLES_AND_SLOTS);
     require_ok(p5.checked_subpackages == 25u64);
+}
+
+public machine test_wired_all_stage02_entrypoints()
+    satisfies SyntaxTreesToSymbolResolvedTreesTests::run
+    crashes? Trap
+{
+    // syntax_trees_to_symbol_resolved_trees.omg through facade
+    require_ok(|ep|::stage02_syntax_trees_to_symbol_resolved_trees_ready());
+    let ok_env: |stage02|::Stage02ResolveEnvelopeResult = |ep|::validate_stage02_resolve_envelope(2u64);
+    require_ok(ok_env.status == |stage02|::STAGE02_OK);
+    mutable bad_spec: |stage02|::Stage02ResolveSpec = |ep|::default_stage02_resolve_spec(2u64);
+    bad_spec.fixed_roster_bits = 24u64;
+    require_ok(|ep|::admit_stage02_resolve_closure(bad_spec).status == |stage02|::STAGE02_ERR_TABLES_AND_SLOTS);
+
+    // resolve_syntax.omg (and its 7 helper modules) through facade
+    mutable pool: |rside|::NamePool;
+    let id1: u32 = |ep|::intern_name(@mutable pool, "alpha");
+    let id2: u32 = |ep|::lookup_name_id(@pool, "alpha");
+    let missing: u32 = |ep|::lookup_name_id(@pool, "beta");
+    require_ok(id1 != 0u32 && id1 == id2 && missing == 0u32);
 }
