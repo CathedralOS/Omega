@@ -3983,6 +3983,79 @@ public machine test_record_requirements_bind_typed_fields_and_exact_remainders()
     require_true(!|record_rules|::proves(@bound[..], 0, @fields[..]));
 }
 
+// Rust sret_aggregate_return_bound, semantic bytes 84726..84931.
+// Three numbered comparisons constrain field 3 of result place 1.
+public machine test_rust_record_result_clauses()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable clauses: [u8; 205];
+    require_true(|bytes|::write_bytes(
+        @mutable clauses[..],
+        0,
+        "\x03\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x03\x02\x40\0\x02\x28\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x40\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x28\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x5a\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    let word: |body|::ScalarType = |body|::unsigned_type(64);
+    mutable fields: [|predicates|::Field; 1];
+    fields[0] = |predicates|::Field { id: 3, value: |body|::literal_range(40, word) };
+    require_true(|record_rules|::proves_return(@clauses[..], 1, @fields[..]) == clauses.length);
+    require_true(|record_rules|::proves_return(@clauses[..], 2, @fields[..]) == 0);
+    require_true(|record_rules|::proves_return(@clauses[..204], 1, @fields[..]) == 0);
+    let result: |predicates|::Subject = |predicates|::Subject { root: 1, .. };
+    let exact: |ranges|::ScalarInterval = |record_rules|::field_range(@clauses[..], result, true, 3, word);
+    require_true(exact.valid && exact.lo == 40 && exact.hi == 40);
+    require_true(|record_rules|::field_range(@clauses[..], result, true, 2, word).hi > 90);
+    fields[0].value = |body|::literal_range(41, word);
+    require_true(|record_rules|::proves_return(@clauses[..], 1, @fields[..]) == 0);
+    fields[0].value = |body|::literal_range(40, word);
+    clauses[71] = 1;
+    require_true(|record_rules|::proves_return(@clauses[..], 1, @fields[..]) == 0);
+    clauses[71] = 2;
+    clauses[102] = 2;
+    require_true(|record_rules|::proves_return(@clauses[..], 1, @fields[..]) == 0);
+}
+
+public machine test_linked_record_facts_follow_the_copy()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 1;
+    table.rows[0] = |body|::ScalarBlock { id: 1, op_count: 4, .. };
+    let word: |body|::ScalarType = |body|::unsigned_type(64);
+    table.returns.count = 3;
+    table.returns.rows[2] = |body|::literal_range(40, word);
+    let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult { entry_block: 1, block_count: 1, .. };
+    mutable args: [u64; 1];
+    mutable params: [|body|::ScalarValue; 1];
+    mutable ops: [|body|::ScalarOperation; 3];
+    ops[0] = |body|::ScalarOperation {
+        kind: |body|::SCALAR_CALL,
+        record_result: |inputs|::RecordResult { place: 2, count: 2, storage: 1, .. },
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
+        left: 3,
+        right: 2,
+        constant: 2,
+        ..
+    };
+    require_true(|sources|::source(@table, @caller, @args[..0], @ops[..2], 3, 1, 0) in |conditions|::Term::Invalid);
+    ops[0].returned.first = 1;
+    ops[0].returned.count = 2;
+    let field: |conditions|::Term = |sources|::source(@table, @caller, @args[..0], @ops[..2], 3, 1, 0);
+    let exact: |ranges|::ScalarInterval = |body|::term_range(field, word, @table, @caller, @args[..0], @params[..0], @ops[..2]);
+    require_true(exact.valid && exact.lo == 40 && exact.hi == 40);
+    require_true(!|conditions|::same(field, field));
+    require_true(|sources|::source(@table, @caller, @args[..0], @ops[..2], 3, 2, 0) in |conditions|::Term::Invalid);
+    ops[2] = |body|::ScalarOperation { kind: |body|::UNIT_CALL, .. };
+    require_true(|sources|::source(@table, @caller, @args[..0], @ops[..], 3, 1, 0) in |conditions|::Term::Invalid);
+    |body|::reset_blocks(@mutable table);
+    require_true(!|body|::term_range(field, word, @table, @caller, @args[..0], @params[..0], @ops[..2]).valid);
+}
+
 // Rust unsigned_64bit_bitwise_and_mask_bound, exercise::bad() -> u64
 // crashes Trap ensures false. Semantic declaration 19952..20011, body
 // 88323..88624. The graph has only a Crash exit and no normal witness.

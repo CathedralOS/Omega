@@ -1,3 +1,4 @@
+use codecs/machines/record_results.omg as returns;
 use codecs/machines/closed_callbacks.omg as callbacks;
 use codecs/machines/scalar_policies.omg as policies;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
@@ -295,6 +296,7 @@ public data ScalarOperation [copy] {
     selection: |callbacks|::Selection;
     // Derived only after checking operand visibility. Never read from the wire.
     result_interval: |ranges|::ScalarInterval;
+    returned: |returns|::Span;
     runtime_index: RuntimeIndex;
     id: u64;
     result: ScalarValue;
@@ -743,6 +745,7 @@ public data CrashGuards [copy] {
 }
 
 public data ScalarBlocks {
+    returns: |returns|::Table;
     cases: |cases|::Table;
     transfers: [|inputs|::BlockInputs; 512];
     records: |inputs|::Table;
@@ -757,6 +760,7 @@ public data ScalarBlocks {
 public machine reset_blocks(
     table: @mutable ScalarBlocks
 ) {
+    table.returns.count = 0;
     table.count = 0;
     table.param_count = 0;
     table.cases.count = 0;
@@ -3336,6 +3340,7 @@ machine crash_promise(
 // All result clauses constrain the same declared binder. Intersect them
 // once so every return and every caller sees the whole contract.
 public data ResultBound [copy] {
+    fields: |returns|::Span;
     // Nonzero when the result must be this formal, not merely a value in its range.
     forwarded: u64;
     present: bool;
@@ -3343,31 +3348,44 @@ public data ResultBound [copy] {
     range: |ranges|::ScalarInterval;
 }
 
+// Reserve the clause IDs before checking operation obligations. Their
+// proofs can then use the already checked local values on each exit.
+machine begin_clauses(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    bound: @mutable ResultBound
+) -> bool {
+    let clauses: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    bound.count = clauses.value as u64;
+    bound.present = clauses.value != 0;
+    clauses.ok
+}
+
 machine normal_clauses(
     locals: @|local_records|::Locals,
-    table: @ScalarBlocks,
+    table: @mutable ScalarBlocks,
+    arguments: @[u64],
     params: @[ScalarValue],
     ops: @[ScalarOperation],
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     body: @mutable ScalarBodyResult
 ) -> bool {
-    let clauses: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    let count: u64 = body.result_bound.count;
     let result: ScalarValue = body.result;
     let full: |ranges|::ScalarInterval = |ranges|::full_range(result.scalar_type);
     transition {
-        !clauses.ok -> false,
-        clauses.value == 0 -> true,
+        count == 0 -> true,
+        body.record_result.reference -> false,
         body.record_result.storage != 0 -> {
-            body.result_bound = ResultBound { present: true, count: clauses.value as u64, .. };
             let start: u64 = pos.offset;
-            !body.record_result.reference && case_returns(bytes, pos, locals, table, params, ops, body, start, 0, false)
+            structural_returns(bytes, pos, locals, table, arguments, params, ops, body, start, 0, false)
         },
         !body.declared_must_crash && (result.id == 0 || !full.valid) -> false,
         _ -> {
-            mutable bound: ResultBound = ResultBound { present: true, count: clauses.value as u64, range: full, .. };
+            mutable bound: ResultBound = ResultBound { present: true, count: count, range: full, .. };
             transition {
-                !intersect(bytes, pos, locals, result, body.declared_must_crash, @mutable bound, clauses.value as u64) -> false,
+                !intersect(bytes, pos, locals, result, body.declared_must_crash, @mutable bound, count) -> false,
                 bound.forwarded != 0 && !same_type(parameter_type(params, body.parameter_count, bound.forwarded), result.scalar_type) -> false,
                 _ -> {
                     match bound.forwarded != 0 {
@@ -3452,14 +3470,15 @@ machine normal_clauses(
 
 // A constructor and its guard belong to a particular return. Check the
 // contract before releasing the local places, independently of callee ranges.
-machine case_returns(
+machine structural_returns(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     locals: @|local_records|::Locals,
-    table: @ScalarBlocks,
+    table: @mutable ScalarBlocks,
+    arguments: @[u64],
     params: @[ScalarValue],
     ops: @[ScalarOperation],
-    body: @ScalarBodyResult,
+    body: @mutable ScalarBodyResult,
     start: u64,
     slot: u64,
     witnessed: bool
@@ -3486,12 +3505,33 @@ machine case_returns(
                         expected: fact.expected
                     };
                     pos.offset = start;
-                    transition |guarantees|::proves(bytes, pos, locals, edge, body.result_bound.count) {
+                    let stop: u64 = row.first_op +| row.op_count;
+                    let proved: bool = match {
+                        source == 0 || source > locals.slots.length || stop > ops.length -> false,
+                        locals.slots[source - 1].case_count != 0 -> |guarantees|::proves(bytes, pos, locals, edge, body.result_bound.count),
+                        _ -> {
+                            let fields: |returns|::Span = |returns|::prove(
+                                bytes,
+                                pos,
+                                locals,
+                                table,
+                                params,
+                                @ops[..stop],
+                                arguments,
+                                body,
+                                body.first_block + slot,
+                                source
+                            );
+                            body.result_bound.fields = fields;
+                            fields.count != 0
+                        }
+                    };
+                    transition proved {
                         false -> false,
-                        true -> case_returns(bytes, pos, locals, table, params, ops, body, start, slot + 1, true)
+                        true -> structural_returns(bytes, pos, locals, table, arguments, params, ops, body, start, slot + 1, true)
                     }
                 },
-                _ -> case_returns(bytes, pos, locals, table, params, ops, body, start, slot + 1, witnessed)
+                _ -> structural_returns(bytes, pos, locals, table, arguments, params, ops, body, start, slot + 1, witnessed)
             }
         }
     }
@@ -5675,13 +5715,15 @@ public machine read_with_records(
             body,
         !prepare_flow(table, @mutable body) || (locals.count != 0 && body.cyclic) -> body,
         body.operation_count > operations.length || body.parameter_count > parameters.length -> body,
-        !normal_clauses(@locals, table, parameters, operations, bytes, @mutable pos, @mutable body) || !count_is(bytes, @mutable pos, 0) -> body,
+        !begin_clauses(bytes, @mutable pos, @mutable body.result_bound) -> body,
         locals.count != 0 && !define_array_parameters(table, @body, @locals, @mutable arrays, locals.count) -> body,
         locals.count != 0 && !check_array_reads(parameters, table, @body, @mutable operations[..body.operation_count], @mutable arrays, 0) -> body,
         !|policies|::resolve(bytes, identities, qualifications, machine_id, @mutable bindings) -> body,
         !check_values(@mutable bindings, bytes, @locals, table, @body, parameters, operations, arguments, native_admission, 0) || !|policies|::complete(@bindings) ->
             body,
         (locals.has_requirements || body.result_bound.present) && !local_ranges(bytes, @body, table, arguments, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], @locals, 0) ->
+            body,
+        !normal_clauses(@locals, table, arguments, @parameters[..body.parameter_count], @operations[..body.operation_count], bytes, @mutable pos, @mutable body) || !count_is(bytes, @mutable pos, 0) ->
             body,
         tails.count != 0 && body.layout.parameters.span.count != 0 -> body,
         body.first_call_obligation != 0 && body.first_call_obligation <= body.result_bound.count -> body,
@@ -6496,7 +6538,7 @@ public machine guarded_range(
     }
 }
 
-machine term_range(
+public machine term_range(
     term: |conditions|::Term,
     ty: ScalarType,
     table: @ScalarBlocks,
@@ -6507,6 +6549,11 @@ machine term_range(
 ) -> |ranges|::ScalarInterval {
     transition term {
         |conditions|::Term::Invalid -> |ranges|::ScalarInterval { .. },
+        |conditions|::Term::Returned { index } ->
+            match index < table.returns.count && index < table.returns.rows.length && same_type(ty, table.returns.rows[index].ty) {
+                true -> table.returns.rows[index],
+                false -> |ranges|::ScalarInterval { .. }
+            },
         |conditions|::Term::Constant { bits } -> literal_range(bits, ty),
         |conditions|::Term::Value { id } -> |operand_ranges|::of_value(caller, table, arguments, params, prior, id),
         |conditions|::Term::Field { place, slot } -> {
@@ -6590,6 +6637,7 @@ machine proves_call(
     ) -> |conditions|::Term {
         transition term {
             |conditions|::Term::Invalid -> |conditions|::Term::Invalid,
+            |conditions|::Term::Returned { .. } -> |conditions|::Term::Invalid,
             |conditions|::Term::Constant { .. } -> term,
             |conditions|::Term::Value { id } -> {
                 let index: u64 = parameter_position(params, params.length, id);

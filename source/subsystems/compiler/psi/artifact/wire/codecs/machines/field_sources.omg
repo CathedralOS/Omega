@@ -79,6 +79,8 @@ machine walk(
                 },
                 (write.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT) && write.left == place ->
                     walk(table, body, args, ops, write.right, field, block, end - 1, remaining - 1),
+                |scalar|::direct_call(write.kind) && write.record_result.place == place && field < write.returned.count && field < write.record_result.count ->
+                    |conditions|::Term::Returned { index: write.returned.first +| field },
                 |scalar|::direct_call(write.kind) || (|scalar|::local_record_operation(write.kind) && !|scalar|::local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && write.kind != |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL) ->
                     invalid,
                 _ -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1)

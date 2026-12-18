@@ -23,7 +23,8 @@ public machine proves(
     selected: u64,
     fields: @[|predicates|::Field]
 ) -> bool {
-    evaluate(clauses, selected, fields, |ranges|::ScalarInterval { .. }).proved
+    mutable reader: |wire|::WireReader;
+    evaluate(@mutable reader, clauses, |predicates|::Subject { root: 1, selected: selected }, false, fields, |ranges|::ScalarInterval { .. }).proved
 }
 
 public machine payload_range(
@@ -32,34 +33,79 @@ public machine payload_range(
     id: u64,
     ty: |scalar|::ScalarType
 ) -> |ranges|::ScalarInterval {
+    transition selected == 0 {
+        true -> |ranges|::ScalarInterval { .. },
+        false -> field_range(clauses, |predicates|::Subject { root: 1, selected: selected }, false, id, ty)
+    }
+}
+
+// Machine guarantees number their clauses and name the result binder.
+// Data requirements have an implicit receiver at root one.
+public machine proves_return(
+    clauses: @[u8],
+    root: u64,
+    fields: @[|predicates|::Field]
+) -> u64 {
+    mutable reader: |wire|::WireReader;
+    let fact: Fact = evaluate(@mutable reader, clauses, |predicates|::Subject { root: root,.. }, true, fields, |ranges|::ScalarInterval { .. });
+    match root != 0 && fact.proved {
+        true -> reader.offset,
+        false -> 0
+    }
+}
+
+public machine field_range(
+    clauses: @[u8],
+    subject: |predicates|::Subject,
+    numbered: bool,
+    id: u64,
+    ty: |scalar|::ScalarType
+) -> |ranges|::ScalarInterval {
     let full: |ranges|::ScalarInterval = |ranges|::full_range(ty);
     mutable fields: [|predicates|::Field; 1];
     fields[0] = |predicates|::Field { id: id, value: full };
-    let fact: Fact = evaluate(clauses, selected, @fields[..], full);
-    transition selected != 0 && id != 0 && fact.possible {
+    mutable reader: |wire|::WireReader;
+    let fact: Fact = evaluate(@mutable reader, clauses, subject, numbered, @fields[..], full);
+    transition id != 0 && fact.possible {
         true -> fact.bounds,
         false -> |ranges|::ScalarInterval { .. }
     }
 }
 
 machine evaluate(
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    selected: u64,
+    subject: |predicates|::Subject,
+    numbered: bool,
     fields: @[|predicates|::Field],
     full: |ranges|::ScalarInterval
 ) -> Fact {
-    mutable reader: |wire|::WireReader;
-    let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
+    let count: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
     mutable values: [Fact; 256];
     transition count.status == |err|::CODEC_OK && count.value != 0 {
-        true -> check(bytes, @mutable reader, selected, fields, full, @mutable values[..], count.value, Fact { proved: true, possible: true, bounds: full }),
+        true ->
+            check(
+                bytes,
+                reader,
+                subject,
+                match numbered {
+                    true -> 1u64,
+                    false -> 0u64
+                },
+                fields,
+                full,
+                @mutable values[..],
+                count.value,
+                Fact { proved: true, possible: true, bounds: full }
+            ),
         false -> Fact { .. }
     }
 
     machine check(
         bytes: @[u8],
         reader: @mutable |wire|::WireReader,
-        selected: u64,
+        subject: |predicates|::Subject,
+        ordinal: u64,
         fields: @[|predicates|::Field],
         full: |ranges|::ScalarInterval,
         values: @mutable [Fact],
@@ -69,14 +115,29 @@ machine evaluate(
         terminates by remaining
     {
         transition {
-            remaining == 0 && reader.offset == bytes.length -> result,
+            remaining == 0 && (ordinal != 0 || reader.offset == bytes.length) -> result,
             remaining == 0 || values.length == 0 -> Fact { .. },
+            ordinal != 0 && |wire|::read_id(reader, bytes).value != ordinal -> Fact { .. },
             _ -> {
                 let begin: |terms|::TermTableBeginResult = |terms|::term_table_begin(reader, bytes, 1);
                 mutable stack: |terms|::TermTableStack = begin.stack;
-                transition begin.status == |err|::CODEC_OK && rows(bytes, reader, selected, fields, full, values, @mutable stack, begin.stack.row_count) {
+                transition begin.status == |err|::CODEC_OK && rows(bytes, reader, subject, fields, full, values, @mutable stack, begin.stack.row_count) {
                     false -> Fact { .. },
-                    true -> check(bytes, reader, selected, fields, full, values, remaining - 1, combine(result, values[0], true))
+                    true ->
+                        check(
+                            bytes,
+                            reader,
+                            subject,
+                            match ordinal == 0 {
+                                true -> 0u64,
+                                false -> ordinal +| 1
+                            },
+                            fields,
+                            full,
+                            values,
+                            remaining - 1,
+                            combine(result, values[0], true)
+                        )
                 }
             }
         }
@@ -86,7 +147,7 @@ machine evaluate(
 machine rows(
     bytes: @[u8],
     reader: @mutable |wire|::WireReader,
-    selected: u64,
+    subject: |predicates|::Subject,
     fields: @[|predicates|::Field],
     full: |ranges|::ScalarInterval,
     values: @mutable [Fact],
@@ -116,14 +177,14 @@ machine rows(
                             start,
                             tag,
                             operands,
-                            selected,
+                            subject,
                             fields,
                             full
                         )
                     }
                     ;
                     values[base] = fact;
-                    rows(bytes, reader, selected, fields, full, values, stack, remaining - 1)
+                    rows(bytes, reader, subject, fields, full, values, stack, remaining - 1)
                 }
             }
         }
@@ -178,7 +239,7 @@ machine atom(
     start: u64,
     tag: u8,
     operands: |proposition|::Operands,
-    selected: u64,
+    subject: |predicates|::Subject,
     fields: @[|predicates|::Field],
     full: |ranges|::ScalarInterval
 ) -> Fact {
@@ -186,15 +247,15 @@ machine atom(
     transition {
         tag == |proposition|::TRUTH -> Fact { proved: true, possible: true, bounds: full },
         tag == |proposition|::FALSEHOOD -> Fact { .. },
-        tag == |proposition|::CASE_MEMBERSHIP && selected != 0 && start < bytes.length -> {
-            mutable subject: |wire|::WireReader = |wire|::WireReader { offset: start + 1 };
-            let root: u64 = |wire|::read_id(@mutable subject, bytes).value;
-            let depth: u32 = |wire|::read_u32(@mutable subject, bytes).value;
-            let key: u64 = |wire|::read_id(@mutable subject, bytes).value;
-            match root == 1 && depth == 0 && subject.offset == bytes.length {
+        tag == |proposition|::CASE_MEMBERSHIP && subject.selected != 0 && start < bytes.length -> {
+            mutable path: |wire|::WireReader = |wire|::WireReader { offset: start + 1 };
+            let root: u64 = |wire|::read_id(@mutable path, bytes).value;
+            let depth: u32 = |wire|::read_u32(@mutable path, bytes).value;
+            let key: u64 = |wire|::read_id(@mutable path, bytes).value;
+            match root == subject.root && depth == 0 && path.offset == bytes.length {
                 true -> Fact {
-                        proved: key == selected,
-                        possible: key == selected,
+                        proved: key == subject.selected,
+                        possible: key == subject.selected,
                         bounds: full
                     },
                 false -> unknown
@@ -205,8 +266,8 @@ machine atom(
         _ -> {
             let a: @[u8] = @bytes[operands.left..operands.right];
             let b: @[u8] = @bytes[operands.right..];
-            let left: |ranges|::ScalarInterval = |predicates|::evaluate(a, selected, fields);
-            let right: |ranges|::ScalarInterval = |predicates|::evaluate(b, selected, fields);
+            let left: |ranges|::ScalarInterval = |predicates|::evaluate(a, subject, fields);
+            let right: |ranges|::ScalarInterval = |predicates|::evaluate(b, subject, fields);
             transition {
                 !left.valid || !right.valid || !|scalar|::same_type(left.ty, right.ty) -> unknown,
                 !full.valid -> Fact {

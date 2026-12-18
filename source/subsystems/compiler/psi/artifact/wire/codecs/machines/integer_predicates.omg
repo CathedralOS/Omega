@@ -9,6 +9,11 @@ use {psi_declaration_encoding}/error.omg as err;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/terms/integer_values.omg as integers;
 
+public data Subject [copy] {
+    root: u64;
+    selected: u64;
+}
+
 public data Field [copy] {
     id: u64;
     value: |ranges|::ScalarInterval;
@@ -16,18 +21,18 @@ public data Field [copy] {
 
 public machine evaluate(
     bytes: @[u8],
-    selected: u64,
+    subject: Subject,
     fields: @[Field]
 ) -> |ranges|::ScalarInterval {
     mutable reader: |wire|::WireReader;
     let count: u32 = |wire|::read_u32(@mutable reader, bytes).value;
     mutable stack: [|ranges|::ScalarInterval; 256];
-    rows(bytes, @mutable reader, selected, fields, @mutable stack[..], 0, count)
+    rows(bytes, @mutable reader, subject, fields, @mutable stack[..], 0, count)
 
     machine rows(
         bytes: @[u8],
         reader: @mutable |wire|::WireReader,
-        selected: u64,
+        subject: Subject,
         fields: @[Field],
         stack: @mutable [|ranges|::ScalarInterval],
         live: u64,
@@ -61,17 +66,17 @@ public machine evaluate(
                             false -> invalid,
                             true -> {
                                 stack[live - 2] = value;
-                                rows(bytes, reader, selected, fields, stack, live - 1, remaining - 1)
+                                rows(bytes, reader, subject, fields, stack, live - 1, remaining - 1)
                             }
                         }
                     },
                     live >= stack.length -> invalid,
                     _ -> {
-                        let value: |ranges|::ScalarInterval = leaf(bytes, reader, selected, fields, tag);
+                        let value: |ranges|::ScalarInterval = leaf(bytes, reader, subject, fields, tag);
                         stack[live] = value;
                         transition value.valid && value.lo <= value.hi {
                             false -> invalid,
-                            true -> rows(bytes, reader, selected, fields, stack, live + 1, remaining - 1)
+                            true -> rows(bytes, reader, subject, fields, stack, live + 1, remaining - 1)
                         }
                     }
                 }
@@ -108,7 +113,7 @@ machine exact(
 machine leaf(
     bytes: @[u8],
     reader: @mutable |wire|::WireReader,
-    selected: u64,
+    subject: Subject,
     fields: @[Field],
     tag: u8
 ) -> |ranges|::ScalarInterval {
@@ -125,14 +130,14 @@ machine leaf(
         tag == 35 -> {
             let root: u64 = |wire|::read_id(reader, bytes).value;
             let depth: u32 = |wire|::read_u32(reader, bytes).value;
-            let matches: bool = match depth == 2 && selected != 0 {
-                true -> |wire|::read_u8(reader, bytes).value == 3 && |wire|::read_id(reader, bytes).value == selected,
-                false -> depth == 1 && selected == 0
+            let matches: bool = match depth == 2 && subject.selected != 0 {
+                true -> |wire|::read_u8(reader, bytes).value == 3 && |wire|::read_id(reader, bytes).value == subject.selected,
+                false -> depth == 1 && subject.selected == 0
             };
             let segment: u8 = |wire|::read_u8(reader, bytes).value;
             let id: u64 = |wire|::read_id(reader, bytes).value;
             let ty: |scalar|::ScalarType = |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value);
-            transition root == 1 && matches && segment == 1 {
+            transition root != 0 && root == subject.root && matches && segment == 1 {
                 false -> invalid,
                 true -> lookup(fields, id, ty)
             }
