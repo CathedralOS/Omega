@@ -651,3 +651,148 @@ public machine test_wired_subject_requests_and_construction_entrypoints()
     assert_true(bounded.maximum_record_bytes == |scb|::ABSOLUTE_RECORD_BYTE_LIMIT);
     assert_true(bounded.maximum_packages == 16u64);
 }
+
+machine fill_forty_reverse_pkgs_and_deps(
+    pkgs: @mutable [|scb|::ResolvedPackageEntry],
+    deps: @mutable [|scb|::ResolvedDepRequestEntry],
+    idx: u64
+)
+    requires 40u64 <= pkgs.length && 40u64 <= deps.length && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition idx == 40u64 {
+        true -> {},
+        false -> {
+            let rev: u64 = 40u64 - idx;
+            pkgs[idx] = |scb|::ResolvedPackageEntry {
+                package_key_id: rev * 10u64,
+                nav_kind: match (rev % 2u64) == 0u64 {
+                    true -> |req|::NAV_ROOT,
+                    false -> |req|::NAV_MEMBER
+                },
+                dep_projection_count: rev,
+                custody_tag: 100u64 + rev
+            };
+            deps[idx] = |scb|::ResolvedDepRequestEntry {
+                requester_key_id: rev * 10u64,
+                purpose: rev % 2u64,
+                dependency_index: 0u64,
+                selected_key_id: 10u64
+            };
+            fill_forty_reverse_pkgs_and_deps(pkgs, deps, idx + 1u64)
+        }
+    }
+}
+
+machine verify_forty_sorted_pkgs_and_deps(
+    pkgs: @[|scb|::ResolvedPackageEntry],
+    deps: @[|scb|::ResolvedDepRequestEntry],
+    navs: @[u64],
+    projs: @[u64],
+    idx: u64
+) -> bool
+    requires 40u64 <= pkgs.length && 40u64 <= deps.length && 40u64 <= navs.length && 40u64 <= projs.length && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition idx == 40u64 {
+        true -> true,
+        false -> {
+            let rank: u64 = idx + 1u64;
+            let expected_key: u64 = rank * 10u64;
+            let expected_nav: u64 = match (rank % 2u64) == 0u64 {
+                true -> |req|::NAV_ROOT,
+                false -> |req|::NAV_MEMBER
+            };
+            let ok: bool = pkgs[idx].package_key_id == expected_key && deps[idx].requester_key_id == expected_key && navs[idx] == expected_nav
+                && projs[idx] == rank;
+            match ok {
+                true -> verify_forty_sorted_pkgs_and_deps(pkgs, deps, navs, projs, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine test_unbounded_slice_subject_assembly_heapsort_and_fail_closed()
+    satisfies SubjectRequestsAndConstructionTests::run
+    crashes? Trap
+{
+    let limits: |scb|::SubjectLimits = |scb|::SubjectLimits {
+        maximum_record_bytes: 1048576u64,
+        maximum_packages: 100u64,
+        maximum_dependency_requests: 100u64,
+        maximum_identity_bytes: 65536u64,
+        maximum_request_bytes: 65536u64
+    };
+
+    mutable pkgs: [|scb|::ResolvedPackageEntry; 40];
+    mutable deps: [|scb|::ResolvedDepRequestEntry; 40];
+    mutable navs: [u64; 40];
+    mutable projs: [u64; 40];
+    fill_forty_reverse_pkgs_and_deps(@mutable pkgs[..], @mutable deps[..], 0u64);
+
+    // 1. Undersized output slice (16 < 40) fails closed with ERR_CAPACITY without mutating pkgs.
+    mutable short_navs: [u64; 16];
+    let cap_res: |scb|::ConstructedSubjectSummary = |ep|::subject_requests_assemble_resolved_subject_in_slice(
+        @mutable pkgs[..],
+        40u64,
+        @mutable deps[..],
+        40u64,
+        @mutable short_navs[..],
+        @mutable projs[..],
+        2u64,
+        64u64,
+        limits
+    );
+    assert_true(cap_res.status == |scb|::ERR_CAPACITY);
+    assert_true(pkgs[0u64].package_key_id == 400u64);
+
+    // 2. Duplicate package across distant indices (0 and 39) fails closed without mutating inputs.
+    pkgs[39u64].package_key_id = 400u64;
+    let dup_res: |scb|::ConstructedSubjectSummary = |ep|::subject_requests_assemble_resolved_subject_in_slice(
+        @mutable pkgs[..],
+        40u64,
+        @mutable deps[..],
+        40u64,
+        @mutable navs[..],
+        @mutable projs[..],
+        2u64,
+        64u64,
+        limits
+    );
+    assert_true(dup_res.status == |scb|::ERR_DUPLICATE_PACKAGE);
+    assert_true(pkgs[0u64].package_key_id == 400u64);
+    pkgs[39u64].package_key_id = 10u64;
+
+    // 3. Full 40-package / 40-dep reverse-ordered heapsort succeeds and outputs canonical sorted slices.
+    let ok_res: |scb|::ConstructedSubjectSummary = |ep|::subject_requests_assemble_resolved_subject_in_slice(
+        @mutable pkgs[..],
+        40u64,
+        @mutable deps[..],
+        40u64,
+        @mutable navs[..],
+        @mutable projs[..],
+        2u64,
+        64u64,
+        limits
+    );
+    assert_true(ok_res.status == |req|::VALID_OK);
+    assert_true(ok_res.package_count == 40u64 && ok_res.dep_request_count == 40u64);
+    assert_true(ok_res.custody_lookups == 40u64 && ok_res.encode_count == 1u64);
+    assert_true(ok_res.package_sort_runs == 1u64 && ok_res.dep_sort_runs == 1u64);
+    assert_true(verify_forty_sorted_pkgs_and_deps(@pkgs[..], @deps[..], @navs[..], @projs[..], 0u64));
+
+    // 4. Re-running on the now-sorted 40-item slices hits the O(N) strictly-ascending fast path cleanly.
+    let sorted_res: |scb|::ConstructedSubjectSummary = |ep|::subject_requests_assemble_resolved_subject_in_slice(
+        @mutable pkgs[..],
+        40u64,
+        @mutable deps[..],
+        40u64,
+        @mutable navs[..],
+        @mutable projs[..],
+        2u64,
+        64u64,
+        limits
+    );
+    assert_true(sorted_res.status == |req|::VALID_OK && sorted_res.fingerprint_hash == ok_res.fingerprint_hash);
+}

@@ -18,6 +18,7 @@ public const ERR_PACKAGE_LIMIT: u64 = 31u64;
 public const ERR_DEP_LIMIT: u64 = 32u64;
 public const ERR_DUPLICATE_PACKAGE: u64 = 33u64;
 public const ERR_DUPLICATE_DEP_KEY: u64 = 34u64;
+public const ERR_CAPACITY: u64 = 35u64;
 
 public data SubjectLimits [copy] {
     maximum_record_bytes: u64;
@@ -58,13 +59,9 @@ machine min_u64(
     a: u64,
     b: u64
 ) -> u64 {
-    transition (a <= b) {
-        true -> {
-            a
-        },
-        false -> {
-            b
-        }
+    transition a <= b {
+        true -> a,
+        false -> b
     }
 }
 
@@ -83,38 +80,55 @@ public machine compiler_bounded_limits(
 machine dep_key_lt(
     left: ResolvedDepRequestEntry,
     right: ResolvedDepRequestEntry
-) -> u64 {
-    transition (left.requester_key_id < right.requester_key_id) {
-        true -> {
-            1u64
-        },
+) -> bool {
+    left.requester_key_id < right.requester_key_id || (left.requester_key_id == right.requester_key_id && left.purpose < right.purpose) || (left.requester_key_id == right.requester_key_id
+        && left.purpose == right.purpose && left.dependency_index < right.dependency_index)
+}
+
+machine dep_key_eq(
+    left: ResolvedDepRequestEntry,
+    right: ResolvedDepRequestEntry
+) -> bool {
+    left.requester_key_id == right.requester_key_id && left.purpose == right.purpose && left.dependency_index == right.dependency_index
+}
+
+machine sift_down_pkgs_slice(
+    pkgs: @mutable [ResolvedPackageEntry],
+    root: u64,
+    end: u64,
+    remaining: u64
+)
+    requires root < end && end <= ABSOLUTE_PACKAGE_LIMIT && end <= pkgs.length
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> {},
         false -> {
-            transition (left.requester_key_id > right.requester_key_id) {
+            let left: u64 = (root * 2u64) + 1u64;
+            transition left < end {
+                false -> {},
                 true -> {
-                    0u64
-                },
-                false -> {
-                    transition (left.purpose < right.purpose) {
+                    let right: u64 = left + 1u64;
+                    let best_l: u64 = match pkgs[root].package_key_id < pkgs[left].package_key_id {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end {
+                        true ->
+                            match pkgs[best_l].package_key_id < pkgs[right].package_key_id {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    transition best > root && best < end {
                         true -> {
-                            1u64
+                            let tmp: ResolvedPackageEntry = pkgs[root];
+                            pkgs[root] = pkgs[best];
+                            pkgs[best] = tmp;
+                            sift_down_pkgs_slice(pkgs, best, end, remaining - 1u64)
                         },
-                        false -> {
-                            transition (left.purpose > right.purpose) {
-                                true -> {
-                                    0u64
-                                },
-                                false -> {
-                                    transition (left.dependency_index < right.dependency_index) {
-                                        true -> {
-                                            1u64
-                                        },
-                                        false -> {
-                                            0u64
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        false -> {}
                     }
                 }
             }
@@ -122,214 +136,192 @@ machine dep_key_lt(
     }
 }
 
-machine dep_key_eq(
-    left: ResolvedDepRequestEntry,
-    right: ResolvedDepRequestEntry
-) -> u64 {
-    transition (left.requester_key_id == right.requester_key_id && left.purpose == right.purpose && left.dependency_index == right.dependency_index) {
+machine build_pkgs_heap_slice(
+    pkgs: @mutable [ResolvedPackageEntry],
+    n: u64,
+    pos: u64
+)
+    requires n <= ABSOLUTE_PACKAGE_LIMIT && n <= pkgs.length && pos <= n
+    terminates by pos
+{
+    transition pos > 0u64 {
         true -> {
-            1u64
+            sift_down_pkgs_slice(pkgs, pos - 1u64, n, n);
+            build_pkgs_heap_slice(pkgs, n, pos - 1u64)
         },
-        false -> {
-            0u64
-        }
+        false -> {}
     }
 }
 
-machine sort_packages_inner(
-    pkgs: @mutable [ResolvedPackageEntry; 16],
-    j: u64,
-    key: ResolvedPackageEntry
-) -> u64
-    terminates by j
+machine drain_pkgs_heap_slice(
+    pkgs: @mutable [ResolvedPackageEntry],
+    end: u64
+)
+    requires end <= ABSOLUTE_PACKAGE_LIMIT && end <= pkgs.length
+    terminates by end
 {
-    transition (j > 0u64 && j < 16u64) {
+    transition end > 1u64 {
         true -> {
-            let prev: u64 = j - 1u64;
-            let p_entry: ResolvedPackageEntry = pkgs[prev];
-            transition (p_entry.package_key_id > key.package_key_id) {
-                true -> {
-                    pkgs[j] = p_entry;
-                    sort_packages_inner(pkgs, prev, key)
-                },
-                false -> {
-                    pkgs[j] = key;
-                    0u64
-                }
-            }
+            let last: u64 = end - 1u64;
+            let tmp: ResolvedPackageEntry = pkgs[0u64];
+            pkgs[0u64] = pkgs[last];
+            pkgs[last] = tmp;
+            sift_down_pkgs_slice(pkgs, 0u64, last, last);
+            drain_pkgs_heap_slice(pkgs, last)
         },
-        false -> {
-            transition (j < 16u64) {
-                true -> {
-                    pkgs[j] = key;
-                    0u64
-                },
-                false -> {
-                    0u64
-                }
-            }
-        }
+        false -> {}
     }
 }
 
-machine sort_packages_loop(
-    pkgs: @mutable [ResolvedPackageEntry; 16],
-    i: u64,
-    count: u64
-) -> u64
-    requires i <= 16u64
-    terminates by 16u64 - i
+machine sift_down_deps_slice(
+    deps: @mutable [ResolvedDepRequestEntry],
+    root: u64,
+    end: u64,
+    remaining: u64
+)
+    requires root < end && end <= ABSOLUTE_DEP_REQUEST_LIMIT && end <= deps.length
+    terminates by remaining
 {
-    transition (i < count && i < 16u64) {
-        true -> {
-            let key: ResolvedPackageEntry = pkgs[i];
-            let _: u64 = sort_packages_inner(pkgs, i, key);
-            sort_packages_loop(pkgs, i + 1u64, count)
-        },
+    transition remaining == 0u64 {
+        true -> {},
         false -> {
-            0u64
-        }
-    }
-}
-
-machine sort_deps_inner(
-    deps: @mutable [ResolvedDepRequestEntry; 16],
-    j: u64,
-    key: ResolvedDepRequestEntry
-) -> u64
-    terminates by j
-{
-    transition (j > 0u64 && j < 16u64) {
-        true -> {
-            let prev: u64 = j - 1u64;
-            let p_entry: ResolvedDepRequestEntry = deps[prev];
-            let gt: u64 = dep_key_lt(key, p_entry);
-            transition (gt == 1u64) {
+            let left: u64 = (root * 2u64) + 1u64;
+            transition left < end {
+                false -> {},
                 true -> {
-                    deps[j] = p_entry;
-                    sort_deps_inner(deps, prev, key)
-                },
-                false -> {
-                    deps[j] = key;
-                    0u64
-                }
-            }
-        },
-        false -> {
-            transition (j < 16u64) {
-                true -> {
-                    deps[j] = key;
-                    0u64
-                },
-                false -> {
-                    0u64
+                    let right: u64 = left + 1u64;
+                    let best_l: u64 = match dep_key_lt(deps[root], deps[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end {
+                        true ->
+                            match dep_key_lt(deps[best_l], deps[right]) {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    transition best > root && best < end {
+                        true -> {
+                            let tmp: ResolvedDepRequestEntry = deps[root];
+                            deps[root] = deps[best];
+                            deps[best] = tmp;
+                            sift_down_deps_slice(deps, best, end, remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_deps_loop(
-    deps: @mutable [ResolvedDepRequestEntry; 16],
-    i: u64,
-    count: u64
-) -> u64
-    requires i <= 16u64
-    terminates by 16u64 - i
+machine build_deps_heap_slice(
+    deps: @mutable [ResolvedDepRequestEntry],
+    n: u64,
+    pos: u64
+)
+    requires n <= ABSOLUTE_DEP_REQUEST_LIMIT && n <= deps.length && pos <= n
+    terminates by pos
 {
-    transition (i < count && i < 16u64) {
+    transition pos > 0u64 {
         true -> {
-            let key: ResolvedDepRequestEntry = deps[i];
-            let _: u64 = sort_deps_inner(deps, i, key);
-            sort_deps_loop(deps, i + 1u64, count)
+            sift_down_deps_slice(deps, pos - 1u64, n, n);
+            build_deps_heap_slice(deps, n, pos - 1u64)
         },
-        false -> {
-            0u64
-        }
+        false -> {}
     }
 }
 
-machine project_custody_loop(
-    pkgs: @[ResolvedPackageEntry; 16],
-    navs_out: @mutable [u64; 16],
-    projs_out: @mutable [u64; 16],
+machine drain_deps_heap_slice(
+    deps: @mutable [ResolvedDepRequestEntry],
+    end: u64
+)
+    requires end <= ABSOLUTE_DEP_REQUEST_LIMIT && end <= deps.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: ResolvedDepRequestEntry = deps[0u64];
+            deps[0u64] = deps[last];
+            deps[last] = tmp;
+            sift_down_deps_slice(deps, 0u64, last, last);
+            drain_deps_heap_slice(deps, last)
+        },
+        false -> {}
+    }
+}
+
+machine project_custody_slice_loop(
+    pkgs: @[ResolvedPackageEntry],
+    navs_out: @mutable [u64],
+    projs_out: @mutable [u64],
     idx: u64,
     count: u64,
     hash_acc: u64
 ) -> u64
-    requires idx <= 16u64
-    terminates by 16u64 - idx
+    requires count <= pkgs.length && count <= navs_out.length && count <= projs_out.length && idx <= count
+    terminates by count - idx
 {
-    transition (idx < count && idx < 16u64) {
+    transition idx < count {
         true -> {
             let cur: ResolvedPackageEntry = pkgs[idx];
             let tag_mix: u64 = (cur.custody_tag & 0xFFFFu64) * 31u64;
             let next_h: u64 = ((hash_acc ^ cur.package_key_id) ^ tag_mix) | 1u64;
-            transition (idx > 0u64) {
+            transition idx > 0u64 {
                 true -> {
                     let prev_idx: u64 = idx - 1u64;
                     let prev: ResolvedPackageEntry = pkgs[prev_idx];
-                    transition (prev.package_key_id == cur.package_key_id) {
-                        true -> {
-                            0u64
-                        },
+                    transition prev.package_key_id == cur.package_key_id {
+                        true -> 0u64,
                         false -> {
                             navs_out[idx] = cur.nav_kind;
                             projs_out[idx] = cur.dep_projection_count;
-                            project_custody_loop(pkgs, navs_out, projs_out, idx + 1u64, count, next_h)
+                            project_custody_slice_loop(pkgs, navs_out, projs_out, idx + 1u64, count, next_h)
                         }
                     }
                 },
                 false -> {
                     navs_out[idx] = cur.nav_kind;
                     projs_out[idx] = cur.dep_projection_count;
-                    project_custody_loop(pkgs, navs_out, projs_out, idx + 1u64, count, next_h)
+                    project_custody_slice_loop(pkgs, navs_out, projs_out, idx + 1u64, count, next_h)
                 }
             }
         },
-        false -> {
-            hash_acc
-        }
+        false -> hash_acc
     }
 }
 
-machine check_deps_loop(
-    deps: @[ResolvedDepRequestEntry; 16],
+machine check_deps_slice_loop(
+    deps: @[ResolvedDepRequestEntry],
     idx: u64,
     count: u64,
     hash_acc: u64
 ) -> u64
-    requires idx <= 16u64
-    terminates by 16u64 - idx
+    requires count <= deps.length && idx <= count
+    terminates by count - idx
 {
-    transition (idx < count && idx < 16u64) {
+    transition idx < count {
         true -> {
             let cur: ResolvedDepRequestEntry = deps[idx];
             let r_mix: u64 = (cur.requester_key_id & 0xFFFFu64) * 17u64;
             let s_mix: u64 = (cur.selected_key_id & 0xFFFFu64) * 13u64;
             let next_h: u64 = ((hash_acc ^ r_mix) ^ s_mix) | 1u64;
-            transition (idx > 0u64) {
+            transition idx > 0u64 {
                 true -> {
                     let prev_idx: u64 = idx - 1u64;
                     let prev: ResolvedDepRequestEntry = deps[prev_idx];
-                    let same: u64 = dep_key_eq(prev, cur);
-                    transition (same == 1u64) {
-                        true -> {
-                            0u64
-                        },
-                        false -> {
-                            check_deps_loop(deps, idx + 1u64, count, next_h)
-                        }
+                    transition dep_key_eq(prev, cur) {
+                        true -> 0u64,
+                        false -> check_deps_slice_loop(deps, idx + 1u64, count, next_h)
                     }
                 },
-                false -> {
-                    check_deps_loop(deps, idx + 1u64, count, next_h)
-                }
+                false -> check_deps_slice_loop(deps, idx + 1u64, count, next_h)
             }
         },
-        false -> {
-            hash_acc
-        }
+        false -> hash_acc
     }
 }
 
@@ -344,29 +336,19 @@ public machine validate_recovery_limits(
     let max_rec: u64 = bounded.maximum_record_bytes;
     let max_pkg: u64 = bounded.maximum_packages;
     let max_dep: u64 = bounded.maximum_dependency_requests;
-    transition (canonical_bytes_len > max_rec) {
-        true -> {
-            ERR_RECORD_BYTES_LIMIT
-        },
+    transition canonical_bytes_len > max_rec {
+        true -> ERR_RECORD_BYTES_LIMIT,
         false -> {
-            transition (package_count == 0u64 || package_count > max_pkg) {
-                true -> {
-                    ERR_PACKAGE_LIMIT
-                },
+            transition package_count == 0u64 || package_count > max_pkg {
+                true -> ERR_PACKAGE_LIMIT,
                 false -> {
-                    transition (dep_request_count > max_dep || catalog_count > max_dep) {
-                        true -> {
-                            ERR_DEP_LIMIT
-                        },
+                    transition dep_request_count > max_dep || catalog_count > max_dep {
+                        true -> ERR_DEP_LIMIT,
                         false -> {
                             let rem_dep: u64 = max_dep - dep_request_count;
-                            transition (catalog_count > rem_dep) {
-                                true -> {
-                                    ERR_DEP_LIMIT
-                                },
-                                false -> {
-                                    |req|::VALID_OK
-                                }
+                            transition catalog_count > rem_dep {
+                                true -> ERR_DEP_LIMIT,
+                                false -> |req|::VALID_OK
                             }
                         }
                     }
@@ -376,33 +358,35 @@ public machine validate_recovery_limits(
     }
 }
 
-machine maybe_sort_packages(
-    pkgs: @mutable [ResolvedPackageEntry; 16],
+machine maybe_sort_packages_slice(
+    pkgs: @mutable [ResolvedPackageEntry],
     pkg_count: u64
-) -> u64 {
-    transition (pkg_count > 1u64) {
+) -> u64
+    requires pkg_count <= ABSOLUTE_PACKAGE_LIMIT && pkg_count <= pkgs.length
+{
+    transition pkg_count > 1u64 {
         true -> {
-            let _: u64 = sort_packages_loop(pkgs, 1u64, pkg_count);
+            build_pkgs_heap_slice(pkgs, pkg_count, pkg_count / 2u64);
+            drain_pkgs_heap_slice(pkgs, pkg_count);
             1u64
         },
-        false -> {
-            0u64
-        }
+        false -> 0u64
     }
 }
 
-machine maybe_sort_deps(
-    deps: @mutable [ResolvedDepRequestEntry; 16],
+machine maybe_sort_deps_slice(
+    deps: @mutable [ResolvedDepRequestEntry],
     dep_count: u64
-) -> u64 {
-    transition (dep_count > 1u64) {
+) -> u64
+    requires dep_count <= ABSOLUTE_DEP_REQUEST_LIMIT && dep_count <= deps.length
+{
+    transition dep_count > 1u64 {
         true -> {
-            let _: u64 = sort_deps_loop(deps, 1u64, dep_count);
+            build_deps_heap_slice(deps, dep_count, dep_count / 2u64);
+            drain_deps_heap_slice(deps, dep_count);
             1u64
         },
-        false -> {
-            0u64
-        }
+        false -> 0u64
     }
 }
 
@@ -432,118 +416,341 @@ machine make_summary(
     }
 }
 
-machine all_pkg_navs_valid(
-    pkgs: @[ResolvedPackageEntry; 16],
+machine all_pkg_navs_valid_slice(
+    pkgs: @[ResolvedPackageEntry],
     count: u64,
     idx: u64
 ) -> bool
-    requires count <= 16u64 && idx <= count
-    terminates by 16u64 - idx
+    requires count <= pkgs.length && idx <= count
+    terminates by count - idx
 {
-    transition (idx < count && idx < 16u64) {
+    transition idx < count {
         false -> true,
         true -> {
             let nav: u64 = pkgs[idx].nav_kind;
-            transition (nav == |req|::NAV_ROOT || nav == |req|::NAV_MEMBER) {
-                true -> all_pkg_navs_valid(pkgs, count, idx + 1u64),
+            transition nav == |req|::NAV_ROOT || nav == |req|::NAV_MEMBER {
+                true -> all_pkg_navs_valid_slice(pkgs, count, idx + 1u64),
                 false -> false
             }
         }
     }
 }
 
-machine has_dup_pkg_inner(
-    pkgs: @[ResolvedPackageEntry; 16],
+machine pkgs_strictly_ascending_slice_step(
+    pkgs: @[ResolvedPackageEntry],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= pkgs.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= 1u64 && idx < count {
+        false -> true,
+        true -> {
+            transition pkgs[idx - 1u64].package_key_id < pkgs[idx].package_key_id {
+                true -> pkgs_strictly_ascending_slice_step(pkgs, count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine has_dup_pkg_inner_slice(
+    pkgs: @[ResolvedPackageEntry],
     key: u64,
     j: u64,
     count: u64
 ) -> bool
-    requires count <= 16u64 && j <= count
-    terminates by 16u64 - j
+    requires count <= pkgs.length && j <= count
+    terminates by count - j
 {
-    transition (j < count && j < 16u64) {
+    transition j < count {
         false -> false,
         true -> {
-            transition (pkgs[j].package_key_id == key) {
+            transition pkgs[j].package_key_id == key {
                 true -> true,
-                false -> has_dup_pkg_inner(pkgs, key, j + 1u64, count)
+                false -> has_dup_pkg_inner_slice(pkgs, key, j + 1u64, count)
             }
         }
     }
 }
 
-machine has_dup_pkg_outer(
-    pkgs: @[ResolvedPackageEntry; 16],
+machine has_dup_pkg_outer_slice(
+    pkgs: @[ResolvedPackageEntry],
     i: u64,
     count: u64
 ) -> bool
-    requires count <= 16u64 && i <= count
-    terminates by 16u64 - i
+    requires count <= pkgs.length && i <= count
+    terminates by count - i
 {
-    transition (i < count && i < 16u64) {
+    transition i < count {
         false -> false,
         true -> {
-            transition (has_dup_pkg_inner(pkgs, pkgs[i].package_key_id, i + 1u64, count)) {
+            transition has_dup_pkg_inner_slice(pkgs, pkgs[i].package_key_id, i + 1u64, count) {
                 true -> true,
-                false -> has_dup_pkg_outer(pkgs, i + 1u64, count)
+                false -> has_dup_pkg_outer_slice(pkgs, i + 1u64, count)
             }
         }
     }
 }
 
-machine all_dep_purposes_valid(
-    deps: @[ResolvedDepRequestEntry; 16],
+machine has_dup_pkg_slice(
+    pkgs: @[ResolvedPackageEntry],
+    count: u64
+) -> bool
+    requires count <= pkgs.length
+{
+    transition count <= 1u64 {
+        true -> false,
+        false -> {
+            transition pkgs_strictly_ascending_slice_step(pkgs, count, 1u64) {
+                true -> false,
+                false -> has_dup_pkg_outer_slice(pkgs, 0u64, count)
+            }
+        }
+    }
+}
+
+machine all_dep_purposes_valid_slice(
+    deps: @[ResolvedDepRequestEntry],
     count: u64,
     idx: u64
 ) -> bool
-    requires count <= 16u64 && idx <= count
-    terminates by 16u64 - idx
+    requires count <= deps.length && idx <= count
+    terminates by count - idx
 {
-    transition (idx < count && idx < 16u64) {
+    transition idx < count {
         false -> true,
         true -> {
-            transition (deps[idx].purpose <= 1u64) {
-                true -> all_dep_purposes_valid(deps, count, idx + 1u64),
+            transition deps[idx].purpose <= 1u64 {
+                true -> all_dep_purposes_valid_slice(deps, count, idx + 1u64),
                 false -> false
             }
         }
     }
 }
 
-machine has_dup_dep_inner(
-    deps: @[ResolvedDepRequestEntry; 16],
-    target: ResolvedDepRequestEntry,
-    j: u64,
-    count: u64
+machine deps_strictly_ascending_slice_step(
+    deps: @[ResolvedDepRequestEntry],
+    count: u64,
+    idx: u64
 ) -> bool
-    requires count <= 16u64 && j <= count
-    terminates by 16u64 - j
+    requires count <= deps.length && idx <= count
+    terminates by count - idx
 {
-    transition (j < count && j < 16u64) {
-        false -> false,
+    transition idx >= 1u64 && idx < count {
+        false -> true,
         true -> {
-            transition (dep_key_eq(target, deps[j]) == 1u64) {
-                true -> true,
-                false -> has_dup_dep_inner(deps, target, j + 1u64, count)
+            transition dep_key_lt(deps[idx - 1u64], deps[idx]) {
+                true -> deps_strictly_ascending_slice_step(deps, count, idx + 1u64),
+                false -> false
             }
         }
     }
 }
 
-machine has_dup_dep_outer(
-    deps: @[ResolvedDepRequestEntry; 16],
+machine has_dup_dep_inner_slice(
+    deps: @[ResolvedDepRequestEntry],
+    target: ResolvedDepRequestEntry,
+    j: u64,
+    count: u64
+) -> bool
+    requires count <= deps.length && j <= count
+    terminates by count - j
+{
+    transition j < count {
+        false -> false,
+        true -> {
+            transition dep_key_eq(target, deps[j]) {
+                true -> true,
+                false -> has_dup_dep_inner_slice(deps, target, j + 1u64, count)
+            }
+        }
+    }
+}
+
+machine has_dup_dep_outer_slice(
+    deps: @[ResolvedDepRequestEntry],
     i: u64,
     count: u64
 ) -> bool
-    requires count <= 16u64 && i <= count
-    terminates by 16u64 - i
+    requires count <= deps.length && i <= count
+    terminates by count - i
 {
-    transition (i < count && i < 16u64) {
+    transition i < count {
         false -> false,
         true -> {
-            transition (has_dup_dep_inner(deps, deps[i], i + 1u64, count)) {
+            transition has_dup_dep_inner_slice(deps, deps[i], i + 1u64, count) {
                 true -> true,
-                false -> has_dup_dep_outer(deps, i + 1u64, count)
+                false -> has_dup_dep_outer_slice(deps, i + 1u64, count)
+            }
+        }
+    }
+}
+
+machine has_dup_dep_slice(
+    deps: @[ResolvedDepRequestEntry],
+    count: u64
+) -> bool
+    requires count <= deps.length
+{
+    transition count <= 1u64 {
+        true -> false,
+        false -> {
+            transition deps_strictly_ascending_slice_step(deps, count, 1u64) {
+                true -> false,
+                false -> has_dup_dep_outer_slice(deps, 0u64, count)
+            }
+        }
+    }
+}
+
+public machine assemble_resolved_subject_in_slice(
+    pkgs: @mutable [ResolvedPackageEntry],
+    pkg_count: u64,
+    deps: @mutable [ResolvedDepRequestEntry],
+    dep_count: u64,
+    navs_out: @mutable [u64],
+    projs_out: @mutable [u64],
+    catalog_count: u64,
+    catalog_bytes: u64,
+    limits: SubjectLimits
+) -> ConstructedSubjectSummary {
+    let bounded: SubjectLimits = compiler_bounded_limits(limits);
+    let max_rec: u64 = bounded.maximum_record_bytes;
+    let max_pkg: u64 = bounded.maximum_packages;
+    let max_dep: u64 = bounded.maximum_dependency_requests;
+    transition pkg_count == 0u64 || pkg_count > max_pkg || pkg_count > ABSOLUTE_PACKAGE_LIMIT {
+        true -> make_summary(ERR_PACKAGE_LIMIT, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
+        false -> {
+            transition dep_count > max_dep || dep_count > ABSOLUTE_DEP_REQUEST_LIMIT {
+                true -> make_summary(ERR_DEP_LIMIT, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
+                false -> {
+                    transition pkg_count > pkgs.length || dep_count > deps.length || pkg_count > navs_out.length || pkg_count > projs_out.length {
+                        true -> make_summary(ERR_CAPACITY, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
+                        false -> {
+                            transition !all_pkg_navs_valid_slice(pkgs, pkg_count, 0u64) || !all_dep_purposes_valid_slice(deps, dep_count, 0u64) {
+                                true -> make_summary(|req|::ERR_UNKNOWN_KIND, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
+                                false -> {
+                                    transition has_dup_pkg_slice(pkgs, pkg_count) {
+                                        true -> make_summary(ERR_DUPLICATE_PACKAGE, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
+                                        false -> {
+                                            transition has_dup_dep_slice(deps, dep_count) {
+                                                true ->
+                                                    make_summary(ERR_DUPLICATE_DEP_KEY, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
+                                                false -> {
+                                                    let base_bytes: u64 = 64u64 + (pkg_count * 48u64) + (dep_count * 32u64);
+                                                    transition catalog_bytes <= max_rec && base_bytes <= max_rec - catalog_bytes {
+                                                        false ->
+                                                            make_summary(
+                                                                ERR_RECORD_BYTES_LIMIT,
+                                                                pkg_count,
+                                                                dep_count,
+                                                                catalog_count,
+                                                                0u64,
+                                                                0u64,
+                                                                0u64,
+                                                                0u64,
+                                                                0u64,
+                                                                0u64
+                                                            ),
+                                                        true -> {
+                                                            let total_bytes: u64 = base_bytes + catalog_bytes;
+                                                            let lim_status: u64 = validate_recovery_limits(
+                                                                total_bytes,
+                                                                pkg_count,
+                                                                dep_count,
+                                                                catalog_count,
+                                                                bounded
+                                                            );
+                                                            transition lim_status != |req|::VALID_OK {
+                                                                true ->
+                                                                    make_summary(
+                                                                        lim_status,
+                                                                        pkg_count,
+                                                                        dep_count,
+                                                                        catalog_count,
+                                                                        total_bytes,
+                                                                        0u64,
+                                                                        0u64,
+                                                                        0u64,
+                                                                        0u64,
+                                                                        0u64
+                                                                    ),
+                                                                false -> {
+                                                                    let pkg_sorts: u64 = maybe_sort_packages_slice(pkgs, pkg_count);
+                                                                    let pkg_hash: u64 = project_custody_slice_loop(
+                                                                        pkgs,
+                                                                        navs_out,
+                                                                        projs_out,
+                                                                        0u64,
+                                                                        pkg_count,
+                                                                        1u64
+                                                                    );
+                                                                    transition pkg_hash == 0u64 {
+                                                                        true ->
+                                                                            make_summary(
+                                                                                ERR_DUPLICATE_PACKAGE,
+                                                                                pkg_count,
+                                                                                dep_count,
+                                                                                catalog_count,
+                                                                                0u64,
+                                                                                0u64,
+                                                                                pkg_count,
+                                                                                0u64,
+                                                                                pkg_sorts,
+                                                                                0u64
+                                                                            ),
+                                                                        false -> {
+                                                                            let dep_sorts: u64 = maybe_sort_deps_slice(deps, dep_count);
+                                                                            let dep_hash: u64 = check_deps_slice_loop(deps, 0u64, dep_count, 1u64);
+                                                                            transition dep_hash == 0u64 {
+                                                                                true ->
+                                                                                    make_summary(
+                                                                                        ERR_DUPLICATE_DEP_KEY,
+                                                                                        pkg_count,
+                                                                                        dep_count,
+                                                                                        catalog_count,
+                                                                                        0u64,
+                                                                                        0u64,
+                                                                                        pkg_count,
+                                                                                        0u64,
+                                                                                        pkg_sorts,
+                                                                                        dep_sorts
+                                                                                    ),
+                                                                                false -> {
+                                                                                    let dep_mix: u64 = (dep_hash & 0xFFFFFFFFu64) * 7u64;
+                                                                                    let cat_mix: u64 = (catalog_count & 0xFFFFu64) * 101u64;
+                                                                                    let fp: u64 = ((pkg_hash ^ dep_mix) ^ cat_mix) ^ total_bytes;
+                                                                                    make_summary(
+                                                                                        |req|::VALID_OK,
+                                                                                        pkg_count,
+                                                                                        dep_count,
+                                                                                        catalog_count,
+                                                                                        total_bytes,
+                                                                                        fp,
+                                                                                        pkg_count,
+                                                                                        1u64,
+                                                                                        pkg_sorts,
+                                                                                        dep_sorts
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -560,136 +767,23 @@ public machine assemble_resolved_subject(
     catalog_bytes: u64,
     limits: SubjectLimits
 ) -> ConstructedSubjectSummary {
-    let bounded: SubjectLimits = compiler_bounded_limits(limits);
-    let max_rec: u64 = bounded.maximum_record_bytes;
-    let max_pkg: u64 = bounded.maximum_packages;
-    let max_dep: u64 = bounded.maximum_dependency_requests;
-    transition (pkg_count == 0u64 || pkg_count > 16u64 || pkg_count > max_pkg) {
-        true -> {
-            make_summary(ERR_PACKAGE_LIMIT, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
-        },
+    transition pkg_count == 0u64 || pkg_count > 16u64 {
+        true -> make_summary(ERR_PACKAGE_LIMIT, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
         false -> {
-            transition (dep_count > 16u64 || dep_count > max_dep) {
-                true -> {
-                    make_summary(ERR_DEP_LIMIT, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
-                },
-                false -> {
-                    transition (!all_pkg_navs_valid(pkgs, pkg_count, 0u64) || !all_dep_purposes_valid(deps, dep_count, 0u64)) {
-                        true -> {
-                            make_summary(|req|::ERR_UNKNOWN_KIND, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
-                        },
-                        false -> {
-                            transition (has_dup_pkg_outer(pkgs, 0u64, pkg_count)) {
-                                true -> {
-                                    make_summary(ERR_DUPLICATE_PACKAGE, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
-                                },
-                                false -> {
-                                    transition (has_dup_dep_outer(deps, 0u64, dep_count)) {
-                                        true -> {
-                                            make_summary(ERR_DUPLICATE_DEP_KEY, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
-                                        },
-                                        false -> {
-                                            let base_bytes: u64 = 64u64 + (pkg_count * 48u64) + (dep_count * 32u64);
-                                            transition (catalog_bytes <= max_rec && base_bytes <= max_rec - catalog_bytes) {
-                                                false -> {
-                                                    make_summary(
-                                                        ERR_RECORD_BYTES_LIMIT,
-                                                        pkg_count,
-                                                        dep_count,
-                                                        catalog_count,
-                                                        0u64,
-                                                        0u64,
-                                                        0u64,
-                                                        0u64,
-                                                        0u64,
-                                                        0u64
-                                                    )
-                                                },
-                                                true -> {
-                                                    let total_bytes: u64 = base_bytes + catalog_bytes;
-                                                    let lim_status: u64 = validate_recovery_limits(total_bytes, pkg_count, dep_count, catalog_count, bounded);
-                                                    transition (lim_status != |req|::VALID_OK) {
-                                                        true -> {
-                                                            make_summary(
-                                                                lim_status,
-                                                                pkg_count,
-                                                                dep_count,
-                                                                catalog_count,
-                                                                total_bytes,
-                                                                0u64,
-                                                                0u64,
-                                                                0u64,
-                                                                0u64,
-                                                                0u64
-                                                            )
-                                                        },
-                                                        false -> {
-                                                            let pkg_sorts: u64 = maybe_sort_packages(pkgs, pkg_count);
-                                                            let pkg_hash: u64 = project_custody_loop(pkgs, navs_out, projs_out, 0u64, pkg_count, 1u64);
-                                                            transition (pkg_hash == 0u64) {
-                                                                true -> {
-                                                                    make_summary(
-                                                                        ERR_DUPLICATE_PACKAGE,
-                                                                        pkg_count,
-                                                                        dep_count,
-                                                                        catalog_count,
-                                                                        0u64,
-                                                                        0u64,
-                                                                        pkg_count,
-                                                                        0u64,
-                                                                        pkg_sorts,
-                                                                        0u64
-                                                                    )
-                                                                },
-                                                                false -> {
-                                                                    let dep_sorts: u64 = maybe_sort_deps(deps, dep_count);
-                                                                    let dep_hash: u64 = check_deps_loop(deps, 0u64, dep_count, 1u64);
-                                                                    transition (dep_hash == 0u64) {
-                                                                        true -> {
-                                                                            make_summary(
-                                                                                ERR_DUPLICATE_DEP_KEY,
-                                                                                pkg_count,
-                                                                                dep_count,
-                                                                                catalog_count,
-                                                                                0u64,
-                                                                                0u64,
-                                                                                pkg_count,
-                                                                                0u64,
-                                                                                pkg_sorts,
-                                                                                dep_sorts
-                                                                            )
-                                                                        },
-                                                                        false -> {
-                                                                            let dep_mix: u64 = (dep_hash & 0xFFFFFFFFu64) * 7u64;
-                                                                            let cat_mix: u64 = (catalog_count & 0xFFFFu64) * 101u64;
-                                                                            let fp: u64 = ((pkg_hash ^ dep_mix) ^ cat_mix) ^ total_bytes;
-                                                                            make_summary(
-                                                                                |req|::VALID_OK,
-                                                                                pkg_count,
-                                                                                dep_count,
-                                                                                catalog_count,
-                                                                                total_bytes,
-                                                                                fp,
-                                                                                pkg_count,
-                                                                                1u64,
-                                                                                pkg_sorts,
-                                                                                dep_sorts
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            transition dep_count > 16u64 {
+                true -> make_summary(ERR_DEP_LIMIT, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
+                false ->
+                    assemble_resolved_subject_in_slice(
+                        @mutable pkgs[..],
+                        pkg_count,
+                        @mutable deps[..],
+                        dep_count,
+                        @mutable navs_out[..],
+                        @mutable projs_out[..],
+                        catalog_count,
+                        catalog_bytes,
+                        limits
+                    )
             }
         }
     }

@@ -13,3 +13,17 @@ public machine subject_requests_compiler_bounded_limits(
 ) -> |scb|::SubjectLimits {
     |scb|::compiler_bounded_limits(limits)
 }
+
+public machine subject_requests_assemble_resolved_subject_in_slice(
+    pkgs: @mutable [|scb|::ResolvedPackageEntry],
+    pkg_count: u64,
+    deps: @mutable [|scb|::ResolvedDepRequestEntry],
+    dep_count: u64,
+    navs_out: @mutable [u64],
+    projs_out: @mutable [u64],
+    catalog_count: u64,
+    catalog_bytes: u64,
+    limits: |scb|::SubjectLimits
+) -> |scb|::ConstructedSubjectSummary {
+    |scb|::assemble_resolved_subject_in_slice(pkgs, pkg_count, deps, dep_count, navs_out, projs_out, catalog_count, catalog_bytes, limits)
+}
