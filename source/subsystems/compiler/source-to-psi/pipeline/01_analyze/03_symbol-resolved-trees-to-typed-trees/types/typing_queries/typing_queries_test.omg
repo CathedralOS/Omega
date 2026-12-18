@@ -305,13 +305,13 @@ public machine test_unique_field_selection_and_owner_role_dispatch()
     };
 
     // Single-element slice finds unique field 10; 2-element duplicate-name slice rejects ambiguity.
-    assert_equal_u32(|projection_spine_and_fields|::select_unique_field_in_slice(@fields[..], 0u64, 1u64, 700u64, 10u32), 5u32);
+    assert_equal_u32(|entry|::typing_queries_select_unique_field_in_slice(@fields[..], 0u64, 1u64, 700u64, 10u32), 5u32);
     assert_equal_u32(
-        |projection_spine_and_fields|::select_unique_field_in_slice(@fields[..], 0u64, 1u64, 700u64, 99u32),
+        |entry|::typing_queries_select_unique_field_in_slice(@fields[..], 0u64, 1u64, 700u64, 99u32),
         |projection_spine_and_fields|::PROJECTION_ABSENT
     );
     assert_equal_u32(
-        |projection_spine_and_fields|::select_unique_field_in_slice(@fields[..], 0u64, 2u64, 700u64, |projection_spine_and_fields|::PROJECTION_ABSENT),
+        |entry|::typing_queries_select_unique_field_in_slice(@fields[..], 0u64, 2u64, 700u64, |projection_spine_and_fields|::PROJECTION_ABSENT),
         |projection_spine_and_fields|::PROJECTION_ABSENT
     );
     assert_equal_u32(
@@ -644,7 +644,7 @@ public machine test_infer_declared_type_arguments_with_scratch_above_64_pairs()
     mutable seen_concrete: [u32; 80];
 
     // 73 distinct pairs succeed with caller-supplied 80-entry seen scratch.
-    let ok: bool = |result_types|::infer_declared_type_arguments_with_scratch(
+    let ok: bool = |entry|::typing_queries_infer_declared_type_arguments_with_scratch(
         @nodes[..],
         @child_args[..],
         @params[..],
@@ -660,7 +660,7 @@ public machine test_infer_declared_type_arguments_with_scratch_above_64_pairs()
 
     // Negative twin: 64-entry seen scratch fails closed on the 73-pair tree.
     mutable substs_small: [u32; 1] = [|result_types|::RESULT_ABSENT];
-    let too_small: bool = |result_types|::infer_declared_type_arguments_with_scratch(
+    let too_small: bool = |entry|::typing_queries_infer_declared_type_arguments_with_scratch(
         @nodes[..],
         @child_args[..],
         @params[..],
@@ -674,7 +674,7 @@ public machine test_infer_declared_type_arguments_with_scratch_above_64_pairs()
     assert_equal_bool(too_small, false);
 
     // Negative twin: mismatched seen slice lengths fail closed.
-    let mismatch: bool = |result_types|::infer_declared_type_arguments_with_scratch(
+    let mismatch: bool = |entry|::typing_queries_infer_declared_type_arguments_with_scratch(
         @nodes[..],
         @child_args[..],
         @params[..],
@@ -703,7 +703,7 @@ public machine test_infer_declared_type_arguments_with_scratch_above_64_pairs()
         arg_count: 0u32
     };
     mutable substs_cycle: [u32; 1] = [|result_types|::RESULT_ABSENT];
-    let cycle_ok: bool = |result_types|::infer_declared_type_arguments_with_scratch(
+    let cycle_ok: bool = |entry|::typing_queries_infer_declared_type_arguments_with_scratch(
         @nodes[..],
         @child_args[..],
         @params[..],
