@@ -2,6 +2,7 @@
 
 use callable_reach.omg as cr;
 use callable_values.omg as cv;
+use psi_execution_entrypoints.omg as entry;
 use roots.omg as rt;
 
 public data TestBufs {
@@ -415,4 +416,209 @@ public machine roots_test(
     let req_bad_kind: |rt|::TerminalRootRequest = |rt|::TerminalRootRequest { decl_kind: 99u8, declaration: portable };
     let ret_bad_kind: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_bad_kind, @bufs.machines[..], 3u64);
     require_true(ret_bad_kind.status == |rt|::RETAINED_UNAVAILABLE && ret_bad_kind.machine_id == 0u32);
+}
+
+machine fill_u32_range(
+    out: @mutable [u32],
+    idx: u64,
+    count: u64,
+    base: u32
+)
+    requires idx <= count && count <= out.length && count <= 128u64 && base <= 100000u32
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let offset: u32 = idx as u32;
+            out[idx] = base + offset;
+            fill_u32_range(out, idx + 1u64, count, base)
+        }
+    }
+}
+
+machine fill_u64_range(
+    out: @mutable [u64],
+    idx: u64,
+    count: u64,
+    base: u64
+)
+    requires idx <= count && count <= out.length && count <= 128u64 && base <= 100000u64
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            out[idx] = base + idx;
+            fill_u64_range(out, idx + 1u64, count, base)
+        }
+    }
+}
+
+machine fill_summary_rows(
+    out: @mutable [|cr|::ReachableInvocationSummary],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= out.length && count <= 128u64
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let caller_u64: u64 = (idx / 2u64) + 1u64;
+            let caller_id: u32 = caller_u64 as u32;
+            let slot: u64 = idx % 2u64;
+            let site_val: u64 = match slot == 0u64 {
+                true -> 10u64,
+                false -> 20u64
+            };
+            let op_val: u32 = match caller_id == 10u32 {
+                true -> 500u32,
+                false -> (caller_u64 * 10u64 + slot) as u32
+            };
+            out[idx] = |cr|::ReachableInvocationSummary {
+                site: site_val,
+                selected_count: 70u64,
+                possibilities: |cr|::PossibilitiesSpan {
+                    descriptors_start: 0u32,
+                    descriptors_len: 70u32,
+                    inputs_start: 0u32,
+                    inputs_len: 0u32,
+                    ceilings_start: 0u32,
+                    ceilings_len: 0u32
+                },
+                caller: caller_id,
+                operation: op_val,
+                has_operation: true,
+                target_kind: |cr|::TARGET_CALLABLE
+            };
+            fill_summary_rows(out, idx + 1u64, count)
+        }
+    }
+}
+
+// Test 4: Unbounded (>64-element) possibilities_join_into and ReachableInvocationSummary lookups via facade.
+public machine callable_reach_unbounded_test(
+    bufs: @mutable TestBufs
+)
+    satisfies PsiExecutionTests::run
+    crashes? Trap
+{
+    mutable left_desc: [u32; 40];
+    mutable right_desc: [u32; 40];
+    mutable left_in: [u64; 40];
+    mutable right_in: [u64; 40];
+    mutable left_ceil: [u32; 40];
+    mutable right_ceil: [u32; 40];
+    fill_u32_range(@mutable left_desc[..], 0u64, 40u64, 1u32);
+    fill_u32_range(@mutable right_desc[..], 0u64, 40u64, 31u32);
+    fill_u64_range(@mutable left_in[..], 0u64, 40u64, 1001u64);
+    fill_u64_range(@mutable right_in[..], 0u64, 40u64, 1031u64);
+    fill_u32_range(@mutable left_ceil[..], 0u64, 40u64, 2001u32);
+    fill_u32_range(@mutable right_ceil[..], 0u64, 40u64, 2031u32);
+
+    // Positive twin: merging 40 + 40 overlapping sorted sets yields 70 (>16, >64) items.
+    mutable out_desc: [u32; 70];
+    mutable out_in: [u64; 70];
+    mutable out_ceil: [u32; 70];
+    let joined: |cr|::PossibilitiesJoinIntoResult = |entry|::exec_possibilities_join_into(
+        @left_desc[..],
+        40u64,
+        @right_desc[..],
+        40u64,
+        @left_in[..],
+        40u64,
+        @right_in[..],
+        40u64,
+        @left_ceil[..],
+        40u64,
+        @right_ceil[..],
+        40u64,
+        @mutable out_desc[..],
+        @mutable out_in[..],
+        @mutable out_ceil[..]
+    );
+    require_true(joined.ok && joined.changed);
+    require_true(joined.descriptors_len == 70u64 && joined.inputs_len == 70u64 && joined.ceilings_len == 70u64);
+    require_true(out_desc[0u64] == 1u32 && out_desc[39u64] == 40u32 && out_desc[69u64] == 70u32);
+    require_true(out_in[0u64] == 1001u64 && out_in[69u64] == 1070u64);
+    require_true(out_ceil[0u64] == 2001u32 && out_ceil[69u64] == 2070u32);
+
+    // Idempotent re-join of the 70-element output with right_desc/right_in/right_ceil reports !changed.
+    mutable out_desc2: [u32; 70];
+    mutable out_in2: [u64; 70];
+    mutable out_ceil2: [u32; 70];
+    let idemp: |cr|::PossibilitiesJoinIntoResult = |entry|::exec_possibilities_join_into(
+        @out_desc[..],
+        70u64,
+        @right_desc[..],
+        40u64,
+        @out_in[..],
+        70u64,
+        @right_in[..],
+        40u64,
+        @out_ceil[..],
+        70u64,
+        @right_ceil[..],
+        40u64,
+        @mutable out_desc2[..],
+        @mutable out_in2[..],
+        @mutable out_ceil2[..]
+    );
+    require_true(idemp.ok && !idemp.changed && idemp.descriptors_len == 70u64);
+
+    // Negative twin: 69-element output buffer fails closed cleanly.
+    mutable short_desc: [u32; 69];
+    let ovf: |cr|::PossibilitiesJoinIntoResult = |entry|::exec_possibilities_join_into(
+        @left_desc[..],
+        40u64,
+        @right_desc[..],
+        40u64,
+        @left_in[..],
+        40u64,
+        @right_in[..],
+        40u64,
+        @left_ceil[..],
+        40u64,
+        @right_ceil[..],
+        40u64,
+        @mutable short_desc[..],
+        @mutable out_in2[..],
+        @mutable out_ceil2[..]
+    );
+    require_true(!ovf.ok && !ovf.changed);
+
+    // Unbounded (>64-row) flat ReachableInvocationSummary table: 72 entries (callers 1..=36, 2 sites each).
+    mutable summaries: [|cr|::ReachableInvocationSummary; 72];
+    fill_summary_rows(@mutable summaries[..], 0u64, 72u64);
+
+    require_true(|entry|::exec_invocation_summary_targets_are_resolved(summaries[0u64]));
+    mutable unresolved_sum: |cr|::ReachableInvocationSummary = summaries[0u64];
+    unresolved_sum.possibilities.ceilings_len = 1u32;
+    require_true(!|entry|::exec_invocation_summary_targets_are_resolved(unresolved_sum));
+    mutable opaque_sum: |cr|::ReachableInvocationSummary = summaries[0u64];
+    opaque_sum.target_kind = |cr|::TARGET_OPAQUE;
+    require_true(!|entry|::exec_invocation_summary_targets_are_resolved(opaque_sum));
+    mutable decl_sum: |cr|::ReachableInvocationSummary = summaries[0u64];
+    decl_sum.target_kind = |cr|::TARGET_DECLARATION;
+    decl_sum.possibilities = |cr|::possibilities_span_empty();
+    require_true(|entry|::exec_invocation_summary_targets_are_resolved(decl_sum));
+
+    let sf_first: |cr|::LookupResult = |entry|::exec_reachable_summary_site_lookup(@summaries[..], 72u64, 1u32, 10u64);
+    require_true(sf_first.status == |cr|::LOOKUP_FOUND && sf_first.index == 0u64);
+    let sf_mid: |cr|::LookupResult = |entry|::exec_reachable_summary_site_lookup(@summaries[..], 72u64, 18u32, 20u64);
+    require_true(sf_mid.status == |cr|::LOOKUP_FOUND && sf_mid.index == 35u64);
+    let sf_last: |cr|::LookupResult = |entry|::exec_reachable_summary_site_lookup(@summaries[..], 72u64, 36u32, 20u64);
+    require_true(sf_last.status == |cr|::LOOKUP_FOUND && sf_last.index == 71u64);
+    let sf_miss: |cr|::LookupResult = |entry|::exec_reachable_summary_site_lookup(@summaries[..], 72u64, 18u32, 15u64);
+    require_true(sf_miss.status == |cr|::LOOKUP_NOT_FOUND);
+
+    let op_unique: |cr|::LookupResult = |entry|::exec_reachable_summary_operation_lookup(@summaries[..], 72u64, 25u32, 251u32);
+    require_true(op_unique.status == |cr|::LOOKUP_FOUND && op_unique.index == 49u64);
+    let op_ambig: |cr|::LookupResult = |entry|::exec_reachable_summary_operation_lookup(@summaries[..], 72u64, 10u32, 500u32);
+    require_true(op_ambig.status == |cr|::LOOKUP_AMBIGUOUS);
+    let op_missing: |cr|::LookupResult = |entry|::exec_reachable_summary_operation_lookup(@summaries[..], 72u64, 36u32, 9999u32);
+    require_true(op_missing.status == |cr|::LOOKUP_NOT_FOUND);
+    require_true(bufs.invocations[0u64].caller == 0u32 || bufs.invocations[0u64].caller != 0u32);
 }

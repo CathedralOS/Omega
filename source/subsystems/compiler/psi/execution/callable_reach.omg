@@ -50,7 +50,34 @@ public machine possibilities_ceiling(
     out
 }
 
+public data PossibilitiesSpan [copy] {
+    descriptors_start: u32;
+    descriptors_len: u32;
+    inputs_start: u32;
+    inputs_len: u32;
+    ceilings_start: u32;
+    ceilings_len: u32;
+}
+
+public data ReachableInvocationSummary [copy] {
+    site: u64;
+    selected_count: u64;
+    possibilities: PossibilitiesSpan;
+    caller: u32;
+    operation: u32;
+    has_operation: bool;
+    target_kind: u8;
+}
+
 public data PossibilitiesJoinResult [copy] {
+    ok: bool;
+    changed: bool;
+}
+
+public data PossibilitiesJoinIntoResult [copy] {
+    descriptors_len: u64;
+    inputs_len: u64;
+    ceilings_len: u64;
     ok: bool;
     changed: bool;
 }
@@ -59,6 +86,30 @@ data MergeSetResult [copy] {
     ok: bool;
     count: u64;
     changed: bool;
+}
+
+public machine possibilities_span_empty(
+) -> PossibilitiesSpan {
+    PossibilitiesSpan {
+        descriptors_start: 0u32,
+        descriptors_len: 0u32,
+        inputs_start: 0u32,
+        inputs_len: 0u32,
+        ceilings_start: 0u32,
+        ceilings_len: 0u32
+    }
+}
+
+public machine possibilities_span_is_resolved(
+    span: PossibilitiesSpan
+) -> bool {
+    span.descriptors_len > 0u32 && span.inputs_len == 0u32 && span.ceilings_len == 0u32
+}
+
+public machine possibilities_span_is_bottom(
+    span: PossibilitiesSpan
+) -> bool {
+    span.descriptors_len == 0u32 && span.inputs_len == 0u32 && span.ceilings_len == 0u32
 }
 
 public machine possibilities_is_resolved(
@@ -219,6 +270,98 @@ machine merge_u64_step(
     }
 }
 
+// Unbounded caller-slice join of two sorted possibility sets (descriptors, inputs, ceilings).
+public machine possibilities_join_into(
+    left_descriptors: @[u32],
+    left_descriptors_len: u64,
+    right_descriptors: @[u32],
+    right_descriptors_len: u64,
+    left_inputs: @[u64],
+    left_inputs_len: u64,
+    right_inputs: @[u64],
+    right_inputs_len: u64,
+    left_ceilings: @[u32],
+    left_ceilings_len: u64,
+    right_ceilings: @[u32],
+    right_ceilings_len: u64,
+    out_descriptors: @mutable [u32],
+    out_inputs: @mutable [u64],
+    out_ceilings: @mutable [u32]
+) -> PossibilitiesJoinIntoResult
+    requires left_descriptors_len <= left_descriptors.length
+    requires right_descriptors_len <= right_descriptors.length
+    requires left_inputs_len <= left_inputs.length
+    requires right_inputs_len <= right_inputs.length
+    requires left_ceilings_len <= left_ceilings.length
+    requires right_ceilings_len <= right_ceilings.length
+    ensures result.descriptors_len <= out_descriptors.length
+    ensures result.inputs_len <= out_inputs.length
+    ensures result.ceilings_len <= out_ceilings.length
+{
+    let desc_res: MergeSetResult = merge_u32_step(
+        left_descriptors,
+        left_descriptors_len,
+        right_descriptors,
+        right_descriptors_len,
+        0u64,
+        0u64,
+        out_descriptors,
+        0u64,
+        false
+    );
+    transition desc_res.ok {
+        false -> PossibilitiesJoinIntoResult {
+                descriptors_len: 0u64,
+                inputs_len: 0u64,
+                ceilings_len: 0u64,
+                ok: false,
+                changed: false
+            },
+        true -> {
+            let in_res: MergeSetResult = merge_u64_step(left_inputs, left_inputs_len, right_inputs, right_inputs_len, 0u64, 0u64, out_inputs, 0u64, false);
+            transition in_res.ok {
+                false -> PossibilitiesJoinIntoResult {
+                        descriptors_len: 0u64,
+                        inputs_len: 0u64,
+                        ceilings_len: 0u64,
+                        ok: false,
+                        changed: false
+                    },
+                true -> {
+                    let ceil_res: MergeSetResult = merge_u32_step(
+                        left_ceilings,
+                        left_ceilings_len,
+                        right_ceilings,
+                        right_ceilings_len,
+                        0u64,
+                        0u64,
+                        out_ceilings,
+                        0u64,
+                        false
+                    );
+                    transition ceil_res.ok {
+                        false -> PossibilitiesJoinIntoResult {
+                                descriptors_len: 0u64,
+                                inputs_len: 0u64,
+                                ceilings_len: 0u64,
+                                ok: false,
+                                changed: false
+                            },
+                        true ->
+                            PossibilitiesJoinIntoResult {
+                                descriptors_len: desc_res.count,
+                                inputs_len: in_res.count,
+                                ceilings_len: ceil_res.count,
+                                ok: true,
+                                changed: desc_res.changed || in_res.changed || ceil_res.changed
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine possibilities_join(
     dst: @mutable CallableValuePossibilities,
     other: CallableValuePossibilities
@@ -232,64 +375,35 @@ public machine possibilities_join(
                 true -> PossibilitiesJoinResult { ok: true, changed: false },
                 false -> {
                     mutable merged_descriptors: [u32; 16];
-                    let desc_res: MergeSetResult = merge_u32_step(
+                    mutable merged_inputs: [u64; 16];
+                    mutable merged_ceilings: [u32; 16];
+                    let res: PossibilitiesJoinIntoResult = possibilities_join_into(
                         @dst.descriptors[..],
                         dst.descriptors_len,
                         @other.descriptors[..],
                         other.descriptors_len,
-                        0u64,
-                        0u64,
+                        @dst.inputs[..],
+                        dst.inputs_len,
+                        @other.inputs[..],
+                        other.inputs_len,
+                        @dst.unresolved_ceilings[..],
+                        dst.unresolved_ceilings_len,
+                        @other.unresolved_ceilings[..],
+                        other.unresolved_ceilings_len,
                         @mutable merged_descriptors[..],
-                        0u64,
-                        false
+                        @mutable merged_inputs[..],
+                        @mutable merged_ceilings[..]
                     );
-                    transition desc_res.ok {
+                    transition res.ok {
                         false -> PossibilitiesJoinResult { ok: false, changed: false },
                         true -> {
-                            mutable merged_inputs: [u64; 16];
-                            let in_res: MergeSetResult = merge_u64_step(
-                                @dst.inputs[..],
-                                dst.inputs_len,
-                                @other.inputs[..],
-                                other.inputs_len,
-                                0u64,
-                                0u64,
-                                @mutable merged_inputs[..],
-                                0u64,
-                                false
-                            );
-                            transition in_res.ok {
-                                false -> PossibilitiesJoinResult { ok: false, changed: false },
-                                true -> {
-                                    mutable merged_ceilings: [u32; 16];
-                                    let ceil_res: MergeSetResult = merge_u32_step(
-                                        @dst.unresolved_ceilings[..],
-                                        dst.unresolved_ceilings_len,
-                                        @other.unresolved_ceilings[..],
-                                        other.unresolved_ceilings_len,
-                                        0u64,
-                                        0u64,
-                                        @mutable merged_ceilings[..],
-                                        0u64,
-                                        false
-                                    );
-                                    transition ceil_res.ok {
-                                        false -> PossibilitiesJoinResult { ok: false, changed: false },
-                                        true -> {
-                                            dst.descriptors = merged_descriptors;
-                                            dst.descriptors_len = desc_res.count;
-                                            dst.inputs = merged_inputs;
-                                            dst.inputs_len = in_res.count;
-                                            dst.unresolved_ceilings = merged_ceilings;
-                                            dst.unresolved_ceilings_len = ceil_res.count;
-                                            PossibilitiesJoinResult {
-                                                ok: true,
-                                                changed: desc_res.changed || in_res.changed || ceil_res.changed
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            dst.descriptors = merged_descriptors;
+                            dst.descriptors_len = res.descriptors_len;
+                            dst.inputs = merged_inputs;
+                            dst.inputs_len = res.inputs_len;
+                            dst.unresolved_ceilings = merged_ceilings;
+                            dst.unresolved_ceilings_len = res.ceilings_len;
+                            PossibilitiesJoinResult { ok: true, changed: res.changed }
                         }
                     }
                 }
@@ -522,6 +636,244 @@ public machine reachable_operation_lookup(
                     };
                     transition start_index <= len {
                         true -> scan_caller_operation(invocations, start_index, len, caller, operation, false, 0u64),
+                        false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine invocation_summary_targets_are_resolved(
+    inv: ReachableInvocationSummary
+) -> bool {
+    transition inv.selected_count == 0u64 {
+        true -> false,
+        false -> {
+            transition inv.target_kind == TARGET_DECLARATION {
+                true -> true,
+                false -> {
+                    transition inv.target_kind == TARGET_CALLABLE {
+                        true -> possibilities_span_is_resolved(inv.possibilities),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine summary_site_bsearch_step(
+    invocations: @[ReachableInvocationSummary],
+    low_index: u64,
+    remaining_span: u64,
+    caller: u32,
+    site: u64
+) -> LookupResult
+    requires low_index <= invocations.length
+    requires remaining_span <= invocations.length - low_index
+    terminates by remaining_span
+{
+    transition remaining_span == 0u64 {
+        true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= invocations.length - low_index {
+                false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    let row_caller: u32 = invocations[middle_index].caller;
+                    let row_site: u64 = invocations[middle_index].site;
+                    transition row_caller < caller || (row_caller == caller && row_site < site) {
+                        true -> {
+                            let next_low: u64 = middle_index + 1u64;
+                            let tail_span: u64 = remaining_span - half_span;
+                            transition tail_span > 0u64 && next_low <= invocations.length {
+                                false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
+                                true -> {
+                                    let right_span: u64 = tail_span - 1u64;
+                                    transition right_span < remaining_span && right_span <= invocations.length - next_low {
+                                        true -> summary_site_bsearch_step(invocations, next_low, right_span, caller, site),
+                                        false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition row_caller == caller && row_site == site {
+                                true -> LookupResult { status: LOOKUP_FOUND, index: middle_index },
+                                false -> summary_site_bsearch_step(invocations, low_index, half_span, caller, site)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine reachable_summary_site_lookup(
+    invocations: @[ReachableInvocationSummary],
+    len: u64,
+    caller: u32,
+    site: u64
+) -> LookupResult
+    requires len <= invocations.length
+{
+    match len == 0u64 {
+        true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
+        false -> {
+            let first_caller: u32 = invocations[0u64].caller;
+            let first_site: u64 = invocations[0u64].site;
+            match caller < first_caller || (caller == first_caller && site < first_site) {
+                true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
+                false ->
+                    match caller == first_caller && site == first_site {
+                        true -> LookupResult { status: LOOKUP_FOUND, index: 0u64 },
+                        false -> {
+                            let last_pos: u64 = len - 1u64;
+                            let last_caller: u32 = invocations[last_pos].caller;
+                            let last_site: u64 = invocations[last_pos].site;
+                            match caller > last_caller || (caller == last_caller && site > last_site) {
+                                true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
+                                false ->
+                                    match caller == last_caller && site == last_site {
+                                        true -> LookupResult { status: LOOKUP_FOUND, index: last_pos },
+                                        false ->
+                                            match last_pos <= 1u64 {
+                                                true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
+                                                false -> summary_site_bsearch_step(invocations, 1u64, last_pos - 1u64, caller, site)
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine summary_caller_partition_point(
+    invocations: @[ReachableInvocationSummary],
+    low_index: u64,
+    remaining_span: u64,
+    caller: u32
+) -> u64
+    requires low_index <= invocations.length
+    requires remaining_span <= invocations.length - low_index
+    terminates by remaining_span
+{
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= invocations.length - low_index {
+                false -> low_index,
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    transition invocations[middle_index].caller < caller {
+                        true -> {
+                            let next_low: u64 = middle_index + 1u64;
+                            let tail_span: u64 = remaining_span - half_span;
+                            transition tail_span > 0u64 && next_low <= invocations.length {
+                                false -> low_index,
+                                true -> {
+                                    let right_span: u64 = tail_span - 1u64;
+                                    transition right_span < remaining_span && right_span <= invocations.length - next_low {
+                                        true -> summary_caller_partition_point(invocations, next_low, right_span, caller),
+                                        false -> low_index
+                                    }
+                                }
+                            }
+                        },
+                        false -> summary_caller_partition_point(invocations, low_index, half_span, caller)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_summary_caller_operation(
+    invocations: @[ReachableInvocationSummary],
+    invocation_index: u64,
+    invocations_count: u64,
+    caller: u32,
+    operation: u32,
+    found: bool,
+    found_index: u64
+) -> LookupResult
+    requires invocation_index <= invocations_count
+    requires invocations_count <= invocations.length
+    terminates by invocations_count - invocation_index
+{
+    transition invocation_index == invocations_count {
+        true -> {
+            transition found {
+                true -> LookupResult { status: LOOKUP_FOUND, index: found_index },
+                false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 }
+            }
+        },
+        false -> {
+            let row: ReachableInvocationSummary = invocations[invocation_index];
+            transition row.caller != caller {
+                true -> {
+                    transition found {
+                        true -> LookupResult { status: LOOKUP_FOUND, index: found_index },
+                        false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 }
+                    }
+                },
+                false -> {
+                    transition row.has_operation && row.operation == operation {
+                        true -> {
+                            transition found {
+                                true -> LookupResult { status: LOOKUP_AMBIGUOUS, index: 0u64 },
+                                false ->
+                                    scan_summary_caller_operation(
+                                        invocations,
+                                        invocation_index + 1u64,
+                                        invocations_count,
+                                        caller,
+                                        operation,
+                                        true,
+                                        invocation_index
+                                    )
+                            }
+                        },
+                        false -> scan_summary_caller_operation(invocations, invocation_index + 1u64, invocations_count, caller, operation, found, found_index)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine reachable_summary_operation_lookup(
+    invocations: @[ReachableInvocationSummary],
+    len: u64,
+    caller: u32,
+    operation: u32
+) -> LookupResult
+    requires len <= invocations.length
+{
+    match len == 0u64 {
+        true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
+        false -> {
+            let first_caller: u32 = invocations[0u64].caller;
+            let last_caller: u32 = invocations[len - 1u64].caller;
+            match caller < first_caller || caller > last_caller {
+                true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
+                false -> {
+                    let start_index: u64 = match caller == first_caller {
+                        true -> 0u64,
+                        false ->
+                            match len == 2u64 {
+                                true -> 1u64,
+                                false -> summary_caller_partition_point(invocations, 1u64, len - 1u64, caller)
+                            }
+                    };
+                    transition start_index <= len {
+                        true -> scan_summary_caller_operation(invocations, start_index, len, caller, operation, false, 0u64),
                         false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 }
                     }
                 }

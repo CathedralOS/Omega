@@ -16,6 +16,80 @@ public machine exec_possibilities_empty(
     |cr|::possibilities_empty()
 }
 
+public machine exec_possibilities_join_into(
+    left_descriptors: @[u32],
+    left_descriptors_len: u64,
+    right_descriptors: @[u32],
+    right_descriptors_len: u64,
+    left_inputs: @[u64],
+    left_inputs_len: u64,
+    right_inputs: @[u64],
+    right_inputs_len: u64,
+    left_ceilings: @[u32],
+    left_ceilings_len: u64,
+    right_ceilings: @[u32],
+    right_ceilings_len: u64,
+    out_descriptors: @mutable [u32],
+    out_inputs: @mutable [u64],
+    out_ceilings: @mutable [u32]
+) -> |cr|::PossibilitiesJoinIntoResult
+    requires left_descriptors_len <= left_descriptors.length
+    requires right_descriptors_len <= right_descriptors.length
+    requires left_inputs_len <= left_inputs.length
+    requires right_inputs_len <= right_inputs.length
+    requires left_ceilings_len <= left_ceilings.length
+    requires right_ceilings_len <= right_ceilings.length
+    ensures result.descriptors_len <= out_descriptors.length
+    ensures result.inputs_len <= out_inputs.length
+    ensures result.ceilings_len <= out_ceilings.length
+{
+    |cr|::possibilities_join_into(
+        left_descriptors,
+        left_descriptors_len,
+        right_descriptors,
+        right_descriptors_len,
+        left_inputs,
+        left_inputs_len,
+        right_inputs,
+        right_inputs_len,
+        left_ceilings,
+        left_ceilings_len,
+        right_ceilings,
+        right_ceilings_len,
+        out_descriptors,
+        out_inputs,
+        out_ceilings
+    )
+}
+
+public machine exec_invocation_summary_targets_are_resolved(
+    inv: |cr|::ReachableInvocationSummary
+) -> bool {
+    |cr|::invocation_summary_targets_are_resolved(inv)
+}
+
+public machine exec_reachable_summary_site_lookup(
+    invocations: @[|cr|::ReachableInvocationSummary],
+    len: u64,
+    caller: u32,
+    site: u64
+) -> |cr|::LookupResult
+    requires len <= invocations.length
+{
+    |cr|::reachable_summary_site_lookup(invocations, len, caller, site)
+}
+
+public machine exec_reachable_summary_operation_lookup(
+    invocations: @[|cr|::ReachableInvocationSummary],
+    len: u64,
+    caller: u32,
+    operation: u32
+) -> |cr|::LookupResult
+    requires len <= invocations.length
+{
+    |cr|::reachable_summary_operation_lookup(invocations, len, caller, operation)
+}
+
 public machine exec_catalog_contract_index(
     contracts: @[|cv|::TerminalCallableContract],
     len: u64,
