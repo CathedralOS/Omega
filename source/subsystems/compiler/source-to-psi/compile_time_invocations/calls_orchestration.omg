@@ -119,11 +119,11 @@ public data CallRoundExecutionInput [copy] {
     provider_name_id: u32;
 }
 
-// Execute the full compile-time call pipeline: source selection consent,
-// typed-call substitution, argument/schema validation, program precheck &
-// acceptance, round-caller policy batching/depth checking, and execution
-// admission/dispatch.
-public machine orchestrate_compile_time_calls(
+// Execute the full compile-time call pipeline over caller-owned scratch slices:
+// source selection consent, typed-call substitution, argument/schema validation,
+// program precheck & acceptance, round-caller policy batching/depth checking,
+// and execution admission/dispatch.
+public machine orchestrate_compile_time_calls_with_scratch(
     selection_input: CallSelectionCheckInput,
     proof_callables: @[|source_sel_pkg|::ProofCallableRow],
     machine_symbols: @[u64],
@@ -162,19 +162,40 @@ public machine orchestrate_compile_time_calls(
     exec_headers: @[|calls_exec_pkg|::CallableHeader],
     dispatch_targets: @[|calls_exec_pkg|::TargetDispatchEntry],
     scalar_applications: @[u64],
-    scalar_entry_conditions: @[u64]
+    scalar_entry_conditions: @[u64],
+    decl_spans: @mutable [|source_sel_pkg|::DeclarationSpanEntry],
+    sub_pairs: @mutable [|typed_call_pkg|::SubstitutionPair],
+    literal_stack: @mutable [u32],
+    literal_visited: @mutable [u8],
+    array_runs: @mutable [|call_args_pkg|::ArrayRunPlan],
+    operand_stack: @mutable [u64],
+    operand_visited: @mutable [u8],
+    tight_roots: @mutable [u32],
+    tight_headers: @mutable [u32],
+    tight_method_reqs: @mutable [u32],
+    tight_method_syms: @mutable [u32],
+    shared_unique_scratch: @mutable [|round_callers_pkg|::PlannedCallRow],
+    shared_sorted_scratch: @mutable [u64],
+    shared_policies: @mutable [|round_callers_pkg|::SharedPolicyRow],
+    freeze_parts_scratch: @mutable [|round_callers_pkg|::PartitionMeta],
+    freeze_part_sorted_scratch: @mutable [u64],
+    freeze_members_scratch: @mutable [|round_callers_pkg|::MemberBucket],
+    freeze_member_sorted_scratch: @mutable [u64],
+    frozen_groups: @mutable [|round_callers_pkg|::FrozenGroupRow],
+    frozen_callers: @mutable [|round_callers_pkg|::FrozenCallerRow],
+    planned_targets: @mutable [|calls_exec_pkg|::InvocationTarget],
+    merged_scalars: @mutable [u64]
 ) -> CallsPipelineOutcome
     reaches none
 {
     // 1. Source selection and invocation consent check.
-    mutable decl_spans: [|source_sel_pkg|::DeclarationSpanEntry; 16] = zero_value::<[|source_sel_pkg|::DeclarationSpanEntry; 16]>();
     let sel_header: |source_sel_pkg|::InvocationSelectionHeader = |source_sel_pkg|::build_invocation_selection(
         selection_input.build_input,
         proof_callables,
         machine_symbols,
         boundary_symbols,
         symbol_provenance,
-        @mutable decl_spans[..]
+        decl_spans
     );
     transition sel_header.status == |source_sel_pkg|::SEL_OK {
         false -> {
@@ -227,7 +248,6 @@ public machine orchestrate_compile_time_calls(
                                         typed_prep_input.caller_position_count
                                     )),
                                 true -> {
-                                    mutable sub_pairs: [|typed_call_pkg|::SubstitutionPair; 16] = zero_value::<[|typed_call_pkg|::SubstitutionPair; 16]>();
                                     let sub_outcome: |typed_call_pkg|::SubstitutionOutcome = |typed_call_pkg|::prepare_typed_call_substitutions(
                                         typed_prep_input.request_desc,
                                         typed_prep_input.param_count,
@@ -235,7 +255,7 @@ public machine orchestrate_compile_time_calls(
                                         type_params,
                                         static_args,
                                         typed_prep_input.supplied_owner_valid,
-                                        @mutable sub_pairs[..]
+                                        sub_pairs
                                     );
                                     transition sub_outcome.status == |typed_call_pkg|::PREP_OK {
                                         false ->
@@ -250,7 +270,7 @@ public machine orchestrate_compile_time_calls(
                                                 typed_prep_input.request_desc.is_signature_decl,
                                                 typed_prep_input.request_desc.is_fixed_layout_plan
                                             );
-                                            orchestrate_arguments_and_schema(
+                                            orchestrate_arguments_and_schema_with_scratch(
                                                 sel_header.declaration_count,
                                                 sub_outcome.count,
                                                 layout_schema_invocation,
@@ -283,7 +303,27 @@ public machine orchestrate_compile_time_calls(
                                                 exec_headers,
                                                 dispatch_targets,
                                                 scalar_applications,
-                                                scalar_entry_conditions
+                                                scalar_entry_conditions,
+                                                literal_stack,
+                                                literal_visited,
+                                                array_runs,
+                                                operand_stack,
+                                                operand_visited,
+                                                tight_roots,
+                                                tight_headers,
+                                                tight_method_reqs,
+                                                tight_method_syms,
+                                                shared_unique_scratch,
+                                                shared_sorted_scratch,
+                                                shared_policies,
+                                                freeze_parts_scratch,
+                                                freeze_part_sorted_scratch,
+                                                freeze_members_scratch,
+                                                freeze_member_sorted_scratch,
+                                                frozen_groups,
+                                                frozen_callers,
+                                                planned_targets,
+                                                merged_scalars
                                             )
                                         }
                                     }
@@ -297,10 +337,16 @@ public machine orchestrate_compile_time_calls(
     }
 }
 
-machine orchestrate_arguments_and_schema(
-    selection_declaration_count: u64,
-    substitution_count: u64,
-    layout_schema_invocation: bool,
+public machine orchestrate_compile_time_calls(
+    selection_input: CallSelectionCheckInput,
+    proof_callables: @[|source_sel_pkg|::ProofCallableRow],
+    machine_symbols: @[u64],
+    boundary_symbols: @[u64],
+    symbol_provenance: @[|source_sel_pkg|::SymbolProvenanceRow],
+    consent_rules: @[|source_sel_pkg|::ConsentRule],
+    typed_prep_input: CallTypedPrepInput,
+    type_params: @[|typed_call_pkg|::TypeParamDesc],
+    static_args: @[|typed_call_pkg|::StaticArgDesc],
     arg_check_input: CallArgumentCheckInput,
     supplied_field_idents: @[|call_args_pkg|::MemberIdentity],
     declared_cases: @[|call_args_pkg|::MemberIdentity],
@@ -334,6 +380,150 @@ machine orchestrate_arguments_and_schema(
 ) -> CallsPipelineOutcome
     reaches none
 {
+    mutable decl_spans: [|source_sel_pkg|::DeclarationSpanEntry; 16];
+    mutable sub_pairs: [|typed_call_pkg|::SubstitutionPair; 16];
+    mutable literal_stack: [u32; 64];
+    mutable literal_visited: [u8; 64];
+    mutable array_runs: [|call_args_pkg|::ArrayRunPlan; 16];
+    mutable operand_stack: [u64; 64];
+    mutable operand_visited: [u8; 64];
+    mutable tight_roots: [u32; 16];
+    mutable tight_headers: [u32; 16];
+    mutable tight_method_reqs: [u32; 16];
+    mutable tight_method_syms: [u32; 16];
+    mutable shared_unique_scratch: [|round_callers_pkg|::PlannedCallRow; 64];
+    mutable shared_sorted_scratch: [u64; 64];
+    mutable shared_policies: [|round_callers_pkg|::SharedPolicyRow; 16];
+    mutable freeze_parts_scratch: [|round_callers_pkg|::PartitionMeta; 64];
+    mutable freeze_part_sorted_scratch: [u64; 64];
+    mutable freeze_members_scratch: [|round_callers_pkg|::MemberBucket; 64];
+    mutable freeze_member_sorted_scratch: [u64; 64];
+    mutable frozen_groups: [|round_callers_pkg|::FrozenGroupRow; 16];
+    mutable frozen_callers: [|round_callers_pkg|::FrozenCallerRow; 16];
+    mutable planned_targets: [|calls_exec_pkg|::InvocationTarget; 16];
+    mutable merged_scalars: [u64; 32];
+    orchestrate_compile_time_calls_with_scratch(
+        selection_input,
+        proof_callables,
+        machine_symbols,
+        boundary_symbols,
+        symbol_provenance,
+        consent_rules,
+        typed_prep_input,
+        type_params,
+        static_args,
+        arg_check_input,
+        supplied_field_idents,
+        declared_cases,
+        literal_nodes,
+        literal_children,
+        array_elem_keys,
+        array_elem_shareable,
+        schema_formals,
+        schema_types,
+        schema_cases,
+        schema_fields,
+        schema_clauses,
+        schema_values,
+        schema_array_items,
+        schema_field_bindings,
+        schema_root_value,
+        program_input,
+        program_boundaries,
+        program_operands,
+        scope_supplies,
+        scope_header_deps,
+        scope_requirements,
+        round_plans,
+        round_exec_input,
+        exec_layout_inputs,
+        exec_operations,
+        exec_headers,
+        dispatch_targets,
+        scalar_applications,
+        scalar_entry_conditions,
+        @mutable decl_spans[..],
+        @mutable sub_pairs[..],
+        @mutable literal_stack[..],
+        @mutable literal_visited[..],
+        @mutable array_runs[..],
+        @mutable operand_stack[..],
+        @mutable operand_visited[..],
+        @mutable tight_roots[..],
+        @mutable tight_headers[..],
+        @mutable tight_method_reqs[..],
+        @mutable tight_method_syms[..],
+        @mutable shared_unique_scratch[..],
+        @mutable shared_sorted_scratch[..],
+        @mutable shared_policies[..],
+        @mutable freeze_parts_scratch[..],
+        @mutable freeze_part_sorted_scratch[..],
+        @mutable freeze_members_scratch[..],
+        @mutable freeze_member_sorted_scratch[..],
+        @mutable frozen_groups[..],
+        @mutable frozen_callers[..],
+        @mutable planned_targets[..],
+        @mutable merged_scalars[..]
+    )
+}
+
+machine orchestrate_arguments_and_schema_with_scratch(
+    selection_declaration_count: u64,
+    substitution_count: u64,
+    layout_schema_invocation: bool,
+    arg_check_input: CallArgumentCheckInput,
+    supplied_field_idents: @[|call_args_pkg|::MemberIdentity],
+    declared_cases: @[|call_args_pkg|::MemberIdentity],
+    literal_nodes: @[|call_args_pkg|::ValueNode],
+    literal_children: @[u32],
+    array_elem_keys: @[u64],
+    array_elem_shareable: @[bool],
+    schema_formals: @[|schema_input_pkg|::EntryFormalParam],
+    schema_types: @[|schema_input_pkg|::SchemaTypeDecl],
+    schema_cases: @[|schema_input_pkg|::SchemaCaseDecl],
+    schema_fields: @[|schema_input_pkg|::SchemaFieldDecl],
+    schema_clauses: @[|schema_input_pkg|::SchemaClause],
+    schema_values: @[|schema_input_pkg|::SchemaValueNode],
+    schema_array_items: @[u32],
+    schema_field_bindings: @[|schema_input_pkg|::SchemaFieldBinding],
+    schema_root_value: u32,
+    program_input: CallProgramCheckInput,
+    program_boundaries: @[|calls_prog_pkg|::BoundaryExecutionRow],
+    program_operands: @[|calls_prog_pkg|::StaticOperandNode],
+    scope_supplies: @[|calls_prog_pkg|::ScopeSupplySpec],
+    scope_header_deps: @[u32],
+    scope_requirements: @[|calls_prog_pkg|::ScopeRequirementRow],
+    round_plans: @[|round_callers_pkg|::PlannedCallRow],
+    round_exec_input: CallRoundExecutionInput,
+    exec_layout_inputs: @[|calls_exec_pkg|::InputLayoutValue],
+    exec_operations: @[|calls_exec_pkg|::OperationSummary],
+    exec_headers: @[|calls_exec_pkg|::CallableHeader],
+    dispatch_targets: @[|calls_exec_pkg|::TargetDispatchEntry],
+    scalar_applications: @[u64],
+    scalar_entry_conditions: @[u64],
+    literal_stack: @mutable [u32],
+    literal_visited: @mutable [u8],
+    array_runs: @mutable [|call_args_pkg|::ArrayRunPlan],
+    operand_stack: @mutable [u64],
+    operand_visited: @mutable [u8],
+    tight_roots: @mutable [u32],
+    tight_headers: @mutable [u32],
+    tight_method_reqs: @mutable [u32],
+    tight_method_syms: @mutable [u32],
+    shared_unique_scratch: @mutable [|round_callers_pkg|::PlannedCallRow],
+    shared_sorted_scratch: @mutable [u64],
+    shared_policies: @mutable [|round_callers_pkg|::SharedPolicyRow],
+    freeze_parts_scratch: @mutable [|round_callers_pkg|::PartitionMeta],
+    freeze_part_sorted_scratch: @mutable [u64],
+    freeze_members_scratch: @mutable [|round_callers_pkg|::MemberBucket],
+    freeze_member_sorted_scratch: @mutable [u64],
+    frozen_groups: @mutable [|round_callers_pkg|::FrozenGroupRow],
+    frozen_callers: @mutable [|round_callers_pkg|::FrozenCallerRow],
+    planned_targets: @mutable [|calls_exec_pkg|::InvocationTarget],
+    merged_scalars: @mutable [u64]
+) -> CallsPipelineOutcome
+    reaches none
+{
     // 3. Classify argument binding mode, match field/case arguments, verify owned literal tree, and plan array runs.
     let binding_mode: u8 = |call_args_pkg|::classify_argument_binding_mode(
         arg_check_input.is_ref,
@@ -354,7 +544,13 @@ machine orchestrate_arguments_and_schema(
             transition case_match.status == |call_args_pkg|::CASE_OK {
                 false -> empty_calls_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CALL_ARGUMENT_CASE_FAILED, case_match.status, 0u64)),
                 true -> {
-                    let owned_literal_ok: bool = |call_args_pkg|::is_owned_literal_tree(literal_nodes, literal_children, arg_check_input.literal_root);
+                    let owned_literal_ok: bool = |call_args_pkg|::is_owned_literal_tree_with_scratch(
+                        literal_nodes,
+                        literal_children,
+                        arg_check_input.literal_root,
+                        literal_stack,
+                        literal_visited
+                    );
                     transition owned_literal_ok {
                         false ->
                             empty_calls_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CALL_ARGUMENT_NON_LITERAL, 0u8, arg_check_input.literal_root as u64)),
@@ -362,11 +558,10 @@ machine orchestrate_arguments_and_schema(
                             transition array_elem_keys.length == array_elem_shareable.length {
                                 false -> empty_calls_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CALL_ARRAY_RUN_CAPACITY, 1u8, array_elem_keys.length)),
                                 true -> {
-                                    mutable array_runs: [|call_args_pkg|::ArrayRunPlan; 16] = zero_value::<[|call_args_pkg|::ArrayRunPlan; 16]>();
                                     let run_plan: |call_args_pkg|::RunPlanOutcome = |call_args_pkg|::plan_array_element_runs(
                                         array_elem_keys,
                                         array_elem_shareable,
-                                        @mutable array_runs[..]
+                                        array_runs
                                     );
                                     transition run_plan.ok {
                                         false ->
@@ -392,7 +587,7 @@ machine orchestrate_arguments_and_schema(
                                                         schema_admit.checked_nodes
                                                     )),
                                                 true ->
-                                                    orchestrate_program_rounds_and_execution(
+                                                    orchestrate_program_rounds_and_execution_with_scratch(
                                                         selection_declaration_count,
                                                         substitution_count,
                                                         layout_schema_invocation,
@@ -413,7 +608,24 @@ machine orchestrate_arguments_and_schema(
                                                         exec_headers,
                                                         dispatch_targets,
                                                         scalar_applications,
-                                                        scalar_entry_conditions
+                                                        scalar_entry_conditions,
+                                                        operand_stack,
+                                                        operand_visited,
+                                                        tight_roots,
+                                                        tight_headers,
+                                                        tight_method_reqs,
+                                                        tight_method_syms,
+                                                        shared_unique_scratch,
+                                                        shared_sorted_scratch,
+                                                        shared_policies,
+                                                        freeze_parts_scratch,
+                                                        freeze_part_sorted_scratch,
+                                                        freeze_members_scratch,
+                                                        freeze_member_sorted_scratch,
+                                                        frozen_groups,
+                                                        frozen_callers,
+                                                        planned_targets,
+                                                        merged_scalars
                                                     )
                                             }
                                         }
@@ -428,7 +640,7 @@ machine orchestrate_arguments_and_schema(
     }
 }
 
-machine orchestrate_program_rounds_and_execution(
+machine orchestrate_program_rounds_and_execution_with_scratch(
     selection_declaration_count: u64,
     substitution_count: u64,
     layout_schema_invocation: bool,
@@ -449,169 +661,167 @@ machine orchestrate_program_rounds_and_execution(
     exec_headers: @[|calls_exec_pkg|::CallableHeader],
     dispatch_targets: @[|calls_exec_pkg|::TargetDispatchEntry],
     scalar_applications: @[u64],
-    scalar_entry_conditions: @[u64]
+    scalar_entry_conditions: @[u64],
+    operand_stack: @mutable [u64],
+    operand_visited: @mutable [u8],
+    tight_roots: @mutable [u32],
+    tight_headers: @mutable [u32],
+    tight_method_reqs: @mutable [u32],
+    tight_method_syms: @mutable [u32],
+    shared_unique_scratch: @mutable [|round_callers_pkg|::PlannedCallRow],
+    shared_sorted_scratch: @mutable [u64],
+    shared_policies: @mutable [|round_callers_pkg|::SharedPolicyRow],
+    freeze_parts_scratch: @mutable [|round_callers_pkg|::PartitionMeta],
+    freeze_part_sorted_scratch: @mutable [u64],
+    freeze_members_scratch: @mutable [|round_callers_pkg|::MemberBucket],
+    freeze_member_sorted_scratch: @mutable [u64],
+    frozen_groups: @mutable [|round_callers_pkg|::FrozenGroupRow],
+    frozen_callers: @mutable [|round_callers_pkg|::FrozenCallerRow],
+    planned_targets: @mutable [|calls_exec_pkg|::InvocationTarget],
+    merged_scalars: @mutable [u64]
 ) -> CallsPipelineOutcome
     reaches none
 {
     // 5. Program precheck, tight scope root collection, and accepted entry verification.
-    transition program_operands.length <= 64u64 {
-        false -> empty_calls_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CALL_PROGRAM_PLAN_FAILED, 1u8, program_operands.length)),
+    let tight_capacity_ok: bool = tight_method_reqs.length == tight_method_syms.length && scope_supplies.length <= tight_roots.length && scope_supplies.length <= tight_headers.length
+        && scope_header_deps.length <= tight_roots.length && scope_requirements.length <= tight_method_reqs.length;
+    transition tight_capacity_ok {
+        false -> empty_calls_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CALL_PROGRAM_PLAN_FAILED, 2u8, scope_supplies.length)),
         true -> {
-            transition scope_supplies.length <= 16u64 && scope_header_deps.length <= 16u64 && scope_requirements.length <= 16u64 {
-                false -> empty_calls_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CALL_PROGRAM_PLAN_FAILED, 2u8, scope_supplies.length)),
+            let uses_layout: bool = |calls_prog_pkg|::uses_target_layout(program_input.target_layout_application_count, program_input.scalar_declaration_count);
+            let needs_selected_provider: bool = |calls_prog_pkg|::needs_selected_provider(program_boundaries);
+            let plan_result: |calls_prog_pkg|::PlanSelectedResult = |calls_prog_pkg|::plan_selected_precheck_with_scratch(
+                program_input.selected_summary,
+                program_operands,
+                program_input.operand_root,
+                operand_stack,
+                operand_visited
+            );
+            transition plan_result.status == |calls_prog_pkg|::PLAN_OK {
+                false -> empty_calls_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CALL_PROGRAM_PLAN_FAILED, plan_result.status, 0u64)),
                 true -> {
-                    let uses_layout: bool = |calls_prog_pkg|::uses_target_layout(
-                        program_input.target_layout_application_count,
-                        program_input.scalar_declaration_count
+                    let tight_counts: |calls_prog_pkg|::TightScopeCounts = |calls_prog_pkg|::collect_tight_scope_roots(
+                        program_input.tight_caller,
+                        program_input.tight_declaration_symbol,
+                        program_input.tight_selected_symbol,
+                        scope_supplies,
+                        scope_header_deps,
+                        scope_requirements,
+                        tight_roots,
+                        tight_headers,
+                        tight_method_reqs,
+                        tight_method_syms
                     );
-                    let needs_selected_provider: bool = |calls_prog_pkg|::needs_selected_provider(program_boundaries);
-                    let plan_result: |calls_prog_pkg|::PlanSelectedResult = |calls_prog_pkg|::plan_selected_precheck(
-                        program_input.selected_summary,
-                        program_operands,
-                        program_input.operand_root
-                    );
-                    transition plan_result.status == |calls_prog_pkg|::PLAN_OK {
-                        false -> empty_calls_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CALL_PROGRAM_PLAN_FAILED, plan_result.status, 0u64)),
+                    let accept_outcome: |calls_prog_pkg|::AcceptedEntryOutcome = |calls_prog_pkg|::verify_accepted_entry(program_input.accepted_entry);
+                    transition accept_outcome.status == |calls_prog_pkg|::ACCEPT_OK {
+                        false -> empty_calls_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CALL_PROGRAM_ACCEPT_FAILED, accept_outcome.status, 0u64)),
                         true -> {
-                            mutable tight_roots: [u32; 16] = zero_value::<[u32; 16]>();
-                            mutable tight_headers: [u32; 16] = zero_value::<[u32; 16]>();
-                            mutable tight_method_reqs: [u32; 16] = zero_value::<[u32; 16]>();
-                            mutable tight_method_syms: [u32; 16] = zero_value::<[u32; 16]>();
-                            let tight_counts: |calls_prog_pkg|::TightScopeCounts = |calls_prog_pkg|::collect_tight_scope_roots(
-                                program_input.tight_caller,
-                                program_input.tight_declaration_symbol,
-                                program_input.tight_selected_symbol,
-                                scope_supplies,
-                                scope_header_deps,
-                                scope_requirements,
-                                @mutable tight_roots[..],
-                                @mutable tight_headers[..],
-                                @mutable tight_method_reqs[..],
-                                @mutable tight_method_syms[..]
-                            );
-                            let accept_outcome: |calls_prog_pkg|::AcceptedEntryOutcome = |calls_prog_pkg|::verify_accepted_entry(program_input.accepted_entry);
-                            transition accept_outcome.status == |calls_prog_pkg|::ACCEPT_OK {
-                                false -> empty_calls_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CALL_PROGRAM_ACCEPT_FAILED, accept_outcome.status, 0u64)),
-                                true -> {
-                                    // 6. Enforce CTFE round depth bound, freeze/judge round callers, and take checked caller.
-                                    transition round_exec_input.round_depth > round_exec_input.max_round_depth || round_exec_input.max_round_depth > MAX_CTFE_ROUND_DEPTH {
-                                        true ->
-                                            empty_calls_outcome(|ref|::refusal_with_detail(
-                                                |ref|::CTI_ERR_CALL_ROUND_DEPTH_EXCEEDED,
-                                                0u8,
-                                                round_exec_input.round_depth
-                                            )),
-                                        false -> {
-                                            mutable shared_policies: [|round_callers_pkg|::SharedPolicyRow; 16] = zero_value::<[|round_callers_pkg|::SharedPolicyRow; 16]>();
-                                            let shared_result: |round_callers_pkg|::SharedPolicyBuildResult = |round_callers_pkg|::build_shared_layout_policies(
+                            // 6. Enforce CTFE round depth bound, freeze/judge round callers, and take checked caller.
+                            transition round_exec_input.round_depth > round_exec_input.max_round_depth || round_exec_input.max_round_depth > MAX_CTFE_ROUND_DEPTH {
+                                true ->
+                                    empty_calls_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CALL_ROUND_DEPTH_EXCEEDED, 0u8, round_exec_input.round_depth)),
+                                false -> {
+                                    let shared_result: |round_callers_pkg|::SharedPolicyBuildResult = |round_callers_pkg|::build_shared_layout_policies_with_scratch(
+                                        round_plans,
+                                        shared_unique_scratch,
+                                        shared_sorted_scratch,
+                                        shared_policies
+                                    );
+                                    transition shared_result.ok {
+                                        false ->
+                                            empty_calls_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CALL_ROUND_POLICY_FAILED, 1u8, shared_result.count)),
+                                        true -> {
+                                            let freeze_result: |round_callers_pkg|::FreezeRoundResult = |round_callers_pkg|::partition_and_freeze_round_callers_with_scratch(
                                                 round_plans,
-                                                @mutable shared_policies[..]
+                                                freeze_parts_scratch,
+                                                freeze_part_sorted_scratch,
+                                                freeze_members_scratch,
+                                                freeze_member_sorted_scratch,
+                                                frozen_groups,
+                                                frozen_callers
                                             );
-                                            transition shared_result.ok {
+                                            |round_callers_pkg|::judge_policy_groups(frozen_groups, freeze_result.group_count, @frozen_callers[..]);
+                                            let take_result: |round_callers_pkg|::TakeResult = |round_callers_pkg|::take_round_caller(
+                                                @frozen_groups[..],
+                                                freeze_result.group_count,
+                                                frozen_callers,
+                                                round_exec_input.take_plan,
+                                                round_exec_input.take_publication
+                                            );
+                                            let singleton_bypass: bool = freeze_result.group_count == 0u64 && round_plans.length == 1u64;
+                                            let program_ready: bool = singleton_bypass || (take_result.found && (take_result.program_kind == |round_callers_pkg|::PROG_CHECKED
+                                                || take_result.program_kind == |round_callers_pkg|::PROG_FROZEN));
+                                            transition program_ready {
                                                 false ->
                                                     empty_calls_outcome(|ref|::refusal_with_detail(
-                                                        |ref|::CTI_ERR_CALL_ROUND_POLICY_FAILED,
-                                                        1u8,
-                                                        shared_result.count
+                                                        |ref|::CTI_ERR_CALL_ROUND_UNCHECKED,
+                                                        take_result.program_kind,
+                                                        freeze_result.group_count
                                                     )),
                                                 true -> {
-                                                    mutable frozen_groups: [|round_callers_pkg|::FrozenGroupRow; 16] = zero_value::<[|round_callers_pkg|::FrozenGroupRow; 16]>();
-                                                    mutable frozen_callers: [|round_callers_pkg|::FrozenCallerRow; 16] = zero_value::<[|round_callers_pkg|::FrozenCallerRow; 16]>();
-                                                    let freeze_result: |round_callers_pkg|::FreezeRoundResult = |round_callers_pkg|::partition_and_freeze_round_callers(
-                                                        round_plans,
-                                                        @mutable frozen_groups[..],
-                                                        @mutable frozen_callers[..]
+                                                    // 7. Admit execution checks, plan target invocations, and merge requested scalars.
+                                                    let admit_status: u8 = |calls_exec_pkg|::admit_invocation_checks(
+                                                        round_exec_input.invocation_target,
+                                                        exec_layout_inputs,
+                                                        exec_operations,
+                                                        round_exec_input.execution_requirements,
+                                                        exec_headers,
+                                                        round_exec_input.root_declaration
                                                     );
-                                                    |round_callers_pkg|::judge_policy_groups(
-                                                        @mutable frozen_groups[..],
-                                                        freeze_result.group_count,
-                                                        @frozen_callers[..]
-                                                    );
-                                                    let take_result: |round_callers_pkg|::TakeResult = |round_callers_pkg|::take_round_caller(
-                                                        @frozen_groups[..],
-                                                        freeze_result.group_count,
-                                                        @mutable frozen_callers[..],
-                                                        round_exec_input.take_plan,
-                                                        round_exec_input.take_publication
-                                                    );
-                                                    let singleton_bypass: bool = freeze_result.group_count == 0u64 && round_plans.length == 1u64;
-                                                    let program_ready: bool = singleton_bypass || (take_result.found && (take_result.program_kind == |round_callers_pkg|::PROG_CHECKED
-                                                        || take_result.program_kind == |round_callers_pkg|::PROG_FROZEN));
-                                                    transition program_ready {
+                                                    transition admit_status == |calls_exec_pkg|::ADMIT_OK {
                                                         false ->
                                                             empty_calls_outcome(|ref|::refusal_with_detail(
-                                                                |ref|::CTI_ERR_CALL_ROUND_UNCHECKED,
-                                                                take_result.program_kind,
-                                                                freeze_result.group_count
+                                                                |ref|::CTI_ERR_CALL_EXECUTION_ADMIT_FAILED,
+                                                                admit_status,
+                                                                0u64
                                                             )),
                                                         true -> {
-                                                            // 7. Admit execution checks, plan target invocations, and merge requested scalars.
-                                                            let admit_status: u8 = |calls_exec_pkg|::admit_invocation_checks(
-                                                                round_exec_input.invocation_target,
-                                                                exec_layout_inputs,
-                                                                exec_operations,
-                                                                round_exec_input.execution_requirements,
-                                                                exec_headers,
-                                                                round_exec_input.root_declaration
+                                                            let dispatch_outcome: |calls_exec_pkg|::DispatchPlanOutcome = |calls_exec_pkg|::plan_target_invocations(
+                                                                uses_layout,
+                                                                round_exec_input.provider_has_name,
+                                                                round_exec_input.provider_name_id,
+                                                                dispatch_targets,
+                                                                planned_targets
                                                             );
-                                                            transition admit_status == |calls_exec_pkg|::ADMIT_OK {
+                                                            transition dispatch_outcome.status == |calls_exec_pkg|::DISPATCH_OK {
                                                                 false ->
                                                                     empty_calls_outcome(|ref|::refusal_with_detail(
-                                                                        |ref|::CTI_ERR_CALL_EXECUTION_ADMIT_FAILED,
-                                                                        admit_status,
-                                                                        0u64
+                                                                        |ref|::CTI_ERR_CALL_EXECUTION_DISPATCH_FAILED,
+                                                                        dispatch_outcome.status,
+                                                                        dispatch_outcome.failing_target_name_id as u64
                                                                     )),
                                                                 true -> {
-                                                                    mutable planned_targets: [|calls_exec_pkg|::InvocationTarget; 16] = zero_value::<[|calls_exec_pkg|::InvocationTarget; 16]>();
-                                                                    let dispatch_outcome: |calls_exec_pkg|::DispatchPlanOutcome = |calls_exec_pkg|::plan_target_invocations(
-                                                                        uses_layout,
-                                                                        round_exec_input.provider_has_name,
-                                                                        round_exec_input.provider_name_id,
-                                                                        dispatch_targets,
-                                                                        @mutable planned_targets[..]
+                                                                    let merge_outcome: |calls_exec_pkg|::MergeScalarsOutcome = |calls_exec_pkg|::merge_requested_scalars(
+                                                                        scalar_applications,
+                                                                        scalar_entry_conditions,
+                                                                        merged_scalars
                                                                     );
-                                                                    transition dispatch_outcome.status == |calls_exec_pkg|::DISPATCH_OK {
+                                                                    transition merge_outcome.ok {
                                                                         false ->
                                                                             empty_calls_outcome(|ref|::refusal_with_detail(
-                                                                                |ref|::CTI_ERR_CALL_EXECUTION_DISPATCH_FAILED,
-                                                                                dispatch_outcome.status,
-                                                                                dispatch_outcome.failing_target_name_id as u64
+                                                                                |ref|::CTI_ERR_CALL_SCALAR_MERGE_FAILED,
+                                                                                0u8,
+                                                                                merge_outcome.count
                                                                             )),
                                                                         true -> {
-                                                                            mutable merged_scalars: [u64; 32] = zero_value::<[u64; 32]>();
-                                                                            let merge_outcome: |calls_exec_pkg|::MergeScalarsOutcome = |calls_exec_pkg|::merge_requested_scalars(
-                                                                                scalar_applications,
-                                                                                scalar_entry_conditions,
-                                                                                @mutable merged_scalars[..]
-                                                                            );
-                                                                            transition merge_outcome.ok {
-                                                                                false ->
-                                                                                    empty_calls_outcome(|ref|::refusal_with_detail(
-                                                                                        |ref|::CTI_ERR_CALL_SCALAR_MERGE_FAILED,
-                                                                                        0u8,
-                                                                                        merge_outcome.count
-                                                                                    )),
-                                                                                true -> {
-                                                                                    CallsPipelineOutcome {
-                                                                                        refusal: |ref|::refusal_ok(),
-                                                                                        selection_declaration_count: selection_declaration_count,
-                                                                                        substitution_count: substitution_count,
-                                                                                        layout_schema_invocation: layout_schema_invocation,
-                                                                                        argument_binding_mode: binding_mode,
-                                                                                        array_run_count: array_run_count,
-                                                                                        schema_checked_nodes: schema_checked_nodes,
-                                                                                        schema_evaluated_clauses: schema_evaluated_clauses,
-                                                                                        needs_selected_provider: needs_selected_provider,
-                                                                                        tight_root_count: tight_counts.root_count,
-                                                                                        tight_header_count: tight_counts.header_count,
-                                                                                        tight_supplied_method_count: tight_counts.supplied_method_count,
-                                                                                        accepted_physical_symbol: accept_outcome.physical_symbol,
-                                                                                        shared_policy_count: shared_result.count,
-                                                                                        frozen_group_count: freeze_result.group_count,
-                                                                                        dispatched_target_count: dispatch_outcome.count,
-                                                                                        merged_scalar_count: merge_outcome.count
-                                                                                    }
-                                                                                }
+                                                                            CallsPipelineOutcome {
+                                                                                refusal: |ref|::refusal_ok(),
+                                                                                selection_declaration_count: selection_declaration_count,
+                                                                                substitution_count: substitution_count,
+                                                                                layout_schema_invocation: layout_schema_invocation,
+                                                                                argument_binding_mode: binding_mode,
+                                                                                array_run_count: array_run_count,
+                                                                                schema_checked_nodes: schema_checked_nodes,
+                                                                                schema_evaluated_clauses: schema_evaluated_clauses,
+                                                                                needs_selected_provider: needs_selected_provider,
+                                                                                tight_root_count: tight_counts.root_count,
+                                                                                tight_header_count: tight_counts.header_count,
+                                                                                tight_supplied_method_count: tight_counts.supplied_method_count,
+                                                                                accepted_physical_symbol: accept_outcome.physical_symbol,
+                                                                                shared_policy_count: shared_result.count,
+                                                                                frozen_group_count: freeze_result.group_count,
+                                                                                dispatched_target_count: dispatch_outcome.count,
+                                                                                merged_scalar_count: merge_outcome.count
                                                                             }
                                                                         }
                                                                     }
