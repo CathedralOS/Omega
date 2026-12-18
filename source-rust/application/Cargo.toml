@@ -255,6 +255,10 @@ name = "control_flow"
 path = "tests/language/control_flow/main.rs"
 
 [[test]]
+name = "pattern_exhaust_torture"
+path = "tests/language/control_flow/pattern_exhaust_torture.rs"
+
+[[test]]
 name = "subjectless_match"
 path = "tests/language/control_flow/subjectless_match.rs"
 

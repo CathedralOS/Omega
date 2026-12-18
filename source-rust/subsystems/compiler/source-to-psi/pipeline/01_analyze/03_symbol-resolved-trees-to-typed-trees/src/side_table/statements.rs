@@ -768,6 +768,9 @@ impl<'input> SideTableTyper<'input> {
                 }
                 self.push_case_type_equations_for_variant(target_ty, var_name);
             }
+            if !destructure.subject_binding.is_valid() && !destructure.has_rest {
+                self.check_destructure_field_completeness(target_ty, variant_name, destructure);
+            }
             self.bind_pattern_fields(target_ty, variant_name, destructure.fields);
         } else {
             for field in self.ast.expressions.match_fields(destructure.fields) {
@@ -790,6 +793,96 @@ impl<'input> SideTableTyper<'input> {
         }
         if destructure.guard.is_valid() {
             self.check_bool_condition(destructure.guard);
+        }
+    }
+
+    fn check_destructure_field_completeness(
+        &mut self,
+        target_type: TypeId,
+        variant_name: Option<&str>,
+        destructure: TableDestructurePattern,
+    ) {
+        let written_fields = self.ast.expressions.match_fields(destructure.fields);
+        if written_fields
+            .iter()
+            .any(|field| matches!(field.selector, language_core::PatternSelector::Rest))
+        {
+            return;
+        }
+        let carrier = self.typed.type_pool.peel_references(target_type);
+        let owner_symbol = match self.typed.type_pool.row(carrier) {
+            Some(row) if matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) => {
+                row.data_first
+            }
+            _ => return,
+        };
+        let span = if destructure.head.is_valid() {
+            self.ast.expressions.source_span(destructure.head)
+        } else {
+            written_fields
+                .first()
+                .map(|field| field.member.source_span())
+                .unwrap_or_default()
+        };
+        if let Some(var_name) = variant_name {
+            let Some(variant) = self.lookup_variant_by_owner_and_name(owner_symbol, var_name)
+            else {
+                return;
+            };
+            let missing_field = variant
+                .fields
+                .iter()
+                .find(|declared| {
+                    !written_fields.iter().enumerate().any(|(position, field)| {
+                        let member = field.member.as_str(self.ast);
+                        let matched = match field.selector {
+                            language_core::PatternSelector::Name => member == declared.field_name,
+                            language_core::PatternSelector::Position(pos) => {
+                                pos == declared.field_index
+                            }
+                            language_core::PatternSelector::Rest => true,
+                        };
+                        matched || (member.is_empty() && position as u32 == declared.field_index)
+                    })
+                })
+                .map(|declared| declared.field_name.to_owned());
+            if let Some(missing) = missing_field {
+                self.record_diagnostic(
+                    TypeRefusalKind::PatternMismatch,
+                    span,
+                    Some(carrier),
+                    None,
+                    format!("pattern omits payload field `{missing}` without `..`"),
+                );
+            }
+        } else {
+            let missing_field = self
+                .data_fields
+                .iter()
+                .filter(|declared| declared.owner_symbol == owner_symbol)
+                .find(|declared| {
+                    !written_fields.iter().enumerate().any(|(position, field)| {
+                        let member = field.member.as_str(self.ast);
+                        let matched = match field.selector {
+                            language_core::PatternSelector::Name => member == declared.field_name,
+                            language_core::PatternSelector::Position(pos) => {
+                                pos == declared.field_index
+                            }
+                            language_core::PatternSelector::Rest => true,
+                        };
+                        matched || (member.is_empty() && position as u32 == declared.field_index)
+                    })
+                })
+                .map(|declared| declared.field_name.to_owned());
+            if let Some(missing) = missing_field {
+                self.record_diagnostic(
+                    TypeRefusalKind::PatternMismatch,
+                    span,
+                    Some(carrier),
+                    None,
+                    format!("pattern omits field `{missing}` without `..`"),
+                );
+            }
         }
     }
 

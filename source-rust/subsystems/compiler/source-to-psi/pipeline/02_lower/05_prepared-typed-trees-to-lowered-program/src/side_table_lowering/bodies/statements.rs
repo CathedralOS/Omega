@@ -951,6 +951,191 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 source: SourceOrigin::of(dispatch.source_span),
                             };
                         }
+                        let is_sum = self
+                            .context
+                            .record_metadata_for(record_id)
+                            .is_some_and(|meta| !meta.case_names.is_empty());
+                        if !is_sum
+                            && self
+                                .context
+                                .records
+                                .get(record_id)
+                                .is_some_and(|rec| matches!(rec.shape, StorageShape::Record(_)))
+                        {
+                            let arm_count = dispatch.arms.len();
+                            for (arm_index, arm) in dispatch.arms.iter().enumerate() {
+                                let is_last = arm_index + 1 == arm_count;
+                                let arm_origin = SourceOrigin::of(arm.source_span);
+                                let saved_subjects_len = self.saved_subjects.len();
+                                let first_pat = arm.patterns.first();
+                                let has_valid_capture =
+                                    first_pat.is_some_and(|pat| pat.capture.is_valid());
+                                if let Some(pat) = first_pat
+                                    && pat.capture.is_valid()
+                                {
+                                    self.saved_subjects
+                                        .push((pat.capture, subject_expr.clone()));
+                                }
+                                let extra_guard = match arm.guard {
+                                    TransitionGuardNode::Always => ExpressionHandle::invalid(),
+                                    TransitionGuardNode::When(expr) => expr,
+                                };
+                                let (guard, target) = match first_pat.map(|pat| pat.pattern) {
+                                    None | Some(MatchPattern::Wildcard) => {
+                                        let cond = self.combine_optional_guards(
+                                            None,
+                                            extra_guard,
+                                            arm_origin,
+                                        )?;
+                                        let target = self.lower_transition_target(arm.target)?;
+                                        let guard = match cond {
+                                            Some(c) if is_last => ArmGuard::Final(c),
+                                            Some(c) => ArmGuard::When(c),
+                                            None => ArmGuard::Always,
+                                        };
+                                        (guard, target)
+                                    }
+                                    Some(MatchPattern::Destructure(destructure))
+                                        if !destructure.head.is_valid()
+                                            && destructure.subject_binding.is_valid() =>
+                                    {
+                                        let saved_name_len = self.scope.name_slots.len();
+                                        let saved_sym_len = self.scope.symbol_slots.len();
+                                        let binding_stmt = self.bind_irrefutable_subject(
+                                            destructure.subject_binding,
+                                            &subject_expr,
+                                        )?;
+                                        let cond = self.combine_optional_guards(
+                                            None,
+                                            destructure.guard,
+                                            arm_origin,
+                                        )?;
+                                        let cond = self.combine_optional_guards(
+                                            cond,
+                                            extra_guard,
+                                            arm_origin,
+                                        )?;
+                                        let raw_target =
+                                            self.lower_transition_target(arm.target)?;
+                                        self.scope.name_slots.truncate(saved_name_len);
+                                        self.scope.symbol_slots.truncate(saved_sym_len);
+                                        let target = wrap_target_with_bindings(
+                                            binding_stmt.into_iter().collect(),
+                                            raw_target,
+                                            arm_origin,
+                                        );
+                                        let guard = match cond {
+                                            Some(c) if is_last => ArmGuard::Final(c),
+                                            Some(c) => ArmGuard::When(c),
+                                            None => ArmGuard::Always,
+                                        };
+                                        (guard, target)
+                                    }
+                                    Some(MatchPattern::Destructure(destructure)) => {
+                                        let saved_name_len = self.scope.name_slots.len();
+                                        let saved_sym_len = self.scope.symbol_slots.len();
+                                        let (field_bindings, field_cond) = self
+                                            .lower_destructure_fields(
+                                                record_id,
+                                                0,
+                                                &subject_expr,
+                                                destructure,
+                                                arm_origin,
+                                                !has_valid_capture,
+                                            )?;
+                                        let cond = self.combine_optional_guards(
+                                            field_cond,
+                                            destructure.guard,
+                                            arm_origin,
+                                        )?;
+                                        let cond = self.combine_optional_guards(
+                                            cond,
+                                            extra_guard,
+                                            arm_origin,
+                                        )?;
+                                        let raw_target =
+                                            self.lower_transition_target(arm.target)?;
+                                        self.scope.name_slots.truncate(saved_name_len);
+                                        self.scope.symbol_slots.truncate(saved_sym_len);
+                                        let target = wrap_target_with_bindings(
+                                            field_bindings,
+                                            raw_target,
+                                            arm_origin,
+                                        );
+                                        let guard = match cond {
+                                            Some(c) if is_last => ArmGuard::Final(c),
+                                            Some(c) => ArmGuard::When(c),
+                                            None => ArmGuard::Always,
+                                        };
+                                        (guard, target)
+                                    }
+                                    Some(MatchPattern::Value(pattern_expr)) => {
+                                        let domain_cond =
+                                            if let ExpressionNode::Name { members, .. } = self
+                                                .context
+                                                .syntax
+                                                .expressions
+                                                .expression(pattern_expr)
+                                            {
+                                                let path: Vec<&str> = self
+                                                    .context
+                                                    .syntax
+                                                    .expressions
+                                                    .identifier_path_members(*members)
+                                                    .iter()
+                                                    .map(|ident| ident.as_str(self.context.syntax))
+                                                    .collect();
+                                                let joined = path.join("::");
+                                                self.lower_domain_membership_predicate(
+                                                    subject_expr.clone(),
+                                                    &joined,
+                                                    arm_origin,
+                                                )?
+                                            } else {
+                                                None
+                                            };
+                                        let base_cond = match domain_cond {
+                                            Some(pred) => pred,
+                                            None => {
+                                                let rhs = self.lower_expression(pattern_expr)?;
+                                                Expression {
+                                                    call_context: None,
+                                                    kind: ExpressionKind::Strict {
+                                                        operation: Strict::Equal,
+                                                        policy: None,
+                                                        left: Box::new(subject_expr.clone()),
+                                                        right: Box::new(rhs),
+                                                    },
+                                                    result: Some(ValueType::plain(
+                                                        ScalarType::Boolean,
+                                                    )),
+                                                    source: arm_origin,
+                                                }
+                                            }
+                                        };
+                                        let cond = self.combine_optional_guards(
+                                            Some(base_cond),
+                                            extra_guard,
+                                            arm_origin,
+                                        )?;
+                                        let target = self.lower_transition_target(arm.target)?;
+                                        let guard = match cond {
+                                            Some(c) if is_last => ArmGuard::Final(c),
+                                            Some(c) => ArmGuard::When(c),
+                                            None => ArmGuard::Always,
+                                        };
+                                        (guard, target)
+                                    }
+                                };
+                                self.saved_subjects.truncate(saved_subjects_len);
+                                out.push(Statement::Arm {
+                                    guard,
+                                    target,
+                                    source: arm_origin,
+                                });
+                            }
+                            return Ok(());
+                        }
                         let mut arms = Vec::new();
                         let mut default_arm = None;
                         for arm in &dispatch.arms {

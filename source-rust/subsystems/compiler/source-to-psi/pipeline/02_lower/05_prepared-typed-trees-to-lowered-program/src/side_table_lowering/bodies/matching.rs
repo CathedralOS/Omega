@@ -889,27 +889,33 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if match_fields.is_empty() {
             return Ok((Vec::new(), None));
         }
-        let payload_names = self
+        let is_record = self
             .context
-            .record_metadata_for(record_id)
-            .and_then(|meta| meta.case_field_names.get(case_index))
-            .map(<[String]>::to_vec)
-            .unwrap_or_default();
-        let payload_types: Vec<ValueType> = self
+            .records
+            .get(record_id)
+            .is_some_and(|record| matches!(record.shape, StorageShape::Record(_)));
+        let field_names = if is_record {
+            self.context
+                .record_metadata_for(record_id)
+                .map(|meta| meta.field_names.clone())
+                .unwrap_or_default()
+        } else {
+            self.context
+                .record_metadata_for(record_id)
+                .and_then(|meta| meta.case_field_names.get(case_index))
+                .map(<[String]>::to_vec)
+                .unwrap_or_default()
+        };
+        let field_types: Vec<ValueType> = self
             .context
             .records
             .get(record_id)
             .and_then(|record| match &record.shape {
-                StorageShape::Sum(cases) => cases.get(case_index),
+                StorageShape::Record(fields) => Some(fields.as_slice()),
+                StorageShape::Sum(cases) => cases.get(case_index).map(|c| c.fields.as_slice()),
                 _ => None,
             })
-            .map(|case_type| {
-                case_type
-                    .fields
-                    .iter()
-                    .map(|field| field.value_type)
-                    .collect()
-            })
+            .map(|fields| fields.iter().map(|field| field.value_type).collect())
             .unwrap_or_default();
 
         let mut bindings = Vec::new();
@@ -918,20 +924,27 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         for (ordinal, field) in match_fields.iter().enumerate() {
             let member_name = field.member.as_str(self.context.syntax);
             let field_index = if !member_name.is_empty() {
-                payload_names
+                field_names
                     .iter()
                     .position(|name| name == member_name)
                     .unwrap_or(ordinal)
             } else {
                 ordinal
             };
-            let field_type = payload_types.get(field_index).copied();
+            let field_type = field_types.get(field_index).copied();
             let payload_expr = Expression {
                 call_context: None,
-                kind: ExpressionKind::Payload {
-                    base: Box::new(subject_expr.clone()),
-                    case: case_index,
-                    field: field_index,
+                kind: if is_record {
+                    ExpressionKind::Field {
+                        base: Box::new(subject_expr.clone()),
+                        field: field_index,
+                    }
+                } else {
+                    ExpressionKind::Payload {
+                        base: Box::new(subject_expr.clone()),
+                        case: case_index,
+                        field: field_index,
+                    }
                 },
                 result: field_type,
                 source: arm_origin,
