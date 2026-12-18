@@ -1197,7 +1197,7 @@ public machine test_expand_coordinates_with_scratch_exceeds_16_dims()
 
     mutable out_cells: [|bg|::ExpandedCell; 8];
     mutable out_paths: [|bg|::PathSegment; 160];
-    let res: |bg|::ExpandResult = |bg|::expand_coordinates_with_scratch(
+    let res: |bg|::ExpandResult = |sa_ep|::sa_expand_coordinates_with_scratch(
         @mutable path[..],
         100u64,
         @dims[..],
@@ -1213,7 +1213,7 @@ public machine test_expand_coordinates_with_scratch_exceeds_16_dims()
 
     // Undersized scratch (19 < 20) and legacy 16-dimension wrapper fail closed with GEOM_ERR_CAPACITY.
     mutable short_indices: [u64; 19];
-    let short_res: |bg|::ExpandResult = |bg|::expand_coordinates_with_scratch(
+    let short_res: |bg|::ExpandResult = |sa_ep|::sa_expand_coordinates_with_scratch(
         @mutable path[..],
         100u64,
         @dims[..],
@@ -1224,4 +1224,16 @@ public machine test_expand_coordinates_with_scratch_exceeds_16_dims()
     require_true(short_res.err == |bg|::GEOM_ERR_CAPACITY && short_res.cell_count == 0u64);
     let legacy_res: |bg|::ExpandResult = |bg|::expand_coordinates(@mutable path[..], 100u64, @dims[..], @mutable out_cells[..], @mutable out_paths[..]);
     require_true(legacy_res.err == |bg|::GEOM_ERR_CAPACITY && legacy_res.cell_count == 0u64);
+
+    // Wired `sa_compare_path_slices`: equal, less, greater, and out-of-bounds fail-closed twin.
+    let segs: [|bsv|::PathSegment; 4] = [
+        |bsv|::PathSegment { kind: 1u8, value: 10u64 },
+        |bsv|::PathSegment { kind: 2u8, value: 20u64 },
+        |bsv|::PathSegment { kind: 1u8, value: 10u64 },
+        |bsv|::PathSegment { kind: 2u8, value: 25u64 }
+    ];
+    require_true(|sa_ep|::sa_compare_path_slices(@segs[..], 0u64, 1u64, 2u64, 1u64) == |bsv|::CMP_EQUAL);
+    require_true(|sa_ep|::sa_compare_path_slices(@segs[..], 0u64, 2u64, 2u64, 2u64) == |bsv|::CMP_LESS);
+    require_true(|sa_ep|::sa_compare_path_slices(@segs[..], 2u64, 2u64, 0u64, 2u64) == |bsv|::CMP_GREATER);
+    require_true(|sa_ep|::sa_compare_path_slices(@segs[..], 3u64, 4u64, 0u64, 1u64) == |bsv|::CMP_LESS);
 }
