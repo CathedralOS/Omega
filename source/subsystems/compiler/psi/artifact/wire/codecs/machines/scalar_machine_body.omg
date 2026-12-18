@@ -1,3 +1,4 @@
+use foundation_validation/foundation_validation.omg as foundation;
 use codecs/layout/record_write_frames.omg as frames;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use codecs/layout/place_set.omg as sets;
@@ -150,12 +151,14 @@ public machine leaf_arity(
     }
 }
 
+public const MAX_CALL_SITES: u64 = 1024;
+
 // A boundary site retains the logical target even when installation
 // later gives it an executable callee. A direct site has boundary zero.
 public data CallSite [copy] {
     boundary: u64;
     block: u64;
-    operation: u64;
+    location: |formation|::CallSiteRecord;
     callee: u64;
 }
 
@@ -1329,7 +1332,7 @@ machine read_operations(
                     let call: bool = direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR || returns_record(op.kind);
                     transition {
                         !kind.ok || unit != unit_operation(op.kind) || storage != storage_operation(op.kind) || (!unit && !storage && result.id == 0) -> false,
-                        (call && (site.block != block_id || next_site >= sites.length)) || (site.operation == op.id) != call || !read_operands(bytes, pos, @mutable op, site, records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
+                        (call && (site.block != block_id || next_site >= sites.length)) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id) != call || !read_operands(bytes, pos, @mutable op, site, records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
                             false,
                         op.argument_start > arguments.length || op.argument_count > arguments.length - op.argument_start -> false,
                         op.requirements.count != 0 && body.last_call_obligation != 0 && op.requirements.first <= body.last_call_obligation -> false,
@@ -1658,7 +1661,8 @@ machine call_operands(
     op.callee = target.id;
     op.argument_count = target.count;
     transition {
-        site.boundary != 0 || target.id == 0 || target.id != site.callee || site.operation != op.id || (!compact && !empty_lists(bytes, pos, 2)) -> false,
+        site.boundary != 0 || target.id == 0 || target.id != site.callee || site.location.tag != |formation|::TAG_CALL_SITE_OPERATION || site.location.id != op.id || (!compact && !empty_lists(bytes, pos, 2)) ->
+            false,
         op.kind != SCALAR_CALL && (!record_arguments(bytes, pos, op, records, locals, entry) || !count_is(bytes, pos, 0)) -> false,
         !|conditions|::read_obligations(bytes, pos, @mutable op.requirements) -> false,
         _ -> {
@@ -5146,11 +5150,13 @@ machine read_formations(
     owner: u64,
     tails: @mutable TailSites
 ) -> bool {
+    mutable operations: [u64; MAX_CALL_SITES];
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     let total: u64 = count.value as u64;
     transition {
         !count.ok || total < sites.length || total - sites.length > tails.edges.length -> false,
-        !formations(bytes, pos, sites, 0) -> false,
+        sites.length > operations.length || !order_call_sites(sites, @mutable operations[..sites.length], true, 0, 0) -> false,
+        !formations(bytes, pos, @operations[..sites.length], 0) -> false,
         _ -> {
             tails.count = total - sites.length;
             tails.owner_edge = 0;
@@ -5328,10 +5334,54 @@ machine local_formation(
     acknowledgement.origin == |formation|::TAG_CALL_ORIGIN_AUTHORED && acknowledgement.suspend_modality == |formation|::TAG_MODALITY_NEVER && acknowledgement.block_modality == |formation|::TAG_MODALITY_NEVER
 }
 
+// Proof calls follow block order. Rust lower.rs orders formations by
+// site instead. Keep the proof and body coordinates intact and sort
+// only the IDs, independently for each namespace.
+public machine distinct_call_sites(
+    sites: @[CallSite]
+) -> bool {
+    mutable ids: [u64; MAX_CALL_SITES];
+    transition sites.length <= ids.length {
+        true -> order_call_sites(sites, @mutable ids[..sites.length], false, 0, 0),
+        false -> false
+    }
+}
+
+machine order_call_sites(
+    sites: @[CallSite],
+    ids: @mutable [u64],
+    operations_only: bool,
+    index: u64,
+    operations: u64
+) -> bool
+    requires index <= sites.length, operations <= index, sites.length == ids.length
+    terminates by sites.length - index
+{
+    transition {
+        index == sites.length ->
+            |foundation|::order_unique_identities(@mutable ids[..operations]) == |foundation|::ERR_OK && |foundation|::order_unique_identities(@mutable ids[operations..]) == |foundation|::ERR_OK,
+        _ -> {
+            let location: |formation|::CallSiteRecord = sites[index].location;
+            let edges: u64 = index - operations;
+            transition {
+                location.tag == |formation|::TAG_CALL_SITE_OPERATION && operations < ids.length -> {
+                    ids[operations] = location.id;
+                    order_call_sites(sites, ids, operations_only, index + 1, operations + 1)
+                },
+                !operations_only && location.tag == |formation|::TAG_CALL_SITE_EDGE && edges < ids.length -> {
+                    ids[ids.length - edges - 1] = location.id;
+                    order_call_sites(sites, ids, operations_only, index + 1, operations)
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
 machine formations(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
-    sites: @[CallSite],
+    sites: @[u64],
     site_index: u64
 ) -> bool
     requires site_index <= sites.length
@@ -5343,7 +5393,7 @@ machine formations(
             let decoded: |formation|::DecodeCallFormation = |formation|::decode_call_formation(bytes, pos.offset);
             let row: |formation|::CallFormationRecord = decoded.value;
             pos.offset = decoded.offset;
-            transition decoded.code == |formation|::OK && local_formation(row) && row.site.tag == |formation|::TAG_CALL_SITE_OPERATION && row.site.id == sites[site_index].operation
+            transition decoded.code == |formation|::OK && local_formation(row) && row.site.tag == |formation|::TAG_CALL_SITE_OPERATION && row.site.id == sites[site_index]
                     && !row.has_tail_callee {
                 true -> formations(bytes, pos, sites, site_index + 1),
                 _ -> false
