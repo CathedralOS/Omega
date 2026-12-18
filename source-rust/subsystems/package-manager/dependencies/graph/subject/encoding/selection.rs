@@ -46,7 +46,6 @@ pub(in super::super) fn encode_subject(
     Ok(encoder.finish())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in super::super) fn validate_subject_encoding(
     target_profile: TargetProfile,
     root: &CanonicalRootSourceSelection,

@@ -182,7 +182,6 @@ pub(crate) fn is_eligible_bundled_review_evaluated(evaluated: &EvaluatedBuild) -
     evaluated.restricted_build_requests.is_empty() && evaluated.preparations.is_empty()
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn compute_review_store_key(
     compiler_identity: [u8; 32],
     toolchain_root: &Path,

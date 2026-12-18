@@ -311,8 +311,7 @@ pub(crate) fn is_executable(metadata: &std::fs::Metadata) -> bool {
     metadata.permissions().mode() & 0o111 != 0
 }
 
-#[cfg(not(unix))]
-#[allow(dead_code)]
+#[cfg(all(test, not(unix)))]
 pub(crate) fn is_executable(_metadata: &std::fs::Metadata) -> bool {
     false
 }

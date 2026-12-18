@@ -208,7 +208,6 @@ impl CanonicalSourceClosureSubject {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_with_catalog(
         target_profile: TargetProfile,
         root: CanonicalRootSourceSelection,

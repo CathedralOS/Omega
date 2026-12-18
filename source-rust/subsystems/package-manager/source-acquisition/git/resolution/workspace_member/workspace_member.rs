@@ -25,7 +25,6 @@ use crate::source_acquisition::storage::RetainedStorageLane;
 
 pub(super) mod declarations;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn materialize_member(
     inspection: &AuthenticatedGitTreeInspection,
     executor: &GitExecutor,

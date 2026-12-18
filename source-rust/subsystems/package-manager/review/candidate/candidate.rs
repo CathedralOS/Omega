@@ -178,7 +178,6 @@ fn derive_pass_roster(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn review_pass_with_roster(
     target_closure: &ExactTargetPackageSourceClosure<'_>,
     roster: &crate::lock::PackageOccurrenceRoster,

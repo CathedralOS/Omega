@@ -112,7 +112,6 @@ fn read_routing_identity(
     identity
 }
 
-#[allow(clippy::too_many_arguments)]
 fn verify_selected_snapshot(
     lane: &RetainedStorageLane,
     collection: &Path,
