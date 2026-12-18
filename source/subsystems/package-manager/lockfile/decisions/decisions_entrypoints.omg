@@ -12,3 +12,68 @@ public machine decisions_error_message(
 ) -> @[u8] {
     |tc|::error_message(status)
 }
+
+public machine decisions_canonical_text_length_in_slice(
+    record_source_fp: u64,
+    expected_source_fp: u64,
+    has_baseline: bool,
+    decisions: @[|hd|::PolicyDecisionRow],
+    decision_count: u64,
+    limits: |hd|::PolicyLimits
+) -> |hd|::LengthCheckOutcome {
+    |hd|::canonical_text_length_in_slice(record_source_fp, expected_source_fp, has_baseline, decisions, decision_count, limits)
+}
+
+public machine decisions_capture_policy_decisions_in_slice(
+    source_fp: u64,
+    changes_candidate_fp: u64,
+    changes_fp: u64,
+    resolution_comparison_fp: u64,
+    has_baseline: bool,
+    supplied: @[|hd|::PolicyDecisionRow],
+    supplied_count: u64,
+    limits: |hd|::PolicyLimits
+) -> |hd|::CapturePolicyOutcome {
+    |hd|::capture_policy_decisions_in_slice(
+        source_fp,
+        changes_candidate_fp,
+        changes_fp,
+        resolution_comparison_fp,
+        has_baseline,
+        supplied,
+        supplied_count,
+        limits
+    )
+}
+
+public machine decisions_recover_decisions_framing_in_slice(
+    text_len: u64,
+    header_version: u64,
+    parsed_source_fp: u64,
+    expected_source_fp: u64,
+    remaining_body_bytes: u64,
+    declared_count: u64,
+    decisions: @[|hd|::PolicyDecisionRow],
+    has_exact_end_marker: bool,
+    limits: |hd|::PolicyLimits,
+    maximum_owned_bytes: u64
+) -> |hd|::RecoveryOutcome {
+    |hd|::recover_decisions_framing_in_slice(
+        text_len,
+        header_version,
+        parsed_source_fp,
+        expected_source_fp,
+        remaining_body_bytes,
+        declared_count,
+        decisions,
+        has_exact_end_marker,
+        limits,
+        maximum_owned_bytes
+    )
+}
+
+public machine decisions_parse_canonical_decimal_slice(
+    bytes: @[u8]
+) -> |hd|::DecimalParseOutcome {
+    |hd|::parse_canonical_decimal_slice(bytes)
+}

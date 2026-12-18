@@ -609,3 +609,85 @@ public machine test_wired_decisions_entrypoints()
     assert_true(slices_equal(|ep|::decisions_error_message(|hd|::ERR_NON_CANONICAL_DECISIONS), "historical policy repeats or misorders decisions"));
     assert_true(|ep|::decisions_error_message(999u64).length > 0u64);
 }
+
+machine fill_sorted_decisions_40_loop(
+    decs: @mutable [|hd|::PolicyDecisionRow],
+    count: u64,
+    idx: u64
+)
+    requires count <= 100u64 && count <= decs.length && idx <= count
+    terminates by count - idx
+{
+    transition (idx >= count) {
+        true -> {},
+        false -> {
+            transition (idx == 0u64) {
+                true -> {
+                    decs[0u64] = |hd|::PolicyDecisionRow {
+                        subject_kind: |hd|::SUBJ_ROOT_ROLE,
+                        digest_hi: 0u64,
+                        digest_lo: 0u64,
+                        disposition: |hd|::DISP_ACCEPT
+                    };
+                    fill_sorted_decisions_40_loop(decs, count, 1u64)
+                },
+                false -> {
+                    decs[idx] = |hd|::PolicyDecisionRow {
+                        subject_kind: |hd|::SUBJ_ROW,
+                        digest_hi: 1u64,
+                        digest_lo: idx,
+                        disposition: |hd|::DISP_ACCEPT
+                    };
+                    fill_sorted_decisions_40_loop(decs, count, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine test_historical_decisions_in_slice_40_rows_and_full_u64_decimal()
+    satisfies HistoricalDecisionsTests::run
+    crashes? Trap
+{
+    // 40 strictly ordered decisions (2.5x legacy 16-item cap): 1 root-role (26 bytes) + 39 rows (85 bytes each)
+    mutable decs: [|hd|::PolicyDecisionRow; 40];
+    fill_sorted_decisions_40_loop(@mutable decs[..], 40u64, 0u64);
+    let limits: |hd|::PolicyLimits = |hd|::PolicyLimits { maximum_bytes: 65536u64, maximum_decisions: 128u64 };
+
+    let len_res: |hd|::LengthCheckOutcome = |ep|::decisions_canonical_text_length_in_slice(100u64, 100u64, true, @decs[..], 40u64, limits);
+    // Header with baseline + 2 digits ("40"): 25 + 72 + 74 + 76 + 11 + 2 + 4 = 264; rows: 26 + 39*85 = 3341 -> 3605
+    assert_true(len_res.status == |hd|::DEC_OK);
+    assert_true(len_res.canonical_bytes == 3605u64);
+
+    let cap_res: |hd|::CapturePolicyOutcome = |ep|::decisions_capture_policy_decisions_in_slice(100u64, 100u64, 200u64, 200u64, true, @decs[..], 40u64, limits);
+    assert_true(cap_res.status == |hd|::DEC_OK);
+    assert_true(cap_res.captured_count == 40u64);
+    assert_true(cap_res.canonical_bytes == 3605u64);
+    assert_true(cap_res.text_allocations == 0u64);
+
+    let rec_res: |hd|::RecoveryOutcome = |ep|::decisions_recover_decisions_framing_in_slice(
+        3605u64,
+        |hd|::POLICY_VERSION_V2,
+        100u64,
+        100u64,
+        3341u64,
+        40u64,
+        @decs[..],
+        true,
+        limits,
+        4096u64
+    );
+    assert_true(rec_res.status == |hd|::DEC_OK);
+    assert_true(rec_res.decisions == 40u64);
+    assert_true(rec_res.owned_bytes == 1600u64);
+
+    // Non-canonical duplicate at index 35 fails closed
+    decs[35u64] = decs[34u64];
+    assert_true(|ep|::decisions_canonical_text_length_in_slice(100u64, 100u64, true, @decs[..], 40u64, limits).status == |hd|::ERR_NON_CANONICAL_DECISIONS);
+
+    // Full u64 decimal range (20 digits, u64::MAX) accepted; u64::MAX + 1 refused
+    let max_u64: |hd|::DecimalParseOutcome = |ep|::decisions_parse_canonical_decimal_slice("18446744073709551615");
+    assert_true(max_u64.status == |hd|::DEC_OK && max_u64.value == 18446744073709551615u64);
+    let ovf_u64: |hd|::DecimalParseOutcome = |ep|::decisions_parse_canonical_decimal_slice("18446744073709551616");
+    assert_true(ovf_u64.status == |hd|::ERR_INVALID_FRAMING);
+}
