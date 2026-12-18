@@ -236,7 +236,7 @@ public machine test_array_result_forwards_the_returned_registers_in_element_orde
     locals.next_register = 6;
     let result: |inputs|::RecordResult = |inputs|::RecordResult { place: 1, storage: 2, count: 2, .. };
     mutable at: u64 = 0;
-    require_ok(|places|::bind_result(@mutable locals, result, 4, true, @mutable bufs.bridge_workspace.input_program.operations[..], @mutable at));
+    require_ok(|places|::bind_result(@mutable locals, result, 4, @mutable bufs.bridge_workspace.input_program.operations[..], @mutable at));
     require_ok(locals.arrays[0].live && locals.arrays[0].extent == 2);
     bufs.bridge_workspace.input_program.arguments.count = 0;
     let exit: |abstract_ir|::AdmittedBlockInput = |places|::return_fields(
@@ -250,13 +250,15 @@ public machine test_array_result_forwards_the_returned_registers_in_element_orde
     require_ok(exit.returned_fields.start == 0 && exit.returned_fields.count == 2);
     require_ok(bufs.bridge_workspace.input_program.arguments.values[0] == 4 && bufs.bridge_workspace.input_program.arguments.values[1] == 5);
 
-    // A call that needs addressable storage cannot allocate it on a
-    // path where frame allocation is unavailable.
+    // Materialize an escaping result at its definition, including when
+    // this call follows a control-flow join.
     mutable escaped: |places|::LocalFields;
     escaped.layout = locals.layout;
     escaped.layout.array_storage[0] = true;
     escaped.next_register = 6;
-    require_ok(!|places|::bind_result(@mutable escaped, result, 4, false, @mutable bufs.bridge_workspace.input_program.operations[..], @mutable at));
+    require_ok(|places|::bind_result(@mutable escaped, result, 4, @mutable bufs.bridge_workspace.input_program.operations[..], @mutable at));
+    require_ok(at == 3 && escaped.homes[0].address == 6);
+    require_ok(bufs.bridge_workspace.input_program.operations[0].operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS);
 }
 
 public machine test_reference_result_returns_the_pointer_and_reads_the_declared_width(
@@ -270,7 +272,7 @@ public machine test_reference_result_returns_the_pointer_and_reads_the_declared_
     locals.next_register = 6;
     let result: |inputs|::RecordResult = |inputs|::RecordResult { reference: true, place: 1, storage: 2, count: 1, .. };
     mutable at: u64 = 0;
-    require_ok(|places|::bind_result(@mutable locals, result, 4, true, @mutable bufs.bridge_workspace.input_program.operations[..], @mutable at));
+    require_ok(|places|::bind_result(@mutable locals, result, 4, @mutable bufs.bridge_workspace.input_program.operations[..], @mutable at));
     let exit: |abstract_ir|::AdmittedBlockInput = |places|::return_fields(
         @mutable locals,
         1,
@@ -526,6 +528,59 @@ public machine test_record_edges_assign_the_same_parameter_registers_from_differ
         @mutable bindings
     ));
     require_ok(bindings.count == 4);
+}
+
+public machine test_array_edge_transfers_the_backing_and_checks_the_extent(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    locals.layout.array_elements[0] = |scalar_body|::unsigned_type(8);
+    locals.layout.array_elements[1] = locals.layout.array_elements[0];
+    locals.next_register = 9;
+    mutable argument: |inputs|::Span;
+    mutable join: [|inputs|::BlockInputs; 1];
+    mutable row: |inputs|::Input = |inputs|::Input {
+        storage: 3,
+        place: 1,
+        array_extent: 4,
+        access: |selectors|::ACCESS_OWNED,
+        ..
+    };
+    bufs.publish_input.blocks.records.count = 0;
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable argument, row));
+    locals.layout.parameters.span = argument;
+    row.place = 2;
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable join[0].parameters, row));
+    require_ok(|places|::bind_parameters(@mutable locals, @bufs.publish_input.blocks.records, @join[..]));
+    require_ok(locals.next_register == 10);
+    mutable operations: [|abstract_ir|::AdmittedOpInput; 1];
+    mutable cursor: u64 = 0;
+    mutable bindings: |abstract_ir|::ScalarBindings;
+    require_ok(|places|::edge_bindings(
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        argument,
+        join[0].parameters,
+        @mutable operations[..],
+        @mutable cursor,
+        @mutable bindings
+    ));
+    require_ok(bindings.count == 1 && bindings.rows[0].parameter == 9 && bindings.rows[0].argument == 1);
+    require_ok(bindings.rows[0].scalar_type == |abstract_ir|::SCALAR_TYPE_U64 && cursor == 0);
+    bufs.publish_input.blocks.records.rows[0].array_extent = 3;
+    require_ok(!|places|::edge_bindings(
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        argument,
+        join[0].parameters,
+        @mutable operations[..],
+        @mutable cursor,
+        @mutable bindings
+    ));
+    require_ok(bindings.count == 1);
 }
 
 public machine test_explicit_record_validates_field_and_reaching_scalar(

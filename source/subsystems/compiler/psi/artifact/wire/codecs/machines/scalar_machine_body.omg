@@ -1772,7 +1772,7 @@ machine mark_address(
     transition {
         // An owned array is presented from immutable backing. A distinct
         // observable address would require a private copy in this frame.
-        place > 0 && place <= (layout.parameters.span.count as u64) && place <= layout.array_elements.length && layout.array_elements[place - 1].tag != 0 ->
+        place > 0 && place <= locals.slots.length && (place <= (layout.parameters.span.count as u64) || locals.slots[place - 1].block != 0) && place <= layout.array_elements.length && layout.array_elements[place - 1].tag != 0 ->
             false,
         |local_records|::is_shared(locals, place) -> {
             let parameters: |inputs|::Span = layout.parameters.span;
@@ -2550,10 +2550,18 @@ machine block_formals(
                     fields > 64 || place == 0 || place > layout.first.length || place > locals.slots.length -> false,
                     _ -> {
                         let first: u64 = locals.slots[place - 1].first;
-                        transition first < layout.fields.length && parameter.count <= layout.fields.length - first {
+                        transition first <= layout.fields.length && parameter.count <= layout.fields.length - first {
                             false -> false,
                             true -> {
-                                layout.first[place - 1] = first as u8;
+                                match parameter.array_extent != 0 {
+                                    true -> {
+                                        layout.first[place - 1] = layout.fields.length as u8;
+                                        layout.array_elements[place - 1] = admitted_type(locals.slots[place - 1].element);
+                                    },
+                                    false -> {
+                                        layout.first[place - 1] = first as u8;
+                                    }
+                                };
                                 span.fields = fields as u16;
                                 bind(block, locals, layout, records, span, position + 1)
                             }
@@ -3891,6 +3899,34 @@ machine is_view_measurement(
     source < ops.length && ops[source].kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && ops[source].left == place && ops[source].constant == 1
 }
 
+// A parameter is defined at the head of its own block. Check the
+// incoming arrays at the predecessor, just like call arguments.
+machine define_array_parameters(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    locals: @|local_records|::Locals,
+    definitions: @mutable ArrayDefinitions,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        remaining > locals.slots.length || remaining > definitions.blocks.length -> false,
+        _ -> {
+            let home: |local_records|::Place = locals.slots[remaining - 1];
+            match home.block != 0 && home.element.tag != 0 {
+                true -> {
+                    let slot: u64 = block_index(table, body, home.block, body.block_count);
+                    definitions.blocks[remaining - 1] = slot +| 1;
+                },
+                false -> {}
+            };
+            define_array_parameters(table, body, locals, definitions, remaining - 1)
+        }
+    }
+}
+
 machine check_array_reads(
     params: @[ScalarValue],
     table: @ScalarBlocks,
@@ -3903,7 +3939,7 @@ machine check_array_reads(
     terminates by ops.length - index
 {
     transition {
-        index == ops.length -> array_returns(table, body, definitions, body.block_count),
+        index == ops.length -> array_exits(table, body, definitions, body.block_count),
         _ -> {
             let operation: ScalarOperation = ops[index];
             let place: u64 = operation.left;
@@ -3967,7 +4003,7 @@ machine check_array_reads(
     }
 }
 
-machine array_returns(
+machine array_exits(
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
     definitions: @mutable ArrayDefinitions,
@@ -3993,8 +4029,17 @@ machine array_returns(
                     )),
                 _ -> true
             };
-            transition valid {
-                true -> array_returns(table, body, definitions, remaining - 1),
+            let taken: |inputs|::Span = table.transfers[slot].taken;
+            let other: |inputs|::Span = table.transfers[slot].other;
+            transition valid && array_arguments(table, body, definitions, slot, taken.first as u64, taken.count as u64) && array_arguments(
+                    table,
+                    body,
+                    definitions,
+                    slot,
+                    other.first as u64,
+                    other.count as u64
+                ) {
+                true -> array_exits(table, body, definitions, remaining - 1),
                 false -> false
             }
         }
@@ -5051,6 +5096,7 @@ public machine read_with_records(
         !signature(bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @locals, records, @mutable body) -> body,
         !prepare_flow(table, @mutable body) || (locals.count != 0 && body.cyclic) -> body,
         body.operation_count > operations.length || body.parameter_count > parameters.length -> body,
+        locals.count != 0 && !define_array_parameters(table, @body, @locals, @mutable arrays, locals.count) -> body,
         locals.count != 0 && !check_array_reads(parameters, table, @body, @mutable operations[..body.operation_count], @mutable arrays, 0) -> body,
         !check_values(bytes, @locals, table, @body, parameters, operations, arguments, native_admission, 0) -> body,
         tails.count != 0 && body.layout.parameters.span.count != 0 -> body,

@@ -465,14 +465,7 @@ machine lower_one_scalar_op(
                                 ..
                             };
                             mutable next: u64 = call_at + 1;
-                            let bound: bool = |record_fields|::bind_result(
-                                locals,
-                                op.record_result,
-                                res_id,
-                                in_entry_chain,
-                                @mutable out_input.operations[..],
-                                @mutable next
-                            );
+                            let bound: bool = |record_fields|::bind_result(locals, op.record_result, res_id, @mutable out_input.operations[..], @mutable next);
                             ScalarOpEmitOutcome { ok: bound, next_dest: next }
                         }
                     }
@@ -849,7 +842,7 @@ machine translate_blocks(
                                     },
                                 false -> {
                                     block.block_id = blk.id;
-                                    block.scalar_param_count = blk.param_count +| (transfers.parameters.fields as u64);
+                                    block.scalar_param_count = blk.param_count +| |dense_values|::arity(@blocks_table.records, transfers.parameters);
                                     block.operations_start = op_cursor;
                                     block.operations_len = post_op_cursor - op_cursor;
                                     out_input.blocks[dest_block_cursor] = block;

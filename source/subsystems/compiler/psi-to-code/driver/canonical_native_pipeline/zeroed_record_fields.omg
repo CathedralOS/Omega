@@ -439,7 +439,7 @@ machine load_element(
         op.result.id == 0 || op.result.id >= |ir|::MAX_ABSTRACT_VREGS || width == 0 || width > 8 || stride == 0 || stride > 8 -> rejected,
         op.left > 0 && op.left <= locals.homes.length && locals.homes[op.left - 1].count != 0 ->
             load_field(locals, field_at(locals, op.left, op.constant), op.result.id, result_type, dest, out_input),
-        op.left > 0 && op.left <= (locals.layout.parameters.span.count as u64) && op.left <= locals.homes.length -> {
+        op.left > 0 && op.left <= locals.homes.length && home.first_value == 0 && locals.homes[op.left - 1].address != 0 -> {
             let field: LocalField = LocalField {
                 address: locals.homes[op.left - 1].address,
                 byte_size: geometry.byte_size,
@@ -536,7 +536,6 @@ public machine bind_result(
     locals: @mutable LocalFields,
     result: |inputs|::RecordResult,
     reg: u64,
-    in_entry_chain: bool,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
 ) -> bool {
@@ -549,7 +548,9 @@ public machine bind_result(
         locals.layout.array_elements[place - 1].tag == 0 -> true,
         _ -> {
             locals.arrays[place - 1] = ArrayHome { live: true, extent: result.count as u32, .. };
-            !locals.layout.array_storage[place - 1] || record_address(locals, place, in_entry_chain, operations, cursor) != 0
+            // Admission verified that this definition dominates every
+            // use. Install the frame address here, before the next use.
+            !locals.layout.array_storage[place - 1] || record_address(locals, place, true, operations, cursor) != 0
         }
     }
 }
@@ -678,7 +679,7 @@ public machine bind_parameters(
             false -> {
                 let span: |inputs|::Span = blocks[index].parameters;
                 let start: u64 = locals.next_register;
-                let end: u64 = start +| (span.fields as u64);
+                let end: u64 = start +| |dense|::arity(records, span);
                 transition {
                     end > |ir|::MAX_ABSTRACT_VREGS || !bind(locals, records, span.first as u64, span.count as u64, start, end, false) -> false,
                     _ -> {
@@ -725,8 +726,8 @@ machine bind_input(
 ) -> bool {
     let extent: u64 = row.array_extent;
     transition {
-        !incoming -> !|dense|::by_address(row) && bind_record(locals, row.place, base, row.count),
-        base == 0 || base > locals.incoming.length -> false,
+        !incoming && extent == 0 -> !|dense|::by_address(row) && bind_record(locals, row.place, base, row.count),
+        base == 0 || (incoming && base > locals.incoming.length) -> false,
         extent != 0 -> {
             transition {
                 row.place == 0 || row.place > locals.homes.length || row.place > locals.arrays.length || row.place > locals.layout.array_elements.length ->
@@ -736,8 +737,14 @@ machine bind_input(
                 _ -> {
                     locals.arrays[row.place - 1] = ArrayHome { live: true, extent: extent as u32, .. };
                     locals.homes[row.place - 1].address = base;
-                    locals.incoming[base - 1] = |body|::unsigned_type(64);
-                    true
+                    transition {
+                        !incoming -> true,
+                        base > locals.incoming.length -> false,
+                        _ -> {
+                            locals.incoming[base - 1] = |body|::unsigned_type(64);
+                            true
+                        }
+                    }
                 }
             }
         },
@@ -833,7 +840,7 @@ machine reference(
 machine frame_address(
     locals: @mutable LocalFields,
     bytes: u64,
-    in_entry_chain: bool,
+    dominates_uses: bool,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
 ) -> u64 {
@@ -842,7 +849,7 @@ machine frame_address(
     // The admitted byte count is u16. Allocation checks the combined
     // frame, including register spills, against its target slot budget.
     transition {
-        !in_entry_chain || at >= operations.length || pointer == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS || bytes == 0 || bytes > 65535 -> 0,
+        !dominates_uses || at >= operations.length || pointer == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS || bytes == 0 || bytes > 65535 -> 0,
         _ -> {
             operations[at] = |ir|::AdmittedOpInput {
                 operation_kind: |ir|::ADMIT_OP_FRAME_ADDRESS,
@@ -862,7 +869,7 @@ machine frame_address(
 machine record_address(
     locals: @mutable LocalFields,
     place: u64,
-    in_entry_chain: bool,
+    dominates_uses: bool,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
 ) -> u64 {
@@ -874,7 +881,7 @@ machine record_address(
             let count: u64 = locals.homes[place - 1].count;
             let last: LocalField = field_at(locals, place, count - 1);
             let bytes: u32 = last.byte_offset +| last.byte_size;
-            let pointer: u64 = frame_address(locals, bytes as u64, in_entry_chain, operations, cursor);
+            let pointer: u64 = frame_address(locals, bytes as u64, dominates_uses, operations, cursor);
             transition last.place != 0 && pointer != 0 && populate(locals, place, pointer, operations, cursor, 0, count) {
                 false -> 0,
                 true -> {
@@ -1062,7 +1069,8 @@ machine operand(
     }
 }
 
-// A record edge is a parallel assignment of its scalar leaves.
+// Each edge assigns the registers of its destination in parallel.
+// An immutable array uses one backing address, just as at a call.
 // Only the source may need an implicit zero. The destination must be
 // a register already bound by its block's parameter declaration.
 public machine edge_bindings(
@@ -1081,11 +1089,30 @@ public machine edge_bindings(
         formal.first as u64,
         actual.count as u64,
         0,
-        actual.fields as u64,
+        |dense|::arity(records, actual),
         operations,
         cursor,
         bindings
     )
+
+    machine array_binding(
+        locals: @LocalFields,
+        from: |inputs|::Input,
+        to: |inputs|::Input
+    ) -> |ir|::ScalarBinding {
+        transition {
+            from.place == 0 || from.place > locals.homes.length || to.place == 0 || to.place > locals.homes.length -> |ir|::ScalarBinding { .. },
+            !locals.arrays[from.place - 1].live || !locals.arrays[to.place - 1].live -> |ir|::ScalarBinding { .. },
+            from.array_extent != (locals.arrays[from.place - 1].extent as u64) || to.array_extent != (locals.arrays[to.place - 1].extent as u64) ->
+                |ir|::ScalarBinding { .. },
+            _ ->
+                |ir|::ScalarBinding {
+                    parameter: locals.homes[to.place - 1].address,
+                    argument: locals.homes[from.place - 1].address,
+                    scalar_type: |ir|::SCALAR_TYPE_U64
+                }
+        }
+    }
 
     machine walk(
         locals: @mutable LocalFields,
@@ -1108,20 +1135,30 @@ public machine edge_bindings(
             _ -> {
                 let from: |inputs|::Input = records.rows[source];
                 let to: |inputs|::Input = records.rows[target];
-                let param: LocalField = field_at(locals, to.place, field);
-                let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, param);
-                let arg: LocalField = field_at(locals, from.place, field);
-                let reg: u64 = operand(locals, arg, operations, cursor);
+                let width: u64 = |dense|::width(to);
+                let binding: |ir|::ScalarBinding = match from.array_extent != 0 {
+                    true -> array_binding(locals, from, to),
+                    false -> {
+                        let param: LocalField = field_at(locals, to.place, field);
+                        let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, param);
+                        let arg: LocalField = field_at(locals, from.place, field);
+                        match field < to.count && param.written && hit.found {
+                            true ->
+                                |ir|::ScalarBinding {
+                                    parameter: hit.value_register as u64,
+                                    argument: operand(locals, arg, operations, cursor),
+                                    scalar_type: field_type(|body|::local_field_type(@locals.layout, to.place, field))
+                                },
+                            false -> |ir|::ScalarBinding { .. }
+                        }
+                    }
+                };
                 transition {
-                    reg == 0 || field >= to.count || !param.written || !hit.found || hit.value_register == 0 -> false,
+                    field >= width || binding.parameter == 0 || binding.argument == 0 -> false,
                     _ -> {
-                        bindings.rows[index] = |ir|::ScalarBinding {
-                            parameter: hit.value_register as u64,
-                            argument: reg,
-                            scalar_type: field_type(|body|::local_field_type(@locals.layout, to.place, field))
-                        };
+                        bindings.rows[index] = binding;
                         bindings.count = index + 1;
-                        let next: u64 = match field + 1 == to.count {
+                        let next: u64 = match field + 1 == width {
                             true -> 1,
                             false -> 0
                         };
@@ -1206,7 +1243,7 @@ machine array_address(
     place: u64,
     stride: u64,
     arguments: @[u64],
-    in_entry_chain: bool,
+    dominates_uses: bool,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
 ) -> u64 {
@@ -1219,7 +1256,7 @@ machine array_address(
             let extent: u64 = array.extent as u64;
             let scalar: |body|::ScalarType = locals.layout.array_elements[place - 1];
             let size: u32 = field_geometry(scalar).byte_size;
-            let pointer: u64 = frame_address(locals, extent * stride, in_entry_chain, operations, cursor);
+            let pointer: u64 = frame_address(locals, extent * stride, dominates_uses, operations, cursor);
             let start: u64 = (array.first_value as u64) -| 1;
             let end: u64 = start +| extent;
             let field: LocalField = LocalField { address: pointer, byte_size: size, .. };
@@ -1601,15 +1638,9 @@ public machine lower(
                         true -> {
                             let stride: u64 = location(locals, op.left, 0).stride;
                             mutable cursor: u64 = dest;
-                            let base: u64 = array_address(
-                                locals,
-                                op.left,
-                                stride,
-                                arguments,
-                                in_entry_chain,
-                                @mutable out_input.operations[..],
-                                @mutable cursor
-                            );
+                            // As with a returned array, the checked constructor
+                            // dominates each use of the immutable backing.
+                            let base: u64 = array_address(locals, op.left, stride, arguments, true, @mutable out_input.operations[..], @mutable cursor);
                             FieldStep { ok: base != 0, next_dest: cursor }
                         }
                     }
