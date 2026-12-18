@@ -1707,7 +1707,7 @@ fn lower_machine_signature_inner(
                         crate::body::ValueType::Scalar(scalar, qualification) => {
                             // Recursive transfers locate the borrowed home by structural ID.
                             context.intern_scalar_element_record(scalar, qualification);
-                            Some(format!("{scalar:?}"))
+                            Some(context.scalar_home_identity(scalar, qualification))
                         }
                         crate::body::ValueType::Record(..) | crate::body::ValueType::Rigid(_) => {
                             None
@@ -3357,7 +3357,12 @@ pub(super) fn register_boundary_trait_method(
                 (BorrowedReferent::Slice, None)
             } else {
                 let home = match value_type {
-                    crate::body::ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
+                    crate::body::ValueType::Scalar(scalar, qualification) => {
+                        if qualification.policy.is_some() {
+                            context.intern_scalar_element_record(scalar, qualification);
+                        }
+                        Some(context.scalar_home_identity(scalar, qualification))
+                    }
                     _ => None,
                 };
                 (BorrowedReferent::Value, home)

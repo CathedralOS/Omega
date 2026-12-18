@@ -1868,9 +1868,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             }
                             if place.result == Some(target_ty) {
                                 if matches!(place.kind, ExpressionKind::Slot(_))
-                                    && let ValueType::Scalar(scalar, _) = target_ty
+                                    && let ValueType::Scalar(scalar, qualification) = target_ty
                                 {
-                                    *home = Some(format!("{scalar:?}"));
+                                    if qualification.policy.is_some() {
+                                        self.context
+                                            .intern_scalar_element_record(scalar, qualification);
+                                    }
+                                    *home = Some(
+                                        self.context.scalar_home_identity(scalar, qualification),
+                                    );
                                 }
                                 expr.result = Some(target_ty);
                             }
@@ -1972,9 +1978,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 };
                 let arg_result = place_expr.result;
                 let home = if matches!(place_expr.kind, ExpressionKind::Slot(_))
-                    && let Some(ValueType::Scalar(scalar, _)) = arg_result
+                    && let Some(ValueType::Scalar(scalar, qualification)) = arg_result
                 {
-                    Some(format!("{scalar:?}"))
+                    Some(self.context.scalar_home_identity(scalar, qualification))
                 } else {
                     None
                 };
@@ -2000,7 +2006,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             let arg_result = arg_expr.result;
             let arg_source = arg_expr.source;
             let home = match arg_result {
-                Some(ValueType::Scalar(scalar, _)) => Some(format!("{scalar:?}")),
+                Some(ValueType::Scalar(scalar, qualification)) => {
+                    Some(self.context.scalar_home_identity(scalar, qualification))
+                }
                 _ => None,
             };
             return Expression {
@@ -2137,14 +2145,66 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     }
 
     fn wrap_returned_reference(&self, mut expr: Expression) -> Expression {
+        match &mut expr.kind {
+            ExpressionKind::Match { arms, default, .. } => {
+                for (_, arm_expr) in arms.iter_mut() {
+                    let placeholder = Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Boolean(false),
+                        result: None,
+                        source: arm_expr.source,
+                    };
+                    let taken = std::mem::replace(arm_expr, placeholder);
+                    *arm_expr = self.wrap_returned_reference(taken);
+                }
+                if let Some(default_expr) = default.take() {
+                    *default = Some(Box::new(self.wrap_returned_reference(*default_expr)));
+                }
+                if self.return_reference_access.is_some()
+                    && let Some(ret_ty) = self.result_type
+                {
+                    expr.result = Some(ret_ty);
+                }
+                return expr;
+            }
+            ExpressionKind::Block {
+                value: Some(tail), ..
+            } => {
+                let placeholder = Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Boolean(false),
+                    result: None,
+                    source: tail.source,
+                };
+                let taken = std::mem::replace(tail.as_mut(), placeholder);
+                **tail = self.wrap_returned_reference(taken);
+                if self.return_reference_access.is_some()
+                    && let Some(ret_ty) = self.result_type
+                {
+                    expr.result = Some(ret_ty);
+                }
+                return expr;
+            }
+            _ => {}
+        }
         if let Some(access) = self.return_reference_access {
-            if matches!(
-                expr.kind,
-                ExpressionKind::CollectionView { .. }
-                    | ExpressionKind::CollectionSubslice { .. }
-                    | ExpressionKind::CollectionFixedArray { .. }
-                    | ExpressionKind::Call { .. }
-            ) {
+            let already_reference_descriptor = matches!(
+                expr.result,
+                Some(ValueType::Record(rec_id, _, _))
+                    if matches!(
+                        self.context.records.get(rec_id).map(|rec| &rec.shape),
+                        Some(StorageShape::Reference { .. })
+                    )
+            );
+            if already_reference_descriptor
+                || matches!(
+                    expr.kind,
+                    ExpressionKind::CollectionView { .. }
+                        | ExpressionKind::CollectionSubslice { .. }
+                        | ExpressionKind::CollectionFixedArray { .. }
+                        | ExpressionKind::Call { .. }
+                )
+            {
                 return expr;
             }
             if matches!(expr.kind, ExpressionKind::Borrow { .. }) {
@@ -2155,9 +2215,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             let expr_source = expr.source;
             let home = if matches!(expr.kind, ExpressionKind::Slot(_))
-                && let Some(ValueType::Scalar(scalar, _)) = expr.result
+                && let Some(ValueType::Scalar(scalar, qualification)) = expr.result
             {
-                Some(format!("{scalar:?}"))
+                Some(self.context.scalar_home_identity(scalar, qualification))
             } else {
                 None
             };
@@ -2751,9 +2811,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             value: init_expr,
                             home: None,
                         });
-                    } else if needs_home && let ValueType::Scalar(scalar, _) = value_type {
+                    } else if needs_home
+                        && let ValueType::Scalar(scalar, qualification) = value_type
+                    {
                         self.scope.mark_homed(slot);
-                        let home = Some(format!("{scalar:?}"));
+                        if qualification.policy.is_some() {
+                            self.context
+                                .intern_scalar_element_record(scalar, qualification);
+                        }
+                        let home = Some(self.context.scalar_home_identity(scalar, qualification));
                         let source = SourceOrigin::of(local.name.source_span());
                         out.push(Statement::Declare {
                             slot,
@@ -2782,9 +2848,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                 } else {
                     let home = match value_type {
-                        ValueType::Scalar(scalar, _) => {
+                        ValueType::Scalar(scalar, qualification) => {
                             self.scope.mark_homed(slot);
-                            Some(format!("{scalar:?}"))
+                            if qualification.policy.is_some() {
+                                self.context
+                                    .intern_scalar_element_record(scalar, qualification);
+                            }
+                            Some(self.context.scalar_home_identity(scalar, qualification))
                         }
                         ValueType::Record(..) | ValueType::Rigid(_) => None,
                     };
@@ -2894,9 +2964,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         || is_outer_scalar
                     {
                         let slot_home = if (self.scope.is_homed(slot) || is_outer_scalar)
-                            && let Some(ValueType::Scalar(scalar, _)) = target_expr.result
+                            && let Some(ValueType::Scalar(scalar, qualification)) =
+                                target_expr.result
                         {
-                            Some(format!("{scalar:?}"))
+                            Some(self.context.scalar_home_identity(scalar, qualification))
                         } else {
                             None
                         };
@@ -6815,9 +6886,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 let place_result = place.result;
                 let home = if matches!(place.kind, ExpressionKind::Slot(_))
-                    && let Some(ValueType::Scalar(scalar, _)) = place_result
+                    && let Some(ValueType::Scalar(scalar, qualification)) = place_result
                 {
-                    Some(format!("{scalar:?}"))
+                    Some(self.context.scalar_home_identity(scalar, qualification))
                 } else {
                     None
                 };
@@ -9309,7 +9380,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     source,
                 };
                 let home = match lowered_field_ty {
-                    ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
+                    ValueType::Scalar(scalar, qualification) => {
+                        Some(self.context.scalar_home_identity(scalar, qualification))
+                    }
                     _ => None,
                 };
                 call_args.push(Expression {

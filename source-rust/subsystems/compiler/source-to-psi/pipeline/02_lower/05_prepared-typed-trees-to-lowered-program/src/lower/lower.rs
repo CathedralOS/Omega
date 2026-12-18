@@ -820,16 +820,33 @@ impl Lowering<'_> {
                 }
                 // Attach referent domains on the parameter place unless a
                 // pre-qualified primitive array row already stores them.
-                let (qualifications, projected_qualifications) = if scalar
-                    && self
-                        .records
-                        .primitive_value_type(referent)
-                        .is_some_and(|known| !known.qualification().is_none())
-                {
-                    (Vec::new(), Vec::new())
-                } else {
-                    self.memberships(referent, value_type.qualification())?
-                };
+                // Policy-qualified fixed-array elements mirror their policy
+                // as a structural domain instead of `catalog.primitives`, so
+                // borrowed scalar parameters targeting them carry that domain.
+                let (qualifications, projected_qualifications) =
+                    if scalar
+                        && let Some(ValueType::Scalar(scalar_type, known_qual)) =
+                            self.records.primitive_value_type(referent)
+                        && !known_qual.is_none()
+                    {
+                        let mut domains = Vec::new();
+                        if !self
+                            .qualifications
+                            .catalog
+                            .primitives
+                            .iter()
+                            .any(|row| row.structural_type == referent)
+                            && let Some(policy) = known_qual.policy
+                            && let Some(policy_domain) = self
+                                .qualifications
+                                .policy_structural_domain(referent, scalar_type, policy)
+                        {
+                            domains.push(policy_domain);
+                        }
+                        (domains, Vec::new())
+                    } else {
+                        self.memberships(referent, value_type.qualification())?
+                    };
                 formals.records.push(StructuralParameterDeclaration {
                     place,
                     position: lane,
