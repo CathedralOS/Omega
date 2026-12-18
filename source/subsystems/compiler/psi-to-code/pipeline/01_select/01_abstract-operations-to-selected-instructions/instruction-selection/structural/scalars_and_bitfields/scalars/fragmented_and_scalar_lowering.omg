@@ -7,7 +7,7 @@
 //   - ieee_float_classify.rs (establish: NearestIeeeFloatArithmetic::Classify + local slot + store)
 // Wires `structural_scalars_and_bitfields.omg`.
 
-use structural_scalars_and_bitfields.omg as ssb;
+use scalars/bitfields.omg as ssb;
 
 // Status / error codes mirroring SelectedInstructionError.
 public const SEL_OK: u8 = 0u8;

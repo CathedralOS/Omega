@@ -10,7 +10,7 @@
 //     stores, 8-lane Load32 + 7-op binary tree HsumF32x8, and 16-byte chunked
 //     F32x4 conversions, binary ops, and FMA with [va, vb, vacc, vout] order).
 
-use fragmented_and_scalar_lowering.omg as fsl;
+use scalars/fragmented_and_scalar_lowering.omg as fsl;
 
 // Status codes mirroring SelectedInstructionError.
 public const PF_OK: u8 = 0u8;

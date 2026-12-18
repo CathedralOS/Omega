@@ -1,14 +1,16 @@
-// Unified entrypoints for all 6 `structural_scalars_and_bitfields` modules:
-// `structural_scalars_and_bitfields`, `fragmented_and_scalar_lowering`,
-// `packed_f32x8_lowering`, `packed_int256_lowering`,
-// `packed_primitive_map_lowering`, and `packed_integer_lowering`.
+// Entry point for `structural_scalars_and_bitfields`.
+//
+// Directory map:
+// - `scalars_and_bitfields.omg` — package entry point across scalar bitfields and packed SIMD lowering
+// - `scalars/` — bitfield masks and fragmented scalar lowering (`bitfields`, `fragmented_and_scalar_lowering`)
+// - `packed/` — packed integer, int256, f32x8, and primitive map lowering
 
-use structural_scalars_and_bitfields.omg as sc;
-use fragmented_and_scalar_lowering.omg as fsl;
-use packed_f32x8_lowering.omg as pf8;
-use packed_int256_lowering.omg as pi256;
-use packed_primitive_map_lowering.omg as ppm;
-use packed_integer_lowering.omg as pi128;
+use scalars/bitfields.omg as sc;
+use scalars/fragmented_and_scalar_lowering.omg as fsl;
+use packed/packed_f32x8_lowering.omg as pf8;
+use packed/packed_int256_lowering.omg as pi256;
+use packed/packed_primitive_map_lowering.omg as ppm;
+use packed/packed_integer_lowering.omg as pi128;
 
 // 1. structural_scalars_and_bitfields.omg
 public machine ssb_low_bit_mask_u64(

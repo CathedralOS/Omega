@@ -44,7 +44,7 @@ use {storage_and_arrival_inputs}/storage_and_arrival_inputs.omg as is_sai;
 use {structural_access_lifecycles}/access_lifecycles.omg as is_sal;
 use {structural_records_arrays_and_runs}/structural_records_arrays_and_runs.omg as is_srar;
 use {structural_references_and_descriptors}/structural_references_and_descriptors.omg as is_srd;
-use {structural_scalars_and_bitfields}/structural_scalars_and_bitfields.omg as is_ssb;
+use {structural_scalars_and_bitfields}/scalars_and_bitfields.omg as is_ssb;
 use {structural_storage_and_activation}/activation_and_local_storage_lowering.omg as is_ssa_als;
 use {structural_storage_and_activation}/entry_block_views_and_dispatch.omg as is_ssa_ebv;
 use {structural_storage_and_activation}/primitive_locals_lowering.omg as is_ssa_pl;
@@ -350,7 +350,7 @@ public machine validate_stage01_instruction_selection_envelope(
                                     },
                                 true -> {
                                     let bmask: u64 = |is_fch|::bit_mask_u64(3u64);
-                                    let lmask: u64 = |is_ssb|::low_bit_mask_u64(8u64);
+                                    let lmask: u64 = |is_ssb|::ssb_low_bit_mask_u64(8u64);
                                     let vz_width: u64 = |is_szf|::vector_zero_max_width(true, false, true);
                                     let pop: u64 = |is_vdl|::popcount_u64(0x0fu64);
                                     let p2: u64 = |is_wia|::pow2_u64(4u64);

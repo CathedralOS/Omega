@@ -11,8 +11,8 @@
 //     PermuteVarI32x8 8-lane scalar gather, linear Pack/Narrow, and WidenU8x8ToI32x8).
 // Wires `fragmented_and_scalar_lowering.omg` and `packed_f32x8_lowering.omg`.
 
-use fragmented_and_scalar_lowering.omg as fsl;
-use packed_f32x8_lowering.omg as pf8;
+use scalars/fragmented_and_scalar_lowering.omg as fsl;
+use packed/packed_f32x8_lowering.omg as pf8;
 
 // Legalized operation families handled by packed_int256.
 public data Int256Family [copy] {

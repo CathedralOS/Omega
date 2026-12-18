@@ -12,10 +12,10 @@
 // Wires `structural_scalars_and_bitfields.omg`, `fragmented_and_scalar_lowering.omg`,
 // `packed_f32x8_lowering.omg`, and `packed_primitive_map_lowering.omg`.
 
-use structural_scalars_and_bitfields.omg as ssb;
-use fragmented_and_scalar_lowering.omg as fsl;
-use packed_f32x8_lowering.omg as pf8;
-use packed_primitive_map_lowering.omg as ppm;
+use scalars/bitfields.omg as ssb;
+use scalars/fragmented_and_scalar_lowering.omg as fsl;
+use packed/packed_f32x8_lowering.omg as pf8;
+use packed/packed_primitive_map_lowering.omg as ppm;
 
 // Extra instruction kind tags (u16, disjoint from ppm::SK_* 0..260 and mem-only 261..269).
 public const SK_ADDRESS_OFFSET: u16 = 270u16;
