@@ -1,8 +1,9 @@
 // Canonical package entrypoint facade for frame-layout.
-// Wires callee_save_storage and frame_layout through one package boundary.
+// Wires callee_save_storage, frame_layout, and scalar through one package boundary.
 
 use callee_save_storage.omg;
 use frame_layout.omg;
+use scalar.omg;
 
 public machine frame_layout_align_up_storage(
     value: u64,
@@ -24,4 +25,56 @@ public machine frame_layout_align_to_residue(
     residue: u64
 ) -> |frame_layout|::CheckedU64 {
     |frame_layout|::align_to_residue(value, alignment, residue)
+}
+
+public machine frame_layout_plan_scalar_frame(
+    locals: u64,
+    spills: u64,
+    saved: @[u8],
+    saved_len: u64,
+    local_offsets_out: @mutable [u64],
+    spill_offsets_out: @mutable [u64],
+    saved_out: @mutable [|scalar|::SavedRegisterSlot]
+) -> |scalar|::ScalarFrameSummary {
+    |scalar|::plan_scalar_frame_into(locals, spills, saved, saved_len, local_offsets_out, spill_offsets_out, saved_out)
+}
+
+public machine frame_layout_plan_riscv64_frame(
+    locals: u64,
+    spills: u64,
+    saved: @[u8],
+    saved_len: u64,
+    local_offsets_out: @mutable [u64],
+    spill_offsets_out: @mutable [u64],
+    saved_out: @mutable [|scalar|::SavedRegisterSlot]
+) -> |scalar|::ScalarFrameSummary {
+    |scalar|::plan_riscv64_frame_into(locals, spills, saved, saved_len, local_offsets_out, spill_offsets_out, saved_out)
+}
+
+public machine frame_layout_plan_riscv64_frame_extended(
+    local_layouts: @[|scalar|::LocalLayoutSpec],
+    local_count: u64,
+    spills: u64,
+    saved_int: @[u8],
+    saved_int_len: u64,
+    saved_float: @[u8],
+    saved_float_len: u64,
+    local_offsets_out: @mutable [u64],
+    spill_offsets_out: @mutable [u64],
+    saved_int_out: @mutable [|scalar|::SavedRegisterSlot],
+    saved_float_out: @mutable [|scalar|::SavedRegisterSlot]
+) -> |scalar|::Riscv64FrameSummary {
+    |scalar|::plan_riscv64_frame_extended_into(
+        local_layouts,
+        local_count,
+        spills,
+        saved_int,
+        saved_int_len,
+        saved_float,
+        saved_float_len,
+        local_offsets_out,
+        spill_offsets_out,
+        saved_int_out,
+        saved_float_out
+    )
 }
