@@ -39,6 +39,8 @@ mod portable_services;
 mod producer;
 mod provenance;
 mod qualification;
+#[cfg(feature = "release-bundle")]
+mod release;
 mod repository;
 mod rules;
 mod rust_producer_omission;
@@ -100,6 +102,7 @@ coordination and workspace:
   worktree                  List, acquire/recycle, release, or clean isolated `.agents/worktree/` checkouts
   codex-run                 Acquire an isolated worktree and run `codex exec` with piped prompt EOF
   provenance                Emit the canonical model-audit footer from the active session transcript
+  release-bundle            Build and smoke-test a native archive (--features release-bundle)
 
 bootstrap tools:
   alpha-forge               Resolve an Alpha Windows .hex listing into the seed image
@@ -130,6 +133,8 @@ fn main() -> ExitCode {
         "claims" => claims::run(&args),
         "codex-run" => codex_run::run(&args),
         "provenance" => provenance::run(&args),
+        #[cfg(feature = "release-bundle")]
+        "release-bundle" => release::run(&args),
         "worktree" => worktree::run(&args),
         "alpha-forge" => alpha_forge::run(&args),
         // A Windows evaluator can return a full 32-bit process status.
@@ -173,6 +178,7 @@ mod tests {
             "claims",
             "codex-run",
             "provenance",
+            "release-bundle",
             "worktree",
             "alpha-forge",
             "gamma-invoke",
