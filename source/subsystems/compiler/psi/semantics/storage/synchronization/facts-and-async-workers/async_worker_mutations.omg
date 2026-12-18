@@ -639,3 +639,240 @@ public machine compute_block_reach_states(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Unbounded dense BlockReachTable (`compute_block_reach_states_unbounded`):
+// 1:1 port of Rust `BlockReachTable` + `block_reach_states` in `async_workers.rs`
+// over arbitrary-size caller-owned `states_out` and `stack_buf` slices
+// (removes the 32-block bit-packed limit and runs in O(B + E)).
+// ---------------------------------------------------------------------------
+
+const REACH_TEMP_UNCLASSIFIED: u8 = 4u8;
+
+machine zero_reach_states(
+    states_out: @mutable [u8],
+    count: u64,
+    idx: u64
+)
+    requires count <= states_out.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            states_out[idx] = 0u8;
+            zero_reach_states(states_out, count, idx + 1u64)
+        }
+    }
+}
+
+machine push_if_state(
+    target: u64,
+    block_count: u64,
+    expected_state: u8,
+    new_state: u8,
+    states_out: @mutable [u8],
+    stack_buf: @mutable [u64],
+    sp: u64
+) -> u64
+    requires block_count <= states_out.length && block_count <= stack_buf.length
+    requires sp <= stack_buf.length
+    ensures result <= stack_buf.length
+{
+    transition target < block_count && sp < stack_buf.length {
+        false -> sp,
+        true -> {
+            transition states_out[target] == expected_state {
+                false -> sp,
+                true -> {
+                    states_out[target] = new_state;
+                    stack_buf[sp] = target;
+                    sp + 1u64
+                }
+            }
+        }
+    }
+}
+
+machine dfs_mark_unbounded(
+    blocks: @[BlockDesc],
+    expected_state: u8,
+    new_state: u8,
+    states_out: @mutable [u8],
+    stack_buf: @mutable [u64],
+    sp: u64,
+    budget: u64
+)
+    requires
+    blocks.length <= states_out.length &&
+    blocks.length <= stack_buf.length
+    requires sp <= stack_buf.length
+    terminates by budget
+{
+    transition sp == 0u64 || budget == 0u64 {
+        true -> {},
+        false -> {
+            let top: u64 = sp - 1u64;
+            let u: u64 = stack_buf[top];
+            transition u < blocks.length {
+                false -> dfs_mark_unbounded(blocks, expected_state, new_state, states_out, stack_buf, top, budget - 1u64),
+                true -> {
+                    let b: BlockDesc = blocks[u];
+                    let sp1: u64 = push_if_state(b.succ_a, blocks.length, expected_state, new_state, states_out, stack_buf, top);
+                    let sp2: u64 = push_if_state(b.succ_b, blocks.length, expected_state, new_state, states_out, stack_buf, sp1);
+                    let sp3: u64 = push_if_state(b.jump_target, blocks.length, expected_state, new_state, states_out, stack_buf, sp2);
+                    dfs_mark_unbounded(blocks, expected_state, new_state, states_out, stack_buf, sp3, budget - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine walk_entry_must_unbounded(
+    blocks: @[BlockDesc],
+    cur: u64,
+    states_out: @mutable [u8],
+    stack_buf: @mutable [u64],
+    wait_sp: u64,
+    budget: u64
+) -> u64
+    requires
+    blocks.length <= states_out.length &&
+    blocks.length <= stack_buf.length
+    requires wait_sp <= stack_buf.length
+    ensures result <= stack_buf.length
+    terminates by budget
+{
+    transition cur >= blocks.length || budget == 0u64 {
+        true -> wait_sp,
+        false -> {
+            let b: BlockDesc = blocks[cur];
+            transition b.in_cycle {
+                true -> push_if_state(cur, blocks.length, REACH_TEMP_UNCLASSIFIED, REACH_WAIT_GATED as u8, states_out, stack_buf, wait_sp),
+                false -> {
+                    transition states_out[cur] != REACH_TEMP_UNCLASSIFIED {
+                        true -> wait_sp,
+                        false -> {
+                            states_out[cur] = REACH_ENTRY_MUST as u8;
+                            transition b.has_trap_before_block {
+                                true -> wait_sp,
+                                false -> {
+                                    transition b.has_blocking_call {
+                                        true -> {
+                                            let w1: u64 = push_if_state(
+                                                b.succ_a,
+                                                blocks.length,
+                                                REACH_TEMP_UNCLASSIFIED,
+                                                REACH_WAIT_GATED as u8,
+                                                states_out,
+                                                stack_buf,
+                                                wait_sp
+                                            );
+                                            let w2: u64 = push_if_state(
+                                                b.succ_b,
+                                                blocks.length,
+                                                REACH_TEMP_UNCLASSIFIED,
+                                                REACH_WAIT_GATED as u8,
+                                                states_out,
+                                                stack_buf,
+                                                w1
+                                            );
+                                            push_if_state(
+                                                b.jump_target,
+                                                blocks.length,
+                                                REACH_TEMP_UNCLASSIFIED,
+                                                REACH_WAIT_GATED as u8,
+                                                states_out,
+                                                stack_buf,
+                                                w2
+                                            )
+                                        },
+                                        false -> {
+                                            transition b.is_unconditional_jump && b.jump_target < blocks.length {
+                                                false -> wait_sp,
+                                                true -> {
+                                                    let jt: u64 = b.jump_target;
+                                                    transition blocks[jt].in_cycle {
+                                                        true ->
+                                                            push_if_state(
+                                                                jt,
+                                                                blocks.length,
+                                                                REACH_TEMP_UNCLASSIFIED,
+                                                                REACH_WAIT_GATED as u8,
+                                                                states_out,
+                                                                stack_buf,
+                                                                wait_sp
+                                                            ),
+                                                        false -> walk_entry_must_unbounded(blocks, jt, states_out, stack_buf, wait_sp, budget - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finalize_conditional_unbounded(
+    states_out: @mutable [u8],
+    count: u64,
+    idx: u64
+)
+    requires count <= states_out.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let cur: u8 = states_out[idx];
+            states_out[idx] = match cur == REACH_TEMP_UNCLASSIFIED {
+                true -> REACH_CONDITIONAL as u8,
+                false -> cur
+            };
+            finalize_conditional_unbounded(states_out, count, idx + 1u64)
+        }
+    }
+}
+
+/// Unbounded 1:1 port of Rust `BlockReachTable` + `block_reach_states`.
+/// Writes `REACH_UNREACHABLE..=REACH_ENTRY_MUST` into `states_out[0..blocks.length]`.
+/// Returns `false` (fail-closed) when `blocks` is empty, `entry_slot >= blocks.length`,
+/// `caller_state > REACH_ENTRY_MUST`, or caller buffers are undersized.
+public machine compute_block_reach_states_unbounded(
+    blocks: @[BlockDesc],
+    entry_slot: u64,
+    caller_state: u64,
+    states_out: @mutable [u8],
+    stack_buf: @mutable [u64]
+) -> bool {
+    transition blocks.length == 0u64 || entry_slot >= blocks.length || caller_state > REACH_ENTRY_MUST || states_out.length < blocks.length || stack_buf.length < blocks.length {
+        true -> false,
+        false -> {
+            zero_reach_states(states_out, blocks.length, 0u64);
+            transition caller_state != REACH_ENTRY_MUST {
+                true -> {
+                    let st: u8 = caller_state as u8;
+                    states_out[entry_slot] = st;
+                    stack_buf[0u64] = entry_slot;
+                    dfs_mark_unbounded(blocks, 0u8, st, states_out, stack_buf, 1u64, blocks.length);
+                    true
+                },
+                false -> {
+                    states_out[entry_slot] = REACH_TEMP_UNCLASSIFIED;
+                    stack_buf[0u64] = entry_slot;
+                    dfs_mark_unbounded(blocks, 0u8, REACH_TEMP_UNCLASSIFIED, states_out, stack_buf, 1u64, blocks.length);
+                    let wait_sp: u64 = walk_entry_must_unbounded(blocks, entry_slot, states_out, stack_buf, 0u64, blocks.length);
+                    dfs_mark_unbounded(blocks, REACH_TEMP_UNCLASSIFIED, REACH_WAIT_GATED as u8, states_out, stack_buf, wait_sp, blocks.length);
+                    finalize_conditional_unbounded(states_out, blocks.length, 0u64);
+                    true
+                }
+            }
+        }
+    }
+}

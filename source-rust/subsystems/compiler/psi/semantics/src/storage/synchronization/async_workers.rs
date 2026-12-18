@@ -401,61 +401,136 @@ enum ReachState {
     EntryMust,
 }
 
+/// Dense per-block reachability table indexed directly by block ordinal
+/// (`0..machine.blocks.len()`), replacing three `Facts<BlockId, ...>` tables
+/// with `O(B + E)` construction and `O(1)` per-block lookups.
+struct BlockReachTable {
+    contiguous_base: Option<u64>,
+    index: Vec<(BlockId, u32)>,
+    states: Vec<Option<ReachState>>,
+}
+
+impl BlockReachTable {
+    fn from_machine(machine: &TerminalMachine) -> Self {
+        Self::from_block_ids(machine.blocks.iter().map(|block| block.id))
+    }
+
+    fn from_block_ids<I>(ids: I) -> Self
+    where
+        I: ExactSizeIterator<Item = BlockId> + Clone,
+    {
+        let count = ids.len();
+        let mut iter = ids.clone();
+        let contiguous_base = iter.next().and_then(|first| {
+            let base = first.get();
+            iter.enumerate()
+                .all(|(offset, id)| base.checked_add(offset as u64 + 1) == Some(id.get()))
+                .then_some(base)
+        });
+        let index = if contiguous_base.is_some() || count == 0 {
+            Vec::new()
+        } else {
+            let mut rows: Vec<(BlockId, u32)> =
+                ids.enumerate().map(|(idx, id)| (id, idx as u32)).collect();
+            rows.sort_unstable_by_key(|&(id, _)| id);
+            rows
+        };
+        Self {
+            contiguous_base,
+            index,
+            states: vec![None; count],
+        }
+    }
+
+    #[inline]
+    fn lookup(&self, id: BlockId) -> Option<usize> {
+        if let Some(base) = self.contiguous_base {
+            let offset = id.get().checked_sub(base)?;
+            let idx = usize::try_from(offset).ok()?;
+            (idx < self.states.len()).then_some(idx)
+        } else {
+            self.index
+                .binary_search_by_key(&id, |&(bid, _)| bid)
+                .ok()
+                .map(|pos| self.index[pos].1 as usize)
+        }
+    }
+
+    #[inline]
+    fn state(&self, block_idx: usize) -> Option<ReachState> {
+        self.states[block_idx]
+    }
+}
+
 fn block_reach_states(
     module: &TerminalModule,
     machine: &TerminalMachine,
     boundary: BoundaryResolver<'_>,
     caller_state: ReachState,
-) -> (Facts<BlockId, ()>, Facts<BlockId, ReachState>) {
-    let mut reachable = Facts::<BlockId, ()>::default();
-    let mut stack = vec![machine.entry];
-    while let Some(id) = stack.pop() {
-        if reachable.insert(id, ()).is_some() {
-            continue;
+) -> BlockReachTable {
+    let mut table = BlockReachTable::from_machine(machine);
+    let Some(entry_idx) = table.lookup(machine.entry) else {
+        return table;
+    };
+    let mut stack = vec![entry_idx];
+    if caller_state != ReachState::EntryMust {
+        table.states[entry_idx] = Some(caller_state);
+        while let Some(idx) = stack.pop() {
+            for (_, target) in machine.blocks[idx].terminator.successor_edge_iter() {
+                if let Some(target_idx) = table.lookup(target)
+                    && table.states[target_idx].is_none()
+                {
+                    table.states[target_idx] = Some(caller_state);
+                    stack.push(target_idx);
+                }
+            }
         }
-        if let Some(block) = machine.block(&id) {
-            for (_, target) in block.terminator.successor_edge_iter() {
-                if reachable.get(&target).is_none() {
-                    stack.push(target);
+        return table;
+    }
+
+    let block_count = machine.blocks.len();
+    let mut reachable = vec![false; block_count];
+    reachable[entry_idx] = true;
+    while let Some(idx) = stack.pop() {
+        for (_, target) in machine.blocks[idx].terminator.successor_edge_iter() {
+            if let Some(target_idx) = table.lookup(target)
+                && !reachable[target_idx]
+            {
+                reachable[target_idx] = true;
+                stack.push(target_idx);
+            }
+        }
+    }
+
+    let mut in_cycle = vec![false; block_count];
+    if let Ok(cycles) = crate::control_graph::control_cycle_members(machine) {
+        for scc in cycles {
+            for id in scc {
+                if let Some(idx) = table.lookup(id) {
+                    in_cycle[idx] = true;
                 }
             }
         }
     }
-    let mut states = Facts::<BlockId, ReachState>::default();
-    if caller_state != ReachState::EntryMust {
-        for (id, _) in reachable.entries() {
-            states.insert(*id, caller_state);
-        }
-        return (reachable, states);
-    }
-    let mut cycle_blocks = Facts::<BlockId, ()>::default();
-    if let Ok(cycles) = crate::control_graph::control_cycle_members(machine) {
-        for scc in cycles {
-            for id in scc {
-                cycle_blocks.insert(id, ());
-            }
-        }
-    }
+
     // Strict Must entry prefix: only blocks unconditionally executed on EVERY
     // path from `machine.entry` before any multi-arm branch, control cycle,
     // blocking call, or trapping operation. When the prefix enters a control
     // cycle or passes a blocking call (without a preceding trap or branch),
     // blocks reachable from that point enter `WaitGated`. Blocks reached only
     // past a pre-wait multi-arm branch or trap remain `Conditional`.
-    let mut wait_gated_seeds = Vec::new();
-    let mut current = Some(machine.entry);
-    while let Some(id) = current {
-        if cycle_blocks.get(&id).is_some() {
-            wait_gated_seeds.push(id);
+    let mut wait_gated_seeds = stack;
+    let mut current = Some(entry_idx);
+    while let Some(idx) = current {
+        if in_cycle[idx] {
+            wait_gated_seeds.push(idx);
             break;
         }
-        if states.get(&id).is_some() {
+        if table.states[idx].is_some() {
             break;
         }
-        states.insert(id, ReachState::EntryMust);
-        let Some(block) = machine.block(&id) else {
-            break;
-        };
+        table.states[idx] = Some(ReachState::EntryMust);
+        let block = &machine.blocks[idx];
         let mut exit_state = ReachState::EntryMust;
         for op in &block.operations {
             if matches!(op.kind, OperationKind::TrappingInteger { .. }) {
@@ -472,21 +547,23 @@ fn block_reach_states(
         match exit_state {
             ReachState::EntryMust => {
                 current = match &block.terminator {
-                    Terminator::Jump { target, .. } => {
-                        if cycle_blocks.get(target).is_some() {
-                            wait_gated_seeds.push(*target);
+                    Terminator::Jump { target, .. } => table.lookup(*target).and_then(|t_idx| {
+                        if in_cycle[t_idx] {
+                            wait_gated_seeds.push(t_idx);
                             None
                         } else {
-                            Some(*target)
+                            Some(t_idx)
                         }
-                    }
+                    }),
                     _ => None,
                 };
             }
             ReachState::WaitGated => {
                 for (_, target) in block.terminator.successor_edge_iter() {
-                    if states.get(&target).is_none() {
-                        wait_gated_seeds.push(target);
+                    if let Some(t_idx) = table.lookup(target)
+                        && table.states[t_idx].is_none()
+                    {
+                        wait_gated_seeds.push(t_idx);
                     }
                 }
                 break;
@@ -494,25 +571,27 @@ fn block_reach_states(
             ReachState::Conditional => break,
         }
     }
-    while let Some(id) = wait_gated_seeds.pop() {
-        if states.get(&id).is_some() {
+
+    while let Some(idx) = wait_gated_seeds.pop() {
+        if table.states[idx].is_some() {
             continue;
         }
-        states.insert(id, ReachState::WaitGated);
-        if let Some(block) = machine.block(&id) {
-            for (_, target) in block.terminator.successor_edge_iter() {
-                if states.get(&target).is_none() {
-                    wait_gated_seeds.push(target);
-                }
+        table.states[idx] = Some(ReachState::WaitGated);
+        for (_, target) in machine.blocks[idx].terminator.successor_edge_iter() {
+            if let Some(t_idx) = table.lookup(target)
+                && table.states[t_idx].is_none()
+            {
+                wait_gated_seeds.push(t_idx);
             }
         }
     }
-    for (id, _) in reachable.entries() {
-        if states.get(id).is_none() {
-            states.insert(*id, ReachState::Conditional);
+
+    for (idx, &is_reach) in reachable.iter().enumerate() {
+        if is_reach && table.states[idx].is_none() {
+            table.states[idx] = Some(ReachState::Conditional);
         }
     }
-    (reachable, states)
+    table
 }
 
 /// Returns `(mutated_fields, blocked_wait_fields)`:
@@ -565,18 +644,19 @@ fn mutated_atomic_fields(
         let Some(machine) = module.machine(machine_id) else {
             continue;
         };
-        let (reachable, block_states) = block_reach_states(module, machine, boundary, caller_state);
+        let block_reach = block_reach_states(module, machine, boundary, caller_state);
         let mut place_origin: Facts<PlaceId, Vec<ParamPath>> = Facts::default();
         for (callee_p, roots) in &active_map {
             if let Some(formal) = machine.structural_parameters.get(*callee_p) {
                 place_origin.insert(formal.place, roots.clone());
             }
         }
+        let mut projected_buf: Vec<ParamPath> = Vec::new();
         let mut changed = true;
         while changed {
             changed = false;
-            for block in &machine.blocks {
-                if reachable.get(&block.id).is_none() {
+            for (block_idx, block) in machine.blocks.iter().enumerate() {
+                if block_reach.state(block_idx).is_none() {
                     continue;
                 }
                 for op in &block.operations {
@@ -585,40 +665,26 @@ fn mutated_atomic_fields(
                             OperationKind::EstablishReference { source, .. }
                             | OperationKind::EstablishAccessReference { source, .. } => {
                                 if let Some(suffix) = normalize_path(&source.path)
-                                    && let Some(origins) = place_origin.get(&source.place).cloned()
+                                    && let Some(origins) = place_origin.get(&source.place)
                                 {
-                                    let projected: Vec<ParamPath> = if suffix.is_empty() {
-                                        origins
-                                    } else {
-                                        origins
-                                            .into_iter()
-                                            .map(|(p, pref)| (p, append_normalized(&pref, &suffix)))
-                                            .collect()
-                                    };
+                                    project_origins_into(origins, &suffix, &mut projected_buf);
                                     record_origins(
                                         &mut place_origin,
                                         res.place,
-                                        &projected,
+                                        &projected_buf,
                                         &mut changed,
                                     );
                                 }
                             }
                             OperationKind::StructuralLeafCopy { source, path } => {
                                 if let Some(suffix) = normalize_path(path)
-                                    && let Some(origins) = place_origin.get(source).cloned()
+                                    && let Some(origins) = place_origin.get(source)
                                 {
-                                    let projected: Vec<ParamPath> = if suffix.is_empty() {
-                                        origins
-                                    } else {
-                                        origins
-                                            .into_iter()
-                                            .map(|(p, pref)| (p, append_normalized(&pref, &suffix)))
-                                            .collect()
-                                    };
+                                    project_origins_into(origins, &suffix, &mut projected_buf);
                                     record_origins(
                                         &mut place_origin,
                                         res.place,
-                                        &projected,
+                                        &projected_buf,
                                         &mut changed,
                                     );
                                 }
@@ -634,7 +700,9 @@ fn mutated_atomic_fields(
                         ..
                     } => propagate_edge_origins(
                         machine,
+                        &block_reach,
                         &mut place_origin,
+                        &mut projected_buf,
                         target,
                         structural_arguments,
                         &mut changed,
@@ -646,14 +714,18 @@ fn mutated_atomic_fields(
                     } => {
                         propagate_edge_origins(
                             machine,
+                            &block_reach,
                             &mut place_origin,
+                            &mut projected_buf,
                             &when_true.target,
                             &when_true.structural_arguments,
                             &mut changed,
                         );
                         propagate_edge_origins(
                             machine,
+                            &block_reach,
                             &mut place_origin,
+                            &mut projected_buf,
                             &when_false.target,
                             &when_false.structural_arguments,
                             &mut changed,
@@ -663,7 +735,9 @@ fn mutated_atomic_fields(
                         for edge in cases {
                             propagate_edge_origins(
                                 machine,
+                                &block_reach,
                                 &mut place_origin,
+                                &mut projected_buf,
                                 &edge.target,
                                 &edge.structural_arguments,
                                 &mut changed,
@@ -718,16 +792,13 @@ fn mutated_atomic_fields(
                 }
             }
         };
-        for block in &machine.blocks {
-            if reachable.get(&block.id).is_none() {
+        let mut block_scalars: Facts<semantic_vocabulary::ValueId, super::Scalar> =
+            Facts::default();
+        for (block_idx, block) in machine.blocks.iter().enumerate() {
+            let Some(mut op_state) = block_reach.state(block_idx) else {
                 continue;
-            }
-            let mut op_state = block_states
-                .get(&block.id)
-                .copied()
-                .unwrap_or(ReachState::Conditional);
-            let mut block_scalars: Facts<semantic_vocabulary::ValueId, super::Scalar> =
-                Facts::default();
+            };
+            block_scalars.clear();
             for op in &block.operations {
                 if let Some(value) = super::spin::constant(op) {
                     if let Some(res) = op.result.scalar() {
@@ -833,30 +904,43 @@ fn record_origins(
     }
 }
 
+fn project_origins_into(
+    origins: &[ParamPath],
+    suffix: &[terminal_psi::StructuralPathSegment],
+    out: &mut Vec<ParamPath>,
+) {
+    out.clear();
+    if suffix.is_empty() {
+        out.extend(origins.iter().cloned());
+    } else {
+        out.extend(
+            origins
+                .iter()
+                .map(|(p, pref)| (*p, append_normalized(pref, suffix))),
+        );
+    }
+}
+
 fn propagate_edge_origins(
     machine: &TerminalMachine,
+    block_reach: &BlockReachTable,
     place_origin: &mut Facts<PlaceId, Vec<ParamPath>>,
+    projected_buf: &mut Vec<ParamPath>,
     target: &BlockId,
     structural_arguments: &[StructuralArgument],
     changed: &mut bool,
 ) {
-    let Some(dest) = machine.block(target) else {
+    let Some(dest_idx) = block_reach.lookup(*target) else {
         return;
     };
+    let dest = &machine.blocks[dest_idx];
     for (formal, arg) in dest.structural_parameters.iter().zip(structural_arguments) {
         if arg.access != StructuralAccess::Owned
             && let Some(suffix) = normalize_path(&arg.path)
-            && let Some(origins) = place_origin.get(&arg.place).cloned()
+            && let Some(origins) = place_origin.get(&arg.place)
         {
-            let projected: Vec<ParamPath> = if suffix.is_empty() {
-                origins
-            } else {
-                origins
-                    .into_iter()
-                    .map(|(p, pref)| (p, append_normalized(&pref, &suffix)))
-                    .collect()
-            };
-            record_origins(place_origin, formal.place, &projected, changed);
+            project_origins_into(origins, &suffix, projected_buf);
+            record_origins(place_origin, formal.place, projected_buf, changed);
         }
     }
 }
@@ -864,3 +948,37 @@ fn propagate_edge_origins(
 #[cfg(test)]
 #[path = "async_workers_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod block_reach_table_tests {
+    use super::*;
+
+    fn bid(id: u64) -> BlockId {
+        BlockId::new(id).expect("non-zero block id")
+    }
+
+    #[test]
+    fn block_reach_table_lookup_contiguous_and_sparse() {
+        let mut ids: Vec<BlockId> = (10..50).map(bid).collect();
+        let contig = BlockReachTable::from_block_ids(ids.iter().copied());
+        assert_eq!(contig.contiguous_base, Some(10));
+        assert!(contig.index.is_empty());
+        assert_eq!(contig.lookup(bid(10)), Some(0));
+        assert_eq!(contig.lookup(bid(49)), Some(39));
+        assert_eq!(contig.lookup(bid(9)), None);
+        assert_eq!(contig.lookup(bid(50)), None);
+
+        // Non-contiguous IDs fall back cleanly to sorted binary search.
+        ids[5] = bid(1000);
+        let sparse = BlockReachTable::from_block_ids(ids.iter().copied());
+        assert_eq!(sparse.contiguous_base, None);
+        assert_eq!(sparse.lookup(bid(1000)), Some(5));
+        assert_eq!(sparse.lookup(bid(15)), None);
+        assert_eq!(sparse.lookup(bid(49)), Some(39));
+
+        // Empty table fails closed on any lookup.
+        let empty = BlockReachTable::from_block_ids(std::iter::empty());
+        assert_eq!(empty.contiguous_base, None);
+        assert_eq!(empty.lookup(bid(1)), None);
+    }
+}

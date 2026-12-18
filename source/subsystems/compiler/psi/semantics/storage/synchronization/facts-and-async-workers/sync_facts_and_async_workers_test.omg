@@ -227,3 +227,176 @@ public machine test_wired_all_sync_facts_and_async_workers_entrypoints()
     assert_true(pg.len == 0u64);
     assert_true(|entrypoints|::sync_facts_page_of_key(64u64) == 2u64);
 }
+
+public machine test_unbounded_block_reach_table_beyond_32_blocks_and_fail_closed()
+    satisfies SyncFactsAndAsyncWorkersTests::run
+    crashes? Trap
+{
+    // Build a 40-block CFG exceeding the legacy 32-block bit-packed cap:
+    // - 0 -> 1 -> ... -> 33: straight-line EntryMust chain (block 33 has blocking call -> succ 34, 35)
+    // - 34 -> 36, 35 -> 36: WaitGated diamond
+    // - 37: cycle head reached only via conditional branch from 36 (WaitGated)
+    // - 38 -> 39: disconnected unreachable pair
+    mutable blocks: [|awm|::BlockDesc; 40];
+    init_chain(@mutable blocks[..], 0u64);
+    // Block 33 has a blocking call leading to 34 and 35.
+    blocks[33u64] = |awm|::BlockDesc {
+        in_cycle: false,
+        has_trap_before_block: false,
+        has_blocking_call: true,
+        is_unconditional_jump: false,
+        jump_target: |awm|::NO_BLOCK,
+        succ_a: 34u64,
+        succ_b: 35u64
+    };
+    blocks[34u64] = |awm|::BlockDesc {
+        in_cycle: false,
+        has_trap_before_block: false,
+        has_blocking_call: false,
+        is_unconditional_jump: true,
+        jump_target: 36u64,
+        succ_a: |awm|::NO_BLOCK,
+        succ_b: |awm|::NO_BLOCK
+    };
+    blocks[35u64] = |awm|::BlockDesc {
+        in_cycle: false,
+        has_trap_before_block: false,
+        has_blocking_call: false,
+        is_unconditional_jump: true,
+        jump_target: 36u64,
+        succ_a: |awm|::NO_BLOCK,
+        succ_b: |awm|::NO_BLOCK
+    };
+    blocks[36u64] = |awm|::BlockDesc {
+        in_cycle: false,
+        has_trap_before_block: false,
+        has_blocking_call: false,
+        is_unconditional_jump: false,
+        jump_target: |awm|::NO_BLOCK,
+        succ_a: 37u64,
+        succ_b: |awm|::NO_BLOCK
+    };
+    blocks[37u64] = |awm|::BlockDesc {
+        in_cycle: true,
+        has_trap_before_block: false,
+        has_blocking_call: false,
+        is_unconditional_jump: true,
+        jump_target: 37u64,
+        succ_a: |awm|::NO_BLOCK,
+        succ_b: |awm|::NO_BLOCK
+    };
+    blocks[38u64] = |awm|::BlockDesc {
+        in_cycle: false,
+        has_trap_before_block: false,
+        has_blocking_call: false,
+        is_unconditional_jump: true,
+        jump_target: 39u64,
+        succ_a: |awm|::NO_BLOCK,
+        succ_b: |awm|::NO_BLOCK
+    };
+    blocks[39u64] = |awm|::BlockDesc {
+        in_cycle: false,
+        has_trap_before_block: false,
+        has_blocking_call: false,
+        is_unconditional_jump: false,
+        jump_target: |awm|::NO_BLOCK,
+        succ_a: |awm|::NO_BLOCK,
+        succ_b: |awm|::NO_BLOCK
+    };
+
+    mutable states: [u8; 40] = zero_value::<[u8; 40]>();
+    mutable stack: [u64; 40] = zero_value::<[u64; 40]>();
+    let ok: bool = |entrypoints|::sync_facts_compute_block_reach_states_unbounded(
+        @blocks[..],
+        0u64,
+        |awm|::REACH_ENTRY_MUST,
+        @mutable states[..],
+        @mutable stack[..]
+    );
+    assert_true(ok);
+    assert_true(states[0u64] == |awm|::REACH_ENTRY_MUST as u8);
+    assert_true(states[32u64] == |awm|::REACH_ENTRY_MUST as u8);
+    assert_true(states[33u64] == |awm|::REACH_ENTRY_MUST as u8);
+    assert_true(states[34u64] == |awm|::REACH_WAIT_GATED as u8);
+    assert_true(states[35u64] == |awm|::REACH_WAIT_GATED as u8);
+    assert_true(states[36u64] == |awm|::REACH_WAIT_GATED as u8);
+    assert_true(states[37u64] == |awm|::REACH_WAIT_GATED as u8);
+    assert_true(states[38u64] == |awm|::REACH_UNREACHABLE as u8);
+    assert_true(states[39u64] == |awm|::REACH_UNREACHABLE as u8);
+
+    // Pre-wait trap at block 33 downgrades 34..=37 to Conditional.
+    blocks[33u64].has_trap_before_block = true;
+    let ok_trap: bool = |entrypoints|::sync_facts_compute_block_reach_states_unbounded(
+        @blocks[..],
+        0u64,
+        |awm|::REACH_ENTRY_MUST,
+        @mutable states[..],
+        @mutable stack[..]
+    );
+    assert_true(ok_trap);
+    assert_true(states[33u64] == |awm|::REACH_ENTRY_MUST as u8);
+    assert_true(states[34u64] == |awm|::REACH_CONDITIONAL as u8);
+    assert_true(states[37u64] == |awm|::REACH_CONDITIONAL as u8);
+    assert_true(states[38u64] == |awm|::REACH_UNREACHABLE as u8);
+
+    // Non-EntryMust caller_state propagates uniformly to all reachable blocks.
+    let ok_cond: bool = |entrypoints|::sync_facts_compute_block_reach_states_unbounded(
+        @blocks[..],
+        0u64,
+        |awm|::REACH_CONDITIONAL,
+        @mutable states[..],
+        @mutable stack[..]
+    );
+    assert_true(ok_cond);
+    assert_true(states[0u64] == |awm|::REACH_CONDITIONAL as u8);
+    assert_true(states[37u64] == |awm|::REACH_CONDITIONAL as u8);
+    assert_true(states[38u64] == |awm|::REACH_UNREACHABLE as u8);
+
+    // Fail-closed twins: invalid caller_state, OOB entry, short states_out, short stack_buf.
+    assert_true(!|entrypoints|::sync_facts_compute_block_reach_states_unbounded(@blocks[..], 0u64, 7u64, @mutable states[..], @mutable stack[..]));
+    assert_true(!|entrypoints|::sync_facts_compute_block_reach_states_unbounded(
+        @blocks[..],
+        40u64,
+        |awm|::REACH_ENTRY_MUST,
+        @mutable states[..],
+        @mutable stack[..]
+    ));
+    assert_true(!|entrypoints|::sync_facts_compute_block_reach_states_unbounded(
+        @blocks[..],
+        0u64,
+        |awm|::REACH_ENTRY_MUST,
+        @mutable states[0u64..39u64],
+        @mutable stack[..]
+    ));
+    assert_true(!|entrypoints|::sync_facts_compute_block_reach_states_unbounded(
+        @blocks[..],
+        0u64,
+        |awm|::REACH_ENTRY_MUST,
+        @mutable states[..],
+        @mutable stack[0u64..39u64]
+    ));
+
+    machine init_chain(
+        out: @mutable [|awm|::BlockDesc],
+        idx: u64
+    )
+        requires out.length >= 34u64 && idx <= 33u64
+        terminates by 33u64 - idx
+    {
+        transition idx < 33u64 {
+            false -> {},
+            true -> {
+                out[idx] = |awm|::BlockDesc {
+                    in_cycle: false,
+                    has_trap_before_block: false,
+                    has_blocking_call: false,
+                    is_unconditional_jump: true,
+                    jump_target: idx + 1u64,
+                    succ_a: |awm|::NO_BLOCK,
+                    succ_b: |awm|::NO_BLOCK
+                };
+                init_chain(out, idx + 1u64)
+            }
+        }
+    }
+}
