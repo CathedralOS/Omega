@@ -1330,14 +1330,16 @@ public machine fast_array_table_get_slices(
                 true -> FastArrayLookup { found: false, value: 0u64 },
                 false -> {
                     let descriptor: FastArraySlotDescriptor = descriptors[slot_index];
-                    match element_index >= descriptor.element_length || descriptor.element_start > present_pool.length || element_index >= present_pool.length - descriptor.element_start
-                            || descriptor.element_start > value_pool.length || element_index >= value_pool.length - descriptor.element_start {
+                    match element_index >= descriptor.element_length || descriptor.element_start > 18446744073709551615u64 - element_index {
                         true -> FastArrayLookup { found: false, value: 0u64 },
                         false -> {
                             let element_offset: u64 = descriptor.element_start + element_index;
-                            FastArrayLookup {
-                                found: present_pool[element_offset],
-                                value: value_pool[element_offset]
+                            match element_offset >= present_pool.length || element_offset >= value_pool.length {
+                                true -> FastArrayLookup { found: false, value: 0u64 },
+                                false -> FastArrayLookup {
+                                        found: present_pool[element_offset],
+                                        value: value_pool[element_offset]
+                                    }
                             }
                         }
                     }

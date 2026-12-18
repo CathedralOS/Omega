@@ -838,10 +838,10 @@ public machine psi_mem_check_extent_access(
                             match (ext.perms & required_perm) != required_perm {
                                 true -> ArenaAccessCheck { status: MEM_ERR_PERMISSION_DENIED, abs_address: 0u64 },
                                 false ->
-                                    match size > U64_MAXIMUM - offset {
+                                    match offset > ext.len || size > ext.len - offset {
                                         true -> ArenaAccessCheck { status: MEM_ERR_OUT_OF_BOUNDS, abs_address: 0u64 },
                                         false ->
-                                            match offset + size > ext.len || offset > U64_MAXIMUM - ext.base {
+                                            match ext.base > U64_MAXIMUM - offset {
                                                 true -> ArenaAccessCheck { status: MEM_ERR_OUT_OF_BOUNDS, abs_address: 0u64 },
                                                 false -> {
                                                     let abs_addr: u64 = ext.base + offset;

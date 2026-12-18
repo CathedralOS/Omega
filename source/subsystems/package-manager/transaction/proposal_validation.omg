@@ -139,7 +139,7 @@ machine match_resume_step(
     requires matched_len <= out_matched.length
     terminates by accepted_bound - index
 {
-    transition index >= accepted_bound {
+    transition index >= accepted_bound || matched_len == requested_bound {
         true -> matched_len,
         false -> {
             let pkg: u64 = accepted_pkgs[index];
@@ -190,7 +190,8 @@ public machine match_resume_updates(
                                         matched_count: 0u64
                                     },
                                 false ->
-                                    match accepted_count > accepted_pkgs.length || !validate_strictly_increasing_keys(requested_keys, requested_count) {
+                                    match accepted_count > accepted_pkgs.length || requested_count > accepted_count || requested_count > out_matched.length
+                                            || !validate_strictly_increasing_keys(requested_keys, requested_count) {
                                         true -> ResumeMatchResult {
                                                 status: ResumeMatchStatus::SelectionDiffers,
                                                 matched_count: 0u64

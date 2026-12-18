@@ -1250,7 +1250,7 @@ machine split_affine_frontier_loop(
                                                         current.path,
                                                         0u64
                                                     );
-                                                    match !ac.found || ac.case_id == 0u64 || decl.direct_field_start > field_count || decl.direct_field_count > field_count - decl.direct_field_start {
+                                                    match !ac.found || ac.case_id == 0u64 || decl.direct_field_start > field_count {
                                                         true ->
                                                             SplitStepOutcome {
                                                                 status: FRONTIER_ERR_MALFORMED,
@@ -1259,18 +1259,28 @@ machine split_affine_frontier_loop(
                                                                 table: table
                                                             },
                                                         false ->
-                                                            split_record_or_sum_fields_loop(
-                                                                fields,
-                                                                decl.direct_field_start,
-                                                                decl.direct_field_start + decl.direct_field_count,
-                                                                decl.direct_field_start,
-                                                                ac.case_id,
-                                                                current,
-                                                                projected_path,
-                                                                false,
-                                                                empty_frontier_entry(),
-                                                                table
-                                                            )
+                                                            match decl.direct_field_count > field_count - decl.direct_field_start {
+                                                                true ->
+                                                                    SplitStepOutcome {
+                                                                        status: FRONTIER_ERR_MALFORMED,
+                                                                        has_selected: false,
+                                                                        selected: empty_frontier_entry(),
+                                                                        table: table
+                                                                    },
+                                                                false ->
+                                                                    split_record_or_sum_fields_loop(
+                                                                        fields,
+                                                                        decl.direct_field_start,
+                                                                        decl.direct_field_start + decl.direct_field_count,
+                                                                        decl.direct_field_start,
+                                                                        ac.case_id,
+                                                                        current,
+                                                                        projected_path,
+                                                                        false,
+                                                                        empty_frontier_entry(),
+                                                                        table
+                                                                    )
+                                                            }
                                                     }
                                                 }
                                             }
@@ -2491,8 +2501,7 @@ machine split_affine_frontier_slice_loop(
                                                         current.path,
                                                         0u64
                                                     );
-                                                    match !active_case.found || active_case.case_id == 0u64 || decl.direct_field_start > field_count
-                                                            || decl.direct_field_count > field_count - decl.direct_field_start {
+                                                    match !active_case.found || active_case.case_id == 0u64 || decl.direct_field_start > field_count {
                                                         true ->
                                                             SplitSliceStepOutcome {
                                                                 status: FRONTIER_ERR_MALFORMED,
@@ -2501,19 +2510,29 @@ machine split_affine_frontier_slice_loop(
                                                                 count: entry_count
                                                             },
                                                         false ->
-                                                            split_record_or_sum_fields_slice_loop(
-                                                                fields,
-                                                                decl.direct_field_start,
-                                                                decl.direct_field_start + decl.direct_field_count,
-                                                                decl.direct_field_start,
-                                                                active_case.case_id,
-                                                                current,
-                                                                projected_path,
-                                                                false,
-                                                                empty_frontier_entry(),
-                                                                entries,
-                                                                entry_count
-                                                            )
+                                                            match decl.direct_field_count > field_count - decl.direct_field_start {
+                                                                true ->
+                                                                    SplitSliceStepOutcome {
+                                                                        status: FRONTIER_ERR_MALFORMED,
+                                                                        has_selected: false,
+                                                                        selected: empty_frontier_entry(),
+                                                                        count: entry_count
+                                                                    },
+                                                                false ->
+                                                                    split_record_or_sum_fields_slice_loop(
+                                                                        fields,
+                                                                        decl.direct_field_start,
+                                                                        decl.direct_field_start + decl.direct_field_count,
+                                                                        decl.direct_field_start,
+                                                                        active_case.case_id,
+                                                                        current,
+                                                                        projected_path,
+                                                                        false,
+                                                                        empty_frontier_entry(),
+                                                                        entries,
+                                                                        entry_count
+                                                                    )
+                                                            }
                                                     }
                                                 }
                                             }
