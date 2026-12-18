@@ -3778,27 +3778,9 @@ pub(super) fn register_boundary_trait_method(
     {
         return None;
     }
-    let file_prefix = context.sources.and_then(|sources| {
-        let source_id = context
-            .syntax
-            .items
-            .state_signature(sig_handle)
-            .name
-            .source_span()
-            .source_id;
-        let file = sources.get(source_id)?;
-        if file.origin.is_toolchain() {
-            return None;
-        }
-        file.logical_filename().ok()
-    });
-    let requirement = format!("{trait_name}::{method_name}");
-    let base_name = match file_prefix {
-        Some(file_name) if !file_name.is_empty() => format!("{file_name}::{requirement}"),
-        _ => requirement.clone(),
-    };
+    let base_name = format!("{trait_name}::{method_name}");
     let qualified = if type_args.is_empty() {
-        base_name.clone()
+        base_name
     } else {
         format!(
             "{base_name}#{}",
@@ -3849,11 +3831,6 @@ pub(super) fn register_boundary_trait_method(
             .collect();
         boundary.result_lifetime_inputs = lifetime_inputs;
         if type_args.is_empty() && request.is_none() && description.is_none() {
-            // The file qualifies the diagnostic path. The service surface and
-            // calling ABI identify the requirement within its declaring trait.
-            if boundary.declaration.callable == base_name {
-                boundary.declaration.callable = requirement;
-            }
             let signature = context.syntax.items.state_signature(sig_handle);
             let parameters = context
                 .syntax

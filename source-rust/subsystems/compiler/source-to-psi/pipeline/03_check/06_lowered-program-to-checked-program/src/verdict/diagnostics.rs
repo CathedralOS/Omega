@@ -353,7 +353,14 @@ pub(super) fn exceeded_reach(
                 .boundary_machine(id)
                 .and_then(|declaration| module.identities.text(declaration.identity))
                 .unwrap_or("a boundary requirement");
-            format!("its call of `{name}`")
+            match elaboration
+                .boundary_files
+                .iter()
+                .find(|(boundary, _)| *boundary == id)
+            {
+                Some((_, file)) => format!("its call of `{file}::{name}`"),
+                None => format!("its call of `{name}`"),
+            }
         }
         Contributor::Call(Callee::Selected { callable }) => {
             format!("its call of `evaluated callable value {}`", callable.get())
