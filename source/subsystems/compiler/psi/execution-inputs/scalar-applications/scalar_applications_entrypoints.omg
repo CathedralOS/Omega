@@ -212,3 +212,162 @@ public machine sa_record_entry_result_value_slices(
         value
     )
 }
+
+public machine sa_init_closure_slices(
+    artifact_hash: u64,
+    custody_hash: u64,
+    kind: u8,
+    primary_has_target: bool,
+    primary_target_hash: u64,
+    range_count: u64,
+    predicate_count: u64,
+    completion_count: u64,
+    out_header: @mutable |comp|::ScalarClosureHeader,
+    scope_has_target: @mutable [bool],
+    scope_target_hash: @mutable [u64],
+    scope_done: @mutable [bool],
+    ranges_done: @mutable [bool],
+    predicates_done: @mutable [bool],
+    completions_done: @mutable [bool]
+) -> u8 {
+    |comp|::init_closure_slices(
+        artifact_hash,
+        custody_hash,
+        kind,
+        primary_has_target,
+        primary_target_hash,
+        range_count,
+        predicate_count,
+        completion_count,
+        out_header,
+        scope_has_target,
+        scope_target_hash,
+        scope_done,
+        ranges_done,
+        predicates_done,
+        completions_done
+    )
+}
+
+public machine sa_add_deployment_scopes_slices(
+    header: @mutable |comp|::ScalarClosureHeader,
+    scope_has_target: @mutable [bool],
+    scope_target_hash: @mutable [u64],
+    scope_done: @mutable [bool],
+    extra_target_hashes: @[u64]
+) -> u8 {
+    |comp|::add_deployment_scopes_slices(header, scope_has_target, scope_target_hash, scope_done, extra_target_hashes)
+}
+
+public machine sa_close_closure_scope_slices(
+    header: @mutable |comp|::ScalarClosureHeader,
+    scope_has_target: @[bool],
+    scope_target_hash: @[u64],
+    scope_done: @mutable [bool],
+    ranges_done: @mutable [bool],
+    predicates_done: @mutable [bool],
+    completions_done: @mutable [bool],
+    obs_header: @|obs|::ScalarObservationsHeader,
+    obs_apps: @[|sa|::ApplicationObservationsHeader],
+    catalog_completions: @[|comp|::CatalogConditionRef],
+    catalog_ranges: @[|comp|::CatalogConditionRef],
+    catalog_predicates: @[|comp|::CatalogConditionRef],
+    selected_completions_sorted: @[u64],
+    selected_ranges_sorted: @[u64],
+    selected_predicates_sorted: @[u64]
+) -> u8 {
+    |comp|::close_closure_scope_slices(
+        header,
+        scope_has_target,
+        scope_target_hash,
+        scope_done,
+        ranges_done,
+        predicates_done,
+        completions_done,
+        obs_header,
+        obs_apps,
+        catalog_completions,
+        catalog_ranges,
+        catalog_predicates,
+        selected_completions_sorted,
+        selected_ranges_sorted,
+        selected_predicates_sorted
+    )
+}
+
+public machine sa_finish_closure_slices(
+    header: @|comp|::ScalarClosureHeader,
+    scope_done: @[bool],
+    ranges_done: @[bool],
+    predicates_done: @[bool],
+    completions_done: @[bool],
+    catalog_completions: @[|comp|::CatalogConditionRef],
+    catalog_ranges: @[|comp|::CatalogConditionRef],
+    catalog_predicates: @[|comp|::CatalogConditionRef]
+) -> |comp|::FinishClosureResult {
+    |comp|::finish_closure_slices(header, scope_done, ranges_done, predicates_done, completions_done, catalog_completions, catalog_ranges, catalog_predicates)
+}
+
+public machine sa_can_restore_completed_scope_slices(
+    product_formation: bool,
+    admitted_custody_hash: u64,
+    admitted_inputs_hash: u64,
+    obs_header: @|obs|::ScalarObservationsHeader,
+    obs_apps: @[|sa|::ApplicationObservationsHeader],
+    obs_inputs_hash: u64,
+    has_matching_target: bool
+) -> u8 {
+    |comp|::can_restore_completed_scope_slices(
+        product_formation,
+        admitted_custody_hash,
+        admitted_inputs_hash,
+        obs_header,
+        obs_apps,
+        obs_inputs_hash,
+        has_matching_target
+    )
+}
+
+public machine sa_admit_entry_checks_slices(
+    specs: @[|ec|::ConditionSpecHeader],
+    spec_inputs: @[|ec|::ObservationRef],
+    application: u64,
+    entry_machine: u64,
+    target_hash: u64,
+    address_model: |ec|::AddressModelSpec,
+    known_observations: @[|ec|::KnownObservation],
+    out_header: @mutable |ec|::ScalarEntryChecksHeader,
+    out_results: @mutable [|ec|::CapturedResultKey],
+    out_pending: @mutable [|ec|::EntryCheckHeader],
+    out_bound_inputs: @mutable [|ec|::EntryCheckInput]
+) -> u8 {
+    |ec|::admit_entry_checks_slices(
+        specs,
+        spec_inputs,
+        application,
+        entry_machine,
+        target_hash,
+        address_model,
+        known_observations,
+        out_header,
+        out_results,
+        out_pending,
+        out_bound_inputs
+    )
+}
+
+public machine sa_discharge_entry_checks_slices(
+    header: @|ec|::ScalarEntryChecksHeader,
+    pending: @mutable [|ec|::EntryCheckHeader],
+    bound_inputs: @mutable [|ec|::EntryCheckInput],
+    observed_results: @[|sa|::EntryResult]
+) -> u8 {
+    |ec|::discharge_entry_checks_slices(header, pending, bound_inputs, observed_results)
+}
+
+public machine sa_require_entry_checks_complete_slices(
+    header: @|ec|::ScalarEntryChecksHeader,
+    pending: @[|ec|::EntryCheckHeader]
+) -> u8 {
+    |ec|::require_entry_checks_complete_slices(header, pending)
+}
