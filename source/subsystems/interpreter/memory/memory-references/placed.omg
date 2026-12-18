@@ -122,6 +122,12 @@ public data PrivateEntryObservationResult [copy] {
     bytes: [u8; 32];
 }
 
+public data PrivateEntryObservationSliceResult [copy] {
+    ok: bool;
+    error_code: u8;
+    byte_length: u64;
+}
+
 public data ProjectPresentationResult [copy] {
     ok: bool;
     error_code: u8;
@@ -296,14 +302,14 @@ public machine authorize_ram_transfer(
     }
 }
 
-machine find_private_entry_loop(
-    entries: [PrivateEntryRecord; 4],
+machine find_private_entry_slice_loop(
+    entries: @[PrivateEntryRecord],
     entry_count: u64,
     entry_index: u64,
     recipe_id: u64,
     allocation_identity: u64
 ) -> bool
-    requires entry_count <= PLACED_MAX_PRIVATE_ENTRIES && entry_index <= entry_count
+    requires entry_count <= entries.length && entry_index <= entry_count
     terminates by entry_count - entry_index
 {
     transition (entry_index == entry_count) {
@@ -312,24 +318,24 @@ machine find_private_entry_loop(
             let candidate: PrivateEntryRecord = entries[entry_index];
             transition (candidate.recipe_id == recipe_id && candidate.allocation_identity == allocation_identity) {
                 true -> true,
-                false -> find_private_entry_loop(entries, entry_count, entry_index + 1u64, recipe_id, allocation_identity)
+                false -> find_private_entry_slice_loop(entries, entry_count, entry_index + 1u64, recipe_id, allocation_identity)
             }
         }
     }
 }
 
-// Mirrors `validate_access_backing`.
-public machine validate_access_backing(
+// Mirrors `validate_access_backing` over caller slices.
+public machine validate_access_backing_slice(
     captured: AccessReference,
     provider_descriptor_matches: bool,
     provider_descriptor_is_live: bool,
     frame_machine_id: u64,
     frame_allocation_matches: bool,
     execution_result_is_none: bool,
-    private_entries: [PrivateEntryRecord; 4],
+    private_entries: @[PrivateEntryRecord],
     private_entry_count: u64
 ) -> u8
-    requires private_entry_count <= PLACED_MAX_PRIVATE_ENTRIES
+    requires private_entry_count <= private_entries.length
 {
     transition (captured.storage_kind == ACCESS_STORAGE_RESIDENT || captured.storage_kind == ACCESS_STORAGE_EXTERNAL) {
         true -> {
@@ -353,7 +359,7 @@ public machine validate_access_backing(
                             transition (captured.ram_home_kind != RAM_HOME_PRIVATE_ENTRY || !execution_result_is_none) {
                                 true -> PLACED_ERR_MALFORMED,
                                 false -> {
-                                    transition (find_private_entry_loop(
+                                    transition (find_private_entry_slice_loop(
                                             private_entries,
                                             private_entry_count,
                                             0u64,
@@ -371,6 +377,30 @@ public machine validate_access_backing(
             }
         }
     }
+}
+
+public machine validate_access_backing(
+    captured: AccessReference,
+    provider_descriptor_matches: bool,
+    provider_descriptor_is_live: bool,
+    frame_machine_id: u64,
+    frame_allocation_matches: bool,
+    execution_result_is_none: bool,
+    private_entries: [PrivateEntryRecord; 4],
+    private_entry_count: u64
+) -> u8
+    requires private_entry_count <= PLACED_MAX_PRIVATE_ENTRIES
+{
+    validate_access_backing_slice(
+        captured,
+        provider_descriptor_matches,
+        provider_descriptor_is_live,
+        frame_machine_id,
+        frame_allocation_matches,
+        execution_result_is_none,
+        @private_entries[..],
+        private_entry_count
+    )
 }
 
 // Mirrors `retain_returned_access_interpretation`.
@@ -396,13 +426,13 @@ public machine should_retain_returned_access(
     }
 }
 
-machine has_private_entry_identity_loop(
-    entries: [PrivateEntryRecord; 4],
+machine has_private_entry_identity_slice_loop(
+    entries: @[PrivateEntryRecord],
     entry_count: u64,
     entry_index: u64,
     allocation_identity: u64
 ) -> bool
-    requires entry_count <= PLACED_MAX_PRIVATE_ENTRIES && entry_index <= entry_count
+    requires entry_count <= entries.length && entry_index <= entry_count
     terminates by entry_count - entry_index
 {
     transition (entry_index == entry_count) {
@@ -410,13 +440,37 @@ machine has_private_entry_identity_loop(
         false -> {
             transition (entries[entry_index].allocation_identity == allocation_identity) {
                 true -> true,
-                false -> has_private_entry_identity_loop(entries, entry_count, entry_index + 1u64, allocation_identity)
+                false -> has_private_entry_identity_slice_loop(entries, entry_count, entry_index + 1u64, allocation_identity)
             }
         }
     }
 }
 
-// Mirrors `establish_private_entry_ram` validation per recipe.
+// Mirrors `establish_private_entry_ram` validation per recipe over caller slices.
+public machine validate_private_entry_ram_recipe_slice(
+    recipe_terminal_matches: bool,
+    recipe_machine_matches: bool,
+    establishment_found: bool,
+    referent_type: u64,
+    recipe_schema: u64,
+    referent_path_is_empty: bool,
+    referent_qualifications_empty: bool,
+    referent_identity: u64,
+    existing_entries: @[PrivateEntryRecord],
+    existing_entry_count: u64,
+    all_fields_scalar_and_unique: bool
+) -> u8
+    requires existing_entry_count <= existing_entries.length
+{
+    let valid_recipe: bool = recipe_terminal_matches && recipe_machine_matches && establishment_found && referent_type == recipe_schema && referent_path_is_empty
+        && referent_qualifications_empty && !has_private_entry_identity_slice_loop(existing_entries, existing_entry_count, 0u64, referent_identity)
+        && all_fields_scalar_and_unique;
+    transition (valid_recipe) {
+        true -> PLACED_ERR_OK,
+        false -> PLACED_ERR_MALFORMED
+    }
+}
+
 public machine validate_private_entry_ram_recipe(
     recipe_terminal_matches: bool,
     recipe_machine_matches: bool,
@@ -432,24 +486,47 @@ public machine validate_private_entry_ram_recipe(
 ) -> u8
     requires existing_entry_count <= PLACED_MAX_PRIVATE_ENTRIES
 {
-    let valid_recipe: bool = recipe_terminal_matches && recipe_machine_matches && establishment_found && referent_type == recipe_schema && referent_path_is_empty
-        && referent_qualifications_empty && !has_private_entry_identity_loop(existing_entries, existing_entry_count, 0u64, referent_identity)
-        && all_fields_scalar_and_unique;
-    transition (valid_recipe) {
-        true -> PLACED_ERR_OK,
-        false -> PLACED_ERR_MALFORMED
+    validate_private_entry_ram_recipe_slice(
+        recipe_terminal_matches,
+        recipe_machine_matches,
+        establishment_found,
+        referent_type,
+        recipe_schema,
+        referent_path_is_empty,
+        referent_qualifications_empty,
+        referent_identity,
+        @existing_entries[..],
+        existing_entry_count,
+        all_fields_scalar_and_unique
+    )
+}
+
+machine zero_bytes_slice_loop(
+    buffer: @mutable [u8],
+    count: u64,
+    idx: u64
+)
+    requires count <= buffer.length && idx <= count
+    terminates by count - idx
+{
+    transition (idx == count) {
+        true -> {},
+        false -> {
+            buffer[idx] = 0u8;
+            zero_bytes_slice_loop(buffer, count, idx + 1u64)
+        }
     }
 }
 
-machine write_le_field_bytes_loop(
-    buffer: @mutable [u8; 32],
+machine write_le_field_bytes_slice_loop(
+    buffer: @mutable [u8],
     byte_offset: u64,
     byte_width: u64,
     byte_index: u64,
     remaining_bits: u64
 ) -> bool
-    requires byte_offset <= PLACED_MAX_OBSERVATION_BYTES
-    requires byte_width <= PLACED_MAX_OBSERVATION_BYTES - byte_offset
+    requires byte_offset <= buffer.length
+    requires byte_width <= buffer.length - byte_offset
     requires byte_index <= byte_width
     terminates by byte_width - byte_index
 {
@@ -458,32 +535,77 @@ machine write_le_field_bytes_loop(
         false -> {
             let low_byte: u8 = (remaining_bits & 255u64) as u8;
             buffer[byte_offset + byte_index] = low_byte;
-            write_le_field_bytes_loop(buffer, byte_offset, byte_width, byte_index + 1u64, remaining_bits >> 8u64)
+            write_le_field_bytes_slice_loop(buffer, byte_offset, byte_width, byte_index + 1u64, remaining_bits >> 8u64)
         }
     }
 }
 
-machine observe_private_entry_fields_loop(
-    fields: [PrivateEntryScalarField; 8],
+machine observe_private_entry_fields_slice_loop(
+    fields: @[PrivateEntryScalarField],
     field_count: u64,
     field_index: u64,
     contents_byte_length: u64,
-    buffer: @mutable [u8; 32]
+    buffer: @mutable [u8]
 ) -> bool
-    requires field_count <= PLACED_MAX_RAM_FIELDS && field_index <= field_count
-    requires contents_byte_length <= PLACED_MAX_OBSERVATION_BYTES
+    requires field_count <= fields.length && field_index <= field_count
+    requires contents_byte_length <= buffer.length
     terminates by field_count - field_index
 {
     transition (field_index == field_count) {
         true -> true,
         false -> {
             let field: PrivateEntryScalarField = fields[field_index];
-            transition (field.byte_width == 0u64 || field.byte_width > 8u64 || field.byte_offset > contents_byte_length || field.byte_offset > PLACED_MAX_OBSERVATION_BYTES
-                    || field.byte_width > contents_byte_length - field.byte_offset || field.byte_width > PLACED_MAX_OBSERVATION_BYTES - field.byte_offset) {
+            transition (field.byte_width == 0u64 || field.byte_width > 8u64 || field.byte_offset > contents_byte_length || field.byte_width > contents_byte_length - field.byte_offset
+                    || field.byte_width > buffer.length - field.byte_offset) {
                 true -> false,
                 false -> {
-                    _ = write_le_field_bytes_loop(buffer, field.byte_offset, field.byte_width, 0u64, field.raw_bits);
-                    observe_private_entry_fields_loop(fields, field_count, field_index + 1u64, contents_byte_length, buffer)
+                    _ = write_le_field_bytes_slice_loop(buffer, field.byte_offset, field.byte_width, 0u64, field.raw_bits);
+                    observe_private_entry_fields_slice_loop(fields, field_count, field_index + 1u64, contents_byte_length, buffer)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `observe_private_entry_ram` normal-return gate and little-endian byte assembly into caller slices.
+public machine observe_private_entry_ram_bytes_into(
+    result_is_unit: bool,
+    call_stack_is_empty: bool,
+    contents_byte_length: u64,
+    fields: @[PrivateEntryScalarField],
+    field_count: u64,
+    out_buffer: @mutable [u8]
+) -> PrivateEntryObservationSliceResult
+    requires field_count <= fields.length
+{
+    transition (!result_is_unit || !call_stack_is_empty) {
+        true -> PrivateEntryObservationSliceResult {
+                ok: false,
+                error_code: PLACED_ERR_UNSUPPORTED_VARIANT,
+                byte_length: 0u64
+            },
+        false -> {
+            transition (contents_byte_length > out_buffer.length) {
+                true -> PrivateEntryObservationSliceResult {
+                        ok: false,
+                        error_code: PLACED_ERR_MALFORMED,
+                        byte_length: 0u64
+                    },
+                false -> {
+                    zero_bytes_slice_loop(out_buffer, contents_byte_length, 0u64);
+                    let fields_ok: bool = observe_private_entry_fields_slice_loop(fields, field_count, 0u64, contents_byte_length, out_buffer);
+                    transition (fields_ok) {
+                        true -> PrivateEntryObservationSliceResult {
+                                ok: true,
+                                error_code: PLACED_ERR_OK,
+                                byte_length: contents_byte_length
+                            },
+                        false -> PrivateEntryObservationSliceResult {
+                                ok: false,
+                                error_code: PLACED_ERR_MALFORMED,
+                                byte_length: 0u64
+                            }
+                    }
                 }
             }
         }
@@ -500,74 +622,20 @@ public machine observe_private_entry_ram_bytes(
 ) -> PrivateEntryObservationResult
     requires field_count <= PLACED_MAX_RAM_FIELDS
 {
-    mutable output_buffer: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    transition (!result_is_unit || !call_stack_is_empty) {
-        true -> PrivateEntryObservationResult {
-                ok: false,
-                error_code: PLACED_ERR_UNSUPPORTED_VARIANT,
-                byte_length: 0u64,
-                bytes: output_buffer
-            },
-        false -> {
-            transition (contents_byte_length > PLACED_MAX_OBSERVATION_BYTES) {
-                true -> PrivateEntryObservationResult {
-                        ok: false,
-                        error_code: PLACED_ERR_MALFORMED,
-                        byte_length: 0u64,
-                        bytes: output_buffer
-                    },
-                false -> {
-                    let fields_ok: bool = observe_private_entry_fields_loop(fields, field_count, 0u64, contents_byte_length, @mutable output_buffer);
-                    transition (fields_ok) {
-                        true -> PrivateEntryObservationResult {
-                                ok: true,
-                                error_code: PLACED_ERR_OK,
-                                byte_length: contents_byte_length,
-                                bytes: output_buffer
-                            },
-                        false -> PrivateEntryObservationResult {
-                                ok: false,
-                                error_code: PLACED_ERR_MALFORMED,
-                                byte_length: 0u64,
-                                bytes: output_buffer
-                            }
-                    }
-                }
-            }
-        }
+    mutable output_buffer: [u8; 32] = zero_value::<[u8; 32]>();
+    let res: PrivateEntryObservationSliceResult = observe_private_entry_ram_bytes_into(
+        result_is_unit,
+        call_stack_is_empty,
+        contents_byte_length,
+        @fields[..],
+        field_count,
+        @mutable output_buffer[..]
+    );
+    PrivateEntryObservationResult {
+        ok: res.ok,
+        error_code: res.error_code,
+        byte_length: res.byte_length,
+        bytes: output_buffer
     }
 }
 
@@ -646,14 +714,14 @@ public machine validate_establish_access_reference_result(
     }
 }
 
-machine find_slot_by_access_slot_loop(
-    slots: [AccessViewPlanSlot; 8],
+machine find_slot_by_access_slot_slice_loop(
+    slots: @[AccessViewPlanSlot],
     slot_count: u64,
     slot_index: u64,
     carrier: u64,
     access_slot: u32
 ) -> u64
-    requires slot_count <= PLACED_MAX_SLOTS && slot_index <= slot_count
+    requires slot_count <= slots.length && slot_index <= slot_count
     terminates by slot_count - slot_index
 {
     transition (slot_index == slot_count) {
@@ -662,20 +730,20 @@ machine find_slot_by_access_slot_loop(
             let slot: AccessViewPlanSlot = slots[slot_index];
             transition (slot.carrier == carrier && slot.access_slot == access_slot) {
                 true -> slot_index,
-                false -> find_slot_by_access_slot_loop(slots, slot_count, slot_index + 1u64, carrier, access_slot)
+                false -> find_slot_by_access_slot_slice_loop(slots, slot_count, slot_index + 1u64, carrier, access_slot)
             }
         }
     }
 }
 
-machine find_slot_by_view_field_loop(
-    slots: [AccessViewPlanSlot; 8],
+machine find_slot_by_view_field_slice_loop(
+    slots: @[AccessViewPlanSlot],
     slot_count: u64,
     slot_index: u64,
     carrier: u64,
     view_field: u64
 ) -> u64
-    requires slot_count <= PLACED_MAX_SLOTS && slot_index <= slot_count
+    requires slot_count <= slots.length && slot_index <= slot_count
     terminates by slot_count - slot_index
 {
     transition (slot_index == slot_count) {
@@ -684,19 +752,19 @@ machine find_slot_by_view_field_loop(
             let slot: AccessViewPlanSlot = slots[slot_index];
             transition (slot.carrier == carrier && slot.view_field == view_field) {
                 true -> slot_index,
-                false -> find_slot_by_view_field_loop(slots, slot_count, slot_index + 1u64, carrier, view_field)
+                false -> find_slot_by_view_field_slice_loop(slots, slot_count, slot_index + 1u64, carrier, view_field)
             }
         }
     }
 }
 
-machine append_projection_segments_loop(
+machine append_projection_segments_slice_loop(
     reference: AccessReference,
-    relative_segments: [|capture|::PathSegmentEntry; 4],
+    relative_segments: @[|capture|::PathSegmentEntry],
     relative_start: u64,
     relative_end: u64
 ) -> AccessReference
-    requires relative_start <= relative_end && relative_end <= PLACED_MAX_PROJECTION
+    requires relative_start <= relative_end && relative_end <= relative_segments.length
     terminates by relative_end - relative_start
 {
     transition (relative_start == relative_end) {
@@ -708,26 +776,26 @@ machine append_projection_segments_loop(
                 true -> {
                     next_reference.projection_0 = next_value;
                     next_reference.projection_length = 1u64;
-                    append_projection_segments_loop(next_reference, relative_segments, relative_start + 1u64, relative_end)
+                    append_projection_segments_slice_loop(next_reference, relative_segments, relative_start + 1u64, relative_end)
                 },
                 false -> {
                     transition (next_reference.projection_length == 1u64) {
                         true -> {
                             next_reference.projection_1 = next_value;
                             next_reference.projection_length = 2u64;
-                            append_projection_segments_loop(next_reference, relative_segments, relative_start + 1u64, relative_end)
+                            append_projection_segments_slice_loop(next_reference, relative_segments, relative_start + 1u64, relative_end)
                         },
                         false -> {
                             transition (next_reference.projection_length == 2u64) {
                                 true -> {
                                     next_reference.projection_2 = next_value;
                                     next_reference.projection_length = 3u64;
-                                    append_projection_segments_loop(next_reference, relative_segments, relative_start + 1u64, relative_end)
+                                    append_projection_segments_slice_loop(next_reference, relative_segments, relative_start + 1u64, relative_end)
                                 },
                                 false -> {
                                     next_reference.projection_3 = next_value;
                                     next_reference.projection_length = 4u64;
-                                    append_projection_segments_loop(next_reference, relative_segments, relative_start + 1u64, relative_end)
+                                    append_projection_segments_slice_loop(next_reference, relative_segments, relative_start + 1u64, relative_end)
                                 }
                             }
                         }
@@ -738,20 +806,20 @@ machine append_projection_segments_loop(
     }
 }
 
-// Mirrors `project_access_presentation`.
-public machine project_access_presentation(
+// Mirrors `project_access_presentation` over caller slices.
+public machine project_access_presentation_slice(
     captured: AccessReference,
     backing_valid: bool,
-    slots: [AccessViewPlanSlot; 8],
+    slots: @[AccessViewPlanSlot],
     slot_count: u64,
-    prefix: [|capture|::PathSegmentEntry; 4],
+    prefix: @[|capture|::PathSegmentEntry],
     prefix_length: u64,
     presentation_type: u64,
     presentation_identity: u64,
     resolved_tip_matches_presentation: bool
 ) -> ProjectPresentationResult
-    requires slot_count <= PLACED_MAX_SLOTS
-    requires prefix_length <= PLACED_MAX_PROJECTION
+    requires slot_count <= slots.length
+    requires prefix_length <= prefix.length
 {
     transition (!backing_valid) {
         true -> ProjectPresentationResult {
@@ -769,10 +837,10 @@ public machine project_access_presentation(
                 },
                 false -> {
                     let slot_index: u64 = match captured.has_selected_field {
-                        true -> find_slot_by_access_slot_loop(slots, slot_count, 0u64, captured.carrier, captured.selected_field),
+                        true -> find_slot_by_access_slot_slice_loop(slots, slot_count, 0u64, captured.carrier, captured.selected_field),
                         false ->
                             match prefix[0u64].kind == |capture|::PATH_SEGMENT_FIELD {
-                                true -> find_slot_by_view_field_loop(slots, slot_count, 0u64, captured.carrier, prefix[0u64].value),
+                                true -> find_slot_by_view_field_slice_loop(slots, slot_count, 0u64, captured.carrier, prefix[0u64].value),
                                 false -> slot_count
                             }
                     };
@@ -788,7 +856,7 @@ public machine project_access_presentation(
                             },
                         false -> {
                             let relative_count: u64 = prefix_length - relative_start;
-                            transition (captured.projection_length > PLACED_MAX_PROJECTION - relative_count) {
+                            transition (relative_count > PLACED_MAX_PROJECTION || captured.projection_length > PLACED_MAX_PROJECTION - relative_count) {
                                 true -> ProjectPresentationResult {
                                         ok: false,
                                         error_code: PLACED_ERR_MALFORMED,
@@ -796,7 +864,7 @@ public machine project_access_presentation(
                                     },
                                 false -> {
                                     let matched_slot: AccessViewPlanSlot = slots[slot_index];
-                                    mutable extended: AccessReference = append_projection_segments_loop(captured, prefix, relative_start, prefix_length);
+                                    mutable extended: AccessReference = append_projection_segments_slice_loop(captured, prefix, relative_start, prefix_length);
                                     extended.has_selected_field = true;
                                     extended.selected_field = matched_slot.access_slot;
                                     extended.presentation_type = presentation_type;
@@ -812,34 +880,61 @@ public machine project_access_presentation(
     }
 }
 
-machine count_boundary_slot_matches_loop(
+public machine project_access_presentation(
+    captured: AccessReference,
+    backing_valid: bool,
     slots: [AccessViewPlanSlot; 8],
+    slot_count: u64,
+    prefix: [|capture|::PathSegmentEntry; 4],
+    prefix_length: u64,
+    presentation_type: u64,
+    presentation_identity: u64,
+    resolved_tip_matches_presentation: bool
+) -> ProjectPresentationResult
+    requires slot_count <= PLACED_MAX_SLOTS
+    requires prefix_length <= PLACED_MAX_PROJECTION
+{
+    project_access_presentation_slice(
+        captured,
+        backing_valid,
+        @slots[..],
+        slot_count,
+        @prefix[..],
+        prefix_length,
+        presentation_type,
+        presentation_identity,
+        resolved_tip_matches_presentation
+    )
+}
+
+machine count_boundary_slot_matches_slice_loop(
+    slots: @[AccessViewPlanSlot],
     slot_count: u64,
     slot_index: u64,
     boundary_id: u64,
     match_count: u64
 ) -> u64
-    requires slot_count <= PLACED_MAX_SLOTS && slot_index <= slot_count && match_count <= slot_index
+    requires slot_count <= slots.length && slot_index <= slot_count && match_count <= 2u64
     terminates by slot_count - slot_index
 {
-    transition (slot_index == slot_count) {
+    transition (slot_index == slot_count || match_count >= 2u64) {
         true -> match_count,
         false -> {
             transition (slots[slot_index].boundary_id == boundary_id) {
-                true -> count_boundary_slot_matches_loop(slots, slot_count, slot_index + 1u64, boundary_id, match_count + 1u64),
-                false -> count_boundary_slot_matches_loop(slots, slot_count, slot_index + 1u64, boundary_id, match_count)
+                true -> count_boundary_slot_matches_slice_loop(slots, slot_count, slot_index + 1u64, boundary_id, match_count + 1u64),
+                false -> count_boundary_slot_matches_slice_loop(slots, slot_count, slot_index + 1u64, boundary_id, match_count)
             }
         }
     }
 }
 
-machine first_boundary_slot_match_loop(
-    slots: [AccessViewPlanSlot; 8],
+machine first_boundary_slot_match_slice_loop(
+    slots: @[AccessViewPlanSlot],
     slot_count: u64,
     slot_index: u64,
     boundary_id: u64
 ) -> u64
-    requires slot_count <= PLACED_MAX_SLOTS && slot_index <= slot_count
+    requires slot_count <= slots.length && slot_index <= slot_count
     terminates by slot_count - slot_index
 {
     transition (slot_index == slot_count) {
@@ -847,7 +942,27 @@ machine first_boundary_slot_match_loop(
         false -> {
             transition (slots[slot_index].boundary_id == boundary_id) {
                 true -> slot_index,
-                false -> first_boundary_slot_match_loop(slots, slot_count, slot_index + 1u64, boundary_id)
+                false -> first_boundary_slot_match_slice_loop(slots, slot_count, slot_index + 1u64, boundary_id)
+            }
+        }
+    }
+}
+
+public machine find_ram_field_by_slot_slice(
+    ram_fields: @[AccessRamFieldRow],
+    ram_field_count: u64,
+    field_index: u64,
+    access_slot: u32
+) -> u64
+    requires ram_field_count <= ram_fields.length && field_index <= ram_field_count
+    terminates by ram_field_count - field_index
+{
+    transition (field_index == ram_field_count) {
+        true -> ram_field_count,
+        false -> {
+            transition (ram_fields[field_index].access_slot == access_slot) {
+                true -> field_index,
+                false -> find_ram_field_by_slot_slice(ram_fields, ram_field_count, field_index + 1u64, access_slot)
             }
         }
     }
@@ -860,22 +975,13 @@ public machine find_ram_field_by_slot(
     access_slot: u32
 ) -> u64
     requires ram_field_count <= PLACED_MAX_RAM_FIELDS && field_index <= ram_field_count
-    terminates by ram_field_count - field_index
 {
-    transition (field_index == ram_field_count) {
-        true -> ram_field_count,
-        false -> {
-            transition (ram_fields[field_index].access_slot == access_slot) {
-                true -> field_index,
-                false -> find_ram_field_by_slot(ram_fields, ram_field_count, field_index + 1u64, access_slot)
-            }
-        }
-    }
+    find_ram_field_by_slot_slice(@ram_fields[..], ram_field_count, field_index, access_slot)
 }
 
-// Mirrors `execute_access_boundary` lookup, validation, and dispatch routing.
-public machine dispatch_access_boundary(
-    slots: [AccessViewPlanSlot; 8],
+// Mirrors `execute_access_boundary` lookup, validation, and dispatch routing over caller slices.
+public machine dispatch_access_boundary_slice(
+    slots: @[AccessViewPlanSlot],
     slot_count: u64,
     boundary_id: u64,
     structural_argument_count: u64,
@@ -889,13 +995,13 @@ public machine dispatch_access_boundary(
     presentation_type: u64,
     has_first_parameter: bool,
     first_parameter_type: u64,
-    ram_fields: [AccessRamFieldRow; 8],
+    ram_fields: @[AccessRamFieldRow],
     ram_field_count: u64
 ) -> AccessBoundaryDispatchResult
-    requires slot_count <= PLACED_MAX_SLOTS
-    requires ram_field_count <= PLACED_MAX_RAM_FIELDS
+    requires slot_count <= slots.length
+    requires ram_field_count <= ram_fields.length
 {
-    let match_count: u64 = count_boundary_slot_matches_loop(slots, slot_count, 0u64, boundary_id, 0u64);
+    let match_count: u64 = count_boundary_slot_matches_slice_loop(slots, slot_count, 0u64, boundary_id, 0u64);
     transition (match_count == 0u64) {
         true ->
             AccessBoundaryDispatchResult {
@@ -920,7 +1026,7 @@ public machine dispatch_access_boundary(
                         structural_value_type: 0u64
                     },
                 false -> {
-                    let slot_index: u64 = first_boundary_slot_match_loop(slots, slot_count, 0u64, boundary_id);
+                    let slot_index: u64 = first_boundary_slot_match_slice_loop(slots, slot_count, 0u64, boundary_id);
                     transition (slot_index >= slot_count) {
                         true ->
                             AccessBoundaryDispatchResult {
@@ -1005,14 +1111,14 @@ public machine dispatch_access_boundary(
                                                         },
                                                         false -> {
                                                             let ram_field_index: u64 = match captured.storage_kind == ACCESS_STORAGE_RAM {
-                                                                true -> find_ram_field_by_slot(ram_fields, ram_field_count, 0u64, slot.access_slot),
+                                                                true -> find_ram_field_by_slot_slice(ram_fields, ram_field_count, 0u64, slot.access_slot),
                                                                 false -> ram_field_count
                                                             };
-                                                            let is_structural_ram: bool = match ram_field_index < ram_field_count && ram_field_index < PLACED_MAX_RAM_FIELDS {
+                                                            let is_structural_ram: bool = match ram_field_index < ram_field_count {
                                                                 true -> ram_fields[ram_field_index].codec_is_structural,
                                                                 false -> false
                                                             };
-                                                            let matched_structural_type: u64 = match ram_field_index < ram_field_count && ram_field_index < PLACED_MAX_RAM_FIELDS {
+                                                            let matched_structural_type: u64 = match ram_field_index < ram_field_count {
                                                                 true -> ram_fields[ram_field_index].structural_value_type,
                                                                 false -> 0u64
                                                             };
@@ -1080,4 +1186,45 @@ public machine dispatch_access_boundary(
             }
         }
     }
+}
+
+public machine dispatch_access_boundary(
+    slots: [AccessViewPlanSlot; 8],
+    slot_count: u64,
+    boundary_id: u64,
+    structural_argument_count: u64,
+    scalar_argument_count: u64,
+    has_structural_result: bool,
+    completion_receipt_count: u64,
+    has_captured_reference: bool,
+    captured: AccessReference,
+    backing_valid: bool,
+    first_argument_access: u8,
+    presentation_type: u64,
+    has_first_parameter: bool,
+    first_parameter_type: u64,
+    ram_fields: [AccessRamFieldRow; 8],
+    ram_field_count: u64
+) -> AccessBoundaryDispatchResult
+    requires slot_count <= PLACED_MAX_SLOTS
+    requires ram_field_count <= PLACED_MAX_RAM_FIELDS
+{
+    dispatch_access_boundary_slice(
+        @slots[..],
+        slot_count,
+        boundary_id,
+        structural_argument_count,
+        scalar_argument_count,
+        has_structural_result,
+        completion_receipt_count,
+        has_captured_reference,
+        captured,
+        backing_valid,
+        first_argument_access,
+        presentation_type,
+        has_first_parameter,
+        first_parameter_type,
+        @ram_fields[..],
+        ram_field_count
+    )
 }

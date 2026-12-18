@@ -180,3 +180,152 @@ public machine mref_plan_placed_transfer_custody_slice(
         remaining_claims_out
     )
 }
+
+public machine mref_contains_sorted_qualification_slice(
+    projected: @[|cap|::PathQualificationRow],
+    count: u64,
+    target: @|cap|::PathQualificationRow
+) -> bool
+    requires count <= projected.length
+{
+    |cap|::contains_sorted_qualification_slice(projected, count, target)
+}
+
+public machine mref_lookup_structural_domain_slice(
+    domains: @[|cap|::StructuralDomainRecord],
+    count: u64,
+    domain_identity: u64
+) -> |cap|::DomainLookupResult
+    requires count <= domains.length
+{
+    |cap|::lookup_structural_domain_slice(domains, count, domain_identity)
+}
+
+public machine mref_validate_captured_reference_contract_slice(
+    source_access: u8,
+    reference_access: u8,
+    requested_rows: @[|cap|::PathQualificationRow],
+    requested_count: u64,
+    required_rows: @[|cap|::PathQualificationRow],
+    required_count: u64,
+    observed_rows: @[|cap|::PathQualificationRow],
+    observed_carrier_matches: @[bool],
+    observed_count: u64,
+    domains: @[|cap|::StructuralDomainRecord],
+    domain_count: u64,
+    has_aggregate_view: bool,
+    field_compatible: bool,
+    source_compatible: bool
+) -> |cap|::CaptureContractCheck
+    requires requested_count <= requested_rows.length
+    requires required_count <= required_rows.length
+    requires observed_count <= observed_rows.length && observed_count <= observed_carrier_matches.length
+    requires domain_count <= domains.length
+{
+    |cap|::validate_captured_reference_contract_slice(
+        source_access,
+        reference_access,
+        requested_rows,
+        requested_count,
+        required_rows,
+        required_count,
+        observed_rows,
+        observed_carrier_matches,
+        observed_count,
+        domains,
+        domain_count,
+        has_aggregate_view,
+        field_compatible,
+        source_compatible
+    )
+}
+
+public machine mref_observe_private_entry_ram_bytes_into(
+    result_is_unit: bool,
+    call_stack_is_empty: bool,
+    contents_byte_length: u64,
+    fields: @[|pl|::PrivateEntryScalarField],
+    field_count: u64,
+    out_buffer: @mutable [u8]
+) -> |pl|::PrivateEntryObservationSliceResult
+    requires field_count <= fields.length
+{
+    |pl|::observe_private_entry_ram_bytes_into(result_is_unit, call_stack_is_empty, contents_byte_length, fields, field_count, out_buffer)
+}
+
+public machine mref_dispatch_access_boundary_slice(
+    slots: @[|pl|::AccessViewPlanSlot],
+    slot_count: u64,
+    boundary_id: u64,
+    structural_argument_count: u64,
+    scalar_argument_count: u64,
+    has_structural_result: bool,
+    completion_receipt_count: u64,
+    has_captured_reference: bool,
+    captured: |pl|::AccessReference,
+    backing_valid: bool,
+    first_argument_access: u8,
+    presentation_type: u64,
+    has_first_parameter: bool,
+    first_parameter_type: u64,
+    ram_fields: @[|pl|::AccessRamFieldRow],
+    ram_field_count: u64
+) -> |pl|::AccessBoundaryDispatchResult
+    requires slot_count <= slots.length
+    requires ram_field_count <= ram_fields.length
+{
+    |pl|::dispatch_access_boundary_slice(
+        slots,
+        slot_count,
+        boundary_id,
+        structural_argument_count,
+        scalar_argument_count,
+        has_structural_result,
+        completion_receipt_count,
+        has_captured_reference,
+        captured,
+        backing_valid,
+        first_argument_access,
+        presentation_type,
+        has_first_parameter,
+        first_parameter_type,
+        ram_fields,
+        ram_field_count
+    )
+}
+
+public machine mref_captured_byte_owner_binding_at_slice(
+    rows: @[|proj|::CapturedByteOwnerRow],
+    row_count: u64,
+    target_identity: u64,
+    target_structural_type: u64,
+    target_path_length: u64,
+    target_segment_0: u64,
+    target_segment_1: u64,
+    target_segment_2: u64,
+    target_segment_3: u64
+) -> |proj|::ByteOwnerLookupResult
+    requires row_count <= rows.length
+{
+    |proj|::captured_byte_owner_binding_at_slice(
+        rows,
+        row_count,
+        target_identity,
+        target_structural_type,
+        target_path_length,
+        target_segment_0,
+        target_segment_1,
+        target_segment_2,
+        target_segment_3
+    )
+}
+
+public machine mref_find_projection_boundary_slice(
+    path: @[|cap|::PathSegmentEntry],
+    prefix_is_element_view: @[bool],
+    path_length: u64
+) -> |proj|::BoundaryScanResult
+    requires path_length <= path.length && path_length <= prefix_is_element_view.length
+{
+    |proj|::find_projection_boundary_slice(path, prefix_is_element_view, path_length)
+}
