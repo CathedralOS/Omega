@@ -622,7 +622,7 @@ machine check_calls(
 {
     transition {
         operation_index == caller.body.operation_count ->
-            |inputs|::complete(@origins) && |scalar|::proves_normal_bound(bytes, @caller.body, @summary.blocks, caller_params, @caller_ops[..]),
+            |inputs|::complete(@origins) && |scalar|::proves_normal_bound(bytes, @caller.body, @summary.blocks, caller_params, @caller_ops[..], arguments),
         operation_index >= caller_ops.length -> false,
         // The native reader checks record operations against their places
         // and trapping operations against the caller's Trap route.

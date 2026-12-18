@@ -1,3 +1,4 @@
+use codecs/machines/scalar_intervals.omg as ranges;
 use codecs/sections/structure/structural_catalog.omg as catalog;
 use codecs/sections/structure/layout_catalog.omg as layout;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
@@ -2655,6 +2656,78 @@ public machine test_call_compares_all_structural_result_fields_in_declaration_or
     callee.record_result.count = 2;
     ops[0].record_result.first = 63;
     require_true(!|body|::call_at("", caller, callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
+}
+
+public machine test_normal_bound_uses_only_the_guard_reaching_each_return()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    let word: |body|::ScalarType = |body|::unsigned_type(32);
+    let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
+    let literal: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, ty: word, lo: 10, hi: 10 };
+    let ops: [|body|::ScalarOperation; 2] = [
+        |body|::ScalarOperation {
+            id: 1,
+            kind: |body|::INTEGER_CONSTANT,
+            constant: 10,
+            result_interval: literal,
+            result: |body|::ScalarValue { id: 3, scalar_type: word },
+            ..
+        },
+        |body|::ScalarOperation {
+            id: 2,
+            kind: |body|::INTEGER_LESS_THAN,
+            left: 1,
+            right: 3,
+            result: |body|::ScalarValue { id: 4, scalar_type: |body|::boolean_type() },
+            ..
+        }
+    ];
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 4;
+    // Use an offset within a linked module, with block IDs local to this body.
+    table.rows[1] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 2,
+        exit: |body|::ScalarExit::Conditional {
+            condition: 4,
+            when_true: |body|::ScalarSuccessor { edge: 1, target: 2, .. },
+            when_false: |body|::ScalarSuccessor { edge: 2, target: 3, .. }
+        },
+        ..
+    };
+    table.rows[2] = |body|::ScalarBlock {
+        id: 2,
+        first_op: 2,
+        exit: |body|::ScalarExit::Return { edge: 3, value: 3 },
+        ..
+    };
+    table.rows[3] = |body|::ScalarBlock {
+        id: 3,
+        first_op: 2,
+        exit: |body|::ScalarExit::Return { edge: 4, value: 1 },
+        ..
+    };
+    mutable required: |ranges|::ScalarInterval = |ranges|::full_range(word);
+    required.lo = 10;
+    let row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        entry_block: 1,
+        first_block: 1,
+        block_count: 3,
+        parameter_count: 1,
+        operation_count: 2,
+        result: |body|::ScalarValue { id: 2, scalar_type: word },
+        result_bound: |body|::ResultBound { present: true, count: 1, range: required },
+        ..
+    };
+    mutable bytes_in: [u8; 0];
+    mutable args: [u64; 0];
+    require_true(|body|::proves_normal_bound(@bytes_in[..], @row, @table, @params[..], @ops[..], @args[..]));
+    table.rows[2].exit = |body|::ScalarExit::Return { edge: 3, value: 1 };
+    require_true(!|body|::proves_normal_bound(@bytes_in[..], @row, @table, @params[..], @ops[..], @args[..]));
+    table.rows[2].exit = |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 3, target: 3,.. } };
+    require_true(!|body|::proves_normal_bound(@bytes_in[..], @row, @table, @params[..], @ops[..], @args[..]));
 }
 
 // The two canonical requirements from unsigned_64bit_bitwise_and_mask_bound
