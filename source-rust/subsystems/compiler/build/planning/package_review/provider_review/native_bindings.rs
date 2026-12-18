@@ -439,7 +439,6 @@ fn build_native_service_method_and_calling(
         ))
     };
     if !trait_def.type_parameters.is_empty()
-        || !signature.lifetime_parameters.is_empty()
         || !calling_app.signature.callback_layout_rows.is_empty()
     {
         return Err(incomplete());

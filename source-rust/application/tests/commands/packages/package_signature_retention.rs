@@ -530,3 +530,65 @@ ensures match result {
         "{diagnostic}"
     );
 }
+
+#[test]
+fn retains_native_calling_plan_with_requirement_lifetime_parameters() {
+    let build = r#"use main.omg as app;
+use {omega}/language/core/process/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "lifetime_native_plan" };
+    Build::bind_native::<|app|::Memory::fill>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "memset",
+                version: "GLIBC_2.2.5",
+            },
+        },
+    );
+}
+"#;
+    let positive = project::stage(
+        "pkgrev-native-lifetime-plan-pos",
+        &[
+            ("build.omg", build),
+            (
+                "main.omg",
+                r#"public data Cell {
+    value: u64;
+}
+
+public boundary trait Memory {
+    machine fill<'source>(value: @'source mutable Cell, byte: i32, count: u64) -> @'source mutable Cell
+    reaches none
+    requires count == 8;
+}
+
+public machine touch(cell: @mutable Cell) -> u64 reaches Memory {
+    let updated: @mutable Cell = Memory::fill(cell, 0, 8);
+    updated.value
+}
+"#,
+            ),
+        ],
+    );
+    let update = [
+        "packages",
+        "update",
+        "--offline",
+        "--target",
+        "linux_x86_64",
+        "--dangerously-accept-all",
+    ];
+    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
+    assert!(accepted, "{diagnostic}");
+    let lock = std::fs::read_to_string(positive.path().join("omega.lock")).unwrap();
+    assert!(
+        lock.contains("field requirement_lifetime_parameter_count {\n          u32 1")
+            || lock.contains("field requirement_lifetime_parameter_count {\n            u32 1"),
+        "expected retained requirement_lifetime_parameter_count in lock:\n{lock}"
+    );
+}

@@ -674,7 +674,6 @@ pub(super) fn project(
     // Fail closed on any inventory category that this side-table policy projection
     // does not yet emit into `PackagePolicyBaseline`, so nothing silently drops out.
     let unsupported = [
-        (!review.admitted_paths.is_empty(), "Unsafe dependency paths"),
         (
             !bindings.unused_generic_imports.is_empty(),
             "unused generic native binding declarations",
@@ -941,6 +940,12 @@ pub(super) fn project(
             }
         }
     }
+    super::authority_review::unsafe_authority::attach_admitted_paths(
+        module,
+        package,
+        &review.admitted_paths,
+        &mut unsafe_uses,
+    )?;
     unsafe_uses.sort_by(|left, right| left.callable.cmp(&right.callable));
     Ok((
         policy,
