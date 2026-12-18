@@ -244,7 +244,7 @@ machine find_mount_bounded_slice(
                                                                 false -> {
                                                                     transition last_idx == 1u64 {
                                                                         true -> FindMountResult { found: false, index: 1u64 },
-                                                                        false -> bsearch(entries, pool, key, 1u64, last_idx, 64u64)
+                                                                        false -> bsearch(entries, pool, key, 1u64, last_idx - 1u64)
                                                                     }
                                                                 }
                                                             }
@@ -266,29 +266,35 @@ machine find_mount_bounded_slice(
         pool: @[u8],
         key: @[u8],
         lo: u64,
-        hi: u64,
-        fuel: u64
+        span: u64
     ) -> FindMountResult
-        requires lo <= hi && hi <= entries.length
+        requires lo <= entries.length && span <= entries.length - lo
         reaches none
-        terminates by fuel
+        terminates by span
     {
-        transition fuel > 0u64 && lo < hi {
+        transition span > 0u64 {
             false -> FindMountResult { found: false, index: lo },
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                let e: MountEntry = entries[mid];
-                match e.guest_start <= pool.length && e.guest_len <= pool.length - e.guest_start {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < entries.length - lo {
                     false -> FindMountResult { found: false, index: lo },
                     true -> {
-                        let c: i8 = cmp_bytes(@pool[e.guest_start..e.guest_start + e.guest_len], key);
-                        match c == 0i8 {
-                            true -> FindMountResult { found: true, index: mid },
-                            false ->
-                                match c < 0i8 {
-                                    true -> bsearch(entries, pool, key, mid + 1u64, hi, fuel - 1u64),
-                                    false -> bsearch(entries, pool, key, lo, mid, fuel - 1u64)
+                        let mid: u64 = lo + half;
+                        let e: MountEntry = entries[mid];
+                        match e.guest_start <= pool.length && e.guest_len <= pool.length - e.guest_start {
+                            false -> FindMountResult { found: false, index: lo },
+                            true -> {
+                                let c: i8 = cmp_bytes(@pool[e.guest_start..e.guest_start + e.guest_len], key);
+                                match c == 0i8 {
+                                    true -> FindMountResult { found: true, index: mid },
+                                    false ->
+                                        match c < 0i8 {
+                                            true -> bsearch(entries, pool, key, mid + 1u64, span_m1 - half),
+                                            false -> bsearch(entries, pool, key, lo, half)
+                                        }
                                 }
+                            }
                         }
                     }
                 }
