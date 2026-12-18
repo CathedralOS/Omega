@@ -415,3 +415,46 @@ public machine test_unbounded_widths_and_exact_pow2_and_deep_offset_dag()
     );
     assert_true(!iso_dag.found);
 }
+
+machine fill_u8_loop(
+    buf: @mutable [u8],
+    idx: u64,
+    fill_value: u8
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = fill_value;
+            fill_u8_loop(buf, idx + 1u64, fill_value)
+        }
+    }
+}
+
+public machine test_wrapping_guard_chain_stays_direct_and_linear()
+    satisfies ArithmeticTests::run
+    crashes? Trap
+{
+    // Positive (#22942): wrapping ops force GUARD_PROOF_MODE_DIRECT_ONLY (zero case-splitting).
+    assert_true(|rg|::affine_wrapping_guard_mode(|rg|::OP_WRAP_ADD) == |rg|::GUARD_PROOF_MODE_DIRECT_ONLY);
+    assert_true(|rg|::affine_wrapping_guard_mode(|rg|::OP_WRAP_SUB) == |rg|::GUARD_PROOF_MODE_DIRECT_ONLY);
+    assert_true(!|rg|::wrapping_guard_allows_case_split(|rg|::OP_WRAP_ADD));
+    assert_true(|rg|::wrapping_guard_allows_case_split(|rg|::OP_EXACT_DIV));
+
+    // 115-diamond sequential wrapping chain finishes in exactly 115 direct checks with 0 splits.
+    mutable chain_ops: [u8; 115];
+    fill_u8_loop(@mutable chain_ops[..], 0u64, |rg|::OP_WRAP_ADD);
+    mutable all_direct_ok: [bool; 115];
+    dirty_bool_loop(@mutable all_direct_ok[..], 0u64);
+    let chain_ok: |rg|::WrappingChainStepResult = |rg|::propagate_wrapping_chain_direct(@chain_ops[..], @all_direct_ok[..], 115u64);
+    assert_true(chain_ok.proved_bounded && chain_ok.direct_checks == 115u64 && chain_ok.disjunction_splits == 0u64);
+
+    // Negative twin: unprovable wrapping guard fails closed without case-splitting.
+    mutable some_unprovable: [bool; 115];
+    dirty_bool_loop(@mutable some_unprovable[..], 0u64);
+    some_unprovable[60u64] = false;
+    let chain_fail: |rg|::WrappingChainStepResult = |rg|::propagate_wrapping_chain_direct(@chain_ops[..], @some_unprovable[..], 115u64);
+    assert_true(!chain_fail.proved_bounded && chain_fail.direct_checks == 115u64 && chain_fail.disjunction_splits == 0u64);
+}

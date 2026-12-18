@@ -1810,3 +1810,205 @@ public machine test_establish_element_view_byte_predicate_admission()
     );
     assert_true(fail_res.status == |byte_views_and_predicates|::VIEW_STATUS_UNPROVED);
 }
+
+public machine test_padded_byte_view_recast_and_nested_packed_coverage()
+    satisfies ByteViewsAndPredicatesTests::run
+    crashes? Trap
+{
+    // Node 0: u8 scalar (1 byte, readable)
+    // Node 1: u32 scalar (4 bytes, readable)
+    // Node 2: tight CLayout { a: u8 @0, b: u8 @1 } (2 bytes) -> ADMIT
+    // Node 3: padded CLayout { a: u8 @0, /* pad 1..4 */, b: u32 @4 } (8 bytes) -> REFUSE
+    // Node 4: inner PackedLe (5 bytes = 40 bits: 8-bit @0 + 32-bit @8) -> ADMIT
+    // Node 5: [PackedLe; 3] fixed array (15 bytes) -> ADMIT
+    // Node 6: outer PackedLe { head: u8 @0 (8b), nested: inner @1 (40b), arr: [inner; 3] @6 (120b) } (21 bytes) -> ADMIT
+    // Node 7: gapped fragmented PackedLe (6 bytes = 48 bits, only 40 bits covered) -> REFUSE
+    let nodes: [|byte_views_and_predicates|::RecastStructuralNode; 8] = [
+        |byte_views_and_predicates|::RecastStructuralNode {
+            kind: |byte_views_and_predicates|::RECAST_STRUCT_SCALAR,
+            byte_size: 1u64,
+            readable_scalar: true,
+            field_start: 0u64,
+            field_count: 0u64,
+            element_type_index: 0u64,
+            array_length: 0u64
+        },
+        |byte_views_and_predicates|::RecastStructuralNode {
+            kind: |byte_views_and_predicates|::RECAST_STRUCT_SCALAR,
+            byte_size: 4u64,
+            readable_scalar: true,
+            field_start: 0u64,
+            field_count: 0u64,
+            element_type_index: 0u64,
+            array_length: 0u64
+        },
+        |byte_views_and_predicates|::RecastStructuralNode {
+            kind: |byte_views_and_predicates|::RECAST_STRUCT_RECORD,
+            byte_size: 2u64,
+            readable_scalar: false,
+            field_start: 0u64,
+            field_count: 2u64,
+            element_type_index: 0u64,
+            array_length: 0u64
+        },
+        |byte_views_and_predicates|::RecastStructuralNode {
+            kind: |byte_views_and_predicates|::RECAST_STRUCT_RECORD,
+            byte_size: 8u64,
+            readable_scalar: false,
+            field_start: 2u64,
+            field_count: 2u64,
+            element_type_index: 0u64,
+            array_length: 0u64
+        },
+        |byte_views_and_predicates|::RecastStructuralNode {
+            kind: |byte_views_and_predicates|::RECAST_STRUCT_FRAGMENTED_RECORD,
+            byte_size: 5u64,
+            readable_scalar: false,
+            field_start: 4u64,
+            field_count: 2u64,
+            element_type_index: 0u64,
+            array_length: 0u64
+        },
+        |byte_views_and_predicates|::RecastStructuralNode {
+            kind: |byte_views_and_predicates|::RECAST_STRUCT_FIXED_ARRAY,
+            byte_size: 15u64,
+            readable_scalar: false,
+            field_start: 0u64,
+            field_count: 0u64,
+            element_type_index: 4u64,
+            array_length: 3u64
+        },
+        |byte_views_and_predicates|::RecastStructuralNode {
+            kind: |byte_views_and_predicates|::RECAST_STRUCT_FRAGMENTED_RECORD,
+            byte_size: 21u64,
+            readable_scalar: false,
+            field_start: 6u64,
+            field_count: 3u64,
+            element_type_index: 0u64,
+            array_length: 0u64
+        },
+        |byte_views_and_predicates|::RecastStructuralNode {
+            kind: |byte_views_and_predicates|::RECAST_STRUCT_FRAGMENTED_RECORD,
+            byte_size: 6u64,
+            readable_scalar: false,
+            field_start: 4u64,
+            field_count: 2u64,
+            element_type_index: 0u64,
+            array_length: 0u64
+        }
+    ];
+    let fields: [|byte_views_and_predicates|::RecastFieldSpan; 9] = [
+        // Node 2 (tight CLayout: u8@0, u8@1)
+        |byte_views_and_predicates|::RecastFieldSpan {
+            byte_offset: 0u64,
+            child_type_index: 0u64,
+            is_fragmented_field: false,
+            fragmented_bit_width: 0u64,
+            fragmented_bit_offset: 0u64
+        },
+        |byte_views_and_predicates|::RecastFieldSpan {
+            byte_offset: 1u64,
+            child_type_index: 0u64,
+            is_fragmented_field: false,
+            fragmented_bit_width: 0u64,
+            fragmented_bit_offset: 0u64
+        },
+        // Node 3 (padded CLayout: u8@0, u32@4)
+        |byte_views_and_predicates|::RecastFieldSpan {
+            byte_offset: 0u64,
+            child_type_index: 0u64,
+            is_fragmented_field: false,
+            fragmented_bit_width: 0u64,
+            fragmented_bit_offset: 0u64
+        },
+        |byte_views_and_predicates|::RecastFieldSpan {
+            byte_offset: 4u64,
+            child_type_index: 1u64,
+            is_fragmented_field: false,
+            fragmented_bit_width: 0u64,
+            fragmented_bit_offset: 0u64
+        },
+        // Node 4 & 7 (inner PackedLe: 8b@0, 32b@8)
+        |byte_views_and_predicates|::RecastFieldSpan {
+            byte_offset: 0u64,
+            child_type_index: 0u64,
+            is_fragmented_field: true,
+            fragmented_bit_width: 8u64,
+            fragmented_bit_offset: 0u64
+        },
+        |byte_views_and_predicates|::RecastFieldSpan {
+            byte_offset: 1u64,
+            child_type_index: 1u64,
+            is_fragmented_field: true,
+            fragmented_bit_width: 32u64,
+            fragmented_bit_offset: 8u64
+        },
+        // Node 6 (outer PackedLe: 8b@0, inner@1, [inner; 3]@6)
+        |byte_views_and_predicates|::RecastFieldSpan {
+            byte_offset: 0u64,
+            child_type_index: 0u64,
+            is_fragmented_field: true,
+            fragmented_bit_width: 8u64,
+            fragmented_bit_offset: 0u64
+        },
+        |byte_views_and_predicates|::RecastFieldSpan {
+            byte_offset: 1u64,
+            child_type_index: 4u64,
+            is_fragmented_field: false,
+            fragmented_bit_width: 0u64,
+            fragmented_bit_offset: 0u64
+        },
+        |byte_views_and_predicates|::RecastFieldSpan {
+            byte_offset: 6u64,
+            child_type_index: 5u64,
+            is_fragmented_field: false,
+            fragmented_bit_width: 0u64,
+            fragmented_bit_offset: 0u64
+        }
+    ];
+
+    // Positive: tight CLayout as @[u8; 2] admitted.
+    let tight_res: |byte_views_and_predicates|::ByteRecastCoverageResult = |byte_views_and_predicates|::check_readable_byte_recast_coverage(
+        @nodes[..],
+        @fields[..],
+        2u64,
+        2u64
+    );
+    assert_true(tight_res.admitted && tight_res.tight_byte_extent == 2u64);
+
+    // Positive: nested PackedLe + [PackedLe; 3] as @[u8; 21] admitted.
+    let packed_res: |byte_views_and_predicates|::ByteRecastCoverageResult = |byte_views_and_predicates|::check_readable_byte_recast_coverage(
+        @nodes[..],
+        @fields[..],
+        6u64,
+        21u64
+    );
+    assert_true(packed_res.admitted && packed_res.tight_byte_extent == 21u64);
+
+    // Negative: padded CLayout as @[u8; 8] refused fail-closed.
+    let padded_res: |byte_views_and_predicates|::ByteRecastCoverageResult = |byte_views_and_predicates|::check_readable_byte_recast_coverage(
+        @nodes[..],
+        @fields[..],
+        3u64,
+        8u64
+    );
+    assert_true(!padded_res.admitted);
+
+    // Negative: gapped fragmented PackedLe as @[u8; 6] refused fail-closed.
+    let gapped_res: |byte_views_and_predicates|::ByteRecastCoverageResult = |byte_views_and_predicates|::check_readable_byte_recast_coverage(
+        @nodes[..],
+        @fields[..],
+        7u64,
+        6u64
+    );
+    assert_true(!gapped_res.admitted);
+
+    // Negative: requested byte length mismatch refused fail-closed.
+    let mismatch_res: |byte_views_and_predicates|::ByteRecastCoverageResult = |byte_views_and_predicates|::check_readable_byte_recast_coverage(
+        @nodes[..],
+        @fields[..],
+        6u64,
+        20u64
+    );
+    assert_true(!mismatch_res.admitted);
+}

@@ -2043,3 +2043,227 @@ public machine lookup_overflow_value_facts_range(
         false -> RangeU64 { start: 0u64, end: 0u64 }
     }
 }
+
+// ============================================================================
+// Sum-match implication filtering & exact-fact hashing skip (`#22971`):
+// Eliminates O(N^2)/O(N^3) premise-preparation and branch-warning cliffs on
+// large N-variant enum transitions by:
+// 1. Skipping `PROP_IMPLICATION` hashing when no pending implication has an
+//    implication premise (`has_implication_premise == false`).
+// 2. Skipping already-discharged or unambiguously boolean-refuted implications
+//    (`v_j == true` under known `v_j == false`, or vice versa) in O(1) per row
+//    while leaving original facts intact.
+// ============================================================================
+
+public data FilteredImplicationSummary [copy] {
+    kept_count: u64;
+    skipped_discharged: u64;
+    skipped_refuted: u64;
+    hashed_implications: u64;
+}
+
+public machine should_hash_implication_fact(
+    has_implication_premise: bool
+) -> bool {
+    has_implication_premise
+}
+
+// Checks in O(1) whether `premise_node` is `Equal(Value(v), Bool(b))` (or
+// symmetric `Equal(Bool(b), Value(v))`) whose boolean assignment contradicts
+// the unambiguous known boolean table (`bool_known[v] && bool_value[v] != b`).
+public machine implication_premise_boolean_refuted(
+    premise_node: PropNode,
+    bool_known: @[bool],
+    bool_value: @[bool]
+) -> bool
+    requires bool_known.length == bool_value.length
+{
+    match premise_node.kind == PROP_EQUAL {
+        false -> false,
+        true ->
+            match premise_node.left.kind == LEAF_VALUE && premise_node.right.kind == LEAF_BOOL {
+                true -> {
+                    let value_id: u64 = premise_node.left.payload;
+                    let expected_true: bool = premise_node.right.payload != 0u64;
+                    match value_id < bool_known.length {
+                        true -> bool_known[value_id] && bool_value[value_id] != expected_true,
+                        false -> false
+                    }
+                },
+                false ->
+                    match premise_node.left.kind == LEAF_BOOL && premise_node.right.kind == LEAF_VALUE {
+                        true -> {
+                            let value_id: u64 = premise_node.right.payload;
+                            let expected_true: bool = premise_node.left.payload != 0u64;
+                            match value_id < bool_known.length {
+                                true -> bool_known[value_id] && bool_value[value_id] != expected_true,
+                                false -> false
+                            }
+                        },
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine filter_implications_loop(
+    nodes: @[PropNode],
+    fact_nodes: @[u64],
+    fact_discharged: @[bool],
+    fact_count: u64,
+    bool_known: @[bool],
+    bool_value: @[bool],
+    has_implication_premise: bool,
+    fact_index: u64,
+    out_kept_facts: @mutable [u64],
+    kept_count: u64,
+    skipped_discharged: u64,
+    skipped_refuted: u64,
+    hashed_implications: u64
+) -> FilteredImplicationSummary
+    requires fact_count <= fact_nodes.length
+    requires fact_count <= fact_discharged.length
+    requires bool_known.length == bool_value.length
+    requires fact_index <= fact_count
+    requires kept_count <= out_kept_facts.length
+    requires skipped_discharged <= fact_index
+    requires skipped_refuted <= fact_index
+    requires hashed_implications <= fact_index
+    terminates by fact_count - fact_index
+{
+    match fact_index < fact_count {
+        false ->
+            FilteredImplicationSummary {
+                kept_count: kept_count,
+                skipped_discharged: skipped_discharged,
+                skipped_refuted: skipped_refuted,
+                hashed_implications: hashed_implications
+            },
+        true -> {
+            let node_id: u64 = fact_nodes[fact_index];
+            match node_id < nodes.length && nodes[node_id].kind == PROP_IMPLICATION {
+                false ->
+                    filter_implications_loop(
+                        nodes,
+                        fact_nodes,
+                        fact_discharged,
+                        fact_count,
+                        bool_known,
+                        bool_value,
+                        has_implication_premise,
+                        fact_index + 1u64,
+                        out_kept_facts,
+                        kept_count,
+                        skipped_discharged,
+                        skipped_refuted,
+                        hashed_implications
+                    ),
+                true ->
+                    match fact_discharged[fact_index] {
+                        true ->
+                            filter_implications_loop(
+                                nodes,
+                                fact_nodes,
+                                fact_discharged,
+                                fact_count,
+                                bool_known,
+                                bool_value,
+                                has_implication_premise,
+                                fact_index + 1u64,
+                                out_kept_facts,
+                                kept_count,
+                                skipped_discharged + 1u64,
+                                skipped_refuted,
+                                hashed_implications
+                            ),
+                        false -> {
+                            let imp_node: PropNode = nodes[node_id];
+                            let refuted: bool = match imp_node.premise_or_start < nodes.length {
+                                true -> implication_premise_boolean_refuted(nodes[imp_node.premise_or_start], bool_known, bool_value),
+                                false -> false
+                            };
+                            match refuted {
+                                true ->
+                                    filter_implications_loop(
+                                        nodes,
+                                        fact_nodes,
+                                        fact_discharged,
+                                        fact_count,
+                                        bool_known,
+                                        bool_value,
+                                        has_implication_premise,
+                                        fact_index + 1u64,
+                                        out_kept_facts,
+                                        kept_count,
+                                        skipped_discharged,
+                                        skipped_refuted + 1u64,
+                                        hashed_implications
+                                    ),
+                                false -> {
+                                    let next_kept: u64 = match kept_count < out_kept_facts.length {
+                                        true -> {
+                                            out_kept_facts[kept_count] = fact_index;
+                                            kept_count + 1u64
+                                        },
+                                        false -> kept_count
+                                    };
+                                    let next_hashed: u64 = match should_hash_implication_fact(has_implication_premise) {
+                                        true -> hashed_implications + 1u64,
+                                        false -> hashed_implications
+                                    };
+                                    filter_implications_loop(
+                                        nodes,
+                                        fact_nodes,
+                                        fact_discharged,
+                                        fact_count,
+                                        bool_known,
+                                        bool_value,
+                                        has_implication_premise,
+                                        fact_index + 1u64,
+                                        out_kept_facts,
+                                        next_kept,
+                                        skipped_discharged,
+                                        skipped_refuted,
+                                        next_hashed
+                                    )
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Filters active implications in O(N) without walking refuted or discharged
+// sum-case mutual-exclusion trees, mirroring `#22971` (`Known::finish` / `Known::normalize`).
+public machine filter_active_implications(
+    nodes: @[PropNode],
+    fact_nodes: @[u64],
+    fact_discharged: @[bool],
+    fact_count: u64,
+    bool_known: @[bool],
+    bool_value: @[bool],
+    has_implication_premise: bool,
+    out_kept_facts: @mutable [u64]
+) -> FilteredImplicationSummary
+    requires fact_count <= fact_nodes.length
+    requires fact_count <= fact_discharged.length
+    requires bool_known.length == bool_value.length
+{
+    filter_implications_loop(
+        nodes,
+        fact_nodes,
+        fact_discharged,
+        fact_count,
+        bool_known,
+        bool_value,
+        has_implication_premise,
+        0u64,
+        out_kept_facts,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    )
+}

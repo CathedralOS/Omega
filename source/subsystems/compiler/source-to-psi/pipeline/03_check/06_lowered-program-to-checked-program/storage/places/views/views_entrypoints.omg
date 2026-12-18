@@ -1,10 +1,11 @@
 // Canonical facade entrypoints for Stage 06 storage place views.
-// Wires all 4 sibling modules (alignment_and_arrivals, backing_and_writes,
-// byte_views_and_predicates, view_cells).
+// Wires all 5 sibling modules (alignment_and_arrivals, backing_and_writes,
+// byte_views_and_predicates, origin_algebra, view_cells).
 
 use alignment_and_arrivals.omg as aa;
 use backing_and_writes.omg as bw;
 use byte_views_and_predicates.omg as bvp;
+use origin_algebra.omg as oa;
 use view_cells.omg as vc;
 
 public machine views_is_borrowed_arrival_param(
@@ -87,4 +88,28 @@ public machine views_resolve_literal_bytes_slice(
     literal_defs: @[|bvp|::LiteralDefinitionEntry]
 ) -> |bvp|::LiteralBytesRangeResult {
     |bvp|::resolve_literal_bytes_slice(place_id, root_kind, literal_defs)
+}
+
+public machine views_origin_set_covered_by(
+    child_atoms: @[|oa|::OriginAtom],
+    child_count: u64,
+    child_steps: @[|oa|::OriginStep],
+    parent_atoms: @[|oa|::OriginAtom],
+    parent_count: u64,
+    parent_steps: @[|oa|::OriginStep],
+    upgrades_shared: bool
+) -> u64
+    requires child_count <= child_atoms.length
+    requires parent_count <= parent_atoms.length
+{
+    |oa|::origin_set_covered_by(child_atoms, child_count, child_steps, parent_atoms, parent_count, parent_steps, upgrades_shared)
+}
+
+public machine views_check_readable_byte_recast_coverage(
+    nodes: @[|bvp|::RecastStructuralNode],
+    fields: @[|bvp|::RecastFieldSpan],
+    root_type_index: u64,
+    requested_byte_length: u64
+) -> |bvp|::ByteRecastCoverageResult {
+    |bvp|::check_readable_byte_recast_coverage(nodes, fields, root_type_index, requested_byte_length)
 }

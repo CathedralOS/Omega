@@ -2189,3 +2189,146 @@ public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
     require_true(apply_bad_param.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && apply_bad_param.refusal.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE
         && !apply_bad_param.has_contribution);
 }
+
+public machine test_native_borrow_ceiling_refusal_and_admission_twins()
+    satisfies CeilingsAndCrashesTests::run
+    crashes? Trap
+{
+    // Service IDs: 1 = Unsafe, 2 = UnsafeNativeBorrow (parent = 1).
+    let service_pool: [u64; 2] = [1u64, 2u64];
+    let entry_pool: [|cc|::CeilingEntry; 1] = [|cc|::CeilingEntry { kind: |cc|::ENTRY_SERVICE, id_or_param: 1u64, path_hash: 0u64 }];
+    let parent_ids: [u64; 1] = [1u64];
+    let service_decls: [|operational|::ServiceDeclRow; 2] = [
+        |operational|::ServiceDeclRow { service_id: 1u64, parent_start: 0u32, parent_end: 0u32 },
+        |operational|::ServiceDeclRow { service_id: 2u64, parent_start: 0u32, parent_end: 1u32 }
+    ];
+    let op_reqs: [|cc|::OperationServiceRequirementRow; 1] = [|cc|::OperationServiceRequirementRow { operation_id: 77u64, service_start: 0u32, service_end: 2u32 }];
+    let priv_exits: [|cc|::PrivilegeExitRow; 1] = [|cc|::PrivilegeExitRow { machine_control_service: 0u64, interrupt_control_service: 0u64 }];
+    let boundaries: [|cc|::BoundaryCeilingRecord; 1] = [|cc|::BoundaryCeilingRecord { boundary_id: 1u64, has_envelope: false, envelope: |cc|::empty_envelope(), published_reach_start: 0u32, published_reach_end: 0u32, published_entries_start: 0u32, published_entries_end: 0u32, fixed_reach_start: 0u32, fixed_reach_end: 0u32, service_reach_is_installation_bound: false }];
+    mutable scratch_services: [u64; 8];
+    mutable excess_buffer: [|cc|::CeilingExcess; 8];
+
+    // Negative twin 1 (#22929): explicit `reaches none` machine invoking NativeBorrow
+    // records a clean AXIS_REACH CeilingExcess refusal (0 escapes, 0 ICEs).
+    let closed_none_env: |cc|::CeilingEnvelope = |cc|::CeilingEnvelope {
+        kind: |cc|::ENVELOPE_RUNTIME,
+        reach_closed: true,
+        reach_start: 0u32,
+        reach_end: 0u32,
+        entries_closed: true,
+        entries_start: 0u32,
+        entries_end: 0u32,
+        has_suspension: true,
+        may_suspend: false,
+        has_blocking: true,
+        may_block: false,
+        may_diverge: false
+    };
+    let reaches_none_machine: [|cc|::MachineCeilingRecord; 1] = [|cc|::MachineCeilingRecord { machine_id: 10u64, envelope: closed_none_env, has_declared_service_reach: true, declared_reach_start: 0u32, declared_reach_end: 0u32, published_reach_start: 0u32, published_reach_end: 0u32, published_entries_start: 0u32, published_entries_end: 0u32, operation_req_start: 0u32, operation_req_end: 1u32, privilege_exit_start: 0u32, privilege_exit_end: 0u32 }];
+    let excess_res: |cc|::CeilingAuditResult = |cc|::validate_machine_and_boundary_ceilings(
+        @reaches_none_machine[..],
+        1u64,
+        @boundaries[..],
+        0u64,
+        @op_reqs[..],
+        @priv_exits[..],
+        @service_pool[..],
+        @entry_pool[..],
+        @service_decls[..],
+        2u64,
+        @parent_ids[..],
+        false,
+        0u64,
+        false,
+        0u64,
+        closed_none_env,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u64,
+        0u64,
+        @mutable scratch_services[..],
+        @mutable excess_buffer[..],
+        0u64
+    );
+    require_true(excess_res.refusal.reason == |cc|::REFUSAL_OK && excess_res.excess_count == 1u64 && excess_buffer[0u64].axis == |cc|::AXIS_REACH);
+
+    // Negative twin 2 (#22929): inferred-reach machine whose published projection
+    // omitted NativeBorrow fails closed with DETAIL_OP_OUTSIDE_PUBLISHED_REACH.
+    let inferred_omitted_machine: [|cc|::MachineCeilingRecord; 1] = [|cc|::MachineCeilingRecord { machine_id: 11u64, envelope: closed_none_env, has_declared_service_reach: false, declared_reach_start: 0u32, declared_reach_end: 0u32, published_reach_start: 0u32, published_reach_end: 0u32, published_entries_start: 0u32, published_entries_end: 0u32, operation_req_start: 0u32, operation_req_end: 1u32, privilege_exit_start: 0u32, privilege_exit_end: 0u32 }];
+    let omitted_res: |cc|::CeilingAuditResult = |cc|::validate_machine_and_boundary_ceilings(
+        @inferred_omitted_machine[..],
+        1u64,
+        @boundaries[..],
+        0u64,
+        @op_reqs[..],
+        @priv_exits[..],
+        @service_pool[..],
+        @entry_pool[..],
+        @service_decls[..],
+        2u64,
+        @parent_ids[..],
+        false,
+        0u64,
+        false,
+        0u64,
+        closed_none_env,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u64,
+        0u64,
+        @mutable scratch_services[..],
+        @mutable excess_buffer[..],
+        0u64
+    );
+    require_true(omitted_res.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && omitted_res.refusal.detail_code == |cc|::DETAIL_OP_OUTSIDE_PUBLISHED_REACH);
+
+    // Positive twin (#22929): machine whose published reach includes [Unsafe, UnsafeNativeBorrow]
+    // passes Stage 06 ceiling audit cleanly (handing off to Stage 07 unsafe-grant admission).
+    let authorized_env: |cc|::CeilingEnvelope = |cc|::CeilingEnvelope {
+        kind: |cc|::ENVELOPE_RUNTIME,
+        reach_closed: true,
+        reach_start: 0u32,
+        reach_end: 2u32,
+        entries_closed: true,
+        entries_start: 0u32,
+        entries_end: 0u32,
+        has_suspension: true,
+        may_suspend: false,
+        has_blocking: true,
+        may_block: false,
+        may_diverge: false
+    };
+    let authorized_machine: [|cc|::MachineCeilingRecord; 1] = [|cc|::MachineCeilingRecord { machine_id: 12u64, envelope: authorized_env, has_declared_service_reach: false, declared_reach_start: 0u32, declared_reach_end: 0u32, published_reach_start: 0u32, published_reach_end: 2u32, published_entries_start: 0u32, published_entries_end: 0u32, operation_req_start: 0u32, operation_req_end: 1u32, privilege_exit_start: 0u32, privilege_exit_end: 0u32 }];
+    let ok_res: |cc|::CeilingAuditResult = |cc|::validate_machine_and_boundary_ceilings(
+        @authorized_machine[..],
+        1u64,
+        @boundaries[..],
+        0u64,
+        @op_reqs[..],
+        @priv_exits[..],
+        @service_pool[..],
+        @entry_pool[..],
+        @service_decls[..],
+        2u64,
+        @parent_ids[..],
+        false,
+        0u64,
+        false,
+        0u64,
+        authorized_env,
+        0u32,
+        2u32,
+        0u32,
+        0u32,
+        0u64,
+        0u64,
+        @mutable scratch_services[..],
+        @mutable excess_buffer[..],
+        0u64
+    );
+    require_true(ok_res.refusal.reason == |cc|::REFUSAL_OK && ok_res.excess_count == 0u64);
+}
