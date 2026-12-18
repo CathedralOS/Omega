@@ -12,6 +12,7 @@ use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as int_core
 use {psi_mathematical_quotient_and_levels}/quotient_family_laws.omg as quot_laws;
 use {psi_mathematical_quotient_and_levels}/universe_levels_and_arity.omg as univ_lv;
 use dag_subst_cache.omg as dsc;
+use proof_evidence/signature_and_proof_evidence.omg as spe;
 use proof_evidence/signature_tables.omg as sig_tbl;
 use remap_memo.omg as rm;
 use term/batch_and_abstraction.omg as batch_abs;
@@ -23,6 +24,7 @@ use typing/inductive.omg as ind;
 use typing/inferred_types.omg as it;
 use typing/plain_and_indexed_data.omg as plain_idx;
 use typing/strict_and_conversion.omg as sc;
+use typing/typing_and_conversion.omg as tc;
 
 public machine math_cmp3_flip(
     cmp_tag: u8
@@ -585,4 +587,112 @@ public machine math_tst_intern_slice(
     node: |tw|::TermNode
 ) -> |tst|::InternResult {
     |tst|::tst_intern_slice(header, entries, buckets, nodes, term_len, node)
+}
+
+public machine math_check_signature_from_slice(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    start_pos: u64,
+    budget: |tw|::Budget,
+    scratch_ctx: @mutable [u32],
+    scratch_frames: @mutable [|tc|::JudgmentFrame]
+) -> |spe|::SignatureCheckResult
+    requires start_pos <= decls.length
+{
+    |spe|::check_signature_from_slice(terms, term_len, levels, level_len, decls, start_pos, budget, scratch_ctx, scratch_frames)
+}
+
+public machine math_check_signature_slice(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    budget: |tw|::Budget,
+    scratch_ctx: @mutable [u32],
+    scratch_frames: @mutable [|tc|::JudgmentFrame]
+) -> |spe|::SignatureCheckResult {
+    |spe|::check_signature_slice(terms, term_len, levels, level_len, decls, budget, scratch_ctx, scratch_frames)
+}
+
+public machine math_verify_mathematical_proof_evidence_from_prefix_slice(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    checked_prefix_len: u64,
+    level_arity: u32,
+    ctx: @[u32],
+    term: u32,
+    expected: u32,
+    budget: |tw|::Budget,
+    scratch_ctx: @mutable [u32],
+    scratch_frames: @mutable [|tc|::JudgmentFrame]
+) -> |spe|::ProofEvidenceVerificationResult
+    requires checked_prefix_len <= decls.length
+{
+    |spe|::verify_mathematical_proof_evidence_from_prefix_slice(
+        terms,
+        term_len,
+        levels,
+        level_len,
+        decls,
+        checked_prefix_len,
+        level_arity,
+        ctx,
+        term,
+        expected,
+        budget,
+        scratch_ctx,
+        scratch_frames
+    )
+}
+
+public machine math_verify_mathematical_proof_evidence_slice(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    level_arity: u32,
+    ctx: @[u32],
+    term: u32,
+    expected: u32,
+    budget: |tw|::Budget,
+    scratch_ctx: @mutable [u32],
+    scratch_frames: @mutable [|tc|::JudgmentFrame]
+) -> |spe|::ProofEvidenceVerificationResult {
+    |spe|::verify_mathematical_proof_evidence_slice(
+        terms,
+        term_len,
+        levels,
+        level_len,
+        decls,
+        level_arity,
+        ctx,
+        term,
+        expected,
+        budget,
+        scratch_ctx,
+        scratch_frames
+    )
+}
+
+public machine math_proof_evidence_type_signature_prefix_slice(
+    terms: @[|tw|::TermNode],
+    term_len: u32,
+    decls: @[|tw|::Declaration],
+    ind_meta: @[|spe|::InductiveBlockMeta],
+    ctx: @[u32],
+    expected: u32,
+    pending: @mutable [u32],
+    visited: @mutable [u64]
+) -> |spe|::PrefixTrimResult
+    requires ind_meta.length == decls.length
+{
+    |spe|::proof_evidence_type_signature_prefix_slice(terms, term_len, decls, ind_meta, ctx, expected, pending, visited)
 }
