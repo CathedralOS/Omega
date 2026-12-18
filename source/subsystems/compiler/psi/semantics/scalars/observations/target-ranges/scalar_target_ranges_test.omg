@@ -500,3 +500,185 @@ public machine test_wired_all_target_ranges_entrypoints()
     );
     assert_true(tr_res.status == |st|::STORAGE_OK && tr_res.count == 1u64 && out_terms[0u64] == 42u64);
 }
+
+public machine test_unbounded_flat_tables_past_16()
+    satisfies PsiSemanticsScalarTargetRangesTests::run
+    crashes? Trap
+{
+    // 1. SortedVisitTable slices past FT_MAX_ROWS=16 (24 distinct keys inserted in reverse).
+    mutable visits: [|ft|::VisitKey; 24];
+    let v_len: u64 = enter_visits_desc(@mutable visits[..], 0u64, 0u64, 24u64);
+    assert_true(v_len == 24u64);
+    // Duplicate detection at head and tail returns status 1 without growing len.
+    let v_dup: |ft|::VisitEnterSliceResult = |tr_ep|::target_ranges_visit_table_enter_slices(
+        @mutable visits[..],
+        v_len,
+        |ft|::VisitKey { block_id: 1u64, op_index: 10u64, location_id: 100u64 }
+    );
+    assert_true(v_dup.status == 1u8 && v_dup.next_len == 24u64);
+    // Negative twin: 25th distinct key fails closed with status 2 without mutating len.
+    let v_ovf: |ft|::VisitEnterSliceResult = |tr_ep|::target_ranges_visit_table_enter_slices(
+        @mutable visits[..],
+        v_len,
+        |ft|::VisitKey { block_id: 99u64, op_index: 0u64, location_id: 0u64 }
+    );
+    assert_true(v_ovf.status == 2u8 && v_ovf.next_len == 24u64);
+
+    // 2. BoundarySubstTable slices past FT_MAX_ROWS=16 (26 raw appends with duplicates -> 24 finalized).
+    mutable substs: [|ft|::PlaceSubstEntry; 26];
+    let raw_len: u64 = append_substs_desc(@mutable substs[..], 0u64, 0u64, 24u64);
+    let r_dup1: |ft|::SubstUpdateSliceResult = |tr_ep|::target_ranges_boundary_subst_append_slices(@mutable substs[..], raw_len, 10u64, 9010u64);
+    let r_dup2: |ft|::SubstUpdateSliceResult = |tr_ep|::target_ranges_boundary_subst_append_slices(@mutable substs[..], r_dup1.next_len, 24u64, 9024u64);
+    assert_true(r_dup1.ok && r_dup2.ok && r_dup2.next_len == 26u64);
+    // Negative twin: 27th append fails closed at capacity.
+    let s_ovf: |ft|::SubstUpdateSliceResult = |tr_ep|::target_ranges_boundary_subst_append_slices(@mutable substs[..], 26u64, 99u64, 1u64);
+    assert_true(!s_ovf.ok && s_ovf.next_len == 26u64);
+    let fin_len: u64 = |tr_ep|::target_ranges_boundary_subst_finalize_slices(@mutable substs[..], 26u64);
+    assert_true(fin_len == 24u64);
+    // Last-wins compaction verified for duplicated keys 10 and 24; untouched key 1 retains original target.
+    let lk10: |ft|::SubstLookup = |tr_ep|::target_ranges_boundary_subst_get_slices(@substs[..], fin_len, 10u64);
+    let lk24: |ft|::SubstLookup = |tr_ep|::target_ranges_boundary_subst_get_slices(@substs[..], fin_len, 24u64);
+    let lk1: |ft|::SubstLookup = |tr_ep|::target_ranges_boundary_subst_get_slices(@substs[..], fin_len, 1u64);
+    assert_true(lk10.found && lk10.target_id == 9010u64);
+    assert_true(lk24.found && lk24.target_id == 9024u64);
+    assert_true(lk1.found && lk1.target_id == 1001u64);
+    // Direct insert into free slots (len=24 -> 25) and in-place overwrite succeed.
+    let ins_new: |ft|::SubstUpdateSliceResult = |tr_ep|::target_ranges_boundary_subst_insert_slices(@mutable substs[..], fin_len, 50u64, 5000u64);
+    assert_true(ins_new.ok && ins_new.next_len == 25u64);
+    let ins_upd: |ft|::SubstUpdateSliceResult = |tr_ep|::target_ranges_boundary_subst_insert_slices(@mutable substs[..], 25u64, 50u64, 5555u64);
+    assert_true(ins_upd.ok && ins_upd.next_len == 25u64);
+    assert_true(|tr_ep|::target_ranges_boundary_subst_get_slices(@substs[..], 25u64, 50u64).target_id == 5555u64);
+
+    // 3. OwnedFrontierMatcher slices past FT_MAX_ROWS=16 (24 claims with interleaved consume + insert).
+    mutable f_claims: [u64; 24];
+    mutable f_matched: [bool; 24];
+    let f_len1: u64 = register_even_claims(@mutable f_claims[..], @mutable f_matched[..], 0u64, 0u64, 12u64);
+    assert_true(f_len1 == 12u64);
+    // Consume claim 10 before registering odd claims; its matched flag must stay attached after shifts!
+    assert_true(|tr_ep|::target_ranges_frontier_consume_claim_slices(@f_claims[..], @mutable f_matched[..], f_len1, 10u64));
+    assert_true(!|tr_ep|::target_ranges_frontier_consume_claim_slices(@f_claims[..], @mutable f_matched[..], f_len1, 10u64));
+    let f_len2: u64 = register_odd_claims(@mutable f_claims[..], @mutable f_matched[..], f_len1, 0u64, 12u64);
+    assert_true(f_len2 == 24u64);
+    // Negative twin: 25th distinct claim fails closed without mutating len.
+    let f_ovf: |ft|::FrontierRegisterSliceResult = |tr_ep|::target_ranges_frontier_register_claim_slices(
+        @mutable f_claims[..],
+        @mutable f_matched[..],
+        f_len2,
+        999u64
+    );
+    assert_true(!f_ovf.ok && f_ovf.next_len == 24u64);
+    // Claim 10 must STILL be matched after inserting 12 odd claims around it!
+    assert_true(!|tr_ep|::target_ranges_frontier_consume_claim_slices(@f_claims[..], @mutable f_matched[..], f_len2, 10u64));
+    assert_true(!|tr_ep|::target_ranges_frontier_all_matched_slices(@f_claims[..], @f_matched[..], f_len2));
+    consume_remaining_claims(@f_claims[..], @mutable f_matched[..], f_len2, 0u64, 24u64);
+    assert_true(|tr_ep|::target_ranges_frontier_all_matched_slices(@f_claims[..], @f_matched[..], f_len2));
+
+    machine enter_visits_desc(
+        entries: @mutable [|ft|::VisitKey],
+        len: u64,
+        step: u64,
+        total: u64
+    ) -> u64
+        requires step <= total && total <= 24u64
+        terminates by total - step
+        crashes? Trap
+    {
+        transition step < total {
+            false -> len,
+            true -> {
+                let id: u64 = total - step;
+                let res: |ft|::VisitEnterSliceResult = |tr_ep|::target_ranges_visit_table_enter_slices(
+                    entries,
+                    len,
+                    |ft|::VisitKey { block_id: id, op_index: id * 10u64, location_id: id * 100u64 }
+                );
+                assert_true(res.status == 0u8 && res.next_len == step + 1u64);
+                enter_visits_desc(entries, res.next_len, step + 1u64, total)
+            }
+        }
+    }
+
+    machine append_substs_desc(
+        entries: @mutable [|ft|::PlaceSubstEntry],
+        len: u64,
+        step: u64,
+        total: u64
+    ) -> u64
+        requires step <= total && total <= 24u64
+        terminates by total - step
+        crashes? Trap
+    {
+        transition step < total {
+            false -> len,
+            true -> {
+                let src: u64 = total - step;
+                let res: |ft|::SubstUpdateSliceResult = |tr_ep|::target_ranges_boundary_subst_append_slices(entries, len, src, 1000u64 + src);
+                assert_true(res.ok && res.next_len == step + 1u64);
+                append_substs_desc(entries, res.next_len, step + 1u64, total)
+            }
+        }
+    }
+
+    machine register_even_claims(
+        claims: @mutable [u64],
+        matched: @mutable [bool],
+        len: u64,
+        step: u64,
+        total: u64
+    ) -> u64
+        requires step <= total && total <= 12u64
+        terminates by total - step
+        crashes? Trap
+    {
+        transition step < total {
+            false -> len,
+            true -> {
+                let res: |ft|::FrontierRegisterSliceResult = |tr_ep|::target_ranges_frontier_register_claim_slices(claims, matched, len, step * 2u64);
+                assert_true(res.ok && res.next_len == step + 1u64);
+                register_even_claims(claims, matched, res.next_len, step + 1u64, total)
+            }
+        }
+    }
+
+    machine register_odd_claims(
+        claims: @mutable [u64],
+        matched: @mutable [bool],
+        len: u64,
+        step: u64,
+        total: u64
+    ) -> u64
+        requires step <= total && total <= 12u64
+        terminates by total - step
+        crashes? Trap
+    {
+        transition step < total {
+            false -> len,
+            true -> {
+                let res: |ft|::FrontierRegisterSliceResult = |tr_ep|::target_ranges_frontier_register_claim_slices(claims, matched, len, step * 2u64 + 1u64);
+                assert_true(res.ok && res.next_len == 12u64 + step + 1u64);
+                register_odd_claims(claims, matched, res.next_len, step + 1u64, total)
+            }
+        }
+    }
+
+    machine consume_remaining_claims(
+        claims: @[u64],
+        matched: @mutable [bool],
+        len: u64,
+        step: u64,
+        total: u64
+    )
+        requires step <= total && total <= 24u64
+        terminates by total - step
+        crashes? Trap
+    {
+        transition step < total {
+            false -> {},
+            true -> {
+                let fresh: bool = |tr_ep|::target_ranges_frontier_consume_claim_slices(claims, matched, len, step);
+                assert_true(fresh == (step != 10u64));
+                consume_remaining_claims(claims, matched, len, step + 1u64, total)
+            }
+        }
+    }
+}

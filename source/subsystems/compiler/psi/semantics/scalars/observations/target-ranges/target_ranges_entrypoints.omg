@@ -34,6 +34,75 @@ public machine target_ranges_visit_table_enter(
     |tr_ft|::visit_table_enter(table, key)
 }
 
+public machine target_ranges_visit_table_enter_slices(
+    entries: @mutable [|tr_ft|::VisitKey],
+    len: u64,
+    key: |tr_ft|::VisitKey
+) -> |tr_ft|::VisitEnterSliceResult {
+    |tr_ft|::visit_table_enter_slices(entries, len, key)
+}
+
+public machine target_ranges_boundary_subst_insert_slices(
+    entries: @mutable [|tr_ft|::PlaceSubstEntry],
+    len: u64,
+    source_id: u64,
+    target_id: u64
+) -> |tr_ft|::SubstUpdateSliceResult {
+    |tr_ft|::boundary_subst_insert_slices(entries, len, source_id, target_id)
+}
+
+public machine target_ranges_boundary_subst_append_slices(
+    entries: @mutable [|tr_ft|::PlaceSubstEntry],
+    len: u64,
+    source_id: u64,
+    target_id: u64
+) -> |tr_ft|::SubstUpdateSliceResult {
+    |tr_ft|::boundary_subst_append_slices(entries, len, source_id, target_id)
+}
+
+public machine target_ranges_boundary_subst_finalize_slices(
+    entries: @mutable [|tr_ft|::PlaceSubstEntry],
+    len: u64
+) -> u64
+    ensures result <= len
+{
+    |tr_ft|::boundary_subst_finalize_slices(entries, len)
+}
+
+public machine target_ranges_boundary_subst_get_slices(
+    entries: @[|tr_ft|::PlaceSubstEntry],
+    len: u64,
+    source_id: u64
+) -> |tr_ft|::SubstLookup {
+    |tr_ft|::boundary_subst_get_slices(entries, len, source_id)
+}
+
+public machine target_ranges_frontier_register_claim_slices(
+    claims: @mutable [u64],
+    matched: @mutable [bool],
+    len: u64,
+    claim_id: u64
+) -> |tr_ft|::FrontierRegisterSliceResult {
+    |tr_ft|::frontier_register_claim_slices(claims, matched, len, claim_id)
+}
+
+public machine target_ranges_frontier_consume_claim_slices(
+    claims: @[u64],
+    matched: @mutable [bool],
+    len: u64,
+    claim_id: u64
+) -> bool {
+    |tr_ft|::frontier_consume_claim_slices(claims, matched, len, claim_id)
+}
+
+public machine target_ranges_frontier_all_matched_slices(
+    claims: @[u64],
+    matched: @[bool],
+    len: u64
+) -> bool {
+    |tr_ft|::frontier_all_matched_slices(claims, matched, len)
+}
+
 public machine target_ranges_canonicalize_guard_op(
     op_kind: u8,
     left_id: u64,
