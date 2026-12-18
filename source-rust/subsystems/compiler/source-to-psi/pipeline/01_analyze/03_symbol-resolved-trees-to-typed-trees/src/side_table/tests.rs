@@ -3821,3 +3821,138 @@ fn refined_trait_members_and_quotient_lift_resolve_and_type_and_refuse_unknown_m
         bad_return.refusals()
     );
 }
+
+#[test]
+fn boundary_retained_custody_and_escaping_local_borrow_twins() {
+    let prelude = "
+        data ByteUnit {}
+        data CountedQuantity<U> { value: u64; }
+        trait Content<T, Q> {
+            machine project(value: @T) -> Q;
+        }
+        data Buffer { value: u64; }
+        domain Buffer::Owned;
+        machine Owned::content(buffer: @Buffer) -> CountedQuantity<ByteUnit>
+        satisfies Content<Buffer, CountedQuantity<ByteUnit>>::project {
+            CountedQuantity { value: 1 }
+        }
+        data Pending<'source> { slot: u64; }
+        domain Pending::Retained;
+        machine Retained::content<'source>(pending: @Pending<'source>) -> CountedQuantity<ByteUnit>
+        satisfies Content<Pending<'source>, CountedQuantity<ByteUnit>>::project {
+            CountedQuantity { value: 1 }
+        }
+        data DebtWrapper<'source> {
+            backing: Buffer in Buffer::Owned;
+            debt: Pending<'source> in Pending::Retained;
+        }
+    ";
+
+    // Positive: lifetime-tied result and owned-input transfer both pass.
+    let valid = format!(
+        "{prelude}
+        boundary trait Reader {{
+            machine register<'source>(buffer: @'source Buffer in Buffer::Owned) -> Pending<'source>
+            reaches none
+            ensures result in Pending::Retained;
+            machine keep(root: Buffer in Buffer::Owned) -> Buffer
+            reaches none
+            ensures result in Buffer::Owned;
+        }}
+        machine entry_start() {{}}
+        "
+    );
+    let ok = parse_resolve_and_type(&valid);
+    assert!(
+        ok.is_ok(),
+        "valid boundary custody should type cleanly: {:?}",
+        ok.refusals()
+    );
+
+    // Negative 1: call-scoped retention (missing lifetime on Pending).
+    let call_scoped = format!(
+        "{prelude}
+        boundary trait Reader {{
+            machine register<'source>(buffer: @'source Buffer in Buffer::Owned) -> Pending
+            reaches none
+            ensures result in Pending::Retained;
+        }}
+        machine entry_start() {{}}
+        "
+    );
+    let bad_scoped = parse_resolve_and_type(&call_scoped);
+    assert!(
+        bad_scoped.refusal_messages.iter().any(|msg| msg.contains(
+            "returns content-bearing custody `Pending::Retained` sourced only from borrowed parameter `buffer`"
+        )),
+        "expected call-scoped retention refusal, got {:?}",
+        bad_scoped.refusal_messages
+    );
+
+    // Negative 2: redeeming owned Buffer from loan-bearing Pending<'a>.
+    let retained_redemption = format!(
+        "{prelude}
+        boundary trait Reader {{
+            machine redeem<'a>(pending: Pending<'a> in Pending::Retained) -> Buffer
+            reaches none
+            ensures result in Buffer::Owned;
+        }}
+        machine entry_start() {{}}
+        "
+    );
+    let bad_redeem = parse_resolve_and_type(&retained_redemption);
+    assert!(
+        bad_redeem.refusal_messages.iter().any(|msg| msg.contains(
+            "callable `Reader::redeem` returns content-bearing custody `Buffer::Owned` sourced only from borrowed parameter `pending`"
+        )),
+        "expected retained redemption refusal, got {:?}",
+        bad_redeem.refusal_messages
+    );
+
+    // Negative 3: wrapper redemption through a structural field.
+    let wrapper_redemption = format!(
+        "{prelude}
+        boundary trait Reader {{
+            machine redeem_wrapper<'source>(pending: Pending<'source> in Pending::Retained) -> DebtWrapper<'source>
+            reaches none;
+        }}
+        machine entry_start() {{}}
+        "
+    );
+    let bad_wrapper = parse_resolve_and_type(&wrapper_redemption);
+    assert!(
+        bad_wrapper.refusal_messages.iter().any(|msg| {
+            msg.contains(
+                "callable `Reader::redeem_wrapper` returns content-bearing custody `Buffer::Owned`",
+            ) && msg.contains(
+                "sourced only from borrowed parameter `pending` through a structural field",
+            )
+        }),
+        "expected wrapper redemption refusal, got {:?}",
+        bad_wrapper.refusal_messages
+    );
+
+    // Negative 4: escaping local borrow through a lifetime-tied call.
+    let retained_escape = format!(
+        "{prelude}
+        boundary trait Reader {{
+            machine register<'source>(buffer: @'source Buffer in Buffer::Owned) -> Pending<'source>
+            reaches none
+            ensures result in Pending::Retained;
+        }}
+        machine escape<'a>() -> Pending<'a> in Pending::Retained reaches Reader {{
+            let buffer: Buffer in Buffer::Owned = Buffer {{ value: 37 }} as +Buffer::Owned;
+            Reader::register(@buffer) as +Pending::Retained
+        }}
+        "
+    );
+    let bad_escape = parse_resolve_and_type(&retained_escape);
+    assert!(
+        bad_escape
+            .refusal_messages
+            .iter()
+            .any(|msg| msg.contains("Storage for `buffer` does not outlive the call")),
+        "expected escaping local borrow refusal, got {:?}",
+        bad_escape.refusal_messages
+    );
+}
