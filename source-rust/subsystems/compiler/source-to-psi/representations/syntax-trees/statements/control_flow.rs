@@ -109,7 +109,7 @@ impl StatementTable {
     }
 
     pub(crate) fn reserve_for_source_bytes(&mut self, source_bytes: usize) {
-        let statements = source_bytes / 96;
+        let statements = source_bytes / 112;
         self.statements.reserve(statements);
         self.block_statements.reserve(statements);
     }

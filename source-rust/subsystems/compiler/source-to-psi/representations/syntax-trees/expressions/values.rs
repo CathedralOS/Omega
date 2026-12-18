@@ -302,7 +302,8 @@ impl ExpressionTable {
     }
 
     pub(crate) fn reserve_for_source_bytes(&mut self, source_bytes: usize) {
-        let expressions = source_bytes / 28;
+        // The 90th percentile in source/ is one expression per 14 bytes.
+        let expressions = source_bytes / 14;
         self.expressions.reserve(expressions);
         self.source_spans.reserve(expressions);
         self.expression_handles.reserve(source_bytes / 40);

@@ -108,7 +108,6 @@ pub fn parse_streams_parallel_lock_free(
         let mut results = Vec::with_capacity(count);
         for (unit_index, (unit, stream)) in units.iter().enumerate() {
             let mut trees = SyntaxTrees::new(unit.source_id);
-            trees.reserve_for_source_bytes(unit.source.len());
             let roots = parse_with_origin(
                 &mut trees,
                 unit.source_id,
@@ -158,7 +157,6 @@ pub fn parse_streams_parallel_lock_free(
                     }
                     let (unit, stream) = &units[unit_index];
                     let mut local_trees = SyntaxTrees::new(unit.source_id);
-                    local_trees.reserve_for_source_bytes(unit.source.len());
                     match parse_with_origin(
                         &mut local_trees,
                         unit.source_id,
@@ -219,7 +217,6 @@ where
         let mut results = Vec::with_capacity(count);
         for (unit_index, unit) in units.iter().enumerate() {
             let mut trees = SyntaxTrees::new(unit.source_id);
-            trees.reserve_for_source_bytes(unit.source.len());
             let roots =
                 parse_unit_pull(unit, &mut trees, &mut scratch).map_err(|err| (unit_index, err))?;
             results.push((unit.source_id, trees, roots));
@@ -264,7 +261,6 @@ where
                     }
                     let unit = &units[unit_index];
                     let mut local_trees = SyntaxTrees::new(unit.source_id);
-                    local_trees.reserve_for_source_bytes(unit.source.len());
                     match parse_unit_pull(unit, &mut local_trees, &mut local_scratch) {
                         Ok(roots) => local_chunks.push((unit_index, local_trees, roots)),
                         Err(err) => {
@@ -377,7 +373,7 @@ mod tests {
 
     #[test]
     fn pull_declaration_parsing_matches_whole_file_parsing_and_presizes() {
-        let text: Arc<str> = sample_unit_source(0, 12).into();
+        let text: Arc<str> = sample_unit_source(0, 96).into();
         let mut whole_scratch = TokenScratch::default();
         let whole_tokens = lex_unit_reusing(&text, &mut whole_scratch).unwrap();
         let mut whole_trees = SyntaxTrees::new(SourceId(1));
@@ -398,6 +394,8 @@ mod tests {
         )
         .expect("pull parse should succeed");
 
+        // All declaration chunks share one retained source in the syntax page.
+        assert_eq!(Arc::strong_count(&text), 2);
         assert_eq!(pull_roots.items.len(), whole_roots.items.len());
         assert_eq!(pull_trees.root_item_count(), whole_trees.root_item_count());
         assert_eq!(pull_trees.table_counts(), whole_trees.table_counts());

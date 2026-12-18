@@ -220,7 +220,8 @@ impl ItemTable {
     }
 
     pub(crate) fn reserve_for_source_bytes(&mut self, source_bytes: usize) {
-        self.items.reserve(source_bytes / 320);
+        self.items
+            .reserve(crate::ParsedRootItems::estimated_count(source_bytes));
     }
 
     pub fn item_count(&self) -> usize {
