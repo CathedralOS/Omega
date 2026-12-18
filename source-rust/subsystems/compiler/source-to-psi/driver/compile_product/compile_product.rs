@@ -1689,95 +1689,14 @@ fn compile_product_for_extent_target(
         }
     }
 
-    // Unselected monomorphic boundary-trait conformances in user product sources
-    // must still be statically checked against their requirement contracts in Stage 06.
-    for &handle in typed.ast.root_item_handles() {
-        let syntax_trees::item::Item::Conformance(conformance) = typed.ast.root_item(handle) else {
-            continue;
-        };
-        if !conformance.type_parameters.is_empty() {
-            continue;
-        }
-        let source_id = conformance.trait_name.source_span().source_id;
-        let is_user_product = source
-            .parsed
-            .files
-            .get(source_id)
-            .is_some_and(|file| is_subject_root_file(file, source.product.subject, review_all));
-        if !is_user_product {
-            continue;
-        }
-        let Some(conf_sym) = typed.resolved.item_symbol(&typed.dense_index, handle) else {
-            continue;
-        };
-        if provider_conformance_symbols
-            .iter()
-            .any(|&(symbol, _)| symbol == conf_sym.raw())
-        {
-            continue;
-        }
-        let Some(trait_sym) = typed.resolved.conformance_trait(conf_sym) else {
-            continue;
-        };
-        let Some(trait_def) = typed
-            .ast
-            .root_item_handles()
-            .iter()
-            .find_map(|&item_handle| {
-                if typed.resolved.item_symbol(&typed.dense_index, item_handle) != Some(trait_sym) {
-                    return None;
-                }
-                match typed.ast.root_item(item_handle) {
-                    syntax_trees::item::Item::Trait(trait_def) if trait_def.is_boundary => {
-                        Some(trait_def)
-                    }
-                    _ => None,
-                }
-            })
-        else {
-            continue;
-        };
-        let methods = DeclaredBoundaryMethod::for_trait_with_parents(
-            &typed.ast,
-            &typed.dense_index,
-            &typed.resolved,
-            trait_sym,
-            trait_def,
-        )
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
-        if methods.is_empty() {
-            continue;
-        }
-        let schema_name = trait_def.name.as_str(&typed.ast).to_owned();
-        let provider_name = conformance
-            .alias
-            .as_ref()
-            .map(|alias| alias.as_str(&typed.ast))
-            .unwrap_or(conformance.trait_name.as_str(&typed.ast))
-            .to_owned();
-        let package = source
-            .parsed
-            .files
-            .get(source_id)
-            .and_then(|file| file.package_identity)
-            .or(source.product.subject);
-        let custody = match package {
-            Some(pkg) => semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(pkg),
-            None => semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
-        };
-        provider_conformance_symbols.push((conf_sym.raw(), true));
-        prepared_provider_selections.push(PreparedProviderSelection {
-            target_name: String::new(),
-            schema_name,
-            trait_symbol_id: trait_sym.raw(),
-            provider_name,
-            conformance_symbol_id: conf_sym.raw(),
-            package,
-            custody,
-            selected: false,
-            methods,
-        });
-    }
+    collect_user_providers(
+        &typed,
+        &source.parsed.files,
+        review_all,
+        source.product.subject,
+        &mut provider_conformance_symbols,
+        &mut prepared_provider_selections,
+    )?;
 
     // The full Build roster has been admitted. Keep the same target set for
     // ABI publication and for checking supplies against the published declarations.
@@ -2686,6 +2605,107 @@ fn native_supply_selection(
         supplier_package,
         source_span: selection.source_span,
     })
+}
+
+pub(super) fn collect_user_providers(
+    typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    files: &crate::source_inputs::SourceMap,
+    review_all: bool,
+    subject: Option<semantic_vocabulary::PackageKeyIdentity>,
+    provider_conformance_symbols: &mut Vec<(u32, bool)>,
+    prepared_provider_selections: &mut Vec<
+        prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection,
+    >,
+) -> Result<(), Vec<Diagnostic>> {
+    use prepared_typed_trees_to_lowered_program::side_table_lowering::{
+        DeclaredBoundaryMethod, PreparedProviderSelection,
+    };
+    // Unselected monomorphic boundary-trait conformances in user product sources
+    // must still be statically checked against their requirement contracts in Stage 06.
+    for &handle in typed.ast.root_item_handles() {
+        let syntax_trees::item::Item::Conformance(conformance) = typed.ast.root_item(handle) else {
+            continue;
+        };
+        if !conformance.type_parameters.is_empty() {
+            continue;
+        }
+        let source_id = conformance.trait_name.source_span().source_id;
+        let is_user_product = files
+            .get(source_id)
+            .is_some_and(|file| is_subject_root_file(file, subject, review_all));
+        if !is_user_product {
+            continue;
+        }
+        let Some(conf_sym) = typed.resolved.item_symbol(&typed.dense_index, handle) else {
+            continue;
+        };
+        if provider_conformance_symbols
+            .iter()
+            .any(|&(symbol, _)| symbol == conf_sym.raw())
+        {
+            continue;
+        }
+        let Some(trait_sym) = typed.resolved.conformance_trait(conf_sym) else {
+            continue;
+        };
+        let Some(trait_def) = typed
+            .ast
+            .root_item_handles()
+            .iter()
+            .find_map(|&item_handle| {
+                if typed.resolved.item_symbol(&typed.dense_index, item_handle) != Some(trait_sym) {
+                    return None;
+                }
+                match typed.ast.root_item(item_handle) {
+                    syntax_trees::item::Item::Trait(trait_def) if trait_def.is_boundary => {
+                        Some(trait_def)
+                    }
+                    _ => None,
+                }
+            })
+        else {
+            continue;
+        };
+        let methods = DeclaredBoundaryMethod::for_trait_with_parents(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            trait_sym,
+            trait_def,
+        )
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        if methods.is_empty() {
+            continue;
+        }
+        let schema_name = trait_def.name.as_str(&typed.ast).to_owned();
+        let provider_name = conformance
+            .alias
+            .as_ref()
+            .map(|alias| alias.as_str(&typed.ast))
+            .unwrap_or(conformance.trait_name.as_str(&typed.ast))
+            .to_owned();
+        let package = files
+            .get(source_id)
+            .and_then(|file| file.package_identity)
+            .or(subject);
+        let custody = match package {
+            Some(pkg) => semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(pkg),
+            None => semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
+        };
+        provider_conformance_symbols.push((conf_sym.raw(), true));
+        prepared_provider_selections.push(PreparedProviderSelection {
+            target_name: String::new(),
+            schema_name,
+            trait_symbol_id: trait_sym.raw(),
+            provider_name,
+            conformance_symbol_id: conf_sym.raw(),
+            package,
+            custody,
+            selected: false,
+            methods,
+        });
+    }
+    Ok(())
 }
 
 fn side_table_provider_to_selection(

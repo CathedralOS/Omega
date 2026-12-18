@@ -332,6 +332,57 @@ fn reviewed_for_publication(row: SynchronizationRow) -> bool {
     reviewed(row) || matches!(row, SynchronizationRow::Other(141 | 142))
 }
 
+/// An uninstalled portable module can describe an open service contract.
+/// No body has been supplied. Preserve each synchronous entry as a concrete
+/// obligation and require its exact checked callable envelope. A partially
+/// installed module must instead pass the provider choice checks below.
+fn open_service_contract(module: &TerminalModule, id: BoundaryMachineId) -> bool {
+    let interfaces = &module.interfaces;
+    if !interfaces.provider_candidates.is_empty()
+        || !interfaces.provider_selections.is_empty()
+        || !interfaces.external_providers.is_empty()
+        || !interfaces.boundary_application_candidates.is_empty()
+        || !interfaces.callback_applications.is_empty()
+        || !interfaces.installed_interrupt_registrations.is_empty()
+        || !interfaces.calling_abi_signatures.is_empty()
+    {
+        return false;
+    }
+    let Some(requirement) = module.boundary_machine(id) else {
+        return false;
+    };
+    let Some(callable) = &requirement.declaration else {
+        return false;
+    };
+    let Some(envelope) = module.execution.callables.boundary_envelope(id) else {
+        return false;
+    };
+    let entries = &requirement.published_synchronous_entries;
+    let known = |service| {
+        module
+            .service(service)
+            .and_then(|row| module.identities.text(row.identity))
+            .is_some_and(|name| !name.is_empty())
+    };
+    requirement.role == terminal_psi::BoundaryDeclarationRole::Callable
+        && callable.execution == terminal_psi::CheckedBoundaryExecution::Provider
+        && callable.service_declaration != [0; 32]
+        && callable.source.contract != [0; 32]
+        && !callable.source.published_may_suspend
+        && !callable.source.published_may_block
+        && !envelope.suspends
+        && !envelope.blocks
+        && requirement.owning_service.is_some_and(known)
+        && !entries.is_empty()
+        && entries.windows(2).all(|pair| pair[0] < pair[1])
+        && entries.iter().copied().all(known)
+        && envelope.service_reach == requirement.published_service_ceiling
+        && envelope.invocations.iter().cloned().eq(entries
+            .iter()
+            .copied()
+            .map(terminal_psi::TerminalCallableInvocation::Service))
+}
+
 /// Portable publication scans all local candidates. Native lowering also
 /// requires a single checked selection across the module's targets. Neither
 /// screen grants permission to execute a provider in the interpreter.
@@ -433,6 +484,7 @@ fn first_unreviewed_hardware_row(
         },
         |id| {
             local_provider_choice(module, id, admission, interrupts)
+                || (admission == Admission::Publication && open_service_contract(module, id))
                 || (module.activation_operation(id).is_some() && *portable)
         },
         interrupts,
@@ -496,9 +548,6 @@ pub fn first_unreviewed_publication_row(
 /// machine checks membership only. All bodies are scanned, and the host
 /// must independently admit the actual root and its provider installation.
 pub fn admit_psi_publication(module: &TerminalModule) -> Result<(), String> {
-    if module.entry.is_none() && module.machines.is_empty() {
-        return Ok(());
-    }
     let root = module.entry.or_else(|| {
         module
             .machines

@@ -1378,6 +1378,7 @@ public data Build { marker: u64; }
 public boundary trait BuildBindingOperations {
     machine prepare(builder: @Build) -> u64 reaches none;
     machine bind(activation: u64) reaches none;
+    machine select(activation: u64) reaches none;
     machine select_provider<Value>(activation: u64, target: u64, option: Value) reaches none;
     machine bind_native<Locator>(activation: u64, target: u64, locator: Locator) reaches none;
 }

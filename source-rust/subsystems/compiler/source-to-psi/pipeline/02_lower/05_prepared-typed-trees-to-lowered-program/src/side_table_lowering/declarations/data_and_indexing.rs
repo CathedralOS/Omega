@@ -464,6 +464,39 @@ pub(super) fn is_mathematical_proof_only_machine(
     if !returns_unit {
         return false;
     }
+    // A primitive identity is a runtime proof obligation even for an empty body.
+    if syntax
+        .items
+        .capability_contracts(machine_decl.contracts)
+        .iter()
+        .chain(syntax.items.capability_contracts(state.contracts))
+        .flat_map(|contract| syntax.items.proof_facts(contract.facts))
+        .any(|fact| {
+            let syntax_trees::item::ProofFact::Expression(expression) = fact else {
+                return false;
+            };
+            let syntax_trees::expression::ExpressionNode::Call(call) =
+                syntax.expressions.expression(*expression)
+            else {
+                return false;
+            };
+            super::super::contracts::is_identity(context, *expression, call)
+                && syntax
+                    .expressions
+                    .expression_handles(call.arguments)
+                    .iter()
+                    .any(|argument| {
+                        context
+                            .effective_expression_type(None, *argument)
+                            .and_then(|carrier| {
+                                super::super::contracts::scalar_type_from_type_id(context, carrier)
+                            })
+                            .is_some()
+                    })
+        })
+    {
+        return false;
+    }
     let statements = syntax.items.statements(state.statements);
     let only_proof_calls =
         statements

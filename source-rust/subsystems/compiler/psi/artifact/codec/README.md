@@ -41,6 +41,10 @@ Native code encodes structural domains, access plans and quotient declarations t
   still refuses these modules.
   Before installation, `admit_psi_publication` also permits a provider
   choice with local candidates for the declared synchronous services.
+  An uninstalled program may retain an open provider requirement only with
+  a checked, non-suspending, nonblocking callable and an exact envelope for
+  every declared synchronous entry. Installation still has to resolve those
+  calls before execution.
   A direct call graph can retain an open suspending provider requirement
   in portable Psi when every crossing matches its recomputed live values,
   loan backing and site commitment. This publication check grants no

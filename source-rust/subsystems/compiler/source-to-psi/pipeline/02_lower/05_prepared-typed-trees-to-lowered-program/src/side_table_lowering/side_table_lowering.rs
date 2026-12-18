@@ -2519,7 +2519,7 @@ fn lower_from_side_tables_internal(
         });
     }
     let mut elaboration = crate::elaboration::lower_side_table_program(
-        program_entry.map(|_| entry),
+        (program_entry.is_some() || matches!(scope, EntryScope::Initializer(_))).then_some(entry),
         &mut declarations,
         &context.scalar_applications,
         &bodies,
@@ -4242,7 +4242,6 @@ fn lower_from_side_tables_internal(
         &mut elaboration.module,
         &mut identities,
     );
-    attach_side_table_closed_reach_applications(&context, &mut elaboration.module, &mut identities);
     access::publish_conformers(&mut elaboration.module, &mut identities, &domains)?;
     elaboration.module.identities = identities.build();
     views::publish(&context, entry, &signatures, &mut elaboration.module)?;
@@ -4456,7 +4455,7 @@ fn lower_from_side_tables_internal(
         })
         .collect();
 
-    let roots = SideTableLoweredRoots {
+    let mut roots = SideTableLoweredRoots {
         service_aliases: context.service_aliases.clone(),
         private_helpers: context
             .machine_plans
@@ -4484,8 +4483,8 @@ fn lower_from_side_tables_internal(
             })
             .collect(),
         indexed_helpers: indexed_helpers(&context),
-        erased_private_machines: context.erased_private_machines,
-        specializations: context.spec_to_machine,
+        erased_private_machines: std::mem::take(&mut context.erased_private_machines),
+        specializations: Vec::new(),
         machines: extra_root_machines,
         policy_machines,
         machine_sources,
@@ -4501,6 +4500,11 @@ fn lower_from_side_tables_internal(
         &roots,
         sources,
     )?;
+    // The callback template commits to the final contract, including the write frame inferred during storage planning.
+    let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
+    attach_side_table_closed_reach_applications(&context, &mut elaboration.module, &mut identities);
+    elaboration.module.identities = identities.build();
+    roots.specializations = context.spec_to_machine;
     Ok((
         elaboration,
         collected_calls,

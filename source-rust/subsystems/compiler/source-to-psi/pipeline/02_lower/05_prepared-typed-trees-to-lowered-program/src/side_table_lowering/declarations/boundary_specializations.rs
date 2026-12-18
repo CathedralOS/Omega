@@ -268,6 +268,11 @@ pub(super) fn register_specialized_generic_boundary_machines(
         else {
             continue;
         };
+        // Placed borrows lower directly to checked access views. They do not
+        // call a placement primitive on external storage.
+        if super::super::views::is_placed_borrow(context, bootstrap_machine, call)? {
+            continue;
+        }
         let call = call.clone();
         let call_target_symbol = context
             .typed

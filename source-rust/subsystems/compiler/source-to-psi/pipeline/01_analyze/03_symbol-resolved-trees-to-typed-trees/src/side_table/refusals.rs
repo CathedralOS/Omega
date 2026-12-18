@@ -530,7 +530,7 @@ impl SideTableTyper<'_> {
                             ("value", destination.receiver())
                         };
                         return self.receiving.describe(format!(
-                            "this {subject} has scalar carrier `{actual}` but {receiver} requires `{required}`: there is no implicit scalar conversion at a receiving type"
+                            "this {subject} has scalar carrier `{actual}` but {receiver} requires `{required}`: there is no implicit scalar conversion at a receiving type (TypeMismatch)"
                         ));
                     }
                     return format!(
