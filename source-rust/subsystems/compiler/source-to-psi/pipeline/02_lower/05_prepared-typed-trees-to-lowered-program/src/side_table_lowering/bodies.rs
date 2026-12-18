@@ -3314,6 +3314,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     let target = self.lower_transition_target(arm.target)?;
                                     default_arm = Some((target, arm_origin));
                                 }
+                                Some(MatchPattern::Destructure(destructure))
+                                    if !destructure.head.is_valid()
+                                        && destructure.subject_binding.is_valid() =>
+                                {
+                                    let saved_name_len = self.scope.name_slots.len();
+                                    let saved_sym_len = self.scope.symbol_slots.len();
+                                    let binding_stmt = self.bind_irrefutable_subject(
+                                        destructure.subject_binding,
+                                        &subject_expr,
+                                    )?;
+                                    let raw_target = self.lower_transition_target(arm.target)?;
+                                    self.scope.name_slots.truncate(saved_name_len);
+                                    self.scope.symbol_slots.truncate(saved_sym_len);
+                                    let target = wrap_target_with_bindings(
+                                        binding_stmt.into_iter().collect(),
+                                        raw_target,
+                                        arm_origin,
+                                    );
+                                    default_arm = Some((target, arm_origin));
+                                }
                                 Some(MatchPattern::Destructure(destructure)) => {
                                     let case_index =
                                         self.resolve_case_index(record_id, destructure.head)?;
@@ -7867,6 +7887,49 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             }
                         }
                     }
+                    Some(MatchPattern::Destructure(destructure))
+                        if !destructure.head.is_valid()
+                            && destructure.subject_binding.is_valid() =>
+                    {
+                        let saved_name_len = self.scope.name_slots.len();
+                        let saved_sym_len = self.scope.symbol_slots.len();
+                        let binding_stmt = self
+                            .bind_irrefutable_subject(destructure.subject_binding, &subject_expr)?;
+                        let lowered_arm = (|| -> Checked<(Option<Expression>, Expression)> {
+                            let cond_after_pat =
+                                self.combine_optional_guards(None, destructure.guard, arm_origin)?;
+                            let final_cond = self.combine_optional_guards(
+                                cond_after_pat,
+                                arm.guard,
+                                arm_origin,
+                            )?;
+                            let raw_arm_value =
+                                self.lower_match_arm(arm.value, &mut inferred_result)?;
+                            Ok((final_cond, raw_arm_value))
+                        })();
+                        self.scope.name_slots.truncate(saved_name_len);
+                        self.scope.symbol_slots.truncate(saved_sym_len);
+                        let (final_cond, raw_arm_value) = lowered_arm?;
+                        let arm_value = if let Some(stmt) = binding_stmt {
+                            let val_result = raw_arm_value.result;
+                            Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Block {
+                                    statements: vec![stmt],
+                                    value: Some(Box::new(raw_arm_value)),
+                                },
+                                result: val_result,
+                                source: arm_origin,
+                            }
+                        } else {
+                            raw_arm_value
+                        };
+                        if let Some(guard_expr) = final_cond {
+                            arms.push((Selector::Guard(guard_expr), arm_value));
+                        } else {
+                            default = Some(Box::new(arm_value));
+                        }
+                    }
                     Some(MatchPattern::Destructure(destructure)) => {
                         if let Some(record_id) = sum_record_id {
                             let case_index =
@@ -8577,6 +8640,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }),
                     ))
                 }
+            }
+            MatchPattern::Destructure(destructure)
+                if !destructure.head.is_valid() && destructure.subject_binding.is_valid() =>
+            {
+                let binding_stmt =
+                    self.bind_irrefutable_subject(destructure.subject_binding, subject_expr)?;
+                let combined = self.combine_optional_guards(None, destructure.guard, arm_origin)?;
+                let combined = self.combine_optional_guards(combined, arm_guard, arm_origin)?;
+                Ok((binding_stmt.into_iter().collect(), combined))
             }
             MatchPattern::Destructure(destructure) => {
                 let Some(record_id) = sum_record_id else {
@@ -11345,11 +11417,62 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
             }
         }
-        Err(refuse(
+        let mut err = refuse(
             self.machine_id,
             Construct::Machine,
             Unserved::Transition("unresolved sum case pattern in dispatch"),
-        ))
+        );
+        err.source_span = Some(self.context.syntax.expressions.source_span(pattern_expr));
+        Err(err)
+    }
+
+    fn bind_irrefutable_subject(
+        &mut self,
+        subject_binding: ExpressionHandle,
+        subject_expr: &Expression,
+    ) -> Checked<Option<Statement>> {
+        let ExpressionNode::Name { members, .. } =
+            self.context.syntax.expressions.expression(subject_binding)
+        else {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Transition("irrefutable subject binding must be an identifier"),
+            ));
+        };
+        let Some(ident) = self
+            .context
+            .syntax
+            .expressions
+            .identifier_path_members(*members)
+            .first()
+        else {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Transition("irrefutable subject binding has no identifier"),
+            ));
+        };
+        let binding_name = ident.as_str(self.context.syntax).to_owned();
+        if binding_name == "_" {
+            return Ok(None);
+        }
+        let Some(value_type) = subject_expr.result else {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Transition("irrefutable subject binding missing subject type"),
+            ));
+        };
+        let symbol = self
+            .context
+            .effective_expression_symbol(self.active_spec, subject_binding)
+            .map(symbol_resolved_trees::side_table::SymbolId::raw);
+        let slot = self.scope.push_local(value_type, symbol, binding_name);
+        Ok(Some(Statement::Bind {
+            slot,
+            value: subject_expr.clone(),
+        }))
     }
 }
 

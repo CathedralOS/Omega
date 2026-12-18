@@ -6711,3 +6711,58 @@ public machine main() -> u64 reaches ConsoleIo {
         "expected file-qualified boundary service-reach diagnostic, got:\n{rendered}"
     );
 }
+
+#[test]
+fn irrefutable_subject_binding_match_and_transition_twins() {
+    let positive = r#"
+data Inspection [copy] {
+    case Ok(code: u64);
+    case Failed(detail: u64);
+    case Invalid;
+}
+
+machine report(value: Inspection) -> u64 ensures result > 0u64 {
+    transition value {
+        Inspection::Ok { code } -> match code > 0u64 { true -> code, false -> 1u64 },
+        Inspection::Failed { detail } -> match detail > 0u64 { true -> detail, false -> 2u64 },
+        Inspection::Invalid -> 99u64
+    }
+}
+
+machine classify_match(value: Inspection) -> u64 ensures result > 0u64 {
+    match value {
+        Inspection::Ok { code } -> match code > 0u64 { true -> code, false -> 1u64 },
+        other -> report(other)
+    }
+}
+
+machine classify_transition(value: Inspection) -> u64 ensures result > 0u64 {
+    transition value {
+        Inspection::Ok { code } -> match code > 0u64 { true -> code, false -> 1u64 },
+        other -> report(other)
+    }
+}
+
+public machine main() -> u64 {
+    let first: u64 = classify_match(Inspection::Failed { detail: 7u64 });
+    let second: u64 = classify_transition(Inspection::Invalid);
+    match first > 0u64 && second > 0u64 {
+        true -> 1u64,
+        false -> 0u64
+    }
+}
+"#;
+    check_additive_pipeline(positive).unwrap_or_else(|errors| {
+        panic!("irrefutable subject binding in match and transition must pass: {errors:?}")
+    });
+
+    // Negative twin: returning 0 from the irrefutable subject-binding arm must still fail the postcondition.
+    let negative = positive.replace("other -> report(other)", "other -> 0u64");
+    let errors = check_additive_pipeline(&negative)
+        .err()
+        .expect("violated postcondition in irrefutable subject binding arm must be rejected");
+    assert!(
+        !errors.is_empty(),
+        "expected postcondition refusal for irrefutable subject binding negative twin"
+    );
+}
