@@ -1,4 +1,5 @@
 use validation.omg as fv;
+use {compiler_psi}/layouts/geometry/overlay.omg as ov;
 
 public trait CompileTimeFixedLayoutsValidationTests {
     machine run()
@@ -229,4 +230,231 @@ public machine test_numeric_bit_fragments_le_and_be()
         @mutable out_ov_groups[..]
     );
     require_true(r_nn.error == |fv|::VAL_ERR_NON_NUMERIC_FRAGMENTS && r_nn.first_key == 1u64);
+}
+
+public machine test_unbounded_fixed_layout_validation_slices()
+    satisfies CompileTimeFixedLayoutsValidationTests::run
+    crashes? Trap
+{
+    // 1. Header check beyond MAX_PLAN_ENTRIES = 64.
+    require_true(|fv|::validate_returned_plan_header_slice(82u64, 96u64, 96u64, false, 320u64, 4u64) == |fv|::VAL_ERR_NONE);
+    require_true(|fv|::validate_returned_plan_header_slice(97u64, 96u64, 96u64, false, 320u64, 4u64) == |fv|::VAL_ERR_ENTRY_COUNT_RANGE);
+
+    // 2. 80 schema fields (> MAX_SCHEMA_FIELDS = 64) and 82 entries (> MAX_PLAN_ENTRIES = 64)
+    //    with reverse-ordered keys, shared overlay group on fields 78 & 79, and dirty scratch reuse.
+    mutable schema80: [|fv|::RecordSchemaField; 80];
+    mutable entries82: [|fv|::ReturnedRecordEntry; 82];
+    fill_schema80(@mutable schema80[..], 0u64);
+    fill_entries80_reverse(@mutable entries82[..], 0u64);
+    // Place fields 78 & 79 at the same offset 312 with explicit overlay group 9.
+    entries82[1u64] = |fv|::returned_record_at(1000u64 + 78u64, 312u64);
+    entries82[0u64] = |fv|::returned_record_at(1000u64 + 79u64, 312u64);
+    entries82[80u64] = |fv|::returned_record_overlay(1000u64 + 78u64, 9u64);
+    entries82[81u64] = |fv|::returned_record_overlay(1000u64 + 79u64, 9u64);
+
+    mutable key_index_scratch: [|fv|::KeyIndex; 80];
+    mutable has_group_scratch: [bool; 80];
+    mutable groups_scratch: [u64; 80];
+    mutable field_entries_scratch: [|fv|::FieldEntryRow; 560];
+    mutable spans_scratch: [|ov|::FieldBits; 560];
+    mutable out_offsets: [u64; 80];
+    mutable out_ov_keys: [u64; 80];
+    mutable out_ov_groups: [u64; 80];
+
+    // Pre-dirty has_group_scratch & groups_scratch to verify validate_record_plan_slice resets them.
+    dirty_overlay_scratch(@mutable has_group_scratch[..], @mutable groups_scratch[..], 0u64);
+
+    let r80: |fv|::RecordPlanOutcome = |fv|::validate_record_plan_slice(
+        |fv|::ReturnedRecordHeader { size: 316u64, align: 4u64, entry_count: 82u64 },
+        @entries82[..],
+        @schema80[..],
+        true,
+        @mutable key_index_scratch[..],
+        @mutable has_group_scratch[..],
+        @mutable groups_scratch[..],
+        @mutable field_entries_scratch[..],
+        @mutable spans_scratch[..],
+        @mutable out_offsets[..],
+        @mutable out_ov_keys[..],
+        @mutable out_ov_groups[..]
+    );
+    require_true(r80.error == |fv|::VAL_ERR_NONE);
+    require_true(r80.has_all_direct_offsets && r80.is_overlay && r80.overlay_member_count == 2u64 && r80.bit_span_count == 80u64);
+    require_true(out_offsets[0u64] == 0u64 && out_offsets[77u64] == 308u64 && out_offsets[78u64] == 312u64 && out_offsets[79u64] == 312u64);
+    require_true(out_ov_keys[0u64] == 1078u64 && out_ov_groups[0u64] == 9u64);
+    require_true(out_ov_keys[1u64] == 1079u64 && out_ov_groups[1u64] == 9u64);
+
+    // Fail-closed twin: dropping overlay entries on fields 78 & 79 triggers VAL_ERR_CONFLICTING_FIELDS.
+    let r80_conflict: |fv|::RecordPlanOutcome = |fv|::validate_record_plan_slice(
+        |fv|::ReturnedRecordHeader { size: 316u64, align: 4u64, entry_count: 80u64 },
+        @entries82[0u64..80u64],
+        @schema80[..],
+        true,
+        @mutable key_index_scratch[..],
+        @mutable has_group_scratch[..],
+        @mutable groups_scratch[..],
+        @mutable field_entries_scratch[..],
+        @mutable spans_scratch[..],
+        @mutable out_offsets[..],
+        @mutable out_ov_keys[..],
+        @mutable out_ov_groups[..]
+    );
+    require_true(r80_conflict.error == |fv|::VAL_ERR_CONFLICTING_FIELDS);
+
+    // Fail-closed twin: undersized key_index_scratch (79 < 80) returns VAL_ERR_CAPACITY.
+    let r80_small_key: |fv|::RecordPlanOutcome = |fv|::validate_record_plan_slice(
+        |fv|::ReturnedRecordHeader { size: 316u64, align: 4u64, entry_count: 82u64 },
+        @entries82[..],
+        @schema80[..],
+        true,
+        @mutable key_index_scratch[0u64..79u64],
+        @mutable has_group_scratch[..],
+        @mutable groups_scratch[..],
+        @mutable field_entries_scratch[..],
+        @mutable spans_scratch[..],
+        @mutable out_offsets[..],
+        @mutable out_ov_keys[..],
+        @mutable out_ov_groups[..]
+    );
+    require_true(r80_small_key.error == |fv|::VAL_ERR_CAPACITY);
+
+    // 3. 70 u8 fields x 8 single-bit fragments = 560 entries & 560 bit spans (> MAX_BIT_SPANS = 512).
+    mutable schema70: [|fv|::RecordSchemaField; 70];
+    mutable entries560: [|fv|::ReturnedRecordEntry; 560];
+    fill_schema70_u8(@mutable schema70[..], 0u64);
+    fill_entries560_bits(@mutable entries560[..], 0u64);
+
+    let r560_le: |fv|::RecordPlanOutcome = |fv|::validate_record_plan_slice(
+        |fv|::ReturnedRecordHeader { size: 70u64, align: 1u64, entry_count: 560u64 },
+        @entries560[..],
+        @schema70[..],
+        true,
+        @mutable key_index_scratch[..],
+        @mutable has_group_scratch[..],
+        @mutable groups_scratch[..],
+        @mutable field_entries_scratch[..],
+        @mutable spans_scratch[..],
+        @mutable out_offsets[..],
+        @mutable out_ov_keys[..],
+        @mutable out_ov_groups[..]
+    );
+    require_true(r560_le.error == |fv|::VAL_ERR_NONE && !r560_le.has_all_direct_offsets && r560_le.bit_span_count == 560u64);
+
+    let r560_be: |fv|::RecordPlanOutcome = |fv|::validate_record_plan_slice(
+        |fv|::ReturnedRecordHeader { size: 70u64, align: 1u64, entry_count: 560u64 },
+        @entries560[..],
+        @schema70[..],
+        false,
+        @mutable key_index_scratch[..],
+        @mutable has_group_scratch[..],
+        @mutable groups_scratch[..],
+        @mutable field_entries_scratch[..],
+        @mutable spans_scratch[..],
+        @mutable out_offsets[..],
+        @mutable out_ov_keys[..],
+        @mutable out_ov_groups[..]
+    );
+    require_true(r560_be.error == |fv|::VAL_ERR_NONE && !r560_be.has_all_direct_offsets && r560_be.bit_span_count == 560u64);
+
+    // Fail-closed twin: undersized spans_scratch (559 < 560) returns VAL_ERR_CAPACITY.
+    let r560_cap: |fv|::RecordPlanOutcome = |fv|::validate_record_plan_slice(
+        |fv|::ReturnedRecordHeader { size: 70u64, align: 1u64, entry_count: 560u64 },
+        @entries560[..],
+        @schema70[..],
+        true,
+        @mutable key_index_scratch[..],
+        @mutable has_group_scratch[..],
+        @mutable groups_scratch[..],
+        @mutable field_entries_scratch[..],
+        @mutable spans_scratch[0u64..559u64],
+        @mutable out_offsets[..],
+        @mutable out_ov_keys[..],
+        @mutable out_ov_groups[..]
+    );
+    require_true(r560_cap.error == |fv|::VAL_ERR_CAPACITY);
+
+    machine fill_schema80(
+        dst: @mutable [|fv|::RecordSchemaField],
+        idx: u64
+    )
+        requires dst.length == 80u64 && idx <= 80u64
+        terminates by 80u64 - idx
+    {
+        match idx == 80u64 {
+            true -> {},
+            false -> {
+                dst[idx] = |fv|::record_schema_field(1000u64 + idx, 4u64, 4u64, true, 32u64);
+                fill_schema80(dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_entries80_reverse(
+        dst: @mutable [|fv|::ReturnedRecordEntry],
+        idx: u64
+    )
+        requires dst.length >= 80u64 && idx <= 80u64
+        terminates by 80u64 - idx
+    {
+        match idx == 80u64 {
+            true -> {},
+            false -> {
+                let field_idx: u64 = 79u64 - idx;
+                dst[idx] = |fv|::returned_record_at(1000u64 + field_idx, field_idx * 4u64);
+                fill_entries80_reverse(dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine dirty_overlay_scratch(
+        has_group: @mutable [bool],
+        groups: @mutable [u64],
+        idx: u64
+    )
+        requires has_group.length == 80u64 && groups.length == 80u64 && idx <= 80u64
+        terminates by 80u64 - idx
+    {
+        match idx == 80u64 {
+            true -> {},
+            false -> {
+                has_group[idx] = true;
+                groups[idx] = 777u64;
+                dirty_overlay_scratch(has_group, groups, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_schema70_u8(
+        dst: @mutable [|fv|::RecordSchemaField],
+        idx: u64
+    )
+        requires dst.length == 70u64 && idx <= 70u64
+        terminates by 70u64 - idx
+    {
+        match idx == 70u64 {
+            true -> {},
+            false -> {
+                dst[idx] = |fv|::record_schema_field(2000u64 + idx, 1u64, 1u64, true, 8u64);
+                fill_schema70_u8(dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_entries560_bits(
+        dst: @mutable [|fv|::ReturnedRecordEntry],
+        idx: u64
+    )
+        requires dst.length == 560u64 && idx <= 560u64
+        terminates by 560u64 - idx
+    {
+        match idx == 560u64 {
+            true -> {},
+            false -> {
+                let f_idx: u64 = idx / 8u64;
+                let bit_idx: u64 = idx % 8u64;
+                dst[idx] = |fv|::returned_record_bits(2000u64 + f_idx, f_idx, 8u64, bit_idx, bit_idx, 1u64);
+                fill_entries560_bits(dst, idx + 1u64)
+            }
+        }
+    }
 }
