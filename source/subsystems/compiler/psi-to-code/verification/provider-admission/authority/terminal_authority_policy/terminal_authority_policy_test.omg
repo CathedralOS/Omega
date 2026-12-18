@@ -348,3 +348,173 @@ public machine test_unbounded_terminal_authority_policy_slices()
     merged_rows[31] = saved;
     require_true(|tap|::classify_mechanism_slice(merged_hdr.status, @merged_rows[..], merged_hdr.row_count, reviewed_rows[9].mechanism).status == |tap|::ERR_INVALID_POLICY);
 }
+
+machine fill_dedup_reviewed_28(
+    rows: @mutable [|tap|::PolicyRow],
+    index: u64
+)
+    requires index <= 28 && rows.length >= 28
+    terminates by 28 - index
+{
+    transition index < 28 {
+        true -> {
+            mutable row: |tap|::PolicyRow;
+            row.mechanism.kind = |tap|::MECH_NORMALIZED_FOREIGN;
+            row.mechanism.impl_contract_nonzero = 1u64;
+            row.mechanism.arg_contract_kind = |tap|::FOREIGN_ARG_ADMITTED_PLAN;
+            match index < 4u64 {
+                true -> {
+                    // Shadow base keys 10, 20, 230, 240 with AUTH_NONE (base AUTH_PROCESS_OUTPUT wins).
+                    row.mechanism.canonical_key = match index < 2u64 {
+                        true -> (index + 1u64) * 10u64,
+                        _ -> (21u64 + index) * 10u64
+                    };
+                    row.disposition_mask = |tap|::AUTH_NONE;
+                },
+                _ ->
+                    match index < 24u64 {
+                        true -> {
+                            // 20 new distinct keys in reverse order: 500..310 step 10 with AUTH_PROCESS_INPUT.
+                            row.mechanism.canonical_key = 500u64 - (index - 4u64) * 10u64;
+                            row.disposition_mask = |tap|::AUTH_PROCESS_INPUT;
+                        },
+                        _ -> {
+                            // 4 duplicate entries for keys 500, 490, 320, 310 with AUTH_PROCESS_TERMINATION (first-seen AUTH_PROCESS_INPUT must win).
+                            row.mechanism.canonical_key = match index == 24u64 {
+                                true -> 500u64,
+                                _ ->
+                                    match index == 25u64 {
+                                        true -> 490u64,
+                                        _ ->
+                                            match index == 26u64 {
+                                                true -> 320u64,
+                                                _ -> 310u64
+                                            }
+                                    }
+                            };
+                            row.disposition_mask = |tap|::AUTH_PROCESS_TERMINATION;
+                        }
+                    }
+            };
+            rows[index] = row;
+            fill_dedup_reviewed_28(rows, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_dedup_merge_and_verified_classify_48()
+    satisfies TerminalAuthorityPolicyTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable raw_base: [|tap|::PolicyRow; 24];
+    mutable base_rows: [|tap|::PolicyRow; 24];
+    mutable reviewed: [|tap|::PolicyRow; 28];
+    mutable order_scratch: [|tap|::ReviewedOrderEntry; 28];
+    // Tight 44-slot output proves capacity checks deduplicated count (24 + 20 = 44 < 24 + 28 = 52).
+    mutable merged_rows: [|tap|::PolicyRow; 44];
+    mutable small_out: [|tap|::PolicyRow; 43];
+    mutable small_order: [|tap|::ReviewedOrderEntry; 27];
+
+    fill_unbounded_policy_rows(@mutable raw_base[..], 0u64);
+    fill_dedup_reviewed_28(@mutable reviewed[..], 0u64);
+
+    let base_hdr: |tap|::TerminalAuthorityPolicyHeader = |tap|::terminal_authority_policy_with_rows_into(@raw_base[..], 24u64, @mutable base_rows[..]);
+    require_true(base_hdr.status == |tap|::POLICY_OK && base_hdr.row_count == 24u64);
+
+    // 1. O((B + R) log R) deduplicating linear merge: 24 base + 20 unique new = 44 rows.
+    let dedup_hdr: |tap|::TerminalAuthorityPolicyHeader = |tap|::with_reviewed_operations_dedup_into(
+        base_hdr.status,
+        @base_rows[..],
+        base_hdr.row_count,
+        base_hdr.commitment_hash,
+        @reviewed[..],
+        28u64,
+        @mutable order_scratch[..],
+        @mutable merged_rows[..]
+    );
+    require_true(dedup_hdr.status == |tap|::POLICY_OK && dedup_hdr.row_count == 44u64);
+    require_true(merged_rows[0].mechanism.canonical_key == 10u64 && merged_rows[43].mechanism.canonical_key == 500u64);
+
+    // 2. O(log N) classify_mechanism_verified_slice verifies receiver precedence + first-seen reviewed precedence.
+    let c_base: |tap|::ClassificationResult = |tap|::classify_mechanism_verified_slice(
+        dedup_hdr.status,
+        @merged_rows[..],
+        dedup_hdr.row_count,
+        base_rows[0].mechanism
+    );
+    require_true(c_base.status == |tap|::POLICY_OK && c_base.disposition_mask == |tap|::AUTH_PROCESS_OUTPUT);
+
+    let c_first_hi: |tap|::ClassificationResult = |tap|::classify_mechanism_verified_slice(
+        dedup_hdr.status,
+        @merged_rows[..],
+        dedup_hdr.row_count,
+        reviewed[4].mechanism
+    );
+    require_true(c_first_hi.status == |tap|::POLICY_OK && c_first_hi.disposition_mask == |tap|::AUTH_PROCESS_INPUT);
+
+    let c_first_lo: |tap|::ClassificationResult = |tap|::classify_mechanism_verified_slice(
+        dedup_hdr.status,
+        @merged_rows[..],
+        dedup_hdr.row_count,
+        reviewed[23].mechanism
+    );
+    require_true(c_first_lo.status == |tap|::POLICY_OK && c_first_lo.disposition_mask == |tap|::AUTH_PROCESS_INPUT);
+
+    mutable missing_mech: |tap|::MechanismIdentity = reviewed[4].mechanism;
+    missing_mech.canonical_key = 9999u64;
+    require_true(|tap|::classify_mechanism_verified_slice(dedup_hdr.status, @merged_rows[..], dedup_hdr.row_count, missing_mech).status == |tap|::ERR_UNCLASSIFIED);
+    missing_mech.canonical_key = 5u64;
+    require_true(|tap|::classify_mechanism_verified_slice(dedup_hdr.status, @merged_rows[..], dedup_hdr.row_count, missing_mech).status == |tap|::ERR_UNCLASSIFIED);
+    missing_mech.canonical_key = 15u64;
+    require_true(|tap|::classify_mechanism_verified_slice(dedup_hdr.status, @merged_rows[..], dedup_hdr.row_count, missing_mech).status == |tap|::ERR_UNCLASSIFIED);
+
+    // 3. Shadowed-only reviewed batch preserves base_commitment and base_count cleanly.
+    let shadow_hdr: |tap|::TerminalAuthorityPolicyHeader = |tap|::with_reviewed_operations_dedup_into(
+        base_hdr.status,
+        @base_rows[..],
+        base_hdr.row_count,
+        base_hdr.commitment_hash,
+        @reviewed[..],
+        4u64,
+        @mutable order_scratch[..],
+        @mutable merged_rows[..]
+    );
+    require_true(shadow_hdr.status == |tap|::POLICY_OK && shadow_hdr.row_count == 24u64 && shadow_hdr.commitment_hash == base_hdr.commitment_hash);
+
+    // 4. Fail-closed twins: undersized order_scratch, undersized out_rows (43 < 44), and invalid reviewed row.
+    require_true(|tap|::with_reviewed_operations_dedup_into(
+        base_hdr.status,
+        @base_rows[..],
+        base_hdr.row_count,
+        base_hdr.commitment_hash,
+        @reviewed[..],
+        28u64,
+        @mutable small_order[..],
+        @mutable merged_rows[..]
+    ).status == |tap|::ERR_ROW_CAPACITY_EXCEEDED);
+
+    require_true(|tap|::with_reviewed_operations_dedup_into(
+        base_hdr.status,
+        @base_rows[..],
+        base_hdr.row_count,
+        base_hdr.commitment_hash,
+        @reviewed[..],
+        28u64,
+        @mutable order_scratch[..],
+        @mutable small_out[..]
+    ).status == |tap|::ERR_ROW_CAPACITY_EXCEEDED);
+
+    reviewed[10].mechanism.kind = |tap|::MECH_COMPILER_INTRINSIC;
+    require_true(|tap|::with_reviewed_operations_dedup_into(
+        base_hdr.status,
+        @base_rows[..],
+        base_hdr.row_count,
+        base_hdr.commitment_hash,
+        @reviewed[..],
+        28u64,
+        @mutable order_scratch[..],
+        @mutable merged_rows[..]
+    ).status == |tap|::ERR_COMPILER_INTRINSIC_RESERVED);
+}
