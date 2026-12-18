@@ -5,6 +5,14 @@ public trait OperatorApplicationsTests {
         crashes? Trap;
 }
 
+public data OperatorApplicationsTestFn = machine() crashes? Trap;
+
+public machine run_operator_applications_test<const Test: OperatorApplicationsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
@@ -181,4 +189,31 @@ public machine test_comparison_interval_and_span_bytes()
         kind: |oa|::RELOC_AARCH64_BRANCH26
     };
     assert_true(!|oa|::validate_checked_call_relocation(2u64, 2u64, 6u64, |oa|::ARCH_AARCH64, 1u64, 2u64, 3u64, 12u64, 18u64, arm_unaligned_reloc));
+}
+
+public machine test_soa_function_offset_lookup_and_roster_merge()
+    satisfies OperatorApplicationsTests::run
+    crashes? Trap
+{
+    let sorted_offsets: [u64; 5] = [0u64, 32u64, 64u64, 128u64, 256u64];
+    let unsorted_offsets: [u64; 4] = [64u64, 16u64, 128u64, 32u64];
+    assert_true(|oa|::function_offsets_sorted_soa(@sorted_offsets[..]));
+    assert_true(!|oa|::function_offsets_sorted_soa(@unsorted_offsets[..]));
+
+    let hit_sorted: |oa|::FunctionOffsetLookup = |oa|::find_function_by_text_offset_soa(@sorted_offsets[..], 128u64, true);
+    assert_true(hit_sorted.found && hit_sorted.index == 3u64);
+    let miss_sorted: |oa|::FunctionOffsetLookup = |oa|::find_function_by_text_offset_soa(@sorted_offsets[..], 96u64, true);
+    assert_true(!miss_sorted.found);
+    let hit_unsorted: |oa|::FunctionOffsetLookup = |oa|::find_function_by_text_offset_soa(@unsorted_offsets[..], 32u64, false);
+    assert_true(hit_unsorted.found && hit_unsorted.index == 3u64);
+    let miss_unsorted: |oa|::FunctionOffsetLookup = |oa|::find_function_by_text_offset_soa(@unsorted_offsets[..], 99u64, false);
+    assert_true(!miss_unsorted.found);
+
+    let originals: [u64; 3] = [10u64, 30u64, 50u64];
+    let roster_ok: [u64; 5] = [5u64, 10u64, 20u64, 30u64, 50u64];
+    let roster_missing: [u64; 4] = [5u64, 10u64, 20u64, 50u64];
+    let roster_unsorted: [u64; 3] = [50u64, 10u64, 30u64];
+    assert_true(|oa|::sorted_roster_covers_soa(@originals[..], @roster_ok[..]));
+    assert_true(!|oa|::sorted_roster_covers_soa(@originals[..], @roster_missing[..]));
+    assert_true(!|oa|::sorted_roster_covers_soa(@originals[..], @roster_unsorted[..]));
 }

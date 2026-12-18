@@ -6,6 +6,15 @@ public trait PhysicalHashingAndProjectionTests {
         reaches none;
 }
 
+public data PhysicalHashingAndProjectionTestFn = machine() crashes? Trap reaches none;
+
+public machine run_physical_hashing_and_projection_test<const Test: PhysicalHashingAndProjectionTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )
@@ -72,7 +81,8 @@ public machine test_optimized_projection_and_d29_scoping()
 
     // Duplicate (machine, operation) in same machine rejected.
     mutable dup_local: [|php|::SourceOccurrenceRow; 3] = ok_occs;
-    dup_local[2u64].machine = 1u64;
+    dup_local[2u64].
+    machine = 1u64;
     require_true(|php|::validate_optimized_projection(99u64, 99u64, @refs[..], @dup_local[..]).status == |php|::ERR_DUPLICATE_FINAL_OP);
 
     // 18-element slice coverage beyond MAX_ITEMS = 16 via caller-provided scratch,
@@ -98,42 +108,196 @@ public machine test_optimized_projection_and_d29_scoping()
         |php|::D29RefRow { terminal: 99u64, operation: 18u64 }
     ];
     let occs18: [|php|::SourceOccurrenceRow; 18] = [
-        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 1u64, has_boundary: false },
-        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 2u64, has_boundary: false },
-        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 3u64, has_boundary: false },
-        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 4u64, has_boundary: false },
-        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 5u64, has_boundary: false },
-        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 6u64, has_boundary: false },
-        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 7u64, has_boundary: false },
-        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 8u64, has_boundary: false },
-        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 9u64, has_boundary: false },
-        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 10u64, has_boundary: false },
-        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 11u64, has_boundary: false },
-        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 12u64, has_boundary: false },
-        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 13u64, has_boundary: false },
-        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 14u64, has_boundary: false },
-        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 15u64, has_boundary: false },
-        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 16u64, has_boundary: false },
-        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 17u64, has_boundary: true },
-        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 18u64, has_boundary: true }
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 1u64,
+            has_boundary: false
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 2u64,
+            has_boundary: false
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 3u64,
+            has_boundary: false
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 4u64,
+            has_boundary: false
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 5u64,
+            has_boundary: false
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 6u64,
+            has_boundary: false
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 7u64,
+            has_boundary: false
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 8u64,
+            has_boundary: false
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 9u64,
+            has_boundary: false
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 10u64,
+            has_boundary: false
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 11u64,
+            has_boundary: false
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 12u64,
+            has_boundary: false
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 13u64,
+            has_boundary: false
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 14u64,
+            has_boundary: false
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 15u64,
+            has_boundary: false
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 16u64,
+            has_boundary: false
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 17u64,
+            has_boundary: true
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 18u64,
+            has_boundary: true
+        }
     ];
     require_true(|php|::validate_optimized_projection(99u64, 99u64, @refs18[..], @occs18[..]).status == |php|::ERR_CAPACITY);
 
     mutable d29_ops_scratch: [u64; 18] = [
-        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
-        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
     ];
     mutable surviving_d29_scratch: [bool; 18] = [
-        true, true, true, true, true, true, true, true, true,
-        true, true, true, true, true, true, true, true, true
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
     ];
     mutable seen_machines_scratch: [u64; 18] = [
-        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
-        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
     ];
     mutable seen_ops_scratch: [u64; 18] = [
-        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
-        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
     ];
     let res18: |php|::ProjectionSummary = |php|::validate_optimized_projection_with_scratch(
         99u64,
@@ -180,8 +344,24 @@ public machine test_originals_roster_and_hashing_tags()
 
     // 18-element slice coverage beyond MAX_ITEMS = 16.
     let ids18: [u64; 18] = [
-        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64,
-        10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        12u64,
+        13u64,
+        14u64,
+        15u64,
+        16u64,
+        17u64,
+        18u64
     ];
     mutable dup18: [u64; 18] = ids18;
     dup18[17u64] = 1u64;

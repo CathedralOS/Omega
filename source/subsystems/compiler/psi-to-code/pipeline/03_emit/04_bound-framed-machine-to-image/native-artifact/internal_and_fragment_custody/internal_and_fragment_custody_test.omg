@@ -5,6 +5,14 @@ public trait InternalAndFragmentCustodyTests {
         crashes? Trap;
 }
 
+public data InternalAndFragmentCustodyTestFn = machine() crashes? Trap;
+
+public machine run_internal_and_fragment_custody_test<const Test: InternalAndFragmentCustodyTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

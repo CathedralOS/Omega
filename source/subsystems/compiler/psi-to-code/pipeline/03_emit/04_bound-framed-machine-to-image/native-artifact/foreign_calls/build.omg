@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "native_artifact_foreign_calls" };
-    _ = builder.tests.group::<|fctest|::ForeignCallsTests::run>();
+    _ = builder.tests.group::<|fctest|::ForeignCallsTests::run, |fctest|::run_foreign_calls_test>();
 }

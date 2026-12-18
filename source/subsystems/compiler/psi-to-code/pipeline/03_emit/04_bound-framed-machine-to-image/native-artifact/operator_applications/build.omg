@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "native_artifact_operator_applications" };
-    _ = builder.tests.group::<|oatest|::OperatorApplicationsTests::run>();
+    _ = builder.tests.group::<|oatest|::OperatorApplicationsTests::run, |oatest|::run_operator_applications_test>();
 }

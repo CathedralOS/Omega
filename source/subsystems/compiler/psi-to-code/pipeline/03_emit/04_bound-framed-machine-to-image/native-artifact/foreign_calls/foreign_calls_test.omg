@@ -5,6 +5,14 @@ public trait ForeignCallsTests {
         crashes? Trap;
 }
 
+public data ForeignCallsTestFn = machine() crashes? Trap;
+
+public machine run_foreign_calls_test<const Test: ForeignCallsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
