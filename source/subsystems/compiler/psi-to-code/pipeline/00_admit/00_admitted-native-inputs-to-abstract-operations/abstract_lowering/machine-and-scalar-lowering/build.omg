@@ -6,5 +6,5 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "admit_machine_and_scalar_lowering" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/operation-operands" }));
-    _ = builder.tests.group::<|machine_and_scalar_lowering_test|::AdmitMachineAndScalarLoweringTests::run>();
+    _ = builder.tests.group::<|machine_and_scalar_lowering_test|::AdmitMachineAndScalarLoweringTests::run, |machine_and_scalar_lowering_test|::run_admit_machine_and_scalar_lowering_test>();
 }

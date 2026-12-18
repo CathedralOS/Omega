@@ -6,6 +6,14 @@ public trait FoldedEntryExecutionTests {
         crashes? Trap;
 }
 
+public data FoldedEntryExecutionTestFn = machine() crashes? Trap;
+
+public machine run_folded_entry_execution_test<const Test: FoldedEntryExecutionTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

@@ -6,6 +6,14 @@ public trait AdmitMachineAndScalarLoweringTests {
         crashes? Trap;
 }
 
+public data AdmitMachineAndScalarLoweringTestFn = machine() crashes? Trap;
+
+public machine run_admit_machine_and_scalar_lowering_test<const Test: AdmitMachineAndScalarLoweringTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     condition: bool
 )

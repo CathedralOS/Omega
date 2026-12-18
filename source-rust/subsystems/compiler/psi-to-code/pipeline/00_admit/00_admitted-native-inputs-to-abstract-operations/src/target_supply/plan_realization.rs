@@ -154,15 +154,17 @@ fn attach_calling_with_abi(
     let profile = target::TargetProfile::from_canonical_target_name(target)
         .map_err(|error| error.to_string())?;
     let native_target = profile.native_realization();
-    let has_matching_applications = match required_abi {
-        None => !index.applications.is_empty(),
-        Some(expected_abi) => index
-            .applications
-            .iter()
-            .any(|application| application.abi == *expected_abi),
-    };
-    if native_target.is_none() && has_matching_applications {
-        return Err("calling applications require a profile with a native realization".into());
+    if native_target.is_none() {
+        let has_matching_applications = match required_abi {
+            None => !index.applications.is_empty(),
+            Some(expected_abi) => index
+                .applications
+                .iter()
+                .any(|application| application.abi == *expected_abi),
+        };
+        if has_matching_applications {
+            return Err("calling applications require a profile with a native realization".into());
+        }
     }
     if native_target.is_some() && !index.applications.is_empty() {
         for method in &schema.declaration.methods {
@@ -334,191 +336,231 @@ fn direct_leaves(
     reached: &[BoundaryMachineId],
 ) -> Result<Vec<direct_boundary_bindings::DirectBoundaryLeaf>, String> {
     let mut leaves = Vec::new();
-    let mut declarations = module
-        .interfaces
-        .boundary_machines
-        .iter()
-        .filter_map(|boundary| {
-            boundary.declaration.as_ref().map(|source| {
-                (
-                    (source.source.machine.identity(), source.source.callable),
-                    boundary,
-                )
-            })
-        })
-        .collect::<Vec<_>>();
-    if !declarations.is_sorted_by_key(|(key, _)| *key) {
-        declarations.sort_by_key(|(key, _)| *key);
-    }
-    let mut requirements = module
-        .interfaces
-        .boundary_machines
-        .iter()
-        .filter_map(|boundary| {
-            boundary.declaration.as_ref().map(|source| {
-                (
-                    (boundary.identity, source.source.machine.identity()),
-                    boundary,
-                )
-            })
-        })
-        .collect::<Vec<_>>();
-    if !requirements.is_sorted_by_key(|(key, _)| *key) {
-        requirements.sort_by_key(|(key, _)| *key);
-    }
-    let mut schemas = module.interfaces.service_schemas.iter().collect::<Vec<_>>();
-    if !schemas.is_sorted_by_key(|schema| schema.declaration) {
-        schemas.sort_by_key(|schema| schema.declaration);
-    }
-    let mut foreign_bindings = external
-        .iter()
-        .filter(|row| row.target_name == target)
-        .collect::<Vec<_>>();
-    if !foreign_bindings.is_sorted_by_key(|row| row.requirement_identity.as_str()) {
-        foreign_bindings.sort_by_key(|row| row.requirement_identity.as_str());
-    }
-    for row in &module.interfaces.external_providers {
-        if row
-            .target
-            .as_deref()
-            .is_some_and(|declared| declared != target)
-        {
-            continue;
-        }
-        // Create a direct leaf only if Psi published a matching boundary machine.
-        let key = (row.realization.machine.identity(), row.realization.callable);
-        let begin = declarations.partition_point(|(candidate, _)| *candidate < key);
-        let end = begin + declarations[begin..].partition_point(|(candidate, _)| *candidate == key);
-        let mut declared = declarations[begin..end]
+    let foreign_bindings = if external.is_empty() {
+        Vec::new()
+    } else {
+        let mut rows = external
             .iter()
-            .map(|(_, boundary)| *boundary)
-            .filter(|boundary| {
-                boundary
-                    .declaration
-                    .as_ref()
-                    .is_some_and(|declaration| declaration.source == row.realization)
-            });
-        let Some(declaration) = declared.next() else {
-            continue;
-        };
-        if declared.next().is_some() {
-            return Err("native external header has competing direct callable declarations".into());
+            .filter(|row| row.target_name == target)
+            .collect::<Vec<_>>();
+        if !rows.is_sorted_by_key(|row| row.requirement_identity.as_str()) {
+            rows.sort_by_key(|row| row.requirement_identity.as_str());
         }
-        row.validate(&module.identities)?;
-        let requirement = text(module, row.requirement_identity)?;
-        let key = (row.requirement_identity, row.requirement.identity());
-        let begin = requirements.partition_point(|(candidate, _)| *candidate < key);
-        let end = begin + requirements[begin..].partition_point(|(candidate, _)| *candidate == key);
-        let [(_, required)] = &requirements[begin..end] else {
-            return Err("native conformance has no unique exact required boundary".into());
-        };
-        let owner = required.owner.identity();
-        let begin = schemas.partition_point(|schema| schema.declaration < owner);
-        let end = begin + schemas[begin..].partition_point(|schema| schema.declaration == owner);
-        let mut matching_schemas = schemas[begin..end].iter().copied().filter(|schema| {
-            schema.surface.trait_package_identity == row.requirement_package
-                && schema.surface.methods.iter().any(|method| {
+        rows
+    };
+    if module.interfaces.external_providers.iter().any(|row| {
+        row.target
+            .as_deref()
+            .is_none_or(|declared| declared == target)
+    }) {
+        let mut declarations = module
+            .interfaces
+            .boundary_machines
+            .iter()
+            .filter_map(|boundary| {
+                boundary.declaration.as_ref().map(|source| {
+                    (
+                        (source.source.machine.identity(), source.source.callable),
+                        boundary,
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        if !declarations.is_sorted_by_key(|(key, _)| *key) {
+            declarations.sort_by_key(|(key, _)| *key);
+        }
+        let mut requirements = module
+            .interfaces
+            .boundary_machines
+            .iter()
+            .filter_map(|boundary| {
+                boundary.declaration.as_ref().map(|source| {
+                    (
+                        (boundary.identity, source.source.machine.identity()),
+                        boundary,
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        if !requirements.is_sorted_by_key(|(key, _)| *key) {
+            requirements.sort_by_key(|(key, _)| *key);
+        }
+        let mut schemas = module.interfaces.service_schemas.iter().collect::<Vec<_>>();
+        if !schemas.is_sorted_by_key(|schema| schema.declaration) {
+            schemas.sort_by_key(|schema| schema.declaration);
+        }
+        for row in &module.interfaces.external_providers {
+            if row
+                .target
+                .as_deref()
+                .is_some_and(|declared| declared != target)
+            {
+                continue;
+            }
+            // Create a direct leaf only if Psi published a matching boundary machine.
+            let key = (row.realization.machine.identity(), row.realization.callable);
+            let begin = declarations.partition_point(|(candidate, _)| *candidate < key);
+            let end =
+                begin + declarations[begin..].partition_point(|(candidate, _)| *candidate == key);
+            let mut declared = declarations[begin..end]
+                .iter()
+                .map(|(_, boundary)| *boundary)
+                .filter(|boundary| {
+                    boundary
+                        .declaration
+                        .as_ref()
+                        .is_some_and(|declaration| declaration.source == row.realization)
+                });
+            let Some(declaration) = declared.next() else {
+                continue;
+            };
+            if declared.next().is_some() {
+                return Err(
+                    "native external header has competing direct callable declarations".into(),
+                );
+            }
+            row.validate(&module.identities)?;
+            let requirement = text(module, row.requirement_identity)?;
+            let key = (row.requirement_identity, row.requirement.identity());
+            let begin = requirements.partition_point(|(candidate, _)| *candidate < key);
+            let end =
+                begin + requirements[begin..].partition_point(|(candidate, _)| *candidate == key);
+            let [(_, required)] = &requirements[begin..end] else {
+                return Err("native conformance has no unique exact required boundary".into());
+            };
+            let owner = required.owner.identity();
+            let begin = schemas.partition_point(|schema| schema.declaration < owner);
+            let end =
+                begin + schemas[begin..].partition_point(|schema| schema.declaration == owner);
+            let mut matching_schemas = schemas[begin..end].iter().copied().filter(|schema| {
+                schema.surface.trait_package_identity == row.requirement_package
+                    && schema.surface.methods.iter().any(|method| {
+                        schema.surface.identity_text(method.requirement_identity) == requirement
+                    })
+            });
+            let schema = matching_schemas
+                .next()
+                .ok_or("native conformance has no complete canonical service schema")?;
+            if matching_schemas.next().is_some() {
+                return Err(
+                    "native conformance has competing complete service applications".into(),
+                );
+            }
+            module.service_schema(schema.declaration, schema.application)?;
+            let method = schema
+                .surface
+                .methods
+                .iter()
+                .find(|method| {
                     schema.surface.identity_text(method.requirement_identity) == requirement
                 })
-        });
-        let schema = matching_schemas
-            .next()
-            .ok_or("native conformance has no complete canonical service schema")?;
-        if matching_schemas.next().is_some() {
-            return Err("native conformance has competing complete service applications".into());
-        }
-        module.service_schema(schema.declaration, schema.application)?;
-        let method = schema
-            .surface
-            .methods
-            .iter()
-            .find(|method| schema.surface.identity_text(method.requirement_identity) == requirement)
-            .ok_or("canonical native schema lost its required method")?;
-        let callable = text(module, row.realization.callable)?;
-        if text(module, declaration.identity)? != callable {
-            return Err("native direct boundary changes the selected source callable".into());
-        }
-        let mut identities = ProviderIdentityTable::default();
-        let requirement_id = identities.intern(requirement);
-        let provider = row
-            .provider
-            .as_ref()
-            .map(|provider| text(module, provider.identity))
-            .transpose()?;
-        let mut schema_value = ServiceSchema::from_declaration(Arc::clone(&schema.surface));
-        attach_calling(&mut schema_value, target, calling)?;
-        let begin = foreign_bindings
-            .partition_point(|binding| binding.requirement_identity.as_str() < callable);
-        let end = begin
-            + foreign_bindings[begin..]
-                .partition_point(|binding| binding.requirement_identity == callable);
-        let foreign = &foreign_bindings[begin..end];
-        let (binding, execution) = match &row.binding {
-            semantic_vocabulary::ExternalBindingIdentity::CompilerIntrinsic => (
-                ProviderBinding::CompilerIntrinsic {
-                    machine: callable.to_owned(),
-                },
-                direct_boundary_bindings::DirectBoundaryExecution::Intrinsic(
-                    provider_correspondence::external_providers::canonical_external_execution(
-                        row, target,
-                    )?,
-                ),
-            ),
-            semantic_vocabulary::ExternalBindingIdentity::Syscall { number } => {
-                let execution = match foreign {
-                    [binding]
-                        if binding.binding
-                            == (calling_conventions::ExternalBindingKind::Syscall {
-                                number: *number,
-                            }) =>
-                    {
-                        Ok((**binding).clone())
-                    }
-                    [] => Err(vec![diagnostics::Diagnostic::error(
-                        "selected native syscall needs its exact evaluated Build receipt and calling application",
-                    ).with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid)]),
-                    _ => {
-                        return Err(
-                            "native syscall has competing or incompatible physical binding rows"
-                                .into(),
-                        );
-                    }
-                };
-                (
-                    ProviderBinding::Syscall { number: *number },
-                    direct_boundary_bindings::DirectBoundaryExecution::Foreign(execution),
-                )
+                .ok_or("canonical native schema lost its required method")?;
+            let callable = text(module, row.realization.callable)?;
+            if text(module, declaration.identity)? != callable {
+                return Err("native direct boundary changes the selected source callable".into());
             }
-        };
-        let original = ProviderPlan {
-            name: format!("direct-source:{target}:{callable}"),
-            provider_type: provider.unwrap_or("").to_owned(),
-            provider_application: Default::default(),
-            provider_type_package_identity: row.provider.as_ref().and_then(|owner| owner.package),
-            target: target.to_owned(),
-            schema: schema_value,
-            identities,
-            rows: vec![ProviderPlanRow {
-                method: method.name.clone(),
-                requirement_identity: requirement_id,
-                declared_requirement_identity: requirement_id,
-                calling_signature: None,
-                requirement_lifetime_partition: Vec::new(),
-                admitted_same_stack_bytes: 0,
-                binding,
-            }],
-            origin_package_identity: row.realization_package,
-            origin_package: text(module, row.realization.semantic_declaration)?.to_owned(),
-            ..ProviderPlan::default()
-        };
-        let input = DirectBoundaryInput::from_checked(row, &module.identities)
-            .map_err(|error| error.message)?;
-        leaves.push(
-            input
-                .finish(&original, execution)
-                .map_err(|error| error.message)?,
-        );
+            let mut identities = ProviderIdentityTable::default();
+            let requirement_id = identities.intern(requirement);
+            let provider = row
+                .provider
+                .as_ref()
+                .map(|provider| text(module, provider.identity))
+                .transpose()?;
+            let mut schema_value = ServiceSchema::from_declaration(Arc::clone(&schema.surface));
+            attach_calling(&mut schema_value, target, calling)?;
+            let begin = foreign_bindings
+                .partition_point(|binding| binding.requirement_identity.as_str() < callable);
+            let end = begin
+                + foreign_bindings[begin..]
+                    .partition_point(|binding| binding.requirement_identity == callable);
+            let foreign = &foreign_bindings[begin..end];
+            let (binding, execution) = match &row.binding {
+                semantic_vocabulary::ExternalBindingIdentity::CompilerIntrinsic => (
+                    ProviderBinding::CompilerIntrinsic {
+                        machine: callable.to_owned(),
+                    },
+                    direct_boundary_bindings::DirectBoundaryExecution::Intrinsic(
+                        provider_correspondence::external_providers::canonical_external_execution(
+                            row, target,
+                        )?,
+                    ),
+                ),
+                semantic_vocabulary::ExternalBindingIdentity::Syscall { number } => {
+                    let execution = match foreign {
+                        [binding]
+                            if binding.binding
+                                == (calling_conventions::ExternalBindingKind::Syscall {
+                                    number: *number,
+                                }) =>
+                        {
+                            Ok((**binding).clone())
+                        }
+                        [] => Err(vec![diagnostics::Diagnostic::error(
+                            "selected native syscall needs its exact evaluated Build receipt and calling application",
+                        ).with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid)]),
+                        _ => {
+                            return Err(
+                                "native syscall has competing or incompatible physical binding rows"
+                                    .into(),
+                            );
+                        }
+                    };
+                    (
+                        ProviderBinding::Syscall { number: *number },
+                        direct_boundary_bindings::DirectBoundaryExecution::Foreign(execution),
+                    )
+                }
+            };
+            let original = ProviderPlan {
+                name: format!("direct-source:{target}:{callable}"),
+                provider_type: provider.unwrap_or("").to_owned(),
+                provider_application: Default::default(),
+                provider_type_package_identity: row
+                    .provider
+                    .as_ref()
+                    .and_then(|owner| owner.package),
+                target: target.to_owned(),
+                schema: schema_value,
+                identities,
+                rows: vec![ProviderPlanRow {
+                    method: method.name.clone(),
+                    requirement_identity: requirement_id,
+                    declared_requirement_identity: requirement_id,
+                    calling_signature: None,
+                    requirement_lifetime_partition: Vec::new(),
+                    admitted_same_stack_bytes: 0,
+                    binding,
+                }],
+                origin_package_identity: row.realization_package,
+                origin_package: text(module, row.realization.semantic_declaration)?.to_owned(),
+                ..ProviderPlan::default()
+            };
+            let input = DirectBoundaryInput::from_checked(row, &module.identities)
+                .map_err(|error| error.message)?;
+            leaves.push(
+                input
+                    .finish(&original, execution)
+                    .map_err(|error| error.message)?,
+            );
+        }
     }
+    let evaluated_by_req = if foreign_bindings.is_empty() || evaluated.is_empty() {
+        Vec::new()
+    } else {
+        let mut rows = evaluated
+            .iter()
+            .filter(|row| row.target().target_name() == target)
+            .filter_map(|row| {
+                let origin = row.receipt().build_origin()?;
+                let req = evaluated_identities.text(origin.requirement_identity)?;
+                Some((req, row))
+            })
+            .collect::<Vec<_>>();
+        if !rows.is_sorted_by_key(|(req, _)| *req) {
+            rows.sort_by_key(|(req, _)| *req);
+        }
+        rows
+    };
     for &id in reached {
         let boundary = module
             .boundary_machine(id)
@@ -527,23 +569,28 @@ fn direct_leaves(
             continue;
         }
         let requirement = text(module, boundary.identity)?;
-        let mut bindings = external
-            .iter()
-            .filter(|row| row.target_name == target && row.requirement_identity == requirement);
-        let Some(binding) = bindings.next() else {
+        if foreign_bindings.is_empty() {
             continue;
-        };
-        if bindings.next().is_some() {
-            return Err("plain native requirement has competing retained external bindings".into());
         }
+        let begin =
+            foreign_bindings.partition_point(|row| row.requirement_identity.as_str() < requirement);
+        let end = begin
+            + foreign_bindings[begin..]
+                .partition_point(|row| row.requirement_identity == requirement);
+        let binding = match &foreign_bindings[begin..end] {
+            [] => continue,
+            [binding] => *binding,
+            _ => {
+                return Err(
+                    "plain native requirement has competing retained external bindings".into(),
+                );
+            }
+        };
         let schema = direct_boundary_bindings::DirectBoundaryLeaf::declared_schema(module, id)?;
-        let mut receipts = evaluated.iter().filter(|row| {
-            row.target().target_name() == target
-                && row.receipt().build_origin().is_some_and(|origin| {
-                    evaluated_identities.text(origin.requirement_identity) == Some(requirement)
-                })
-        });
-        let (Some(receipt), None) = (receipts.next(), receipts.next()) else {
+        let eval_begin = evaluated_by_req.partition_point(|(req, _)| *req < requirement);
+        let eval_end = eval_begin
+            + evaluated_by_req[eval_begin..].partition_point(|(req, _)| *req == requirement);
+        let [(_, receipt)] = &evaluated_by_req[eval_begin..eval_end] else {
             return Err("plain native requirement has no unique evaluated Build supply".into());
         };
         let signature =

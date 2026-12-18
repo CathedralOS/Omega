@@ -218,12 +218,12 @@ machine match_service_schema_loop(
                 _ -> {
                     transition sc.application_id == application_id {
                         true -> {
-                            let unparam: bool = match sc.receivers_len == 0u64 || sc.receivers_start >= receivers.length {
-                                true -> true,
-                                _ -> {
+                            let unparam: bool = match sc.receivers_len != 0u64 && sc.receivers_start < receivers.length {
+                                true -> {
                                     let first_rec: |si|::ReceiverApplicationSpec = receivers[sc.receivers_start];
                                     first_rec.arg_count == 0u64 && first_rec.lifetime_arg_count == 0u64
-                                }
+                                },
+                                _ -> true
                             };
                             let has_decl: bool = unparam && sc.trait_name_id != 0u64 && sc.trait_name_id != application_id;
                             |si|::SynchronousEntryIdentity {

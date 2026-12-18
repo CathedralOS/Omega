@@ -5,6 +5,14 @@ public trait AdmitScalarCompletionAndCustodyTests {
         crashes? Trap;
 }
 
+public data AdmitScalarCompletionAndCustodyTestFn = machine() crashes? Trap;
+
+public machine run_admit_scalar_completion_and_custody_test<const Test: AdmitScalarCompletionAndCustodyTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     condition: bool
 )
