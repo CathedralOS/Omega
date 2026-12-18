@@ -1,12 +1,12 @@
 // Scalar calls retain the encoded predicate span until the declaration and
-// every call site are available. Only fixed integer leaves have an execution
-// interpretation here. The proposition reader owns the wire grammar.
+// every call site are available. Specialization can leave a closed integer
+// expression in either operand. The proposition reader owns the wire grammar.
 use codecs/proofs/proposition_table.omg as proposition;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as err;
-use {psi_declaration_encoding}/terms/integer_values.omg as integers;
+use codecs/machines/integer_predicates.omg as predicates;
+use codecs/machines/scalar_intervals.omg as ranges;
 use {wire}/cursor.omg;
-use {psi_declaration_encoding}/declarations/places.omg;
 
 public const LIMIT: u64 = 32;
 
@@ -76,15 +76,14 @@ public data Comparison [copy] {
 }
 
 machine term(
-    bytes: @[u8],
-    start: u64
+    bytes: @[u8]
 ) -> Term {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+    mutable reader: |wire|::WireReader;
     let size: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
     transition {
-        size.status != |err|::CODEC_OK || size.value != 1 || tag.status != |err|::CODEC_OK -> Term { .. },
-        tag.value == 1 -> {
+        size.status != |err|::CODEC_OK || tag.status != |err|::CODEC_OK -> Term { .. },
+        size.value == 1 && tag.value == 1 -> {
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             Term {
                 ok: id.status == |err|::CODEC_OK && id.value != 0,
@@ -92,13 +91,15 @@ machine term(
                 ..
             }
         },
-        tag.value == 3 -> {
-            mutable literal: |integers|::IntegerValue;
-            let ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable reader, bytes);
-            let valid: bool = ty.status == |err|::CODEC_OK && |integers|::read_value(@mutable reader, bytes, @mutable literal) == |err|::CODEC_OK;
-            Term { ok: valid, bits: literal.low, .. }
-        },
-        _ -> Term { .. }
+        _ -> {
+            mutable none: [|predicates|::Field; 0];
+            let value: |ranges|::ScalarInterval = |predicates|::evaluate(bytes, 0, @none[..]);
+            Term {
+                ok: value.valid && value.lo == value.hi,
+                bits: |ranges|::word(value.lo),
+                ..
+            }
+        }
     }
 }
 
@@ -149,11 +150,12 @@ public machine comparison(
     transition {
         row.status != |err|::CODEC_OK || row.rows != 1 || row.tag < |proposition|::EQUAL || row.tag > |proposition|::LESS_OR_EQUAL -> Comparison { .. },
         (ty != 1 && ty != 2) || width == 0 || width > 64 -> Comparison { .. },
+        row.operands.left >= row.operands.right || row.operands.right >= row.end || row.end > bytes.length -> Comparison { .. },
         _ -> {
-            let left: Term = term(bytes, row.operands.left);
-            let right: Term = term(bytes, row.operands.right);
+            let left: Term = term(@bytes[row.operands.left..row.operands.right]);
+            let right: Term = term(@bytes[row.operands.right..row.end]);
             transition {
-                !left.ok || !right.ok || (left.id == 0 && right.id == 0) -> Comparison { .. },
+                !left.ok || !right.ok -> Comparison { .. },
                 row.tag == |proposition|::EQUAL && (left.id != right.id || left.id == 0) && !before(bytes, row.operands.left, row.operands.right, row.end) ->
                     Comparison { .. },
                 _ -> Comparison {

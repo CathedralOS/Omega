@@ -1,5 +1,6 @@
 use codecs/machines/scalar_policies.omg as policies;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
+use codecs/machines/integer_predicates.omg as predicates;
 use codecs/machines/record_requirements.omg as record_rules;
 use codecs/machines/structural_guarantees.omg as guarantees;
 use codecs/machines/structural_cases.omg as cases;
@@ -3451,7 +3452,7 @@ public machine test_field_interval_tracks_the_current_scalar_in_this_block()
     table.rows[1] = |body|::ScalarBlock { id: 1, op_count: 4, .. };
     table.records.count = 1;
     table.records.rows[0] = |inputs|::Input { destination_field: 0, count: 2, .. };
-    let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult { first_block: 1, block_count: 1, .. };
+    mutable caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult { first_block: 1, block_count: 1, .. };
     mutable params: [|body|::ScalarValue; 0];
     let args: [u64; 2] = [0, 1];
     mutable ops: [|body|::ScalarOperation; 3];
@@ -3500,6 +3501,36 @@ public machine test_field_interval_tracks_the_current_scalar_in_this_block()
     require_true(|body|::result_interval("", @caller, @table, @args[..], @params[..], @ops[..], read).lo == 52);
     table.rows[1].first_op = 3;
     require_true(|body|::result_interval("", @caller, @table, @args[..], @params[..], @ops[..], read).lo == 0);
+
+    // An array literal carries the two scalar initializer IDs directly.
+    // Runtime indices must not inherit the value at the default offset.
+    table.rows[1].first_op = 0;
+    caller.layout.array_elements[0] = word;
+    let elements: [u64; 2] = [1, 2];
+    ops[1] = |body|::ScalarOperation {
+        id: 2,
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 7,
+        result: |body|::ScalarValue { id: 2, scalar_type: word },
+        result_interval: |body|::literal_range(7, word),
+        ..
+    };
+    ops[2] = |body|::ScalarOperation {
+        id: 3,
+        kind: |structural|::OP_ESTABLISH_SCALAR_ARRAY,
+        left: 1,
+        argument_count: 2,
+        ..
+    };
+    read.id = 4;
+    read.result.id = 3;
+    read.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    read.constant = 1;
+    require_true(|body|::result_interval("", @caller, @table, @elements[..], @params[..], @ops[..], read).lo == 7);
+    read.constant = 0;
+    require_true(|body|::result_interval("", @caller, @table, @elements[..], @params[..], @ops[..], read).lo == 52);
+    read.runtime_index.value = 1;
+    require_true(|body|::result_interval("", @caller, @table, @elements[..], @params[..], @ops[..], read).lo == 0);
 }
 
 public machine test_return_bound_includes_every_argument_at_the_join_position()
@@ -3703,6 +3734,55 @@ public machine test_rust_case_guarantee_follows_each_return()
     }
 }
 
+// The shape of the instantiated Base + 4 guarantee, using a small
+// carrier to check overflow and operand types in the same term table.
+public machine test_closed_integer_terms_follow_the_declared_carrier()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable wire: [u8; 88];
+    require_true(|bytes|::write_bytes(
+        @mutable wire[..],
+        0,
+        "\x01\0\0\0\x06\x03\0\0\0\x03\x02\x08\0\x02\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\x02\x08\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x19\x02\x08\0\0\0\0\0\x01\0\0\0\x01\0\0\0\x03\x02\x08\0\x02\x07\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    let none: |conditions|::Conditions = |conditions|::Conditions { .. };
+    let sum: |conditions|::Comparison = read(@wire[..]);
+    require_true(sum.left.id == 0 && sum.left.bits == 7 && |conditions|::proved("", none, sum));
+    wire[14] = 4;
+    let greater: |conditions|::Comparison = read(@wire[..]);
+    require_true(greater.left.bits == 8 && !|conditions|::proved("", none, greater));
+    wire[14] = 252;
+    require_true(read(@wire[..]).relation == 0);
+    wire[14] = 3;
+    wire[51] = 26;
+    require_true(read(@wire[..]).relation == 0);
+    wire[51] = 27;
+    require_true(read(@wire[..]).left.bits == 12);
+    wire[51] = 28;
+    wire[14] = 11;
+    require_true(read(@wire[..]).left.bits == 2);
+    wire[51] = 29;
+    require_true(read(@wire[..]).left.bits == 3);
+    wire[35] = 0;
+    require_true(read(@wire[..]).relation == 0);
+    wire[51] = 28;
+    require_true(read(@wire[..]).relation == 0);
+    wire[35] = 4;
+    wire[53] = 16;
+    require_true(read(@wire[..]).relation == 0);
+    wire[53] = 8;
+    wire[59] = 0;
+    require_true(read(@wire[..]).relation == 0);
+
+    machine read(
+        wire: @[u8]
+    ) -> |conditions|::Comparison {
+        mutable pos: |cursor|::Cursor;
+        |conditions|::read(wire, @mutable pos)
+    }
+}
+
 // The Rust declaration from case_payload_transport. Empty has no
 // payload. Ready carries field 1 with the upper bound 50.
 public machine test_sum_requirement_binds_only_the_selected_payload()
@@ -3716,8 +3796,8 @@ public machine test_sum_requirement_binds_only_the_selected_payload()
         "\x01\0\0\0\x05\0\0\0\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x03\x02\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x32\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x07\x02\0\0\0\x01\0\0\0\x02\0\0\0\x0a\x02\0\0\0\0\0\0\0\x03\0\0\0"
     ).ok);
     let word: |body|::ScalarType = |body|::unsigned_type(64);
-    mutable fields: [|record_rules|::Field; 1];
-    fields[0] = |record_rules|::Field { id: 1, value: |body|::literal_range(50, word) };
+    mutable fields: [|predicates|::Field; 1];
+    fields[0] = |predicates|::Field { id: 1, value: |body|::literal_range(50, word) };
     require_true(|record_rules|::proves(@clauses[..], 1, @fields[..0]));
     require_true(|record_rules|::proves(@clauses[..], 2, @fields[..]));
     require_true(!|record_rules|::proves(@clauses[..], 3, @fields[..]));
@@ -3798,7 +3878,7 @@ public machine test_record_requirements_bind_typed_fields_and_exact_remainders()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
 {
-    mutable fields: [|record_rules|::Field; 1];
+    mutable fields: [|predicates|::Field; 1];
     mutable even: [u8; 96];
     require_true(|bytes|::write_bytes(
         @mutable even[..],
@@ -3806,7 +3886,7 @@ public machine test_record_requirements_bind_typed_fields_and_exact_remainders()
         "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x03\x02\x10\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x10\0\x03\x02\x10\0\x02\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x1d\x02\x10\0\0\0\0\0\x01\0\0\0"
     ).ok);
     let word: |body|::ScalarType = |body|::unsigned_type(16);
-    fields[0] = |record_rules|::Field {
+    fields[0] = |predicates|::Field {
         id: 1,
         value: |ranges|::ScalarInterval { valid: true, lo: 2, hi: 8190, ty: word, divisor: 2 }
     };
@@ -3829,7 +3909,7 @@ public machine test_record_requirements_bind_typed_fields_and_exact_remainders()
         0,
         "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     ).ok);
-    fields[0] = |record_rules|::Field {
+    fields[0] = |predicates|::Field {
         id: 2,
         value: |body|::literal_range(60, |body|::signed_type(32))
     };

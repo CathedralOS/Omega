@@ -1,5 +1,6 @@
 use codecs/machines/scalar_policies.omg as policies;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
+use codecs/machines/integer_predicates.omg as predicates;
 use codecs/machines/record_requirements.omg as record_rules;
 use codecs/machines/structural_guarantees.omg as guarantees;
 use foundation_validation/foundation_validation.omg as foundation;
@@ -6144,7 +6145,10 @@ public machine result_interval(
     prior: @[ScalarOperation],
     op: ScalarOperation
 ) -> |ranges|::ScalarInterval {
-    let projected: bool = op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD;
+    // A fixed array projection names a scalar initializer just like a
+    // record field. A dynamic index carries a value ID instead.
+    let projected: bool = op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || (op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
+        && op.runtime_index.value == 0 && op.left != 0 && op.left <= body.layout.array_elements.length && body.layout.array_elements[op.left - 1].tag != 0);
     let source: u64 = match projected {
         false -> op.left,
         true -> {
@@ -6204,7 +6208,7 @@ machine proves_record(
     locals: @|local_records|::Locals,
     op: ScalarOperation
 ) -> bool {
-    mutable fields: [|record_rules|::Field; 64];
+    mutable fields: [|predicates|::Field; 64];
     transition {
         op.left == 0 || op.left > locals.slots.length -> false,
         _ -> {
@@ -6238,7 +6242,7 @@ machine proves_record(
         locals: @|local_records|::Locals,
         op: ScalarOperation,
         home: |local_records|::Place,
-        fields: @mutable [|record_rules|::Field],
+        fields: @mutable [|predicates|::Field],
         index: u64
     ) -> bool
         requires index <= fields.length
@@ -6261,7 +6265,7 @@ machine proves_record(
                     true -> operand_range(bytes, body, table, arguments, params, prior, arguments[arg]),
                     false -> literal_range(0, ty)
                 };
-                fields[index] = |record_rules|::Field { id: locals.members[slot].id, value: value };
+                fields[index] = |predicates|::Field { id: locals.members[slot].id, value: value };
                 bind(bytes, body, table, arguments, params, prior, locals, op, home, fields, index + 1)
             }
         }

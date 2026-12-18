@@ -236,7 +236,7 @@ data KnownBits [copy] {
 }
 
 // The carrier fits one word, including the full u64 distance.
-machine word(
+public machine word(
     value: i128
 ) -> u64 {
     (value & 18446744073709551615i128) as u64
@@ -618,6 +618,10 @@ machine eval_rem_interval(
         !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> range,
         left.lo < 0i128 || left.hi < left.lo || left.hi > range.hi -> range,
         right.lo <= 0i128 || right.hi < right.lo || right.hi > range.hi || right.hi > SAFE_ADD_BOUND -> range,
+        left.lo == left.hi && right.lo == right.hi && divisor != 0 -> {
+            let value: i128 = (word(left.lo) % divisor) as i128;
+            ScalarInterval { valid: true, lo: value, hi: value, ty: ty, .. }
+        },
         right.lo == right.hi && divisor != 0 && factor(left) % divisor == 0 -> ScalarInterval { valid: true, lo: 0, hi: 0, ty: ty, .. },
         _ -> ScalarInterval {
                 valid: true,

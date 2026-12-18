@@ -1,0 +1,156 @@
+// Evaluate a canonical integer term after the proposition reader has
+// checked its row handles. A closed term has no field bindings. A record
+// or sum supplies only the fields in its active constructor.
+use codecs/machines/scalar_intervals.omg as ranges;
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/structural/structural_operation_encode.omg as ops;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as err;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/terms/integer_values.omg as integers;
+
+public data Field [copy] {
+    id: u64;
+    value: |ranges|::ScalarInterval;
+}
+
+public machine evaluate(
+    bytes: @[u8],
+    selected: u64,
+    fields: @[Field]
+) -> |ranges|::ScalarInterval {
+    mutable reader: |wire|::WireReader;
+    let count: u32 = |wire|::read_u32(@mutable reader, bytes).value;
+    mutable stack: [|ranges|::ScalarInterval; 256];
+    rows(bytes, @mutable reader, selected, fields, @mutable stack[..], 0, count)
+
+    machine rows(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        selected: u64,
+        fields: @[Field],
+        stack: @mutable [|ranges|::ScalarInterval],
+        live: u64,
+        remaining: u32
+    ) -> |ranges|::ScalarInterval
+        terminates by remaining
+    {
+        let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+        transition {
+            remaining == 0 && reader.offset == bytes.length && live == 1 && stack.length != 0 -> stack[0],
+            remaining == 0 || live > stack.length -> invalid,
+            _ -> {
+                let tag: u8 = |wire|::read_u8(reader, bytes).value;
+                let kind: u8 = match tag {
+                    25 -> |ops|::OP_EXACT_INTEGER_ADD,
+                    26 -> |ops|::OP_EXACT_INTEGER_SUBTRACT,
+                    27 -> |ops|::OP_EXACT_INTEGER_MULTIPLY,
+                    28 -> |ops|::OP_EXACT_INTEGER_DIVIDE,
+                    29 -> |ops|::OP_EXACT_INTEGER_REMAINDER,
+                    _ -> 0
+                };
+                transition {
+                    kind != 0 && live >= 2 -> {
+                        let ty: |scalar|::ScalarType = |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value);
+                        let left: |ranges|::ScalarInterval = stack[live - 2];
+                        let right: |ranges|::ScalarInterval = stack[live - 1];
+                        _ = |wire|::read_u32(reader, bytes);
+                        _ = |wire|::read_u32(reader, bytes);
+                        let value: |ranges|::ScalarInterval = exact(kind, ty, left, right);
+                        transition value.valid {
+                            false -> invalid,
+                            true -> {
+                                stack[live - 2] = value;
+                                rows(bytes, reader, selected, fields, stack, live - 1, remaining - 1)
+                            }
+                        }
+                    },
+                    live >= stack.length -> invalid,
+                    _ -> {
+                        let value: |ranges|::ScalarInterval = leaf(bytes, reader, selected, fields, tag);
+                        stack[live] = value;
+                        transition value.valid && value.lo <= value.hi {
+                            false -> invalid,
+                            true -> rows(bytes, reader, selected, fields, stack, live + 1, remaining - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The interval evaluator widens to the full carrier on overflow.
+// Never pass such a result on as a constant, even when a later
+// operation could collapse it back to a singleton.
+machine exact(
+    kind: u8,
+    ty: |scalar|::ScalarType,
+    left: |ranges|::ScalarInterval,
+    right: |ranges|::ScalarInterval
+) -> |ranges|::ScalarInterval {
+    let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+    transition {
+        !|scalar|::same_type(ty, left.ty) || !|scalar|::same_type(ty, right.ty) -> invalid,
+        (kind == |ops|::OP_EXACT_INTEGER_DIVIDE || kind == |ops|::OP_EXACT_INTEGER_REMAINDER) && (left.lo < 0 || right.lo <= 0) -> invalid,
+        kind == |ops|::OP_EXACT_INTEGER_REMAINDER -> |ranges|::structural(kind, 0, left, right, ty),
+        left.lo != left.hi || right.lo != right.hi -> invalid,
+        _ -> {
+            let value: |ranges|::ScalarInterval = |ranges|::structural(kind, 0, left, right, ty);
+            match value.lo == value.hi {
+                true -> value,
+                false -> invalid
+            }
+        }
+    }
+}
+
+machine leaf(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    selected: u64,
+    fields: @[Field],
+    tag: u8
+) -> |ranges|::ScalarInterval {
+    let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+    transition {
+        tag == 3 -> {
+            let ty: |scalar|::ScalarType = |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value);
+            mutable literal: |integers|::IntegerValue;
+            transition |integers|::read_value(reader, bytes, @mutable literal) == |err|::CODEC_OK {
+                true -> |scalar|::literal_range(literal.low, ty),
+                false -> invalid
+            }
+        },
+        tag == 35 -> {
+            let root: u64 = |wire|::read_id(reader, bytes).value;
+            let depth: u32 = |wire|::read_u32(reader, bytes).value;
+            let matches: bool = match depth == 2 && selected != 0 {
+                true -> |wire|::read_u8(reader, bytes).value == 3 && |wire|::read_id(reader, bytes).value == selected,
+                false -> depth == 1 && selected == 0
+            };
+            let segment: u8 = |wire|::read_u8(reader, bytes).value;
+            let id: u64 = |wire|::read_id(reader, bytes).value;
+            let ty: |scalar|::ScalarType = |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value);
+            transition root == 1 && matches && segment == 1 {
+                false -> invalid,
+                true -> lookup(fields, id, ty)
+            }
+        },
+        _ -> invalid
+    }
+
+    machine lookup(
+        fields: @[Field],
+        id: u64,
+        ty: |scalar|::ScalarType
+    ) -> |ranges|::ScalarInterval
+        terminates by fields.length
+    {
+        transition {
+            fields.length == 0 -> |ranges|::ScalarInterval { .. },
+            fields[0].id == id && |scalar|::same_type(fields[0].value.ty, ty) -> fields[0].value,
+            _ -> lookup(@fields[1..], id, ty)
+        }
+    }
+}
