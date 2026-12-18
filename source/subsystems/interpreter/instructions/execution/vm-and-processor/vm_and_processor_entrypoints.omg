@@ -97,6 +97,12 @@ public machine lookup_machine_index(
     |vm|::lookup_machine_index(table, machine_id)
 }
 
+public machine init_dense_machine_slice(
+    dense: @mutable [u64]
+) {
+    |vm|::init_dense_machine_slice(dense);
+}
+
 public machine register_machine_slices(
     state: |vm|::MachineIndexState,
     dense: @mutable [u64],
@@ -126,6 +132,16 @@ public machine compute_block_retires_structural_slices(
     |vm|::compute_block_retires_structural_slices(blocks, block_count, dominates_matrix, struct_indices_scratch, out_retires)
 }
 
+public machine compute_block_retires_structural_mask_slices(
+    blocks: @[|vm|::BlockStructuralSummary],
+    block_count: u64,
+    dom_masks: @[u64],
+    struct_indices_scratch: @mutable [u64],
+    out_retires: @mutable [bool]
+) -> |vm|::StructuralRetirementSliceResult {
+    |vm|::compute_block_retires_structural_mask_slices(blocks, block_count, dom_masks, struct_indices_scratch, out_retires)
+}
+
 public machine execute_fast_u64_binop_slice(
     present: @mutable [bool],
     values: @mutable [u64],
@@ -136,6 +152,25 @@ public machine execute_fast_u64_binop_slice(
     has_obligation: bool
 ) -> u64 {
     |vm|::execute_fast_u64_binop_slice(present, values, operation_kind, destination_slot, left_slot, right_slot, has_obligation)
+}
+
+public machine execute_fast_u64_cmp_slice(
+    present: @mutable [bool],
+    values: @mutable [u64],
+    operation_kind: u64,
+    destination_slot: u64,
+    left_slot: u64,
+    right_slot: u64
+) -> u64 {
+    |vm|::execute_fast_u64_cmp_slice(present, values, operation_kind, destination_slot, left_slot, right_slot)
+}
+
+public machine compute_edge_has_self_rebind_slice(
+    arg_slots: @[u64],
+    param_slots: @[u64],
+    arg_count: u64
+) -> bool {
+    |vm|::compute_edge_has_self_rebind_slice(arg_slots, param_slots, arg_count)
 }
 
 public machine execute_fast_edge_binding_slices(

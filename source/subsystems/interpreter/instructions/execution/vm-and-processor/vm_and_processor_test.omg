@@ -652,7 +652,8 @@ public machine test_vm_dispatch_unbounded_slices()
     //    16 dense IDs (1..16) and 14 sparse overflow IDs inserted in reverse order.
     mutable dense_16: [u64; 16];
     mutable overflow_14: [|vm|::OverflowMachineEntry; 14];
-    |vm|::init_dense_machine_slice(@mutable dense_16[..]);
+    |entry|::init_dense_machine_slice(@mutable dense_16[..]);
+    assert_true(dense_16[0u64] == |vm|::MISSING_INDEX && dense_16[15u64] == |vm|::MISSING_INDEX);
     let state_0: |vm|::MachineIndexState = |vm|::empty_machine_index_state();
     let state_1: |vm|::MachineIndexState = register_dense_range(state_0, @mutable dense_16[..], @mutable overflow_14[..], 0u64, 16u64);
     let state_2: |vm|::MachineIndexState = register_overflow_reverse_range(state_1, @mutable dense_16[..], @mutable overflow_14[..], 0u64, 14u64);
@@ -696,13 +697,40 @@ public machine test_vm_dispatch_unbounded_slices()
     assert_true(ret_out.block_count == 12u64 && ret_out.computed_dominators);
     assert_true(!retires_12[0u64] && !retires_12[9u64] && retires_12[10u64] && retires_12[11u64]);
 
+    // Bitmask dominator variant via facade: bitmask 0x3ff (blocks 0..9) matches matrix; no-structural skips dominators.
+    mutable dom_masks_12: [u64; 12];
+    dom_masks_12[0u64] = 1023u64;
+    mutable mask_retires_12: [bool; 12];
+    let mask_ret_out: |vm|::StructuralRetirementSliceResult = |entry|::compute_block_retires_structural_mask_slices(
+        @blocks_12[..],
+        12u64,
+        @dom_masks_12[..],
+        @mutable scratch_12[..],
+        @mutable mask_retires_12[..]
+    );
+    assert_true(mask_ret_out.block_count == 12u64 && mask_ret_out.computed_dominators);
+    assert_true(!mask_retires_12[0u64] && !mask_retires_12[9u64] && mask_retires_12[10u64] && mask_retires_12[11u64]);
+    let no_struct_mask: |vm|::StructuralRetirementSliceResult = |entry|::compute_block_retires_structural_mask_slices(
+        @blocks_12[1u64..12u64],
+        11u64,
+        @dom_masks_12[..],
+        @mutable scratch_12[..],
+        @mutable mask_retires_12[..]
+    );
+    assert_true(no_struct_mask.block_count == 11u64 && !no_struct_mask.computed_dominators);
+
     // 3. Fast scalar ops and 12-argument cyclic self-rebind edge over 20 frame slots (>8 slots & >8 edge args).
     mutable present_20: [bool; 20];
     mutable values_20: [u64; 20];
     mutable arg_slots_12: [u64; 12];
     mutable param_slots_12: [u64; 12];
     init_slots_and_cyclic_edge(@mutable present_20[..], @mutable values_20[..], @mutable arg_slots_12[..], @mutable param_slots_12[..], 0u64, 12u64);
-    assert_true(|vm|::compute_edge_has_self_rebind_slice(@arg_slots_12[..], @param_slots_12[..], 12u64));
+    assert_true(|entry|::compute_edge_has_self_rebind_slice(@arg_slots_12[..], @param_slots_12[..], 12u64));
+    // Negative & fail-closed twins for self-rebind check: disjoint slots -> false; OOB arg_count -> fail-closed true.
+    let disjoint_args: [u64; 2] = [0u64, 1u64];
+    let disjoint_params: [u64; 2] = [2u64, 3u64];
+    assert_true(!|entry|::compute_edge_has_self_rebind_slice(@disjoint_args[..], @disjoint_params[..], 2u64));
+    assert_true(|entry|::compute_edge_has_self_rebind_slice(@disjoint_args[..], @disjoint_params[..], 3u64));
 
     // Add slot 10 (20) + slot 11 (21) -> slot 19 (41) above legacy slot 8 cap.
     let binop_flow: u64 = |entry|::execute_fast_u64_binop_slice(
@@ -715,8 +743,11 @@ public machine test_vm_dispatch_unbounded_slices()
         true
     );
     assert_true(binop_flow == |vm|::FLOW_ADVANCE && present_20[19u64] && values_20[19u64] == 41u64);
-    let cmp_flow: u64 = |vm|::execute_fast_u64_cmp_slice(@mutable present_20[..], @mutable values_20[..], |vm|::CMP_LT, 18u64, 11u64, 19u64);
+    let cmp_flow: u64 = |entry|::execute_fast_u64_cmp_slice(@mutable present_20[..], @mutable values_20[..], |vm|::CMP_LT, 18u64, 11u64, 19u64);
     assert_true(cmp_flow == |vm|::FLOW_ADVANCE && present_20[18u64] && values_20[18u64] == 1u64);
+    // Negative twin: invalid comparison opcode or OOB destination slot falls back safely.
+    assert_true(|entry|::execute_fast_u64_cmp_slice(@mutable present_20[..], @mutable values_20[..], 99u64, 18u64, 11u64, 19u64) == |vm|::FLOW_FALLBACK);
+    assert_true(|entry|::execute_fast_u64_cmp_slice(@mutable present_20[..], @mutable values_20[..], |vm|::CMP_EQ, 25u64, 11u64, 19u64) == |vm|::FLOW_FALLBACK);
 
     // Negative twin: undersized staged_values (8 < 12) falls back safely without mutating frame slots.
     mutable staged_12: [u64; 12];
