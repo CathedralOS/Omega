@@ -687,26 +687,27 @@ machine last_read_position_loop(
 // O(log N) binary search over strictly ascending `outputs[0..limit].position`.
 machine output_cutoff_bsearch_loop(
     outputs: @[PackedOutputEntry],
-    lo: u64,
-    hi: u64,
-    remaining_steps: u64,
+    low_index: u64,
+    remaining_span: u64,
     last_pos: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= outputs.length
-    terminates by remaining_steps
+    requires low_index <= outputs.length
+    requires remaining_span <= outputs.length - low_index
+    terminates by remaining_span
 {
-    transition lo < hi && remaining_steps > 0u64 {
-        false -> lo,
-        true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
-                false -> lo,
-                true ->
-                    match outputs[mid].position < last_pos {
-                        true -> output_cutoff_bsearch_loop(outputs, mid + 1u64, hi, remaining_steps - 1u64, last_pos),
-                        false -> output_cutoff_bsearch_loop(outputs, lo, mid, remaining_steps - 1u64, last_pos)
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= outputs.length - low_index {
+                false -> low_index,
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    match outputs[middle_index].position < last_pos {
+                        true -> output_cutoff_bsearch_loop(outputs, middle_index + 1u64, (remaining_span - half_span) - 1u64, last_pos),
+                        false -> output_cutoff_bsearch_loop(outputs, low_index, half_span, last_pos)
                     }
+                }
             }
         }
     }
@@ -721,7 +722,7 @@ machine output_cutoff_for_pos(
         true -> output_count,
         false -> outputs.length
     };
-    output_cutoff_bsearch_loop(outputs, 0u64, hi, 64u64, last_pos)
+    output_cutoff_bsearch_loop(outputs, 0u64, hi, last_pos)
 }
 
 // =========================================================================
