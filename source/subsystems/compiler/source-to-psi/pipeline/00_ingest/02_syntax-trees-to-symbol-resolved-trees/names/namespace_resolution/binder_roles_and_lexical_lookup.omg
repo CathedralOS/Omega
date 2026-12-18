@@ -99,26 +99,27 @@ public machine classify_binder_role(
 machine bsearch_decl_range(
     ranges: @[BinderRoleRangeRow],
     target: u32,
-    lo: u64,
-    hi: u64,
-    budget: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= ranges.length
+    requires low_index <= ranges.length
+    requires remaining_span <= ranges.length - low_index
     ensures result <= ranges.length
-    terminates by budget
+    terminates by remaining_span
 {
-    match budget == 0u64 || lo >= hi {
-        true -> lo,
+    transition remaining_span == 0u64 {
+        true -> low_index,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid < hi {
-                false -> lo,
-                true ->
-                    match ranges[mid].decl_symbol < target {
-                        true -> bsearch_decl_range(ranges, target, mid + 1u64, hi, budget - 1u64),
-                        false -> bsearch_decl_range(ranges, target, lo, mid, budget - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= ranges.length - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match ranges[mid_index].decl_symbol < target {
+                        true -> bsearch_decl_range(ranges, target, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                        false -> bsearch_decl_range(ranges, target, low_index, half_span)
                     }
+                },
+                false -> low_index
             }
         }
     }
@@ -154,7 +155,7 @@ public machine lookup_binder_role_at(
             match decl == SCOPE_SYM_INVALID {
                 true -> BINDER_ROLE_DECLARATION,
                 false -> {
-                    let slot: u64 = bsearch_decl_range(ranges, decl, 0u64, ranges.length, 65u64);
+                    let slot: u64 = bsearch_decl_range(ranges, decl, 0u64, ranges.length);
                     match slot < ranges.length {
                         false -> BINDER_ROLE_DECLARATION,
                         true -> {
