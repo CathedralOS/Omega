@@ -6,14 +6,35 @@ use crate::wasm::codec::{BlockType, DefinedFunction, FuncType, Instruction, ValT
 
 struct Helpers {
     imported: u32,
-    bodies: Vec<Option<Vec<Instruction>>>,
+    ranges: Vec<(u32, u32)>,
+    pool: Vec<Instruction>,
 }
 
 impl Helpers {
+    const NONE: (u32, u32) = (u32::MAX, u32::MAX);
+
+    fn new(imported: u32, function_count: usize) -> Self {
+        Self {
+            imported,
+            ranges: vec![Self::NONE; function_count],
+            pool: Vec::new(),
+        }
+    }
+
+    fn insert(&mut self, index: usize, expression: &[Instruction]) {
+        let start = self.pool.len() as u32;
+        self.pool.extend_from_slice(expression);
+        self.ranges[index] = (start, self.pool.len() as u32);
+    }
+
     fn get(&self, index: u32) -> Option<&[Instruction]> {
-        self.bodies
-            .get(index.checked_sub(self.imported)? as usize)?
-            .as_deref()
+        let &(start, end) = self
+            .ranges
+            .get(index.checked_sub(self.imported)? as usize)?;
+        if (start, end) == Self::NONE {
+            return None;
+        }
+        Some(&self.pool[start as usize..end as usize])
     }
 }
 
@@ -130,10 +151,7 @@ pub(super) fn expose_arithmetic(
     types: &[FuncType],
     imported: u32,
 ) {
-    let mut helpers = Helpers {
-        imported,
-        bodies: vec![None; functions.len()],
-    };
+    let mut helpers = Helpers::new(imported, functions.len());
     // First resolve primitive policy operations. Then inspect one layer
     // of callers against that frozen table, independent of function order.
     for (index, function) in functions.iter().enumerate() {
@@ -141,12 +159,14 @@ pub(super) fn expose_arithmetic(
             .body
             .iter()
             .any(|instruction| matches!(instruction, Call(_)))
+            && let Some(expression) =
+                summarize(function, &types[function.type_idx as usize], &helpers)
         {
-            helpers.bodies[index] =
-                summarize(function, &types[function.type_idx as usize], &helpers);
+            helpers.insert(index, &expression);
         }
     }
-    let mut replacements = Vec::new();
+    let mut pending_ranges: Vec<(usize, u32, u32)> = Vec::new();
+    let mut pending_pool: Vec<Instruction> = Vec::new();
     for (index, function) in functions.iter().enumerate() {
         if function.body.len() <= 36
             && function
@@ -156,11 +176,17 @@ pub(super) fn expose_arithmetic(
             && let Some(expression) =
                 summarize(function, &types[function.type_idx as usize], &helpers)
         {
-            replacements.push((index, expression));
+            let start = pending_pool.len() as u32;
+            pending_pool.extend(expression);
+            pending_ranges.push((index, start, pending_pool.len() as u32));
         }
     }
-    for (index, expression) in replacements {
-        helpers.bodies[index] = Some(expression);
+    if !pending_ranges.is_empty() {
+        let base = helpers.pool.len() as u32;
+        helpers.pool.extend(pending_pool);
+        for (index, start, end) in pending_ranges {
+            helpers.ranges[index] = (base + start, base + end);
+        }
     }
     let mut output = Vec::new();
     for function in functions {
@@ -274,5 +300,22 @@ mod tests {
             expose_arithmetic(&mut definitions, &types(), 1);
             assert_eq!(definitions[1].body[2], Call(1));
         }
+    }
+
+    #[test]
+    fn helper_range_pool_respects_imported_offset_and_missing_entries() {
+        let mut helpers = Helpers::new(2, 3);
+        assert_eq!(helpers.get(0), None);
+        assert_eq!(helpers.get(1), None);
+        assert_eq!(helpers.get(2), None);
+        assert_eq!(helpers.get(5), None);
+
+        helpers.insert(0, &[I64Add]);
+        helpers.insert(2, &[I64Const(7), I64Shl]);
+
+        assert_eq!(helpers.get(2), Some(&[I64Add][..]));
+        assert_eq!(helpers.get(3), None);
+        assert_eq!(helpers.get(4), Some(&[I64Const(7), I64Shl][..]));
+        assert_eq!(helpers.get(5), None);
     }
 }
