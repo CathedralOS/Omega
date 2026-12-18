@@ -148,3 +148,35 @@ public machine mref_entry_backing_cell_budget_slice(
 ) -> u64 {
     |rr|::entry_backing_cell_budget_slice(source_lens, origin_count, structural_param_count)
 }
+
+public machine mref_plan_placed_transfer_custody_slice(
+    accessor_kind: u8,
+    copyable: bool,
+    has_result: bool,
+    has_incoming: bool,
+    frame_depth: u64,
+    current_call_depth: u64,
+    frame_place_id: u64,
+    local_path: |pt|::TransferPath,
+    completions: @[|pt|::LoanCompletionRecord],
+    completion_count: u64,
+    live_claims: @[|pt|::TransferClaimRecord],
+    claim_count: u64,
+    remaining_claims_out: @mutable [|pt|::TransferClaimRecord]
+) -> |pt|::PlacedTransferCustodyPlanSummary {
+    |pt|::plan_placed_transfer_custody_slice(
+        accessor_kind,
+        copyable,
+        has_result,
+        has_incoming,
+        frame_depth,
+        current_call_depth,
+        frame_place_id,
+        local_path,
+        completions,
+        completion_count,
+        live_claims,
+        claim_count,
+        remaining_claims_out
+    )
+}
