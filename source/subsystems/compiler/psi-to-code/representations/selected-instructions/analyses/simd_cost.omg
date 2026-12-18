@@ -1,0 +1,662 @@
+// Shared arithmetic, register-spill, and target SIMD cost profiles for
+// counted-loop selection and the selected-expression extractor.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/simd_cost.rs`
+// and `simd_cost/profiles.rs` 1:1.
+// Architecture tags (aligned with `targets/target/target_profile.omg`).
+public const ARCH_AARCH64: u8 = 0u8;
+public const ARCH_X86_64: u8 = 1u8;
+public const ARCH_WASM32: u8 = 2u8;
+public const ARCH_WASM64: u8 = 3u8;
+public const ARCH_ALPHA: u8 = 4u8;
+public const ARCH_RISCV64: u8 = 5u8;
+
+// ObjectFormat tags (aligned with `targets/target/target_profile.omg`).
+public const FMT_ELF: u8 = 0u8;
+public const FMT_MACHO: u8 = 1u8;
+public const FMT_COFF: u8 = 2u8;
+public const FMT_WASM_MODULE: u8 = 3u8;
+public const FMT_WASM_COMPONENT: u8 = 4u8;
+public const FMT_ALPHA_TAPE: u8 = 5u8;
+
+public data OpCost {
+    latency: u32;
+    recip_throughput_q4: u16;
+}
+
+public data RegisterBudget {
+    gpr: u16;
+    vector: u16;
+    gpr_spill_cycles: u32;
+    vector_spill_cycles: u32;
+}
+
+public data WasmSimd128 {
+    loads: u16;
+    multiplies: u16;
+    other_arithmetic: u16;
+    broadcasts: u16;
+    peak_vectors: u16;
+    reduction: bool;
+}
+
+public data WasmSimd128Cost {
+    cycles: u32;
+    instructions: u32;
+}
+
+public data SimdProfile {
+    registers: RegisterBudget;
+    zero: OpCost;
+    copy: OpCost;
+    int_alu: OpCost;
+    saturating_alu: OpCost;
+    shift: OpCost;
+    mul_i16: OpCost;
+    mul_i32: OpCost;
+    has_sse_mul_i32: bool;
+    sse_mul_i32: OpCost;
+    mla_i16: OpCost;
+    mla_i32: OpCost;
+    mla_i32_accumulator_latency: u32;
+    has_recurrent_pairwise_add: bool;
+    recurrent_pairwise_add: OpCost;
+    f32_alu: OpCost;
+    f64_alu: OpCost;
+    f32_mul: OpCost;
+    f64_mul: OpCost;
+    fp_fma: OpCost;
+    narrow: OpCost;
+    widen: OpCost;
+    widen_high: OpCost;
+    loads: u32;
+    stores: u32;
+    transfers: u32;
+    dispatch: u32;
+}
+
+machine sat_add_u16(
+    a: u16,
+    b: u16
+) -> u16 {
+    transition a <= 65535u16 - b {
+        true -> a + b,
+        false -> 65535u16
+    }
+}
+
+machine sat_sub_u16(
+    a: u16,
+    b: u16
+) -> u16 {
+    transition a >= b {
+        true -> a - b,
+        false -> 0u16
+    }
+}
+
+machine sat_mul_u16(
+    a: u16,
+    b: u16
+) -> u16 {
+    let p: u64 = (a as u64) * (b as u64);
+    transition p <= 65535u64 {
+        true -> p as u16,
+        false -> 65535u16
+    }
+}
+
+machine sat_add_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    transition a <= 4294967295u32 - b {
+        true -> a + b,
+        false -> 4294967295u32
+    }
+}
+
+machine sat_mul_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    let p: u64 = (a as u64) * (b as u64);
+    transition p <= 4294967295u64 {
+        true -> p as u32,
+        false -> 4294967295u32
+    }
+}
+
+machine u32_to_u16_sat(
+    v: u32
+) -> u16 {
+    transition v <= 65535u32 {
+        true -> v as u16,
+        false -> 65535u16
+    }
+}
+
+machine max_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    match a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine div_ceil_u32(
+    n: u32,
+    d: u32
+) -> u32 {
+    transition d == 0u32 {
+        true -> 4294967295u32,
+        false -> {
+            let n64: u64 = n as u64;
+            let d64: u64 = d as u64;
+            let q64: u64 = (n64 + (d64 - 1u64)) / d64;
+            transition q64 <= 4294967295u64 {
+                true -> q64 as u32,
+                false -> 4294967295u32
+            }
+        }
+    }
+}
+
+public machine op_cost(
+    latency: u32,
+    recip_throughput_q4: u16
+) -> OpCost {
+    OpCost { latency: latency, recip_throughput_q4: recip_throughput_q4 }
+}
+
+public machine op_cost_eq(
+    a: @OpCost,
+    b: @OpCost
+) -> bool {
+    a.latency == b.latency && a.recip_throughput_q4 == b.recip_throughput_q4
+}
+
+public machine m4_vector_alu(
+) -> OpCost {
+    op_cost(2u32, 1u16)
+}
+
+public machine m4_vector_mul(
+) -> OpCost {
+    op_cost(3u32, 1u16)
+}
+
+public machine m4_vector_mla(
+) -> OpCost {
+    op_cost(3u32, 1u16)
+}
+
+public machine register_budget_m4(
+) -> RegisterBudget {
+    RegisterBudget {
+        gpr: 24u16,
+        vector: 24u16,
+        gpr_spill_cycles: 6u32,
+        vector_spill_cycles: 7u32
+    }
+}
+
+public machine register_budget_eq(
+    a: @RegisterBudget,
+    b: @RegisterBudget
+) -> bool {
+    a.gpr == b.gpr && a.vector == b.vector && a.gpr_spill_cycles == b.gpr_spill_cycles && a.vector_spill_cycles == b.vector_spill_cycles
+}
+
+public machine register_budget_spill_cycles(
+    budget: @RegisterBudget,
+    gpr: u16,
+    vector: u16
+) -> u32 {
+    let gpr_over: u32 = sat_sub_u16(gpr, budget.gpr) as u32;
+    let vec_over: u32 = sat_sub_u16(vector, budget.vector) as u32;
+    sat_add_u32(sat_mul_u32(gpr_over, budget.gpr_spill_cycles), sat_mul_u32(vec_over, budget.vector_spill_cycles))
+}
+
+public machine register_budget_bottleneck_q4(
+    budget: @RegisterBudget,
+    critical_path_q4: u32,
+    port_pressure_q4: u32,
+    gpr: u16,
+    vector: u16
+) -> u32 {
+    let base: u32 = max_u32(critical_path_q4, port_pressure_q4);
+    let spills: u32 = sat_mul_u32(register_budget_spill_cycles(budget, gpr, vector), 4u32);
+    sat_add_u32(base, spills)
+}
+
+public machine wasm_simd128_budget(
+) -> RegisterBudget {
+    RegisterBudget {
+        gpr: 10u16,
+        vector: 12u16,
+        gpr_spill_cycles: 5u32,
+        vector_spill_cycles: 6u32
+    }
+}
+
+public machine wasm_simd128_cost(
+    demand: @WasmSimd128,
+    width: u32
+) -> WasmSimd128Cost {
+    let loads: u32 = demand.loads as u32;
+    let multiplies: u32 = demand.multiplies as u32;
+    let arithmetic: u32 = demand.other_arithmetic as u32;
+    let two_loads: u32 = sat_mul_u32(loads, 2u32);
+    let alu_issue: u32 = sat_mul_u32(width, sat_add_u32(sat_mul_u32(arithmetic, 2u32), sat_mul_u32(multiplies, 4u32)));
+    let width_u16: u16 = u32_to_u16_sat(width);
+    let gpr_demand: u16 = sat_add_u16(demand.loads, 4u16);
+    let budget: RegisterBudget = wasm_simd128_budget();
+    match demand.reduction {
+        true -> {
+            let per_vec: u32 = sat_add_u32(sat_add_u32(two_loads, arithmetic), multiplies);
+            let instructions: u32 = sat_add_u32(6u32, sat_mul_u32(width, per_vec));
+            let issue: u32 = max_u32(instructions, alu_issue);
+            let vectors: u16 = sat_add_u16(sat_add_u16(demand.broadcasts, width_u16), demand.peak_vectors);
+            let cycles: u32 = register_budget_bottleneck_q4(@budget, 8u32, issue, gpr_demand, vectors);
+            WasmSimd128Cost { cycles: cycles, instructions: instructions }
+        },
+        false -> {
+            let per_vec: u32 = sat_add_u32(sat_add_u32(sat_mul_u32(sat_add_u32(loads, 1u32), 2u32), arithmetic), multiplies);
+            let instructions: u32 = sat_add_u32(6u32, sat_mul_u32(width, per_vec));
+            let load_store_issue: u32 = sat_mul_u32(width, max_u32(two_loads, 4u32));
+            let issue: u32 = max_u32(max_u32(instructions, load_store_issue), alu_issue);
+            let vectors: u16 = sat_add_u16(demand.broadcasts, sat_mul_u16(demand.peak_vectors, width_u16));
+            let cycles: u32 = register_budget_bottleneck_q4(@budget, 4u32, issue, gpr_demand, vectors);
+            WasmSimd128Cost { cycles: cycles, instructions: instructions }
+        }
+    }
+}
+
+machine wasm_cost_lt(
+    a: @WasmSimd128Cost,
+    b: @WasmSimd128Cost
+) -> bool {
+    a.cycles < b.cycles || (a.cycles == b.cycles && a.instructions < b.instructions)
+}
+
+public machine wasm_simd128_group_width(
+    demand: @WasmSimd128,
+    max_vectors: u64
+) -> u32 {
+    let c1: WasmSimd128Cost = wasm_simd128_cost(demand, 1u32);
+    transition max_vectors < 2u64 {
+        true -> 1u32,
+        false -> {
+            let scaled1: WasmSimd128Cost = WasmSimd128Cost {
+                cycles: sat_mul_u32(c1.cycles, 2u32),
+                instructions: sat_mul_u32(c1.instructions, 2u32)
+            };
+            let c2: WasmSimd128Cost = wasm_simd128_cost(demand, 2u32);
+            let pick2: bool = wasm_cost_lt(@c2, @scaled1);
+            let best_width_2: u32 = match pick2 {
+                true -> 2u32,
+                false -> 1u32
+            };
+            let best_2: WasmSimd128Cost = match pick2 {
+                true -> c2,
+                false -> scaled1
+            };
+            transition max_vectors < 4u64 {
+                true -> best_width_2,
+                false -> {
+                    let scaled2: WasmSimd128Cost = WasmSimd128Cost {
+                        cycles: sat_mul_u32(best_2.cycles, 2u32),
+                        instructions: sat_mul_u32(best_2.instructions, 2u32)
+                    };
+                    let c4: WasmSimd128Cost = wasm_simd128_cost(demand, 4u32);
+                    match wasm_cost_lt(@c4, @scaled2) {
+                        true -> 4u32,
+                        false -> best_width_2
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine simd_profile_apple_m4(
+) -> SimdProfile {
+    SimdProfile {
+        registers: register_budget_m4(),
+        zero: op_cost(1u32, 1u16),
+        copy: op_cost(1u32, 1u16),
+        int_alu: m4_vector_alu(),
+        saturating_alu: m4_vector_alu(),
+        shift: m4_vector_alu(),
+        mul_i16: m4_vector_mul(),
+        mul_i32: m4_vector_mul(),
+        has_sse_mul_i32: false,
+        sse_mul_i32: op_cost(0u32, 0u16),
+        mla_i16: m4_vector_mla(),
+        mla_i32: m4_vector_mla(),
+        mla_i32_accumulator_latency: 3u32,
+        has_recurrent_pairwise_add: true,
+        recurrent_pairwise_add: m4_vector_alu(),
+        f32_alu: m4_vector_alu(),
+        f64_alu: op_cost(2u32, 2u16),
+        f32_mul: m4_vector_mul(),
+        f64_mul: op_cost(3u32, 2u16),
+        fp_fma: op_cost(3u32, 2u16),
+        narrow: op_cost(2u32, 2u16),
+        widen: op_cost(2u32, 2u16),
+        widen_high: op_cost(2u32, 2u16),
+        loads: 3u32,
+        stores: 2u32,
+        transfers: 4u32,
+        dispatch: 10u32
+    }
+}
+
+public machine simd_profile_arm64_neoverse_v2(
+) -> SimdProfile {
+    SimdProfile {
+        registers: RegisterBudget {
+            gpr: 24u16,
+            vector: 28u16,
+            gpr_spill_cycles: 5u32,
+            vector_spill_cycles: 8u32
+        },
+        zero: op_cost(2u32, 1u16),
+        copy: op_cost(2u32, 1u16),
+        int_alu: op_cost(2u32, 1u16),
+        saturating_alu: op_cost(2u32, 1u16),
+        shift: op_cost(2u32, 2u16),
+        mul_i16: op_cost(4u32, 2u16),
+        mul_i32: op_cost(4u32, 2u16),
+        has_sse_mul_i32: false,
+        sse_mul_i32: op_cost(0u32, 0u16),
+        mla_i16: op_cost(4u32, 2u16),
+        mla_i32: op_cost(4u32, 2u16),
+        mla_i32_accumulator_latency: 1u32,
+        has_recurrent_pairwise_add: true,
+        recurrent_pairwise_add: op_cost(1u32, 2u16),
+        f32_alu: op_cost(2u32, 1u16),
+        f64_alu: op_cost(2u32, 1u16),
+        f32_mul: op_cost(3u32, 1u16),
+        f64_mul: op_cost(3u32, 1u16),
+        fp_fma: op_cost(4u32, 1u16),
+        narrow: op_cost(4u32, 2u16),
+        widen: op_cost(2u32, 2u16),
+        widen_high: op_cost(2u32, 2u16),
+        loads: 3u32,
+        stores: 2u32,
+        transfers: 3u32,
+        dispatch: 8u32
+    }
+}
+
+public machine simd_profile_arm64_neoverse_n2(
+) -> SimdProfile {
+    SimdProfile {
+        registers: RegisterBudget {
+            gpr: 24u16,
+            vector: 28u16,
+            gpr_spill_cycles: 5u32,
+            vector_spill_cycles: 8u32
+        },
+        zero: op_cost(2u32, 2u16),
+        copy: op_cost(2u32, 2u16),
+        int_alu: op_cost(2u32, 2u16),
+        saturating_alu: op_cost(2u32, 2u16),
+        shift: op_cost(2u32, 4u16),
+        mul_i16: op_cost(4u32, 4u16),
+        mul_i32: op_cost(4u32, 4u16),
+        has_sse_mul_i32: false,
+        sse_mul_i32: op_cost(0u32, 0u16),
+        mla_i16: op_cost(4u32, 4u16),
+        mla_i32: op_cost(4u32, 4u16),
+        mla_i32_accumulator_latency: 1u32,
+        has_recurrent_pairwise_add: true,
+        recurrent_pairwise_add: op_cost(1u32, 4u16),
+        f32_alu: op_cost(2u32, 2u16),
+        f64_alu: op_cost(2u32, 2u16),
+        f32_mul: op_cost(3u32, 2u16),
+        f64_mul: op_cost(3u32, 2u16),
+        fp_fma: op_cost(4u32, 2u16),
+        narrow: op_cost(4u32, 4u16),
+        widen: op_cost(2u32, 4u16),
+        widen_high: op_cost(2u32, 4u16),
+        loads: 3u32,
+        stores: 2u32,
+        transfers: 3u32,
+        dispatch: 5u32
+    }
+}
+
+public machine simd_profile_x86_64_zen4(
+) -> SimdProfile {
+    SimdProfile {
+        registers: RegisterBudget {
+            gpr: 12u16,
+            vector: 14u16,
+            gpr_spill_cycles: 6u32,
+            vector_spill_cycles: 9u32
+        },
+        zero: op_cost(0u32, 1u16),
+        copy: op_cost(0u32, 1u16),
+        int_alu: op_cost(1u32, 1u16),
+        saturating_alu: op_cost(2u32, 2u16),
+        shift: op_cost(1u32, 2u16),
+        mul_i16: op_cost(3u32, 2u16),
+        mul_i32: op_cost(3u32, 2u16),
+        has_sse_mul_i32: true,
+        sse_mul_i32: op_cost(3u32, 2u16),
+        mla_i16: op_cost(4u32, 3u16),
+        mla_i32: op_cost(4u32, 3u16),
+        mla_i32_accumulator_latency: 1u32,
+        has_recurrent_pairwise_add: false,
+        recurrent_pairwise_add: op_cost(0u32, 0u16),
+        f32_alu: op_cost(3u32, 2u16),
+        f64_alu: op_cost(3u32, 2u16),
+        f32_mul: op_cost(3u32, 2u16),
+        f64_mul: op_cost(3u32, 2u16),
+        fp_fma: op_cost(4u32, 2u16),
+        narrow: op_cost(2u32, 2u16),
+        widen: op_cost(2u32, 2u16),
+        widen_high: op_cost(3u32, 3u16),
+        loads: 2u32,
+        stores: 1u32,
+        transfers: 3u32,
+        dispatch: 4u32
+    }
+}
+
+public machine simd_profile_x86_64_skylake(
+) -> SimdProfile {
+    SimdProfile {
+        registers: RegisterBudget {
+            gpr: 12u16,
+            vector: 14u16,
+            gpr_spill_cycles: 6u32,
+            vector_spill_cycles: 5u32
+        },
+        zero: op_cost(0u32, 1u16),
+        copy: op_cost(1u32, 1u16),
+        int_alu: op_cost(1u32, 1u16),
+        saturating_alu: op_cost(1u32, 2u16),
+        shift: op_cost(1u32, 2u16),
+        mul_i16: op_cost(5u32, 2u16),
+        mul_i32: op_cost(10u32, 4u16),
+        has_sse_mul_i32: true,
+        sse_mul_i32: op_cost(10u32, 5u16),
+        mla_i16: op_cost(6u32, 3u16),
+        mla_i32: op_cost(11u32, 5u16),
+        mla_i32_accumulator_latency: 1u32,
+        has_recurrent_pairwise_add: false,
+        recurrent_pairwise_add: op_cost(0u32, 0u16),
+        f32_alu: op_cost(4u32, 2u16),
+        f64_alu: op_cost(4u32, 2u16),
+        f32_mul: op_cost(4u32, 2u16),
+        f64_mul: op_cost(4u32, 2u16),
+        fp_fma: op_cost(4u32, 2u16),
+        narrow: op_cost(1u32, 4u16),
+        widen: op_cost(1u32, 4u16),
+        widen_high: op_cost(2u32, 8u16),
+        loads: 2u32,
+        stores: 1u32,
+        transfers: 3u32,
+        dispatch: 4u32
+    }
+}
+
+public machine simd_profile_x86_64_alder_lake_p(
+) -> SimdProfile {
+    SimdProfile {
+        registers: RegisterBudget {
+            gpr: 12u16,
+            vector: 14u16,
+            gpr_spill_cycles: 6u32,
+            vector_spill_cycles: 5u32
+        },
+        zero: op_cost(0u32, 1u16),
+        copy: op_cost(1u32, 1u16),
+        int_alu: op_cost(1u32, 1u16),
+        saturating_alu: op_cost(1u32, 2u16),
+        shift: op_cost(1u32, 2u16),
+        mul_i16: op_cost(5u32, 2u16),
+        mul_i32: op_cost(10u32, 4u16),
+        has_sse_mul_i32: true,
+        sse_mul_i32: op_cost(10u32, 4u16),
+        mla_i16: op_cost(6u32, 3u16),
+        mla_i32: op_cost(11u32, 5u16),
+        mla_i32_accumulator_latency: 1u32,
+        has_recurrent_pairwise_add: false,
+        recurrent_pairwise_add: op_cost(0u32, 0u16),
+        f32_alu: op_cost(2u32, 2u16),
+        f64_alu: op_cost(2u32, 2u16),
+        f32_mul: op_cost(4u32, 2u16),
+        f64_mul: op_cost(4u32, 2u16),
+        fp_fma: op_cost(4u32, 2u16),
+        narrow: op_cost(3u32, 4u16),
+        widen: op_cost(1u32, 2u16),
+        widen_high: op_cost(2u32, 4u16),
+        loads: 3u32,
+        stores: 2u32,
+        transfers: 5u32,
+        dispatch: 4u32
+    }
+}
+
+public machine simd_profile_generic(
+) -> SimdProfile {
+    SimdProfile {
+        registers: RegisterBudget {
+            gpr: 16u16,
+            vector: 16u16,
+            gpr_spill_cycles: 5u32,
+            vector_spill_cycles: 6u32
+        },
+        zero: op_cost(1u32, 1u16),
+        copy: op_cost(1u32, 1u16),
+        int_alu: m4_vector_alu(),
+        saturating_alu: m4_vector_alu(),
+        shift: m4_vector_alu(),
+        mul_i16: m4_vector_mul(),
+        mul_i32: m4_vector_mul(),
+        has_sse_mul_i32: false,
+        sse_mul_i32: op_cost(0u32, 0u16),
+        mla_i16: m4_vector_mla(),
+        mla_i32: m4_vector_mla(),
+        mla_i32_accumulator_latency: 3u32,
+        has_recurrent_pairwise_add: false,
+        recurrent_pairwise_add: op_cost(0u32, 0u16),
+        f32_alu: op_cost(2u32, 2u16),
+        f64_alu: op_cost(2u32, 2u16),
+        f32_mul: op_cost(3u32, 2u16),
+        f64_mul: op_cost(3u32, 2u16),
+        fp_fma: op_cost(3u32, 2u16),
+        narrow: op_cost(2u32, 2u16),
+        widen: op_cost(2u32, 2u16),
+        widen_high: op_cost(2u32, 2u16),
+        loads: 3u32,
+        stores: 2u32,
+        transfers: 4u32,
+        dispatch: 10u32
+    }
+}
+
+public machine simd_profile_for_target(
+    architecture: u8,
+    object_format: u8
+) -> SimdProfile {
+    match architecture == ARCH_AARCH64 {
+        true ->
+            match object_format == FMT_MACHO {
+                true -> simd_profile_apple_m4(),
+                false ->
+                    match object_format == FMT_ELF || object_format == FMT_COFF {
+                        true -> simd_profile_arm64_neoverse_v2(),
+                        false -> simd_profile_generic()
+                    }
+            },
+        false ->
+            match architecture == ARCH_X86_64 {
+                true -> simd_profile_x86_64_zen4(),
+                false -> simd_profile_generic()
+            }
+    }
+}
+
+public machine simd_profile_recurrent_mla_i32(
+    profile: @SimdProfile
+) -> OpCost {
+    OpCost {
+        latency: profile.mla_i32_accumulator_latency,
+        recip_throughput_q4: profile.mla_i32.recip_throughput_q4
+    }
+}
+
+public machine simd_profile_loop_registers(
+    profile: @SimdProfile,
+    wide: bool
+) -> RegisterBudget {
+    let extra: u32 = match wide {
+        true -> 1u32,
+        false -> 0u32
+    };
+    RegisterBudget {
+        gpr: profile.registers.gpr,
+        vector: profile.registers.vector,
+        gpr_spill_cycles: profile.registers.gpr_spill_cycles,
+        vector_spill_cycles: sat_add_u32(profile.registers.vector_spill_cycles, extra)
+    }
+}
+
+public machine simd_profile_loop_issue_q4(
+    profile: @SimdProfile,
+    loads: u32,
+    stores: u32,
+    instructions: u32
+) -> u32 {
+    let load_q4: u32 = div_ceil_u32(sat_mul_u32(loads, 4u32), profile.loads);
+    let store_q4: u32 = div_ceil_u32(sat_mul_u32(stores, 4u32), profile.stores);
+    let transfer_q4: u32 = div_ceil_u32(sat_mul_u32(sat_add_u32(loads, stores), 4u32), profile.transfers);
+    let dispatch_q4: u32 = div_ceil_u32(sat_mul_u32(instructions, 4u32), profile.dispatch);
+    max_u32(max_u32(load_q4, store_q4), max_u32(transfer_q4, dispatch_q4))
+}
+
+public machine simd_profile_eq(
+    a: @SimdProfile,
+    b: @SimdProfile
+) -> bool {
+    register_budget_eq(@a.registers, @b.registers) && op_cost_eq(@a.zero, @b.zero) && op_cost_eq(@a.copy, @b.copy) && op_cost_eq(@a.int_alu, @b.int_alu)
+        && op_cost_eq(@a.saturating_alu, @b.saturating_alu) && op_cost_eq(@a.shift, @b.shift) && op_cost_eq(@a.mul_i16, @b.mul_i16) && op_cost_eq(
+        @a.mul_i32,
+        @b.mul_i32
+    ) && a.has_sse_mul_i32 == b.has_sse_mul_i32 && op_cost_eq(@a.sse_mul_i32, @b.sse_mul_i32) && op_cost_eq(@a.mla_i16, @b.mla_i16) && op_cost_eq(
+        @a.mla_i32,
+        @b.mla_i32
+    ) && a.mla_i32_accumulator_latency == b.mla_i32_accumulator_latency && a.has_recurrent_pairwise_add == b.has_recurrent_pairwise_add && op_cost_eq(
+        @a.recurrent_pairwise_add,
+        @b.recurrent_pairwise_add
+    ) && op_cost_eq(@a.f32_alu, @b.f32_alu) && op_cost_eq(@a.f64_alu, @b.f64_alu) && op_cost_eq(@a.f32_mul, @b.f32_mul) && op_cost_eq(@a.f64_mul, @b.f64_mul)
+        && op_cost_eq(@a.fp_fma, @b.fp_fma) && op_cost_eq(@a.narrow, @b.narrow) && op_cost_eq(@a.widen, @b.widen) && op_cost_eq(@a.widen_high, @b.widen_high)
+        && a.loads == b.loads && a.stores == b.stores && a.transfers == b.transfers && a.dispatch == b.dispatch
+}

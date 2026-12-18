@@ -260,11 +260,17 @@ impl SimdProfile {
     }
 
     pub(crate) fn loop_issue_q4(&self, loads: u32, stores: u32, instructions: u32) -> u32 {
-        (loads * 4)
+        loads
+            .saturating_mul(4)
             .div_ceil(self.loads)
-            .max((stores * 4).div_ceil(self.stores))
-            .max(((loads + stores) * 4).div_ceil(self.transfers))
-            .max((instructions * 4).div_ceil(self.dispatch))
+            .max(stores.saturating_mul(4).div_ceil(self.stores))
+            .max(
+                loads
+                    .saturating_add(stores)
+                    .saturating_mul(4)
+                    .div_ceil(self.transfers),
+            )
+            .max(instructions.saturating_mul(4).div_ceil(self.dispatch))
     }
 }
 
@@ -287,6 +293,7 @@ mod tests {
             (NativeTarget::wasm32_wasi(), SimdProfile::GENERIC),
             (NativeTarget::wasm64_wasi(), SimdProfile::GENERIC),
             (NativeTarget::alpha_bootstrap(), SimdProfile::GENERIC),
+            (NativeTarget::linux_riscv64(), SimdProfile::GENERIC),
         ] {
             assert_eq!(*SimdProfile::for_target(target), expected);
         }
@@ -404,5 +411,29 @@ mod tests {
         assert_eq!(SimdProfile::ARM64_NEOVERSE_V2.loop_issue_q4(3, 0, 3), 4);
         assert_eq!(SimdProfile::ARM64_NEOVERSE_V2.loop_issue_q4(3, 1, 4), 6);
         assert_eq!(SimdProfile::X86_64_ZEN4.loop_issue_q4(3, 0, 3), 6);
+        assert_eq!(
+            SimdProfile::ARM64_NEOVERSE_V2.recurrent_mla_i32(),
+            OpCost::new(1, 2)
+        );
+        assert_eq!(
+            SimdProfile::X86_64_ZEN4
+                .loop_registers(true)
+                .vector_spill_cycles,
+            10
+        );
+        assert_eq!(
+            SimdProfile::X86_64_ZEN4
+                .loop_registers(false)
+                .vector_spill_cycles,
+            9
+        );
+        assert_eq!(
+            SimdProfile::X86_64_ZEN4.loop_issue_q4(u32::MAX, 0, 0),
+            u32::MAX.div_ceil(2)
+        );
+        assert_eq!(
+            SimdProfile::X86_64_ZEN4.loop_issue_q4(0, u32::MAX, 0),
+            u32::MAX
+        );
     }
 }

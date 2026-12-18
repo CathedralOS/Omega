@@ -3,6 +3,7 @@ use tied_registers.omg as tr;
 use register_writes.omg as rw;
 use liveness_flow.omg as lf;
 use machine_effects.omg as me;
+use simd_cost.omg as sc;
 use analysis_entrypoints.omg as ae;
 
 public data DataflowTestBufs {
@@ -1337,4 +1338,133 @@ public machine test_constraints_unbounded_24_tied_edges_48_regs(
         @mutable comps[..]
     );
     require_true(rc_small_regs == |lf|::LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER);
+}
+
+public machine test_simd_cost_profiles_and_wasm_group_width(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+{
+    require_true(bufs.tr_regs.length == 16u64);
+
+    let m4: |sc|::SimdProfile = |sc|::simd_profile_apple_m4();
+    let v2: |sc|::SimdProfile = |sc|::simd_profile_arm64_neoverse_v2();
+    let n2: |sc|::SimdProfile = |sc|::simd_profile_arm64_neoverse_n2();
+    let zen: |sc|::SimdProfile = |sc|::simd_profile_x86_64_zen4();
+    let skl: |sc|::SimdProfile = |sc|::simd_profile_x86_64_skylake();
+    let adl: |sc|::SimdProfile = |sc|::simd_profile_x86_64_alder_lake_p();
+    let gen: |sc|::SimdProfile = |sc|::simd_profile_generic();
+
+    // 1. Target deployment profile selection matches Rust `SimdProfile::for_target`.
+    let p_mac_arm: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_AARCH64, |sc|::FMT_MACHO);
+    let p_lin_arm: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_AARCH64, |sc|::FMT_ELF);
+    let p_win_arm: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_AARCH64, |sc|::FMT_COFF);
+    let p_lin_x64: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_X86_64, |sc|::FMT_ELF);
+    let p_mac_x64: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_X86_64, |sc|::FMT_MACHO);
+    let p_win_x64: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_X86_64, |sc|::FMT_COFF);
+    let p_wasm32: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_WASM32, |sc|::FMT_WASM_MODULE);
+    let p_wasm64: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_WASM64, |sc|::FMT_WASM_MODULE);
+    let p_alpha: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_ALPHA, |sc|::FMT_ALPHA_TAPE);
+    let p_riscv: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_RISCV64, |sc|::FMT_ELF);
+    require_true(|sc|::simd_profile_eq(@p_mac_arm, @m4));
+    require_true(|sc|::simd_profile_eq(@p_lin_arm, @v2));
+    require_true(|sc|::simd_profile_eq(@p_win_arm, @v2));
+    require_true(|sc|::simd_profile_eq(@p_lin_x64, @zen));
+    require_true(|sc|::simd_profile_eq(@p_mac_x64, @zen));
+    require_true(|sc|::simd_profile_eq(@p_win_x64, @zen));
+    require_true(|sc|::simd_profile_eq(@p_wasm32, @gen));
+    require_true(|sc|::simd_profile_eq(@p_wasm64, @gen));
+    require_true(|sc|::simd_profile_eq(@p_alpha, @gen));
+    require_true(|sc|::simd_profile_eq(@p_riscv, @gen));
+
+    // 2. X86 multiply-add charges both multiply and add latency/throughput.
+    let c_10_5: |sc|::OpCost = |sc|::op_cost(10u32, 5u16);
+    let c_10_4: |sc|::OpCost = |sc|::op_cost(10u32, 4u16);
+    let c_2_1: |sc|::OpCost = |sc|::op_cost(2u32, 1u16);
+    let c_3_1: |sc|::OpCost = |sc|::op_cost(3u32, 1u16);
+    let c_2_2: |sc|::OpCost = |sc|::op_cost(2u32, 2u16);
+    let c_3_2: |sc|::OpCost = |sc|::op_cost(3u32, 2u16);
+    let c_1_2: |sc|::OpCost = |sc|::op_cost(1u32, 2u16);
+    let c_1_4: |sc|::OpCost = |sc|::op_cost(1u32, 4u16);
+    require_true(skl.mul_i16.latency == 5u32 && skl.mla_i16.latency == 6u32 && skl.mla_i16.recip_throughput_q4 == 3u16);
+    require_true(skl.mul_i32.latency == 10u32 && skl.mla_i32.latency == 11u32 && skl.mla_i32.recip_throughput_q4 == 5u16);
+    require_true(skl.has_sse_mul_i32 && |sc|::op_cost_eq(@skl.sse_mul_i32, @c_10_5));
+    require_true(adl.mul_i16.latency == 5u32 && adl.mul_i32.latency == 10u32 && adl.has_sse_mul_i32 && |sc|::op_cost_eq(@adl.sse_mul_i32, @c_10_4));
+    require_true(zen.mul_i16.latency == 3u32 && zen.mul_i32.latency == 3u32 && zen.mla_i32.latency == 4u32 && zen.mla_i32.recip_throughput_q4 == 3u16);
+    require_true(!zen.has_recurrent_pairwise_add);
+
+    // 3. Apple M4 f32 vs f64 costs, Neoverse V2/N2 pairwise-add & loop_issue_q4 & recurrent_mla_i32.
+    require_true(|sc|::op_cost_eq(@m4.f32_alu, @c_2_1));
+    require_true(|sc|::op_cost_eq(@m4.f32_mul, @c_3_1));
+    require_true(|sc|::op_cost_eq(@m4.f64_alu, @c_2_2));
+    require_true(|sc|::op_cost_eq(@m4.f64_mul, @c_3_2));
+    require_true(|sc|::op_cost_eq(@gen.f32_alu, @gen.f64_alu) && |sc|::op_cost_eq(@gen.f32_mul, @gen.f64_mul));
+    require_true(|sc|::op_cost_eq(@v2.f32_alu, @v2.f64_alu) && |sc|::op_cost_eq(@n2.f32_alu, @n2.f64_alu));
+    require_true(v2.has_recurrent_pairwise_add && |sc|::op_cost_eq(@v2.recurrent_pairwise_add, @c_1_2));
+    require_true(n2.has_recurrent_pairwise_add && |sc|::op_cost_eq(@n2.recurrent_pairwise_add, @c_1_4));
+    let v2_rec_mla: |sc|::OpCost = |sc|::simd_profile_recurrent_mla_i32(@v2);
+    require_true(|sc|::op_cost_eq(@v2_rec_mla, @c_1_2));
+    require_true(|sc|::simd_profile_loop_registers(@zen, true).vector_spill_cycles == 10u32);
+    require_true(|sc|::simd_profile_loop_registers(@zen, false).vector_spill_cycles == 9u32);
+    require_true(|sc|::register_budget_spill_cycles(@m4.registers, 24u16, 24u16) == 0u32);
+    require_true(|sc|::register_budget_spill_cycles(@m4.registers, 25u16, 0u16) == 6u32);
+    require_true(|sc|::register_budget_spill_cycles(@v2.registers, 25u16, 0u16) == 5u32);
+    require_true(|ae|::an_simd_profile_loop_issue_q4(@v2, 3u32, 0u32, 3u32) == 4u32);
+    require_true(|ae|::an_simd_profile_loop_issue_q4(@v2, 3u32, 1u32, 4u32) == 6u32);
+    require_true(|ae|::an_simd_profile_loop_issue_q4(@zen, 3u32, 0u32, 3u32) == 6u32);
+    require_true(|ae|::an_simd_profile_loop_issue_q4(@zen, 4294967295u32, 0u32, 0u32) == 2147483648u32);
+    require_true(|ae|::an_simd_profile_loop_issue_q4(@zen, 0u32, 4294967295u32, 0u32) == 4294967295u32);
+
+    // 4. WasmSimd128 equal-work group width for maps and reductions.
+    let map_base: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
+        loads: 2u16,
+        multiplies: 1u16,
+        other_arithmetic: 1u16,
+        broadcasts: 1u16,
+        peak_vectors: 2u16,
+        reduction: false
+    };
+    require_true(|ae|::an_wasm_simd128_group_width(@map_base, 1u64) == 1u32);
+    require_true(|ae|::an_wasm_simd128_group_width(@map_base, 3u64) == 2u32);
+    require_true(|ae|::an_wasm_simd128_group_width(@map_base, 4u64) == 4u32);
+    let map_mid: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
+        loads: 2u16,
+        multiplies: 1u16,
+        other_arithmetic: 1u16,
+        broadcasts: 1u16,
+        peak_vectors: 4u16,
+        reduction: false
+    };
+    require_true(|ae|::an_wasm_simd128_group_width(@map_mid, 4u64) == 2u32);
+    let map_high: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
+        loads: 2u16,
+        multiplies: 1u16,
+        other_arithmetic: 1u16,
+        broadcasts: 1u16,
+        peak_vectors: 7u16,
+        reduction: false
+    };
+    require_true(|ae|::an_wasm_simd128_group_width(@map_high, 4u64) == 1u32);
+
+    let red_base: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
+        loads: 2u16,
+        multiplies: 1u16,
+        other_arithmetic: 1u16,
+        broadcasts: 0u16,
+        peak_vectors: 2u16,
+        reduction: true
+    };
+    require_true(|ae|::an_wasm_simd128_group_width(@red_base, 1u64) == 1u32);
+    require_true(|ae|::an_wasm_simd128_group_width(@red_base, 3u64) == 2u32);
+    require_true(|ae|::an_wasm_simd128_group_width(@red_base, 4u64) == 4u32);
+    let red_high: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
+        loads: 2u16,
+        multiplies: 1u16,
+        other_arithmetic: 1u16,
+        broadcasts: 0u16,
+        peak_vectors: 11u16,
+        reduction: true
+    };
+    require_true(|ae|::an_wasm_simd128_group_width(@red_high, 4u64) == 1u32);
 }

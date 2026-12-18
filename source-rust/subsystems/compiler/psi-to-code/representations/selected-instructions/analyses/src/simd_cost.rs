@@ -106,7 +106,7 @@ impl WasmSimd128 {
             if u64::from(width) > max_vectors {
                 break;
             }
-            best = (best.0 * 2, best.1 * 2);
+            best = (best.0.saturating_mul(2), best.1.saturating_mul(2));
             let candidate = self.cost(width);
             if candidate < best {
                 best = candidate;
@@ -120,13 +120,21 @@ impl WasmSimd128 {
         let loads = u32::from(self.loads);
         let multiplies = u32::from(self.multiplies);
         let arithmetic = u32::from(self.other_arithmetic);
+        let two_loads = loads.saturating_mul(2);
+        let alu_issue = width.saturating_mul(
+            arithmetic
+                .saturating_mul(2)
+                .saturating_add(multiplies.saturating_mul(4)),
+        );
         if self.reduction {
             // Independent vector accumulators break the loop-carried add chain
             // without a per-vector store; each copy reuses the expression temporaries.
-            let instructions = 6 + width * (2 * loads + arithmetic + multiplies);
-            let issue = instructions
-                .max(width * (2 * loads))
-                .max(width * (2 * arithmetic + 4 * multiplies));
+            // `instructions` is always at least `width * (2 * loads)`.
+            let per_vec = two_loads
+                .saturating_add(arithmetic)
+                .saturating_add(multiplies);
+            let instructions = 6u32.saturating_add(width.saturating_mul(per_vec));
+            let issue = instructions.max(alu_issue);
             let vectors = self
                 .broadcasts
                 .saturating_add(width as u16)
@@ -137,10 +145,15 @@ impl WasmSimd128 {
         }
         // Two loads, one store, two simple ALU ops or one multiply per
         // cycle. The scaled index and backedge are shared by the group.
-        let instructions = 6 + width * (2 * (loads + 1) + arithmetic + multiplies);
+        let per_vec = loads
+            .saturating_add(1)
+            .saturating_mul(2)
+            .saturating_add(arithmetic)
+            .saturating_add(multiplies);
+        let instructions = 6u32.saturating_add(width.saturating_mul(per_vec));
         let issue = instructions
-            .max(width * (2 * loads).max(4))
-            .max(width * (2 * arithmetic + 4 * multiplies));
+            .max(width.saturating_mul(two_loads.max(4)))
+            .max(alu_issue);
         let vectors = self
             .broadcasts
             .saturating_add(self.peak_vectors.saturating_mul(width as u16));
