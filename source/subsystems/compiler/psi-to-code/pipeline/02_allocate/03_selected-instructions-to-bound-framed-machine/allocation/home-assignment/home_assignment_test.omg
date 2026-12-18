@@ -2951,3 +2951,199 @@ public machine test_project_equality_components_csr_u32_64_vregs_and_fail_closed
     );
     require_ok(bad_buf.valid == 0u64);
 }
+
+machine init_80_tuples_loop(
+    domain_of: @mutable [u32],
+    raw_tuples: @mutable [|ct|::RawConsecutiveTuple],
+    viable_masks: @mutable [u64],
+    homes: @mutable [u16],
+    idx: u64
+)
+    requires domain_of.length == 80u64 && raw_tuples.length == 80u64 && viable_masks.length == 80u64 && homes.length == 80u64 && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> {},
+        true -> {
+            domain_of[idx] = idx as u32;
+            viable_masks[idx] = 63u64;
+            homes[idx] = |ct|::TUPLE_VIEW_NONE;
+            let r0: u32 = idx as u32;
+            let r1: u32 = ((idx + 1u64) % 80u64) as u32;
+            let r2: u32 = ((idx + 2u64) % 80u64) as u32;
+            let r3: u32 = ((idx + 3u64) % 80u64) as u32;
+            raw_tuples[idx] = |ct|::RawConsecutiveTuple { count: 4u8, regs: [r0, r1, r2, r3] };
+            init_80_tuples_loop(domain_of, raw_tuples, viable_masks, homes, idx + 1u64)
+        }
+    }
+}
+
+machine init_20_two_addr_hints_loop(
+    entries: @mutable [|pt|::TwoAddressHint],
+    homes: @mutable [u16],
+    idx: u64
+)
+    requires entries.length == 20u64 && homes.length == 21u64 && idx <= 20u64
+    terminates by 20u64 - idx
+{
+    transition idx < 20u64 {
+        false -> {
+            homes[0u64] = |pt|::VIEW_NONE;
+        },
+        true -> {
+            let partner_reg: u32 = (idx + 1u64) as u32;
+            match idx < 16u64 {
+                true -> {
+                    // Hints 0..15 prefer view 0 with weight +1 (total +16).
+                    homes[idx + 1u64] = 0u16;
+                    entries[idx] = |pt|::TwoAddressHint {
+                        partner: partner_reg,
+                        partner_domain: |pt|::DOMAIN_NONE,
+                        weight: 1i16
+                    };
+                },
+                false -> {
+                    // Hints 16..19 prefer view 1 with weight +10 (total +40).
+                    homes[idx + 1u64] = 1u16;
+                    entries[idx] = |pt|::TwoAddressHint {
+                        partner: partner_reg,
+                        partner_domain: |pt|::DOMAIN_NONE,
+                        weight: 10i16
+                    };
+                }
+            };
+            init_20_two_addr_hints_loop(entries, homes, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_consecutive_tuples_and_two_address_hints()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // 1. Consecutive tuples with 80 domains (> 64), 80 4-slot tuples (> 64), and 320 CSR entries (> 256).
+    mutable domain_of: [u32; 80];
+    mutable raw_tuples: [|ct|::RawConsecutiveTuple; 80];
+    mutable viable_masks: [u64; 80];
+    mutable homes: [u16; 80];
+    init_80_tuples_loop(@mutable domain_of[..], @mutable raw_tuples[..], @mutable viable_masks[..], @mutable homes[..], 0u64);
+
+    // Pin neighbors of domain 79 in tuple 79 = (79, 0, 1, 2) to consecutive views 2, 3, 4
+    // so domain 79 (slot 0 of tuple 79) strongly prefers view 1!
+    homes[0u64] = 2u16;
+    homes[1u64] = 3u16;
+    homes[2u64] = 4u16;
+
+    mutable tuples_out: [|ct|::ConsecutiveTupleDomains; 80];
+    mutable offsets_out: [u32; 81];
+    mutable cursors_scratch: [u32; 80];
+    mutable entries_out: [|ct|::DomainConsecutiveRef; 320];
+
+    let sum: |ct|::ConsecutiveTuplesSummary = |hae|::ha_prepare_consecutive_tuples_into(
+        80u64,
+        @domain_of[..],
+        @raw_tuples[..],
+        @mutable tuples_out[..],
+        @mutable offsets_out[..],
+        @mutable cursors_scratch[..],
+        @mutable entries_out[..]
+    );
+    require_ok(sum.ok && sum.domain_count == 80u64 && sum.tuple_count == 80u64 && sum.entry_count == 320u64);
+
+    let class_views: [u16; 6] = [0u16, 1u16, 2u16, 3u16, 4u16, 5u16];
+    let s79: |ct|::TupleScore = |hae|::ha_score_view_consecutive_mask_into(
+        sum.tuple_count,
+        sum.domain_count,
+        sum.entry_count,
+        @tuples_out[..],
+        @offsets_out[..],
+        @entries_out[..],
+        79u64,
+        1u64,
+        @class_views[..],
+        @viable_masks[..],
+        @homes[..]
+    );
+    require_ok(s79.matched == 6u64 && s79.feasible == 2u64);
+
+    let best79: u16 = |hae|::ha_pick_best_consecutive_view_into(
+        sum.tuple_count,
+        sum.domain_count,
+        sum.entry_count,
+        @tuples_out[..],
+        @offsets_out[..],
+        @entries_out[..],
+        79u64,
+        63u64,
+        5u16,
+        @class_views[..],
+        @viable_masks[..],
+        @homes[..]
+    );
+    require_ok(best79 == 1u16);
+
+    // Negative twins: undersized entries_out slice (< 320) and legacy 64/256 workspace both fail closed.
+    let bad_entries: |ct|::ConsecutiveTuplesSummary = |hae|::ha_prepare_consecutive_tuples_into(
+        80u64,
+        @domain_of[..],
+        @raw_tuples[..],
+        @mutable tuples_out[..],
+        @mutable offsets_out[..],
+        @mutable cursors_scratch[..],
+        @mutable entries_out[0u64..256u64]
+    );
+    require_ok(!bad_entries.ok);
+
+    mutable legacy_ws: |ct|::ConsecutiveTuplesWorkspace;
+    require_ok(!|ct|::prepare_consecutive_tuples(80u64, @domain_of[..], @raw_tuples[..], @mutable legacy_ws));
+
+    // 2. Two-address hint narrowing with 20 (> legacy 16) active hints on one domain.
+    mutable hint_entries: [|pt|::TwoAddressHint; 20];
+    mutable hint_homes: [u16; 21];
+    init_20_two_addr_hints_loop(@mutable hint_entries[..], @mutable hint_homes[..], 0u64);
+    let hint_offsets: [u32; 2] = [0u32, 20u32];
+    let hint_viable: [u64; 1] = [15u64];
+    let hint_active: [bool; 1] = [true];
+    let empty_assigned: [u64; 0] = [];
+    mutable scratch20: [|pt|::PreparedHint; 20];
+
+    // Positive: 20-hint scratch scores all 20 hints and picks bit 1 (2u64, score +40 > +16).
+    let chosen20: u64 = |hae|::ha_narrow_two_address_mask_into(
+        @hint_offsets[..],
+        @hint_entries[..],
+        0u64,
+        15u64,
+        @hint_viable[..],
+        @hint_active[..],
+        @hint_homes[..],
+        @empty_assigned[..],
+        @mutable scratch20[..]
+    );
+    require_ok(chosen20 == 2u64);
+
+    // Negative twins: undersized 16-hint scratch and legacy facade fail safe (return search_mask = 15u64).
+    let chosen_short: u64 = |hae|::ha_narrow_two_address_mask_into(
+        @hint_offsets[..],
+        @hint_entries[..],
+        0u64,
+        15u64,
+        @hint_viable[..],
+        @hint_active[..],
+        @hint_homes[..],
+        @empty_assigned[..],
+        @mutable scratch20[0u64..16u64]
+    );
+    require_ok(chosen_short == 15u64);
+
+    let chosen_legacy: u64 = |pt|::narrow_two_address_mask(
+        @hint_offsets[..],
+        @hint_entries[..],
+        0u64,
+        15u64,
+        @hint_viable[..],
+        @hint_active[..],
+        @hint_homes[..],
+        @empty_assigned[..]
+    );
+    require_ok(chosen_legacy == 15u64);
+}

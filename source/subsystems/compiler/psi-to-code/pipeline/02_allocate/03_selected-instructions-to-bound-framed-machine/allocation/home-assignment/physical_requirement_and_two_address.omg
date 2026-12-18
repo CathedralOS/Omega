@@ -504,7 +504,7 @@ public machine domain_avoid_mask(
     }
 }
 
-data PreparedHint [copy] {
+public data PreparedHint [copy] {
     target_mask: u64;
     compat_mask: u64;
     weight: i16;
@@ -513,6 +513,7 @@ data PreparedHint [copy] {
 data PreparedHintsSummary [copy] {
     count: u64;
     affected: u64;
+    overflowed: bool;
 }
 
 machine prepare_hints_loop(
@@ -556,28 +557,32 @@ machine prepare_hints_loop(
                     },
                 _ -> 0u64
             };
-            match (target_mask != 0u64 || compat_mask != 0u64) && out_len < out_buf.length {
-                true -> {
-                    out_buf[out_len] = PreparedHint {
-                        target_mask: target_mask,
-                        compat_mask: compat_mask,
-                        weight: h.weight
-                    };
-                    prepare_hints_loop(
-                        offsets,
-                        entries,
-                        hints,
-                        idx + 1u64,
-                        search_mask,
-                        viable_masks,
-                        active,
-                        homes,
-                        assigned_partner_mask,
-                        out_buf,
-                        out_len + 1u64,
-                        affected | target_mask | compat_mask
-                    )
-                },
+            match target_mask != 0u64 || compat_mask != 0u64 {
+                true ->
+                    match out_len < out_buf.length {
+                        true -> {
+                            out_buf[out_len] = PreparedHint {
+                                target_mask: target_mask,
+                                compat_mask: compat_mask,
+                                weight: h.weight
+                            };
+                            prepare_hints_loop(
+                                offsets,
+                                entries,
+                                hints,
+                                idx + 1u64,
+                                search_mask,
+                                viable_masks,
+                                active,
+                                homes,
+                                assigned_partner_mask,
+                                out_buf,
+                                out_len + 1u64,
+                                affected | target_mask | compat_mask
+                            )
+                        },
+                        _ -> PreparedHintsSummary { count: out_len, affected: affected, overflowed: true }
+                    },
                 _ ->
                     prepare_hints_loop(
                         offsets,
@@ -595,7 +600,7 @@ machine prepare_hints_loop(
                     )
             }
         },
-        _ -> PreparedHintsSummary { count: out_len, affected: affected }
+        _ -> PreparedHintsSummary { count: out_len, affected: affected, overflowed: false }
     }
 }
 
@@ -687,7 +692,10 @@ machine score_affected_bits_loop(
     }
 }
 
-public machine narrow_two_address_mask(
+// Narrows `search_mask` using all active two-address hints for `domain` into
+// caller-owned `prepared_scratch`, failing safe (returning `search_mask`) if
+// `prepared_scratch` cannot hold all active hints.
+public machine narrow_two_address_mask_into(
     offsets: @[u32],
     entries: @[TwoAddressHint],
     domain: u64,
@@ -695,7 +703,8 @@ public machine narrow_two_address_mask(
     viable_masks: @[u64],
     active: @[bool],
     homes: @[u16],
-    assigned_partner_mask: @[u64]
+    assigned_partner_mask: @[u64],
+    prepared_scratch: @mutable [PreparedHint]
 ) -> u64 {
     let single_bit: bool = search_mask != 0u64 && (search_mask & (search_mask - 1u64)) == 0u64;
     match single_bit || offsets.length < 2u64 || domain >= offsets.length - 1u64 {
@@ -706,8 +715,6 @@ public machine narrow_two_address_mask(
             transition start < end && end <= entries.length {
                 false -> search_mask,
                 _ -> {
-                    let z: PreparedHint = PreparedHint { target_mask: 0u64, compat_mask: 0u64, weight: 0i16 };
-                    mutable buf: [PreparedHint; 16] = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
                     let sum: PreparedHintsSummary = prepare_hints_loop(
                         offsets,
                         entries,
@@ -718,18 +725,18 @@ public machine narrow_two_address_mask(
                         active,
                         homes,
                         assigned_partner_mask,
-                        @mutable buf[..],
+                        prepared_scratch,
                         0u64,
                         0u64
                     );
-                    match sum.affected == 0u64 || sum.count == 0u64 {
+                    match sum.overflowed || sum.affected == 0u64 || sum.count == 0u64 {
                         true -> search_mask,
                         _ -> {
                             let unaffected: u64 = search_mask & (sum.affected ^ U64_ALL_ONES);
                             // Single-hint O(1) fast path (mirrors Rust backport).
                             match sum.count == 1u64 {
                                 true -> {
-                                    let h0: PreparedHint = buf[0u64];
+                                    let h0: PreparedHint = prepared_scratch[0u64];
                                     match h0.target_mask != 0u64 && h0.weight > 0i16 {
                                         true -> h0.target_mask,
                                         _ ->
@@ -752,7 +759,14 @@ public machine narrow_two_address_mask(
                                         true -> 0i32,
                                         _ -> I32_MIN_SENTINEL
                                     };
-                                    let best: u64 = score_affected_bits_loop(@buf[0u64..sum.count], sum.affected, 0u64, init_direct, 0u32, unaffected);
+                                    let best: u64 = score_affected_bits_loop(
+                                        @prepared_scratch[0u64..sum.count],
+                                        sum.affected,
+                                        0u64,
+                                        init_direct,
+                                        0u32,
+                                        unaffected
+                                    );
                                     match best == 0u64 {
                                         true -> search_mask,
                                         _ -> best
@@ -765,4 +779,19 @@ public machine narrow_two_address_mask(
             }
         }
     }
+}
+
+// Legacy fixed-16 facade delegating to `narrow_two_address_mask_into`.
+public machine narrow_two_address_mask(
+    offsets: @[u32],
+    entries: @[TwoAddressHint],
+    domain: u64,
+    search_mask: u64,
+    viable_masks: @[u64],
+    active: @[bool],
+    homes: @[u16],
+    assigned_partner_mask: @[u64]
+) -> u64 {
+    mutable buf: [PreparedHint; 16];
+    narrow_two_address_mask_into(offsets, entries, domain, search_mask, viable_masks, active, homes, assigned_partner_mask, @mutable buf[..])
 }
