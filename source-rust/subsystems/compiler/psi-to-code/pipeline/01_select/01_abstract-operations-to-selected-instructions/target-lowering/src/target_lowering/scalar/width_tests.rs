@@ -1,3 +1,5 @@
+// Verify closed-width scalar storage geometry and rejection of unresolved symbolic integer widths.
+
 use semantic_vocabulary::{
     IntegerSign, IntegerType, MachineId, ScalarType, ValueId, WidthParameter,
 };

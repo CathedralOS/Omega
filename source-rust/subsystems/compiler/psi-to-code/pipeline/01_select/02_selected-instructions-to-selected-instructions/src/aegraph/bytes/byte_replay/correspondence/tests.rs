@@ -1,3 +1,5 @@
+// Unit tests covering scalar and packed correspondence, exact proof token tracking,
+// carrier-bound narrowing, and transfer/select verification in `correspondence`.
 use super::{Failure::Invalid, check};
 use crate::aegraph::byte_site_replay::Coverage;
 

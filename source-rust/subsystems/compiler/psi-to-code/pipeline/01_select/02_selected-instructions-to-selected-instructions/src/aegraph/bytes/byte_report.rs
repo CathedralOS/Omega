@@ -1,21 +1,20 @@
-//! Byte costs of pure-region extraction proposals. Visits count compiler
-//! observations, not executions. These costs say nothing about equivalence
-//! or the size of the instructions ultimately retained in the image.
+// Aggregates unique-key and per-visit byte-cost totals and skip/error reasons for
+// pure-region extraction replay, enforcing the 99% solved / 99.7% optimal / 0.1% excess gates.
 
 type Cost = Result<u64, &'static str>;
 
 #[derive(Default)]
 pub(super) struct Report {
-    unique: Totals,
-    visits: Totals,
-    reasons: Vec<Reason>,
+    unique: Totals, // One score per distinct DAG key, charged at its worst visit excess.
+    visits: Totals, // Every compiler observation scored individually (not dynamic executions).
+    reasons: Vec<Reason>, // Deduplicated skip and fatal-error tallies across unique keys and visits.
 }
 
 struct Reason {
-    name: &'static str,
-    graphs: usize,
-    visits: usize,
-    last_graph: usize,
+    name: &'static str, // Reason tag (e.g. `"budget"`, `"unknown_bytes"`, `"below_minimum"`).
+    graphs: usize,      // Number of distinct graph keys that recorded this reason at least once.
+    visits: usize,      // Total visit count that recorded this reason.
+    last_graph: usize,  // `unique.captured` ordinal of the last graph that bumped `graphs`.
 }
 
 impl Reason {
@@ -29,11 +28,11 @@ impl Reason {
 
 #[derive(Default)]
 struct Totals {
-    captured: usize,
-    solved: usize,
-    optimal: usize,
-    minimum: u128,
-    excess: u128,
+    captured: usize, // Captured keys or visits fed into the report (excludes `uncaptured`).
+    solved: usize,   // Subset with both a certified minimum and a valid proposed cost >= minimum.
+    optimal: usize,  // Subset of `solved` where `proposed == minimum`.
+    minimum: u128,   // Sum of certified minimum bytes across `solved`.
+    excess: u128,    // Sum of `proposed - minimum` bytes across `solved`.
 }
 
 impl Totals {

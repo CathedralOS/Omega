@@ -1,5 +1,6 @@
-//! Relate the selected transport place to the sealed caller's typed argument.
-//! Check the intervening Psi operations for shared copies used as stack arguments.
+// Support for `retained`: maps each stack-passed structural pointer back to
+// its whole-place root in sealed Psi and checks intervening operations for
+// elided shared leaf copies.
 #[path = "borrows/interval.rs"]
 mod interval;
 use super::super::bindings::Pointer;
@@ -15,13 +16,13 @@ use terminal_psi::{OperationKind, TerminalMachine, TerminalModule};
 pub(in crate::aegraph::byte_site_replay) struct Borrows(Vec<Call>);
 
 struct Call {
-    owner: usize,
+    owner: usize, // Input stage serial
     caller: MachineId,
     operation: OperationId,
     target: String,
-    arguments: String,
-    places: Vec<Pointer>,
-    signature: String,
+    arguments: String, // Full structural+scalar argument list from `DAGCONTRACT1`
+    places: Vec<Pointer>, // Outgoing stack pointer transports in reverse ABI order
+    signature: String, // Caller's `DAGABI1` placement list
 }
 
 impl Borrows {

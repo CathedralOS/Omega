@@ -1,3 +1,6 @@
+// Lowers record, sum-case, structural-array, trivial-affine, and zeroed/empty
+// structural local establishment into target-unit operations.
+
 use super::RowSite;
 use super::aggregate_results::established_home;
 use crate::target_lowering::LoweringError;
@@ -293,6 +296,9 @@ pub(crate) fn establish(
                 {
                     return Err(LoweringError::unsupported_control_flow(function.machine));
                 }
+                // Non-unrestricted (affine/linear) inputs cannot be consumed
+                // twice by the same aggregate construction, including via
+                // overlapping parent/child paths in the same place.
                 if argument.access != StructuralAccess::Owned
                     || (byte_carrier.is_some()
                         && multiplicity != StructuralMultiplicity::Unrestricted)

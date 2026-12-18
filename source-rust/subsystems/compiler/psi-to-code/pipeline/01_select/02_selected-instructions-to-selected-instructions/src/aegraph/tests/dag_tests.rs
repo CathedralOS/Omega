@@ -1,6 +1,5 @@
-//! Exhaustive reference for tiny scalar graphs. Choose one node per reachable
-//! class. Never consult the DP table, estimated sharing or production scheduler
-//! to compute the optimum. The fixtures fit in registers and need no copies.
+// Regression and exhaustive-oracle tests for `aegraph` DAG sharing, exact
+// arithmetic proof preservation, and selected value-range propagation.
 use super::*;
 use register_environment::baseline_target_register_environment;
 use target::NativeTarget;

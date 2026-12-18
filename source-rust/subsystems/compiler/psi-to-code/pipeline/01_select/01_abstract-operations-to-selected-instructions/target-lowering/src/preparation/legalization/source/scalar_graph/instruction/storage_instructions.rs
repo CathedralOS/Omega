@@ -1,3 +1,5 @@
+// Projects retained structural, byte-sequence, and element-view storage operations into `LegalizedScalarInstructionKind`, validating custody invariants and resolving admitted runtime indices and bounds obligations.
+
 use super::super::Error;
 use crate::preparation::LegalizationError;
 use legalized_operations::LegalizedScalarInstructionKind;
@@ -192,6 +194,8 @@ pub(crate) fn project_sequence_length(
             facts, machine, operation, indices,
         )
     };
+    // Length descriptors live at byte offset 0 (length-only carrier) or 8 (after the
+    // 8-byte data pointer in a 16-byte view descriptor); reject any other offset.
     Ok(match expression {
         TargetIntegerExpression::Immediate {
             source_value,

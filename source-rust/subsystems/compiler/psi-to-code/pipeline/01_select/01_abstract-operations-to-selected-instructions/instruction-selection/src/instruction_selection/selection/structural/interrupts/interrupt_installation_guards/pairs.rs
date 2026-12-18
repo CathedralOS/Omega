@@ -1,3 +1,6 @@
+// Verifies that every pair of dedicated-stack interrupt arrivals that can be simultaneously
+// active uses distinct IST indices and non-overlapping backing stack ranges.
+
 use super::*;
 
 pub(crate) const PAIR_BASE: u32 = 128;
@@ -75,6 +78,7 @@ pub(crate) fn validate(
                     "simultaneous pair lacks two admitted dedicated stacks",
                 ));
             }
+            // Reciprocity was already verified above, so only check each unordered pair once.
             if left.requirement.placement_index > placement {
                 continue;
             }

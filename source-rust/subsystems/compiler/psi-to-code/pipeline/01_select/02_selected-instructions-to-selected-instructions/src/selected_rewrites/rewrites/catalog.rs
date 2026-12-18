@@ -1,3 +1,6 @@
+// Aggregates the phase-specific selected-instruction rule catalogs into
+// `SELECTED_STAGE_RULE_CATALOG` for phase-scoped membership lookups.
+
 use optimization_core::{Optimization, OptimizationExecutionPhase};
 
 use selected_instruction_analyses::{

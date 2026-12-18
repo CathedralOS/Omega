@@ -1,3 +1,20 @@
+// Post-promotion cleanup driver and shared helpers for selected functions. We own the
+// core CFG/dataflow cleanup passes — boolean-branch fusion (`fold_boolean_branches`),
+// backward byte-level dead local store elimination (`eliminate_dead_local_stores_cfg`),
+// dead entry zero-init removal (`eliminate_entry_block_dead_zero_init`), and fixed-point
+// copy propagation + load CSE + dead-instruction/edge-binding removal (`dce_and_copy_prop`) —
+// and re-export the specialized peephole and constant-folding passes from `cleanup_passes.rs`
+// and `scalar_immediates.rs`. We also host the shared virtual-register use counters,
+// provenance merging helpers, memory-access reconciliation, and symbolic byte matchers
+// that those sibling passes call.
+//
+// We never drop semantic provenance or break foreign-call and boundary-settlement contracts:
+// blocks referenced by `boundary_settlements` are shielded from instruction reindexing,
+// foreign-call argument/return transport instructions and obligation-bearing reads stay
+// anchored, deleted or fused instructions merge their `SelectedInstructionProvenance` into
+// a surviving instruction or the block terminator, and `memory_accesses` are reconciled
+// against surviving instruction IDs after every deletion pass.
+
 #[cfg(test)]
 pub(super) use super::cleanup_passes::eliminate_redundant_sign_extends;
 pub(crate) use super::cleanup_passes::fold_constant_branches;

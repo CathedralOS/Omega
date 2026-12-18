@@ -1,4 +1,4 @@
-//! Pure-region instruction admission for `aegraph` construction.
+// Decide whether a selected instruction is a pure, single-def 64-bit scalar or 128-bit vector op eligible for `aegraph` region construction rather than a region barrier.
 
 use super::emit_rows::{EmitRows, integer_value_to_u64};
 use register_model::RegisterOperandAccess;

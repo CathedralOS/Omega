@@ -1,3 +1,6 @@
+// Unit tests for `storage_origin_input` covering foreign scalar-reference
+// widths, codec/home validation, returned-view expansion, and inline fields.
+
 use super::*;
 use calling_conventions::{CallSignature, CallingPolicy, ValueShape};
 use legalized_operations::{

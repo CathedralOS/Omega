@@ -1,3 +1,6 @@
+// Sum-case (`EstablishCase`) lowering: allocates and selectively zero-fills storage,
+// emits tagged or zero-sentinel discriminants, and writes the active case's payload fields.
+
 use super::super::{
     Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedMemoryAccessRole,
     memory,
@@ -59,6 +62,7 @@ pub(crate) fn establish(
                     .checked_add(start)
                     .ok_or_else(invalid)?;
                 let tag = transport_register(builder, result.place, at)?;
+                // Right-shifting `u64::MAX` avoids shift-overflow when `width == 8` (64 bits).
                 let mask = u64::MAX >> (64 - width * 8);
                 let word = (selector >> (start * 8)) & mask;
                 builder.emit_materialize_i64(

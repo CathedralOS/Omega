@@ -1,6 +1,5 @@
-//! Distinct low-register prices for the operations accepted in a mixed
-//! arithmetic and zero region. Check the row and every graph choice
-//! independently, including forms which do not occur in the rewrite.
+// Independently prices every scalar and vector instruction and graph alternative accepted
+// in an `isolated` mixed arithmetic-and-vector region for low registers on x86-64 and ARM64.
 use super::{Check, Graph, Invalid, Unsupported};
 
 fn number(text: &str, prefix: &str, end: char) -> Option<i64> {

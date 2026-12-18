@@ -1,6 +1,18 @@
-//! Compare each incoming region to every graph alternative and the retained
-//! definitions before grouping, independently of graph construction or DP.
-//! Inputs and use counts are premises, not derived from the graph being tested.
+// Independent semantic and cost correspondence verifier for captured pure regions.
+// Given a witness (incoming rows, external leaf bindings, emitted rows) and externally
+// supplied `Premises` (known literals, carrier bounds, entry ranges, flag unit, vector
+// bank), we symbolically execute the original instructions, every alternative in the
+// serialized e-graph, and the retained instructions in `values::Algebra`. We also check
+// exact-arithmetic proof tokens (`facts`), target-specific shift/binary/select pricing
+// and flag clobbers (`binary`, `shifts`), overlapping output-vs-input lifetimes, and
+// specialized proof families for shared-literal groups (`groups`), copy transfers
+// (`transfers`), packed 128-bit regions (`packed`), and Lean kernel export (`copy_kernel`,
+// `word_kernel`).
+//
+// Scope boundary: inputs, use counts, literal producers, and ranges are strictly premises
+// supplied by the enclosing site inventory—never inferred from the graph under test. Any
+// operation outside our modeled scalar/packed subset fails closed with `Unsupported` or
+// `Invalid` rather than assuming equivalence.
 #[path = "correspondence/binary.rs"]
 mod binary;
 #[path = "correspondence/copy_kernel.rs"]
@@ -28,18 +40,18 @@ use values::{Algebra, Value};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Failure {
-    Invalid(&'static str),
-    Unsupported,
+    Invalid(&'static str), // Concrete soundness, pricing, or structural violation.
+    Unsupported,           // Outside the modeled subset; neither proves nor refutes the region.
 }
 use Failure::{Invalid, Unsupported};
 type Check<ValueType> = Result<ValueType, Failure>;
 
 struct Row<'row> {
-    kind: &'row str,
-    reads: Vec<u32>,
-    destination: u32,
-    uses: usize,
-    bytes: Option<u32>,
+    kind: &'row str,    // Serialized `SelectedInstructionKind` debug name.
+    reads: Vec<u32>,    // Source virtual registers in operand order.
+    destination: u32,   // Single defined virtual register (last operand in the row).
+    uses: usize,        // Pre-pass use count on incoming rows; must be 0 on emitted rows.
+    bytes: Option<u32>, // Observed encoded byte length, if known.
 }
 
 // Check the low-register cost model independently for literals that
@@ -482,27 +494,24 @@ pub(crate) fn check_evidence(witness: &str, width: usize, observation: &str) -> 
 
 #[derive(Clone, Copy)]
 pub(crate) enum ExactCarrier {
-    Unknown,
-    Fixed,
-    UnsignedWord { floor: u64 },
-    UnsignedSum { left: u64, right: u64 },
-    UnsignedIncrement { headroom: u64 },
+    Unknown,                               // Carrier cannot justify erasing an exact obligation.
+    Fixed,                       // Fixed integer carrier; safe whenever operands fit 0..=127.
+    UnsignedWord { floor: u64 }, // Proved lower bound on an unsigned 64-bit minuend.
+    UnsignedSum { left: u64, right: u64 }, // Proved upper bounds on two unsigned 64-bit addends.
+    UnsignedIncrement { headroom: u64 }, // Proved distance below `u64::MAX` for an unsigned addend.
 }
 
 #[derive(Default)]
 pub(crate) struct Premises {
-    pub(crate) exact_origins: Option<Vec<usize>>,
-    pub(crate) exact_inputs: usize,
-    // One entry per original exact occurrence, before matching survivors.
-    pub(crate) exact_carriers: Vec<ExactCarrier>,
-    // Original input, literal bits, unique defining register before copies.
-    pub(crate) literals: Vec<(u32, u64, usize)>,
-    pub(crate) carriers: Vec<(u32, i128, i128)>,
-    pub(crate) entries: Vec<(u32, i128, i128)>,
-    pub(crate) flags: Option<&'static str>,
-    pub(crate) vector_class: Option<u16>,
-    // Only the frozen Prism placement experiment predates signed imm32 moves.
-    pub(crate) legacy_movabs: bool,
+    pub(crate) exact_origins: Option<Vec<usize>>, // Producer-supplied origin index per retained exact row.
+    pub(crate) exact_inputs: usize,               // Count of `Exact*` rows in the incoming region.
+    pub(crate) exact_carriers: Vec<ExactCarrier>, // One entry per original exact occurrence, before matching survivors.
+    pub(crate) literals: Vec<(u32, u64, usize)>, // (input_reg, literal_bits, unique_producer_before_copies).
+    pub(crate) carriers: Vec<(u32, i128, i128)>, // (input_reg, low, high) proved from selected operations alone.
+    pub(crate) entries: Vec<(u32, i128, i128)>, // (input_reg, low, high) from entry-parameter ranges; opt-in only.
+    pub(crate) flags: Option<&'static str>, // Target flags unit (`RegisterUnitId(96)` x86, `97` ARM64).
+    pub(crate) vector_class: Option<u16>, // Verified 128-bit vector register class, if packed rows exist.
+    pub(crate) legacy_movabs: bool, // Only the frozen Prism placement fixture predates signed imm32 moves.
 }
 
 // A kept copy list is unchanged instruction for instruction. Its graph

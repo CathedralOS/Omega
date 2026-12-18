@@ -1,3 +1,6 @@
+// Validates borrowed structural block-parameter joins and projects incoming
+// branch arguments into `SelectedStructuralTransport` address or scalar-reference bindings.
+
 use crate::instruction_selection::selection::place_declaration::{
     arrivals, declares_block_parameter,
 };
@@ -38,6 +41,8 @@ pub(crate) fn carrier_shape(
         .structural
         .as_ref()
         .and_then(|_| scalar_storage_type(parameter.structural_type, source.geometry()));
+    // Scalar address joins carry a 16-byte `(address, codec)` descriptor;
+    // non-scalar address joins carry a single 8-byte pointer.
     ValueShape::integer(if scalar.is_some() { 16 } else { 8 }, 8)
 }
 
@@ -233,6 +238,9 @@ pub(crate) fn projection_base(
                 .find(|view| view.place == place)
                 .map(|view| (view.backing_pointer, view.byte_offset))
         });
+    // When a view place is already held in registers and the leading pointer
+    // slot is an unindexed offset-0 dereference, consume that slot directly
+    // instead of looking up a stack home.
     if !pointer_slots.is_empty()
         && let Some((pointer, offset)) = view
     {

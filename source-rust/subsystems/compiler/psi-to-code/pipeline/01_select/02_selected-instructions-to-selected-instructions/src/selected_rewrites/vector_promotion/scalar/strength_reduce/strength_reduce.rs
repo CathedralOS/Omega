@@ -1,28 +1,30 @@
-/*
-  Constant multiply / multiply-add strength reduction and integer range-check
-  folding over selected instructions.
-
-  1. `strength_reduce_constant_multiplies`:
-     Rewrites `MultiplyAddI64(idx, C, base)` and `WrappingMultiplyI64` /
-     `ExactMultiplyI64(idx, C)` when `C` is a known `MaterializeI64` constant
-     of the form `0`, `1`, `2^b`, or `(2^a + 1) * 2^b` (covering common record
-     strides such as `3, 5, 6, 9, 10, 12, 18, 20, 24, 36, 40, 48, 72, 96`) into
-     `AddShiftedLeftI64` / `WrappingAddI64` / `ShiftLeftI64Immediate` without
-     occupying the integer multiplier or holding the stride constant in a
-     register. Respects each target's maximum `AddShiftedLeftI64` shift
-     (`63` on AArch64 `add rd, rn, rm, lsl #s`; `3` on x86-64 `lea`).
-
-  2. `fold_range_checks`:
-     - Collapses two-block single-predecessor unsigned/signed range guard chains
-       (`cmp x, #lo; br_lo fail; cmp x, #hi_excl; br_hs fail`, in either order)
-       into a single `WrappingSubtractI64Immediate(x, lo)` +
-       `CompareI64Immediate(tmp, hi_excl - lo)` + `ConditionalBranchU64*` when
-       both `lo` and `hi_excl - lo` fit in `u12` (`1..=4095`).
-     - Collapses single-block boolean compare-select range checks (such as
-       `lo <= x && x <= hi` produced by scalar if-conversion for `is_digit`)
-       into `sub tmp, x, #lo; cmp tmp, #(hi - lo); cset dst, ls` when NZCV/flags
-       are not live past the select.
-*/
+// Scalar strength reduction, range-check folding, and shifted-ALU fusion over
+// selected instructions. We run three independent passes:
+// - `strength_reduce_constant_multiplies` lowers constant-factor multiplies,
+//   multiply-adds, and unsigned/signed constant divisions and remainders into
+//   shift/add/mask sequences (`AddShiftedLeftI64`, `ShiftLeftI64Immediate`,
+//   `BitwiseAndI64Mask`) or Granlund-Montgomery `MultiplyHigh*` sequences from
+//   `div_rem_magic`, respecting each target's shift-add scale ceiling (`63` on
+//   AArch64 `add`, `3` on x86-64 `lea`).
+// - `fold_range_checks` collapses two-block single-predecessor range-guard
+//   chains and single-block compare-select range checks into a single unsigned
+//   `WrappingSubtractI64Immediate` + `CompareI64Immediate` check when both
+//   `lo` and `hi - lo` fit in `1..=4095`, verifying layout fallthrough
+//   invariants before deleting the second block.
+// - `fuse_shifted_alu_and_adds` folds single-use immediate shifts into AArch64
+//   shifted-ALU/compare/bitfield-extract (`ExtractBitsU64`) instructions and
+//   x86-64 `lea` additions, delegating AArch64 32-bit `W`-form folding and
+//   flag-liveness checks to `shifted_word` and `shifted_flags`.
+//
+// All three passes target AArch64 and x86-64 only and fail closed on other
+// architectures. We skip instructions with memory-access metadata, pinned or
+// tied operands, proof obligations, or live downstream condition flags when
+// replacing flag-defining ops, and in multi-step division/remainder expansions
+// we clear work settlements on intermediate instructions so work is settled
+// once on the final instruction.
+//
+// Focused unit tests at the bottom of this file cover entry-def/spill-pinning
+// counts, cross-block flag liveness, and branch range-check settlement guards.
 
 use super::cleanup;
 use register_environment::ValidatedTargetRegisterEnvironment;

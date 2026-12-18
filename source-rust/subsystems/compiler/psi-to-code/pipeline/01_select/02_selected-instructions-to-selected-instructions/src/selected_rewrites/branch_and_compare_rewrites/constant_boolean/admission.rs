@@ -1,3 +1,6 @@
+// Support module for `constant_boolean`: finds the unique reaching compare for
+// a `MaterializeBoolean*` instruction, validates constraints and effect
+// declarations, evaluates the constant predicate, and builds `MaterializeI64`.
 use crate::selected_rewrites::rewrites::operand_probes::effect_declaration;
 
 use register_environment::ValidatedTargetRegisterEnvironment;
@@ -34,13 +37,13 @@ impl From<ConditionStateError> for ConstantBooleanError {
 }
 
 pub(crate) struct Admission<'source> {
-    pub block_index: usize,
-    pub materialization_index: usize,
-    pub materialization_id: SelectedInstructionId,
-    pub provenance: SelectedInstructionProvenance,
-    pub operand: SelectedOperand,
-    pub value: IntegerValue,
-    pub row: &'source RegisterInstructionConstraint,
+    pub block_index: usize, // Block containing the materialization instruction.
+    pub materialization_index: usize, // Index of the materialization within `block_index`.
+    pub materialization_id: SelectedInstructionId, // Original instruction ID preserved on the `MaterializeI64`.
+    pub provenance: SelectedInstructionProvenance, // Provenance copied verbatim onto the replacement.
+    pub operand: SelectedOperand, // Single `Def` operand receiving the folded `0` or `1` integer.
+    pub value: IntegerValue,      // Evaluated constant (`0` or `1`) from the reaching compare.
+    pub row: &'source RegisterInstructionConstraint, // Target constraint row for `MaterializeI64`.
 }
 
 pub(crate) fn admit<'source>(

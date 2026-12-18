@@ -1,3 +1,5 @@
+// Compact dense-prefix plus sorted-tail index mapping SSA `ValueId`s to row slots.
+
 use semantic_vocabulary::ValueId;
 
 /// Index sorted, unique SSA definitions. Keep sparse IDs in the original rows

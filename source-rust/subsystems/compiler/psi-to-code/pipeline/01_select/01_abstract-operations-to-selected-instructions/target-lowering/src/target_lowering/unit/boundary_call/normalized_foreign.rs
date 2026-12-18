@@ -1,3 +1,5 @@
+// Lower normalized foreign call structural arguments, scalar arguments, and results against the admitted `BoundaryEntryPlan` and native callback placements.
+
 use super::super::super::control_flow::scalar_sources::{
     ScalarSources, resolved_source, runtime_indices,
 };

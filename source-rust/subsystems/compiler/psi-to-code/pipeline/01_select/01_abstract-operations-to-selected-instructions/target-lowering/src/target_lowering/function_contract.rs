@@ -27,6 +27,9 @@ pub(crate) fn instructions(
         .nodes
         .split_last()
         .ok_or_else(|| invalid("instruction block has no terminator"))?;
+    // Lowering appends synthesized cleanup calls after the block's authored
+    // operations, so the first `CleanupCall` marks the end of the 1:1 prefix
+    // that maps back to `block.nodes`.
     let ordinary_count = operations
         .iter()
         .position(|operation| matches!(operation, TargetUnitOperation::CleanupCall { .. }))

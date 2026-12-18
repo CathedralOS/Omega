@@ -1,3 +1,6 @@
+// Lowers indexed scalar writes into element views after checking observed
+// length provenance, u64 indexing, and leaf scalar type agreement.
+
 use super::{RowSite, observations};
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::scalar::descriptor_operands::observes_count;

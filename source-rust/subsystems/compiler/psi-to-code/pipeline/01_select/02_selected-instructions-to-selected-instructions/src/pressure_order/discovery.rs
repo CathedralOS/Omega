@@ -1,4 +1,6 @@
-//! Read-only census of block-local associative dataflow before rewriting.
+// Support module for `pressure_order`: read-only census that scans block-local
+// associative reduction chains and emits bounded `reduction_site` events when
+// event reporting is enabled.
 use super::{Kind, SelectedFunction, movable, reduction};
 use selected_instructions::{
     compaction::{EdgeRegister, successor_registers},
@@ -10,10 +12,10 @@ const NO_PRODUCER: (selected_instructions::SelectedBlockId, u32) =
 
 #[derive(Clone, Copy, Default)]
 struct Chain {
-    depth: u32,
-    shared: bool,
-    constrained: bool,
-    extended: bool,
+    depth: u32,   // Longest same-kind associative reduction path ending at this instruction.
+    shared: bool, // True if any intermediate result along the chain has more than one use.
+    constrained: bool, // True if any instruction in the chain fails `movable`.
+    extended: bool, // True once a later same-kind instruction consumes this row, so we report only roots.
 }
 
 pub(super) fn report(functions: &[SelectedFunction]) {

@@ -1,3 +1,5 @@
+// Selects 256-bit and 512-bit packed integer (and f16x8<->f32x8) operations across AVX-512 VNNI, AVX2, and 128-bit chunked fallbacks.
+
 use super::super::*;
 use super::packed_f32x8::{push_typed_scratch, vec_u128_scalar_type, vec_u256_scalar_type};
 use crate::instruction_selection::native_geometry::NativeFunction;
@@ -346,6 +348,9 @@ pub(super) fn emit_int256(
         result_shape.alignment,
     );
     let destination = local_storage::address(builder, row, slot, 0, result_shape.byte_size, false)?;
+    // Prefer a single 512-bit ZMM VNNI instruction for 64-byte dot-accumulate when
+    // the target advertises AVX-512 VNNI; otherwise fall through to 32-byte AVX2 or
+    // 16-byte chunked loops.
     if wide
         && builder
             .x86_deployment_features
@@ -1563,6 +1568,8 @@ fn emit_integer_chunks_128(
                 }
             }
             Bin::PermuteVarI32x8 => {
+                // Without 256-bit `vpermd`, we gather each of the 8 lanes in GPRs,
+                // masking each index to 0..7 to match the hardware 3-bit lane selector.
                 let load32 = builder.constraints.keys.load32.ok_or_else(invalid)?;
                 let store_key = builder.constraints.keys.store.ok_or_else(invalid)?;
                 let and_imm = builder

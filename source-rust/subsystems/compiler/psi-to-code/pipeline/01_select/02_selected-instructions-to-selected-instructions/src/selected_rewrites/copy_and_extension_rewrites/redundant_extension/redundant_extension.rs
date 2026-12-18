@@ -1,3 +1,11 @@
+// We replace a redundant integer zero- or sign-extension instruction with a
+// plain `CopyI64` when `admission::admit` proves its input has a unique
+// producer whose output is already normalized to the extension's width (for
+// example narrow loads, prior extensions, boolean materializations, or in-range
+// literals). We leave the output register intact so downstream copy removal can
+// collapse it if local, invalidate selected value ranges for the modified
+// machine, and seal `ValidatedRedundantExtension`.
+
 pub(crate) mod admission;
 pub(crate) fn remove_selected_redundant_extension(
     source: &impl ValidatedSelectedAnalysis,

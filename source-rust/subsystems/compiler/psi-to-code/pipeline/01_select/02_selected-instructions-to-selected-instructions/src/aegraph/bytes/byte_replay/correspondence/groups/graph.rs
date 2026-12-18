@@ -1,6 +1,5 @@
-//! Canonical root numbering first, then operands in discovery order.
-//! Only the scalar operations proved by the mixed-region evaluator can
-//! introduce actions here. A literal input always retains its literal form.
+// Reconstructs and verifies the canonical root numbering, action choices, and external
+// leaf order for a mixed scalar shared-literal group proved by `groups`.
 use super::{Check, Invalid, Node, Operation, State, Target, Terms, Word, Write};
 
 fn intern(classes: &mut Vec<Word>, word: Word) -> usize {

@@ -1,5 +1,5 @@
-//! Code size depends on the complete region, including other users of a
-//! multiplier, canonical operand identity and any output copies.
+// Region-level encoded-byte cost tests verifying that `aegraph` prices full
+// regions, shared producers, bitfield extracts, and output copies consistently.
 use super::*;
 use register_environment::baseline_target_register_environment;
 use target::NativeTarget;

@@ -1,6 +1,14 @@
-//! A sufficient equality test for scalar bit patterns. Expand small polynomials
-//! in Z/(2^64). Other operations are uninterpreted functions of normalized
-//! inputs. Intern full terms, never hashes. A budget refusal proves nothing.
+// Symbolic equality engine for 64-bit scalar bit patterns used by `correspondence`.
+// We represent each `Value` as a normalized sparse polynomial in Z/(2^64) over interned
+// opaque `Symbol` atoms (external inputs, vector zero, selects, masks, sign extensions,
+// shifts, and bitwise ops). Commutative ring operations (`add`, `sub`, `mul`, `shl`, `madd`)
+// expand and reduce directly; bitwise, shift, and extension identities use conservative
+// bit-support (`possible_bits`) and interval (`bounds`) proofs over those interned atoms.
+//
+// Scope boundary: this is a sound, incomplete *sufficient* test—never a decision procedure.
+// We cap polynomial size at 64 terms, product expansion at 128 pairs, and monomial degree at
+// 32; hitting any budget returns `Err(Unsupported)` and proves nothing. We intern full
+// structural `Symbol` terms rather than hashes so collisions cannot forge equality.
 
 use super::{Check, Failure::Unsupported};
 
@@ -9,7 +17,7 @@ use super::{Check, Failure::Unsupported};
 mod tests;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Value(Vec<(Vec<usize>, u64)>);
+pub(super) struct Value(Vec<(Vec<usize>, u64)>); // Sorted monomials `(sorted_symbol_ids, nonzero_coeff)` mod 2^64; empty is 0.
 
 impl Value {
     pub(super) fn constant(&self) -> Option<u64> {
@@ -74,15 +82,18 @@ impl Value {
 
 #[derive(PartialEq)]
 enum Symbol {
-    VectorZero,
-    Input(u32),
-    Select(String, Value, Value),
-    Unary(&'static str, u8, Value),
-    Binary(&'static str, Value, Value),
+    VectorZero,                     // Distinct 128-bit zero atom so it never aliases scalar 0.
+    Input(u32),                     // External virtual register ID.
+    Select(String, Value, Value), // (canonical_condition, true_arm, false_arm) after arm normalization.
+    Unary(&'static str, u8, Value), // ("not"|"mask"|"sign"|"logical"|"arithmetic", width_or_shift, inner).
+    Binary(&'static str, Value, Value), // ("and"|"or"|"xor", min_operand, max_operand) in sorted order.
 }
 
 #[derive(Default)]
-pub(super) struct Algebra(Vec<Symbol>, Vec<(u32, i128, i128)>);
+pub(super) struct Algebra(
+    Vec<Symbol>,            // Interned symbol table indexed by monomial symbol IDs.
+    Vec<(u32, i128, i128)>, // Proven (register, min, max) intervals registered via `range`.
+);
 
 impl Algebra {
     pub(super) fn range(&mut self, register: u32, min: i128, max: i128) {

@@ -1,13 +1,13 @@
-//! Follow copies and fixed stack slots backwards through direct edges.
-//! Calls use the System V preserved registers and private spill slots.
-//! This checks explicit stack writes, not stores through escaped pointers.
+// Support for `image::index`: walks x86-64 register copies and fixed stack
+// spill slots backwards across direct edges and calls to find the byte loads
+// and guarded fallback constants feeding an index subtraction.
 use super::{Flow, Inputs, stack_slot};
 use iced_x86::{Code, FlowControl, InstructionInfoFactory, OpAccess, OpKind, Register};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Location {
-    Register(Register),
-    Slot(u64),
+    Register(Register), // Live 64-bit GPR
+    Slot(u64),          // Fixed `rsp + offset` spill slot
 }
 
 fn writes(access: OpAccess) -> bool {

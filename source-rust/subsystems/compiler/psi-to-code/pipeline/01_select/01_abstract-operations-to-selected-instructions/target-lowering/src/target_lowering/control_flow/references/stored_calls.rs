@@ -1,3 +1,7 @@
+// Precomputes the unit-wide `StoredEffectCatalog` (native borrow roots,
+// storage observations, access-view return summaries, and callee
+// stored-reference effects) and stages/commits those effects around calls.
+
 use super::*;
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use abstract_operations::call_source;
@@ -30,15 +34,15 @@ pub(crate) struct StoredEffects {
     pub(super) native_roots: SortedMap<
         (MachineId, semantic_vocabulary::OperationId),
         Vec<target_operations::TargetReferenceOrigin>,
-    >,
-    machines: DenseIdMap<MachineId, Result<Vec<Effect>, &'static str>>,
-    provider_outputs: SortedMap<(BoundaryMachineId, u32), (StructuralTypeId, StructuralAccess)>,
+    >, // Precomputed `BorrowAt` origins keyed by (machine, psi_operation).
+    machines: DenseIdMap<MachineId, Result<Vec<Effect>, &'static str>>, // Per-callee stored-reference write summaries.
+    provider_outputs: SortedMap<(BoundaryMachineId, u32), (StructuralTypeId, StructuralAccess)>, // Foreign boundary reference output contracts.
     pub(crate) observations:
-        DenseIdMap<MachineId, terminal_semantics::descriptor_results::DescriptorSourceObservations>,
+        DenseIdMap<MachineId, terminal_semantics::descriptor_results::DescriptorSourceObservations>, // Per-machine checked observation snapshots.
     pub(crate) access_results: DenseIdMap<
         MachineId,
         Option<Vec<optimization_unit_semantics::descriptor_results::access_results::ResultSlot>>,
-    >,
+    >, // Per-machine access-view return-slot summaries.
 }
 pub(crate) type StoredEffectCatalog = std::sync::Arc<StoredEffects>;
 
@@ -635,7 +639,7 @@ else {
 }
 
 pub(crate) struct Staged {
-    replacements: Vec<(Location, Option<ReferenceStorage>)>,
+    replacements: Vec<(Location, Option<ReferenceStorage>)>, // `None` removes the slot; `Some` replaces its live leaf.
 }
 
 pub(crate) fn stage(
@@ -857,6 +861,9 @@ pub(crate) fn stage(
             leaf.carrier_type = carrier_type;
             candidates.push(leaf);
         }
+        // When a single effect may write to one of multiple destinations, any
+        // given slot is only conditionally overwritten and may still hold its
+        // pre-call reference after the call returns.
         if effect.destinations.len() > 1 {
             if candidates.is_empty() {
                 return Err(invalid("a selected write has no replacement reference"));

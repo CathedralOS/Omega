@@ -1,3 +1,7 @@
+// Support module for `copied_call_operand`: defines the declarative
+// `CopyI64 -> Call{Unit,Scalar,Aggregate}` rule table and validates operand
+// rosters, unit-flow constraints, and machine effect declarations.
+
 use crate::selected_rewrites::analyses::machine_effects::machine_alternative_is_transparent;
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
 use selected_instructions::{

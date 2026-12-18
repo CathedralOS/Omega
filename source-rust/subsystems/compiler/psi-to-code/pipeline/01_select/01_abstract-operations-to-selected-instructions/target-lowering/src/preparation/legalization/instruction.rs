@@ -1,4 +1,6 @@
-//! Select the execution carried by a target instruction, without reopening its producer's body.
+// Projects a single retained `TargetInstruction` into a
+// `LegalizedScalarInstruction` by resolving its closed scalar types, runtime
+// indices, and admitted obligation facts without reopening its producer body.
 
 use crate::preparation::LegalizationError as Error;
 use crate::preparation::legalization::runtime_indices::retained_operands;

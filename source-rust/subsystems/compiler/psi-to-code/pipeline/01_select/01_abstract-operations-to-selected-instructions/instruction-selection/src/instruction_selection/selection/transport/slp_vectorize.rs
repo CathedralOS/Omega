@@ -1,5 +1,7 @@
-//! Store-rooted superword packs. Match a lane against the first lane all the
-//! way to its loads before accepting a commutative operand orientation.
+// Packs contiguous store-rooted scalar trees into closed 128-bit SIMD
+// instruction windows, matching every lane back to its loads before accepting
+// a commutative operand swap.
+
 use selected_instructions::{SelectedInstructionKind as Kind, VirtualRegisterId};
 
 const MAX_PRODUCERS: usize = 128;
@@ -293,10 +295,10 @@ fn resolved_memory_origin(
 
 // Instruction identities may have holes after earlier selection rewrites.
 struct Facts<'a> {
-    occurrences: Vec<u8>,
-    memory: MemoryIndex<'a>,
-    anchors: Vec<(u32, VirtualRegisterId)>,
-    implicit_reads: ImplicitUnitSet,
+    occurrences: Vec<u8>, // Total def+use count per virtual register; internal pack values must equal 2.
+    memory: MemoryIndex<'a>, // Instruction-ID lookup into `function.memory_accesses`.
+    anchors: Vec<(u32, VirtualRegisterId)>, // Sorted `(origin_instruction_id, vreg)` pairs that cannot lose their defining instruction.
+    implicit_reads: ImplicitUnitSet, // Physical register units read implicitly anywhere in the function.
 }
 
 impl<'a> Facts<'a> {

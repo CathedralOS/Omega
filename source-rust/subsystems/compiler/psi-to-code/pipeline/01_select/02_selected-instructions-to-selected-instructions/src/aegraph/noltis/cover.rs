@@ -1,5 +1,5 @@
-//! Offline certificates for additive, pre-placement extraction. Input is
-//! an acyclic, priced demand graph. See the reduction proof in ../README.md.
+// Offline minimum-cut, bipartite-matching, and forest optimality certificates
+// for additive pre-placement demand graphs in `noltis` tests.
 use super::super::EmitRows;
 use super::super::byte_oracle::{Graph, verify};
 
@@ -14,11 +14,11 @@ pub(in super::super) enum Kind {
 }
 
 struct Cover {
-    offset: i64,
-    weight: Vec<i64>,
-    edges: Vec<(usize, usize)>,
-    kind: Kind,
-    required: Vec<bool>,
+    offset: i64,      // Constant byte baseline paid regardless of optional-vertex choices.
+    weight: Vec<i64>, // Incremental byte delta for selecting each optional vertex (may be negative).
+    edges: Vec<(usize, usize)>, // Coverage constraints: at least one endpoint must be selected.
+    kind: Kind,       // Structural complexity class discovered during reduction.
+    required: Vec<bool>, // Classes mandatory for every legal plan (roots and universal children).
 }
 
 fn price(graph: &Graph, class: usize, available: &[bool]) -> Option<(i64, usize)> {
@@ -160,8 +160,8 @@ impl Cover {
 const NONE_U32: u32 = u32::MAX;
 
 struct UndirectedCsr {
-    offsets: Vec<u32>,
-    neighbors: Vec<u32>,
+    offsets: Vec<u32>,   // Row start offsets per vertex, length `vertex_count + 1`.
+    neighbors: Vec<u32>, // Flat adjacency list sliced by `offsets[v]..offsets[v + 1]`.
 }
 
 impl UndirectedCsr {

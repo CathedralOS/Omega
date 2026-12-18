@@ -1,14 +1,48 @@
-/*
-  The `SelectedAcyclicCallInlining` rewrite: bottom-up acyclic internal-call
-  inlining and single-predecessor fallthrough block contraction over the
-  selected functions. It runs only when the build selects it
-  (`../structural_rewrites/structural_rewrites.rs`); a program lowers without it.
+// We implement `SelectedAcyclicCallInlining`: bottom-up acyclic internal-call
+// inlining over selected functions, followed by CFG cleanup and compaction.
+// The rewrite runs only when selected by the build
+// (`../structural_rewrites/structural_rewrites.rs`); programs lower without it.
+//
+// `inline_and_simplify` delegates to `baseline_simd::inline_with_policy`, which
+// orders functions bottom-up via Tarjan SCCs so callees are simplified before
+// their callers. For each eligible call site, `check_inline_eligibility` builds
+// an `InlinedPlan` verifying instruction, block, local-frame-byte, and
+// byte-literal growth budgets, register/stack parameter matching, block
+// parameter transfers, and optional tail-call demotion. `apply_inline` then:
+// 1. Clones callee locals and caller outgoing stack arguments into private
+//    `LocalStorageSlotId::Inlined { call_site, slot_index }` slots.
+// 2. Allocates fresh virtual registers and block IDs, attributing every cloned
+//    block, edge, instruction, and memory access to the caller's
+//    `CallSiteOwner::Operation(call_op)` so Stage 15 provenance stays intact.
+// 3. Emits argument copies (direct register copies or float-to-bits/bits-to-float
+//    roundtrips when a target lacks a direct float register copy), remaps
+//    `ByteLiteral` image addresses to `InlinedByteLiteral` carrying the original
+//    callee machine, and wires return copies or tail exits.
+// 4. Materializes internal callee `BlockParameter` edges as shared-destination
+//    register copies (or private 8-byte frame slots for structural-case joins).
 
-  It attributes all cloned callee blocks, edges, and instructions to the
-  caller's own `CallSiteOwner::Operation(call_op)`, keeping Stage 15
-  publication provenance intact, and maps cloned callee stack slots to
-  `LocalStorageSlotId::Inlined { call_site, slot_index }`.
-*/
+// We intentionally refuse to inline:
+// - Cyclic/recursive callees (including self-recursion) and callees with
+//   assembly returns or hardware entries, which observe the real exit ABI.
+// - Callers or callees with `normalized_foreign_calls` or callee
+//   `boundary_settlements`, which Stage 09 matches by exact call site and
+//   return-transport span.
+// - Non-authored calls (provider/entry) and calls with `suspension_crossing`,
+//   where inlining would erase the parent resume point.
+// - Callees with `ActivationOwner` registers, non-byte-literal `ImageAddress`
+//   references, dedicated local slots, or outgoing stack arguments from more
+//   than one call site.
+
+// Sibling modules split the supporting mechanics:
+// - `baseline_simd.rs`: bottom-up SCC driver, `InlineEnv` builder, and
+//   opportunistic baseline SIMD leaf normalization.
+// - `cfg_cleanup.rs`: post-inline edge-transfer folding, trivial jump
+//   threading, single-predecessor block merging, x86-64 float min/max diamond
+//   folding, and float-bit roundtrip cancellation.
+// - `provenance.rs`: splitting call-site provenance across entry and tail exits.
+// - `copied_calls.rs`: independent post-expansion witness verifier (`test` /
+//   `dag-bytes` feature only).
+// - `tests.rs`: unit tests for eligibility, provenance, stack slots, and cleanup.
 
 use crate::selected_rewrites::structural_rewrites::{StructuralRewriteError, instruction_from_row};
 mod baseline_simd;
@@ -120,9 +154,9 @@ fn flat_table_capacity(expected_entries: usize) -> usize {
 /// Compact inline-to-open-addressed map for function-local IDs (O(1) lookup and
 /// insert, zero tree nodes). Never iterated, so slot order does not affect output.
 enum FlatIdMap<K, V> {
-    Inline(Vec<(K, V)>),
+    Inline(Vec<(K, V)>), // Linear scan up to `FLAT_ID_TABLE_INLINE_LIMIT` entries to avoid hashing tiny callees.
     Table {
-        slots: Box<[Option<(K, V)>]>,
+        slots: Box<[Option<(K, V)>]>, // Always a power-of-two length so `& (len - 1)` replaces modulo.
         occupied: usize,
     },
 }
@@ -206,6 +240,7 @@ impl<K: Eq + Hash, V> FlatIdMap<K, V> {
                 previous
             }
             Self::Table { slots, occupied } => {
+                // Grow at 70% load using integer cross-multiplication to avoid division.
                 if (*occupied + 1) * 10 >= slots.len() * 7 {
                     let grown_count = slots.len() * 2;
                     let mut grown_vec = Vec::with_capacity(grown_count);
@@ -338,6 +373,7 @@ impl<K: Eq + Hash> FlatIdSet<K> {
                 inserted
             }
             Self::Table { slots, occupied } => {
+                // Grow at 70% load using integer cross-multiplication to avoid division.
                 if (*occupied + 1) * 10 >= slots.len() * 7 {
                     let grown_count = slots.len() * 2;
                     let mut grown_vec = Vec::with_capacity(grown_count);
@@ -3111,8 +3147,8 @@ use cfg_cleanup::{cancel_float_bit_roundtrips, fold_branchless_float_minmax_diam
 /// Flat 2-allocation storage for per-return-block register copy lists,
 /// replacing `Vec<Option<Vec<(VirtualRegisterId, VirtualRegisterId)>>>`.
 struct ReturnCopyRanges {
-    ranges: Vec<(u32, u32)>,
-    pairs: Vec<(VirtualRegisterId, VirtualRegisterId)>,
+    ranges: Vec<(u32, u32)>, // Indexed by callee block index; `Self::NONE` marks non-return or already-taken blocks.
+    pairs: Vec<(VirtualRegisterId, VirtualRegisterId)>, // `(callee_ret_src, caller_def_dst)` packed contiguously.
 }
 
 impl ReturnCopyRanges {

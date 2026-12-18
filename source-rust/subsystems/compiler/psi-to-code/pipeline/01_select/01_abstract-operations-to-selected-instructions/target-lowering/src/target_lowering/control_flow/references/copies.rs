@@ -1,3 +1,7 @@
+// Resolves local storage regions across dereferences and copies
+// reference-descriptor leaves into a destination place, falling back to checked
+// observations when the pointee lives outside local homes.
+
 use super::*;
 
 type StorageRegion = (PlaceId, Vec<StructuralPathSegment>);

@@ -1,3 +1,6 @@
+// Packages a completed `LiteralFoldPlan` and its rewritten `SelectedInstructionPlan`
+// into a `ValidatedLiteralFold` with its custody receipt.
+
 use selected_instructions::SelectedInstructionPlan;
 use std::sync::Arc;
 

@@ -1,3 +1,6 @@
+// Lowers `IeeeFloatClassify` by emitting the target `Classify` float operation and storing
+// its packed 8-byte classification result into a dedicated structural local slot.
+
 use super::super::{
     Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedInstructionKind,
     SelectedMemoryAccessRole, invalid, local_storage, memory, provenance, transport_register,

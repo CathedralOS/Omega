@@ -1,46 +1,6 @@
-/*
-We clean up redundant Stage 05 descriptor loads, local-slot reloads, and pure
-SSA subexpressions right after `tail_call::promote`:
-
-1. Entry-block hoisting for immutable entry `StructuralParameter` view
-   descriptors: when the entry block has no incoming edges and the function
-   contains no opaque write or `WritePlace` to the descriptor's own place, any
-   descriptor word (`offset 0` or `offset 8`) loaded inside a loop or at least
-   twice across the function (and not already loaded in the entry block) is
-   pre-loaded once at the top of the entry block using the entry parameter.
-   Writes to function-local slots (`WriteLocal`) and `CopyBytes` instructions
-   with explicit destination write roles do not mutate caller-owned entry
-   descriptors.
-2. Dominator-tree and within-block descriptor word reuse: walking the dominator
-   tree in preorder, once a pure `Load64` reads word 0 (`.ptr`) or word 8
-   (`.len`) of a borrowed view descriptor into an SSA register, subsequent pure
-   `Load64`s of the same `(place, slot, offset)` reuse that register across
-   dominated blocks (when the descriptor is function-wide immutable) and within
-   the same block (until an instruction that could overwrite the descriptor or
-   call external code executes).
-3. Dead pure view-descriptor load cleanup: any `Load64` reading word 0 or 8 of
-   a borrowed view descriptor whose single result register has zero uses across
-   the function (and carries no work, obligation, or edge provenance) is removed
-   together with its `ReadPlace` metadata and any `CopyI64` that becomes unused
-   as a result. `FrameAddress` instructions and their `AddressLocal` evidence
-   rows are left untouched for Stage 09 `established_views`.
-4. Local-slot store-to-load and load-to-load forwarding
-   (`local_slot_forwarding.rs`): forwards `Store64`, 1/2/4/8-byte `Store`
-   writes, and unforwarded exact-width local loads through SSA
-   `FrameAddress(Local(slot))` (and `CopyI64` / `AddressOffset` derivations)
-   into later `Load8`/`Load16`/`Load32`/`Load64` reads (including single
-   `Return` fixed-view uses) within the same block or across single-predecessor
-   pure control-flow edges when no overlapping store, call, or opaque write
-   intervenes, merging the removed load's work and operation provenance onto
-   the block's terminator.
-5. Call-free pure SSA expression reuse: reuses identical pure SSA integer and
-   addressing expressions across dominator-tree paths that contain no calls on
-   any intermediate path from the immediate dominator (avoiding live-range
-   extension across calls and extra callee-saved registers), and reuses constant
-   and scalar-float materializations within each call-free basic-block segment,
-   merging removed instructions' work and obligation provenance onto the block's
-   terminator.
-*/
+// Post-selection cleanup pass that hoists and reuses immutable view-descriptor
+// loads, forwards local-slot stores/loads, eliminates dead local stores, reuses
+// pure SSA expressions in call-free regions, and hoists loop float constants.
 
 #[path = "float_constant_hoist.rs"]
 mod float_constant_hoist;
@@ -160,6 +120,14 @@ pub(crate) fn cleanup_for_target_with_register_flags(
     );
 }
 
+// Runs the six-stage cleanup pipeline right after `tail_call::promote`:
+// 1) entry-block hoisting of immutable `StructuralParameter` view-descriptor
+//    words, 2) dominator-tree and in-block descriptor word reuse, 3) dead
+//    view-descriptor load and copy deletion (keeping `FrameAddress`/`AddressLocal`
+//    intact for Stage 09 `established_views`), 4) local-slot forwarding and dead
+//    store elimination, 5) call-free pure SSA CSE (plus bounded cross-call FP
+//    constant reuse where the ABI has callee-saved FP regs), and 6) loop float
+//    constant hoisting.
 fn cleanup_inner(
     function: &mut SelectedFunction,
     callee_saved_fp_regs: usize,
@@ -823,15 +791,11 @@ impl CfgDominators {
 }
 
 struct DescriptorMutability {
-    has_opaque_write: bool,
-    has_any_call: bool,
-    written_places: Vec<PlaceId>,
-    written_slots: Vec<LocalStorageSlotId>,
-    /// Pairs `(access_place, root_place)` where a view descriptor read through
-    /// `root_place`'s register carries `ReadPlace { place: access_place }` (for
-    /// example after `shared_parameters` dissolves a block parameter onto an
-    /// entry `StructuralParameter`).
-    aliases: Vec<(PlaceId, PlaceId)>,
+    has_opaque_write: bool, // True if any instruction has unmodeled writes or foreign calls.
+    has_any_call: bool, // True if any internal or foreign call exists; blocks cross-block reuse of local descriptor slots.
+    written_places: Vec<PlaceId>, // Sorted places written by `WritePlace`, expanded to fixpoint over `aliases`.
+    written_slots: Vec<LocalStorageSlotId>, // Sorted local slots written by `WriteLocal`.
+    aliases: Vec<(PlaceId, PlaceId)>, // Sorted `(access_place, root_place)` pairs where a read through `root_place` carries `ReadPlace { place: access_place }`.
 }
 
 impl DescriptorMutability {
@@ -2734,16 +2698,16 @@ fn hash_pure_expr(expr: PureExpr) -> usize {
     hasher.finish() as usize
 }
 
-/// Scoped map from `PureExpr` to its earliest dominating `VirtualRegisterId`.
-/// Stays inline/linear up to 16 active entries (zero hash-table allocation),
-/// promotes to an open-addressed table past 16, and supports O(1) call-barrier
-/// clearing and scope restoration without cloning `entries`.
+// Scoped map from `PureExpr` to its earliest dominating `VirtualRegisterId`.
+// Stays inline/linear up to 16 active entries (zero hash-table allocation),
+// promotes to an open-addressed table past 16, and supports O(1) call-barrier
+// clearing and scope restoration without cloning `entries`.
 #[derive(Default)]
 struct ScopedPureExprMap {
-    entries: Vec<(PureExpr, VirtualRegisterId)>,
-    active_start: usize,
-    slots: Vec<u32>,
-    active_unique_count: usize,
+    entries: Vec<(PureExpr, VirtualRegisterId)>, // Append-only scope stack; entries before `active_start` are hidden by a call barrier.
+    active_start: usize, // First index in `entries` visible in the current call-free segment.
+    slots: Vec<u32>, // Open-addressed hash table into `entries` (empty while inline; `u32::MAX` = empty slot).
+    active_unique_count: usize, // Distinct keys currently indexed in `slots`; drives the 70% load-factor rehash.
 }
 
 impl ScopedPureExprMap {

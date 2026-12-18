@@ -1,3 +1,5 @@
+// Unit tests verifying structural access attenuation and widening rejection in `field_bytes::root_type`.
+
 use super::root_type;
 use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometry};
 use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};

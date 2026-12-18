@@ -1,22 +1,26 @@
+// Emits runtime supply compatibility checks for multi-cell run relocations in `O(regions * log(count))` time by checking only boundary-adjacent cells.
+
 use super::*;
 
+// Scratch slots `200..SCRATCH_BYTES` (each 8 bytes), stacked above
+// `COMPATIBILITY_SCRATCH_BYTES` (0..200).
 pub(in super::super::super) const SCRATCH_BYTES: u32 = 240;
-const RUN_COMPATIBLE: u32 = 200;
-const RUN_REGION: u32 = 208;
-const SEARCH_LOWER: u32 = 216;
-const SEARCH_UPPER: u32 = 224;
+const RUN_COMPATIBLE: u32 = 200; // Running conjunction (0/1) across geometry, coverage, and sampled cells.
+const RUN_REGION: u32 = 208; // Region loop counter for boundary-cell sampling.
+const SEARCH_LOWER: u32 = 216; // Binary-search lower bound in `boundary_cell`.
+const SEARCH_UPPER: u32 = 224; // Binary-search upper bound in `boundary_cell`.
 
 #[derive(Clone, Copy)]
 pub(in super::super::super) struct RunGeometry {
-    pub count: VirtualRegisterId,
-    pub base: VirtualRegisterId,
-    pub length: VirtualRegisterId,
+    pub count: VirtualRegisterId,  // Number of cells in the run.
+    pub base: VirtualRegisterId,   // Runtime base address of the backing span.
+    pub length: VirtualRegisterId, // Runtime byte length of the backing span (must equal `count * footprint`).
 }
 
 #[derive(Clone, Copy)]
 pub(in super::super::super) enum SupplyRole {
-    Source,
-    Destination,
+    Source,      // Only needs stable read coverage over the whole span.
+    Destination, // Needs stable write coverage plus per-cell placement/alignment compatibility.
 }
 
 pub(in super::super::super) fn assess(
@@ -98,6 +102,11 @@ pub(in super::super::super) fn assess(
                     well_formed,
                 )
             };
+            // A run can hold billions of cells, so we cannot loop `0..count`.
+            // Checking cells `0`, `1` (captures stride alignment parity),
+            // `count - 1`, and the cells around each profile region's `start`
+            // and `end` boundaries covers every distinct capability/alignment
+            // transition in `O(regions * log(count))` time.
             check(builder, zero)?;
             if footprint == 0 {
                 return Ok(());

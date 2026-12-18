@@ -1,3 +1,6 @@
+// Lowers a shared borrow of a bounded owned byte sequence (or a field
+// projecting to one) into a 16-byte borrowed byte-view call argument.
+
 use super::LiveDefinitions;
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::function_signature::PreparedFunctionSignature;
@@ -131,6 +134,8 @@ pub(crate) fn shared_owner_view(
         || !declaration.projected_qualifications.is_empty()
         || destination.shape != ValueShape::borrowed_reference(16, 8)
         || destination.placement.shape != destination.shape
+        // A bounded owned byte sequence stores an 8-byte length prefix before
+        // its inline `capacity` bytes; both must fit inside the root storage.
         || u64::from(offset)
             .checked_add(8)
             .and_then(|end| end.checked_add(capacity))

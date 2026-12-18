@@ -1,3 +1,6 @@
+// Function-entry structural parameter lowering: binds x86-64 hardware interrupt frames,
+// incoming stack/register fragments, indirect pointers, and retained owned parameter homes.
+
 use super::{
     Builder, IndirectPointerLocation, IntegerSign, IntegerType, PlaceId, ScalarType,
     SelectedInstructionProvenance, StructuralAccess, ValueLocation, VirtualRegister,
@@ -327,6 +330,8 @@ fn fixed_vector128_input_register(
     Ok(input)
 }
 
+// Copies an incoming owned structural parameter into a dedicated local stack slot when
+// `parameter_homes` marks it as needing a stable addressable/mutable home in the function body.
 fn retain_owned_home(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     parameter: &legalized_operations::LegalizedCallUnitParameter,

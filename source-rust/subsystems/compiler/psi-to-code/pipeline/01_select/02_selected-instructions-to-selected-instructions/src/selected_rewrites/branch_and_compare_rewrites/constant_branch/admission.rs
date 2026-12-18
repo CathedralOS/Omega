@@ -1,3 +1,6 @@
+// Support module for `constant_branch`: finds the unique reaching compare for a
+// conditional branch terminator, validates `Jump` constraints and effect
+// declarations, resolves the taken successor, and emits `SelectedTerminator::Jump`.
 use crate::selected_rewrites::rewrites::operand_probes::effect_declaration;
 
 use register_environment::ValidatedTargetRegisterEnvironment;
@@ -33,11 +36,11 @@ impl From<ConditionStateError> for ConstantBranchError {
 }
 
 pub(crate) struct Admission<'source> {
-    pub block_index: usize,
-    pub branch_id: SelectedInstructionId,
-    pub provenance: SelectedInstructionProvenance,
-    pub successor: SelectedSuccessor,
-    pub row: &'source RegisterInstructionConstraint,
+    pub block_index: usize, // Block whose conditional terminator is being folded.
+    pub branch_id: SelectedInstructionId, // Original terminator instruction ID preserved on the `Jump`.
+    pub provenance: SelectedInstructionProvenance, // Provenance copied verbatim onto the replacement `Jump`.
+    pub successor: SelectedSuccessor, // Chosen branch target carried into `SelectedTerminator::Jump`.
+    pub row: &'source RegisterInstructionConstraint, // Target constraint row for `SelectedInstructionKind::Jump`.
 }
 
 fn same_unit_set(left: &[RegisterUnitId], right: &[RegisterUnitId]) -> bool {

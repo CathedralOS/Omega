@@ -1,3 +1,6 @@
+// Bit-level scalar fragment reads and read-modify-write stores (`AuthoredBitFragments`),
+// plus shared 64-bit immediate shift, low-bit mask, and byte-by-byte container I/O helpers.
+
 use super::super::{
     Builder, LegalizedScalarInstruction, PlaceId, SelectedInstructionKind, VirtualRegisterId,
     invalid, provenance, transport_register,
@@ -171,6 +174,9 @@ pub(crate) fn mask_low_bits_into(
     if width == 64 {
         return Ok(input);
     }
+    // AArch64 logical immediates encode any contiguous 1..=63-bit low mask; x86-64 `and r64, imm32`
+    // sign-extends its 32-bit immediate so only 1..=31-bit masks stay non-negative; other targets
+    // materialize the mask constant in a register instead.
     let max_mask_width = match builder.environment.target().architecture {
         target::Architecture::Aarch64 => 63,
         target::Architecture::X86_64 => 31,
@@ -281,9 +287,9 @@ fn container_offset(
 
 #[derive(Clone, Copy)]
 pub(crate) struct StorageTarget<'indices> {
-    pub(crate) place: PlaceId,
-    pub(crate) pointer: VirtualRegisterId,
-    pub(crate) storage: StorageAccess<'indices>,
+    pub(crate) place: PlaceId, // Structural place owning the container bytes for footprint accounting.
+    pub(crate) pointer: VirtualRegisterId, // Base pointer from which container byte offsets are displaced.
+    pub(crate) storage: StorageAccess<'indices>, // Selects place-indexed, local-slot, or raw-backing memory roles.
 }
 
 impl<'indices> StorageTarget<'indices> {

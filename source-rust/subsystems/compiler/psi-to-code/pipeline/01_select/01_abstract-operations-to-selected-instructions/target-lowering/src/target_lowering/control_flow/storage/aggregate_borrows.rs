@@ -1,3 +1,7 @@
+// Lowers borrowed aggregate (`Record`, `Sum`, `Mixed`, `TargetSum`) call
+// arguments from live owned homes, owned entry parameters, or forwarded
+// borrowed arrivals.
+
 use super::LiveDefinitions;
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::structural_layout::structural_shape;

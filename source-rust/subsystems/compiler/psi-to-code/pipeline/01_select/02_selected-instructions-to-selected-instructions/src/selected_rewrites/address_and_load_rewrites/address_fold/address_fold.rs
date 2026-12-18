@@ -1,3 +1,19 @@
+// Block-local displacement folding for selected memory instructions. When a
+// load, store, packed load/store, or `AddressOffset` consumes a pointer
+// produced by an earlier `AddressOffset` in the same block, we check that the
+// base register is never overwritten between producer and consumer, add the two
+// byte offsets without overflow, and verify target encoding limits (12-bit
+// scaled immediate on AArch64; signed 32-bit displacement on x86-64). If
+// admitted under the work budget, `fold_selected_address` rewrites the consumer
+// in place to read the base register directly with the combined displacement,
+// invalidates cached selected value ranges for that machine, and seals a
+// `ValidatedAddressFold` receipt.
+//
+// Scope boundary: this pass only folds within a single basic block from the
+// nearest `AddressOffset` producer and leaves the producer instruction in place
+// (dead-code elimination removes it if unused). Non-x86-64/AArch64 targets
+// reject all folds in `admission::admitted_offset`.
+
 pub(crate) mod admission;
 pub(crate) fn fold_selected_address(
     source: &impl ValidatedSelectedAnalysis,

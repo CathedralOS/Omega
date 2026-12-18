@@ -1,3 +1,6 @@
+// Lowers structural leaf copies, value moves, and content transforms while
+// checking claim overlap and relocating or copying reference custody leaves.
+
 use super::RowSite;
 use super::aggregate_results::established_home;
 use crate::target_lowering::LoweringError;
@@ -77,8 +80,9 @@ pub(crate) fn transport(
             .and_then(|home| home.operation_result())
         && !origin.claims.is_empty()
     {
-        // A case can carry a copyable reply beside an owned permit.
-        // Only the fields touched by this copy can duplicate custody.
+        // A case can carry a copyable reply beside an owned permit, so we
+        // reject the copy only when a claim path may overlap the copied slice
+        // and duplicate custody.
         let storage_path;
         let path = match path {
             abstract_operations::StructuralCopyPath::Ordinary(path) => path.as_slice(),

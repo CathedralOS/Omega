@@ -1,3 +1,20 @@
+// We define the declarative `SelectedInstructionPairRule` grammar used by
+// `SelectedLowering` literal folding. Each rule specifies:
+// - `producer`, `consumer`, and `rewritten` `MachineSemanticKind`s.
+// - `operand_shape` (`PairOperandShape`): whether the literal sits on the
+//   right, left, or sole operand, how the rewritten result is formed, and what
+//   trailing auxiliary-use or scratch-def operands may be dropped.
+// - `immediate_bound` (`PairImmediateBound`): encoding range or exact literal
+//   value required for admission.
+// - `unit_effects` (`PairUnitEffects`) and `machine_effects`
+//   (`PairMachineEffects`): fixed-view/early-clobber admission, fault discharge
+//   (by literal value or consumer obligation), dead or operand-swapped implicit
+//   unit defs, and the rule that baseline rewritten alternatives must stay
+//   clobber-free while `OptimizationSelected` alternatives may carry clobbers.
+//
+// Supporting CFG/unit/alternative predicates live in `predicates.rs` and the
+// concrete rule table lives in `rules.rs`.
+
 use register_model::{
     RegisterConstraintKey, RegisterInstructionConstraint, RegisterOperandAccess,
     RegisterOperandConstraint, RegisterUnitId, TargetRegisterEnvironmentConstraintKeys,
@@ -492,9 +509,9 @@ pub(crate) enum PairImmediateBound {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SelectedInstructionPairRule {
-    producer: MachineSemanticKind,
-    consumer: MachineSemanticKind,
-    rewritten: MachineSemanticKind,
+    producer: MachineSemanticKind, // Always a literal materialization (`MaterializeI64`).
+    consumer: MachineSemanticKind, // Consumer instruction semantic matched before folding.
+    rewritten: MachineSemanticKind, // Replacement semantic after folding the literal in.
     operand_shape: PairOperandShape,
     immediate_bound: PairImmediateBound,
     result: PairResultDisposition,

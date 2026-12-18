@@ -1,5 +1,5 @@
-//! Establish upper bounds for both operands before discharging a word add.
-//! Only the original selected instructions and forced control edges count.
+// Support for `bindings::flow`: derives unsigned upper bounds and decrement
+// headroom from original instructions and forced edges to discharge word adds.
 use super::super::{ExactCarrier, Input, Site, Span};
 
 impl Input {

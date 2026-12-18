@@ -1,3 +1,6 @@
+// Queries legalized structural place declarations and block-parameter arrival
+// sites for transport planning.
+
 use legalized_operations::LegalizedStructuralContract;
 use semantic_vocabulary::{BlockId, OperationId, PlaceId, StructuralPlaceKind, StructuralTypeId};
 use terminal_psi::StructuralParameterDeclaration;

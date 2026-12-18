@@ -1,3 +1,5 @@
+// Define `SelectedInstructionOptimizationError`, formatting budget/iteration exhaustion with only the exceeded axes and exposing unimplemented-target queries.
+
 use crate::selected_rewrites::{
     OptimizedAllocationLegalityCustodyError, OptimizedLiteralFoldCustodyError,
     OptimizedLiveRangeCustodyError, OptimizedLivenessCustodyError,

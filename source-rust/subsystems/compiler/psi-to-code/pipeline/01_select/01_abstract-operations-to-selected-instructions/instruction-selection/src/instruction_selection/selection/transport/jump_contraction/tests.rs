@@ -1,3 +1,6 @@
+// Unit tests for jump contraction, branch fusion, fallthrough block ordering,
+// fixed-view forwarding, leaf return tail-duplication, and rotate/madd fusion.
+
 use super::contract;
 use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
 use selected_instructions::{

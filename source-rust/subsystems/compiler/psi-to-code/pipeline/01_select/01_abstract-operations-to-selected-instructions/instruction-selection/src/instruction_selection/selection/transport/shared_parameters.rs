@@ -1,45 +1,6 @@
-/*
-We eliminate redundant stack-slot storage and per-edge copying for unchanged
-structural block parameters (`WholeValue` views/records and `Address` borrowed
-references) across nested state-machine blocks.
-
-In a multi-state machine such as `dispatch -> start_ident -> check_ident ->
-check_ident_4 -> emit_ident -> push_and_go -> do_push_go -> dispatch`, each
-state starts with its own `StructuralBlockParameter` stack slots for views
-(`@[u8]`) and borrowed pointers (`@mutable TokenStream`, `@[u8; 128]`). Without
-whole-CFG sharing, every state transition copies each 16-byte view descriptor
-and stores/reloads every 8-byte pointer through distinct per-block stack slots.
-
-We run a two-tier fixed-point analysis over all unwritten
-`StructuralBlockParameter` slots:
-
-1. Function-invariant promotion (`InvariantSource`): when the function's entry
-   block has no predecessors and every reachable path into a set of `Address`
-   block parameters carries the same entry-invariant pointer register (or
-   constant frame address of a function-local slot), we keep that pointer in a
-   single unpinned register across the entire CFG, dropping the per-block stack
-   slots, edge stores, and block-entry reloads. For `WholeValue` borrowed views
-   with a single entry-invariant source, we merge the whole equivalence class
-   into one canonical `StructuralBlockParameter` slot (preserving Stage 09
-   `established_views::block_location` custody) so the descriptor is copied at
-   most once at entry and zero times inside the loop.
-
-2. Dominated anchor sharing (`AnchorSlot`): for non-invariant loop-carried
-   parameters (entered from distinct external sources or owned records passed
-   unchanged through inner states), any equivalence class whose sole external
-   source is an unwritten anchor slot `S_0` whose block dominates every member
-   of the class shares `S_0`.
-
-Self-copy `WholeValue` and self-store `Address` bindings onto a shared slot are
-then cleared to `SelectedStructuralTransport::Unused` whenever no other binding
-on the same edge overwrites that slot with a different source, avoiding empty
-edge-transfer bridges and redundant stores.
-
-Before sharing, `dissolve` moves an unwritten `StructuralLeafCopy`'s result
-into its copied parameter's slot; `drop_copies` removes those dissolved copy
-instructions and any dead block-entry `FrameAddress`/`Load64` instructions from
-promoted `Address` parameters after `edge_transfers::prepare` finishes.
-*/
+// Dissolves unwritten owned copies, promotes function-invariant Address block
+// parameters to registers, and merges single-root structural block-parameter
+// equivalence classes into shared stack slots.
 
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::OwnedCopy;
@@ -81,9 +42,12 @@ fn successor_edge_has_work(
     })
 }
 
-/// Dissolves unwritten owned copies, promotes function-invariant `Address`
-/// block parameters to registers, merges single-root `WholeValue` and `Address`
-/// equivalence classes into shared slots, and clears self-copy/self-store edges.
+// Runs our two-tier fixed-point pass over unwritten `StructuralBlockParameter`
+// slots: first promoting function-invariant `Address` parameters to unpinned
+// entry registers and merging invariant `WholeValue` classes into one canonical
+// slot (preserving Stage 09 `established_views::block_location` custody), then
+// sharing non-invariant equivalence classes with a dominating anchor slot, and
+// finally clearing self-copy/self-store edges to `Unused`.
 pub(crate) fn share(
     function_index: usize,
     function: &mut SelectedFunction,
@@ -566,16 +530,16 @@ enum SlotKind {
 
 struct SlotInfo {
     slot_id: LocalStorageSlotId,
-    block_idx: u32,
+    block_idx: u32, // Index into `function.blocks` for the owning `Source` block.
     byte_size: u32,
     alignment: u16,
     structural_type: StructuralTypeId,
     access: StructuralAccess,
     kind: SlotKind,
-    unwritten: bool,
-    has_case_dispatch: bool,
-    address_promotable: bool,
-    has_opaque_edge: bool,
+    unwritten: bool, // True when no store writes the slot or (for owned values) its place.
+    has_case_dispatch: bool, // True when any successor dispatches a structural case directly from this slot.
+    address_promotable: bool, // True only when entry has no predecessors, no boundary settlements interfere, and the entry reload is SSA.
+    has_opaque_edge: bool, // True if any incoming edge carries edge work, source indices, or an untracked source.
 }
 
 impl SlotInfo {
@@ -1975,9 +1939,8 @@ fn is_whole_value_invariant_source(
 }
 
 struct Dominators {
-    /// Euler-tour entry/exit timestamps on the dominator tree (`0` for unreachable blocks).
-    dom_tin: Vec<u32>,
-    dom_tout: Vec<u32>,
+    dom_tin: Vec<u32>, // Euler-tour entry timestamps on the dominator tree; 0 marks unreachable blocks.
+    dom_tout: Vec<u32>, // Euler-tour exit timestamps; `a` dominates `b` iff `tin[a] <= tin[b]` and `tout[b] <= tout[a]`.
 }
 
 impl Dominators {

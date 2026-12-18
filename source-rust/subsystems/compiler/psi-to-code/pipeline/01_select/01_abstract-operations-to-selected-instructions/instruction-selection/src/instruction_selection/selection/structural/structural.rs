@@ -1,10 +1,22 @@
-/*
-We select place-backed structural operations in the ordinary instruction stream,
-managing per-function `Transport` state and dispatching record, case, array,
-local-storage, reference, runtime-address, activation-claim, and native-code-layout
-operations alongside the view/byte (`selection_views_and_bytes`), access-lifecycle
-(`selection_access_lifecycles`), and interrupt (`selection_interrupts`) modules.
-*/
+// We select place-backed structural operations in the ordinary instruction stream,
+// managing per-function `Transport` state and dispatching record, case, array,
+// local-storage, reference, runtime-address, activation-claim, and native-code-layout
+// operations alongside `views_and_bytes`, `access_lifecycles`, and `interrupts`.
+//
+// `Transport` is the per-function side table that bridges legalized structural places
+// to selected virtual registers and frame slots:
+//   - `pointers` maps each materialized structural place to its base-address register.
+//   - `views` and `element_views` stay sorted by `PlaceId` so subslice reads/writes
+//     can binary-search `(backing_pointer, byte_offset, length)` without spilling a
+//     16-byte descriptor slot unless a consumer needs an address.
+//   - `fragments` and `packed_vectors` hold register-promoted scalar or 128-bit SIMD
+//     places that never need a stack home.
+//   - `local_slots`, `slots`, `calls`, `memory`, and `settlements` accumulate the
+//     frame/ABI/provenance tables consumed by register allocation and emission.
+
+// Scope boundary: this module handles intra-block structural instruction selection
+// and place-address helpers. Cross-block control-flow layout, jump contraction,
+// and constant hoisting live in `selection::transport`.
 
 pub(crate) use crate::instruction_selection::SelectedInstructionError;
 pub(crate) use crate::instruction_selection::selection::byte_view_homes::ByteViewHomes;
@@ -87,27 +99,30 @@ pub(crate) fn establish_atomic_outcome(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TransportFragment {
-    pub(crate) place: PlaceId,
-    pub(crate) byte_offset: u32,
-    pub(crate) byte_size: u32,
-    pub(crate) register: VirtualRegisterId,
+    pub(crate) place: PlaceId, // Structural place owning this register-held slice.
+    pub(crate) byte_offset: u32, // Byte offset of this slice within `place`.
+    pub(crate) byte_size: u32, // Width of the slice in bytes (1..=16).
+    pub(crate) register: VirtualRegisterId, // Virtual register carrying the slice's bits.
 }
 
 #[derive(Default)]
 pub(crate) struct Transport {
-    pub(crate) parameter_homes: Vec<bool>,
-    pub(crate) result_pointer: Option<VirtualRegisterId>,
-    pub pointers: Vec<(PlaceId, VirtualRegisterId)>,
-    pub(crate) views: Vec<ByteViewHomes>,
-    pub(crate) element_views: Vec<ElementViewHomes>,
-    pub(crate) fragments: Vec<TransportFragment>,
-    pub(crate) packed_vectors: Vec<(PlaceId, VirtualRegisterId, u32)>,
+    // Per-function ABI and place-to-register homes.
+    pub(crate) parameter_homes: Vec<bool>, // Indexed by parameter; true if spilled to a home slot.
+    pub(crate) result_pointer: Option<VirtualRegisterId>, // Indirect return-value pointer, if any.
+    pub pointers: Vec<(PlaceId, VirtualRegisterId)>, // Materialized base pointers by place.
+    pub(crate) views: Vec<ByteViewHomes>,  // Kept sorted by `place` for binary search.
+    pub(crate) element_views: Vec<ElementViewHomes>, // Kept sorted by `place` for binary search.
+    pub(crate) fragments: Vec<TransportFragment>, // Register-held sub-word or vector slices.
+    pub(crate) packed_vectors: Vec<(PlaceId, VirtualRegisterId, u32)>, // (place, vreg, byte_width) for local-only 128-bit SIMD results.
+    // Frame slots, call contracts, and provenance logs emitted for downstream stages.
     pub slots: Vec<SelectedOutgoingArgumentSlot>,
     pub local_slots: Vec<selected_instructions::SelectedLocalStorageSlot>,
     pub calls: Vec<SelectedCallContract>,
     pub normalized_foreign_calls: Vec<selected_instructions::SelectedNormalizedForeignCall>,
     pub memory: Vec<SelectedMemoryAccess>,
     pub settlements: Vec<SelectedBoundarySettlement>,
+    // Precomputed aliasing and copy-elision plans.
     pub(crate) owned_copies: Vec<OwnedCopy>,
     pub(crate) place_aliasing: aggregates::place_aliasing::PlaceAliasingFacts,
     pub(crate) byte_slice_aliases: aggregates::scalar_array::ByteSliceArrayAliasPlan,

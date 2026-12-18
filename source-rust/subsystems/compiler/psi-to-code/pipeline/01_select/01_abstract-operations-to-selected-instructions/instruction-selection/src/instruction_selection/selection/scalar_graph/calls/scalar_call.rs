@@ -1,3 +1,5 @@
+// Instruction selection for direct calls returning a single scalar, including native float-register bridging.
+
 use super::super::{
     Builder, LegalizedScalarInstructionKind, SelectedInstructionKind,
     SelectedInstructionProvenance, VirtualRegisterId,

@@ -1,3 +1,6 @@
+// Resolves retained structural runtime-index operands against the admitted
+// obligation fact catalog without reopening earlier function bodies.
+
 use crate::preparation::LegalizationError;
 use legalized_operations::LegalizedRuntimeIndexOperand;
 

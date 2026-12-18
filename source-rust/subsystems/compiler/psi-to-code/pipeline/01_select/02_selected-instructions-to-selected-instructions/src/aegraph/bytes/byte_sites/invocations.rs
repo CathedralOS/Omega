@@ -1,5 +1,5 @@
-//! Diagnostic call inventory. The execution summary and selected calls
-//! have separate rosters. Never use either to filter the other.
+// Emits independent diagnostic rosters for execution-level callable reach and
+// selected call contracts under `OMEGA_DAG_INVOCATIONS=1` so neither filters the other.
 use super::{SelectedFunction, SelectedInstructionPlan, terminator_instruction};
 use std::fmt::Write;
 

@@ -1,3 +1,5 @@
+// Lowers `AccessorScalarAccess` operations for both stable structural swaps/moves and 1/2/4/8-byte scalar reads, writes, and swaps.
+
 use super::super::{Builder, SelectedInstructionKind, SelectedInstructionProvenance};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
@@ -216,8 +218,12 @@ pub(crate) fn emit(
             &[pointer, register],
             provenance.clone(),
         )?;
+        // Clear work settlements after the first instruction so a swap
+        // (read + write) does not double-charge work units.
         provenance.clear_work();
     }
+    // Narrow/signed scalar reads arrive in raw low bits; normalize them to the
+    // canonical 64-bit carrier expected by downstream scalar operations.
     if let (Some(raw), Some(result)) = (output, row.result) {
         let normalization =
             crate::instruction_selection::selection::scalar_call_abi::integer_carrier_normalization(

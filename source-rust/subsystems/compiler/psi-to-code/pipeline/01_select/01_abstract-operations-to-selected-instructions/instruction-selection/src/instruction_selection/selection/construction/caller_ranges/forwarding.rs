@@ -1,5 +1,14 @@
-//! Forward an immutable parameter only after all of its inputs have arrived.
-//! For block copies in a cycle, prove an invariant from all external inputs.
+// Anchor for the parameter-range forwarding graph used by `caller_ranges`.
+// Each recorded `Entry` tracks a parameter's original proved `ValueRange`,
+// the union of already-known incoming bounds (`incoming`), and how many
+// parent-parameter edges are still unresolved (`pending`).
+//
+// `resolve` first retires edges whose parent has no recorded entry (such as a
+// public entry parameter, whose original range is still sound), then runs a
+// reverse-topological worklist (`propagate`) that fires each entry only once
+// `pending` reaches zero. If any block-parameter entries remain pending after
+// the acyclic worklist stalls, `cycles::resolve` closes strongly connected
+// components of simultaneous scalar block copies over their external inputs.
 
 mod cycles;
 
@@ -12,7 +21,7 @@ use semantic_vocabulary::{MachineId, ScalarType, ValueId};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Parameter {
     pub(super) machine: MachineId,
-    definition: ValueDefinitionSite,
+    definition: ValueDefinitionSite, // Distinguishes entry parameters from block parameters and slots.
     value: ValueId,
     scalar: ScalarType,
 }
@@ -56,18 +65,18 @@ impl Parameter {
 
 #[derive(Clone, Copy)]
 pub(super) struct Argument {
-    pub(super) range: ValueRange,
-    pub(super) parameter: Option<Parameter>,
+    pub(super) range: ValueRange, // Proved range at the call or transfer site (may include local guards).
+    pub(super) parameter: Option<Parameter>, // Some when the argument is itself a forwardable parameter.
 }
 
-pub(super) const NO_ENTRY: u32 = u32::MAX;
+pub(super) const NO_ENTRY: u32 = u32::MAX; // Sentinel for unassigned node/component indices.
 
 struct Entry {
     parameter: Parameter,
-    original: ValueRange,
-    range: ValueRange,
-    incoming: Option<ValueRange>,
-    pending: u32,
+    original: ValueRange, // Range already present in `selected_value_ranges` before refinement.
+    range: ValueRange, // Current best proved range; monotonically intersected with incoming bounds.
+    incoming: Option<ValueRange>, // Union of all resolved incoming argument ranges so far.
+    pending: u32,      // Remaining unresolved parent-parameter edges; entry fires when this hits 0.
 }
 
 impl Entry {

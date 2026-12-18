@@ -1,6 +1,6 @@
-//! Match a visit to the call contract that existed before inlining.
-//! Instruction IDs and register numbers change. A root site followed by
-//! a sequence of (callee, operation) pairs identifies the source contract.
+// Support for `byte_site_replay`: matches every visited and published call
+// contract back to its pre-inlining source contract using `(site, path)` chains
+// and digests, and triggers omitted-body and expansion audits.
 #[path = "origins/bodies.rs"]
 mod bodies;
 use super::{Function, Plan, Visit, visits};
@@ -9,11 +9,11 @@ use wire::digest_encoder::DomainDigestEncoder;
 #[derive(Default)]
 pub(super) struct Audit {
     pub(super) require_retained: bool,
-    stages: Vec<Contract>,
-    visits: Vec<Contract>,
-    calls: Vec<Call>,
-    snapshots: Vec<Snapshot>,
-    inventories: Vec<(usize, u64, usize)>,
+    stages: Vec<Contract>,    // `DAGCONTRACT1` rows from input and output plans
+    visits: Vec<Contract>,    // `DAGVISITCONTRACT1` rows from per-pass visits
+    calls: Vec<Call>,         // `DAGCALL1` / `DAGVISITCALL1` instruction records
+    snapshots: Vec<Snapshot>, // Active `DAGFUNC1` rosters awaiting closing `DAGABI1`
+    inventories: Vec<(usize, u64, usize)>, // Closed `(serial, machine, contract_count)` tuples
 }
 
 // A DAGFUNC1 precedes its calls and a DAGABI1 closes the function.
@@ -46,13 +46,13 @@ impl Snapshot {
 
 #[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct Origin {
-    site: String,
-    path: Vec<(u64, u64)>,
+    site: String,          // Root invocation site in the enclosing machine
+    path: Vec<(u64, u64)>, // Ordered `(callee_machine, operation)` inline hops
 }
 
 struct Call {
-    key: (usize, u64, u32),
-    traversal: usize,
+    key: (usize, u64, u32), // `(serial, machine, instruction_id)`
+    traversal: usize,       // Block-traversal ordinal within `(serial, machine)`
     target: String,
     operations: Vec<u64>,
     edges: Vec<u64>,
@@ -116,12 +116,12 @@ struct Contract {
     serial: usize,
     machine: u64,
     instruction: u32,
-    ordinal: usize,
-    traversal: usize,
+    ordinal: usize,   // Index in the contract table (independent of `traversal`)
+    traversal: usize, // Populated from the matching `Call` during `reconcile`
     origin: Origin,
     target: String,
-    payload: [u8; 32],
-    arguments: Option<String>,
+    payload: [u8; 32], // Domain digest of the 6 tab-separated contract fields
+    arguments: Option<String>, // Retained only for `DAGCONTRACT1` (not visit contracts)
 }
 
 fn positive(value: &str) -> u64 {

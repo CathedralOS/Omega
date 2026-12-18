@@ -1,5 +1,25 @@
-//! Reorder a closed reduction of direct call results. The independent certificate
-//! checks the original instruction IDs before compaction updates their positions.
+// Pressure-driven reordering and reassociation for closed reductions of direct
+// scalar call results. In a single-block function that calls several scalar
+// machines and then folds their results with one homogeneous 64-bit unsigned
+// reduction (`BitwiseXorI64`, `BitwiseOrI64`, `BitwiseAndI64`,
+// `WrappingAddI64`, `WrappingMultiplyI64`, or `WrappingSubtractI64`), keeping
+// every call result alive until the trailing fold creates unnecessary live
+// values across calls. `apply` plans a candidate with `plan_with_scratch`
+// (optionally sorting commutative leaves by producer position and/or hoisting
+// each reduction step to `ready + 1`), validates it with the independent
+// `certificate::valid_with_scratch` check while instruction IDs still name the
+// original rows, accepts only when neither peak live count nor call crossings
+// regress, and finally compacts IDs via `renumber_function`. When
+// `mode.reassociate` is enabled, any remaining budget is offered to
+// `feedback::plan` for loop-carried XOR input exchanges.
+//
+// Scope boundary: this pass only rewrites closed, single-block, direct-call
+// scalar reductions (no memory accesses, outgoing stack arguments, boundary
+// settlements, or foreign calls) and never converts checked, saturating, or
+// floating-point operations into wrapping machine-word ops. Research-only
+// latency scheduling (`latency.rs`) and offline interaction/predicate models
+// (`interactions.rs`, `predicates.rs`) stay behind feature/test gates.
+
 use optimization_core::OptimizationWorkBudget;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
@@ -33,21 +53,21 @@ const NO_DEFINITION: u32 = u32::MAX;
 
 #[derive(Default)]
 struct PressureOrderScratch {
-    /// Per-vreg packed state: bit 31 = defined flag, low 31 bits = use count.
+    // Per-vreg packed state: bit 31 (`DEFINED_BIT`) = defined flag, low 31 bits = use count.
     reg_state: Vec<u32>,
-    /// Per-vreg `u32` auxiliary slot (`u32::MAX` sentinel): definition row in
-    /// `plan_with_scratch`, source call ID in `certificate::valid_with_scratch`.
+    // Per-vreg `u32` auxiliary slot (`NO_DEFINITION` / `NO_SOURCE` sentinel): definition row
+    // in `plan_with_scratch`, source call ID in `certificate::valid_with_scratch`.
     reg_aux: Vec<u32>,
-    leaves: Vec<VirtualRegisterId>,
-    inputs: Vec<(u32, VirtualRegisterId)>,
-    before_leaves: Vec<u32>,
-    candidate_leaves: Vec<u32>,
+    leaves: Vec<VirtualRegisterId>, // Original leaf vregs extracted from the reduction chain.
+    inputs: Vec<(u32, VirtualRegisterId)>, // `(definition_row, leaf_vreg)` pairs, sorted when reassociating.
+    before_leaves: Vec<u32>, // Sorted call-ID signature of the original function for `certificate`.
+    candidate_leaves: Vec<u32>, // Sorted call-ID signature of the candidate function for `certificate`.
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Mode {
-    pub(crate) schedule: bool,
-    pub(crate) reassociate: bool,
+    pub(crate) schedule: bool, // Hoist each reduction step to `ready + 1` as soon as its operands are defined.
+    pub(crate) reassociate: bool, // Sort commutative leaves by definition order (and enable `feedback::plan`).
 }
 
 #[cfg(test)]
@@ -174,8 +194,8 @@ pub(crate) fn apply(
 // Measure cuts between instructions with scalar operands, counting a live
 // value once. A call's crossings exclude its dying arguments and new result.
 struct Cost {
-    peak: usize,
-    crossings: usize,
+    peak: usize,      // Maximum simultaneously live vregs at any instruction boundary.
+    crossings: usize, // Sum of live vregs carried across every `CallScalar` instruction.
 }
 
 #[cfg(test)]

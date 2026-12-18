@@ -1,14 +1,19 @@
+// Support module for `call_inlining`: post-inlining CFG and peephole cleanups
+// (edge-transfer chain folding, trivial jump threading, single-predecessor
+// block merging, x86-64 float min/max diamond folding, and float-bit roundtrip
+// cancellation).
+
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};
 
 pub(crate) struct EdgeCopyRows<'a> {
-    pub(crate) copy_i64_row: &'a RegisterInstructionConstraint,
+    pub(crate) copy_i64_row: &'a RegisterInstructionConstraint, // Validated 2-operand GP copy constraint.
     pub(crate) copy_i64_class: RegisterClassId,
     pub(crate) copy_128: Option<(
         register_model::RegisterConstraintKey,
         &'a RegisterInstructionConstraint,
         RegisterClassId,
-    )>,
+    )>, // Optional 128-bit vector register copy constraint when the target exposes one.
     pub(crate) copy_256: Option<(
         register_model::RegisterConstraintKey,
         &'a RegisterInstructionConstraint,
@@ -2086,6 +2091,11 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
 
 #[cfg(test)]
 mod tests {
+    // Support module for `call_inlining`: post-inlining CFG and peephole cleanups
+    // (edge-transfer chain folding, trivial jump threading, single-predecessor
+    // block merging, x86-64 float min/max diamond folding, and float-bit roundtrip
+    // cancellation).
+
     use super::*;
     use register_environment::baseline_target_register_environment;
     use selected_instructions::{

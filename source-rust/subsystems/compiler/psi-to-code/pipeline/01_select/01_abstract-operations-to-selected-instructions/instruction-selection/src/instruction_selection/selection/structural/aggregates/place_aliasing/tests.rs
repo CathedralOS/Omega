@@ -1,3 +1,6 @@
+// Unit tests for `PlaceAliasingFacts` covering deferred locals, fragment eligibility, dead zero-fills,
+// direct indirect-return records, packed vector forwarding, and same-block leaf copies.
+
 use super::PlaceAliasingFacts;
 use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometries};
 use calling_conventions::{

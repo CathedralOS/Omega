@@ -1,6 +1,5 @@
-//! Distinct same-type inputs remain distinct even when only one edge
-//! changes. Compare the whole call, including repeated argument positions,
-//! effects, placements and required obligations.
+// Regression test verifying that invariant scalar elimination only merges call operands when every reachable incoming edge supplies the same value.
+
 use super::*;
 
 fn call(values: [ValueId; 3]) -> LegalizedScalarInstruction {

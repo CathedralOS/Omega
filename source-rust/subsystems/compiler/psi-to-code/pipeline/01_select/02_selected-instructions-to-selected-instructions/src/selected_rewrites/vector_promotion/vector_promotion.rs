@@ -1,19 +1,28 @@
-/*
-  The `SelectedPackedVectorPromotion` rewrite: promotion of
-  memory-based `Packed*` selected instructions to 128-bit `VECTOR128` register
-  operations (`Packed*Reg`, `PackedLoad*`, `PackedStore*`,
-  `PackedMaterializeZero`, `PackedFromGpr64*`, AoS/SoA `MemToRegs`/`RegsToMem`),
-  paired with cross-block and loop `VECTOR128` `BlockParameter` promotion,
-  local-slot scalar replacement, external 16-byte store coalescing,
-  cross-block dead local-store elimination, and pure `CopyI64`/DCE cleanup.
-  It runs only when the build selects it (`../structural_rewrites/structural_rewrites.rs`): every target
-  encodes the memory-based `Packed*` forms selection emits, so a program lowers
-  without it.
-
-  With AutoVectorize, a simplified conversion can acquire a packed loop
-  and a scalar cleanup path. The entry and calls stay intact. Promotion
-  preserves non-empty work, obligation and edge provenance.
-*/
+// We lift memory-based `Packed*` selected instructions into register-resident
+// vector operations (`VECTOR128`, plus wide 256/512-bit lanes via
+// `vec256_promotion`) and run the companion scalar/control-flow rewrites that
+// clean up the lowered IR. Per function, we run pre-cleanup immediate/branch
+// folding and non-escaping slot analysis, walk blocks in RPO tracking local
+// slot bytes symbolically across unique-predecessor jump chains and promoted
+// `BlockParameter`s (capped by `VectorParameterBudget` to avoid exhausting the
+// vector register bank), promote scalar floats and wide vectors, hoist loop
+// invariants, unroll tiny constant-bound loops, if-convert scalar diamonds
+// (`SelectI64` / `ccmp`), fold addressing modes and strength-reduce scalar
+// arithmetic, pair AArch64 loads/stores, and finish with interprocedural
+// `VZeroUpper` insertion at x86-64 foreign ABI boundaries.
+//
+// This pass is optional and runs only when the build selects
+// `SelectedPackedVectorPromotion` (or `SelectedScalarCleanup` for the lighter
+// `normalize_baseline_addressing` path): every target already encodes the
+// canonical memory-based `Packed*` forms that selection emits. Checked-assembly
+// functions are never rewritten, and functions containing `NormalizedForeignCall`
+// with no packed operations bypass slot/vector promotion to run only
+// independent scalar aegraph optimization. Every rewrite preserves non-empty
+// work, obligation, memory-access, and edge provenance.
+//
+// Integration suites covering each rewrite family live under `tests/mod.rs`;
+// focused CFG, chunk-liveness, `VZeroUpper`, and movemask-fusion unit tests
+// live at the bottom of this file.
 
 use crate::selected_rewrites::structural_rewrites::StructuralRewriteError;
 use operation_evidence::provenance::ValueDefinitionSite;
@@ -1030,8 +1039,8 @@ fn alloc_value_id(next_value_id: &mut u64) -> ValueId {
 }
 
 struct DominatorTree {
-    tin: Vec<u32>,
-    tout: Vec<u32>,
+    tin: Vec<u32>,  // Euler-tour entry timestamp per block; 0 means unreachable.
+    tout: Vec<u32>, // Euler-tour exit timestamp; `a` dominates `b` iff `tin[a] <= tin[b]` and `tout[b] <= tout[a]`.
 }
 
 impl DominatorTree {
@@ -1237,9 +1246,9 @@ fn compute_in_call_cycle_scc(
 // branch. Reserve half of the vector bank per destination. Scalar floats
 // and packed values of all widths compete for the same physical units.
 struct VectorParameterBudget {
-    per_block: u8,
-    block_count: usize,
-    used: Vec<u8>,
+    per_block: u8, // Max promoted vector/float `BlockParameter`s per block (half the vector bank).
+    block_count: usize, // Function block count used to lazily size `used` on first reservation.
+    used: Vec<u8>, // Reserved parameter count per block index; empty until first reservation.
 }
 
 impl VectorParameterBudget {
@@ -1272,14 +1281,14 @@ impl VectorParameterBudget {
 }
 
 struct CfgInfo {
-    succ_offsets: Vec<usize>,
-    succ_edges: Vec<(usize, usize)>,
-    in_offsets: Vec<usize>,
-    in_edges: Vec<(usize, usize)>,
-    rpo: Vec<usize>,
-    reachable: Vec<bool>,
-    dom: DominatorTree,
-    in_call_cycle: Vec<bool>,
+    succ_offsets: Vec<usize>, // CSR row offsets into `succ_edges` indexed by block index.
+    succ_edges: Vec<(usize, usize)>, // `(edge_ordinal, successor_block_index)` pairs per block.
+    in_offsets: Vec<usize>,   // CSR row offsets into `in_edges` indexed by block index.
+    in_edges: Vec<(usize, usize)>, // `(predecessor_block_index, edge_ordinal)` pairs per block.
+    rpo: Vec<usize>,          // Reachable block indices in reverse postorder from entry.
+    reachable: Vec<bool>,     // Reachability bit per block index.
+    dom: DominatorTree,       // O(1) dominance queries over reachable blocks.
+    in_call_cycle: Vec<bool>, // True for blocks in an SCC cycle containing a call (blocks vector param promotion).
 }
 
 impl CfgInfo {
@@ -1295,8 +1304,8 @@ impl CfgInfo {
 }
 
 struct ChunkBitset {
-    words_per_row: usize,
-    bits: Vec<u64>,
+    words_per_row: usize, // `u64` words per block row; 0 when no chunks are tracked.
+    bits: Vec<u64>,       // Flat `[block_index * words_per_row + word]` live-in bit matrix.
 }
 
 impl ChunkBitset {

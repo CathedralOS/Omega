@@ -1,6 +1,4 @@
-//! Calling convention transport for `65..=4096`-bit multiword fixed integers:
-//! entry parameters, call argument marshaling, call result unmarshaling,
-//! function returns, and CFG edge block-parameter transfers.
+// Lowers calling-convention transport for `65..=4096`-bit wide integers across entry parameters, call arguments, call results, returns, and CFG edge transfers.
 
 use super::{
     ensure_wide_slot, is_wide_integer, limbs, scratch_u64_reg, slot_bytes, u64_closed_type,
@@ -148,6 +146,9 @@ pub(crate) fn entry_parameters(
             {
                 let mut regs = Vec::with_capacity(locations.len());
                 let mut stack_chunks = Vec::new();
+                // Copy all incoming register halves out of their fixed ABI
+                // entry views first so subsequent stores and stack-chunk loops
+                // never clobber live parameter registers.
                 for location in locations {
                     match location {
                         ValueLocation::Register {

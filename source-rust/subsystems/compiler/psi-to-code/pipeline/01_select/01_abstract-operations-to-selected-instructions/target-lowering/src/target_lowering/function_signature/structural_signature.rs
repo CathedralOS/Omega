@@ -1,3 +1,6 @@
+// Builds `CallSignature` and `StructuralCallPlan` values for functions taking
+// scalar and structural parameters across internal and foreign calling lanes.
+
 use calling_conventions::terminal_layout::StructuralLayouts;
 use std::ops::Deref;
 
@@ -16,7 +19,7 @@ pub(crate) enum ParameterLane {
 }
 
 pub(crate) struct StructuralCallSignature {
-    signature: CallSignature,
+    signature: CallSignature, // Flat parameter list: scalar shapes in `[..scalar_parameter_count]`, structural shapes in `[scalar_parameter_count..]`.
     scalar_parameter_count: usize,
 }
 

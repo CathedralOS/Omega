@@ -1,8 +1,13 @@
+// Computes extended stack-slot shapes for `EstablishActivationClaim` places by
+// appending an 8-byte-aligned bounded backing region to the ordinary layout.
+
 use calling_conventions::ValueShape;
 use legalized_operations::LegalizedScalarInstructionKind as K;
 use selected_instructions::LocalStorageSlotId;
 
 pub(crate) fn footprint(ordinary: ValueShape, bound: u64) -> Option<ValueShape> {
+    // Round the ordinary payload up to 8 bytes, then reserve the 8-byte length
+    // header and `bound` backing bytes at >= 8-byte alignment.
     let offset = ordinary.byte_size.checked_add(7)? & !7;
     Some(ValueShape {
         byte_size: offset

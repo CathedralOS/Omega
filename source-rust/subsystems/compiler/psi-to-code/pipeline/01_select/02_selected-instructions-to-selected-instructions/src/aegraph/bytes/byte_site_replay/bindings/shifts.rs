@@ -1,6 +1,7 @@
-//! Independent, per-occurrence x86-64 catalog check. Start with a witnessed
-//! word shift, not a solver plan. This checks one family of alternatives.
-//! Internally consumed shifts with no surviving form can remain unclassified.
+// Support for `bindings`: independent per-occurrence x86-64 shift catalog
+// check verifying that each witnessed word shift (and its `MulImm`/`Add`
+// equivalents or folded-zero rewrite) appears in the AEGraph with exact byte
+// costs and preserved obligation references.
 use super::{Input, Site, Span};
 use crate::aegraph::byte_oracle::Graph;
 use crate::aegraph::byte_replay::correspondence::Premises;
@@ -227,12 +228,12 @@ fn pair(choices: &Graph, child: usize, shift: u32, required_root: Option<usize>)
     (found || required_root.is_some()).then_some(found)
 }
 
-// Match a single-use producer to the graph by its incoming operand,
-// independently of unrelated outputs and the order of the selected actions.
+// Match a single-use logical producer (`AndMask` or `ShrUImm`) to the graph by
+// its incoming operand, independent of unrelated outputs or action ordering.
 struct Producer {
-    prefix: &'static str,
-    amount: u32,
-    bytes: u32,
+    prefix: &'static str, // Graph opcode prefix (`"AndMask(_,"` or `"ShrUImm(_,"`)
+    amount: u32,          // Mask bit-width or shift count
+    bytes: u32,           // Expected x86-64 encoding size in bytes
 }
 
 impl Producer {
@@ -310,10 +311,10 @@ fn output_index(
 }
 
 struct Incoming<'region> {
-    rows: &'region [Site],
-    instructions: &'region str,
-    retained: &'region str,
-    checked: Option<&'region Premises>,
+    rows: &'region [Site],              // Selected sites covered by the span
+    instructions: &'region str,         // Semicolon-separated witness rows
+    retained: &'region str,             // Retained instruction stream (`"="` on keep)
+    checked: Option<&'region Premises>, // Present only after an indexed scalar verdict
 }
 
 // A zero shifted by any admitted count contributes nothing to an add.

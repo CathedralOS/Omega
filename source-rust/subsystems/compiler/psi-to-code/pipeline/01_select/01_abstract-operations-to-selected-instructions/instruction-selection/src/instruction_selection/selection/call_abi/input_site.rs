@@ -1,3 +1,6 @@
+// Locates unique invocation sites, installation/cleanup/no-normal calls, and
+// same-block producer ordering cuts in a legalized function.
+
 use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarTerminator};
 use semantic_vocabulary::{BlockId, InvocationSite, OperationId};
 
@@ -127,6 +130,8 @@ pub(crate) fn producer_before_cut<'input>(
             .map(move |(position, row)| (block.id, position, row))
     });
     let produced = producers.next()?;
+    // Reject duplicate producer operations and require a same-block producer
+    // to strictly precede the use cut so a call cannot read its own output.
     if producers.next().is_some() || produced.0 == used.0 && produced.1 >= used.1 {
         return None;
     }

@@ -1,3 +1,5 @@
+// Reserves local frame slots, builds call-argument descriptors, and emits provenance-tracked local slot addresses and stores.
+
 use super::super::{Builder, PlaceId, SelectedMemoryAccessRole, VirtualRegisterId, memory};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
@@ -49,6 +51,8 @@ pub(crate) fn boundary_scratch(
     Ok((slot, pointer))
 }
 
+// Recovers the place that owns `slot` so memory-access records stay tied to the
+// caller's place even for call/invoke argument slots.
 fn storage_origin_place(
     row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
     slot: LocalStorageSlotId,
@@ -79,8 +83,8 @@ fn storage_origin_place(
 }
 
 pub(crate) enum PresentedDescriptor {
-    Address(VirtualRegisterId),
-    Words([VirtualRegisterId; 2]),
+    Address(VirtualRegisterId), // Pointer to a stack-spilled 8-byte descriptor slot.
+    Words([VirtualRegisterId; 2]), // Two-register (data_ptr, length) descriptor passed directly.
 }
 
 pub(crate) fn descriptor(
@@ -115,6 +119,8 @@ pub(crate) fn fixed_array_argument(
     if !matches!(descriptor_byte_size, 8 | 16) {
         return Err(SelectedInstructionError::custody());
     }
+    // 16-byte descriptors travel as two register words (backing, length); 8-byte
+    // pointer-only descriptors spill into a call-argument slot and pass its address.
     if descriptor_byte_size == 16 {
         let count = transport_register(builder, place, 8)?;
         builder.emit_materialize_i64(

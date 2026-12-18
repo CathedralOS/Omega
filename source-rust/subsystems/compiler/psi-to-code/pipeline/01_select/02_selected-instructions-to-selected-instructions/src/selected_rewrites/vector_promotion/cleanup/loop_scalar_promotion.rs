@@ -20,6 +20,9 @@
 //! Downstream `dce_and_copy_prop`, `fold_known_widths`, and register coalescing
 //! fold the inserted copies and redundant extensions away.
 
+// Promotes loop-carried scalar fields of non-escaping local slots and exclusive
+// `@mutable`/owned structural parameters into GPRs across natural loops.
+
 use super::super::*;
 use super::{
     FlatBlockGraph, LicmPtrRoot, LoopWriteScratch, PtrOriginInfo, SmallSet, VregStampMap,

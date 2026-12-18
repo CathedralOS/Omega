@@ -1,3 +1,5 @@
+// Unit tests for invariant structural and scalar block-parameter elimination, position renumbering, and fail-closed rejection cases.
+
 use super::*;
 use abstract_operations::{AbstractResult, AbstractStructuralBinding, ValueBinding};
 use arena::NumericId;

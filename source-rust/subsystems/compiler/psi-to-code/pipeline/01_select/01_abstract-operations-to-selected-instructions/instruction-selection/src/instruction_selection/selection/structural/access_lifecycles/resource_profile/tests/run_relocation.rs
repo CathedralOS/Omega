@@ -1,3 +1,5 @@
+// Unit tests verifying `compatibility::run::assess` matches `access_admission` for large runs without walking every cell.
+
 use super::*;
 use compatibility::run::{RunGeometry, SupplyRole};
 

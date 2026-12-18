@@ -1,12 +1,11 @@
-//! Compare a parallel assignment on the retained edge with the ordered
-//! register copies in the inlined predecessor. Every temporary must be
-//! local to this transfer. An unmapped live-in cannot stand in for a value.
+// Support for `bindings::expansions`: compares parallel edge assignments on a
+// retained leaf edge against ordered register copies in the inlined predecessor.
 use super::{Graph, Input, Mapping, Site, scalar_copy};
 
 #[derive(Default)]
 pub(super) struct Moves {
-    pub(super) sequential: Vec<(usize, usize)>,
-    pub(super) parallel: Vec<(usize, usize)>,
+    pub(super) sequential: Vec<(usize, usize)>, // Ordered `(source, destination)` `CopyI64` tail
+    pub(super) parallel: Vec<(usize, usize)>,   // Simultaneous `(source, destination)` edge copies
 }
 
 impl Moves {
@@ -33,12 +32,12 @@ impl Moves {
     }
 }
 
-// Resolve a read at the point of the copy. A later overwrite cannot
-// change a value already saved into a temporary.
+// Resolve each read at the point of the copy so a later overwrite cannot
+// change a value already saved into a transfer-local temporary (`scratch`).
 #[derive(Default)]
 struct State {
-    scratch: Vec<(usize, usize)>,
-    writes: Vec<(usize, usize)>,
+    scratch: Vec<(usize, usize)>, // Unmapped private temporaries `(temp_reg, original_source)`
+    writes: Vec<(usize, usize)>,  // Final mapped destinations `(dest_reg, original_source)`
 }
 impl State {
     fn read(&mut self, register: usize, mapped: &[Option<usize>]) -> Option<usize> {

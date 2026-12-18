@@ -1,20 +1,6 @@
-/*
-  Auto-calibrated empirical hardware cost-table harness for `dp_extract.rs`.
-
-  Measures the host CPU's actual instruction latencies and reciprocal
-  throughputs in 100% safe Rust (`#![forbid(unsafe_code)]`) using calibrated
-  dependent-chain and 8-way independent-stream repetition loops:
-
-  - Every measurement is normalized against a dependent 64-bit integer `add`
-    chain (which has 1.00-cycle latency on every modern out-of-order CPU:
-    Apple M1–M4, Arm Neoverse, AMD Zen, Intel Core). That yields frequency-
-    independent cycle counts without platform-specific CSR traps or `unsafe`.
-  - Multiple repetition trials take the minimum `ns/op` to eliminate OS
-    scheduling jitter.
-  - Produces a `HostCalibrationReport` comparing empirical host measurements
-    against the deployment table for the host and formatting a
-    ready-to-paste `IsaCostTable` Rust `const` for any new host CPU.
-*/
+// Empirical host CPU latency and throughput calibrator for `dp_extract`,
+// normalizing 100%-safe dependent and 8-way independent loops against 1-cycle
+// 64-bit integer `add` to emit ready-to-paste `IsaCostTable` constants.
 
 use std::fmt::Write as _;
 use std::hint::black_box;
@@ -56,11 +42,11 @@ impl CalibrationConfig {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct OpMeasurement {
     pub(crate) name: &'static str,
-    pub(crate) min_ns_per_op: f64,
-    pub(crate) avg_ns_per_op: f64,
-    pub(crate) latency_cycles: f64,
-    pub(crate) recip_throughput_cycles: f64,
-    pub(crate) quantized: OpCost,
+    pub(crate) min_ns_per_op: f64, // Minimum across timed trials to filter OS scheduling jitter.
+    pub(crate) avg_ns_per_op: f64, // Mean across timed trials.
+    pub(crate) latency_cycles: f64, // Normalized against 1-cycle dependent 64-bit `add`.
+    pub(crate) recip_throughput_cycles: f64, // From 8-way independent stream loop, clamped >= 0.25.
+    pub(crate) quantized: OpCost,  // Rounded into `IsaCostTable`'s Q4 fixed-point representation.
 }
 
 /// Full empirical calibration report for the current host CPU.

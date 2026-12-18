@@ -1,3 +1,6 @@
+// Verifies that a non-entry owned structural block parameter is uniquely
+// declared, not an address join, and eligible to serve as a store destination.
+
 use crate::instruction_selection::selection::place_declaration::declares_block_parameter;
 
 use semantic_vocabulary::BlockId;

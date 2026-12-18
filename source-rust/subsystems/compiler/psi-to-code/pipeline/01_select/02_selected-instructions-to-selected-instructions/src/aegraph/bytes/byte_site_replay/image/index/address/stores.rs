@@ -1,4 +1,6 @@
-//! Match a single direct word update and prove its incoming operands.
+// Support for `image::index::address`: proves that a masked word-array load
+// has one unique guarded increment/decrement store to the same record field
+// and no other overlapping memory writes in the function.
 use super::super::Update;
 use super::{Code, Flow, FlowControl, OpKind, Register, State, Value};
 use iced_x86::{InstructionInfoFactory, OpAccess};

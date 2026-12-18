@@ -1,3 +1,6 @@
+// Emits selected aggregate loads and stores across 16-byte packed vectors,
+// 1/2/4/8-byte scalar transfers, and sub-word `LoadPacked`/`StorePacked` forms.
+
 use super::super::integer_arithmetic::instruction_scratch;
 use super::super::{Builder, IntegerSign, SelectedInstructionKind, VirtualRegisterId};
 use crate::instruction_selection::SelectedInstructionError;
@@ -82,6 +85,8 @@ pub(crate) fn store(
     )
 }
 
+// `LoadPacked` and `StorePacked` require a 2-byte unsigned scratch register to
+// assemble or split non-power-of-two byte widths (3, 5, 6, 7).
 fn scratch(builder: &mut Builder<'_>) -> Result<VirtualRegisterId, SelectedInstructionError> {
     instruction_scratch(builder, 2, IntegerSign::Unsigned)
 }

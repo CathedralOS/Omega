@@ -1,3 +1,7 @@
+// Lowers non-install `StaticInterrupt` boundary operations (`Context`,
+// `ArrivalFrame`, `BeginCompletion`, and `FinishCompletion`), registering
+// reference metadata for shared-borrow results.
+
 use super::RowSite;
 use crate::target_lowering::LoweringError;
 use abstract_operations::{AbstractBoundaryResult, AbstractOperation};

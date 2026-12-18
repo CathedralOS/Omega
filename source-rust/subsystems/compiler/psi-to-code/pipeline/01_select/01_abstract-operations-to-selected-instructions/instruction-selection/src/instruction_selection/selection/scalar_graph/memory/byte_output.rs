@@ -1,3 +1,5 @@
+// Lowers `HostedWriteByteI32` operations by allocating a 1-byte boundary stack slot and recording the block-relative settlement.
+
 use super::super::{
     Builder, IntegerSign, LegalizedScalarInstructionKind, SelectedBlockId, SelectedInstructionKind,
 };
@@ -33,6 +35,9 @@ pub(crate) fn emit(
     {
         return Err(SelectedInstructionError::custody());
     }
+    // Hosted byte writes pass a pointer to a 1-byte stack buffer to the OS
+    // write syscall, so we reserve a dedicated boundary slot and record the
+    // block-relative instruction index for settlement tracking.
     let slot = LocalStorageSlotId::Boundary {
         operation: row.operation,
     };

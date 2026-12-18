@@ -1,9 +1,17 @@
-/*
-We drive instruction selection (`select_instructions`), validating target
-register constraint keys, preparing foreign scalar backings and installed
-interrupt helpers, and sealing the constructed `SelectedInstructionPlan` with
-its `SelectedInstructionValidationReceipt`.
-*/
+// We drive target instruction selection (`select_bound_instructions`) for a
+// prepared execution plan.
+//
+// Given a `BoundExecutionPlan` and a `ValidatedTargetRegisterEnvironment`, we
+// build the target's `SelectedSelectionConstraints`, delegate per-function
+// lowering (scalar graph, structural places, call ABI, edge transfers, and
+// post-selection cleanup/fusion) to `construction::build_plan`, and seal the
+// resulting `SelectedInstructionPlan` with a `SelectedInstructionValidationReceipt`
+// computed by `identity::receipt`.
+
+// Selection never reads the source module, abstract program, or optimization
+// unit directly: every semantic fact and layout decision it needs arrives
+// pre-bound inside `BoundExecutionPlan`. Register allocation and machine-code
+// emission happen in later stages.
 
 pub(crate) mod bytes;
 #[path = "call_abi/call_abi.rs"]

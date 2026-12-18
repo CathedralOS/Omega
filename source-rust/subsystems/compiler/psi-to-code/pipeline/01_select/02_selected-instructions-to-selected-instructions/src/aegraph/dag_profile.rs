@@ -1,16 +1,16 @@
-//! Opt-in structural profiling of actual native-selection regions. All rows
-//! describe static compiler visits, never execution frequency.
+// Opt-in structural profiler (`dag-profile` feature) that logs static region,
+// schedule, fanout, and exclusion metrics for `aegraph` visits.
 use super::*;
 use std::ops::Range;
 
 #[derive(Default)]
 pub(super) struct Block {
-    regions: Vec<Range<usize>>,
-    recorded: usize,
-    split_work: u64,
-    split_copies: usize,
-    replay: bool,
-    pub(super) emitted: usize,
+    regions: Vec<Range<usize>>, // Instruction index ranges of pure regions seen in the current block.
+    recorded: usize, // Number of regions recorded via `record`; must match `regions.len()` to replay.
+    split_work: u64, // Sum of scheduled node latencies across the separate regions.
+    split_copies: usize, // Sum of copy-needing roots across the separate regions.
+    replay: bool, // True during the diagnostic joined-region replay, which stops before emission.
+    pub(super) emitted: usize, // Total instructions emitted for this block.
 }
 
 fn name(instruction: &SelectedInstruction) -> String {

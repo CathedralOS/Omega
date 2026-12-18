@@ -1,3 +1,5 @@
+// Lower integer shift operations into target expressions, folding constant wrapping shifts only when scalar cleanup is enabled.
+
 use super::{KnownInteger, KnownScalar};
 use crate::target_lowering::control_flow::observations::ScalarValues;
 use crate::target_lowering::{IntegerOperandMismatchKind, LoweringError};

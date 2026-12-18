@@ -1,3 +1,5 @@
+// Lowers `StructuralCaseMembership` tag tests (`observe`) and `StructuralCase` terminators (`lower`), including pointer-chase slot spans, payload offsets, and per-case reference re-homing.
+
 use super::aggregate_results::value_home_layout;
 use super::terminator::plain_home_cleanup;
 use super::{LiveDefinitions, RowSite};

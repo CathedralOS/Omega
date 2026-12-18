@@ -1,3 +1,7 @@
+// Lowers `AccessLifecycle` compiler-primitive boundary calls (`Initialize`,
+// `MoveOut`, `View`, and `Relocate`) by checking operand carriers against the
+// retained lifecycle plan and publishing the result home.
+
 use super::RowSite;
 use super::aggregate_results::publish_home;
 use super::references::retain_access_result;

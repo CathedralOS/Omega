@@ -1,3 +1,5 @@
+// Lowers byte-sequence and element-view subslices into register-tracked view homes, spilling a 16-byte descriptor only when required.
+
 use super::super::{
     Builder, IntegerSign, IntegerType, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
     ScalarType, SelectedInstructionKind, SelectedInstructionProvenance, obligation_provenance,
@@ -247,6 +249,8 @@ pub(crate) fn create(
             root_length,
         }),
     }
+    // Only allocate and populate a 16-byte stack descriptor if a downstream consumer
+    // (such as a call or field store) requires the subslice's address in memory.
     if crate::instruction_selection::selection::established_view_input::requires_descriptor(
         function,
         result.place,

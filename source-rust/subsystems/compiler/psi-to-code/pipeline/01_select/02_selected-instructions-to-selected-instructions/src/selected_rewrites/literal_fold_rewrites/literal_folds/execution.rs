@@ -1,3 +1,7 @@
+// Support module for `literal_folds`: runs the fixed-point literal-fold loop,
+// reanalyzing only rewritten functions per step, verifying that each applied
+// fold strictly reduces the virtual-register count, and enforcing the budget.
+
 use std::sync::Arc;
 
 use selected_instructions::PreparedMachineEffectCatalog;

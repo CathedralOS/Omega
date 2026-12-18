@@ -1,17 +1,26 @@
-//! Compare direct parameter copies against ordered arguments captured
-//! before inlining. A matching word range never identifies an argument.
+// Audits direct parameter-forwarding copies at inlined call sites against the ordered
+// argument table (`DAGARGS2`) captured before inlining. For each caller snapshot, we scan
+// every non-stop block whose terminator carries an outer Psi operation ID, match `CopyI64`
+// moves feeding `FunctionParameter(slot)` destinations back to the caller's entry parameter
+// home, and verify exact `ValueId`, parameter index, register class, and scalar type
+// agreement. Nested callees that inherit the outer operation ID are disambiguated either
+// by an entry comparison `Anchor` or by whole-group matching in `guarded`.
+//
+// Scope boundary: a matching word width or value range never identifies an argument—only
+// the exact pre-inlining `(caller, operation, slot)` identity and provenance chain do.
+// Unresolved nested copies are counted separately rather than silently forgiven.
 #[path = "arguments/guarded.rs"]
 mod guarded;
 use super::Input;
 
-type Key = (u64, u64, usize);
+type Key = (u64, u64, usize); // (caller_machine_id, outer_operation_id, callee_parameter_slot).
 enum Anchor {
-    Leaf,
-    Nested,
+    Leaf,   // Non-nested call site; the outer operation ID alone identifies the copy.
+    Nested, // Nested callee without a distinguishing entry compare; must match via `guarded`.
     Compare {
-        count: usize,
-        ordinal: usize,
-        kind: String,
+        count: usize, // Length of the contiguous `CopyI64` run immediately preceding the compare.
+        ordinal: usize, // Position of this copy within that run (`ordinal < count`).
+        kind: String, // Expected `CompareI64Zero` or `CompareI64Immediate{...}` opcode.
     },
 }
 
@@ -67,23 +76,23 @@ impl Anchor {
 }
 
 struct Argument {
-    key: Key,
-    target: u64,
-    formal: u64,
-    parameter: usize,
-    actual: u64,
-    anchor: Anchor,
-    scalar: String,
-    observations: usize,
+    key: Key,            // Unique `(caller, operation, slot)` sort/lookup key.
+    target: u64,         // Callee machine ID before inlining.
+    formal: u64,         // Callee formal parameter `ValueId`.
+    parameter: usize,    // Caller `EntryParameter` index supplying the forwarded value.
+    actual: u64,         // Caller actual argument `ValueId`.
+    anchor: Anchor,      // Disambiguation rule when nested calls share the outer operation ID.
+    scalar: String,      // Expected serialized `ScalarType` string on all three registers.
+    observations: usize, // Number of verified matching copies seen across caller snapshots.
 }
 
 pub(in super::super) struct Arguments {
-    total: usize,
-    disagreements: usize,
-    unresolved: usize,
-    unresolved_disagreements: usize,
-    slots: Vec<Argument>,
-    groups: Vec<guarded::Group>,
+    total: usize,                    // Total scalar arguments in the pre-inlining census.
+    disagreements: usize, // Resolved copies whose provenance or type disagreed; must be 0.
+    unresolved: usize,    // Nested copies not identified by `anchor` or `guarded`.
+    unresolved_disagreements: usize, // Subset of `unresolved` that also failed agreement checks.
+    slots: Vec<Argument>, // Sorted by `Argument::key` for binary search during `observe`.
+    groups: Vec<guarded::Group>, // Whole-group guarded callee bindings checked before per-copy scan.
 }
 
 fn scalar_field<Value: std::str::FromStr>(text: &str, prefix: &str, suffix: &str) -> Option<Value> {

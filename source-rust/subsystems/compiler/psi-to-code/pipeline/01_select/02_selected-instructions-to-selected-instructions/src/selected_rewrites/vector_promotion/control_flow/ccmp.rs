@@ -1,13 +1,6 @@
-/*
-  AArch64 conditional-compare (`ccmp`) chain folding.
-
-  Rewrites single-block boolean compare-select chains produced by scalar
-  if-conversion (`cmp; cset; cmp; csel #1/#0`) into `cmp; ccmp...; cset`,
-  eliminating intermediate boolean materializations, `mov #1`/`mov #0`
-  constants, and `csel` instructions when NZCV flags are not live past the
-  select. Runs only on targets whose constraint catalog supplies
-  `conditional_compare_i64` and `conditional_compare_i64_immediate` (AArch64).
-*/
+// AArch64 conditional-compare (`ccmp`) chain folding for `vector_promotion`:
+// collapses single-block boolean compare-select chains (`cmp; cset; cmp; csel #1/#0`)
+// into `cmp; ccmp...; cset` whenever NZCV flags are dead past the select.
 
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess, RegisterUnitId};
@@ -33,17 +26,17 @@ enum BoolCombineOp {
 
 #[derive(Clone, Copy)]
 struct ChainMeta {
-    head_cond: SelectI64Condition,
-    out_cond: SelectI64Condition,
-    uniform_op: Option<BoolCombineOp>,
-    chain_len: usize,
+    head_cond: SelectI64Condition, // condition tested by the chain's leading plain compare
+    out_cond: SelectI64Condition,  // condition materialized by the chain's trailing `cset`
+    uniform_op: Option<BoolCombineOp>, // `Some(op)` while every `ccmp` step uses the same associative combine op
+    chain_len: usize, // number of compares (1 plain + `chain_len - 1` `ccmp` steps)
 }
 
 #[derive(Clone, Copy)]
 struct ActiveBoolChain {
-    mat_idx: usize,
-    first_idx: usize,
-    last_idx: usize,
+    mat_idx: usize,   // index of the `MaterializeBoolean*` producing the boolean vreg
+    first_idx: usize, // index of the chain's leading plain compare
+    last_idx: usize,  // index of the chain's final compare or `ccmp`
     meta: ChainMeta,
 }
 
@@ -360,6 +353,8 @@ fn count_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<usize>, Ve
     (uses, is_multi_def)
 }
 
+// Fail closed on out-of-range vreg IDs so newly synthesized or unindexed vregs
+// are never treated as single-def or dead.
 #[inline]
 fn is_multi_def_vreg(is_multi_def: &[bool], vreg: VirtualRegisterId) -> bool {
     is_multi_def.get(vreg.0 as usize).copied().unwrap_or(true)
@@ -370,7 +365,7 @@ struct FlagTrack {
     first_index: usize,
     last_index: usize,
     chain_len: usize,
-    live_plain_compare: Option<usize>,
+    live_plain_compare: Option<usize>, // `Some(idx)` only when NZCV came directly from a single plain compare, not a `ccmp`
 }
 
 #[derive(Default)]

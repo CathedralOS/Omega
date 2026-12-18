@@ -1,3 +1,5 @@
+// Threads constant-boolean predecessors past short-circuit join blocks and fuses materialized boolean checks back onto live CPU flags.
+
 use super::*;
 
 pub(super) fn is_conditional_branch(terminator: &SelectedTerminator) -> bool {
@@ -205,13 +207,13 @@ pub(super) fn thread_boolean_joins(
     }
 
     struct BooleanJoin {
-        j_pos: usize,
-        j_id: SelectedBlockId,
-        param: VirtualRegisterId,
-        when_true: SelectedSuccessor,
-        when_false: SelectedSuccessor,
-        prov_no_work: SelectedInstructionProvenanceData,
-        work: Vec<operation_evidence::provenance::WorkSettlement>,
+        j_pos: usize,                  // Position of join block `J` in `function.blocks`.
+        j_id: SelectedBlockId,         // Block ID of `J`.
+        param: VirtualRegisterId,      // Sole boolean `BlockParameter` tested by `J`.
+        when_true: SelectedSuccessor,  // Successor taken when `param != 0`.
+        when_false: SelectedSuccessor, // Successor taken when `param == 0`.
+        prov_no_work: SelectedInstructionProvenanceData, // Combined ops/values/edges from `J` (work stored separately).
+        work: Vec<operation_evidence::provenance::WorkSettlement>, // Work settlements from `J` to replay on threaded edges.
     }
 
     // Encoded as `instruction_index.saturating_add(1)` with `0` marking no settlement.
@@ -909,6 +911,9 @@ pub(super) fn fuse_materialized_boolean_branches(
             SelectedInstructionKind::MaterializeBooleanI64LessThan => {
                 RewritePlan::Branch(SelectedInstructionKind::ConditionalBranchI64LessThan)
             }
+            // Neither AArch64 nor x86-64 has a fused `<=` terminator variant here, so
+            // rewrite `a <= b` by swapping `CompareI64(a, b)` into `b >= a`, or rewrite
+            // `a <= k` (with `k < 4095` so `k + 1` fits in an AArch64 12-bit imm) into `a < k + 1`.
             SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
             | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual => {
                 if !mat_is_dead || mat_idx == 0 {

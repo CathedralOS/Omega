@@ -1,5 +1,5 @@
-//! Expand the graph at a consumer without giving the scheduler ownership
-//! of intervening loads, addresses or immediate operations.
+// Decide whether the tail instruction of the previous pure region can be folded across read-only separator instructions into the current consumer region.
+
 use super::*;
 
 /// Only consider the tail of the previous pure region. All of its uses must

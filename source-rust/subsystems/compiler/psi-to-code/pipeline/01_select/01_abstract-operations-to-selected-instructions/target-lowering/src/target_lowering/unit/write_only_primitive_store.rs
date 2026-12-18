@@ -1,3 +1,5 @@
+// Lower whole-root and projected write-only primitive stores after checking custody preservation, leaf projection geometry, and dominating scalar sources.
+
 use super::known_integers::KnownUnitInteger;
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::control_flow::scalar_sources::runtime_indices;

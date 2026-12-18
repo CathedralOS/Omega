@@ -1,3 +1,7 @@
+// Tests for 128-bit packed vector promotion, multi-hop local slot elimination,
+// external load/store coalescing, addressing-mode and memory-ALU folding,
+// movemask OR fusion, constant branch folding, and value-range extension elision.
+
 use super::*;
 
 #[test]

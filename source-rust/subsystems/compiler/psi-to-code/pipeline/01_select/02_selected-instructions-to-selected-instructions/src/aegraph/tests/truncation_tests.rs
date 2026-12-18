@@ -1,5 +1,5 @@
-//! Check truncation against concrete machine words, independently of the
-//! range analysis and known-bit rewrites.
+// Concrete machine-word tests verifying that low-bit truncation and range
+// endpoints agree across block boundaries without false constant folding.
 use super::*;
 use operation_evidence::value_ranges::ValueRange;
 use register_environment::baseline_target_register_environment;

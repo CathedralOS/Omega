@@ -1,3 +1,7 @@
+// Regression tests for virtual-register origin preservation across
+// `vector_promotion` rewrites, verifying that entry `AbiTransport` and
+// `StructuralObservation` anchors survive pairing, folding, and compare deletion.
+
 use super::*;
 use selected_instructions::{
     SelectI64Condition, SelectedSuccessor, SelectedSuccessorRole,

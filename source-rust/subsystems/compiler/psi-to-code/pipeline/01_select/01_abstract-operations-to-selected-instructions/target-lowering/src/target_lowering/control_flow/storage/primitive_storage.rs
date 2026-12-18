@@ -1,3 +1,6 @@
+// Lowers primitive local establishment and stores, scalar and byte-sequence
+// field reads, and storage-location observations.
+
 use super::{LiveDefinitions, RowSite};
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::function_signature::PreparedFunctionSignature;
@@ -365,6 +368,9 @@ pub(crate) fn lower(
             let declaration =
                 observed_field_declaration(types.declarations(), structural_type, path, field)
                     .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
+            // Reading an atomic field non-atomically is only sound when we hold
+            // exclusive access (owned or mutable borrow); shared borrows must
+            // go through explicit atomic access operations.
             if matches!(
                 declaration.field_type,
                 StructuralFieldType::Atomic(_) | StructuralFieldType::AtomicBoundedInteger(_)

@@ -1,3 +1,15 @@
+// We drive the `SelectedLowering` literal-fold phase over a staged allocation
+// legality state. `run_selected_lowering_optimizations` projects the
+// `SelectedLowering` selections, resolves their `LiteralFoldPolicy` via the
+// rule catalog, and delegates to `execution::execute_selected_lowering_optimizations`
+// to iterate single-use literal folds to a fixed point—reanalyzing only
+// rewritten functions after each step and verifying that every applied fold
+// removes exactly one virtual register.
+//
+// `StagedSelectedLoweringOptimizationRun` exposes the final program/analyses
+// (`current`), records each applied iteration for downstream allocation
+// evidence (`record`), and carries the custody receipt built in `accounting.rs`.
+
 use crate::selected_rewrites::StagedOptimizedAllocationLegality;
 use crate::selected_rewrites::{ValidatedSelectedAnalysis, resolve_selected_lowering_rules};
 use optimization_core::{
@@ -61,8 +73,8 @@ pub struct StagedOptimizedLiteralFoldAttempt {
 
 #[derive(Debug)]
 pub struct StagedSelectedLoweringOptimizationRun {
-    source: StagedOptimizedAllocationLegality,
-    steps: Vec<StagedOptimizedLiteralFoldStep>,
+    source: StagedOptimizedAllocationLegality, // Upstream pre-fold program and analyses.
+    steps: Vec<StagedOptimizedLiteralFoldStep>, // One entry per non-empty fold iteration; empty when nothing folded.
     custody: StagedSelectedLoweringOptimizationCustodyReceipt,
 }
 

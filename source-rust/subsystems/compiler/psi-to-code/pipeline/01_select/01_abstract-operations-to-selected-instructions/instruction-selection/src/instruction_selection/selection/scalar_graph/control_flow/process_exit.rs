@@ -1,3 +1,5 @@
+// Instruction selection for `ExternalCompletion` process-exit terminators via direct call, foreign boundary, or hosted builtin.
+
 use super::super::{
     Builder, IntegerSign, SelectedBlockId, SelectedInstructionKind, SelectedInstructionProvenance,
 };

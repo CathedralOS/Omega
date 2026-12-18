@@ -1,3 +1,5 @@
+// Indexes boundary calls and external completions across the abstract plan against admitted program-entry bindings and installed provider call evidence.
+
 use crate::target_lowering::dense_id_map::SortedMap;
 use crate::target_lowering::{LoweringError, SelectedBoundaryCallErrorKind};
 use abstract_operations::{AbstractBoundaryResult, AbstractOperation, AbstractOperationPlan};
@@ -9,9 +11,9 @@ pub(crate) struct SelectedBoundaryCall {
     pub caller: MachineId,
     pub invocation_site: InvocationSite,
     pub boundary: BoundaryMachineId,
-    pub callee: MachineId,
+    pub callee: MachineId, // Resolved target machine (program entry or installed provider candidate).
     pub result: AbstractBoundaryResult,
-    pub origin: NativeCallOrigin,
+    pub origin: NativeCallOrigin, // Provenance carried into `TargetUnitOperation::Call` / `ExternalCompletion`.
 }
 
 pub(crate) type SelectedCallsByCall =
@@ -67,6 +69,8 @@ pub(crate) fn index(
                 .and_then(|input| input.program_entry())
                 .filter(|entry| entry.boundary() == *boundary);
             let (callee, origin) = if let Some(entry) = entry_call {
+                // A boundary cannot be simultaneously bound as both a program entry
+                // and an installed provider, and its entry machine must exist in the plan.
                 if installed_call.is_some() || plan.function(entry.entry()).is_none() {
                     return Err(invalid());
                 }

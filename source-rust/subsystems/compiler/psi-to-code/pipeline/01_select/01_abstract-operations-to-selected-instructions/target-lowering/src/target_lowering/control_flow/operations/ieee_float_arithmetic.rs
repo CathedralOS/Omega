@@ -1,3 +1,7 @@
+// Lowers `NearestIeeeFloatArithmetic` compiler-builtin boundary calls into
+// `IeeeFloatClassify` (conventional sum home) or `NearestIeeeFloatArithmetic`
+// (scalar home).
+
 use super::RowSite;
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::DenseIdMap;

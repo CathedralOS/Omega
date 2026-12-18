@@ -1,5 +1,5 @@
-//! Small selected-instruction inputs derived from observed region boundaries.
-//! Construction and invariant checks are outside the timed optimizer calls.
+// Micro-benchmarks and paired boundary tests for `aegraph` region separators,
+// keeping fixture construction and invariant verification outside timed loops.
 use super::*;
 use register_environment::baseline_target_register_environment;
 use selected_instructions::SelectedInstructionKind::*;

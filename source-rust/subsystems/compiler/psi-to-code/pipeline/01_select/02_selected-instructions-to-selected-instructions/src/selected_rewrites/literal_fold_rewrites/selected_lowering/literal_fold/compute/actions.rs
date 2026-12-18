@@ -1,3 +1,7 @@
+// Support module for `literal_fold::compute`: summarizes per-vreg def/use
+// counts in one pass (`build_reg_use_summaries`) and derives admitted
+// single-use `MaterializeI64` -> consumer `LiteralFoldAction`s.
+
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
     SelectedBlockId, SelectedFunction, SelectedInstruction, SelectedInstructionKind,
@@ -13,15 +17,15 @@ use crate::selected_rewrites::rewrites::operand_probes::effect_declaration;
 
 #[derive(Clone, Copy)]
 struct SoleUse {
-    consumer_index: usize,
-    operand: u16,
+    consumer_index: usize, // Instruction index in the same block strictly after the literal producer.
+    operand: u16,          // Operand number on the consumer that reads the literal register.
 }
 
 #[derive(Clone, Copy, Default)]
 struct RegUseSummary {
-    defs: u32,
-    use_site: Option<(usize, bool, usize, u16)>,
-    disqualified: bool,
+    defs: u32, // Count of `Def` occurrences; must equal 1 for folding.
+    use_site: Option<(usize, bool, usize, u16)>, // `(block_index, in_block_body, instruction_index, operand)` for the sole `Use`.
+    disqualified: bool, // Set on entry/spill/edge/UseDef/multi-def/multi-use registers.
 }
 
 fn build_reg_use_summaries(function: &SelectedFunction) -> Vec<RegUseSummary> {

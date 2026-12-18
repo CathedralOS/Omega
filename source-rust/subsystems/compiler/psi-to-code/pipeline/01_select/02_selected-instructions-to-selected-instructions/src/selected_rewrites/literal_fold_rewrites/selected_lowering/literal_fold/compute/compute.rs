@@ -1,3 +1,16 @@
+// We run one terminal literal-fold pass over a validated selected plan:
+// 1. `constraints::select_admitted_pairs` filters the enabled `LiteralFoldPolicy`
+//    rules against the target's register constraints and machine effect catalog.
+// 2. `functions::derive_function_folds` validates dense IDs, finds single-use
+//    `MaterializeI64` -> consumer folds (`actions.rs`), rewrites each matched
+//    function and redensifies IDs (`function_rewrite.rs`), and invalidates
+//    selected value ranges for changed machines.
+// 3. `usage::fold_usage` and `usage::ensure_budget` charge the scan and swapped-
+//    condition-flag audits against `OptimizationWorkBudget`.
+//
+// The returned `(LiteralFoldPlan, Arc<SelectedInstructionPlan>)` is sealed by
+// `literal_fold::receipt`.
+
 pub(crate) mod actions;
 pub(crate) mod constraints;
 pub(crate) mod function_rewrite;

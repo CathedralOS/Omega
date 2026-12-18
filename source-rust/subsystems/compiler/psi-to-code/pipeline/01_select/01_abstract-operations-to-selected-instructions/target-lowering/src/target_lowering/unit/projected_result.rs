@@ -1,3 +1,5 @@
+// Identify unique register-returned affine structural call results whose contiguous register fragments can back projected argument reads.
+
 use calling_conventions::{ValueLocation, ValuePlacement};
 use semantic_vocabulary::PlaceId;
 use target_operations::TargetUnitOperation;

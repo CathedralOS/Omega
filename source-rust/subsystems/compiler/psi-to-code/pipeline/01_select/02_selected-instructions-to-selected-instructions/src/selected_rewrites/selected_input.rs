@@ -1,3 +1,6 @@
+// Seals `ValidatedSelectedAnalysis` and implements `SelectedProgramView` for the
+// validated rewrite outputs produced by `selected_rewrites`.
+
 use crate::selected_rewrites::{
     ValidatedAddressFold, ValidatedConstantBoolean, ValidatedConstantBranch,
     ValidatedCopiedCallOperand, ValidatedCopyRemoval, ValidatedDeadCompare,

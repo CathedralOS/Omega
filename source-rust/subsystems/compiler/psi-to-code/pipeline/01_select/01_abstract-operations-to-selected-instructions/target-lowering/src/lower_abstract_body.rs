@@ -1,3 +1,16 @@
+// We are the crate entry point for target lowering. `lower_abstract_body`
+// first calls `abstract_input::admit_abstract_body` to verify producer trust,
+// validate obligation evidence seals, and build the unoptimized
+// `PsiOptimizationUnit`, then hands that unit and the admitted lowering facts
+// to `target_lowering::lower_native_body` to produce the sealed
+// `NativeBodyPlan` consumed by instruction selection.
+//
+// We keep our internal lowering, preparation, and replay modules private and
+// never re-export `NativeBodyPlan`: callers import `NativeBodyPlan` directly
+// from its representation crate, and optional correspondence replay inputs
+// live beside the plan in `TargetLoweringOutput::replay` rather than being
+// threaded through downstream stages.
+
 //! Lower optimized abstract operations, prepare their target instructions and
 //! publish the facts needed by emission through [`lower_abstract_body`].
 //!

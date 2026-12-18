@@ -1,3 +1,6 @@
+// Structural array (`EstablishStructuralArray`) lowering: resolves pooled byte literals or
+// allocates local storage, skips zero-fill on fully covered elements, writes any live-length header, and copies elements.
+
 use super::super::Builder;
 use super::super::record;
 use super::super::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
@@ -51,6 +54,8 @@ pub(crate) fn establish(
         builder.transport.pointers.push((result.place, pointer));
         return Ok(());
     }
+    // Coalesce adjacent covered element ranges in a small stack buffer first so typical
+    // fixed-size arrays avoid a heap allocation for the coverage list.
     let mut inline_covered = [(0u32, 0u32); 8];
     let mut inline_len = 0usize;
     let mut overflow_covered: Vec<(u32, u32)> = Vec::new();

@@ -1,6 +1,6 @@
-//! A loop can pass a block parameter to a private call. Join the actual
-//! incoming register transfers, including every back edge. An edge split
-//! for parallel copies has a single final transfer to the receiving block.
+// Records incoming block-parameter register transfers (including loop backedges
+// and edge-transfer continuation bridges) into `Forwarding` so caller-range
+// refinement can trace bounds through loop-carried block parameters.
 
 use super::{Argument, Forwarding, Parameter, SelectedFunctionBundle};
 use operation_evidence::provenance::ValueDefinitionSite;
@@ -59,6 +59,9 @@ pub(super) fn record(bundle: &SelectedFunctionBundle, forwarding: &mut Forwardin
                 .iter()
                 .map(|&(predecessor, edge)| {
                     let site = edge.psi_edge?;
+                    // Accept either a direct semantic edge or the final jump
+                    // out of an `EdgeTransfer` bridge block that was split to
+                    // execute parallel edge copies for this exact `(edge, target)`.
                     match edge.role {
                         SelectedSuccessorRole::Semantic => {}
                         SelectedSuccessorRole::EdgeTransferContinuation

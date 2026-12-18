@@ -1,26 +1,30 @@
-/*
-  Wave 2 — Acyclic E-Graph (`aegraph`) + Sethi-Ullman Register-Pressure-Aware DP
-  over pure basic-block expression DAGs in `02_selected-instructions-to-selected-instructions`.
+// Acyclic e-graph (`aegraph`) and Sethi-Ullman register-pressure-aware DP
+// optimizer over pure basic-block expression DAGs. We run on virtual-register
+// selected instructions — after target ISA selection and before physical
+// register allocation — on AArch64 and x86-64. Each basic block is partitioned
+// into maximal pure, side-effect-free, non-trapping 64-bit scalar expression
+// regions separated by barriers; with `SelectedRegionLookback`, we also try
+// folding the preceding region's final pure producer into its consumers across
+// independent loads and address ops (`analysis/visibility.rs`) without pulling
+// the intervening instructions into the graph. Inside each region we build a
+// flat-arena acyclic e-graph (`egraph.rs`), seed Stage-03 `ProvedValueRanges`
+// intervals for single-def entry parameters and constants, run up to
+// `MAX_SATURATION_ITERS` rounds of target-aware algebraic and strength-reduction
+// rewrites (`rewrites.rs`), and pick between single- and multi-root schedules
+// using sharing- and register-pressure-aware extraction (`dp_extract/`). Native
+// SIMD placements rank dependency length, issue demand, and estimated spills
+// before encoded bytes; scalar regions keep encoded size first.
 
-  Pipeline role:
-  - Runs on virtual-register selected instructions (after target ISA selection,
-    before physical register allocation) for AArch64 and x86-64.
-  - Partitions each basic block into maximal pure, side-effect-free, non-trapping
-    64-bit scalar expression regions separated by barriers (memory accesses,
-    calls, branches, traps, flag-defining/flag-reading ops, multi-def or
-    fixed/tied operand instructions, and boundary settlements).
-  - With `SelectedRegionLookback`, tries folding the preceding region's final pure producer into its consumers
-    across independent loads and address operations (`analysis/visibility.rs`). The
-    intervening instructions never enter the graph.
-  - Builds a flat-arena acyclic e-graph (`egraph.rs`), seeds Stage-03
-    `ProvedValueRanges` intervals for 64-bit single-def entry parameters and
-    single-def constant definitions, runs target-aware algebraic and
-    strength-reduction saturation (`rewrites.rs`), and compares single- and multi-root
-    schedules using sharing-aware, register-pressure-aware extraction
-    (`dp_extract/dp_extract.rs`).
-  - Ranks native SIMD placements on dependency length, issue demand and
-    estimated spills before encoded bytes. Other regions keep size first.
-*/
+// Scope boundary: we do not rewrite across memory accesses, calls, branches,
+// traps, flag-defining or flag-reading instructions, multi-def or fixed/tied
+// operand instructions, or boundary settlements. Targets other than AArch64 and
+// x86-64 (such as Wasm64) return `false` immediately without touching the
+// function.
+
+// Provenance: unit tests and benchmarks live under `tests/`, the empirical host
+// cost calibrator and byte-level correspondence/replay harnesses live under
+// `bytes/`, and optional profiling/trial instrumentation is gated behind the
+// `dag-bytes`, `dag-profile`, and `dag-trial` crate features.
 
 mod admission;
 mod body;

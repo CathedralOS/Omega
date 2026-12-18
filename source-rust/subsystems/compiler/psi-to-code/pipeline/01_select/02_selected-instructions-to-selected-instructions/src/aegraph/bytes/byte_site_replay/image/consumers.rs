@@ -1,5 +1,6 @@
-//! Recognize bounded straight-line consumers of a decoded literal address.
-//! Check each live use once, even when the allocator emits a second LEA.
+// Support for `image`: decodes straight-line x86-64 consumers (stack
+// descriptors and indexed loads) immediately following a RIP-relative `lea`,
+// filtering out dead addresses overwritten before use.
 use super::{Consumer, Literal, Reference};
 use iced_x86::{Code, Decoder, DecoderOptions, Instruction, OpKind, Register};
 

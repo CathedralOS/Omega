@@ -1,3 +1,7 @@
+// Lowers atomic fences and atomic cell accesses into target-unit operations
+// after checking memory orderings, natural alignment, and compare-exchange-once
+// outcome layouts.
+
 use super::RowSite;
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::structural_layout::reference_projection_regions;
@@ -132,6 +136,10 @@ pub(crate) fn lower(
             scalar_type,
             types,
         )?;
+    // Hardware atomic instructions require the target cell to be naturally
+    // aligned to its storage width, and every dynamic index stride must
+    // preserve that alignment so runtime indexing cannot produce an unaligned
+    // atomic address.
     if bytes != u32::from(integer.bits() / 8)
         || field_byte_offset % bytes != 0
         || leaf_indices.iter().any(|index| index.stride % bytes != 0)

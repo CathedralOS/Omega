@@ -1,3 +1,7 @@
+// Computes backward scalar value demand over a legalized function so dead pure
+// scalars, decided range comparisons, and identity bitwise ops can be skipped
+// during instruction selection.
+
 use crate::instruction_selection::selection::scalar_graph::arithmetic::scoped_ranges::ScopedValueRanges;
 use legalized_operations::{
     LegalizedScalarInstruction, LegalizedScalarInstructionKind, LegalizedScalarReturnValue,
@@ -9,9 +13,9 @@ const DENSE_VALUE_LIMIT: usize = 65_536;
 
 #[derive(Default)]
 pub(crate) struct RequiredValues {
-    words: Vec<u64>,
-    overflow: Vec<ValueId>,
-    bitwise_sources: Vec<(ValueId, ValueId)>,
+    words: Vec<u64>,        // Dense bitset for ValueIds below `DENSE_VALUE_LIMIT`.
+    overflow: Vec<ValueId>, // Sorted fallback list for ValueIds >= `DENSE_VALUE_LIMIT`.
+    bitwise_sources: Vec<(ValueId, ValueId)>, // Sorted `(result, unchanged_source)` pairs where range analysis proved a bitwise op is an identity.
 }
 
 impl RequiredValues {

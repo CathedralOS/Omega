@@ -1,3 +1,6 @@
+// Unit tests verifying that entry parameter-home planning and dispatch/read
+// sites agree on which owned structural parameters need local stack homes.
+
 use super::aggregate_result_input::{owned_parameter_uses_local_home, parameter_homes};
 use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
 use legalized_operations::native_geometry::{NativeFunction, NativeGeometry};

@@ -1,3 +1,6 @@
+// Validates `EstablishStructuralLocal` rows as vacant structural locals whose
+// declared shape matches `NativeGeometry`.
+
 use calling_conventions::ValueShape;
 use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
 

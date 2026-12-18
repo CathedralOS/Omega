@@ -1,5 +1,5 @@
-//! A parameter proof describes a value. Use it on a machine word only
-//! where instruction selection's entry convention has established that value.
+// Gate proved parameter `ValueRange` facts on entry integer normalization and remap entry-parameter ranges across register compaction.
+
 use operation_evidence::value_ranges::{MachineValueRanges, ValueRange};
 use selected_instructions::{
     SelectedFunction, SelectedInstructionKind as Kind, SelectedProgramContracts,
@@ -9,9 +9,9 @@ use semantic_vocabulary::{IntegerSign, MachineId, ScalarType};
 
 #[derive(Clone, Copy)]
 pub(crate) struct EntryRanges<'a> {
-    pub(crate) checked: Option<&'a MachineValueRanges>,
-    selected: Option<&'a SelectedValueRanges>,
-    pub(super) normalize: bool,
+    pub(crate) checked: Option<&'a MachineValueRanges>, // `ValueId`-keyed proofs from Stage 02; survive register renumbering.
+    selected: Option<&'a SelectedValueRanges>, // `VirtualRegisterId`-keyed ranges from Stage 05; invalidated on renumber.
+    pub(super) normalize: bool, // True when sub-64-bit entry parameters carry unextended upper bits until an explicit extend.
 }
 
 impl<'a> EntryRanges<'a> {

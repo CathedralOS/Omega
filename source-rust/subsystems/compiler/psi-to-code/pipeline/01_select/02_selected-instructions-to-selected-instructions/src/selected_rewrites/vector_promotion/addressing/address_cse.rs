@@ -1,21 +1,6 @@
-/*
-  AArch64 large-offset page splitting and call-free same-block CSE for
-  `AddressOffset` and `MaterializeI64`.
-
-  1. On AArch64, `AddressOffset { byte_offset: hi + lo }` (with `hi >= 0x1000`
-     and `0 < lo <= 0xFFF`) lowers to two `add` instructions (`lsl #12` + low
-     12-bit add). When every use of that pointer is a scalar `Load{8,16,32,64}`
-     or `Store(1|2|4|8)` sharing the same 4 KiB page `hi` with an aligned low
-     offset `lo`, splitting the offset in place to `AddressOffset { byte_offset: hi }`
-     plus `[base, #lo]` eliminates the low `add` instruction and exposes a
-     shared page base across adjacent struct fields (for example `0x18000`,
-     `0x18008`, `0x18010`).
-  2. Within each call-free segment of a basic block, identical pure
-     `AddressOffset(base, off)` and `MaterializeI64(value)` definitions whose
-     duplicate result is used only in that block (and not in edge bindings)
-     reuse the earlier register and transfer any `work`/`edges` provenance to
-     the surviving definition.
-*/
+// Splits AArch64 large `AddressOffset` instructions into a 4 KiB page base plus aligned
+// scalar load/store displacement, and performs call-free same-block CSE on pure
+// `AddressOffset` and `MaterializeI64` definitions.
 
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterClassId, RegisterOperandAccess};
@@ -31,8 +16,8 @@ use super::block_promotion::is_call_like_inst;
 use super::cleanup::{collect_settled_blocks, merge_provenance_into};
 use super::strength_reduce::spill_register_of_memory_access;
 
-const MAX_MAT_CSE_DISTANCE: usize = 32;
-const MAX_ADDR_CSE_DISTANCE: usize = 64;
+const MAX_MAT_CSE_DISTANCE: usize = 32; // Bounded to avoid extending constant live ranges into register pressure spikes.
+const MAX_ADDR_CSE_DISTANCE: usize = 64; // Bounded to keep shared page-base live ranges local.
 
 const fn origin_instruction(origin: VirtualRegisterOrigin) -> Option<SelectedInstructionId> {
     match origin {

@@ -1,3 +1,7 @@
+// Support test suite for `selected_lowering::catalog`: verifies immediate
+// bounds, proof-identity preservation, swapped-compare flag-reader safety,
+// indexed-load memory/trap invariants, and division/remainder fault discharge.
+
 use super::super::resolve_selected_lowering_rules;
 use super::{SelectedInstructionPairRule, enabled_pair_rules_by_optimization};
 use optimization_core::{

@@ -1,3 +1,6 @@
+// Support module for `dead_compare::redundant`: specializes
+// `admit_shadowed_compare` to match reaching compares with the exact same
+// instruction kind and operand register list.
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instructions::SelectedInstructionId;
 

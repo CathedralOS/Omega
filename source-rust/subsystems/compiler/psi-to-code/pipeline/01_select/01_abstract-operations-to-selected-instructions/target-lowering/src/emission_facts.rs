@@ -1,4 +1,6 @@
-//! Project the remaining source obligations before dropping executable graphs.
+// Projects source occurrences, descriptor producers, primitive locals, scalar
+// call results, and RAM obligations into `SemanticEmissionFacts` before
+// target lowering drops the abstract graphs.
 
 use abstract_operations::{AbstractOperation as Operation, AbstractStructuralCallResult};
 use verified_optimization_input::publication::{

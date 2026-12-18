@@ -1,3 +1,6 @@
+// Support module for `literal_folds`: constructs iteration and custody receipts,
+// totals applied fold actions, and enforces the `SelectedLowering` work budget.
+
 use super::{OptimizationSelections, OptimizationWorkBudget, OptimizationWorkUsage};
 use crate::selected_rewrites::{
     OptimizedLiteralFoldCustodyError, StagedOptimizedAllocationLegality,

@@ -1,6 +1,17 @@
-//! Verify the call occurrences in the newly appended blocks before CFG cleanup.
-//! Identify each copy by block and call order, independently of the inliner's
-//! instruction map and the order in which contracts happen to be stored.
+// We independently audit one call-site expansion right after `apply_inline` and
+// before CFG cleanup runs. `Source::capture` snapshots the caller's call site,
+// argument/result registers, block/register watermarks, and stack accesses
+// before mutation; `Source::check` then walks the newly appended blocks by
+// positional offset and call order—without consulting the inliner's own
+// instruction, register, or slot maps—to verify call inventory, `inline_path`
+// composition, tail-exit provenance, tail-call demotion constraints, parameter
+// transfer prefixes (`parameters.rs`), and private stack slot geometry
+// (`stack.rs`).
+//
+// This module is compiled only under `#[cfg(any(test, feature = "dag-bytes"))]`
+// and gated at runtime by `cfg!(test)` or `OMEGA_DAG_CALLS`, so ordinary
+// release builds pay zero witness overhead.
+
 mod parameters;
 mod stack;
 
@@ -16,18 +27,18 @@ use register_model::RegisterOperandAccess;
 use super::CallSitePosition;
 
 pub(super) struct Source {
-    stack: stack::Stack,
+    stack: stack::Stack, // Pre-expansion caller local/outgoing slots and outgoing stack accesses.
     outer: SelectedCallContract,
     instruction: SelectedInstruction,
-    block: usize,
-    position: usize,
+    block: usize,    // Caller block index containing the inlined call site.
+    position: usize, // Instruction index of a body call, or `instructions.len()` for a `TailCall`.
     inputs: Vec<selected_instructions::VirtualRegister>,
     source_block: semantic_vocabulary::BlockId,
     result: Option<selected_instructions::VirtualRegister>,
-    first_block: usize,
-    first_register: usize,
-    contracts: usize,
-    tail_edge: Option<semantic_vocabulary::EdgeId>,
+    first_block: usize, // Caller block count before expansion; cloned callee blocks start here.
+    first_register: usize, // Caller vreg count before expansion; cloned callee vregs start here.
+    contracts: usize,   // Caller `calls.len()` before expansion.
+    tail_edge: Option<semantic_vocabulary::EdgeId>, // Present only when inlining a `TailCall` terminator.
 }
 
 impl Source {

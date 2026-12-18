@@ -1,3 +1,4 @@
+// Unit tests for shared-literal group correspondence, placement rules, and target pricing.
 use super::super::{Premises, verify};
 
 const ARM: &str = "RegisterUnitId(97)";

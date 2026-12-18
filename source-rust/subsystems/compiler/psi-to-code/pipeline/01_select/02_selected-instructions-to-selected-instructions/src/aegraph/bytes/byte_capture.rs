@@ -1,17 +1,17 @@
-//! A self-contained, single-line snapshot per production region. Keep the
-//! extractor's choice separate from the profitability and emission decision.
+// Capture alpha-renamed e-graph extraction choices and concrete instruction witnesses as single-line `DAGBYTES5` records when `dag-bytes` tracing is enabled.
+
 use super::*;
 use byte_cost::node_bytes;
 use std::fmt::Write;
 
 #[derive(Default)]
 pub(super) struct Capture {
-    graph: Option<String>,
-    pub(super) exact_positions: Vec<usize>,
-    exact_origins: Vec<usize>,
-    incoming: String,
-    leaves: String,
-    pub(super) joined: bool,
+    graph: Option<String>, // Serialized decisions, cutoffs, outputs, and alpha-renamed class table.
+    pub(super) exact_positions: Vec<usize>, // Sorted indices of original exact-arithmetic rows in the region.
+    exact_origins: Vec<usize>, // Ordinals into `exact_positions` carried onto emitted exact rows.
+    incoming: String, // Encoded scalar class, live units, constants, and original instruction witness.
+    leaves: String,   // Comma-separated external virtual register IDs in table visit order.
+    pub(super) joined: bool, // True when a cross-separator lookback fold won, suppressing local lineage.
 }
 
 // Record selected rows independently of the e-graph. Keep the signed

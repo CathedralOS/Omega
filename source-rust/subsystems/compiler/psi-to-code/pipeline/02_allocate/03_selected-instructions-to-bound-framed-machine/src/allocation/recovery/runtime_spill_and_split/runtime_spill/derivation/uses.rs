@@ -1,4 +1,6 @@
-//! Victim lineage validation, definition discovery, and block/instruction use scanning.
+// Victim lineage validation, definition discovery, and block/instruction use
+// scanning for runtime spill derivation, rejecting foreign-call return-transport
+// windows and collecting all definition, use, and self-pass back-edge sites.
 
 use super::super::{
     BlockDominance, RuntimeSpillError, SelfPassBackEdge, SpillWidth, StorageDefinition,
@@ -21,21 +23,21 @@ use semantic_vocabulary::{EdgeId, OperationId, PlaceId, ScalarType, ValueId};
 pub(super) struct VictimUses<'source> {
     pub victim: &'source VirtualRegister,
     pub lineage: VictimLineage,
-    pub width: SpillWidth,
+    pub width: SpillWidth, // derived from `victim.scalar_type`, never from register class
     pub scalar_float_scratch_def: bool,
-    pub block_index: usize,
-    pub has_pre_origin_use_in_def_block: bool,
+    pub block_index: usize, // defining block for instruction results, or parameter/entry block
+    pub has_pre_origin_use_in_def_block: bool, // true if `victim` is read in `block_index` before its origin def
     pub definitions: Vec<StorageDefinition>,
-    pub self_pass_edges: Vec<SelfPassBackEdge>,
+    pub self_pass_edges: Vec<SelfPassBackEdge>, // dominated back-edges that pass `victim` back unchanged
     pub redefinitions: SparseBlockLists<usize>,
-    pub dedicated_tie_uses: SparseBlockLists<(usize, u16)>,
+    pub dedicated_tie_uses: SparseBlockLists<(usize, u16)>, // `(inst_idx, operand)` requiring a dedicated reload register for an early-clobber tie
     pub uses: usize,
     pub use_blocks: Vec<usize>,
-    pub flexible_uses: Vec<bool>,
+    pub flexible_uses: Vec<bool>, // indexed by block; true when any use in the block has no fixed view
     pub use_positions: Vec<slot::BlockUsePositions>,
     pub structural_uses: Vec<StructuralArgumentUse>,
-    pub resident_bindings: Vec<(EdgeId, usize)>,
-    pub retained_uses: Vec<(SelectedInstructionId, u16)>,
+    pub resident_bindings: Vec<(EdgeId, usize)>, // unchanged descriptor back-edges with no physical address operands to reload
+    pub retained_uses: Vec<(SelectedInstructionId, u16)>, // establishing store operands that must stay bound to the original register
     pub register_instruction_spans: Vec<RegisterInstructionSpan>,
 }
 

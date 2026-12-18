@@ -1,3 +1,6 @@
+// Projects the preparation receipt from a `BoundExecutionPlan` into a
+// `SelectedInstructionValidationReceipt` for downstream validation.
+
 use crate::input::BoundExecutionPlan;
 use crate::instruction_selection::selection::model::SelectedInstructionValidationReceipt;
 

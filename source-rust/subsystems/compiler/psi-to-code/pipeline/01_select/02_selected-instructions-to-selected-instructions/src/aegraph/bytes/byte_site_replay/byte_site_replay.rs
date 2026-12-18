@@ -1,5 +1,45 @@
-//! Reconstruct maximal spans from the admission roster before considering
-//! costs. Never infer the population from the number of price observations.
+// Byte-site replay harness for the AEGraph selection audit.
+//
+// We consume the compiler's trace stream line by line and cross-check every
+// emitted region, call contract, ABI operand, and (optionally) final Mach-O
+// literal pool against independent inventories reconstructed from the same run:
+// - `DAGSTAGE1` / `DAGFUNC1` bracket each compilation stage's input and output
+//   instruction rosters and Psi operation IDs; `DAGARGS2` supplies the stage's
+//   checked argument census.
+// - `DAGPASS2` records each function visit's admission roster (`p` pure, `r`
+//   reads flags, `c` clobbers flags, `d` reads+writes flags, `b`/`s`/`u`/`n`
+//   excluded sites, `t` block terminator) plus its operand stream. In `visit`,
+//   we merge consecutive admitted sites into maximal `Span`s, splitting on any
+//   excluded site, terminator, or flag read/write conflict (`(read && writes)
+//   || (write && reads)`).
+// - `DAGBYTES5` (and legacy `DAGBYTES4`) supply the observed cost/rewrite
+//   verdicts for each span. We pop the matching pending `bindings::Input`,
+//   build `Premises` (including architecture flag unit and exact proof origins),
+//   verify correspondence (or transfer / conditional entry-bound fallback), and
+//   record the `Evidence` verdict.
+// - `finish` checks that all stage/visit serials form a dense `0..N` sequence
+//   without overlapping stages per architecture, partitions every non-surviving
+//   input Psi operation into `Missing` buckets by its last visit, runs all
+//   enabled sub-audits (`calls`, `retained`, `borrows`, `origins`, `image`,
+//   `sealed`, `outputs`), and asserts 1:1 equality between sorted `expected`
+//   and `observed` spans.
+//
+// Scope boundary: this module is an offline trace-replay and census verifier,
+// not a compiler pass or a cryptographic authenticator of the compiler that
+// emitted the trace. Legacy `DAGBYTES4` (without an origin roster) is still
+// counted in `legacy_regions`, while retired `DAGBYTES1..3` and `DAGPASS1` are
+// rejected outright.
+//
+// Why reconstruct `expected` spans from `DAGPASS2` before reading `DAGBYTES4/5`?
+// Never infer the population of regions from the number of price observations:
+// if a pass silently drops a region or skips a visit, the observation stream
+// alone would still look self-consistent. Reconstructing spans up front lets
+// `finish` catch missing, duplicated, or misidentified regions.
+//
+// Why does `audit` return `Result<Evidence, String>` instead of panicking?
+// So aggregate verifiers can finish the full census and report every rejected
+// cost problem rather than aborting on the first bad region (`read` wraps
+// `audit` for callers that do want immediate panics).
 mod bindings;
 mod image;
 mod origins;
@@ -12,15 +52,15 @@ mod visits;
 
 type Audit<'line> = (&'line str, &'line str, Result<Evidence, String>);
 
-/// Keep the verdict for this occurrence separate from the running totals.
-/// Only a direct check yields exact-operation counts.
+// Keep each occurrence's verdict separate from running totals; only a direct
+// correspondence check (`Scalar` / `Packed`) yields exact-operation counts.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Evidence {
-    Scalar([usize; 4]),
-    Packed([usize; 4]),
-    Transfer,
-    Conditional,
-    Unsupported,
+    Scalar([usize; 4]), // [input, retained, commuted, discharged] exact-op proof counts
+    Packed([usize; 4]), // Same 4-tuple for vector/packed regions
+    Transfer,           // Distinct-operand transfer verified without correspondence counts
+    Conditional,        // Verified only under entry-parameter range bounds
+    Unsupported,        // Region form outside the correspondence verifier's scope
 }
 
 impl Evidence {
@@ -60,33 +100,33 @@ impl std::fmt::Display for Evidence {
 
 #[derive(Default)]
 pub(super) struct Coverage {
-    calls: Option<visits::Visits>,
-    outputs: Option<outputs::Audit>,
-    origins: Option<origins::Audit>,
+    calls: Option<visits::Visits>,   // Enabled via `require_call_rosters`
+    outputs: Option<outputs::Audit>, // Enabled via `require_final_operands`
+    origins: Option<origins::Audit>, // Enabled via `require_call_rosters`
     sealed: sealed::Audit,
-    retained: Option<retained::Audit>,
-    source: retained::Source,
+    retained: Option<retained::Audit>, // Enabled via `require_retained_calls`
+    source: retained::Source,          // Decoded `DAGPSI` module for entry/image/origin checks
     pub(super) audit_entries: bool,
-    psi_supported: usize,
+    psi_supported: usize, // Conditional verdicts independently proved from Psi
     pub(super) require_entries: bool,
     pub(super) shift_catalog: Option<ShiftCatalog>,
-    pending: Vec<bindings::Input>,
-    pub(super) correspondence: [usize; 2],
-    pub(super) proof_tokens: [usize; 4],
-    pub(super) legacy_regions: usize,
+    pending: Vec<bindings::Input>, // Unconsumed per-visit inventories awaiting `DAGBYTES*`
+    pub(super) correspondence: [usize; 2], // [verified (scalar/packed/transfer), unverified (conditional/unsupported)]
+    pub(super) proof_tokens: [usize; 4],   // Summed `[input, retained, commuted, discharged]`
+    pub(super) legacy_regions: usize,      // Count of `DAGBYTES4` rows lacking origin rosters
     pub(super) indexed_transports: usize,
     pub(super) exact_inputs: usize,
     pub(super) conditional: usize,
     pub(super) transfers: usize,
     pub(super) packed: usize,
-    serials: Vec<usize>,
+    serials: Vec<usize>, // All `DAGSTAGE1` + `DAGPASS2` serials; must equal `0..N`
     plans: Vec<Plan>,
     functions: Vec<Function>,
-    passes: Vec<(usize, Visit)>,
-    expected: Vec<Span>,
-    observed: Vec<Span>,
-    emptied: Vec<Span>,
-    totals: [Totals; 2],
+    passes: Vec<(usize, Visit)>, // `(target_index, visit)`
+    expected: Vec<Span>,         // Reconstructed from `DAGPASS2` admission rosters
+    observed: Vec<Span>,         // Recorded from `DAGBYTES4` / `DAGBYTES5` rows
+    emptied: Vec<Span>,          // Observed spans rewritten to `0 empty/ empty`
+    totals: [Totals; 2],         // Indexed by `TARGETS` (`X86_64`, `Aarch64`)
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -124,25 +164,27 @@ struct Totals {
     missing: Missing,
 }
 
-/// Partition by the last observation. An absent reference alone cannot tell
-/// whether a fact was lost, an instruction was folded or a path was dead.
+// Partition non-surviving input operations by their last visit. An absent
+// operation ID alone cannot tell whether a fact was lost, an instruction was
+// folded into an empty rewrite, or a path was never visited.
 #[derive(Default)]
 struct Missing {
-    unvisited: usize,
-    never_seen: usize,
-    earlier_visit: usize,
-    final_excluded: usize,
-    final_mixed: usize,
-    final_empty: usize,
-    final_other: usize,
+    unvisited: usize,      // Function had no `DAGPASS2` visit in this stage
+    never_seen: usize,     // Visited, but no visit claimed this operation ID
+    earlier_visit: usize,  // Claimed in an earlier visit, absent from the final visit
+    final_excluded: usize, // Final visit claimed it only on excluded sites (`None` region)
+    final_mixed: usize,    // Final visit claimed it on both excluded and admitted sites
+    final_empty: usize,    // Every admitted claim in the final visit was rewritten to empty
+    final_other: usize,    // Admitted in the final visit and not emptied, yet absent in output
 }
 
 struct Visit {
-    argument_owner: Option<usize>,
+    argument_owner: Option<usize>, // Owning input stage serial for `DAGARGS2`
     serial: usize,
     machine: u64,
-    // An operation can occur on excluded sites and in several regions.
-    // Use indices into the unsorted expected spans, never instruction IDs.
+    // Sorted `(operation_id, expected_span_index)`. An operation can occur on
+    // excluded sites (`None`) and in several regions; store indices into the
+    // unsorted `expected` vec, never instruction IDs.
     claims: Vec<(u64, Option<usize>)>,
 }
 
@@ -217,14 +259,15 @@ struct Span {
 }
 
 struct Plan {
-    arguments: Option<bindings::arguments::Arguments>,
+    arguments: Option<bindings::arguments::Arguments>, // Present only on input plans (`serial == owner`)
     serial: usize,
-    owner: usize,
-    target: usize,
-    instructions: usize,
-    functions: usize,
+    owner: usize, // Input stage serial; equals `serial` for input, precedes `serial` for output
+    target: usize, // Index into `TARGETS`
+    instructions: usize, // Must equal the sum of `Function::instructions` for this serial
+    functions: usize, // Expected `DAGFUNC1` row count for this serial
 }
 
+// @Volatile: indices 0 and 1 match `Coverage::totals` and `Span::target`.
 const TARGETS: [&str; 2] = ["X86_64", "Aarch64"];
 
 fn target(name: &str) -> usize {
@@ -454,6 +497,7 @@ impl Coverage {
                 .expect("missing input inventory");
             let mut premises = Premises {
                 exact_origins: origins,
+                // @Volatile: architecture flag register unit IDs must match the selected-IR register tables.
                 flags: match arch {
                     "X86_64" => Some("RegisterUnitId(96)"),
                     "Aarch64" => Some("RegisterUnitId(97)"),

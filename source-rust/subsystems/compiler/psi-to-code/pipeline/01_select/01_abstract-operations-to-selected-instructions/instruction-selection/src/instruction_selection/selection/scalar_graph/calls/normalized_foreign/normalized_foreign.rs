@@ -1,3 +1,23 @@
+// Lowering for `NormalizedForeignCall` operations and foreign `ExternalCompletion` edges.
+//
+// A normalized foreign invocation crosses a target ABI boundary with pre-validated
+// calling-convention placements. In `emit_invocation` we:
+// 1. Validate the call constraint key and emit any descriptor-length trap guard via
+//    `descriptor_input::emit`.
+// 2. Reserve outgoing argument slots for stack-passed callbacks and marshal scalar and
+//    structural arguments into ABI-ordered virtual registers (integer operands before
+//    float operands, matching the constraint operand layout).
+// 3. Allocate any indirect scalar result buffer (`scalar_result_buffer::prepare`) or
+//    hidden aggregate result pointer, plus an 8-byte boundary slot to save/restore
+//    floating-point control state when `requires_floating_control_preservation()` holds.
+// 4. Emit `SelectedInstructionKind::NormalizedForeignCall` with its `SelectedNormalizedForeignCall`
+//    transport record, restore floating-point control state, capture aggregate or indirect
+//    scalar results, and normalize the returned scalar into its 64-bit register carrier.
+
+// Scope boundary: this module handles normalized foreign boundary calls only. Direct
+// internal and native authored calls are lowered by `scalar_call`, `unit_call`, and
+// `cleanup_call`.
+
 use super::super::{
     Builder, LegalizedScalarInstructionKind, SelectedInstructionId, SelectedInstructionKind,
     SelectedInstructionProvenance, VirtualRegisterId,

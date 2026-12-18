@@ -1,29 +1,24 @@
-/*
-  Dominance-scoped closed-interval (`ValueRange`) propagation over SSA
-  `LegalizedScalarFunction` blocks.
+// Dominance- and branch-scoped closed-interval (`ValueRange`) propagation over SSA
+// `LegalizedScalarFunction` blocks.
+//
+// We seed entry parameters from Stage 03's `ProvedValueRanges` (and internal call
+// results from callee `ensures` return ranges), normalize reachable `Conditional`
+// branch guards once in `guards::GuardComparisons`, and resolve path-local order
+// relations in `relations::ComparisonFacts` before running a forward abstract
+// interpretation in reverse post-order (RPO). Acyclic CFGs converge in a single
+// topological pass; cyclic CFGs use an RPO-ordered two-pass worklist with
+// loop-header widening (`MAX_WIDEN_ITERS`) followed by bounded narrowing
+// (`MAX_NARROW_ITERS`) so induction variables converge to tight body intervals
+// (e.g., `i in [0, 63]` inside `while i < 64`). Surviving per-block refinements
+// that strictly narrow a value's definition-site range are packed into flat CSR
+// arrays queried through `queries.rs`.
 
-  Seeds entry parameters from Stage 03's `ProvedValueRanges` (and internal call
-  results from callee `ensures` return ranges), then runs a forward abstract
-  interpretation in reverse post-order (RPO) with:
-  - Sound transfer functions for pure SSA constants, bitwise masks, shifts,
-    checked/wrapping/saturating arithmetic, casts/widens, bit-counts, and
-    non-negative length queries.
-  - Direct order facts between immutable values from entry contracts and
-    dominating guards, joined over all reachable predecessor bindings.
-  - Edge-scoped branch-guard refinement from `Conditional` terminators
-    (`Compare`, `BooleanNot`, Boolean `BitwiseAnd`/`BitwiseOr`).
-  - Sound convex-hull (`ValueRange::union`) joins at CFG merges and block
-    parameters — never intersecting across incoming edges.
-  - Loop-header widening (`ValueRange::widen`) followed by bounded narrowing
-    so induction variables (e.g. `i = 0; while i < 64 { ...; i += 1 }`)
-    converge in a few iterations to tight, proved body intervals (`[0, 63]`).
-
-  Soundness (Invariant-Window & Mutable-Place Rule):
-  - Only immutable SSA `ValueId`s are tracked. Mutable place reads
-    (`PrimitiveScalarRead`, `StructuralScalarFieldRead`, memory/atomic reads)
-    always produce a fresh `ValueId` bounded strictly by its declared scalar
-    carrier type — never narrowed across stores or invariant windows.
-*/
+// Scope boundary (invariant-window and mutable-place rule): we only track immutable
+// SSA `ValueId`s. Mutable place reads (`PrimitiveScalarRead`,
+// `StructuralScalarFieldRead`, memory/atomic loads) always produce a fresh `ValueId`
+// bounded strictly by its declared scalar carrier type — we never narrow across
+// stores or invariant windows. At CFG merges and block parameters we always join
+// with convex hull (`ValueRange::union`), never intersection.
 
 mod guards;
 mod queries;
@@ -88,7 +83,7 @@ pub(crate) struct ScopedValueRanges {
         ValueId,
         bool,
         optimization_core::AcceptedObligationFactIdentity,
-    )>,
+    )>, // Sorted by comparison result ValueId; carries exact proof witness for sealed index bounds.
 }
 
 impl ScopedValueRanges {

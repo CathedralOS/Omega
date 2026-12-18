@@ -1,4 +1,7 @@
-//! Fold an unsigned constant remainder whose only consumer tests it for zero.
+// Modular-inverse divisibility folding for `strength_reduce`: replaces an
+// unsigned constant remainder whose only consumer tests for zero (`x % d == 0`)
+// with a multiply-rotate-compare sequence.
+
 use super::{
     alloc_scratch_vreg, compute_flags_live_on_entry, flags_dead_after, flags_dead_into_successors,
     integer_value_to_u64, is_untied_row, make_operands, next_instruction_id,

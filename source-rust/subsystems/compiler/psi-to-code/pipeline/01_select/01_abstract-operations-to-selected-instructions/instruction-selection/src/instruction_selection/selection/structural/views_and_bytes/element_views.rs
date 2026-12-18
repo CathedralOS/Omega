@@ -1,3 +1,5 @@
+// Lowers indexed scalar reads and length queries on element views, reusing active subslice registers when possible.
+
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::add_scaled_stride_lazy;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands;
@@ -200,6 +202,8 @@ fn element_view_length_from_view(
     {
         return Err(invalid());
     }
+    // Alias the active view's `element_length` register directly when no ownership
+    // work is attached and `conversion_alias_plan` permits, avoiding a redundant CopyI64.
     if row.ownership.is_empty()
         && let Some(reg) = builder.registers.get(view.element_length.0 as usize)
         && reg.class == builder.class

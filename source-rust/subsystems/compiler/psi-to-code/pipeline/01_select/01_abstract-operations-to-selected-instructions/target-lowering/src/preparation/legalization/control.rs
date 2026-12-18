@@ -1,7 +1,6 @@
-//! Select control exits from their retained target rows, not earlier bodies.
-//!
-//! Source correspondence belongs to the independent audit. This projection only
-//! needs the function's storage declarations and admitted immutable proof facts.
+// Projects retained target control terminators and trailing cleanup calls into
+// `LegalizedScalarTerminator` using only storage declarations and admitted
+// obligation facts, leaving source correspondence to the independent audit.
 
 use crate::preparation::LegalizationError;
 use legalized_operations::{

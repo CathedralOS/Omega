@@ -1,23 +1,23 @@
-//! Offline min-sum elimination for validated, acyclic byte graphs. See
-//! ../noltis/README.md for the reduction and certificate boundary.
+// Offline treewidth-2 min-sum variable elimination over validated, acyclic byte graphs;
+// see `../noltis/README.md` for the reduction and certificate boundary.
 use super::{Graph, verify};
 
-const IMPOSSIBLE: u64 = u64::MAX;
-const NO_CHOICE: u8 = u8::MAX;
-const MAX_CLASSES: usize = 64;
-const MAX_TILES_PER_CLASS: usize = 15;
+const IMPOSSIBLE: u64 = u64::MAX; // Prohibitive factor cost for an unsatisfied child dependency.
+const NO_CHOICE: u8 = u8::MAX; // Domain sentinel representing an omitted (undemanded) class.
+const MAX_CLASSES: usize = 64; // Bitmask ceiling (u64) on classes handled by elimination.
+const MAX_TILES_PER_CLASS: usize = 15; // Leaves room for `NO_CHOICE` within 16 states (256 rows/table).
 
 #[derive(Clone, Copy)]
 struct State {
-    choice: u8,
-    price: u64,
-    needs: u64,
+    choice: u8, // Original tile index in `graph.classes[class]`, or `NO_CHOICE` if omitted.
+    price: u64, // Encoded byte cost of this tile (0 for `NO_CHOICE`).
+    needs: u64, // Bitmask of non-mandatory child classes demanded by this tile.
 }
 
 #[derive(Clone, Copy)]
 struct Boundary {
-    classes: [u8; 2],
-    len: u8,
+    classes: [u8; 2], // Up to 2 remaining neighbor class IDs in the factor's scope.
+    len: u8,          // Active prefix length in 0..=2.
 }
 
 impl Boundary {
@@ -28,8 +28,8 @@ impl Boundary {
 }
 
 struct DomainTable {
-    offsets: [u32; MAX_CLASSES + 1],
-    states: Vec<State>,
+    offsets: [u32; MAX_CLASSES + 1], // CSR offsets into `states`, one contiguous slice per class.
+    states: Vec<State>, // Surviving (optionally pruned) tile states plus optional `NO_CHOICE`.
 }
 
 impl DomainTable {
@@ -160,8 +160,8 @@ fn domains(graph: &Graph, required: u64, prune: bool) -> DomainTable {
 
 #[derive(Clone, Copy)]
 struct Table {
-    boundary: Boundary,
-    costs_start: u32,
+    boundary: Boundary, // Variables indexing this factor table (len 1 or 2).
+    costs_start: u32,   // Starting index into the flat `table_costs` arena.
 }
 
 #[inline]
@@ -179,15 +179,15 @@ fn row(boundary: Boundary, domains: &DomainTable, assignment: &[u8; MAX_CLASSES]
 
 #[derive(Clone, Copy)]
 struct Step {
-    class: u8,
-    boundary: Boundary,
-    choices_start: u32,
+    class: u8,          // Class eliminated at this step (reconstructed in reverse order).
+    boundary: Boundary, // Conditioning neighbor classes at elimination time.
+    choices_start: u32, // Starting index into `step_choices` for this step's argmin table.
 }
 
 pub(super) struct Certificate {
-    pub(super) bytes: u64,
-    pub(super) width: usize,
-    pub(super) peak: usize,
+    pub(super) bytes: u64, // Verified optimal byte cost matching `byte_oracle::verify`.
+    pub(super) width: usize, // Maximum elimination degree encountered (0, 1, or 2).
+    pub(super) peak: usize, // Largest factor table row count allocated during elimination.
 }
 
 pub(super) fn certificate(graph: &Graph, prune: bool) -> Option<Certificate> {

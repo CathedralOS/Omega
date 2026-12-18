@@ -1,8 +1,6 @@
-/*
-  Target-lowering input settlements (`AdmittedBoundarySettlement`,
-  `AdmittedBoundaryExecution`, `AdmittedNativeCallbackArgument`) and the closed
-  `LoweringError` diagnostic vocabulary.
-*/
+// Re-exports admitted boundary settlement inputs and defines the closed
+// `LoweringError` diagnostic vocabulary returned by target lowering.
+
 use calling_conventions::PlanDiagnostic;
 use semantic_vocabulary::{
     BoundaryMachineId, MachineId, OperationId, PlaceId, StructuralTypeId, ValueId,

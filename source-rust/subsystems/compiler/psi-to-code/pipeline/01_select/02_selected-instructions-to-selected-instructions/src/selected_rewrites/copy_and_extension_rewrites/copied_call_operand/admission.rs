@@ -1,3 +1,7 @@
+// Support module for `copied_call_operand`: validates that a `CopyI64`
+// producer can be folded into a subsequent call operand without violating
+// constraint rows, fixed-view pinning, intervening clobbers, or post-call uses.
+
 use crate::selected_rewrites::rewrites::operand_probes::{
     effect_declaration, last_definition_before,
 };
@@ -19,10 +23,10 @@ use crate::selected_rewrites::rewrites::block_edges::{
 
 pub(crate) struct AdmittedPair<'source> {
     pub(crate) function: &'source SelectedFunction,
-    pub(crate) block_index: usize,
-    pub(crate) position: usize,
-    pub(crate) source: VirtualRegisterId,
-    pub(crate) destination: VirtualRegisterId,
+    pub(crate) block_index: usize, // Block containing both the `CopyI64` producer and the call consumer.
+    pub(crate) position: usize,    // Instruction index of the call consumer within `block_index`.
+    pub(crate) source: VirtualRegisterId, // Original source register of the `CopyI64` producer.
+    pub(crate) destination: VirtualRegisterId, // Copied register currently referenced by the call's `Use` operand(s).
 }
 
 pub(crate) fn admit<'source>(

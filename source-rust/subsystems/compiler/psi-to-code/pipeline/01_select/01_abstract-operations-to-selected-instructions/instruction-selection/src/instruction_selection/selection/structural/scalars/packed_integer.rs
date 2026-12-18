@@ -1,3 +1,5 @@
+// Selects 128-bit packed integer/float operations and hardware AES/SHA crypto rounds, routing wider ops to packed_f32x8 and packed_int256.
+
 use super::super::*;
 use super::packed_f32x8::{
     emit_f32x8, gpr_u64_scalar_type, is_f32x8_op, push_typed_scratch, vec_u128_scalar_type,
@@ -85,6 +87,9 @@ pub(crate) fn emit_checked_crypto_round(
         32
     };
     let input_count = if *round == Round::Sha256Rounds2 { 3 } else { 2 };
+    // Only replace plain, side-effect-free authored calls; any suspension crossing,
+    // claim transfer, obligation, crash continuation, or access binding requires
+    // the full call boundary and cannot be collapsed into a single crypto round.
     if call.arguments.len() != input_count
         || !matches!(call.source, target_vocabulary::NativeCallOrigin::Authored)
         || call.suspension_crossing.is_some()
@@ -2396,6 +2401,8 @@ pub(crate) fn emit(
                 }
                 return Ok(());
             }
+            // Local vector-only results stay in a virtual vector register without
+            // allocating a stack slot; every consumer was verified to accept it directly.
             if local_vector_only {
                 builder
                     .transport

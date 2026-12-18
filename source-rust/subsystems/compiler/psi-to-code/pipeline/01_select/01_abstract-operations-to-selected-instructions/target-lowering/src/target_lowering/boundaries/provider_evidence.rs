@@ -1,3 +1,5 @@
+// Binds admitted boundary settlements (native bindings, provider executions, or compiler builtins) to declared boundary machines in the abstract plan.
+
 use crate::target_lowering::AdmittedBoundaryExecution;
 use crate::target_lowering::{AdmittedBoundarySettlement, LoweringError};
 use abstract_operations::AbstractOperationPlan;

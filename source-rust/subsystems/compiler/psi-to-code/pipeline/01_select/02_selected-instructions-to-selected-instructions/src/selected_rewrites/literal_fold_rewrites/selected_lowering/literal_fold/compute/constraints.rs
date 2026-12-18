@@ -1,3 +1,7 @@
+// Support module for `literal_fold::compute`: filters enabled pair rules
+// against the target's register constraints and machine effect declarations,
+// building the `AdmittedPairs` lookup table used during action derivation.
+
 use register_model::{
     PreparedRegisterConstraintCatalog, RegisterConstraintKey, RegisterInstructionConstraint,
     RegisterOperandAccess, TargetRegisterEnvironmentConstraintKeys,
@@ -14,8 +18,8 @@ use crate::selected_rewrites::{
 
 pub(crate) struct AdmittedPair<'a> {
     pub(crate) rule: SelectedInstructionPairRule,
-    pub(crate) row: &'a RegisterInstructionConstraint,
-    pub(crate) declaration: &'a MachineEffectDeclaration,
+    pub(crate) row: &'a RegisterInstructionConstraint, // Validated immediate/rewritten constraint row for `rule.rewritten()`.
+    pub(crate) declaration: &'a MachineEffectDeclaration, // Target effect declaration for `(rule.rewritten(), row.key)`.
 }
 
 pub(crate) struct AdmittedPairs<'a> {

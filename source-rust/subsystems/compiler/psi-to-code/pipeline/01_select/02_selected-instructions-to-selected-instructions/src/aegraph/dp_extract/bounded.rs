@@ -1,5 +1,5 @@
-//! Exact extraction of shared, priced graphs. All masks name canonical
-//! classes. This runs after the ordinary tree DP has checked legal covers.
+// Bounded-treewidth (width <= 2 plus one optional-leaf pivot) exact byte-cost
+// extractor over shared canonical e-classes, run after tree DP verifies covers.
 use super::{AeGraph, DpExtraction, EClassId, ENode, ENodeId};
 
 const LIMIT: usize = u128::BITS as usize;
@@ -15,8 +15,8 @@ const MAX_ROWS: usize = 4096;
 const MAX_WORK: usize = 65_536;
 
 struct Budget {
-    rows: usize,
-    work: usize,
+    rows: usize, // Remaining DP table rows across direct elimination and conditioned retry.
+    work: usize, // Remaining logical table-lookup work units across all attempts.
 }
 
 impl Budget {
@@ -36,22 +36,22 @@ impl Budget {
 
 #[derive(Clone)]
 pub(super) struct Plan {
-    pub(super) selected: [Option<ENodeId>; LIMIT],
-    pub(super) width: u8,
-    pub(super) bytes: u64,
+    pub(super) selected: [Option<ENodeId>; LIMIT], // Winning node per canonical class (`None` if absent).
+    pub(super) width: u8, // Peak elimination width observed (3 marks a pivoted retry).
+    pub(super) bytes: u64, // Total certified additive encoded bytes.
 }
 
 #[derive(Clone, Copy)]
 struct Choice {
-    node: Option<ENodeId>,
-    bytes: u32,
-    needs: u128,
+    node: Option<ENodeId>, // `None` represents omitting an optional class.
+    bytes: u32,            // Additive encoded byte cost of this node.
+    needs: u128,           // Bitmask of optional canonical child classes required by this node.
 }
 
 #[derive(Clone, Copy, Default)]
 struct Domain {
-    start: usize,
-    count: usize,
+    start: usize, // Start offset into the flat `choices` slice.
+    count: usize, // Number of surviving choices (including trailing absence for optional classes).
 }
 
 fn members(mut mask: u128) -> impl Iterator<Item = usize> {

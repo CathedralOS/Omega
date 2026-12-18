@@ -1,11 +1,12 @@
-//! Compare initial scalar assignments before the first loop iteration.
+// Compares initial scalar literal assignments feeding an inlined loop header against the
+// reference leaf machine's ABI prologue and parallel entry moves in `expansions`.
 use super::{Graph, Mapping};
 
 pub(in crate::aegraph::byte_site_replay) struct Initial {
-    pub(in crate::aegraph::byte_site_replay) formal: String,
-    pub(in crate::aegraph::byte_site_replay) parameter: String,
-    pub(in crate::aegraph::byte_site_replay) literal: String,
-    pub(in crate::aegraph::byte_site_replay) value: u128,
+    pub(in crate::aegraph::byte_site_replay) formal: String, // Reference leaf's ABI formal register descriptor.
+    pub(in crate::aegraph::byte_site_replay) parameter: String, // Reference leaf's loop-header parameter descriptor.
+    pub(in crate::aegraph::byte_site_replay) literal: String, // Caller's local materialization register descriptor.
+    pub(in crate::aegraph::byte_site_replay) value: u128, // Unsigned constant value materialized for the loop entry.
 }
 
 impl Graph {

@@ -1,3 +1,6 @@
+// Coalesces contiguous 4-byte/8-byte external stores, dead local-staging copies after
+// packed interleave/deinterleave ops, and 16-/32-byte vector-slot copy sequences.
+
 use super::cleanup::{merge_provenance_into, reconcile_memory_accesses_with};
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};

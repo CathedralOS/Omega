@@ -1,3 +1,7 @@
+// Unit tests for 256-bit vector promotion, scalar float register promotion,
+// VZeroUpper placement around foreign calls, encoded-scalar specialization, and
+// load-cache invalidation across CopyBytes and frame stores.
+
 use super::*;
 
 #[test]

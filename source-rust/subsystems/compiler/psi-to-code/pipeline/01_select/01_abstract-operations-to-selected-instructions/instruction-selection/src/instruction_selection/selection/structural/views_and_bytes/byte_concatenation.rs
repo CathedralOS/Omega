@@ -1,3 +1,5 @@
+// Lowers byte-sequence concatenation into a bounded owned `[len: u64][payload]` local slot using two `CopyBytes` operations.
+
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::byte_concatenation_input::field_offset;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::byte_field_read::payload_pointer;
@@ -48,6 +50,8 @@ pub(crate) fn establish(
     }
     let left_pointer = operand_pointer(function, builder, row, left)?;
     let right_pointer = operand_pointer(function, builder, row, right)?;
+    // Bounded owned byte sequences are laid out as `[8-byte length][capacity-byte payload]`:
+    // copy `left` at +8, `right` at +8 + left_len, then store `left_len + right_len` at +0.
     let slot = builder.transport.push_structural_local_slot(
         row.operation,
         result.place,

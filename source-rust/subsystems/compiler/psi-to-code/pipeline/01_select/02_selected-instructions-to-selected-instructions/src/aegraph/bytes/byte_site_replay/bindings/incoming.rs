@@ -1,4 +1,5 @@
-//! Reconcile stack formals with call contracts and both selected streams.
+// Support for `bindings`: reconciles x86-64 incoming stack formals (scalars
+// and indirect pointers) with call contracts across visit and published streams.
 use super::super::visits::{field, list};
 use super::Input;
 #[path = "incoming/forwarded.rs"]
@@ -10,14 +11,14 @@ pub(in crate::aegraph::byte_site_replay) use inlined::Call;
 
 #[derive(Debug, PartialEq)]
 struct Formal {
-    index: usize,
-    placement: String,
-    scalar: Option<Scalar>,
+    index: usize,           // ABI parameter slot index across scalars and pointers
+    placement: String,      // Exact `ValuePlacement` string from `DAGABI1`
+    scalar: Option<Scalar>, // `None` for indirect stack-passed structural pointers
 }
 #[derive(Debug, PartialEq)]
 struct Scalar {
     kind: String,
-    value: u64,
+    value: u64, // Psi `ValueId` of the formal scalar parameter
 }
 
 fn present(column: &str) -> &str {
@@ -86,12 +87,12 @@ fn formals(tail: &str) -> Vec<Formal> {
 }
 
 struct Function {
-    owner: usize,
+    owner: usize, // Input stage serial
     machine: u64,
     parameters: Vec<Formal>,
-    places: Option<Vec<u64>>,
-    published: bool,
-    inlined: bool,
+    places: Option<Vec<u64>>, // Verified transport `PlaceId`s for pointer formals, set at visit
+    published: bool,          // True once the final published stream matched `parameters`
+    inlined: bool,            // True when all formals were proved via inlined/forwarded paths
 }
 
 #[derive(Default)]

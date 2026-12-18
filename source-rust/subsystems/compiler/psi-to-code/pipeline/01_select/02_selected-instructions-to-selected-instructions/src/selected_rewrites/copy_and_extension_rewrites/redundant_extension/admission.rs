@@ -1,3 +1,7 @@
+// Support module for `redundant_extension`: validates that an integer zero- or
+// sign-extension is an identity over a unique width-normalizing producer and
+// builds the replacement `CopyI64` instruction.
+
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
@@ -11,13 +15,13 @@ use super::RedundantExtensionError;
 use crate::selected_rewrites::ValidatedSelectedAnalysis;
 
 pub(crate) struct Admission<'source> {
-    pub block_index: usize,
-    pub extension_index: usize,
+    pub block_index: usize, // Block containing the redundant extension instruction.
+    pub extension_index: usize, // Instruction index of the extension within `block_index`.
     pub extension_id: SelectedInstructionId,
     pub provenance: SelectedInstructionProvenance,
-    pub value: VirtualRegisterId,
-    pub output: VirtualRegisterId,
-    pub copy: &'source RegisterInstructionConstraint,
+    pub value: VirtualRegisterId, // Normalized input register from the unique producer.
+    pub output: VirtualRegisterId, // Destination register of the extension, preserved by the replacement copy.
+    pub copy: &'source RegisterInstructionConstraint, // Validated `CopyI64` constraint row matching both register classes.
 }
 
 use crate::selected_rewrites::rewrites::block_edges::member_position;

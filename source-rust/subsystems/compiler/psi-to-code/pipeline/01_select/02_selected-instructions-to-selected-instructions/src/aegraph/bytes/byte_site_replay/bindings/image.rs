@@ -1,5 +1,5 @@
-//! Recover quoted bytes from the actual typed array elements in Psi.
-//! Accept byte sequences and fixed-width unsigned scalar arrays.
+// Support for `bindings`: extracts quoted byte-sequence and fixed-width
+// unsigned scalar array literals from selected `ImageAddress` sites and Psi.
 use super::super::image::{Calculation, Consumer, Inputs, Literal};
 use super::super::retained::{definition, equivalent, whole_place};
 use super::Input;
@@ -7,9 +7,9 @@ use semantic_vocabulary::{IntegerSign, IntegerValue, MachineId, OperationId, Sca
 use terminal_psi::{OperationKind, StructuralTypeShape, TerminalMachine, TerminalModule};
 
 pub(in crate::aegraph::byte_site_replay) struct Quote {
-    index: Option<Index>,
+    index: Option<Index>, // Present for 4-byte biased and 8-byte masked indexed loads
     consumer: Consumer,
-    follows: bool,
+    follows: bool, // True when this `ImageAddress` immediately follows another
     machine: MachineId,
     operation: OperationId,
     place: u64,
@@ -19,9 +19,9 @@ mod joins;
 #[path = "image/masked.rs"]
 mod masked;
 struct Index {
-    difference: Option<([ValueId; 2], Option<joins::Join>)>,
-    values: [ValueId; 3],
-    mask: Option<masked::Mask>,
+    difference: Option<([ValueId; 2], Option<joins::Join>)>, // `[left, right]` operands and optional join
+    values: [ValueId; 3],                                    // `[source, constant, result]` in Psi
+    mask: Option<masked::Mask>, // Present for 8-byte masked word-array indices
 }
 
 impl Input {

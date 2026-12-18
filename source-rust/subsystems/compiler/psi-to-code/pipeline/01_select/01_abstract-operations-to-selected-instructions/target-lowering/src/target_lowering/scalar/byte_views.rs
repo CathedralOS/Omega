@@ -1,3 +1,7 @@
+// Lowers byte-sequence length, read, predicate, equality, and subslice
+// operations and resolves byte-view descriptors back to their underlying
+// parameters, literals, owned homes, or subslices.
+
 use super::descriptor_operands::observes_measured_length;
 use super::descriptor_operands::refusal;
 use super::{KnownInteger, KnownScalar};
@@ -69,6 +73,9 @@ pub(crate) fn is_byte_parameter(
         && terminal_semantics::view_descriptor_parameter(parameter, structural_types.declarations())
 }
 
+// A `BorrowedView` stores `(ptr, len)` (16 bytes), a `BoundedView` carries
+// only its base pointer (8 bytes, capacity is static), and a `BoundedOwned`
+// stores an 8-byte live length header followed by `capacity` inline bytes.
 pub(crate) fn byte_view_referent_size(
     parameter: &terminal_psi::StructuralParameterDeclaration,
     structural_types: &StructuralTypeLookup<'_>,
@@ -251,6 +258,9 @@ pub(crate) fn lower_byte_observation_with_lengths(
                 source_value: result.value,
                 source: source.clone(),
                 indices,
+                // `BoundedOwned` places its live length at offset 0 before
+                // inline bytes; `BorrowedView` places `(ptr, len)` so length
+                // sits at byte offset 8.
                 length_byte_offset: if matches!(
                     carrier,
                     terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }

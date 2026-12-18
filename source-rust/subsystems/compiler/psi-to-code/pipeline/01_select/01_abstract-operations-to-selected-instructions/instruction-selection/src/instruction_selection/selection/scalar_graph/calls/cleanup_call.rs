@@ -1,3 +1,5 @@
+// Instruction selection for owned cleanup-action calls emitted on exit edges.
+
 use super::super::{Builder, SelectedInstructionKind};
 use crate::instruction_selection::SelectedInstructionError;
 use legalized_operations::{LegalizedScalarArgument, LegalizedScalarCall};

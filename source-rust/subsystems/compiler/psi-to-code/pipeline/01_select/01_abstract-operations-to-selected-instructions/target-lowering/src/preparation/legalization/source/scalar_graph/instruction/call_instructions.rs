@@ -1,3 +1,5 @@
+// Projects retained direct/indirect calls and normalized foreign calls into legalized scalar instructions, attaching runtime indices, descriptor origins, and native callback arguments.
+
 use super::super::{Error, TargetOperationPlan};
 use crate::preparation::LegalizationError;
 use crate::preparation::legalization::scalar_graph::normalized_foreign::native_callbacks_at;
@@ -58,6 +60,9 @@ pub(crate) fn project_call(
         } => descriptor_origins.clone(),
         _ => Vec::new(),
     };
+    // Reference-typed call results carry their own origin envelopes; fold them into
+    // `descriptor_origins` so downstream aliasing/escape checks see one unified list,
+    // failing closed to `Opaque` when an origin has no concrete storage envelope.
     if let target_operations::TargetCallResult::Structural {
         reference_results, ..
     } = result

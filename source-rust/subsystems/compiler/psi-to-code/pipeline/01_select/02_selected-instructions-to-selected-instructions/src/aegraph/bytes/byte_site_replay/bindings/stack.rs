@@ -1,19 +1,19 @@
-//! Match the outgoing store suffix against each call's parameter order.
-//! Slot IDs and registers are local to this observation.
+// Support for `bindings`: matches outgoing call-argument stack stores and
+// foreign-borrow pointer transports against each call's ABI parameter order.
 use super::super::visits::{field, list};
 use super::Input;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::aegraph::byte_site_replay) struct Pointer {
-    pub(in crate::aegraph::byte_site_replay) place: u64,
-    writer: Writer,
+    pub(in crate::aegraph::byte_site_replay) place: u64, // Transported `PlaceId`
+    writer: Writer,                                      // Origin kind of the pointer value
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Writer {
-    Local(String),
-    Register(String),
-    Incoming(String),
+    Local(String),    // `FrameAddress{slot:Local(Structural{..})}`
+    Register(String), // Entry `StructuralParameter` declaration tail
+    Incoming(String), // Entry `Load64Frame{slot:Incoming{..}}` opcode
 }
 
 impl Pointer {

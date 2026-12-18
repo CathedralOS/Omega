@@ -1,3 +1,8 @@
+// Per-instruction 128-bit packed-SIMD promotion for `vector_promotion`: checks
+// target key/address preconditions and lowers memory-based `Packed*` forms
+// (including NEON deinterleave/interleave, movemask, and `bsl`/`clmul_xor`
+// fusions) into `VECTOR128` register instructions.
+
 use super::*;
 
 pub(super) fn can_promote_packed_keys(

@@ -1,3 +1,5 @@
+// Selects 256-bit (f32x8) and 512-bit (f32x16) packed float operations, targeting AVX-512, AVX2/FMA, or a 128-bit fallback.
+
 use super::super::*;
 use crate::instruction_selection::native_geometry::NativeFunction;
 use crate::instruction_selection::selection::reference_input;
@@ -29,6 +31,8 @@ pub(super) fn is_f32x8_op(kind: &LegalizedScalarInstructionKind) -> bool {
     )
 }
 
+// Allocates a fresh virtual register typed to the constraint row's operand class
+// for the instruction we are about to emit.
 pub(super) fn push_typed_scratch(
     builder: &mut Builder<'_>,
     key: register_model::RegisterConstraintKey,
@@ -712,6 +716,9 @@ fn emit_f32_chunks_128(
                     )?;
                     Ok(dst)
                 };
+            // Without 256-bit vector registers, we lower the horizontal sum as scalar
+            // binary32 loads and a fixed pairwise tree ((l0+l4)+(l1+l5))+((l2+l6)+(l3+l7))
+            // so the reduction order matches the AVX2 vextractf128 + vhaddps sequence.
             let s0 = emit_fadd(lanes[0], lanes[4])?;
             let s1 = emit_fadd(lanes[1], lanes[5])?;
             let s2 = emit_fadd(lanes[2], lanes[6])?;

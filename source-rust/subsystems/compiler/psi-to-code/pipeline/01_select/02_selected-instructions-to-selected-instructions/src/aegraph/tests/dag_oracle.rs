@@ -1,5 +1,5 @@
-//! Independent, bounded reference for the sum of reachable node latencies.
-//! This intentionally ignores scheduling, copies, spills and legality at emission.
+// Bounded exhaustive latency-sum oracle for small `AeGraph` fixtures (<= 32
+// classes, <= 4096 choice products), ignoring scheduling, copies, and spills.
 use super::*;
 
 pub(super) fn optimum(graph: &AeGraph, model: &TargetCostModel, roots: &[EClassId]) -> Option<u32> {

@@ -1,3 +1,5 @@
+// End-to-end instruction execution tests for `AccessLifecycleOperands::Initialize` across root, field-projected, and runtime-indexed inputs.
+
 use super::*;
 use calling_conventions::{CallPlan, CallingPolicy, EntryControl, RegisterSet, ValuePlacement};
 use legalized_operations::{

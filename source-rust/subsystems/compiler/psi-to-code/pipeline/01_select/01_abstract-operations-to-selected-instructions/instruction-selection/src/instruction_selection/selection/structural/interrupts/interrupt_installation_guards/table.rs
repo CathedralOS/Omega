@@ -1,3 +1,6 @@
+// Emits runtime guards verifying x86-64 IDT gate presence, attributes, IST assignment,
+// reassembled 64-bit callback addresses, and ring-0 64-bit GDT code-segment descriptors.
+
 use super::*;
 pub(crate) fn validate_table(
     builder: &mut Builder<'_>,
@@ -71,6 +74,8 @@ pub(crate) fn validate_table(
                 return Err(failure("gate has no selected stack domain"));
             }
         }
+        // Reassemble the 64-bit x86-64 IDT gate target address from its split 16/16/32-bit fields
+        // at gate offsets 0..2, 6..8, and 8..12 and verify it matches the materialized entry address.
         let low = checks.load(builder, checks.anchor, table, offset, 2, access)?;
         let middle = checks.load(builder, checks.anchor, table, offset + 6, 2, access)?;
         let high = checks.load(builder, checks.anchor, table, offset + 8, 4, access)?;
@@ -123,6 +128,8 @@ pub(crate) fn validate_code_selector(
     let last = checks.constant(builder, u64::from(gdt_bytes - 8))?;
     checks.at_most(builder, selector, last)?;
     let descriptor = checks.add(builder, gdt, selector)?;
+    // GDT access byte masked with `0xfc` == `0x98` requires Present=1, DPL=0, S=1, Executable=1
+    // (ignoring Readable/Accessed bits); flags masked with `0x60` == `0x20` requires Long=1, D/B=0.
     let access = checks.load(builder, gdt_place, descriptor, 5, 1, StorageAccess::Backing)?;
     let access_mask = checks.constant(builder, 0xfc)?;
     let access = checks.binary(

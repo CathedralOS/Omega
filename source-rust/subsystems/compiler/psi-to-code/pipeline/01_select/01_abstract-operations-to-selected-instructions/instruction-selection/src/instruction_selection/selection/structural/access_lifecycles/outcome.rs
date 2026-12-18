@@ -1,3 +1,5 @@
+// Emits branchless placement outcome decisions (range, alignment congruence, and supply compatibility) and writes typed rejection payloads.
+
 use super::{
     Builder, ImageHome, LegalizedScalarInstruction, PlaceId, SelectedInstructionKind,
     VirtualRegisterId, fragmented_scalar,
@@ -16,10 +18,10 @@ pub(crate) fn write_word(
 }
 
 pub(crate) struct PlacementDecision {
-    pub(crate) ready: VirtualRegisterId,
-    pub(crate) outcome_tag: VirtualRegisterId,
-    pub(crate) failure_tag: VirtualRegisterId,
-    pub(crate) copy_length: VirtualRegisterId,
+    pub(crate) ready: VirtualRegisterId, // 1 if range, alignment congruence, and supply all hold; 0 otherwise.
+    pub(crate) outcome_tag: VirtualRegisterId, // 0 for Ready, 1 for Rejected (`1 ^ ready`).
+    pub(crate) failure_tag: VirtualRegisterId, // 0 = OutOfRange, 1 = Misaligned, 2 = IncompatibleSupply (meaningful when `ready == 0`).
+    pub(crate) copy_length: VirtualRegisterId, // `image_length` when ready, 0 when rejected so `CopyBytes` is a no-op on failure.
 }
 
 pub(crate) fn decide(
@@ -76,6 +78,9 @@ pub(crate) fn decide(
     let range_and_supply = binary!(SelectedInstructionKind::BitwiseAndI64 => range => supplied)?;
     let ready = binary!(SelectedInstructionKind::BitwiseAndI64 => range_and_supply => aligned)?;
     let outcome_tag = binary!(SelectedInstructionKind::BitwiseXorI64 => one => ready)?;
+    // Encode failure priority branchlessly: `range == 0` -> 0 (OutOfRange);
+    // `range == 1 && supplied == 0` -> 2 (IncompatibleSupply);
+    // `range == 1 && supplied == 1` -> 1 (Misaligned, when `ready == 0`).
     let two = fragmented_scalar::constant(builder, row, owner, 2)?;
     let supply_failure = binary!(SelectedInstructionKind::WrappingSubtractI64 => two => supplied)?;
     let failure_tag = fragmented_scalar::binary(

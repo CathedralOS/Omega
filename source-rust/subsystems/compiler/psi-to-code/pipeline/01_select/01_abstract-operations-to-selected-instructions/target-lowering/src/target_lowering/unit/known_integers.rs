@@ -1,3 +1,5 @@
+// Track dominating integer definitions (`KnownUnitInteger`) and scalar homes inside unit-operation lowering without allowing duplicate value IDs.
+
 use crate::target_lowering::LoweringError;
 use semantic_vocabulary::{BlockId, IntegerType, IntegerValue, OperationId, ScalarType, ValueId};
 use target_operations::{TargetUnitScalarArgumentSource, TargetUnitScalarHomeRequirement};
@@ -13,7 +15,7 @@ pub(crate) enum KnownUnitInteger {
         scalar_type: IntegerType,
         value: IntegerValue,
     },
-    Home(TargetUnitScalarHomeRequirement),
+    Home(TargetUnitScalarHomeRequirement), // Invariant: `home.scalar_type` is always `ScalarType::Integer(_)`.
     BlockParameter {
         block: BlockId,
         value: ValueId,

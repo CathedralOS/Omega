@@ -1,3 +1,6 @@
+// Validates `EstablishZeroedStructural` rows and flattens their zeroed leaves
+// into concrete `(byte_offset, byte_width)` store pairs.
+
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
     case_layout, primitive_geometry, projected_byte_field, runtime_projection, scalar_shape,
 };
@@ -72,8 +75,9 @@ pub(crate) fn storage(
                 }
                 (geometry.length_offset, 8, geometry.elements)
             }
-            // Typed immutable sequences retain real backing in Psi. Native
-            // descriptor initialization still needs its ordinary layout owner.
+            // @Incomplete: Typed immutable sequences retain real backing in
+            // Psi; native descriptor initialization still needs its ordinary
+            // layout owner, so we fail closed here.
             terminal_semantics::ZeroedStructuralLeaf::EmptyView { .. } => return None,
             terminal_semantics::ZeroedStructuralLeaf::CaseField {
                 path,
@@ -166,6 +170,8 @@ fn case_payload_geometry(
     let cases = carrier.shape.sum_cases()?;
     let ordinal = terminal_psi::structural_case_position(cases, case)?;
     let layout = case_layout(carrier.id, declarations)?;
+    // Zero-filling a sum only selects this case when its physical tag selector
+    // is zero.
     if layout.case_selector(ordinal)? != 0 {
         return None;
     }

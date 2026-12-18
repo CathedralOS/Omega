@@ -1,4 +1,4 @@
-//! Whole-function `aegraph` orchestration: block partitioning, lookback, and region dispatch.
+// Orchestrate whole-function `aegraph` optimization: compute per-vreg def/use/barrier tables, partition blocks into maximal pure regions, run optional single-producer lookback folds, and resync virtual-register origin anchors after rewrites.
 
 use super::admission::is_pure_aegraph_inst;
 #[cfg(feature = "dag-profile")]

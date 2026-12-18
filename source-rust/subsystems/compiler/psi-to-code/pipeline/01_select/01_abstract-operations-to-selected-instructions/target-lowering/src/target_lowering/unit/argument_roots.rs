@@ -1,3 +1,5 @@
+// Resolve a structural call argument's root place to its declaration, backing shape, and transport source across parameters, local homes, and block joins.
+
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::structural_layout::parameter_storage_shape;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
@@ -12,7 +14,7 @@ use terminal_psi::StructuralParameterDeclaration;
 
 pub(crate) struct StructuralArgumentRoot {
     pub declaration: StructuralParameterDeclaration,
-    pub backing_shape: ValueShape,
+    pub backing_shape: ValueShape, // Full backing storage shape used to bounds-check projected sub-slices.
     pub source: TargetStructuralArgumentSource,
 }
 

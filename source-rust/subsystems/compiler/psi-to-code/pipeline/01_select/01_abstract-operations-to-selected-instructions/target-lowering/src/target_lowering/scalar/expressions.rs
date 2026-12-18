@@ -1,3 +1,7 @@
+// Defines `KnownScalar`/`KnownInteger` lowering values, scalar ABI shapes and
+// parameter locations, and boolean/integer comparison lowering gated by
+// `allow_scalar_cleanup`.
+
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::control_flow::observations::ScalarValues;
 use abstract_operations::AbstractParameter;
@@ -124,6 +128,9 @@ impl KnownScalar {
     }
 }
 
+// When `allow_scalar_cleanup` is false we preserve explicit runtime nodes
+// instead of folding `!true` or eliminating double negation `!!x`, matching
+// the `TargetScalarCleanup` optimization toggle.
 pub(crate) fn negate_boolean(
     operand_id: ValueId,
     value: KnownScalar,

@@ -1,6 +1,6 @@
-//! Regression test for `SourceCustodyMismatch` at `aggregate_return.rs` when a
-//! `ValueClass::Vector128` value (`Lanes<u16, 8>`) is wrapped in a single-field
-//! `ValueClass::Integer` record and returned in two 8-byte GPRs.
+// Regression test ensuring a `Vector128` value (`Lanes<u16, 8>`) wrapped in a
+// single-field `Integer` record selects into two 8-byte GPR return fragments
+// without triggering `SourceCustodyMismatch` in `aggregate_return.rs`.
 
 use abstract_operations::{AbstractFunction, AbstractFunctionResult, AbstractOperation};
 use calling_conventions::{

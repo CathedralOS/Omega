@@ -1,18 +1,7 @@
-/*
-  Target lowering reads the abstract program through `PsiOptimizationUnit`, which
-  adds control-flow edges, value definitions and uses, and the accepted
-  obligation facts to the plan Stage 02 lowered. `admit_abstract_body` builds that
-  unit once from the verified Stage 02 input (`VerifiedPsiOptimizationInput`) and
-  issues the unoptimized program record (`OptimizedAbstractProgram::unoptimized`)
-  that `lower_native_body` consumes. The receiving native lowerer runs no Psi
-  passes (`wiki/spec/terminal-psi/product.md#optimization-ordering`), so the plan reaches target
-  lowering unchanged.
+// Admits a verified Stage 02 abstract program into `PsiOptimizationUnit`,
+// checks obligation evidence seals, and issues the unoptimized program record
+// consumed by `lower_native_body`.
 
-  Building the unit is also where the Psi artifact's obligation evidence seals
-  are checked: every accepted fact takes its proof fingerprint from a seal that
-  must match the obligation it names, and a seal that names no obligation is
-  refused.
-*/
 mod error {
     use semantic_vocabulary::{MachineId, ObligationId, OperationId};
     use terminal_codec::CodecError;
@@ -176,7 +165,10 @@ fn mix_obligation_coordinate((owner, obligation): ObligationCoordinate) -> u64 {
     state ^ (state >> 31)
 }
 
-/// Builds the optimization unit and carries validated site facts in the plan.
+// Builds the optimization unit once from Stage 02's verified input, validates
+// every obligation evidence seal (refusing mismatched or unattached seals),
+// and issues `OptimizedAbstractProgram::unoptimized` so the receiving native
+// lowerer runs no Psi passes (`wiki/spec/terminal-psi/product.md#optimization-ordering`).
 pub(crate) fn admit_abstract_body(
     input: VerifiedPsiOptimizationInput,
     target: target::NativeTarget,

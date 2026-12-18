@@ -1,3 +1,6 @@
+// Checks whether a structural place is referenced by any instruction,
+// terminator, cleanup call, or established-view transfer in a native function.
+
 use legalized_operations::{
     LegalizedScalarArgument, LegalizedScalarCall, LegalizedScalarInstructionKind,
 };

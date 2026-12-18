@@ -1,3 +1,6 @@
+// Validates projected `StructuralLeafCopy` view copies across ordinary and
+// sum-case paths so `access::view_access` can trust their borrow authority.
+
 use super::*;
 use crate::instruction_selection::selection::aggregate_result_input::home;
 use crate::instruction_selection::selection::primitive_local_input::read_parameter;
@@ -19,6 +22,8 @@ pub(crate) fn projected_view(
     else {
         return None;
     };
+    // Copying a mutable view out of a field requires an affine result so the
+    // exclusive borrow cannot be duplicated.
     if access == A::MutableBorrow && result.multiplicity != M::Affine {
         return None;
     }

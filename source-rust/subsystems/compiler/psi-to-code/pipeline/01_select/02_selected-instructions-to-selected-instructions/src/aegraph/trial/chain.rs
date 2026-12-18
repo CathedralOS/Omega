@@ -1,5 +1,5 @@
-//! A tied copy proposal may shorten a source lifetime. The ordinary graph
-//! checks still own legality, and only the emitted image decides profitability.
+// Detects tied copy-chain proposals in `dag-trial` mode so the emitted image
+// can decide whether shortening a source lifetime pays off.
 use super::{Arc, GraphComparison, Mutex, Observation, SelectedInstruction, Trial};
 use crate::aegraph::SelectedInstructionKind;
 
@@ -35,7 +35,7 @@ pub(super) fn matches(input: &[SelectedInstruction], output: &[SelectedInstructi
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Chains(Vec<(u64, usize, usize, String)>);
+pub(super) struct Chains(Vec<(u64, usize, usize, String)>); // Sorted `(machine, block, start, key)` tuples, capped at 2 regions per first `LIMIT` machines.
 
 impl Chains {
     pub(super) fn consider(&mut self, key: &str) {

@@ -1,5 +1,5 @@
-//! Exhaust the shifted-register family from *source* expressions. The expected
-//! words below have no dependency on the selector, its constraints, or encoder.
+// Exhaustively verify shifted-register products and shifted binary ALU encodings from independent machine-word templates without depending on the selector or encoder.
+
 use super::*;
 use selected_instructions::{
     MachineCallEffect, MachineCleanupEffect, MachineEncodedEffects, MachineTrapBehavior,

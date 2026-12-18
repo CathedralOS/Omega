@@ -1,6 +1,4 @@
-//! Queries available to runtime demand and instruction selection. Keep raw
-//! intervals inside the analysis so consumers cannot reevaluate a comparison
-//! from its inputs and lose a relational or operation-specific decision.
+// Public query surface over `ScopedValueRanges` and `BooleanGuards` for runtime demand and instruction selection.
 
 use super::{
     ClosedScalarType, LegalizedScalarInstruction, LegalizedScalarInstructionKind, OperationId,

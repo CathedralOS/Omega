@@ -1,3 +1,5 @@
+// Unit test verifying that `accepted_types` admits only the exact origin-admitted `ClosedTerminalModule` instance and rejects foreign or symbolic types.
+
 use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, StructuralTypeId};
 use terminal_psi::{StructuralTypeDeclaration, StructuralTypeShape};
 

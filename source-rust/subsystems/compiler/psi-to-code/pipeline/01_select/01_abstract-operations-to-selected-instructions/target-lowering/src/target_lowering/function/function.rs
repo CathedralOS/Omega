@@ -1,3 +1,15 @@
+// Per-function target lowering enters here via `lower_function`. Before
+// handing the function to `control_flow::lower`, we run a fast preflight in
+// `native_boundaries::unsupported_scalar_call` to reject any scalar-bearing
+// boundary call whose settlement does not supply a native or recognized
+// builtin realization. Once that gate clears, `control_flow::lower` lowers the
+// function's blocks, storage homes, and calls into a `TargetFunction`.
+
+// This module only owns per-function preflight and dispatch into control-flow
+// lowering. Plan-wide ABI derivation, settlement roster admission, and
+// parallel fan-out live in `coordination`, while block-level lowering lives in
+// `control_flow`.
+
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;

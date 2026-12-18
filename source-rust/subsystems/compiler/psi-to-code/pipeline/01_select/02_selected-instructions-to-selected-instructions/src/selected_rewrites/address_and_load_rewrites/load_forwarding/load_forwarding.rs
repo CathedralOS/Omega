@@ -1,3 +1,19 @@
+// Stored-load forwarding and redundant-load reuse over selected instructions.
+// `forward_selected_stored_load` delegates legality and dataflow proof to
+// `admission::admit` (reusing a per-function `ForwardingIndex` across
+// candidates and charging every inspected row to `ForwardingWork`). When every
+// incoming path supplies the exact same byte extent from a governing store or
+// identical load with no intervening aliasing write, barrier, or clobber of the
+// carried register, we replace the load with a register copy (`CopyI64`) or
+// zero-extension (`ZeroExtendU8`/`U16`/`U32`), drop its `memory_accesses` row,
+// invalidate selected value ranges for the machine, and seal a
+// `ValidatedStoredLoadForwarding` receipt.
+//
+// Scope boundary: only `ReadPlace` (`Load8`/`16`/`32`/`64`) and
+// `ReadByteSequence` (`Load8Indexed`) loads are eligible. Backing writes,
+// unaccounted memory ops, calls, fences, and unmerged conflicting paths fail
+// closed.
+
 mod admission;
 mod index;
 pub(crate) use index::ForwardingIndex;

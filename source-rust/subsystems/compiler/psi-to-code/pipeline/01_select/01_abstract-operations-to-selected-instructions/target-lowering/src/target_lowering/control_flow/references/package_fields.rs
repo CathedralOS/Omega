@@ -1,3 +1,7 @@
+// Translates a shared reference leaf between its stored schema-witness
+// presentation and its opened package-witness presentation without altering
+// its backing origin.
+
 use super::{
     ReferenceStorage, StructuralAccess, StructuralTypeId, StructuralTypeLookup, StructuralTypeShape,
 };
@@ -5,10 +9,10 @@ use super::{
 /// The two static presentations of a single checked shared reference field.
 #[derive(Clone, Copy)]
 pub(crate) struct OpenedReferenceField {
-    pub(crate) storage_type: StructuralTypeId,
-    opened_type: StructuralTypeId,
-    storage_referent: StructuralTypeId,
-    opened_referent: StructuralTypeId,
+    pub(crate) storage_type: StructuralTypeId, // Shared-reference carrier type stored inside the package record.
+    opened_type: StructuralTypeId, // Shared-reference carrier type exposed after opening.
+    storage_referent: StructuralTypeId, // Schema-side package witness referent.
+    opened_referent: StructuralTypeId, // Opening-side package witness referent (distinct from `storage_referent`).
 }
 
 impl OpenedReferenceField {

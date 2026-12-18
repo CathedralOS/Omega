@@ -1,3 +1,6 @@
+// Emits runtime guards verifying arrival-table vector/frame parity and dedicated IST stack
+// bounds, alignment, root-storage disjointness, and shared acknowledgement control-root slot.
+
 use super::*;
 pub(crate) fn validate_arrivals(
     builder: &mut Builder<'_>,
@@ -138,6 +141,8 @@ pub(crate) fn validate_stacks(
                 )?;
                 checks.require(builder, disjoint)?;
             }
+            // In a 64-bit TSS, IST1..IST7 sit at bytes 36..92; since `ist` is 1..=7,
+            // `task + ist * 8 + 28` lands directly on `IST[ist]`.
             let indexed = checks.address(builder, task, ist, 8)?;
             let top = checks.load(builder, task_place, indexed, 28, 8, StorageAccess::Backing)?;
             checks.aligned(builder, top, requirement.alignment)?;

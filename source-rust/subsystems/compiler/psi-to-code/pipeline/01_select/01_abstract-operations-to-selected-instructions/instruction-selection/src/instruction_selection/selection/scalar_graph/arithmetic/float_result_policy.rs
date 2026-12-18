@@ -1,3 +1,5 @@
+// Instruction selection for trapping and saturating IEEE-754 float result policies.
+
 use super::super::{
     Builder, LegalizedScalarInstructionKind, SelectedInstructionKind, VirtualRegisterId,
 };

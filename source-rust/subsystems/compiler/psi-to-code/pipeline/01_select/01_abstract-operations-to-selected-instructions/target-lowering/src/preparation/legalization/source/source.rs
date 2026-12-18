@@ -1,8 +1,23 @@
-/*
-We project lowered target functions and their instruction/terminator graphs
-into canonical `LegalizedScalarFunction` rosters (`derive_target_function_rosters`)
-for consumption by instruction selection.
-*/
+// Drives source legalization from lowered `TargetOperationPlan` functions into
+// canonical `LegalizedScalarFunction` rosters for instruction selection.
+//
+// `derive_target_function_rosters` builds `NativeGeometries` for every function's
+// structural type catalog, then projects each block's instructions (skipping
+// `CleanupCall` rows, which are materialized on terminator edges rather than block
+// bodies), scalar block parameters, and terminators. When enabled, it runs
+// `invariant_block_parameters::eliminate` on each projected function and collects
+// the resulting scalar substitutions.
+//
+// When `worker_budget::current_workers() > 1` and the plan has at least two
+// functions, we validate `build_geometries()` once on the calling thread before
+// fanning out with `par_iter().map_init(...)` so any custody error surfaces
+// deterministically rather than racing across worker threads. We then sort
+// `invariant_scalar_parameters` by `(machine, parameter)` to keep the roster
+// order independent of parallel completion order.
+//
+// Scope boundary: custody validation across plans lives in `custody`, invariant
+// block-parameter canonicalization lives in `invariant_block_parameters`, and
+// per-instruction projection lives in `scalar_graph`.
 
 use crate::preparation::LegalizationError;
 use legalized_operations::{InvariantScalarParameter, LegalizedScalarFunction};
@@ -17,8 +32,8 @@ type ProjectedFunctionWithScalarSubstitutions =
     (LegalizedScalarFunction, Vec<InvariantScalarParameter>);
 
 pub(crate) struct SourceFunctionRosters {
-    pub scalar_functions: Vec<LegalizedScalarFunction>,
-    pub invariant_scalar_parameters: Vec<InvariantScalarParameter>,
+    pub scalar_functions: Vec<LegalizedScalarFunction>, // One per `TargetFunction`, in the same order as `target.functions`.
+    pub invariant_scalar_parameters: Vec<InvariantScalarParameter>, // Sorted by `(machine, parameter)` for deterministic output across parallel runs.
 }
 
 pub(crate) use custody::validate_source_custody;

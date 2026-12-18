@@ -1,9 +1,10 @@
-/*
-We implement displacement address folding (`address_fold`) for memory
-consumers reading an `AddressOffset` result, and byte-exact stored-load
-forwarding (`load_forwarding`) when reconstructed alias and path facts prove a
-prior store still governs a subsequent read.
-*/
+// Selected-instruction rewrites for memory addressing and loads.
+// `address_fold` folds a preceding `AddressOffset` displacement into a
+// subsequent load, store, or chained `AddressOffset` when the target encoding
+// admits the combined offset. `load_forwarding` replaces a load with a register
+// copy or zero-extension when backward CFG analysis proves a prior store or
+// identical load governs the exact byte extent with no intervening alias or
+// barrier.
 
 pub(crate) use crate::selected_rewrites::rewrites::*;
 

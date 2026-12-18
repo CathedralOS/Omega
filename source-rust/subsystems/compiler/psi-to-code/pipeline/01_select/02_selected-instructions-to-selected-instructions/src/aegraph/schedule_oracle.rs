@@ -1,7 +1,19 @@
-//! Exact schedule comparison for small, pure expression graphs before placement.
-//! The reference runs only in tests and opt-in profiles. It never emits a plan.
-//! Select a producer and its position together, walking from uses to definitions.
-//! Distances count quarter cycles backwards from completion.
+// Exact pre-placement schedule oracle for small pure expression graphs
+// (`<= CLASS_LIMIT` classes, `<= NODE_LIMIT` nodes). We search backward from
+// demanded roots to definitions, selecting each producer's tile and issue
+// position together in quarter-cycle distances while tracking scalar and vector
+// peak register pressure and separating integer-product vs. other throughput
+// budgets. Incomparable suffixes are pruned by Pareto dominance in a flat
+// intrusive `u32` frontier arena keyed by the low bits of the pending bitmask.
+
+// Scope boundary: this oracle runs only in tests and opt-in `dag-profile` runs
+// (`OMEGA_DAG_SCHEDULE_ORACLE=1`). It never emits a production plan, does not
+// model physical execution-port assignment, and propagates `work_limit`
+// exhaustion even when an incumbent exists so it never certifies a partial
+// search as optimal.
+
+// Provenance: independent forward-enumeration verification over all tile
+// assignments and issue orders lives in `schedule_oracle/tests.rs`.
 
 use super::{
     AeGraph, DpExtraction, EClassId, ENode, EmitRows, RegFileClass, TargetCostModel, byte_cost,
@@ -18,17 +30,17 @@ const WORK_LIMIT: usize = 32_768;
 #[derive(Clone, Copy, Debug)]
 struct Tile {
     id: ENodeId,
-    inputs: u16,
-    latency: u32,
-    spacing: u32,
-    integer_product: bool,
-    bytes: u32,
+    inputs: u16,  // Bitmask of topological class positions consumed by this tile.
+    latency: u32, // Result latency in quarter-cycles (`cost.latency * 4`).
+    spacing: u32, // Reciprocal throughput in quarter-cycles (`recip_throughput_q4`).
+    integer_product: bool, // True for `Mul`/`MulImm`/`Madd`, billed to the multiply budget.
+    bytes: u32,   // Encoded byte size (`0` iff external live-in).
 }
 
 struct Problem {
-    choices: Vec<Vec<Tile>>,
-    roots: u16,
-    vectors: u16,
+    choices: Vec<Vec<Tile>>, // Legal tiles per topological class index.
+    roots: u16,              // Bitmask of live-out root classes.
+    vectors: u16,            // Bitmask of classes living in `RegFileClass::Vec128`.
 }
 
 #[derive(Debug)]
@@ -49,14 +61,14 @@ struct Optima {
 struct State {
     // A class already defined in the suffix cannot be redefined or read
     // by an earlier instruction. Each pending class needs one definition.
-    defined: u16,
-    pending: u16,
-    consumer: [u32; CLASS_LIMIT],
-    distance: u32,
-    product_work: u32,
-    other_work: u32,
-    bytes: u32,
-    peak: [u32; 2],
+    defined: u16,                 // Classes already placed in the scheduled suffix.
+    pending: u16, // Classes currently live at the frontier (need a producer or live-in).
+    consumer: [u32; CLASS_LIMIT], // Earliest consumer issue distance (quarter-cycles from exit) per class.
+    distance: u32,                // Current frontier distance from exit in quarter-cycles.
+    product_work: u32,            // Cumulative multiply-unit spacing in quarter-cycles.
+    other_work: u32,              // Cumulative non-multiply spacing in quarter-cycles.
+    bytes: u32,                   // Cumulative encoded bytes in the suffix.
+    peak: [u32; 2], // `[scalar_peak, vector_peak]` live register counts observed so far.
 }
 
 fn indices(mut mask: u16) -> impl Iterator<Item = usize> {

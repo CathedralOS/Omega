@@ -1,3 +1,6 @@
+// Emits the ordinary `Validate` (returning Boolean) and no-normal `Work` helper calls
+// embedded inside `InstallStaticInterrupt`.
+
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
     Builder, LegalizedScalarInstruction, VirtualRegisterId,
@@ -6,8 +9,8 @@ use legalized_operations::LegalizedScalarCall;
 use target_vocabulary::{CallSiteOwner, InstallationCallRole};
 
 struct Invocation<'a> {
-    row: &'a LegalizedScalarInstruction,
-    call: &'a LegalizedScalarCall,
+    row: &'a LegalizedScalarInstruction, // Enclosing `InstallStaticInterrupt` instruction owning the call site.
+    call: &'a LegalizedScalarCall, // Admitted helper call (`Validate` or `Work`) being marshaled.
 }
 impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource
     for Invocation<'_>

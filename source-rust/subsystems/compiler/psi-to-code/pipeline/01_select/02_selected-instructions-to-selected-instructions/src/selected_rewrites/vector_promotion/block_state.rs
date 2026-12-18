@@ -1,9 +1,12 @@
+// Defines the compact dense sets/maps (`VregSet`, `VregMap`, `InstSet`, `InstMap`,
+// `FlatMap`, `FlatSet`) and `BlockCtx` symbolic state used during per-block vector promotion.
+
 use super::*;
 
 #[derive(Clone, Default)]
 pub(super) struct VregSet {
-    words: Vec<u64>,
-    ids: Vec<VirtualRegisterId>,
+    words: Vec<u64>,             // 64-bit membership bitset indexed by `vreg.0 >> 6`.
+    ids: Vec<VirtualRegisterId>, // Insertion-ordered list for deterministic iteration.
 }
 
 impl VregSet {

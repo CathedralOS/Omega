@@ -1,3 +1,6 @@
+// Unit tests for `reference_input` covering storage-view alignment and extent
+// checks, opened package-witness call arguments, and resident access-reference paths.
+
 use operation_operands::access_references::{AccessReferenceBacking, ResidentReferenceBacking};
 use semantic_vocabulary::{
     IntegerSign, IntegerType, ObligationId, PlaceId, ScalarType, StructuralDomainId,

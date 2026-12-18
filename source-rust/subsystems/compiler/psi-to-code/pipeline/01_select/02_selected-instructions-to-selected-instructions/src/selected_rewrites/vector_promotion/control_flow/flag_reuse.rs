@@ -1,11 +1,6 @@
-/*
-  Flag reuse and duplicate-compare elimination for `if_convert`.
-
-  Folds `MaterializeBoolean*` / boolean `SelectI64` + `CompareI64Zero` /
-  `CompareI64Immediate(0|1)` + `SelectI64` / `ConditionalBranch*` sharing live
-  NZCV flags, elides duplicate consecutive compares with identical live operands,
-  and cleans up any instructions left dead by folding.
-*/
+// Flag reuse and duplicate-compare elimination for `control_flow`: folds
+// redundant boolean re-compares onto live or re-sunk NZCV flags and removes
+// duplicate or off-by-one compares left dead after folding.
 
 use super::if_convert::merge_provenance_data;
 use super::strength_reduce::{
@@ -110,6 +105,8 @@ fn bump_vreg_def(defs: &mut Vec<u8>, vreg: VirtualRegisterId) {
     defs[idx] = defs[idx].saturating_add(1);
 }
 
+// Fail closed on out-of-range vreg IDs so unindexed registers are never treated
+// as single-def or dead.
 #[inline]
 fn vreg_use_count(uses: &[usize], vreg: VirtualRegisterId) -> usize {
     uses.get(vreg.0 as usize).copied().unwrap_or(usize::MAX)
@@ -199,9 +196,9 @@ use selected_instructions::scratch::{StampMap, StampSet};
 
 #[derive(Clone, Copy)]
 struct SavedBoolCompare {
-    cmp_idx: usize,
-    cmp: LiveCompare,
-    cond: SelectI64Condition,
+    cmp_idx: usize, // block index of the original compare instruction to re-sink if flags were clobbered
+    cmp: LiveCompare, // operand snapshot used to verify those operands were not redefined
+    cond: SelectI64Condition, // condition that was materialized into the tracked boolean vreg
 }
 
 fn materialize_boolean_for_cond(cond: SelectI64Condition) -> Option<SelectedInstructionKind> {

@@ -1,3 +1,7 @@
+// Validates reference establishment (`EstablishReference`, `UpgradeMutability`,
+// `EstablishAccessReference`, `BorrowAt`), referent projections, borrowed call
+// arguments, and uniform scalar-reference codecs.
+
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
     PointerSlot, projected_scalar_codec_at, reference_formation_geometry_at, reference_projection,
     scalar_storage_type,
@@ -11,20 +15,20 @@ use terminal_psi::{
 use terminal_semantics::descriptor_results::{descriptor_value_access, is_descriptor};
 
 pub(crate) struct ReferenceAddress {
-    pub(crate) place: PlaceId,
-    pub(crate) byte_offset: u32,
-    pub(crate) load_pointer: bool,
-    pub(crate) load_codec: bool,
-    pub(crate) codec: Option<runtime_abi::ScalarStorageCodec>,
-    pub(crate) storage: Option<terminal_psi::ReferenceStorageView>,
-    pub(crate) pointer_slots: Vec<PointerSlot>,
-    pub(crate) indices: Vec<legalized_operations::LegalizedRuntimeIndexOperand>,
+    pub(crate) place: PlaceId, // Root place holding the backing storage or source reference.
+    pub(crate) byte_offset: u32, // Static byte offset from the final dereferenced base.
+    pub(crate) load_pointer: bool, // True when the base address must be loaded from storage (e.g., referent or resident backing).
+    pub(crate) load_codec: bool, // True when a runtime scalar codec must be loaded alongside `load_pointer`.
+    pub(crate) codec: Option<runtime_abi::ScalarStorageCodec>, // Static scalar codec when known without loading a runtime descriptor.
+    pub(crate) storage: Option<terminal_psi::ReferenceStorageView>, // Explicit storage-view recast, if any.
+    pub(crate) pointer_slots: Vec<PointerSlot>, // Intermediate pointer dereferences before reaching `byte_offset`.
+    pub(crate) indices: Vec<legalized_operations::LegalizedRuntimeIndexOperand>, // Runtime array indices consumed along the path.
 }
 
 pub(crate) struct SourceAccess {
-    pub structural_type: StructuralTypeId,
-    pub multiplicity: StructuralMultiplicity,
-    pub access: StructuralAccess,
+    pub structural_type: StructuralTypeId, // Declared root structural type of the place.
+    pub multiplicity: StructuralMultiplicity, // Multiplicity of the place (linear, affine, or unrestricted).
+    pub access: StructuralAccess, // Effective borrow or ownership authority (unwrapped for descriptor values).
 }
 
 pub(crate) fn source_access(
@@ -405,6 +409,8 @@ pub(crate) fn establishment(
     };
     load_pointer |= borrowed_scalar_source(function, source.place).is_some();
     load_pointer |= placed.is_some_and(|backing| backing.resident_source().is_some());
+    // Without an explicit storage view, dereferencing a pointer to a scalar
+    // requires loading the runtime codec from the source descriptor.
     let load_codec = storage.is_none() && semantic_scalar.is_some() && load_pointer;
     let codec = match storage {
         Some(storage) => storage
@@ -751,11 +757,11 @@ pub(crate) fn borrowed_argument(
 }
 
 pub(crate) struct BorrowedReferenceAddress {
-    pub(crate) opened_package: bool,
-    pub(crate) pointer_slots: Vec<PointerSlot>,
-    pub(crate) indices: Vec<legalized_operations::LegalizedRuntimeIndexOperand>,
-    pub(crate) referent_offset: u32,
-    pub(crate) scalar_descriptor: bool,
+    pub(crate) opened_package: bool, // True when the call opens an opaque package witness at offset 0.
+    pub(crate) pointer_slots: Vec<PointerSlot>, // Intermediate pointer dereferences along the argument path.
+    pub(crate) indices: Vec<legalized_operations::LegalizedRuntimeIndexOperand>, // Runtime array indices consumed along the path.
+    pub(crate) referent_offset: u32, // Static byte offset into the final referent.
+    pub(crate) scalar_descriptor: bool, // True when the referent is carried as a 16-byte scalar descriptor.
 }
 
 #[cfg(test)]

@@ -1,3 +1,5 @@
+// Lowers byte-sequence writes, indexed 1/4/8-byte reads, length queries, byte-predicate scans, and equality comparisons.
+
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
@@ -188,6 +190,8 @@ pub(crate) fn byte_observation(
                 )?;
                 return Ok(output);
             }
+            // BoundedOwned stores length at offset 0 (`[len][bytes]`), while borrowed
+            // descriptors store length at offset 8 (`[ptr][len]`).
             let expected = if matches!(
                 carrier,
                 terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
@@ -430,6 +434,8 @@ pub(crate) fn charge_backing_roots(
     Ok(())
 }
 
+// Owned bounded byte sequences begin with an 8-byte length header, whereas
+// borrowed byte views point directly at byte 0 of their payload.
 pub(crate) fn unsliced_payload_offset(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     place: PlaceId,

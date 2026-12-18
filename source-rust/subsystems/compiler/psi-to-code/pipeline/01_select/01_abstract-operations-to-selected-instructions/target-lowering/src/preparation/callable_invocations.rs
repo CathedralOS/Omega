@@ -1,21 +1,24 @@
+// Computes per-entry reachable callable invocations over an optimized unit and
+// seals them into `NativeExecutionFacts` bound to the exact target identity.
+
 use super::NativeCallableBindings;
 use target_operations::TargetOperationPlan;
 use terminal_semantics::callable_values::CallableValueProgram;
 
-/// The actual optimized-unit query result prepared before retained selection.
-/// Its private association prevents a result from another graph, entry or
-/// work schedule from being attached to this target's instruction plan.
+// The actual optimized-unit query result prepared before retained selection.
+// Its private association prevents a result from another graph, entry or
+// work schedule from being attached to this target's instruction plan.
 #[derive(Debug)]
 pub struct PreparedCallableInvocations {
     psi: terminal_psi::TerminalPsiIdentity,
     optimization_unit: optimization_core::OptimizationUnitIdentity,
     work_schedule: semantic_vocabulary::WorkScheduleIdentity,
     entry: semantic_vocabulary::MachineId,
-    invocations: std::sync::Arc<terminal_semantics::callable_values::ReachableCallableInvocations>,
+    invocations: std::sync::Arc<terminal_semantics::callable_values::ReachableCallableInvocations>, // Reachable invocations starting from `entry`.
     entry_invocations: Vec<(
         semantic_vocabulary::MachineId,
         std::sync::Arc<terminal_semantics::callable_values::ReachableCallableInvocations>,
-    )>,
+    )>, // Separate fixed-point summaries for each activated callback, interrupt, or selected-body root so whole-program unions never widen an independent entry's inputs.
 }
 
 impl PreparedCallableInvocations {

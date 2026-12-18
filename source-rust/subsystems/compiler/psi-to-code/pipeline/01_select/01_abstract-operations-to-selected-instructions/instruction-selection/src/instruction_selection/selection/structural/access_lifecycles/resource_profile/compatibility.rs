@@ -1,3 +1,5 @@
+// Emits runtime compatibility and base-congruence checks matching a `ValidatedPlacement` against a validated `ResourceProfile`.
+
 use super::*;
 use access_admission::ValidatedPlacement;
 use access_vocabulary::AtomicPermissions;
@@ -13,6 +15,8 @@ macro_rules! bin {
 
 pub(in super::super) mod run;
 
+// Scratch slots `48..COMPATIBILITY_SCRATCH_BYTES` (each 8 bytes), stacked
+// directly above `VALIDATION_SCRATCH_BYTES` (0..48) in the same scratch buffer.
 pub(in super::super) const COMPATIBILITY_SCRATCH_BYTES: u32 = 200;
 const COMPATIBLE: u32 = 48;
 const MODULUS: u32 = 56;
@@ -35,10 +39,10 @@ const INNER_CANDIDATE: u32 = 184;
 const RUN_END: u32 = 192;
 
 pub(in super::super) struct Compatibility {
-    pub(in super::super) well_formed: VirtualRegisterId,
-    pub(in super::super) compatible: VirtualRegisterId,
-    pub(in super::super) modulus: VirtualRegisterId,
-    pub(in super::super) residue: VirtualRegisterId,
+    pub(in super::super) well_formed: VirtualRegisterId, // 1 if the runtime profile passed `validate_layout`, else 0 (caller traps on 0).
+    pub(in super::super) compatible: VirtualRegisterId, // 1 if all placement fields/regions are covered and congruences agree.
+    pub(in super::super) modulus: VirtualRegisterId, // Required power-of-two base alignment modulus.
+    pub(in super::super) residue: VirtualRegisterId, // Required `base % modulus` residue (`(-offset) mod modulus`).
 }
 
 fn intersect(
@@ -402,6 +406,10 @@ fn effective_alignment(
     emission.read_scratch(builder, ALIGNMENT)
 }
 
+// Merge `(base + offset) % alignment == 0` into the running `(MODULUS, RESIDUE)`
+// congruence. Because every alignment is a power of two, two congruences are
+// compatible iff their residues agree modulo `min(old_mod, new_mod)`, and the
+// tighter modulus/residue wins.
 fn combine_alignment(
     emission: Emission<'_>,
     builder: &mut Builder<'_>,
@@ -440,6 +448,10 @@ enum CoverageDemand<'a> {
     Repeated(&'a access_admission::FieldRegion),
 }
 
+// Advance `COVERED` across adjacent matching regions up to `target_end`.
+// Regions in a runtime profile are not required to be sorted, so we run
+// `count` outer passes over all `count` regions; each pass extends `COVERED`
+// by at least one region until either `target_end` is reached or a gap stalls.
 fn extend_coverage(
     emission: Emission<'_>,
     builder: &mut Builder<'_>,

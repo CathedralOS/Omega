@@ -1,3 +1,7 @@
+// Resolves aggregate parameter homes, call-result and return placements,
+// structural-case fields, and block-parameter transport geometry during
+// instruction selection.
+
 use crate::instruction_selection::selection::place_declaration::{
     arrivals, declares_block_parameter,
 };
@@ -50,9 +54,9 @@ pub(crate) fn parameter_homes(
         eligible.sort_unstable_by_key(|&(place, _)| place);
     }
     struct HomeTracker<'a> {
-        eligible: &'a [(PlaceId, usize)],
-        required: Vec<bool>,
-        remaining_unmarked: usize,
+        eligible: &'a [(PlaceId, usize)], // Sorted by `PlaceId` for binary search; maps place -> dense parameter index.
+        required: Vec<bool>,              // Indexed by dense parameter position.
+        remaining_unmarked: usize, // Early-exit counter so we stop scanning blocks once every eligible parameter needs a home.
     }
     impl HomeTracker<'_> {
         #[inline]
@@ -1270,9 +1274,9 @@ pub(crate) fn block_parameter_shape(
 
 pub(crate) struct BlockParameterProjection {
     pub(crate) transport: selected_instructions::SelectedStructuralTransport,
-    pub(crate) pointer_slots: Vec<PointerSlot>,
-    pub(crate) indices: Vec<legalized_operations::LegalizedRuntimeIndexOperand>,
-    pub(crate) base_byte_offset: Option<selected_instructions::VirtualRegisterId>,
+    pub(crate) pointer_slots: Vec<PointerSlot>, // Intermediate reference hops to dereference before the final transport.
+    pub(crate) indices: Vec<legalized_operations::LegalizedRuntimeIndexOperand>, // Runtime element indices along the projection path.
+    pub(crate) base_byte_offset: Option<selected_instructions::VirtualRegisterId>, // Dynamic byte offset from a view home, if any.
 }
 
 pub(crate) fn block_parameter_transport(

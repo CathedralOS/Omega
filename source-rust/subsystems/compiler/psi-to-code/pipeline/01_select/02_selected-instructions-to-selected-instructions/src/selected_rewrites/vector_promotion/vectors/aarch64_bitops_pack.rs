@@ -1,3 +1,7 @@
+// Bitwise packed-vector peephole folding for `vector_promotion`: collapses
+// single-use XOR/AND blend trees into `PackedBitSelectI16x8Reg` (`bsl`) and
+// inverted-mask ANDs into `PackedBitAndNotI16x8Reg` (`bic`).
+
 use super::cleanup::make_operands;
 use super::*;
 use selected_instructions::scratch::StampMap;

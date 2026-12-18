@@ -1,3 +1,7 @@
+// Support module for `call_inlining`: drives bottom-up Tarjan-SCC inlining
+// (`inline_with_policy`), builds the validated `InlineEnv` constraint bundle,
+// and normalizes baseline SIMD leaf wrappers (`normalize_baseline_simd`).
+
 use super::{
     CallSitePosition, EdgeCopyRows, InlineEnv, InlineOutcome, call_target_at,
     cancel_float_bit_roundtrips, fold_branchless_float_minmax_diamonds, fold_edge_transfer_chains,

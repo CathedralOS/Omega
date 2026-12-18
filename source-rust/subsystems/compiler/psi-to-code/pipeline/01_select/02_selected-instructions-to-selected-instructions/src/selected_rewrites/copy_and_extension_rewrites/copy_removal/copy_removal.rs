@@ -1,3 +1,11 @@
+// We remove a redundant same-block `CopyI64` instruction whose output virtual
+// register is used only later in the same block without intervening writes to
+// the input's shared home. `admission::admit` validates legality and budgets
+// the scan via `copy_scan`; `admission::apply` rewrites those uses to the copy's
+// input, shifts `boundary_settlements`, drops the copy and its output register,
+// and redensifies all remaining virtual register IDs. We then invalidate
+// selected value ranges for the modified machine and seal `ValidatedCopyRemoval`.
+
 pub(crate) mod admission;
 pub(crate) fn remove_selected_copy(
     source: &impl ValidatedSelectedAnalysis,

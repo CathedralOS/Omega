@@ -1,3 +1,6 @@
+// Validates `EstablishByteSequenceConcatenation` rows and resolves bounded
+// owned byte-sequence result and parameter types.
+
 use crate::instruction_selection::selection::aggregate_result_input::call_result;
 use crate::instruction_selection::selection::place_declaration::declares_operation_result;
 
@@ -119,6 +122,8 @@ pub(crate) fn capacity(
             }
         }
     }
+    // Verify that the 8-byte length header plus the byte payload capacity fits
+    // in `u32` before returning the payload capacity.
     u32::try_from(capacity).ok()?.checked_add(8)?;
     u32::try_from(capacity).ok()
 }

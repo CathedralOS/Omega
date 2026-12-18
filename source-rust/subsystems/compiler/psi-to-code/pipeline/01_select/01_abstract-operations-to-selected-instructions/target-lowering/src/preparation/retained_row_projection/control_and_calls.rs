@@ -1,4 +1,4 @@
-//! Retained instruction, interrupt, terminator, storage-contract, and call projection tests.
+// Retained-row projection and custody-audit tests for instruction metadata, static interrupts, terminators, function storage contracts, and calls.
 
 use super::*;
 

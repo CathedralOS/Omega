@@ -1,3 +1,5 @@
+// Validates an `AtomicAccess` row's custody, logical scalar type, and natural-alignment geometry, returning its `AtomicForm`, cell geometry, and closed logical type.
+
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
     PrimitiveAccessGeometry, atomic_cell_geometry, runtime_indices_match,
 };
@@ -88,6 +90,8 @@ pub(crate) fn form(
     {
         return None;
     }
+    // Both the static base offset and every runtime array stride must be
+    // multiples of the atomic width so indexed cells stay naturally aligned.
     let geometry = atomic_cell_geometry(root, &location.path, logical_type, source.geometry())?;
     (geometry.byte_offset == *field_byte_offset
         && geometry.byte_size == u32::from(form.width.bytes())
@@ -97,5 +101,5 @@ pub(crate) fn form(
             .elements
             .iter()
             .all(|element| element.stride % geometry.byte_size == 0))
-        .then_some((form, geometry, closed_logical))
+    .then_some((form, geometry, closed_logical))
 }

@@ -1,20 +1,5 @@
-/*
-  Arena-backed acyclic e-graph (`AeGraph`) for pure basic-block expression DAGs.
-
-  Design:
-  - Dense `Vec`-indexed storage (`EClassId(u32)`, `ENodeId(u32)`) with zero
-    `HashMap`/`BTreeMap` usage so everything stays flat in L1 cache and respects
-    the dense-ID map ratchet.
-  - Hash-consing uses a small open-addressed `Vec<u32>` table keyed by canonical
-    `ENode` (commutative operands sorted by canonical `EClassId`).
-  - Union-find (`parent: Vec<u32>`) merges equivalent e-classes while keeping the
-    e-class DAG strictly acyclic: `union_acyclic` checks reachability before
-    merging and always points the higher-rank / newer class to the canonical
-    representative, never introducing a cycle into child edges.
-  - Each e-class carries optional known constant (`Option<u64>`) and Stage-03
-    `ProvedValueRanges` interval (`Option<ValueRange>`), narrowed via interval
-    intersection on merge.
-*/
+// Flat-arena acyclic e-graph (`AeGraph`) with open-addressed hash-consing,
+// acyclicity-preserving union-find, and sound interval propagation for `aegraph`.
 
 use operation_evidence::value_ranges::ValueRange;
 use selected_instructions::{SelectI64Condition, ShiftDirection, ShiftedAluOp, VirtualRegisterId};
@@ -1143,6 +1128,8 @@ pub(crate) struct AeGraph {
     value_range: Vec<Option<ValueRange>>,
     /// Open-addressed hash-cons table from canonical `ENode` to `ENodeId`.
     hashcons: FlatHashCons,
+    /// True when `rebuild` left two distinct classes carrying the same canonical
+    /// expression so each owner keeps its own checked-arithmetic obligations.
     has_shared_actions: bool,
     /// Reusable generation-stamped visited markers for acyclicity DFS.
     reach_marks: Vec<u32>,

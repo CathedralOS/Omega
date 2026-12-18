@@ -1,3 +1,5 @@
+// Block terminator lowering, successor edge transport, and branch-suffix fusion planning (`BranchPlan`).
+
 use super::super::arithmetic::scoped_ranges::{BooleanGuard, BooleanGuards};
 use super::super::{
     Builder, IntegerSign, LegalizedScalarInstructionKind, RegisterConstraintKey, SelectedBlockId,
@@ -1419,12 +1421,12 @@ pub(crate) fn branch_suffix_start(
 /// neither instruction selection nor provenance emission repeats the proof.
 #[derive(Default)]
 pub(crate) struct BranchPlan<'a> {
-    pub(crate) start: usize,
-    pub(crate) materialized_compare: Option<usize>,
-    base: Option<semantic_vocabulary::ValueId>,
-    inverted: bool,
-    comparison: Option<&'a legalized_operations::LegalizedScalarInstruction>,
-    guards: Vec<&'a legalized_operations::LegalizedScalarInstruction>,
+    pub(crate) start: usize, // First instruction index absorbed into the branch suffix; `block.instructions.len()` if none.
+    pub(crate) materialized_compare: Option<usize>, // Last live `Compare(LessOrEqual)` before `start` whose flags can still be reused.
+    base: Option<semantic_vocabulary::ValueId>, // Underlying Boolean value tested after stripping `guards`.
+    inverted: bool, // Accumulated polarity flip from absorbed `BooleanNot` / `BooleanGuard` rows.
+    comparison: Option<&'a legalized_operations::LegalizedScalarInstruction>, // Fused integer or float comparison at `start`, if any.
+    guards: Vec<&'a legalized_operations::LegalizedScalarInstruction>, // Absorbed `BooleanNot` / `BooleanGuard` rows in source order.
 }
 
 #[cfg(test)]

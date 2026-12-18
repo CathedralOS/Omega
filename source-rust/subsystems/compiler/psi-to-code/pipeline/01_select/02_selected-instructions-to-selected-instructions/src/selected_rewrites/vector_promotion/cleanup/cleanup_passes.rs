@@ -1,3 +1,5 @@
+// Specialized post-promotion peephole and CFG cleanup passes (packed register fusion, compare-zero branch fusion, x86 TBL splitting, split store-to-load forwarding, constant-branch folding, redundant extension elimination, and AArch64 128-bit frame-transfer pairing) re-exported through `cleanup.rs`.
+
 use super::cleanup::*;
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};

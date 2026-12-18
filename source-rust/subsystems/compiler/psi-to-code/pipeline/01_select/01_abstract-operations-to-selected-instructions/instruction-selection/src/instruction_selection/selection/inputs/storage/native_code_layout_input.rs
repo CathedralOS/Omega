@@ -1,3 +1,6 @@
+// Validates that `EstablishNativeCodeLayout` targets the fixed 24-byte packed
+// layout (`u64` address followed by a 16-byte shared `ElementView<(address, u64)>`).
+
 use crate::instruction_selection::structural_inputs::structural_reference_input as geometry;
 use calling_conventions::ValueShape;
 use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
@@ -25,6 +28,9 @@ pub(crate) fn valid(
     else {
         return false;
     };
+    // Confirm the descriptor record is exactly 24 bytes (8-byte entry address
+    // at offset 0 plus 16-byte view descriptor at offset 8) with no erased or
+    // authored-storage fields so emission can write fixed offsets.
     if fields.len() != 2
         || fields
             .iter()

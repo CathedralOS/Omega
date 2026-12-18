@@ -1,3 +1,6 @@
+// Zeroed structural local (`EstablishZeroedStructural`) lowering: elides deferred or overwritten-before-read
+// locals, coalesces contiguous leaf stores into wide vector/scalar chunks, and falls back to `whole_home`.
+
 use super::super::{Builder, LegalizedScalarInstruction, SelectedMemoryAccessRole};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::local_storage;

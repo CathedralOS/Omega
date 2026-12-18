@@ -1,3 +1,6 @@
+// Shared instruction, virtual-register, and memory-access builder used by
+// edge-transfer emitters (`addresses`, `descriptors`, `scalar_references`).
+
 use super::VirtualRegisterId;
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::constraints::store_registers;
@@ -11,17 +14,17 @@ use selected_instructions::{
 use semantic_vocabulary::{EdgeId, PlaceId};
 
 pub(crate) struct Emission<'state> {
-    pub(crate) function: usize,
+    pub(crate) function: usize, // Function index for error attribution.
     pub(crate) registers: &'state mut Vec<VirtualRegister>,
     pub(crate) memory: &'state mut Vec<SelectedMemoryAccess>,
     pub(crate) instructions: &'state mut Vec<SelectedInstruction>,
-    pub(crate) next_instruction: &'state mut usize,
-    pub(crate) edge: EdgeId,
+    pub(crate) next_instruction: &'state mut usize, // Monotonic instruction ID counter shared across the bridge block.
+    pub(crate) edge: EdgeId, // Psi edge stamped onto emitted provenance and memory accesses.
     pub(crate) environment: &'state register_environment::ValidatedTargetRegisterEnvironment,
     pub(crate) constraints: &'state SelectedSelectionConstraints,
     pub(crate) catalog: &'state PreparedRegisterConstraintCatalog,
     pub(crate) allow_vector128_copy: bool,
-    pub(crate) allow_vector512_copy: bool,
+    pub(crate) allow_vector512_copy: bool, // True only when the function already admitted ZMM loads and has structural bindings.
 }
 
 impl Emission<'_> {
@@ -69,6 +72,8 @@ impl Emission<'_> {
                 .try_into()
                 .map_err(|_| invalid(function))?,
         );
+        // Keep the common <= 3 input operand list on the stack to avoid a per-
+        // instruction heap allocation in the hot edge-copy loop.
         let instruction = if inputs.len() <= 3 {
             let mut inline_operands = [output; 4];
             inline_operands[..inputs.len()].copy_from_slice(inputs);

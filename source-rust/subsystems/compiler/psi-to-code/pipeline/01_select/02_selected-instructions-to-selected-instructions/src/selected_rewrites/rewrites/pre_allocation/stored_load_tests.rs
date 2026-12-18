@@ -1,3 +1,6 @@
+// Tests work-budget scaling and strict `ProgressMeasure` descent for pre-allocation
+// stored-load forwarding candidates.
+
 use super::*;
 use crate::selected_rewrites::call_inlining::tests::caller_and_callee;
 use register_environment::baseline_target_register_environment;

@@ -1,4 +1,4 @@
-//! Retained direct byte access, view input, reference selector, and numeric replay projection tests.
+// Retained-row projection and custody-audit tests for direct byte access, view inputs, reference selectors, and qualified numeric executions.
 
 use super::*;
 

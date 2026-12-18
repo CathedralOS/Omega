@@ -1,5 +1,5 @@
-//! Translate audited rows to closed Lean terms. The scalar correspondence
-//! check independently validates the opcode, flag effects and proof tokens.
+// Translates audited scalar word-arithmetic regions into closed Lean 4 `WordKernel.Preserves`
+// proof obligations for `copy_kernel::Batch`.
 use super::{Row, literal_word, rows};
 use std::fmt::Write;
 

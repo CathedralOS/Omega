@@ -1,3 +1,15 @@
+// Entry point for the `PreAllocation` selected-instruction optimization phase. We project
+// the caller's `OptimizationSelections` to `PreAllocation`, resolve the active
+// `PreAllocationPolicy` from `PRE_ALLOCATION_RULE_CATALOG` (`catalog.rs`), and hand
+// custody to `execution::execute_pre_allocation_optimizations`, which iterates a
+// deterministic `CandidateFrontier` until every remaining site is declined under the
+// function's latest revision.
+
+// Each committed rewrite must strictly decrease `ProgressMeasure` (`progress_measure.rs`)
+// and pass incremental liveness, live-range, and allocation-legality reanalysis before
+// advancing the run. `model.rs` holds the transformation enum, step records, custody
+// receipts, and error surface consumed by the stage driver.
+
 pub(crate) mod catalog;
 pub(crate) mod execution;
 pub(crate) mod model;

@@ -1,12 +1,13 @@
-//! Bind the two selected incoming copies to the exact Psi parameter.
+// Support for `bindings::image`: binds the two selected incoming copies of a
+// joined index parameter (fallback constant vs. widened byte) to its Psi block.
 use super::{Input, IntegerValue, OperationKind, TerminalMachine, ValueId, definition};
 
 pub(super) struct Join {
-    comparison: [ValueId; 3],
-    constant: ValueId,
-    fallback: u32,
-    byte: ValueId,
-    widened: ValueId,
+    comparison: [ValueId; 3], // `[width, base, condition]` guarding the byte arm
+    constant: ValueId,        // Fallback signed constant ValueId in Psi
+    fallback: u32,            // Expected fallback literal value
+    byte: ValueId,            // Pre-widened byte-read ValueId
+    widened: ValueId,         // Widened byte ValueId arriving on the other edge
 }
 
 impl Input {

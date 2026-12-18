@@ -1,3 +1,7 @@
+// Support module for `call_inlining`: partitions call-site provenance between
+// the first inlined entry instruction and cloned tail exits, rejecting sites
+// whose work settles unclaimed provenance.
+
 use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
 use selected_instructions::{
     SelectedInstruction, SelectedInstructionProvenance, SelectedInstructionProvenanceData,
@@ -5,8 +9,8 @@ use selected_instructions::{
 use semantic_vocabulary::{EdgeId, OperationId};
 
 pub(super) struct SplitCallProvenance {
-    pub(super) entry: Option<SelectedInstructionProvenance>,
-    pub(super) tail_exit_work: Vec<WorkSettlement>,
+    pub(super) entry: Option<SelectedInstructionProvenance>, // Attached to the first inlined entry instruction when non-empty.
+    pub(super) tail_exit_work: Vec<WorkSettlement>, // Return-edge work moved onto each cloned tail exit.
 }
 
 /// Partition call-site provenance for inlining.

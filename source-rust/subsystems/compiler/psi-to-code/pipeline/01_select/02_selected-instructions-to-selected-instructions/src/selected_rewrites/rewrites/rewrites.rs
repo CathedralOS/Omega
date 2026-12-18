@@ -1,11 +1,14 @@
-/*
-We coordinate the selected-CFG rewrite catalog (`catalog`), shared condition-flag
-reachability (`condition_state`), stack-slot and projected place-storage
-tracking (`place_storage`), instruction-window hazard checks (`window_hazards`),
-and the joint pre-allocation fixed-point loop (`pre_allocation`). Individual
-rewrite families live in sibling modules and are re-exported here so callers and
-tests share one stage-rewrite namespace.
-*/
+// We coordinate the selected-CFG rewrite catalog (`catalog`), shared condition-flag
+// reachability (`condition_state`), stack-slot and projected place-storage tracking
+// (`place_storage`), instruction-window hazard checks (`window_hazards`), and the joint
+// pre-allocation fixed-point loop (`pre_allocation`). Individual rewrite families live in
+// sibling modules and are re-exported here so callers and tests share one stage-rewrite
+// namespace.
+
+// Shared rewrite helpers live here alongside the re-exports: `required_stage_phase`
+// enforces phase-scoped catalog membership, `invalidate_selected_value_ranges` drops stale
+// Stage-05 value ranges only for mutated machines, and `belongs_to_normalized_foreign_call`
+// protects foreign-call transport and scalar-argument producers that Stage 09 validates.
 
 macro_rules! declared_kind_matchers {
     ($name:ident) => {

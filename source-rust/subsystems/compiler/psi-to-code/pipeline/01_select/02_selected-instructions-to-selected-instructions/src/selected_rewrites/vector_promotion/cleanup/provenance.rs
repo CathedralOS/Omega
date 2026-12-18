@@ -1,3 +1,7 @@
+// Batched provenance merging for `vector_promotion` rewrites, keeping transfer
+// order and newest-source duplicates intact while coalescing older duplicate
+// operations and saturating work settlements.
+
 use super::SelectedInstructionProvenance;
 
 pub(in super::super) fn merge_provenance_into(

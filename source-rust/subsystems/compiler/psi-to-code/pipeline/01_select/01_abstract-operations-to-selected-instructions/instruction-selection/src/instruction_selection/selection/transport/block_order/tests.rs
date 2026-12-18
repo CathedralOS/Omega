@@ -1,3 +1,5 @@
+// Exhaustive small-graph equivalence and CSR validation tests for `block_order`.
+
 use super::ordered_blocks;
 
 fn original_order(outgoing: &[Vec<usize>], entry: usize) -> Option<Vec<usize>> {

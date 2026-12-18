@@ -1,3 +1,5 @@
+// Lowers activation claim establishment, release, split, and merge operations into stack-backed local slots.
+
 use super::super::{
     Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedInstructionKind,
     SelectedMemoryAccessRole, memory, provenance, transport_register,
@@ -19,6 +21,8 @@ pub(crate) fn emit(
         return emit_division(builder, row);
     }
     if let LegalizedScalarInstructionKind::ReleaseActivationClaim { source, .. } = &row.kind {
+        // Release has no runtime deallocation (the backing lives in the frame slot),
+        // so we emit a zero materialization solely to anchor the row's provenance and work.
         let anchor = transport_register(builder, source.place, 0)?;
         let mut origin = provenance(row);
         origin.work = row.work.clone();
@@ -55,6 +59,7 @@ pub(crate) fn emit(
     {
         return Err(invalid());
     }
+    // Slot layout: [sum layout, padded to 8 bytes] [8-byte backing length] [bound-byte payload].
     let bound_bytes = u32::try_from(*bound).map_err(|_| invalid())?;
     let backing_offset = layout
         .shape
@@ -214,6 +219,8 @@ fn emit_division(
     let parent_length = transport_register(builder, result.place, 3)?;
     builder.emit_load64(0, claim, parent_pointer, provenance(row))?;
     builder.emit_load64(8, claim, parent_length, provenance(row))?;
+    // Split populates both output claim fields with the parent descriptor; merge
+    // populates only the single combined claim field.
     let fields = if matches!(
         row.kind,
         LegalizedScalarInstructionKind::SplitActivationClaim { .. }

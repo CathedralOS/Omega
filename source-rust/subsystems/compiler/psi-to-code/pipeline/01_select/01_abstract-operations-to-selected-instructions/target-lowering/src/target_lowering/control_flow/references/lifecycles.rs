@@ -1,4 +1,6 @@
-//! Descriptor release, discard, window extraction, subtree relocation, and function-entry setup.
+// Handles reference-descriptor release, owned-root discard, window
+// descriptor/storage lookup, subtree relocation, and function-entry parameter
+// seeding.
 
 use super::*;
 

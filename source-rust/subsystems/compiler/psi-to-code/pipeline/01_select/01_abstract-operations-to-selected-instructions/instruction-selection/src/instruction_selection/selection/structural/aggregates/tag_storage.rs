@@ -1,5 +1,5 @@
-//! A case tag occupies exactly the bytes the layout admits. Hosted targets
-//! load power-of-two widths directly and assemble other widths little-endian.
+// Case-tag byte-chunking and little-endian load/mask helpers for 1..=8 byte sum discriminants.
+
 use super::super::{
     Builder, IntegerValue, PlaceId, SelectedInstructionError, SelectedInstructionKind as Kind,
     SelectedInstructionProvenance, VirtualRegisterId, displaced_memory_pointer, invalid,
@@ -9,6 +9,8 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 use legalized_operations::LegalizedRuntimeIndexOperand;
 use selected_instructions::SelectedMemoryAccessOrigin;
 
+// Greedily splits a 1..=8 byte tag width into the largest power-of-two loads/stores (e.g., 6 -> 4 + 2)
+// so non-power-of-two tags never read or write past the layout's exact tag extent.
 pub(crate) fn chunks(
     width: u32,
 ) -> Result<impl Iterator<Item = (u32, u32)>, SelectedInstructionError> {
@@ -30,12 +32,12 @@ pub(crate) fn chunks(
 }
 
 pub(crate) struct TagRead<'a> {
-    pub place: PlaceId,
-    pub offset: u32,
-    pub width: u32,
-    pub indices: &'a [LegalizedRuntimeIndexOperand],
-    pub origin: SelectedMemoryAccessOrigin,
-    pub provenance: SelectedInstructionProvenance,
+    pub place: PlaceId,                              // Sum place owning the tag bytes.
+    pub offset: u32,                                 // Byte offset of the tag within `place`.
+    pub width: u32, // Exact tag width in bytes (must be in `1..=8`).
+    pub indices: &'a [LegalizedRuntimeIndexOperand], // Runtime array indices carried into memory-footprint tracking.
+    pub origin: SelectedMemoryAccessOrigin, // Instruction or terminator origin for memory-access records.
+    pub provenance: SelectedInstructionProvenance, // Provenance attached to emitted loads and bit-assembly ops.
 }
 
 impl TagRead<'_> {

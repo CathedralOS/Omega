@@ -1,3 +1,7 @@
+// Traces descriptor copies, subslices, field stores, calls, and block-parameter
+// joins backward to resolve backing storage origins for scalar foreign exports
+// and returned-view memory accesses.
+
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::reference_input::{establishment, root_type};
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
@@ -19,15 +23,15 @@ struct SourceGeometry<'a, 'b> {
             Vec<terminal_psi::StructuralPathSegment>,
         ),
         semantic_vocabulary::StructuralTypeId,
-    )>,
+    )>, // Sorted cache of `(root, prefix) -> selected` to avoid repeating prefix projections.
     instructions_by_op: Vec<(
         OperationId,
         &'a legalized_operations::LegalizedScalarInstruction,
-    )>,
+    )>, // Sorted by `OperationId` for O(log N) producer lookup.
     stores_by_place: Vec<(
         PlaceId,
         &'a legalized_operations::LegalizedScalarInstruction,
-    )>,
+    )>, // Sorted by destination `PlaceId` for contiguous partition-point scans in `stored_sources`.
 }
 
 impl<'a, 'b> SourceGeometry<'a, 'b> {
@@ -77,13 +81,13 @@ impl<'a, 'b> SourceGeometry<'a, 'b> {
 
 #[derive(Default)]
 struct OriginInventory {
-    coordinates: Vec<terminal_psi::StructuralArgument>,
-    dependencies: Vec<(u32, u32, bool)>,
-    active: Vec<u32>,
-    origins: Vec<u32>,
-    storage_origins: Vec<u32>,
-    unknown_storage: Vec<u32>,
-    scalar_widths: Vec<(u32, u32)>,
+    coordinates: Vec<terminal_psi::StructuralArgument>, // Deduplicated by `same_descriptor_coordinate`; index is the dense node ID.
+    dependencies: Vec<(u32, u32, bool)>, // `(parent, child, is_scalar_width_edge)`; width edges terminate scalar-origin DFS.
+    active: Vec<u32>,                    // DFS recursion stack of currently open node IDs.
+    origins: Vec<u32>, // Nodes that reached a valid provenance endpoint (concrete or returned).
+    storage_origins: Vec<u32>, // Nodes backed by concrete local/parameter storage.
+    unknown_storage: Vec<u32>, // Nodes whose returned origin lacks an exact backing width or coordinate.
+    scalar_widths: Vec<(u32, u32)>, // `(node, byte_width)` pairs for references with a statically known scalar codec.
 }
 
 impl OriginInventory {
@@ -195,8 +199,8 @@ impl OriginInventory {
 }
 
 pub(crate) enum ScalarStorageOrigin {
-    Width(u32),
-    Source(terminal_psi::StructuralArgument),
+    Width(u32), // Statically known backing byte width from a canonical scalar codec.
+    Source(terminal_psi::StructuralArgument), // Concrete backing storage coordinate to inspect further.
 }
 
 pub(crate) fn scalar_storage_origins(

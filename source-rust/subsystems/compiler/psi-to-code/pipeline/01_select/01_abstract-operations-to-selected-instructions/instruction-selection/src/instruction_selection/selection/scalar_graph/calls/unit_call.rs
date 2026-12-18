@@ -1,3 +1,5 @@
+// Instruction selection for unit- and aggregate-returning direct calls and post-call aggregate result capture.
+
 use super::super::{
     Builder, LegalizedScalarInstructionKind, SelectedInstructionKind,
     SelectedInstructionProvenance, ValueLocation,

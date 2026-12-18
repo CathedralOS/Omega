@@ -1,6 +1,5 @@
-//! Bind a whole group of forwarded arguments to the callee's first
-//! comparison. Nested calls inherit the outer operation and may reuse
-//! formal positions, so an isolated matching copy is insufficient.
+// Binds an entire group of forwarded inlined arguments to the callee's entry unsigned
+// threshold comparison so nested calls reusing formal slots cannot match an isolated copy.
 use super::super::super::{retained, sealed, visits::X86_ARGUMENTS};
 use super::{Arguments, Input};
 use semantic_vocabulary::{
@@ -10,22 +9,22 @@ use terminal_psi::execution::callable_reach::CallableInvocationTarget;
 use terminal_psi::{OperationKind, TerminalMachine, Terminator};
 
 struct Receiver {
-    slot: usize,
-    formal: u64,
-    actual: u64,
-    kind: String,
-    parameter: Option<usize>,
+    slot: usize,              // Callee parameter position in 0..X86_ARGUMENTS.len().
+    formal: u64,              // Callee formal parameter `ValueId`.
+    actual: u64,              // Caller actual argument `ValueId`.
+    kind: String,             // Compact `ScalarType` debug string (whitespace stripped).
+    parameter: Option<usize>, // Caller `EntryParameter` index, or None for the computed compared slot.
 }
 
 pub(super) struct Group {
-    pub(super) caller: u64,
-    target: u64,
-    operation: u64,
-    threshold: u16,
-    compared: usize,
-    receivers: Vec<Receiver>,
-    pub(super) visits: usize,
-    pub(super) attempts: usize,
+    pub(super) caller: u64,     // Caller machine ID.
+    target: u64,                // Inlined callee machine ID.
+    operation: u64,             // Outer Psi invocation operation ID tagging the copies and guard.
+    threshold: u16, // `limit + 1` from callee's `limit < word` lowered as `word >= threshold`.
+    compared: usize, // Callee parameter slot tested by the entry `CompareI64Immediate`.
+    receivers: Vec<Receiver>, // Ordered receiver copies immediately preceding the guard comparison.
+    pub(super) visits: usize, // Snapshots where this group matched cleanly.
+    pub(super) attempts: usize, // Total caller snapshots inspected; must equal `visits` if callee omitted.
 }
 
 // The entry tests an unsigned scalar against a constant before any

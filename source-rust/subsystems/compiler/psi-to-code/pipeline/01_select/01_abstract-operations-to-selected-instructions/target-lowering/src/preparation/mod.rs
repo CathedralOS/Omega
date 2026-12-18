@@ -1,26 +1,23 @@
 #![forbid(unsafe_code)]
 
-/*
-We finish native stage 04 by preparing the execution plan that instruction
-selection consumes. `prepare_execution_plan` joins the lowered target
-operations with the optimized program's accepted obligations and ownership
-facts, the admitted boundary origins and interrupt installations, and the
-sealed module. Native stage 05 receives that `PreparedExecutionPlan`.
-
-The same crate holds the plan validator. `verify_execution_plan` checks the
-published plan's seal, header, callable facts, publication, closed types,
-ABIs, installations, boundary origins, and target-to-source operation
-correspondence, then re-derives the legalized functions from the target
-operations and compares them row for row. Ordinary compilation never calls it;
-it runs on an explicit validator request and in tests.
-*/
-
-/*
-- `legalization/legalization.rs` coordinates preparation and validation.
-- `legalization/instruction.rs` and `legalization/control.rs` prepare the plan from retained target rows.
-- `legalization/source.rs` and `legalization/scalar_graph.rs` hold retained row projectors and boundary checks.
-- `installed_interrupts.rs` and `interrupt_installation.rs` join the target program to its admitted interrupt installations.
-*/
+// Finishes native stage 04 by preparing the `PreparedExecutionPlan` that instruction
+// selection consumes. `prepare_execution_plan` joins lowered target operations with
+// the optimized program's accepted obligations and ownership facts, admitted boundary
+// origins, interrupt installations, and the sealed module.
+//
+// Module layout:
+// - `legalization/legalization.rs` coordinates plan preparation and validation.
+// - `legalization/instruction.rs` and `legalization/control.rs` project retained target rows.
+// - `legalization/source/source.rs` and `legalization/scalar_graph/mod.rs` own function
+//   roster derivation, invariant block-parameter elimination, and boundary custody checks.
+// - `installed_interrupts.rs` and `interrupt_installation.rs` join the target program
+//   to its admitted interrupt installations.
+// - `native_geometry.rs` caches closed scalar types and per-catalog structural layouts.
+//
+// Scope boundary: `verify_execution_plan` lives here as the trust-boundary validator
+// (checking seal, header, callable facts, publication, closed types, ABIs, installations,
+// boundary origins, and row-for-row re-derived legalized functions), but ordinary
+// compilation never invokes it—it runs only on explicit validator requests and in tests.
 
 pub(crate) mod native_geometry;
 pub(crate) use legalized_operations::structural_inputs;

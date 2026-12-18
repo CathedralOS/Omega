@@ -1,6 +1,6 @@
-//! Close retained calls against the sealed main inventory. Each selected
-//! snapshot must independently exhaust it. Visit and output audits check
-//! the actual register declarations and writers against those contracts.
+// Support for `byte_site_replay`: closes every retained direct, provider, and
+// foreign call in both input and output snapshots against the sealed `main`
+// callable-reach inventory and Psi types.
 #[path = "retained/borrows.rs"]
 mod borrows;
 pub(super) use borrows::{Borrows, check_copy_interval};
@@ -23,11 +23,11 @@ use terminal_psi::execution::callable_reach::{CallableInvocationTarget, ReachedC
 
 #[derive(Default)]
 pub(super) struct Audit {
-    calls: Vec<Call>,
-    providers: Vec<((usize, u64, u32), u64, u64)>,
-    formals: Vec<Abi>,
-    foreign: Vec<Foreign>,
-    final_sites: Vec<((usize, u64), String)>,
+    calls: Vec<Call>, // `DAGCONTRACT1` and `DAGFOREIGN1` records
+    providers: Vec<((usize, u64, u32), u64, u64)>, // `((serial, caller, insn), boundary, target)`
+    formals: Vec<Abi>, // `DAGABI1` formal scalar/placement tables
+    foreign: Vec<Foreign>, // Decoded `NormalizedForeignCall` operand streams
+    final_sites: Vec<((usize, u64), String)>, // Active `DAGFUNC1` site rosters awaiting `DAGABI1`
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -38,7 +38,7 @@ struct Scalar {
 }
 
 struct Abi {
-    key: (usize, u64),
+    key: (usize, u64), // `(serial, machine)`
     parameters: Vec<Scalar>,
     placements: String,
 }
@@ -47,21 +47,21 @@ struct Call {
     caller: u64,
     instruction: u32,
     site: String,
-    origin: String,
-    target: Option<u64>,
+    origin: String, // `"authored"`, `"provider:<id>"`, or `NormalizedForeignCall{..}`
+    target: Option<u64>, // `None` for opaque foreign calls
     arguments: Vec<Scalar>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct Foreign {
     result: Option<(u64, String)>,
-    pointers: Vec<(usize, super::bindings::Pointer)>,
+    pointers: Vec<(usize, super::bindings::Pointer)>, // `(operand_index, exported_pointer)`
     serial: usize,
     caller: u64,
     instruction: u32,
     operation: u64,
     opcode: String,
-    arguments: Vec<(usize, u64, String)>,
+    arguments: Vec<(usize, u64, String)>, // `(operand_index, value_id, scalar_type)`
 }
 
 fn scalar(source: &str, placement: &str) -> Scalar {

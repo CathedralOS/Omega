@@ -1,3 +1,6 @@
+// Unit tests for packed bitwise blend (`bsl`) and bit-clear (`bic`) peephole
+// folding in `vectors/aarch64_bitops_pack.rs`, plus bit-level identity checks.
+
 use super::*;
 use SelectedInstructionKind as K;
 

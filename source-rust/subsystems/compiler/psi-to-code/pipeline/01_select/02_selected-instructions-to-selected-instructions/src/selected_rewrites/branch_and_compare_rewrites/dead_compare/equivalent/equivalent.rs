@@ -1,3 +1,10 @@
+// Value-equivalent compare removal. `remove_equivalent_compare` delegates to
+// `dead_compare::admission::remove_compare` with `admission::admit`, which
+// proves that every reaching flag producer compares the same 64-bit left/right
+// values (either the same untouched virtual registers or matching materialized
+// literals across `CompareI64`, `CompareI64Immediate`, and `CompareI64Zero`)
+// and seals a `ValidatedEquivalentCompare` receipt.
+
 pub(crate) mod admission;
 pub(crate) fn remove_equivalent_compare(
     source: &impl ValidatedSelectedAnalysis,

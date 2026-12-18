@@ -1,4 +1,7 @@
-//! Trusted, ordinary, fixed-array-view, and access-reference descriptor establishment.
+// Lowers trusted (`BorrowAt`, `UpgradeMutability`), ordinary
+// (`EstablishReference`), fixed-array-view (`ElementViewFixedArray`), and
+// access-view (`EstablishAccessReference`) descriptor establishment into
+// `LiveDefinitions` and `TargetUnitOperation`s.
 
 use super::*;
 

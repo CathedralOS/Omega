@@ -1,3 +1,6 @@
+// Support module for `load_forwarding`: performs backward CFG reachability,
+// alias/barrier interference checks, block-parameter merging, and copy/zero-extend
+// lowering for an individual load candidate.
 use super::{ForwardingIndex, work::ForwardingWork};
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
@@ -20,22 +23,22 @@ use crate::selected_rewrites::rewrites::place_storage::{
 use crate::selected_rewrites::rewrites::window_hazards::{UnrosteredReach, unrostered_reach};
 
 pub(crate) struct Admission<'source> {
-    pub block_index: usize,
-    pub load_index: usize,
-    pub load_id: SelectedInstructionId,
-    pub provenance: SelectedInstructionProvenance,
-    pub value: VirtualRegisterId,
-    pub output: VirtualRegisterId,
-    pub load_access: usize,
-    pub copy: &'source RegisterInstructionConstraint,
-    pub kind: SelectedInstructionKind,
+    pub block_index: usize, // Block containing the load being forwarded.
+    pub load_index: usize,  // Instruction index of the load within `block_index`.
+    pub load_id: SelectedInstructionId, // Original instruction ID preserved on the replacement copy.
+    pub provenance: SelectedInstructionProvenance, // Provenance copied verbatim onto the replacement.
+    pub value: VirtualRegisterId, // Register carrying the forwarded stored or previously loaded value.
+    pub output: VirtualRegisterId, // Destination register originally defined by the load.
+    pub load_access: usize, // Index into `function.memory_accesses` removed when forwarding commits.
+    pub copy: &'source RegisterInstructionConstraint, // Target register constraint for the integer copy/extend.
+    pub kind: SelectedInstructionKind, // `CopyI64` or `ZeroExtendU{8,16,32}` matching the load width.
 }
 
 struct Forwarded {
-    place: PlaceId,
-    byte_offset: u32,
-    byte_count: u32,
-    sequence_index: Option<semantic_vocabulary::ValueId>,
+    place: PlaceId,   // Structural place being read by the candidate load.
+    byte_offset: u32, // Base byte offset (folded with constant subscript when resolved).
+    byte_count: u32,  // Exact load width in bytes (1, 2, 4, or 8).
+    sequence_index: Option<semantic_vocabulary::ValueId>, // Dynamic byte-sequence index when not constant-folded.
 }
 
 impl Forwarded {
@@ -1003,9 +1006,9 @@ fn merged_parameter(
 
 #[derive(Default)]
 struct CandidateAccesses<'function> {
-    single: Option<&'function SelectedMemoryAccess>,
-    has_row: bool,
-    interfered: bool,
+    single: Option<&'function SelectedMemoryAccess>, // Populated only when the instruction owns exactly one access row.
+    has_row: bool, // True if the instruction appears in `function.memory_accesses` at all.
+    interfered: bool, // True if any of the instruction's access rows may alias `Forwarded`.
 }
 
 fn candidate_accesses<'function>(

@@ -1,3 +1,7 @@
+// Merges incoming `ReferenceStorageMap`s across predecessor CFG edges, unioning
+// candidate `ReferenceRoot` origins while rejecting carrier or referent type
+// mismatches.
+
 use super::*;
 
 pub(crate) fn merge_arrivals(

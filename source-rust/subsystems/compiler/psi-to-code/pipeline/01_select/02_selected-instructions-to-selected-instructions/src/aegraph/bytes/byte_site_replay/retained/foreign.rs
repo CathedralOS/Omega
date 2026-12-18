@@ -1,5 +1,5 @@
-//! Match each foreign argument slot to the declared boundary order.
-//! Only direct exports of borrowed scalar parameters are admitted here.
+// Matches foreign boundary argument slots to declared Psi order for
+// `byte_site_replay`, admitting only direct exports of borrowed scalar parameters.
 use super::{Call, Foreign, list, whole_place};
 use semantic_vocabulary::ScalarType;
 use terminal_psi::execution::callable_reach::CallableInvocation;
@@ -9,10 +9,10 @@ use terminal_psi::{
 };
 
 pub(super) struct Export {
-    slot: usize,
-    place: u64,
-    ordinal: usize,
-    view: u32,
+    slot: usize,    // Declared boundary parameter slot index.
+    place: u64,     // Whole Psi place ID for the borrowed scalar parameter.
+    ordinal: usize, // Position in `machine.structural_parameters`.
+    view: u32,      // Target ABI register view ID carrying the indirect pointer.
 }
 
 impl Foreign {

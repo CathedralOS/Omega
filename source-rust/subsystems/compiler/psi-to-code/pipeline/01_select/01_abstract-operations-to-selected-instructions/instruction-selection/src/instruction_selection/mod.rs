@@ -1,4 +1,16 @@
-//! Select each function against the bound plan and target register constraints.
+// Entry point for the `instruction_selection` module: we pair target register
+// constraints (`register_constraints`) with per-function lowering and validation
+// (`selection`) to turn a `BoundExecutionPlan` into a `SelectedInstructionPlan`.
+//
+// `register_constraints` scans live incoming parameters and pins them to the
+// fixed machine registers required by their calling convention or hardware
+// entry. `selection` then lowers every legalized function against those
+// constraints and validates the resulting selected instructions before handing
+// them downstream to register allocation.
+
+// Scope boundary: this module consumes legalized operations and their stored
+// calling-convention plans; it does not recompute ABI layouts or allocate
+// physical registers.
 
 macro_rules! failed_display {
     ($type:ty, $message:literal) => {

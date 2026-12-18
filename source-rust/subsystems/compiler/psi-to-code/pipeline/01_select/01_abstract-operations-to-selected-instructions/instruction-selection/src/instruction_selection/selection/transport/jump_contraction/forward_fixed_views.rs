@@ -20,6 +20,8 @@ use selected_instructions::{
     terminator_instruction, terminator_successors,
 };
 
+// Bounds how far we extend a fixed ABI register's live range so forwarding does
+// not increase register pressure across long straight-line blocks.
 const MAX_FORWARD_WINDOW: usize = 16;
 
 fn views_overlap(
@@ -83,9 +85,9 @@ const FLAG_HAS_EXTRA_FIXED_VIEWS: u8 = 1 << 3;
 
 #[derive(Clone, Copy)]
 struct SingleFixedUse {
-    block: u32,
-    inst: u32,
-    view: RegisterViewId,
+    block: u32,           // Block index of the sole fixed-view use (`NONE_INDEX` if none).
+    inst: u32,            // Instruction index within `block`.
+    view: RegisterViewId, // Required fixed physical register view at that use.
 }
 
 impl SingleFixedUse {
@@ -105,8 +107,8 @@ impl SingleFixedUse {
 }
 
 struct VregFixedViewTable {
-    first: Vec<Option<RegisterViewId>>,
-    extra: Vec<(u32, RegisterViewId)>,
+    first: Vec<Option<RegisterViewId>>, // Fast inline slot for the first fixed view seen per vreg.
+    extra: Vec<(u32, RegisterViewId)>, // Overflow `(vreg_id, view)` pairs, sorted and deduped in `finish`.
 }
 
 impl VregFixedViewTable {
@@ -437,24 +439,24 @@ fn forward_fixed_views_inner(
 
     #[derive(Clone, Copy)]
     struct FixedSource {
-        reg: VirtualRegisterId,
-        fixed_view: RegisterViewId,
+        reg: VirtualRegisterId,     // Live vreg pinned to `fixed_view`.
+        fixed_view: RegisterViewId, // Physical ABI register view holding `reg`.
     }
 
     #[derive(Clone, Copy)]
     struct FixedAlias {
-        copy_reg: VirtualRegisterId,
-        source_reg: VirtualRegisterId,
-        fixed_view: RegisterViewId,
-        copy_inst_idx: u32,
+        copy_reg: VirtualRegisterId, // Unpinned copy produced from `source_reg`.
+        source_reg: VirtualRegisterId, // Original fixed-view vreg still live in `fixed_view`.
+        fixed_view: RegisterViewId,  // Physical view that must remain unclobbered until forwarding.
+        copy_inst_idx: u32, // Instruction index of `copy_reg = Copy(source_reg)` (candidate dead copy).
     }
 
     struct Rewrite {
-        block_idx: u32,
-        inst_idx: u32,
-        old_src: VirtualRegisterId,
-        new_src: VirtualRegisterId,
-        copy_inst_idx: u32,
+        block_idx: u32,             // Block containing the argument/return copy to rewrite.
+        inst_idx: u32,              // Instruction index of the rewritten copy.
+        old_src: VirtualRegisterId, // Previous unpinned alias operand.
+        new_src: VirtualRegisterId, // Forwarded fixed-view source operand.
+        copy_inst_idx: u32, // Defining copy of `old_src`, eligible for removal if uses drop to 0.
     }
 
     let mut rewrites: Vec<Rewrite> = Vec::new();

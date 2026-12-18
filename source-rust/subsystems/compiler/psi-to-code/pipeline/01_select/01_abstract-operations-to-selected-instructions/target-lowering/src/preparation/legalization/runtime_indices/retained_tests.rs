@@ -1,3 +1,6 @@
+// Unit tests verifying that `retained_operands` resolves matching obligation
+// facts and rejects mismatched machines, owners, or obligations.
+
 use super::retained_operands;
 use optimization_unit::{AcceptedObligationFact, PsiProvenance};
 use semantic_vocabulary::{MachineId, ObligationId, OperationId, ValueId};

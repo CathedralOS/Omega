@@ -1,3 +1,5 @@
+// Lowers `AtomicAccess` operations into target-constrained atomic instructions, including 128-bit compare-exchange via paired 64-bit limbs and single-attempt outcome establishment.
+
 use super::super::structural::runtime_address::{
     Written, cross_references, footprint_at_origin, scale,
 };
@@ -29,6 +31,8 @@ pub(crate) fn emit(
     };
     let (form, geometry, scalar_type) =
         super::atomic_form::form(source, row).ok_or(SelectedInstructionError::custody())?;
+    // On x86-64, 128-bit CAS requires `cmpxchg16b` (`x86_wide_compare_exchange`),
+    // which is gated by the deployment feature set rather than baseline x86-64.
     if form.width == selected_instructions::AtomicWidth::Bits128
         && builder.environment.target().architecture == target::Architecture::X86_64
         && !builder.x86_wide_compare_exchange
@@ -83,6 +87,9 @@ pub(crate) fn emit(
             },
         ),
     )?;
+    // 128-bit wide integers live in stack slots rather than single GPRs, so we
+    // unpack expected/replacement into low/high 64-bit halves and spill the
+    // observed pair back to the result's wide slot.
     if form.width == selected_instructions::AtomicWidth::Bits128 {
         let result = row.result.ok_or(SelectedInstructionError::custody())?;
         let semantic_vocabulary::ClosedScalarType::Integer(integer) = scalar_type else {

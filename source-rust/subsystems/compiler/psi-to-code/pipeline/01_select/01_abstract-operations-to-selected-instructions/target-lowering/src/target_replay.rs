@@ -1,6 +1,4 @@
-//! Freeze the inputs to an explicitly requested target correspondence audit.
-//! The emitted facts and the archive receive the same fresh origin. A retained
-//! object can only use the archive issued with its own publication.
+// Freeze the exact target-lowering inputs, `TargetOperationPlan`, and sealed `PreparedExecutionPlan` under a fresh audit token for explicitly requested correspondence replay.
 
 use legalized_operations::PreparedExecutionPlan;
 use optimization_unit::OptimizedAbstractProgram;
@@ -15,7 +13,7 @@ pub struct RetainedTargetOperations(Arc<TargetOperationsForReplay>);
 
 #[derive(Debug)]
 pub struct TargetOperationsForReplay {
-    publication: SemanticEmissionFacts,
+    publication: SemanticEmissionFacts, // Carries the fresh audit token paired with this archive.
     optimized: OptimizedAbstractProgram,
     lowering: AdmittedLoweringFacts,
     installation: Option<AdmittedProviderInstallation>,

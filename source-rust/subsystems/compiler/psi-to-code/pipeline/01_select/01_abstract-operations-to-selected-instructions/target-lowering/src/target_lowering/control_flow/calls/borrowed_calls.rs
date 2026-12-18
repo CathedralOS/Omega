@@ -1,3 +1,5 @@
+// Lowers borrowed structural, storage-projected, address-join window, and byte/element-view call arguments into `TargetStructuralArgument` records.
+
 use super::LiveDefinitions;
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::function_signature::PreparedFunctionSignature;
@@ -528,6 +530,8 @@ pub(crate) fn byte_argument(
             types,
         );
     }
+    // Bounded byte views carry only an 8-byte pointer because their length is static;
+    // general borrowed byte and element views carry a 16-byte `(pointer, length)` descriptor.
     let carrier_size = match types.get(declaration.structural_type).map(|row| &row.shape) {
         Some(terminal_psi::StructuralTypeShape::ByteSequence(
             terminal_psi::ByteSequenceCarrier::BoundedView { .. },

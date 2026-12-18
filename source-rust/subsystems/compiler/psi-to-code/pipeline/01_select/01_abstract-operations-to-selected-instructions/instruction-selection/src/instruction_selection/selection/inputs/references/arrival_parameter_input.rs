@@ -1,3 +1,6 @@
+// Resolves function and non-entry block structural parameter declarations and
+// validates which arrival parameters may act as store destinations.
+
 use semantic_vocabulary::{PlaceId, StructuralPlaceKind};
 use terminal_psi::{StructuralAccess, StructuralParameterDeclaration};
 
@@ -55,6 +58,8 @@ pub(crate) fn parameter<'input>(
     if parameters.next().is_some() {
         return None;
     }
+    // Require a unique `structural_places` entry whose `Parameter` or non-entry
+    // `BlockParameter` position matches the declared parameter slot.
     let matches = match declaration.kind {
         StructuralPlaceKind::Parameter { position } => {
             position == parameter.position

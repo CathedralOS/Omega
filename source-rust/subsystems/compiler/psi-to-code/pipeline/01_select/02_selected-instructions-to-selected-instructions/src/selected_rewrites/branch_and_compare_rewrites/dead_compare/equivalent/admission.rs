@@ -1,3 +1,6 @@
+// Support module for `dead_compare::equivalent`: specializes
+// `admit_shadowed_compare` to match reaching compares whose operands agree by
+// register identity or materialized 64-bit constant value.
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instructions::{
     SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
@@ -15,8 +18,8 @@ use crate::selected_rewrites::rewrites::condition_state::{
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CompareRight {
-    Register(VirtualRegisterId),
-    Literal(u64),
+    Register(VirtualRegisterId), // Right-hand operand of `CompareI64`.
+    Literal(u64), // Immediate bits of `CompareI64Immediate` or `0` for `CompareI64Zero`.
 }
 
 fn compare_sides_with_operands(

@@ -1,3 +1,7 @@
+// Validates owned structural value inputs and builds or publishes
+// `TargetStructuralHomeRequirement` layouts (`Aggregate` or `Sum`) for
+// operation results and owned block parameters.
+
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::structural_layout::structural_sum_layout;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;

@@ -1,14 +1,24 @@
-//! Compare selected loop bodies when a nested call to a retained leaf
-//! disappears. The caller's tags identify the outer site only. Require
-//! the same ordered branch graph and a bijection on computation operands.
+// Structural isomorphism verifier for inlined loop bodies when a nested call to a retained
+// leaf machine disappears. We snapshot each function's selected CFG (`Graph`)—stripping
+// interior `CopyI64` noise into edge `Moves` (`transfers`) and boundary `Transfers`—then
+// locate the unique inlined copy of the leaf's loop inside the caller for both the visit
+// snapshot and the published snapshot. A match requires an ordered branch-graph bijection,
+// a bijection on all computation operands (`Mapping`), single-entry control flow into the
+// loop header, matching initial scalar setups (`entry`), matching structural pointer places
+// (`places`), and matching loop-carried edge moves (`transfers`). We also verify standalone
+// scalar literal argument copies (`check_literal`).
+//
+// Scope boundary: caller tags identify only the outer invocation site, so we never rely on
+// tag equality alone to claim equivalence; unused frame-address offsets are normalized to
+// their byte offset with no credit for the base register or unused destination.
 #[path = "expansions/entry.rs"]
 mod entry;
 #[path = "expansions/places.rs"]
 mod places;
 pub(in crate::aegraph::byte_site_replay) use places::Place;
 pub(in crate::aegraph::byte_site_replay) struct Setup {
-    pub(in crate::aegraph::byte_site_replay) scalars: Vec<Initial>,
-    pub(in crate::aegraph::byte_site_replay) places: Vec<Place>,
+    pub(in crate::aegraph::byte_site_replay) scalars: Vec<Initial>, // Expected initial scalar literal setups.
+    pub(in crate::aegraph::byte_site_replay) places: Vec<Place>, // Expected structural pointer arguments.
 }
 pub(in crate::aegraph::byte_site_replay) use entry::Initial;
 #[path = "expansions/transfers.rs"]
@@ -19,27 +29,27 @@ use transfers::Moves;
 #[derive(Default)]
 pub(in crate::aegraph::byte_site_replay) struct Audit(Vec<Snapshot>);
 struct Snapshot {
-    literals: Vec<LiteralCopy>,
-    serial: usize,
-    machine: u64,
-    graph: Graph,
+    literals: Vec<LiteralCopy>, // Reachable local literal-to-parameter copies in this snapshot.
+    serial: usize,              // `DAGPASS2` snapshot serial (distinguishes visit vs published).
+    machine: u64,               // Machine ID for this snapshot.
+    graph: Graph,               // Stripped CFG and register metadata used for loop isomorphism.
 }
 struct Graph {
-    pointers: Vec<Option<places::Pointer>>,
-    formals: Vec<bool>,
-    private: Vec<bool>,
-    entry: usize,
-    registers: Vec<String>,
-    blocks: Vec<Block>,
+    pointers: Vec<Option<places::Pointer>>, // Per-register pointer provenance parsed by `places`.
+    formals: Vec<bool>, // True for uniquely defined ABI `EntryParameter` registers.
+    private: Vec<bool>, // True for single-def, single-use, non-edge-written registers.
+    entry: usize,       // Entry block index from `Input::flow`.
+    registers: Vec<String>, // Canonical `class~kind~value~definition` per register.
+    blocks: Vec<Block>, // CFG blocks in layout order.
 }
-// Retain only the boundary moves needed to check scalar result delivery.
-// Interior copies are checked separately against the edge assignments.
+// Retain only the boundary moves needed to check scalar result delivery;
+// interior copies are checked separately against the edge assignments.
 #[derive(Default)]
 struct Transfers {
-    returned: Option<usize>,
-    delivered: Option<usize>,
-    empty_jump: bool,
-    first: Option<(usize, usize)>,
+    returned: Option<usize>,  // Register returned directly by a leaf exit block.
+    delivered: Option<usize>, // Register copied out of an inlined exit block into the join.
+    empty_jump: bool,         // True when a block has no body rows and no terminator reads.
+    first: Option<(usize, usize)>, // First `(src, dst)` `CopyI64` in the block, for resume checks.
 }
 fn scalar_copy(row: &Site) -> Option<(usize, usize)> {
     let ([source], [destination]) = (row.reads.as_slice(), row.writes.as_slice()) else {
@@ -95,17 +105,17 @@ impl Transfers {
     }
 }
 struct Block {
-    moves: Option<Moves>,
-    transfers: Transfers,
-    tag: Option<u64>,
-    next: [Option<usize>; 2],
-    branch: String,
-    rows: Vec<Row>,
+    moves: Option<Moves>, // Sequential + parallel edge copy summary (`None` if unverified).
+    transfers: Transfers, // Boundary copy summary for return/delivery/resume matching.
+    tag: Option<u64>,     // Uniform Psi operation ID shared by every row and branch, if any.
+    next: [Option<usize>; 2], // Ordered outgoing CFG edges (`[fallthrough/true, false]`).
+    branch: String,       // Terminator opcode name.
+    rows: Vec<Row>,       // Non-copy computation rows in execution order.
 }
 struct Row {
-    kind: String,
-    reads: Vec<usize>,
-    writes: Vec<usize>,
+    kind: String,       // Opcode name (or normalized unused address offset string).
+    reads: Vec<usize>,  // Read virtual register indices.
+    writes: Vec<usize>, // Written virtual register indices.
 }
 
 fn tag(row: &Site) -> Option<u64> {
@@ -307,8 +317,9 @@ impl Audit {
     }
 }
 
+// Partial bijection between reference indices (`left`) and inlined candidate indices (`right`).
 struct Mapping {
-    forward: Vec<Option<usize>>,
+    forward: Vec<Option<usize>>, // `forward[left] == Some(right)` iff `reverse[right] == Some(left)`.
     reverse: Vec<Option<usize>>,
 }
 impl Mapping {

@@ -1,3 +1,5 @@
+// Emits trapping upper-bound checks on foreign descriptor byte-count arguments before a boundary call.
+
 use super::super::super::integer_arithmetic::instruction_scratch;
 use super::super::super::{Builder, SelectedInstructionKind, SelectedInstructionProvenance};
 use crate::instruction_selection::SelectedInstructionError;

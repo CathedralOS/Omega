@@ -1,5 +1,4 @@
-//! Multiword N-limb constants, bitwise ops, addition, subtraction,
-//! multiplication, division, and remainder for `65..=4096`-bit fixed integers.
+// Lowers N-limb constants, bitwise ops, addition, subtraction, multiplication, division, and remainder for `65..=4096`-bit fixed integers.
 
 use super::{WideEmitter, ensure_wide_slot, limbs, slot_bytes};
 use crate::instruction_selection::SelectedInstructionError;
@@ -400,7 +399,9 @@ pub(crate) fn emit_add_sub(
     Ok(())
 }
 
-/// Compute exact 64x64 -> (lo64, hi64) unsigned product using 32-bit halves.
+// Compute exact 64x64 -> (lo64, hi64) unsigned product using 32-bit halves so
+// the general N-limb multiply loop stays target-neutral without requiring
+// fixed-register `MUL` constraints inside nested operation loops.
 fn mul64_wide(
     e: &mut WideEmitter<'_, '_>,
     x: VirtualRegisterId,

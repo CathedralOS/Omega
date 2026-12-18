@@ -1,4 +1,5 @@
-//! Target constraint-row resolution and instruction emission helpers for `aegraph`.
+// Resolves untied target constraint rows and builds selected instructions from
+// extracted `ENode`s for `aegraph`.
 
 use super::egraph::{self, AeGraph, EClassId, ENode};
 use super::liveness::row_safe_for_live_units;
@@ -1070,6 +1071,8 @@ impl<'env> EmitRows<'env> {
     }
 }
 
+// `aegraph` only admits untied, non-fixed-view rows so extracted nodes can be
+// freely scheduled without introducing physical-register constraints before RA.
 fn is_untied(row: &RegisterInstructionConstraint, arity: usize) -> bool {
     row.operands.len() == arity
         && row

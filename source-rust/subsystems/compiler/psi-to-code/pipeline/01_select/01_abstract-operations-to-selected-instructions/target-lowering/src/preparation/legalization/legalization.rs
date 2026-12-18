@@ -1,10 +1,19 @@
-/*
-We drive mandatory target-operation legalization (`prepare_execution_plan`)
-and the standalone target-plan validators (`verify_execution_plan` and
-`verify_target_operation_plan_with_closed_module`), packaging canonical
-`LegalizedOperationPlan` instances with their validation receipts and
-obligation/runtime-index helpers.
-*/
+// We drive mandatory target-operation legalization (`prepare_execution_plan`)
+// and the standalone plan validators (`verify_execution_plan` and
+// `verify_target_operation_plan_with_closed_module`). Each target row already
+// carries the identity and obligations of the operation it came from, so
+// `prepare_execution_plan` authorizes installed interrupts and boundary
+// origins, derives legalized function rosters, closes every scalar type
+// against the accepted module's `ModuleTypes`, builds machine-ordered function
+// ABIs with entry scalar codecs, attaches sealed callable-invocation facts,
+// and seals the resulting `LegalizedOperationPlan` with our validator identity
+// so downstream instruction selection reads closed types and never consults
+// earlier executable bodies.
+//
+// Ordinary compilation runs `prepare_execution_plan` and trusts predecessor
+// stage contracts; full row-for-row target-to-source correspondence replay
+// (`verify_execution_plan` and `verify_target_source_correspondence`) runs
+// only on explicit validator requests and in tests.
 
 pub(in crate::preparation) mod control;
 pub(in crate::preparation) mod instruction;

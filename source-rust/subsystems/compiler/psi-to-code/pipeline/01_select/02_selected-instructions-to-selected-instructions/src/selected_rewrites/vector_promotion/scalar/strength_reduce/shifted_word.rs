@@ -1,5 +1,7 @@
-//! Recognize the explicit normalizations around a 32-bit operation in a
-//! 64-bit carrier. The final UXTW is the proof that the high result is dead.
+// 32-bit shifted-ALU, test, and compare recognizer for `strength_reduce`,
+// collapsing explicit 64-bit carrier normalizations (`ZeroExtendU32` /
+// `SignExtendI32`) into AArch64 W-register shifted forms when the high bits are dead.
+
 use super::*;
 
 pub(super) struct WordFolder<'a> {
@@ -15,7 +17,7 @@ pub(super) struct WordFold {
     pub kind: SelectedInstructionKind,
     pub lhs: VirtualRegisterId,
     pub rhs: VirtualRegisterId,
-    pub removed: [Option<usize>; 3],
+    pub removed: [Option<usize>; 3], // block indices of intermediate ALU/shift/normalization instructions subsumed by this fold
 }
 impl WordFold {
     pub fn first(&self) -> usize {

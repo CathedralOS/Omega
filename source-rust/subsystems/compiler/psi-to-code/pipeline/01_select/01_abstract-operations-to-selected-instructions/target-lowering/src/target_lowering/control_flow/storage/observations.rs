@@ -1,3 +1,7 @@
+// Lowers scalar arithmetic, casts, comparisons, and byte/element view
+// observations and subslices into `TargetUnitOperation` rows using an
+// on-demand view of live scalar definitions.
+
 use super::aggregate_results::established_home;
 use super::{KnownUnitInteger, LiveDefinitions, RowSite};
 use crate::target_lowering::LoweringError;
@@ -494,8 +498,8 @@ pub(crate) struct ScalarValues<'a> {
     live: &'a LiveDefinitions,
     parameters: &'a [ScalarAbiValue],
     types: &'a StructuralTypeLookup<'a>,
-    inserted: Option<(ValueId, KnownScalar)>,
-    overflow: Vec<(ValueId, KnownScalar)>,
+    inserted: Option<(ValueId, KnownScalar)>, // Fast single-entry slot for the common one-result-per-op case.
+    overflow: Vec<(ValueId, KnownScalar)>, // Kept strictly sorted by `ValueId` for binary search when an op inserts more than one value.
 }
 
 impl std::fmt::Debug for ScalarValues<'_> {

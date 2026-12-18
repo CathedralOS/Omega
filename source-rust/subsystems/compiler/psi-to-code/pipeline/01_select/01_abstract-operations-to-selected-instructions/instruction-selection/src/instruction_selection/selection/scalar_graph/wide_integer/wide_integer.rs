@@ -1,14 +1,23 @@
-//! Generalized `65..=4096`-bit multiword N-limb integer native lowering.
-//!
-//! Arithmetic on 128-bit values can directly reuse a block-local register
-//! pair. For ABI, control flow and general multiword operations retain a
-//! `LocalStorageSlotId::WideScalar { value }` slot of `ceil(W / 64) * 8` bytes
-//! (8-byte aligned, little-endian 64-bit limbs, zero hidden heap allocation).
-//!
-//! **Canonicalization invariant:** The top limb (`limbs - 1`) always has bits
-//! `W % 64 .. 64` zero-extended for unsigned `u<W>` and sign-extended from bit
-//! `(W % 64) - 1` for signed `i<W>` whenever `W % 64 != 0`. Every operation
-//! relies on and preserves this invariant.
+// We lower `65..=4096`-bit multiword fixed integers across arithmetic,
+// bitwise ops, shifts, mixed-width comparisons, conversions, memory loads/
+// stores, and calling-convention transport.
+//
+// Every wide SSA value owns an 8-byte-aligned `LocalStorageSlotId::WideScalar`
+// stack slot of `ceil(W / 64) * 8` bytes holding little-endian 64-bit limbs
+// (zero hidden heap allocation). For 128-bit values, straight-line arithmetic
+// within a single selected block also caches the two 64-bit words in a
+// `RegisterPair` so chained operations skip round-tripping through the slot.
+//
+// Canonicalization invariant: whenever `W % 64 != 0`, the top limb (`limbs - 1`)
+// always has bits `W % 64 .. 64` zero-extended for unsigned `u<W>` and
+// sign-extended from bit `(W % 64) - 1` for signed `i<W>`. Every producer
+// restores this invariant via `canonicalize_top_limb`, and comparisons,
+// sign extraction, and overflow checks rely on it.
+
+// 64-bit and narrower scalars stay in `arithmetic::integer_arithmetic` and
+// `arithmetic::integer_conversion`. 128-bit atomic compare-exchange lives in
+// `memory::atomic_access` and reuses `WideEmitter` only to unpack/repack its
+// two 64-bit limbs.
 
 use super::{
     Builder, IntegerSign, LegalizedScalarInstructionKind, LocalStorageSlotId,
@@ -133,15 +142,14 @@ pub(crate) fn scratch_u64_reg(
     Ok(id)
 }
 
-/// Each SSA value has one definition. Restrict pair reuse to its own
-/// selected block so a scratch register never becomes an edge argument.
-/// The extension tracks whether a single signed/unsigned multiply suffices.
+// Each SSA value has one definition. Restrict pair reuse to its own
+// selected block so a scratch register never becomes an edge argument.
 #[derive(Clone, Copy)]
 pub(crate) struct RegisterPair {
     value: ValueId,
-    block: selected_instructions::SelectedBlockId,
-    words: [VirtualRegisterId; 2],
-    extension: Option<IntegerSign>,
+    block: selected_instructions::SelectedBlockId, // Pair is only valid while emitting in this block.
+    words: [VirtualRegisterId; 2],                 // `[low64, high64]` little-endian register pair.
+    extension: Option<IntegerSign>, // Known sign/zero extension from 64 bits so 128-bit multiply can skip cross-products.
 }
 impl super::KeyedByValueId for RegisterPair {
     fn value_id(&self) -> ValueId {
@@ -152,9 +160,9 @@ impl super::KeyedByValueId for RegisterPair {
 pub(crate) struct WideEmitter<'a, 'b> {
     pub(crate) builder: &'a mut Builder<'b>,
     pub(crate) row: &'a LegalizedScalarInstruction,
-    pub(crate) provenance: SelectedInstructionProvenance,
-    pub(crate) next_scratch_slot: u32,
-    pub(crate) next_scratch_tag: u32,
+    pub(crate) provenance: SelectedInstructionProvenance, // Work settlements are cleared after the first emitted instruction.
+    pub(crate) next_scratch_slot: u32, // Monotonic per-operation index for `LocalStorageSlotId::WideScratch`.
+    pub(crate) next_scratch_tag: u32, // Wrapping operand tag for `InstructionScratch` virtual registers.
 }
 
 impl<'a, 'b> WideEmitter<'a, 'b> {

@@ -1,6 +1,6 @@
-//! Compare final call operands with the last visit of each selected function.
-//! Origin replay independently checks retained paths, order and payloads.
-//! Preserve changed labels even when both writers produce the same word.
+// Support for `byte_site_replay`: compares final published call operands
+// (`DAGFINAL1`) against the last visit of each selected function, preserving
+// origin-label changes even when both writers produce identical words.
 use super::{
     FinalGaps, Plan, TARGETS,
     bindings::{CallSource, Definition, Input},
@@ -9,21 +9,21 @@ use super::{
 
 #[derive(Default)]
 pub(super) struct Audit {
-    pub(super) image: Option<(std::path::PathBuf, Vec<super::bindings::image::Quote>)>,
+    pub(super) image: Option<(std::path::PathBuf, Vec<super::bindings::image::Quote>)>, // Mach-O path + collected quotes
     pub(super) strict: bool,
     pub(super) expansions: super::bindings::expansions::Audit,
     pub(super) borrows: super::retained::Borrows,
-    pending: Vec<Frame>,
+    pending: Vec<Frame>, // Active output functions awaiting closing `DAGABI1`
     pub(super) incoming: super::bindings::incoming::Incoming,
-    visits: Vec<Observation>,
-    outputs: Vec<Observation>,
+    visits: Vec<Observation>,  // Per-visit operand snapshots
+    outputs: Vec<Observation>, // Final published operand snapshots
 }
 
 struct Frame {
     serial: usize,
     machine: u64,
     sites: String,
-    operands: Option<String>,
+    operands: Option<String>, // Populated by `DAGFINAL1` before any `DAGCALL1`/`DAGCONTRACT1`
     calls: Visits,
 }
 
@@ -36,10 +36,10 @@ struct Observation {
 }
 
 struct Value {
-    source: Option<CallSource>,
+    source: Option<CallSource>, // Populated only in `strict` mode
     origin: ScalarOrigin,
     literal: Option<u64>,
-    crossed: bool,
+    crossed: bool, // True when the literal crossed a block boundary via copies
 }
 
 fn values(input: &Input, scalars: &[ScalarInput], stream: &str, strict: bool) -> Vec<Value> {

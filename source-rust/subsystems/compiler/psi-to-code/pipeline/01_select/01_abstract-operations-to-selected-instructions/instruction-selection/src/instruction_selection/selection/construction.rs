@@ -1,3 +1,21 @@
+// Anchor for assembling a `SelectedInstructionPlan` from a `BoundExecutionPlan`.
+// We validate the target environment and baseline constraint keys, build
+// shared native geometries and foreign-scalar backing indices, lower every
+// legalized scalar function into a `SelectedFunctionBundle` (in parallel via
+// `worker_budget` when multiple workers and functions are available), sort the
+// resulting bundles by `machine` for deterministic order, and run
+// `caller_ranges::refine` to narrow closed direct-call parameter ranges before
+// packaging the final `SelectedInstructionPlan`.
+//
+// Each worker thread constructs its own `NativeGeometries` in `map_init` so
+// per-function selection runs without cross-thread contention on geometry
+// caches, while `ForeignScalarBackingsIndex` is shared read-only via `Arc`.
+
+// Scope boundary: `collect_external_entry_machines` marks the program entry,
+// installation handlers, callbacks, and address-taken machines as external
+// entries so `base_contracts` enforces entry integer normalization on them and
+// `caller_ranges::refine` never assumes closed direct-call visibility for them.
+
 pub(crate) use super::scalar_graph;
 pub(crate) use crate::input::BoundExecutionPlan;
 pub(crate) use crate::instruction_selection::selection::model::SelectedInstructionError;

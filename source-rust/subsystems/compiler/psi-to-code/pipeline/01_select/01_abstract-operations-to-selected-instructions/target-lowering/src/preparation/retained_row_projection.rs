@@ -1,7 +1,12 @@
-//! Tests that preparation projects the rows the target plan already stores.
-//!
-//! Each test builds the retained target row directly, projects it without the
-//! abstract body behind it, and checks that the audit refuses a changed row.
+// Test suite verifying that stage-04 preparation projects directly from retained
+// `TargetOperationPlan` rows without consulting the prior `AbstractOperationPlan`
+// body, and that the custody audit rejects any mutated row.
+//
+// Submodules partition coverage by operation family: `control_and_calls` (instruction
+// metadata, interrupts, terminators, storage contracts, call plans),
+// `storage_and_sequences` (byte-view stores, leaf copies, tag tests, sequence lengths,
+// element-view reads, primitive stores), and `views_and_selectors` (direct byte
+// access, view inputs, reference selectors, qualified numeric executions).
 
 use crate::preparation::BoundaryOriginFacts;
 use crate::test_support::*;

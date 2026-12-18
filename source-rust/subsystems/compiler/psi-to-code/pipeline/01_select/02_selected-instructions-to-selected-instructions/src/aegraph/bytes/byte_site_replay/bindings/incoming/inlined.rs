@@ -1,6 +1,6 @@
-//! Recover direct scalar transfers through private slots after inlining.
-//! Compare the two selected streams independently of register renumbering.
-//! A source value is local to its original body. Reject ambiguous expansions.
+// Support for `bindings::incoming`: verifies direct scalar stack-formal
+// transfers routed through private `Local(Inlined{..})` slots after inlining,
+// comparing visit and published streams independently of register renumbering.
 use super::{Incoming, Input, field, list};
 
 pub(in crate::aegraph::byte_site_replay) struct Call<'a> {
@@ -12,20 +12,20 @@ pub(in crate::aegraph::byte_site_replay) struct Call<'a> {
 
 #[derive(Debug, PartialEq)]
 struct Evidence {
-    slot: String,
-    kind: String,
-    actual: u64,
-    formal: u64,
-    index: usize,
-    origin: String,
-    writers: Vec<String>,
+    slot: String,         // `Local(Inlined{call_site:..,slot_index:..})`
+    kind: String,         // Compact fixed-width integer type spelling
+    actual: u64,          // Caller `ValueId` stored into `slot`
+    formal: u64,          // Callee formal `ValueId` loaded from `slot`
+    index: usize,         // Callee `FunctionParameter(index)`
+    origin: String,       // Block-parameter provenance of `actual`
+    writers: Vec<String>, // Reaching per-block copy sources feeding `actual`
 }
 
 pub(super) struct Transfer {
     owner: usize,
     machine: u64,
     operation: u64,
-    published: bool,
+    published: bool, // False for visit stream, true for published stream
     evidence: Evidence,
 }
 

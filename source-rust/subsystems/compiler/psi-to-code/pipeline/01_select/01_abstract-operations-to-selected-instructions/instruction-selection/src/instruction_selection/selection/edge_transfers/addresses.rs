@@ -1,3 +1,5 @@
+// Emits address-bearing structural edge transfers into destination local storage slots.
+
 use super::emission::Emission;
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::edge_transfers::invalid;
@@ -27,6 +29,9 @@ fn address(transport: SelectedStructuralTransport) -> Option<Address> {
     }
 }
 
+// A local-slot base always needs `FrameAddress`, and a non-zero offset from a
+// register base needs `AddressOffset`; a zero-offset register base can be
+// stored directly without an intermediate address instruction.
 fn computed(base: SelectedAddressBase, byte_offset: u32) -> bool {
     matches!(base, SelectedAddressBase::Local(_)) || byte_offset != 0
 }

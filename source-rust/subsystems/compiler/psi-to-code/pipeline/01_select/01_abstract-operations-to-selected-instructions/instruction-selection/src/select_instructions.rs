@@ -1,4 +1,17 @@
-//! Select target instructions for one prepared body and its admitted installations.
+// We are the crate entry point for Stage 01 instruction selection. Given a
+// prepared execution plan and its admitted installations, we verify program
+// identity, bind installation resources and the baseline target register
+// environment, translate optimization selections and x86/SIMD feature flags
+// into `BoundExecutionPlan`, run `instruction_selection::select_bound_instructions`,
+// and package the resulting `SelectedProgram`, custody core, and work schedule
+// into a `SelectedInstructionBody`.
+//
+// We own single-body target instruction selection and the vector-register
+// eligibility split (separating general SIMD normalization from opportunistic
+// 128-bit VEX copies/zero-fill so freestanding `UefiX64` and no-vector
+// interrupt bodies stay clean). Register allocation, frame layout, and machine
+// code emission live in downstream stages.
+
 #![forbid(unsafe_code)]
 
 mod input;

@@ -1,9 +1,11 @@
-/*
-We implement direct-call copied-operand folding (`copied_call_operand`),
-same-block register copy removal (`copy_removal`), and redundant carrier
-extension elimination (`redundant_extension`) where the producer instruction
-already normalizes the upper bits.
-*/
+// We group the copy- and extension-elimination rewrites over selected
+// instructions under one entry point and re-export shared rewrite helpers:
+// - `copied_call_operand`: folds a `CopyI64` producer directly into a following
+//   call instruction's `Use` operands.
+// - `copy_removal`: deletes a same-block `CopyI64` whose output has only local
+//   non-interfering uses and redensifies virtual register IDs.
+// - `redundant_extension`: downgrades an integer zero- or sign-extension to
+//   `CopyI64` when its unique producer already normalizes the upper bits.
 
 pub(crate) use crate::selected_rewrites::rewrites::*;
 

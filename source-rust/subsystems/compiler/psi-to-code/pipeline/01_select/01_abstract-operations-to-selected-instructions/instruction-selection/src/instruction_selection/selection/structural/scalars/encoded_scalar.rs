@@ -1,3 +1,6 @@
+// Lowers non-canonical and odd-width (3/5/6/7-byte) scalar storage reads and writes via
+// `LoadEncodedScalar` and `StoreEncodedScalar` using a materialized `ScalarStorageCodec`.
+
 use super::super::{
     Builder, LegalizedScalarInstruction, SelectedInstructionKind, VirtualRegisterId, invalid,
     provenance, transport_register,

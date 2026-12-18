@@ -1,3 +1,8 @@
+// Unit tests for AArch64-specific rewrites (packed shift/narrowing fusion,
+// addressing-mode folding, large-offset splitting, load/store pairing, shifted
+// ALU/compare/test fusion) plus cross-target if-conversion, ccmp chains, flag
+// reuse, strength reduction, range-check folding, and tiny loop unrolling.
+
 use super::*;
 
 #[test]

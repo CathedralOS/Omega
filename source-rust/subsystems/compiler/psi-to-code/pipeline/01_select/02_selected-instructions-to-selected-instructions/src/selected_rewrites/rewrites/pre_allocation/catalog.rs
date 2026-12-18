@@ -1,3 +1,6 @@
+// Registers the 10 pre-allocation rewrite rules in `PRE_ALLOCATION_RULE_CATALOG`,
+// pairing each `Optimization` with its `PreAllocationPolicy` bit and candidate surface.
+
 use optimization_core::{Optimization, OptimizationCatalogDescriptor, OptimizationPhaseMismatch};
 
 use super::PreAllocationPolicy;

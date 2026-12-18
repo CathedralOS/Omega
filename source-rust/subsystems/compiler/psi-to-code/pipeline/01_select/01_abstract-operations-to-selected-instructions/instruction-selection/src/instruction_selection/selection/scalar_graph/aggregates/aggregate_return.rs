@@ -1,3 +1,6 @@
+// Lowers aggregate and descriptor `Return` terminators by materializing return
+// fragments, running return-edge cleanup calls, and emitting the ABI return.
+
 use super::super::structural_case::{frame_address_pointer, memory};
 use super::super::{
     Builder, SelectedInstructionKind, SelectedInstructionProvenance, ValueLocation,
@@ -165,6 +168,8 @@ pub(crate) fn build(
             })
             .copied()
             .ok_or_else(|| SelectedInstructionError::custody())?;
+    // Keep up to 4 return fragment registers inline to avoid a heap allocation
+    // for ordinary ABI returns; spill to `overflow_registers` only beyond 4.
     let mut inline_registers = [VirtualRegisterId(0); 4];
     let mut inline_len = 0usize;
     let mut overflow_registers = Vec::new();
@@ -318,6 +323,8 @@ pub(crate) fn build(
     } else {
         &mut overflow_registers
     };
+    // Refresh return fragments into fresh virtual registers after cleanup calls
+    // so the return instruction's fixed-register constraints are not clobbered.
     if !cleanup_calls.is_empty() {
         for (index, register) in registers.iter_mut().enumerate() {
             let ValueLocation::Register {

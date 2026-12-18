@@ -1,4 +1,5 @@
-//! Static research oracle only. See ../context.md for the model assumptions.
+// Static research oracle for `dag-trial` verifying that single-site placement
+// sizes predict joint text sizes up to 16-byte section alignment slack.
 const ALIGNMENT: i64 = 16;
 
 fn round_up(bytes: i64) -> i64 {
@@ -7,15 +8,15 @@ fn round_up(bytes: i64) -> i64 {
 
 #[derive(Clone, Copy, Debug)]
 struct Measurement {
-    bodies: [i64; 3],
-    placed: i64,
-    text: i64,
+    bodies: [i64; 3], // Individual function body byte sizes for the three tracked sites.
+    placed: i64,      // Combined placed byte size before final `.text` section alignment.
+    text: i64,        // Final 16-byte-aligned `.text` section size.
 }
 
 struct Model {
-    ordinary: Measurement,
-    singles: [Measurement; 3],
-    function_alignment: bool,
+    ordinary: Measurement,     // Baseline measurement with no sites rewritten.
+    singles: [Measurement; 3], // Measurements with each single site rewritten in isolation.
+    function_alignment: bool, // True when each function body rounds up to `ALIGNMENT` bytes individually.
 }
 
 impl Model {

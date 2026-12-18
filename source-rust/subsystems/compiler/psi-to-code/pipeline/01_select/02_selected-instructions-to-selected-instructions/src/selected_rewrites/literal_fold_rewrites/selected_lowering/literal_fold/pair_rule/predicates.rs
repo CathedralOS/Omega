@@ -1,3 +1,6 @@
+// Checks machine-effect, implicit-unit, and dead-scratch/auxiliary-operand predicates
+// used by `SelectedInstructionPairRule` to admit or reject literal-fold rewrites.
+
 use super::*;
 
 pub(crate) fn indexed_pointer_read_matches(
@@ -84,6 +87,9 @@ pub(crate) const fn equality_sensing_reader(kind: SelectedInstructionKind) -> bo
     )
 }
 
+// Swapping the two operands of a compare reverses `<`/`>` flags while leaving `==`/`!=`
+// unchanged, so a swapped compare is only valid when every live reader of `unit` senses
+// equality alone.
 pub(crate) fn swapped_unit_readers_equality_only(
     function: &SelectedFunction,
     block_index: usize,
@@ -114,6 +120,8 @@ pub(crate) fn swapped_unit_readers_equality_only(
         return true;
     }
 
+    // Functions up to 64 blocks use a stack bitmask and fixed frontier array to avoid
+    // heap-allocating `visited_from_start` and `frontier` on the common small-CFG case.
     let block_count = function.blocks.len();
     if block_count <= 64 {
         let mut visited_mask = 0u64;
@@ -215,6 +223,8 @@ fn auxiliary_zero_defined(function: &SelectedFunction, register: VirtualRegister
             operand.access == RegisterOperandAccess::Def && operand.virtual_register == register
         })
     });
+    // `Iterator::all` returns true vacuously on an empty iterator, so we track
+    // `saw_definition` explicitly to reject undefined virtual registers.
     let mut saw_definition = false;
     definitions.all(|instruction| {
         saw_definition = true;

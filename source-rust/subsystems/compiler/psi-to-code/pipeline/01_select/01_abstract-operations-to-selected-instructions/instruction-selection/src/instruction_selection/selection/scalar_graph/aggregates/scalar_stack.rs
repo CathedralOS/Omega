@@ -1,3 +1,5 @@
+// Stack-passed scalar parameter entry loads and outgoing scalar call argument stores.
+
 use super::super::{
     Builder, IntegerSign, ScalarType, SelectedInstructionId, SelectedInstructionProvenance,
     ValueDefinitionSite, ValueId, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,

@@ -1,3 +1,4 @@
+// Unit tests for `values::Algebra` interval bounds, shift-to-zero thresholds, and select masks.
 use super::super::{Failure::Invalid, Premises, verify};
 use super::{Algebra, Value};
 

@@ -1,6 +1,5 @@
-//! Independent proof over recorded scalar and SIMD alternatives. The oracle chooses
-//! one definition for each demanded class. It pays for each extra destination
-//! in advance. Placement can also save an input or defer a result for one copy.
+// Independent placement solver and stream checker over recorded scalar and SIMD DAG
+// alternatives, pricing input saves and deferred output copies against raw register lifetimes.
 
 use super::byte_oracle::{Choice, Graph, Solution, search, verify};
 
@@ -11,8 +10,8 @@ pub(super) fn vector_result(choice: &Choice) -> bool {
 
 #[derive(Clone, Copy)]
 pub(super) struct CopyBytes {
-    pub scalar: u32,
-    pub vector: Option<u32>,
+    pub scalar: u32, // Encoded byte cost of one scalar register-to-register copy; must be non-zero.
+    pub vector: Option<u32>, // Encoded byte cost of one 128-bit vector copy, if the target bank is known.
 }
 
 impl CopyBytes {
@@ -28,21 +27,18 @@ impl CopyBytes {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Placement {
-    // For an input, save its raw value before any writes. For a computed
-    // class, write its result to scratch and fill its output at the end.
-    pub saved: Vec<usize>,
-    // (class, alternative) for raw reads before its equivalent literal.
-    pub raw: Vec<(usize, usize)>,
-    pub order: Vec<usize>,
+    pub saved: Vec<usize>, // Inputs saved at entry or computed outputs deferred to scratch.
+    pub raw: Vec<(usize, usize)>, // (class, alternative) pairs read from a raw home before its literal.
+    pub order: Vec<usize>,        // Topological emission order of non-saved-input actions.
 }
 
-const NO_POS: u32 = u32::MAX;
+const NO_POS: u32 = u32::MAX; // Sentinel for absent root positions and non-input alternatives.
 
 struct Lifetimes {
-    vectors: u128,
-    first: Vec<u32>,
-    limit_offsets: Vec<u32>,
-    limits: Vec<u32>,
+    vectors: u128,   // Bitmask of classes in the vector register bank (max 128 classes).
+    first: Vec<u32>, // Earliest root position per class, or NO_POS if unrooted.
+    limit_offsets: Vec<u32>, // CSR offsets into `limits`, one range per class.
+    limits: Vec<u32>, // Last-use root cutoff per alternative, or NO_POS for computed forms.
 }
 
 impl Lifetimes {
@@ -135,16 +131,16 @@ impl Lifetimes {
 
 // Each action is a computation or the first copy of a rooted input. The
 // earliest destination dominates all later ones since it threatens a subset
-// of the same inputs. Remaining output copies can wait until all reads end.
+// of the same inputs; remaining output copies can wait until all reads end.
 struct Actions {
-    pending: u128,
-    inputs: u128,
-    candidates: u128,
-    dependencies: Vec<u128>,
-    readers: Vec<u128>,
-    threatened: Vec<u128>,
-    literals: Vec<(u32, u32)>,
-    optional_reads: Vec<(u8, u8)>,
+    pending: u128,                 // Bitmask of classes that must be scheduled in `order`.
+    inputs: u128,                  // Bitmask of classes whose chosen form is a raw external input.
+    candidates: u128, // Classes that either write a rooted output or are threatened by one.
+    dependencies: Vec<u128>, // Per-class bitmask of computed producers that must run first.
+    readers: Vec<u128>, // Per-class bitmask of consumers currently reading its raw home.
+    threatened: Vec<u128>, // Per-class bitmask of same-bank raw homes overwritten by this write.
+    literals: Vec<(u32, u32)>, // (best_raw_alt, cutoff) for rooted Const classes with an input twin.
+    optional_reads: Vec<(u8, u8)>, // (consumer, literal_class) pairs toggled by `next_reads`.
 }
 
 fn members(mut mask: u128) -> impl Iterator<Item = usize> {

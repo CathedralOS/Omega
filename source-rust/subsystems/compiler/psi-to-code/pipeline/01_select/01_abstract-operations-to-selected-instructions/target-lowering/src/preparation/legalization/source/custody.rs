@@ -1,3 +1,5 @@
+// Verifies that the target plan, abstract plan, and optimization unit agree on Psi identity, entry machine, and function count before source legalization.
+
 use crate::preparation::{LegalizationError, LegalizationError as Error};
 use abstract_operations::AbstractOperationPlan;
 use optimization_unit::PsiOptimizationUnit;

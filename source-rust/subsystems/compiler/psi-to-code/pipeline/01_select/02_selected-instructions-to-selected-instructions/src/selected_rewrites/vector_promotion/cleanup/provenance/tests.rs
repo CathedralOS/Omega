@@ -1,3 +1,6 @@
+// Unit tests for batched provenance merging in `provenance.rs`, checking
+// equivalence with sequential transfers and newest-source duplicate retention.
+
 use super::*;
 use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
 use selected_instructions::SelectedInstructionProvenanceData;

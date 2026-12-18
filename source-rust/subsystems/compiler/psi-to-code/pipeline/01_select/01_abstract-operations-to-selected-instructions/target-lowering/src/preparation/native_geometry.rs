@@ -1,3 +1,16 @@
+// Supplies closed scalar types (`ModuleTypes`) and re-exports per-catalog structural
+// layout caches (`NativeGeometries`, `NativeGeometry`) for stage-04 preparation.
+//
+// Preparation closes every scalar type it writes into the execution plan through
+// `ModuleTypes` so downstream instruction selection never has to query or validate
+// which integer widths or scalar types exist. `accepted_types` enforces provenance by
+// requiring both `closed.identity() == psi` and pointer equality (`std::ptr::eq`)
+// against the exact `TerminalModule` instance admitted by origin admission—clones of
+// the same `ClosedTerminalModule` share that pointer, whereas an equal-byte module
+// constructed by another owner is refused.
+//
+// Provenance: unit test lives in `tests.rs`.
+
 pub(crate) use legalized_operations::native_geometry::{NativeGeometries, NativeGeometry};
 
 /// The integer types the accepted module retains.

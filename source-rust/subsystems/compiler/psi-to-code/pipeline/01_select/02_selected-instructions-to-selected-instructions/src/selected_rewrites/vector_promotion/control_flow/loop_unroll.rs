@@ -1,20 +1,6 @@
-/*
-  Full unrolling of tiny constant-bound counted loops (`trip_count` in `2..=8`).
-
-  Recognizes single-entry, single-backedge counted loops whose header compares
-  a GPR64 induction block parameter against a constant bound with a positive
-  constant step and an exact compile-time trip count in `2..=8`. When the loop
-  body is a small linear block chain free of calls, work settlements, and
-  escaping body-local definitions, replaces the loop with `trip_count` straight-
-  line iterations inside the header block and an unconditional jump to the exit
-  block.
-
-  Exposing constant induction values per iteration lets downstream copy
-  propagation, addressing-mode folding, byte-store fusion, and load/store
-  pairing turn small fixed-count codec loops (e.g., 4/5/8-tap filters and
-  block edge copies) into straight-line immediate-offset instructions with zero
-  loop-control branch overhead.
-*/
+// Full unrolling of tiny constant-bound counted loops (`trip_count` in `2..=8`)
+// for `vector_promotion`, replacing linear call-free loop bodies with straight-line
+// iterations so downstream passes see constant induction values per iteration.
 
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};
@@ -36,12 +22,12 @@ enum BoundComparison {
 
 #[derive(Clone, Copy)]
 struct HeaderBranchMatch {
-    induction_register: VirtualRegisterId,
+    induction_register: VirtualRegisterId, // header `BlockParameter` stepped on the backedge
     comparison: BoundComparison,
-    limit_value: IntegerValue,
+    limit_value: IntegerValue, // compile-time constant bound compared against `induction_register`
     body_block: SelectedBlockId,
     exit_block: SelectedBlockId,
-    body_is_first_successor: bool,
+    body_is_first_successor: bool, // tracks successor slot order so we clone the exact exit edge
 }
 
 fn match_constant_header_branch(

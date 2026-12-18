@@ -1,4 +1,6 @@
-//! Exercise binding and selection with an independently constructed execution plan.
+// Test-only harness that binds and selects instructions from an independently
+// constructed `PreparedExecutionPlan` and `BoundInstallations`.
+
 pub use crate::input::{BoundInstallations, InstallationBindingError};
 pub use crate::installation_resources::InstallationRequirements;
 

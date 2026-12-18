@@ -1,6 +1,6 @@
-//! Verify a private stack pointer eliminated between two register transfers.
-//! Derive the path from original calls and sealed Psi, then follow each
-//! selected operand backwards through its unique reaching definitions.
+// Support for `bindings::incoming`: verifies stack-passed structural pointers
+// that were eliminated by inlining between two register transfers, walking
+// selected `CopyI64` chains back to their incoming `Load64Frame`.
 use super::super::super::{retained, sealed};
 use super::{Call, Incoming, Input, field, list};
 use semantic_vocabulary::{
@@ -8,20 +8,20 @@ use semantic_vocabulary::{
 };
 use terminal_psi::{TerminalModule, execution::callable_reach::ReachableCallableInvocations};
 
-type Key = (usize, u64, u32);
+type Key = (usize, u64, u32); // `(serial, machine, call_instruction_id)`
 pub(in crate::aegraph::byte_site_replay) struct Route<'a> {
     pub(in crate::aegraph::byte_site_replay) visit: Key,
     pub(in crate::aegraph::byte_site_replay) publication: Key,
     pub(in crate::aegraph::byte_site_replay) site: &'a str,
-    pub(in crate::aegraph::byte_site_replay) path: &'a [(u64, u64)],
+    pub(in crate::aegraph::byte_site_replay) path: &'a [(u64, u64)], // `(callee_machine, operation)` hops
 }
 #[derive(Debug, PartialEq)]
 pub(super) struct Chain {
     key: Key,
-    index: usize,
-    operation: u64,
-    root: usize,
-    places: Vec<u64>,
+    index: usize,     // Call operand index receiving the forwarded pointer
+    operation: u64,   // Outer call `OperationId` shared by the copy chain
+    root: usize,      // Incoming stack `parameter_index` at the chain's start
+    places: Vec<u64>, // `PlaceId`s from root load to call argument in forward order
 }
 
 fn chain(

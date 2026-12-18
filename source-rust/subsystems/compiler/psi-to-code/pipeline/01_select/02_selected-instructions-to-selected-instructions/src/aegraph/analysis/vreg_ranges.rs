@@ -1,4 +1,4 @@
-//! Function-wide SSA `ValueRange` propagation and static compare-flag folding.
+// Propagate proved `ValueRange` intervals across single-def SSA instructions via a bounded CSR worklist and extract static compare-flag outcomes for `SelectI64`.
 
 use super::egraph;
 use super::emit_rows::integer_value_to_u64;

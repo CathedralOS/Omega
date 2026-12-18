@@ -1,3 +1,21 @@
+// Lowers block-ending `AbstractOperation`s into `TargetControlTerminator` rows
+// (`lower_terminator`) and validates affine home/view/reference cleanup actions
+// (`plain_home_cleanup`).
+//
+// `lower_terminator` dispatches every control-flow exit:
+// - `ExternalCompletion`: verifies the declared logical result is proved uninhabited
+//   and binds either a checked selected call or an admitted boundary settlement.
+// - `ReturnStructural`: separates two-word shared view descriptors (16-byte ABI
+//   placement), owned parameters, and live structural homes.
+// - `Return`, `ReturnUnit`, `Crash`, `EliminateEmpty`, `PrivilegeExit`, and
+//   `StructuralCase` (delegated to `structural_case::lower`).
+// - `Jump` and `Conditional`: re-homes bound references and validates edge cleanups,
+//   isolating non-trivial conditional branches via `live.with_edge_scope` and merging
+//   them with `finish_reference_edges`.
+//
+// Provenance: external-completion logical-result tests live in
+// `external_completion_tests.rs`.
+
 use super::LiveDefinitions;
 use super::structural_case;
 use crate::target_lowering::LoweringError;
@@ -757,6 +775,8 @@ pub(crate) fn lower_terminator(
             structural_bindings,
             cleanup_actions,
         } => {
+            // Reject jumps that discard a residual path overlapping a place/path
+            // simultaneously being forwarded to the successor block.
             if cleanup_actions.iter().any(|action| {
                 let TerminalAffineCleanupAction::DiscardResidual(discard) = action else {
                     return false;

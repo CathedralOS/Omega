@@ -1,3 +1,5 @@
+// Lowers indexed byte reads from structural byte-sequence fields and resolves inline or descriptor-backed payload pointers.
+
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
@@ -100,6 +102,8 @@ pub(crate) fn payload_pointer(
     let indices = indices.get(first_leaf_index..).ok_or_else(|| invalid())?;
     let root = scale(builder, row, place, offset, root, indices)?;
     let payload = transport_register(builder, place, offset)?;
+    // Inline bounded byte fields store payload bytes directly at `root + offset`;
+    // borrowed view descriptor fields store an 8-byte data pointer at `root + offset`.
     if !geometry.is_descriptor {
         builder.emit_address_offset(offset, root, payload, provenance(row))?;
     } else {
