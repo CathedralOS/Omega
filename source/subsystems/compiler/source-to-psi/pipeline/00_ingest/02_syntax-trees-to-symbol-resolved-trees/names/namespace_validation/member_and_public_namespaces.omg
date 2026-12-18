@@ -98,34 +98,32 @@ public machine reject_member_collisions(
     machine sift_down_members(
         table: @mutable [DataMemberEntryRow],
         heap_len: u64,
-        root_index: u64,
-        steps_remaining: u64
+        root_index: u64
     )
         requires heap_len <= table.length && root_index < heap_len
-        terminates by steps_remaining
+        terminates by heap_len - root_index
     {
-        transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let left_child: u64 = (root_index * 2u64) + 1u64;
-                transition left_child < heap_len && left_child < table.length {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_len - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let largest_child: u64 = match right_child < heap_len && right_child < table.length && member_comes_before(
-                                table[left_child],
-                                table[right_child]
-                            ) {
+                        let right_child: u64 = heap_len - (tail_count - 1u64);
+                        match member_comes_before(table[left_child], table[right_child]) {
                             true -> right_child,
                             false -> left_child
-                        };
-                        transition largest_child < heap_len && largest_child < table.length && member_comes_before(table[root_index], table[largest_child]) {
-                            true -> {
-                                let tmp: DataMemberEntryRow = table[root_index];
-                                table[root_index] = table[largest_child];
-                                table[largest_child] = tmp;
-                                sift_down_members(table, heap_len, largest_child, steps_remaining - 1u64)
-                            },
-                            false -> {}
                         }
+                    },
+                    false -> left_child
+                };
+                transition heap_len - largest_child < heap_len - root_index && member_comes_before(table[root_index], table[largest_child]) {
+                    true -> {
+                        let saved_root: DataMemberEntryRow = table[root_index];
+                        table[root_index] = table[largest_child];
+                        table[largest_child] = saved_root;
+                        sift_down_members(table, heap_len, largest_child)
                     },
                     false -> {}
                 }
@@ -145,7 +143,7 @@ public machine reject_member_collisions(
         transition remaining > 0u64 {
             true -> {
                 let node_index: u64 = remaining - 1u64;
-                sift_down_members(table, total_count, node_index, total_count);
+                sift_down_members(table, total_count, node_index);
                 build_members_heap(table, total_count, node_index)
             },
             false -> {}
@@ -165,7 +163,7 @@ public machine reject_member_collisions(
                 let top_member: DataMemberEntryRow = table[0u64];
                 table[0u64] = table[last_index];
                 table[last_index] = top_member;
-                sift_down_members(table, last_index, 0u64, last_index);
+                sift_down_members(table, last_index, 0u64);
                 extract_members_heap(table, last_index)
             },
             false -> {}

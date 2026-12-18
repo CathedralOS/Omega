@@ -363,22 +363,32 @@ machine ts_merge_pass(
     width: u64,
     pos: u64
 )
-    requires len <= src.length && len <= dst.length && len <= 4611686018427387903u64
+    requires len <= src.length && len <= dst.length
     requires width > 0u64 && width <= len && pos <= len
     reaches none
     terminates by len - pos
 {
-    transition len - pos <= width {
+    let remaining_after_pos: u64 = len - pos;
+    transition remaining_after_pos <= width {
         true -> ts_copy_rows_range(src, dst, pos, len),
         false -> {
-            let mid: u64 = pos + width;
-            transition len - mid <= width {
-                true -> ts_merge_run(src, dst, pool, mid, len, pos, mid, pos),
+            let tail_after_mid: u64 = remaining_after_pos - width;
+            let mid: u64 = len - tail_after_mid;
+            transition tail_after_mid <= width {
+                true -> {
+                    transition pos <= mid && mid <= len {
+                        true -> ts_merge_run(src, dst, pool, mid, len, pos, mid, pos),
+                        false -> {}
+                    }
+                },
                 false -> {
-                    let right: u64 = mid + width;
-                    ts_merge_run(src, dst, pool, mid, right, pos, mid, pos);
-                    match right <= len && len - right < len - pos {
-                        true -> ts_merge_pass(src, dst, pool, len, width, right),
+                    let tail_after_right: u64 = tail_after_mid - width;
+                    let right: u64 = len - tail_after_right;
+                    transition pos <= mid && mid <= right && right <= len && len - right < len - pos {
+                        true -> {
+                            ts_merge_run(src, dst, pool, mid, right, pos, mid, pos);
+                            ts_merge_pass(src, dst, pool, len, width, right)
+                        },
                         false -> {}
                     }
                 }
@@ -393,15 +403,14 @@ machine ts_mergesort_rounds(
     pool: @[u8],
     len: u64,
     width: u64,
-    in_b: bool,
-    rounds_left: u64
+    in_b: bool
 )
-    requires len <= a.length && len <= b.length && len <= 4611686018427387903u64
+    requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len
     reaches none
-    terminates by rounds_left
+    terminates by len - width
 {
-    transition width >= len || rounds_left == 0u64 {
+    transition width >= len {
         true ->
             match in_b {
                 true -> ts_copy_rows_range(@b[..], a, 0u64, len),
@@ -412,11 +421,15 @@ machine ts_mergesort_rounds(
                 true -> ts_merge_pass(@b[..], a, pool, len, width, 0u64),
                 false -> ts_merge_pass(@a[..], b, pool, len, width, 0u64)
             };
-            let next_width: u64 = match width <= len - width {
-                true -> width + width,
+            let remaining_width: u64 = len - width;
+            let next_width: u64 = match width <= remaining_width {
+                true -> len - (remaining_width - width),
                 false -> len
             };
-            ts_mergesort_rounds(a, b, pool, len, next_width, !in_b, rounds_left - 1u64)
+            transition next_width > 0u64 && next_width <= len && len - next_width < len - width {
+                true -> ts_mergesort_rounds(a, b, pool, len, next_width, !in_b),
+                false -> {}
+            }
         }
     }
 }
@@ -465,12 +478,12 @@ public machine ts_finalize_slices(
     ensures result <= len
     reaches none
 {
-    transition len > 1u64 && len <= 4611686018427387903u64 {
+    transition len > 1u64 {
         true ->
             match ts_is_strictly_sorted_slice(@rows[..], pool, 0u64, len) {
                 true -> len,
                 false -> {
-                    ts_mergesort_rounds(rows, scratch, pool, len, 1u64, false, 64u64);
+                    ts_mergesort_rounds(rows, scratch, pool, len, 1u64, false);
                     ts_dedup_last_wins_slice(rows, pool, 0u64, 0u64, len)
                 }
             },

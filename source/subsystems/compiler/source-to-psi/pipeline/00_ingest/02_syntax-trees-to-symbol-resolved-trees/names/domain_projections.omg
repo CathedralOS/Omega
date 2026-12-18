@@ -194,22 +194,32 @@ machine dp_merge_pass(
     width: u64,
     pos: u64
 )
-    requires len <= src.length && len <= dst.length && len <= 4611686018427387903u64
+    requires len <= src.length && len <= dst.length
     requires width > 0u64 && width <= len && pos <= len
     reaches none
     terminates by len - pos
 {
-    transition len - pos <= width {
+    let remaining_after_pos: u64 = len - pos;
+    transition remaining_after_pos <= width {
         true -> dp_copy_edges_range(src, dst, pos, len),
         false -> {
-            let mid: u64 = pos + width;
-            transition len - mid <= width {
-                true -> dp_merge_run(src, dst, mid, len, pos, mid, pos),
+            let tail_after_mid: u64 = remaining_after_pos - width;
+            let mid: u64 = len - tail_after_mid;
+            transition tail_after_mid <= width {
+                true -> {
+                    transition pos <= mid && mid <= len {
+                        true -> dp_merge_run(src, dst, mid, len, pos, mid, pos),
+                        false -> {}
+                    }
+                },
                 false -> {
-                    let right: u64 = mid + width;
-                    dp_merge_run(src, dst, mid, right, pos, mid, pos);
-                    match right <= len && len - right < len - pos {
-                        true -> dp_merge_pass(src, dst, len, width, right),
+                    let tail_after_right: u64 = tail_after_mid - width;
+                    let right: u64 = len - tail_after_right;
+                    transition pos <= mid && mid <= right && right <= len && len - right < len - pos {
+                        true -> {
+                            dp_merge_run(src, dst, mid, right, pos, mid, pos);
+                            dp_merge_pass(src, dst, len, width, right)
+                        },
                         false -> {}
                     }
                 }
@@ -223,15 +233,14 @@ machine dp_mergesort_rounds(
     b: @mutable [DomainProjectionEdge],
     len: u64,
     width: u64,
-    in_b: bool,
-    rounds_left: u64
+    in_b: bool
 )
-    requires len <= a.length && len <= b.length && len <= 4611686018427387903u64
+    requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len
     reaches none
-    terminates by rounds_left
+    terminates by len - width
 {
-    transition width >= len || rounds_left == 0u64 {
+    transition width >= len {
         true ->
             match in_b {
                 true -> dp_copy_edges_range(@b[..], a, 0u64, len),
@@ -242,11 +251,15 @@ machine dp_mergesort_rounds(
                 true -> dp_merge_pass(@b[..], a, len, width, 0u64),
                 false -> dp_merge_pass(@a[..], b, len, width, 0u64)
             };
-            let next_width: u64 = match width <= len - width {
-                true -> width + width,
+            let remaining_width: u64 = len - width;
+            let next_width: u64 = match width <= remaining_width {
+                true -> len - (remaining_width - width),
                 false -> len
             };
-            dp_mergesort_rounds(a, b, len, next_width, !in_b, rounds_left - 1u64)
+            transition next_width > 0u64 && next_width <= len && len - next_width < len - width {
+                true -> dp_mergesort_rounds(a, b, len, next_width, !in_b),
+                false -> {}
+            }
         }
     }
 }
@@ -261,12 +274,12 @@ public machine dp_finalize_slices(
     requires len <= edges.length && len <= scratch.length
     reaches none
 {
-    transition len > 1u64 && len <= 4611686018427387903u64 {
+    transition len > 1u64 {
         true -> {
             transition dp_is_domain_sorted_slice(@edges[..], 0u64, len) {
                 true -> {},
                 _ -> {
-                    dp_mergesort_rounds(edges, scratch, len, 1u64, false, 64u64);
+                    dp_mergesort_rounds(edges, scratch, len, 1u64, false);
                 }
             }
         },
