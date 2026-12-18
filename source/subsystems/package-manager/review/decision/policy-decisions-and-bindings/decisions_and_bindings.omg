@@ -102,21 +102,139 @@ machine cmp_subject(
     }
 }
 
-// Insertion sort into sorted buffer (also detects duplicates immediately) with O(log N) binary search.
-machine shift_subjects_right_slice(
+machine subject_less(
+    a: PolicySubjectEntry,
+    b: PolicySubjectEntry
+) -> bool {
+    cmp_subject(a.kind, a.digest_id, b.kind, b.digest_id) < 0i8
+}
+
+machine decision_less(
+    a: PolicyDecisionEntry,
+    b: PolicyDecisionEntry
+) -> bool {
+    cmp_subject(a.kind, a.digest_id, b.kind, b.digest_id) < 0i8
+}
+
+machine heapsort_subjects_slice(
     buf: @mutable [PolicySubjectEntry],
-    pos: u64,
-    cur: u64
+    count: u64
 )
-    requires pos <= cur, cur < buf.length
-    terminates by cur - pos
+    requires count <= buf.length
 {
-    transition cur > pos {
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            build_max_heap(buf, count, count / 2u64);
+            extract_max_heap(buf, count);
+        }
+    }
+
+    machine sift_down_subject(
+        heap_buf: @mutable [PolicySubjectEntry],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap_buf.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match subject_less(heap_buf[left_child], heap_buf[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match subject_less(heap_buf[root_index], heap_buf[largest_child]) {
+                            true -> {
+                                let saved: PolicySubjectEntry = heap_buf[root_index];
+                                heap_buf[root_index] = heap_buf[largest_child];
+                                heap_buf[largest_child] = saved;
+                                sift_down_subject(heap_buf, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap_buf: @mutable [PolicySubjectEntry],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap_buf.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_subject(heap_buf, heap_size, start_index, 64u64);
+                build_max_heap(heap_buf, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap_buf: @mutable [PolicySubjectEntry],
+        heap_size: u64
+    )
+        requires heap_size <= heap_buf.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: PolicySubjectEntry = heap_buf[0u64];
+                heap_buf[0u64] = heap_buf[last_index];
+                heap_buf[last_index] = saved;
+                sift_down_subject(heap_buf, last_index, 0u64, 64u64);
+                extract_max_heap(heap_buf, last_index)
+            }
+        }
+    }
+}
+
+machine has_duplicate_subject_slice(
+    buf: @[PolicySubjectEntry],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= buf.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> false,
         true -> {
-            buf[cur] = buf[cur - 1u64];
-            shift_subjects_right_slice(buf, pos, cur - 1u64)
-        },
-        false -> {}
+            transition idx > 0u64 {
+                false -> has_duplicate_subject_slice(buf, len, idx + 1u64),
+                true -> {
+                    let prev: PolicySubjectEntry = buf[idx - 1u64];
+                    let cur: PolicySubjectEntry = buf[idx];
+                    match cmp_subject(prev.kind, prev.digest_id, cur.kind, cur.digest_id) == 0i8 {
+                        true -> true,
+                        false -> has_duplicate_subject_slice(buf, len, idx + 1u64)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -152,67 +270,169 @@ machine lower_bound_subject(
     }
 }
 
-data SortSubjectsResult [copy] {
+data CollectSubjectsResult [copy] {
     err: u8;
     required_count: u64;
+    is_strictly_asc: bool;
 }
 
-machine insert_subjects_sorted_slice(
+// Single-pass copy + kind check + required count + ascending fast-path detection.
+machine collect_subjects_slice(
     src: @[PolicySubjectEntry],
     idx: u64,
     req_count: u64,
+    is_asc: bool,
     dst: @mutable [PolicySubjectEntry]
-) -> SortSubjectsResult
+) -> CollectSubjectsResult
     requires src.length <= dst.length, idx <= src.length, req_count <= idx
     terminates by src.length - idx
 {
     transition idx < src.length {
-        false -> SortSubjectsResult { err: DEC_OK, required_count: req_count },
+        false -> CollectSubjectsResult {
+                err: DEC_OK,
+                required_count: req_count,
+                is_strictly_asc: is_asc
+            },
         true -> {
             let cur: PolicySubjectEntry = src[idx];
             match cur.kind > SUBJ_ROW {
-                true -> SortSubjectsResult { err: ERR_INVALID_SUBJECT_KIND, required_count: req_count },
+                true -> CollectSubjectsResult {
+                        err: ERR_INVALID_SUBJECT_KIND,
+                        required_count: req_count,
+                        is_strictly_asc: false
+                    },
                 false -> {
                     let next_req: u64 = match cur.required {
-                        true -> {
-                            req_count + 1u64
-                        },
+                        true -> req_count + 1u64,
                         false -> req_count
                     };
-                    // O(1) ascending append fast path matching our Rust backport.
-                    let is_asc: bool = match idx > 0u64 {
-                        true -> {
-                            cmp_subject(dst[idx - 1u64].kind, dst[idx - 1u64].digest_id, cur.kind, cur.digest_id) < 0i8
-                        },
-                        false -> true
+                    let next_asc: bool = match is_asc && idx > 0u64 {
+                        true -> cmp_subject(dst[idx - 1u64].kind, dst[idx - 1u64].digest_id, cur.kind, cur.digest_id) < 0i8,
+                        false -> is_asc
                     };
-                    match is_asc {
-                        true -> {
-                            dst[idx] = cur;
-                            insert_subjects_sorted_slice(src, idx + 1u64, next_req, dst)
-                        },
-                        false -> {
-                            let pos: u64 = lower_bound_subject(@dst[..], idx, 0u64, idx, cur.kind, cur.digest_id);
-                            transition pos < idx {
-                                true -> {
-                                    match cmp_subject(dst[pos].kind, dst[pos].digest_id, cur.kind, cur.digest_id) == 0i8 {
-                                        true -> SortSubjectsResult {
-                                                err: ERR_DUPLICATE_COMPARISON_SUBJECT,
-                                                required_count: req_count
-                                            },
-                                        false -> {
-                                            shift_subjects_right_slice(dst, pos, idx);
-                                            dst[pos] = cur;
-                                            insert_subjects_sorted_slice(src, idx + 1u64, next_req, dst)
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    dst[idx] = cur;
-                                    insert_subjects_sorted_slice(src, idx + 1u64, next_req, dst)
+                    dst[idx] = cur;
+                    collect_subjects_slice(src, idx + 1u64, next_req, next_asc, dst)
+                }
+            }
+        }
+    }
+}
+
+machine heapsort_decisions_slice(
+    buf: @mutable [PolicyDecisionEntry],
+    count: u64
+)
+    requires count <= buf.length
+{
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            build_max_heap(buf, count, count / 2u64);
+            extract_max_heap(buf, count);
+        }
+    }
+
+    machine sift_down_decision(
+        heap_buf: @mutable [PolicyDecisionEntry],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap_buf.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match decision_less(heap_buf[left_child], heap_buf[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
                                 }
-                            }
+                            },
+                            false -> left_child
+                        };
+                        match decision_less(heap_buf[root_index], heap_buf[largest_child]) {
+                            true -> {
+                                let saved: PolicyDecisionEntry = heap_buf[root_index];
+                                heap_buf[root_index] = heap_buf[largest_child];
+                                heap_buf[largest_child] = saved;
+                                sift_down_decision(heap_buf, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap_buf: @mutable [PolicyDecisionEntry],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap_buf.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_decision(heap_buf, heap_size, start_index, 64u64);
+                build_max_heap(heap_buf, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap_buf: @mutable [PolicyDecisionEntry],
+        heap_size: u64
+    )
+        requires heap_size <= heap_buf.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: PolicyDecisionEntry = heap_buf[0u64];
+                heap_buf[0u64] = heap_buf[last_index];
+                heap_buf[last_index] = saved;
+                sift_down_decision(heap_buf, last_index, 0u64, 64u64);
+                extract_max_heap(heap_buf, last_index)
+            }
+        }
+    }
+}
+
+machine has_duplicate_decision_slice(
+    buf: @[PolicyDecisionEntry],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= buf.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> false,
+        true -> {
+            transition idx > 0u64 {
+                false -> has_duplicate_decision_slice(buf, len, idx + 1u64),
+                true -> {
+                    let prev: PolicyDecisionEntry = buf[idx - 1u64];
+                    let cur: PolicyDecisionEntry = buf[idx];
+                    match cmp_subject(prev.kind, prev.digest_id, cur.kind, cur.digest_id) == 0i8 {
+                        true -> true,
+                        false -> has_duplicate_decision_slice(buf, len, idx + 1u64)
                     }
                 }
             }
@@ -220,116 +440,49 @@ machine insert_subjects_sorted_slice(
     }
 }
 
-machine shift_decisions_right_slice(
-    buf: @mutable [PolicyDecisionEntry],
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur, cur < buf.length
-    terminates by cur - pos
-{
-    transition cur > pos {
-        true -> {
-            buf[cur] = buf[cur - 1u64];
-            shift_decisions_right_slice(buf, pos, cur - 1u64)
-        },
-        false -> {}
-    }
+data CollectDecisionsResult [copy] {
+    err: u8;
+    is_strictly_asc: bool;
 }
 
-machine lower_bound_decision(
-    buf: @[PolicyDecisionEntry],
-    len: u64,
-    lo: u64,
-    span: u64,
-    kind: u8,
-    digest_id: u64
-) -> u64
-    requires len <= buf.length && lo <= len && span <= len - lo
-    ensures result <= len
-    terminates by span
-{
-    transition span == 0u64 {
-        true -> lo,
-        false -> {
-            let half: u64 = span / 2u64;
-            let rem: u64 = span - half;
-            match half < span && half <= len - lo && rem >= 1u64 {
-                true -> {
-                    let mid: u64 = lo + half;
-                    let d: PolicyDecisionEntry = buf[mid];
-                    match cmp_subject(d.kind, d.digest_id, kind, digest_id) < 0i8 {
-                        true -> lower_bound_decision(buf, len, mid + 1u64, rem - 1u64, kind, digest_id),
-                        false -> lower_bound_decision(buf, len, lo, half, kind, digest_id)
-                    }
-                },
-                false -> lo
-            }
-        }
-    }
-}
-
-machine validate_and_sort_decisions_slice(
+machine collect_valid_decisions_slice(
     subjects: @[PolicySubjectEntry],
     decisions: @[PolicyDecisionEntry],
     idx: u64,
+    is_asc: bool,
     sorted_out: @mutable [PolicyDecisionEntry]
-) -> u8
+) -> CollectDecisionsResult
     requires decisions.length <= sorted_out.length, idx <= decisions.length
     terminates by decisions.length - idx
 {
     transition idx < decisions.length {
-        false -> DEC_OK,
+        false -> CollectDecisionsResult { err: DEC_OK, is_strictly_asc: is_asc },
         true -> {
             let d: PolicyDecisionEntry = decisions[idx];
             match d.kind > SUBJ_ROW {
-                true -> ERR_INVALID_SUBJECT_KIND,
+                true -> CollectDecisionsResult { err: ERR_INVALID_SUBJECT_KIND, is_strictly_asc: false },
                 false ->
                     match d.disposition != DISP_ACCEPT && d.disposition != DISP_REJECT {
-                        true -> ERR_INVALID_DISPOSITION,
+                        true -> CollectDecisionsResult { err: ERR_INVALID_DISPOSITION, is_strictly_asc: false },
                         false -> {
                             let spos: u64 = lower_bound_subject(subjects, subjects.length, 0u64, subjects.length, d.kind, d.digest_id);
                             transition spos < subjects.length {
-                                false -> ERR_UNKNOWN_SUBJECT,
+                                false -> CollectDecisionsResult { err: ERR_UNKNOWN_SUBJECT, is_strictly_asc: false },
                                 true -> {
                                     let subj: PolicySubjectEntry = subjects[spos];
                                     match cmp_subject(subj.kind, subj.digest_id, d.kind, d.digest_id) != 0i8 {
-                                        true -> ERR_UNKNOWN_SUBJECT,
+                                        true -> CollectDecisionsResult { err: ERR_UNKNOWN_SUBJECT, is_strictly_asc: false },
                                         false -> {
                                             match !subj.required {
-                                                true -> ERR_NON_BLOCKING_CHANGE,
+                                                true -> CollectDecisionsResult { err: ERR_NON_BLOCKING_CHANGE, is_strictly_asc: false },
                                                 false -> {
-                                                    let is_asc: bool = match idx > 0u64 {
-                                                        true -> {
-                                                            cmp_subject(sorted_out[idx - 1u64].kind, sorted_out[idx - 1u64].digest_id, d.kind, d.digest_id) < 0i8
-                                                        },
-                                                        false -> true
+                                                    let next_asc: bool = match is_asc && idx > 0u64 {
+                                                        true ->
+                                                            cmp_subject(sorted_out[idx - 1u64].kind, sorted_out[idx - 1u64].digest_id, d.kind, d.digest_id) < 0i8,
+                                                        false -> is_asc
                                                     };
-                                                    match is_asc {
-                                                        true -> {
-                                                            sorted_out[idx] = d;
-                                                            validate_and_sort_decisions_slice(subjects, decisions, idx + 1u64, sorted_out)
-                                                        },
-                                                        false -> {
-                                                            let dpos: u64 = lower_bound_decision(@sorted_out[..], idx, 0u64, idx, d.kind, d.digest_id);
-                                                            transition dpos < idx {
-                                                                true -> {
-                                                                    match cmp_subject(sorted_out[dpos].kind, sorted_out[dpos].digest_id, d.kind, d.digest_id) == 0i8 {
-                                                                        true -> ERR_DUPLICATE_DECISION,
-                                                                        false -> {
-                                                                            shift_decisions_right_slice(sorted_out, dpos, idx);
-                                                                            sorted_out[dpos] = d;
-                                                                            validate_and_sort_decisions_slice(subjects, decisions, idx + 1u64, sorted_out)
-                                                                        }
-                                                                    }
-                                                                },
-                                                                false -> {
-                                                                    sorted_out[idx] = d;
-                                                                    validate_and_sort_decisions_slice(subjects, decisions, idx + 1u64, sorted_out)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
+                                                    sorted_out[idx] = d;
+                                                    collect_valid_decisions_slice(subjects, decisions, idx + 1u64, next_asc, sorted_out)
                                                 }
                                             }
                                         }
@@ -410,35 +563,68 @@ public machine resolve_package_policy_decisions_into(
             transition raw_subjects.length <= sorted_subjects_scratch.length && decisions.length <= sorted_decisions_out.length {
                 false -> DecisionResolutionResult { err: ERR_CAPACITY, decision_count: 0, all_accepted: false },
                 true -> {
-                    let sres: SortSubjectsResult = insert_subjects_sorted_slice(raw_subjects, 0u64, 0u64, sorted_subjects_scratch);
+                    let sres: CollectSubjectsResult = collect_subjects_slice(raw_subjects, 0u64, 0u64, true, sorted_subjects_scratch);
                     match sres.err != DEC_OK {
                         true -> DecisionResolutionResult { err: sres.err, decision_count: 0, all_accepted: false },
                         false -> {
-                            match decisions.length > sres.required_count {
+                            let subj_dup: bool = match sres.is_strictly_asc {
+                                true -> false,
+                                false -> {
+                                    heapsort_subjects_slice(sorted_subjects_scratch, raw_subjects.length);
+                                    has_duplicate_subject_slice(@sorted_subjects_scratch[..], raw_subjects.length, 0u64)
+                                }
+                            };
+                            match subj_dup {
                                 true -> DecisionResolutionResult {
-                                        err: ERR_TOO_MANY_DECISIONS,
+                                        err: ERR_DUPLICATE_COMPARISON_SUBJECT,
                                         decision_count: 0,
                                         all_accepted: false
                                     },
                                 false -> {
-                                    let derr: u8 = validate_and_sort_decisions_slice(
-                                        @sorted_subjects_scratch[0u64..raw_subjects.length],
-                                        decisions,
-                                        0u64,
-                                        sorted_decisions_out
-                                    );
-                                    match derr != DEC_OK {
-                                        true -> DecisionResolutionResult { err: derr, decision_count: 0, all_accepted: false },
-                                        false ->
-                                            verify_all_required_covered_loop(
-                                                @sorted_subjects_scratch[..],
-                                                raw_subjects.length,
+                                    match decisions.length > sres.required_count {
+                                        true -> DecisionResolutionResult {
+                                                err: ERR_TOO_MANY_DECISIONS,
+                                                decision_count: 0,
+                                                all_accepted: false
+                                            },
+                                        false -> {
+                                            let dres: CollectDecisionsResult = collect_valid_decisions_slice(
+                                                @sorted_subjects_scratch[0u64..raw_subjects.length],
+                                                decisions,
                                                 0u64,
-                                                @sorted_decisions_out[..],
-                                                decisions.length,
-                                                0u64,
-                                                true
-                                            )
+                                                true,
+                                                sorted_decisions_out
+                                            );
+                                            match dres.err != DEC_OK {
+                                                true -> DecisionResolutionResult { err: dres.err, decision_count: 0, all_accepted: false },
+                                                false -> {
+                                                    let dec_dup: bool = match dres.is_strictly_asc {
+                                                        true -> false,
+                                                        false -> {
+                                                            heapsort_decisions_slice(sorted_decisions_out, decisions.length);
+                                                            has_duplicate_decision_slice(@sorted_decisions_out[..], decisions.length, 0u64)
+                                                        }
+                                                    };
+                                                    match dec_dup {
+                                                        true -> DecisionResolutionResult {
+                                                                err: ERR_DUPLICATE_DECISION,
+                                                                decision_count: 0,
+                                                                all_accepted: false
+                                                            },
+                                                        false ->
+                                                            verify_all_required_covered_loop(
+                                                                @sorted_subjects_scratch[..],
+                                                                raw_subjects.length,
+                                                                0u64,
+                                                                @sorted_decisions_out[..],
+                                                                decisions.length,
+                                                                0u64,
+                                                                true
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -582,6 +768,37 @@ machine find_group_loop(
     }
 }
 
+public const BIND_INDEX_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+machine validate_binding_input_context(
+    inp: SemanticBindingInput,
+    product_target: u32,
+    has_exec_profile: bool,
+    exec_profile: u32
+) -> u8 {
+    match inp.purpose > PURPOSE_BUILD || inp.role > ROLE_TIME_HOST {
+        true -> ERR_INVALID_CANDIDATE_BINDING,
+        false ->
+            match !inp.has_custody {
+                true -> ERR_CONSUMER_ABSENT,
+                false -> {
+                    let target_matches: bool = match inp.purpose == PURPOSE_PRODUCT {
+                        true -> inp.target_id == product_target,
+                        false -> has_exec_profile && inp.target_id == exec_profile
+                    };
+                    let exec_matches: bool = match has_exec_profile {
+                        true -> inp.has_build_exec_profile && inp.build_exec_profile == exec_profile,
+                        false -> !inp.has_build_exec_profile
+                    };
+                    match !inp.in_roster || !target_matches || !exec_matches {
+                        true -> ERR_CONTEXT_MISMATCH,
+                        false -> BIND_OK
+                    }
+                }
+            }
+    }
+}
+
 machine validate_bindings_slice_loop(
     inputs: @[SemanticBindingInput],
     product_target: u32,
@@ -601,90 +818,375 @@ machine validate_bindings_slice_loop(
         false -> BindingsValidationResult { err: BIND_OK, group_count: group_len },
         true -> {
             let inp: SemanticBindingInput = inputs[idx];
-            match inp.purpose > PURPOSE_BUILD || inp.role > ROLE_TIME_HOST {
-                true -> BindingsValidationResult { err: ERR_INVALID_CANDIDATE_BINDING, group_count: 0 },
-                false ->
-                    match !inp.has_custody {
-                        true -> BindingsValidationResult { err: ERR_CONSUMER_ABSENT, group_count: 0 },
+            let ctx_err: u8 = validate_binding_input_context(inp, product_target, has_exec_profile, exec_profile);
+            match ctx_err != BIND_OK {
+                true -> BindingsValidationResult { err: ctx_err, group_count: 0 },
+                false -> {
+                    let rk: RoleKey = RoleKey {
+                        consumer_id: inp.consumer_id,
+                        purpose: inp.purpose,
+                        role: inp.role
+                    };
+                    match role_seen_loop(@seen_roles[..], seen_len, rk, 0u64) {
+                        true -> BindingsValidationResult { err: ERR_DUPLICATE_CONSUMER_ROLE, group_count: 0 },
                         false -> {
-                            let target_matches: bool = match inp.purpose == PURPOSE_PRODUCT {
+                            seen_roles[seen_len] = rk;
+                            let gpos: u64 = find_group_loop(@groups_out[..], group_len, inp.consumer_id, inp.purpose, 0u64);
+                            transition gpos < group_len {
                                 true -> {
-                                    inp.target_id == product_target
+                                    let prev_c: u64 = groups_out[gpos].binding_count;
+                                    transition prev_c < inputs.length {
+                                        false -> BindingsValidationResult { err: ERR_CAPACITY, group_count: 0 },
+                                        true -> {
+                                            groups_out[gpos].binding_count = prev_c + 1u64;
+                                            validate_bindings_slice_loop(
+                                                inputs,
+                                                product_target,
+                                                has_exec_profile,
+                                                exec_profile,
+                                                idx + 1u64,
+                                                seen_len + 1u64,
+                                                group_len,
+                                                seen_roles,
+                                                groups_out
+                                            )
+                                        }
+                                    }
                                 },
                                 false -> {
-                                    has_exec_profile && inp.target_id == exec_profile
-                                }
-                            };
-                            let exec_matches: bool = match has_exec_profile {
-                                true -> {
-                                    inp.has_build_exec_profile && inp.build_exec_profile == exec_profile
-                                },
-                                false -> !inp.has_build_exec_profile
-                            };
-                            match !inp.in_roster || !target_matches || !exec_matches {
-                                true -> BindingsValidationResult { err: ERR_CONTEXT_MISMATCH, group_count: 0 },
-                                false -> {
-                                    let rk: RoleKey = RoleKey {
-                                        consumer_id: inp.consumer_id,
-                                        purpose: inp.purpose,
-                                        role: inp.role
-                                    };
-                                    match role_seen_loop(@seen_roles[..], seen_len, rk, 0u64) {
-                                        true -> BindingsValidationResult { err: ERR_DUPLICATE_CONSUMER_ROLE, group_count: 0 },
-                                        false -> {
-                                            seen_roles[seen_len] = rk;
-                                            let gpos: u64 = find_group_loop(@groups_out[..], group_len, inp.consumer_id, inp.purpose, 0u64);
-                                            transition gpos < group_len {
-                                                true -> {
-                                                    let prev_c: u64 = groups_out[gpos].binding_count;
-                                                    transition prev_c < inputs.length {
-                                                        false -> BindingsValidationResult { err: ERR_CAPACITY, group_count: 0 },
-                                                        true -> {
-                                                            groups_out[gpos].binding_count = prev_c + 1u64;
-                                                            validate_bindings_slice_loop(
-                                                                inputs,
-                                                                product_target,
-                                                                has_exec_profile,
-                                                                exec_profile,
-                                                                idx + 1u64,
-                                                                seen_len + 1u64,
-                                                                group_len,
-                                                                seen_roles,
-                                                                groups_out
-                                                            )
-                                                        }
-                                                    }
-                                                },
-                                                false -> {
-                                                    transition group_len < groups_out.length {
-                                                        false -> BindingsValidationResult { err: ERR_CAPACITY, group_count: 0 },
-                                                        true -> {
-                                                            groups_out[group_len] = ConsumerGroup {
-                                                                consumer_id: inp.consumer_id,
-                                                                purpose: inp.purpose,
-                                                                binding_count: 1u64
-                                                            };
-                                                            validate_bindings_slice_loop(
-                                                                inputs,
-                                                                product_target,
-                                                                has_exec_profile,
-                                                                exec_profile,
-                                                                idx + 1u64,
-                                                                seen_len + 1u64,
-                                                                group_len + 1u64,
-                                                                seen_roles,
-                                                                groups_out
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                    transition group_len < groups_out.length {
+                                        false -> BindingsValidationResult { err: ERR_CAPACITY, group_count: 0 },
+                                        true -> {
+                                            groups_out[group_len] = ConsumerGroup {
+                                                consumer_id: inp.consumer_id,
+                                                purpose: inp.purpose,
+                                                binding_count: 1u64
+                                            };
+                                            validate_bindings_slice_loop(
+                                                inputs,
+                                                product_target,
+                                                has_exec_profile,
+                                                exec_profile,
+                                                idx + 1u64,
+                                                seen_len + 1u64,
+                                                group_len + 1u64,
+                                                seen_roles,
+                                                groups_out
+                                            )
                                         }
                                     }
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+machine mix_u64_exact(
+    key: u64
+) -> u64 {
+    let low_half: u64 = key & 4294967295u64;
+    let high_half: u64 = (key >> 32u64) & 4294967295u64;
+    let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
+    mixed ^ (mixed >> 16u64) ^ (mixed >> 32u64)
+}
+
+machine hash_role_key(
+    k: RoleKey
+) -> u64 {
+    let p_mix: u64 = (k.purpose as u64) * 2654435761u64;
+    let r_mix: u64 = (k.role as u64) * 2246822519u64;
+    mix_u64_exact(k.consumer_id ^ p_mix ^ (r_mix << 16u64))
+}
+
+machine hash_group_key(
+    consumer_id: u64,
+    purpose: u8
+) -> u64 {
+    mix_u64_exact(consumer_id ^ ((purpose as u64) * 2246822519u64))
+}
+
+machine clear_index_slots(
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        false -> {},
+        true -> {
+            slots[idx] = BIND_INDEX_EMPTY_SLOT;
+            clear_index_slots(slots, idx + 1u64)
+        }
+    }
+}
+
+machine role_index_insert_or_dup(
+    seen_roles: @mutable [RoleKey],
+    seen_len: u64,
+    role_slots: @mutable [u64],
+    rk: RoleKey
+) -> u8
+    requires seen_len < seen_roles.length
+{
+    transition role_slots.length == 0u64 {
+        true -> ERR_CAPACITY,
+        false -> probe(seen_roles, seen_len, role_slots, rk, hash_role_key(rk) % role_slots.length, role_slots.length)
+    }
+
+    machine probe(
+        seen_roles: @mutable [RoleKey],
+        seen_len: u64,
+        role_slots: @mutable [u64],
+        rk: RoleKey,
+        slot: u64,
+        remaining: u64
+    ) -> u8
+        requires seen_len < seen_roles.length && slot < role_slots.length && remaining <= role_slots.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> ERR_CAPACITY,
+            false -> {
+                let entry: u64 = role_slots[slot];
+                transition entry == BIND_INDEX_EMPTY_SLOT {
+                    true -> {
+                        seen_roles[seen_len] = rk;
+                        role_slots[slot] = seen_len;
+                        BIND_OK
+                    },
+                    false -> {
+                        let is_dup: bool = match entry < seen_len {
+                            true -> cmp_role_key(seen_roles[entry], rk) == 0i8,
+                            false -> false
+                        };
+                        match is_dup {
+                            true -> ERR_DUPLICATE_CONSUMER_ROLE,
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 < role_slots.length {
+                                    true -> slot + 1u64,
+                                    false -> 0u64
+                                };
+                                probe(seen_roles, seen_len, role_slots, rk, next_slot, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data GroupInsertResult [copy] {
+    err: u8;
+    next_group_len: u64;
+}
+
+machine group_index_find_or_insert(
+    groups_out: @mutable [ConsumerGroup],
+    group_len: u64,
+    max_inputs: u64,
+    group_slots: @mutable [u64],
+    consumer_id: u64,
+    purpose: u8
+) -> GroupInsertResult
+    requires group_len <= groups_out.length
+    ensures result.next_group_len <= groups_out.length
+{
+    transition group_slots.length == 0u64 {
+        true -> GroupInsertResult { err: ERR_CAPACITY, next_group_len: group_len },
+        false ->
+            probe(
+                groups_out,
+                group_len,
+                max_inputs,
+                group_slots,
+                consumer_id,
+                purpose,
+                hash_group_key(consumer_id, purpose) % group_slots.length,
+                group_slots.length
+            )
+    }
+
+    machine probe(
+        groups_out: @mutable [ConsumerGroup],
+        group_len: u64,
+        max_inputs: u64,
+        group_slots: @mutable [u64],
+        consumer_id: u64,
+        purpose: u8,
+        slot: u64,
+        remaining: u64
+    ) -> GroupInsertResult
+        requires group_len <= groups_out.length && slot < group_slots.length && remaining <= group_slots.length
+        ensures result.next_group_len <= groups_out.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> GroupInsertResult { err: ERR_CAPACITY, next_group_len: group_len },
+            false -> {
+                let entry: u64 = group_slots[slot];
+                transition entry == BIND_INDEX_EMPTY_SLOT {
+                    true -> {
+                        transition group_len < groups_out.length {
+                            false -> GroupInsertResult { err: ERR_CAPACITY, next_group_len: group_len },
+                            true -> {
+                                groups_out[group_len] = ConsumerGroup {
+                                    consumer_id: consumer_id,
+                                    purpose: purpose,
+                                    binding_count: 1u64
+                                };
+                                group_slots[slot] = group_len;
+                                GroupInsertResult { err: BIND_OK, next_group_len: group_len + 1u64 }
+                            }
+                        }
+                    },
+                    false -> {
+                        transition entry < group_len {
+                            true -> {
+                                let g: ConsumerGroup = groups_out[entry];
+                                match g.consumer_id == consumer_id && g.purpose == purpose {
+                                    true -> {
+                                        transition g.binding_count < max_inputs {
+                                            false -> GroupInsertResult { err: ERR_CAPACITY, next_group_len: group_len },
+                                            true -> {
+                                                groups_out[entry].binding_count = g.binding_count + 1u64;
+                                                GroupInsertResult { err: BIND_OK, next_group_len: group_len }
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        let next_slot: u64 = match slot + 1u64 < group_slots.length {
+                                            true -> slot + 1u64,
+                                            false -> 0u64
+                                        };
+                                        probe(groups_out, group_len, max_inputs, group_slots, consumer_id, purpose, next_slot, remaining - 1u64)
+                                    }
+                                }
+                            },
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 < group_slots.length {
+                                    true -> slot + 1u64,
+                                    false -> 0u64
+                                };
+                                probe(groups_out, group_len, max_inputs, group_slots, consumer_id, purpose, next_slot, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_bindings_indexed_loop(
+    inputs: @[SemanticBindingInput],
+    product_target: u32,
+    has_exec_profile: bool,
+    exec_profile: u32,
+    idx: u64,
+    seen_len: u64,
+    group_len: u64,
+    seen_roles: @mutable [RoleKey],
+    role_slots: @mutable [u64],
+    groups_out: @mutable [ConsumerGroup],
+    group_slots: @mutable [u64]
+) -> BindingsValidationResult
+    requires inputs.length <= seen_roles.length, idx <= inputs.length, seen_len <= idx, group_len <= groups_out.length
+    ensures result.group_count <= groups_out.length
+    terminates by inputs.length - idx
+{
+    transition idx < inputs.length {
+        false -> BindingsValidationResult { err: BIND_OK, group_count: group_len },
+        true -> {
+            let inp: SemanticBindingInput = inputs[idx];
+            let ctx_err: u8 = validate_binding_input_context(inp, product_target, has_exec_profile, exec_profile);
+            match ctx_err != BIND_OK {
+                true -> BindingsValidationResult { err: ctx_err, group_count: 0 },
+                false -> {
+                    let rk: RoleKey = RoleKey {
+                        consumer_id: inp.consumer_id,
+                        purpose: inp.purpose,
+                        role: inp.role
+                    };
+                    let r_err: u8 = role_index_insert_or_dup(seen_roles, seen_len, role_slots, rk);
+                    match r_err != BIND_OK {
+                        true -> BindingsValidationResult { err: r_err, group_count: 0 },
+                        false -> {
+                            let gres: GroupInsertResult = group_index_find_or_insert(
+                                groups_out,
+                                group_len,
+                                inputs.length,
+                                group_slots,
+                                inp.consumer_id,
+                                inp.purpose
+                            );
+                            match gres.err != BIND_OK {
+                                true -> BindingsValidationResult { err: gres.err, group_count: 0 },
+                                false ->
+                                    validate_bindings_indexed_loop(
+                                        inputs,
+                                        product_target,
+                                        has_exec_profile,
+                                        exec_profile,
+                                        idx + 1u64,
+                                        seen_len + 1u64,
+                                        gres.next_group_len,
+                                        seen_roles,
+                                        role_slots,
+                                        groups_out,
+                                        group_slots
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(N) expected consumer-scoped semantic binding validation and grouping over caller-owned
+// arbitrary/prime open-addressed `role_slots` (>= `inputs.length`) and `group_slots` (>= distinct groups).
+// Dirty caller scratch in `role_slots` and `group_slots` is cleared internally before indexing.
+public machine semantic_bindings_by_consumer_indexed(
+    inputs: @[SemanticBindingInput],
+    product_target: u32,
+    has_exec_profile: bool,
+    exec_profile: u32,
+    seen_roles_scratch: @mutable [RoleKey],
+    role_slots: @mutable [u64],
+    groups_out: @mutable [ConsumerGroup],
+    group_slots: @mutable [u64]
+) -> BindingsValidationResult
+    ensures result.group_count <= groups_out.length
+{
+    transition inputs.length == 0u64 {
+        true -> BindingsValidationResult { err: BIND_OK, group_count: 0 },
+        false -> {
+            transition inputs.length <= seen_roles_scratch.length && inputs.length <= role_slots.length {
+                false -> BindingsValidationResult { err: ERR_CAPACITY, group_count: 0 },
+                true -> {
+                    clear_index_slots(role_slots, 0u64);
+                    clear_index_slots(group_slots, 0u64);
+                    validate_bindings_indexed_loop(
+                        inputs,
+                        product_target,
+                        has_exec_profile,
+                        exec_profile,
+                        0u64,
+                        0u64,
+                        0u64,
+                        seen_roles_scratch,
+                        role_slots,
+                        groups_out,
+                        group_slots
+                    )
+                }
             }
         }
     }
