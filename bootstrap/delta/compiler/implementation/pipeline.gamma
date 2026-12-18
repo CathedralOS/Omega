@@ -65,7 +65,7 @@
   ; Both byte application profiles use the same rope and sealed input.
   ; Their final adapters select the publication strategy and byte extents.
   (let ((marker Int (if (eq profile 0) 0 (emit_application_marker publish 0)))
-        (runtime Int (if (if profile 1 (source_uses_bytes_builtin 0))
+        (runtime Int (if (if profile 1 (source_uses_bytes_builtin (source_length) 0))
             (emit_support_member 0 publish marker)
             marker))
         (profile_runtime Int (if profile

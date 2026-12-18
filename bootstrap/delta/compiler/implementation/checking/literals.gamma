@@ -16,17 +16,17 @@
         (if (eq byte '"') '"'
           (if (byte_literal_escape_marker byte) 92 -1))))))
 
-(def byte_literal_scan ((index Int)) Int
-  (if (eq index (source_length)) 0
+(def byte_literal_scan ((length Int) (index Int)) Int
+  (if (eq index length) 0
     (let byte Int (source_read index)
       (if (eq byte '"') (+ index 1)
         (if (byte_literal_escape_marker byte)
-          (if (lt (+ index 1) (source_length))
+          (if (lt (+ index 1) length)
             (if (lt (byte_literal_escape_value (source_read (+ index 1))) 0)
               0
-              (byte_literal_scan (+ index 2)))
+              (byte_literal_scan length (+ index 2)))
             0)
-          (if (lt byte 32) 0 (byte_literal_scan (+ index 1))))))))
+          (if (lt byte 32) 0 (byte_literal_scan length (+ index 1))))))))
 
 (def literal_boundary ((after Int)) Int
   (if (eq after (source_length)) 1

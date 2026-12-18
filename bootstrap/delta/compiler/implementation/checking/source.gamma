@@ -8,38 +8,43 @@
       (if (eq byte '\n') 1 (eq byte 13)))
     (lt byte 127)))
 
+; Each phase reads the admitted extent once. Carry it through the byte
+; loops so EOF checks do not decode the request header at every position.
 (def validate_source_envelope ((index Int)) Int
-  (if (eq index (source_length))
+  (scan_source_envelope (source_length) index))
+
+(def scan_source_envelope ((length Int) (index Int)) Int
+  (if (eq index length)
     (compiler_complete 0)
     (if (source_byte_allowed (source_read index))
-      (validate_source_envelope (+ index 1))
+      (scan_source_envelope length (+ index 1))
       (compiler_source_rejection 3 index))))
 
 (def is_space ((byte Int)) Int
   (lt byte 33))
 
-(def skip_comment ((index Int)) Int
-  (if (eq index (source_length))
+(def skip_comment ((length Int) (index Int)) Int
+  (if (eq index length)
     index
     (let byte Int (source_read index)
       (if (eq byte '\n')
         (+ index 1)
         (if (eq byte 13)
           (+ index 1)
-          (skip_comment (+ index 1)))))))
+          (skip_comment length (+ index 1)))))))
 
-(def skip ((index Int)) Int
-  (if (eq index (source_length))
+(def skip ((length Int) (index Int)) Int
+  (if (eq index length)
     index
     (let byte Int (source_read index)
       (if (is_space byte)
-        (skip (+ index 1))
+        (skip length (+ index 1))
         (if (eq byte ';')
-          (skip (skip_comment (+ index 1)))
+          (skip length (skip_comment length (+ index 1)))
           index)))))
 
-(def token_end ((index Int)) Int
-  (if (eq index (source_length))
+(def token_end ((length Int) (index Int)) Int
+  (if (eq index length)
     index
     (let byte Int (source_read index)
       (if (eq byte '(')
@@ -47,12 +52,12 @@
         (if (eq byte ')')
           (+ index 1)
           (if (eq byte '"')
-            (byte_literal_scan (+ index 1))
+            (byte_literal_scan length (+ index 1))
             (if (character_quote byte) (character_literal_end index)
-              (token_word_end index))))))))
+              (token_word_end length index))))))))
 
-(def token_word_end ((index Int)) Int
-  (if (eq index (source_length))
+(def token_word_end ((length Int) (index Int)) Int
+  (if (eq index length)
     index
     (let byte Int (source_read index)
       (if (is_space byte)
@@ -63,7 +68,7 @@
             index
             (if (eq byte ';')
               index
-              (token_word_end (+ index 1)))))))))
+              (token_word_end length (+ index 1)))))))))
 
 ; The declared names consist of nonzero printable ASCII. Compare the low
 ; byte first and require the input and the name to finish together.
@@ -130,14 +135,14 @@
 (def token_bytes_builtin ((start Int) (end Int)) Int
   (lt 0 (bytes_builtin_kind start end)))
 
-(def source_uses_bytes_builtin ((index Int)) Int
-  (let start Int (skip index)
-    (if (eq start (source_length))
+(def source_uses_bytes_builtin ((length Int) (index Int)) Int
+  (let start Int (skip length index)
+    (if (eq start length)
       0
-      (let end Int (token_end start)
+      (let end Int (token_end length start)
         (if (if (eq (source_read start) '"') 1 (token_bytes_builtin start end))
           1
-          (source_uses_bytes_builtin end))))))
+          (source_uses_bytes_builtin length end))))))
 
 (def byte_between ((byte Int) (low Int) (high Int)) Int
   (if (lt byte low) 0 (if (lt high byte) 0 1)))
@@ -147,9 +152,9 @@
 (def is_lower ((byte Int)) Int (byte_between byte 'a' 'z'))
 
 (def is_identifier_start ((byte Int)) Int
-  (if (is_upper byte)
-    1
-    (if (is_lower byte) 1 (eq byte '_'))))
+  (if (lt byte 'a')
+    (if (eq byte '_') 1 (is_upper byte))
+    (if (lt 'z' byte) 0 1)))
 
 (def is_identifier_continue ((byte Int)) Int
   (if (is_identifier_start byte) 1 (is_digit byte)))
@@ -185,10 +190,10 @@
       0)))
 
 (def form_head ((form Int)) Int
-  (skip (token_end form)))
+  (let length Int (source_length) (skip length (token_end length form))))
 
 (def form_head_end ((form Int)) Int
-  (token_end (form_head form)))
+  (token_end (source_length) (form_head form)))
 
 (def field_type_shape_valid ((start Int) (end Int)) Int
   (if (eq start end) 0 (is_upper (source_read start))))

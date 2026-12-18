@@ -12,12 +12,8 @@
       (publish_compiler_failure admission))))
 
 (def source_length () Int
-  ; Admission already proved the exact frame length. Profile 2 always
-  ; carries the full trailer, so byte scans need no repeated u32 decode.
-  ; Profile 1 also admits a shorter legacy trailer.
-  (if (eq (compilation_profile) 2)
-    (- (- (input) 16) (support_packed_extent))
-    (request_u32 12)))
+  ; Admission checked the declared u32 before any source phase.
+  (request_u32 12))
 
 (def source_read ((index Int)) Int
   (read (+ 16 index)))
