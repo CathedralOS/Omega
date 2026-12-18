@@ -1076,3 +1076,68 @@ fn sequential_wrapping_match_chain_stays_bounded() {
         "chained_wrapping_diamonds must accept without nested case-split blowup: {verdicts:?}"
     );
 }
+
+#[test]
+fn arrival_retry_preserves_a_finite_choice_and_never_drops_an_unbounded_path() {
+    use super::{checking::direct_arrival_fallback, scope::connective};
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let zone = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(integer));
+    let lit = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+    let is = |n| Proposition::Equal(zone.clone(), lit(n));
+    let less = Proposition::LessThan(zone.clone(), lit(105));
+    let greater = Proposition::LessThan(lit(105), zone.clone());
+    let arrive = |other| {
+        let choice = connective(vec![is(43), other], false);
+        let different = connective(vec![less.clone(), greater.clone()], false);
+        connective(
+            vec![is(105), connective(vec![choice, different], true)],
+            false,
+        )
+    };
+
+    for last in [110, 256] {
+        let guard = arrive(is(last));
+        let choices = connective(vec![is(105), is(43), is(last)], false);
+        assert_eq!(
+            direct_arrival_fallback(&guard, &Proposition::Truth),
+            Some(choices.clone())
+        );
+        assert_eq!(direct_arrival_fallback(&choices, &Proposition::Truth), None);
+        assert_eq!(direct_arrival_fallback(&guard, &guard), None);
+    }
+    assert_eq!(
+        direct_arrival_fallback(&arrive(greater.clone()), &Proposition::Truth),
+        None
+    );
+}
+
+#[test]
+fn short_circuit_choice_proves_exact_cast_across_a_field_read() {
+    let source = r#"
+        public data Ship { return_map: u8; }
+        public machine on_load(ship: @mutable Ship, zone: u64) {
+            match zone == 105 || ((zone == 43 || zone == 110) && ship.return_map != 0) {
+                true -> { ship.return_map = zone as u8; },
+                false -> {}
+            };
+        }
+    "#;
+    let positive = judged_with_core(source);
+    assert!(
+        positive
+            .iter()
+            .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "{positive:?}"
+    );
+    for value in ["105", "43", "110"] {
+        let negative = judged_with_core(&source.replace(value, "256"));
+        assert!(
+            negative
+                .iter()
+                .any(|verdict| !matches!(verdict, crate::RouteVerdict::Accepted(_))),
+            "{negative:?}"
+        );
+    }
+}
