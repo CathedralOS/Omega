@@ -220,9 +220,23 @@ pub struct FloatSemantics;
 
 impl FloatSemantics {
     pub fn from_decimal(format: FloatFormat, text: &str) -> Option<FloatMeaning> {
+        let (overflow_sci_exp, underflow_sci_exp) = if format == FloatFormat::BINARY32 {
+            (40, -48)
+        } else if format == FloatFormat::BINARY64 {
+            (310, -326)
+        } else {
+            return Some(Self::round_exact(
+                format,
+                ExactFloat::from_decimal_str(text)?,
+            ));
+        };
         Some(Self::round_exact(
             format,
-            ExactFloat::from_decimal_str(text)?,
+            ExactFloat::from_decimal_str_for_ieee_rounding(
+                text,
+                overflow_sci_exp,
+                underflow_sci_exp,
+            )?,
         ))
     }
 

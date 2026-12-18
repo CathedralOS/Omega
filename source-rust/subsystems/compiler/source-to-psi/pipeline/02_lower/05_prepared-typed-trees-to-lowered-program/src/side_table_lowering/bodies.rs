@@ -1368,6 +1368,33 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     }
 
     fn expression_value_type(&mut self, handle: ExpressionHandle) -> Checked<Option<ValueType>> {
+        // Local and formal slots already carry their specialized ValueType from
+        // signature/statement lowering; reuse it directly rather than re-lowering
+        // a template TypeId that omits symbolic const-expression arguments.
+        if let ExpressionNode::Name {
+            members,
+            application: None,
+        } = *self.context.syntax.expressions.expression(handle)
+        {
+            if let Some(symbol_id) = self
+                .context
+                .effective_expression_symbol(self.active_spec, handle)
+                && let Some(slot) = self.scope.lookup_symbol(symbol_id.raw())
+                && let Some(&slot_type) = self.scope.slots.get(slot)
+            {
+                return Ok(Some(slot_type));
+            }
+            if let [ident] = self
+                .context
+                .syntax
+                .expressions
+                .identifier_path_members(members)
+                && let Some(slot) = self.scope.lookup_name(ident.as_str(self.context.syntax))
+                && let Some(&slot_type) = self.scope.slots.get(slot)
+            {
+                return Ok(Some(slot_type));
+            }
+        }
         // A field's storage type belongs to the instantiated receiver. Lowering its
         // template in the enclosing machine would use the wrong const arguments.
         if matches!(
@@ -1394,6 +1421,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         };
         let concrete_type_id =
             substitute_generic_param_type(self.context, raw_type_id, self.spec_type_args);
+        if let ExpressionNode::StructLiteral(literal) =
+            self.context.syntax.expressions.expression(handle)
+            && literal.application_type.is_valid()
+        {
+            let app_type_id = self
+                .context
+                .type_reference_type(literal.application_type)
+                .map(|ty| substitute_generic_param_type(self.context, ty, self.spec_type_args))
+                .unwrap_or(concrete_type_id);
+            return self.context.lower_type_for_reference(
+                self.machine_id,
+                literal.application_type,
+                app_type_id,
+                self.spec_type_args,
+            );
+        }
         self.context
             .lower_type(self.machine_id, concrete_type_id, self.spec_type_args)
     }

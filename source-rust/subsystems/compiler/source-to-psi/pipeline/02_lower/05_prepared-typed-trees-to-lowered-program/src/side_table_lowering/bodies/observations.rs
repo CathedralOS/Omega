@@ -262,7 +262,74 @@ impl BodyLowerer<'_, '_> {
                 .resolved
                 .static_argument_symbol(self.context.dense_index, operand)
             {
-                if !self
+                let active_tparams =
+                    self.context.active_type_parameters.or_else(|| {
+                        let plan = self
+                            .context
+                            .machine_plans
+                            .iter()
+                            .find(|plan| plan.machine_id == self.machine_id)?;
+                        Some(self.context.effective_machine_type_parameters(
+                            self.context.machine_decl(plan.source)?,
+                        ))
+                    });
+                if let Some(span) = active_tparams
+                    && let Some(tp_index) =
+                        syntax
+                            .items
+                            .type_parameters(span)
+                            .iter()
+                            .position(|parameter| {
+                                matches!(
+                                    parameter.kind,
+                                    syntax_trees::declarations::TypeParameterKind::Type
+                                ) && self
+                                    .context
+                                    .resolved
+                                    .parameter_symbol(parameter.name.source_span())
+                                    == Some(symbol)
+                            })
+                    && let Some(&raw_arg) = spec_type_args.get(tp_index)
+                    && let Some(arg_type) = typed_trees::side_table::TypeId::new(raw_arg)
+                {
+                    let arg_ref = self
+                        .context
+                        .active_spec_type_arg_refs
+                        .get(tp_index)
+                        .copied()
+                        .filter(|handle| handle.is_valid());
+                    let lowered = if let Some(handle) = arg_ref {
+                        self.context.lower_type_for_reference(
+                            self.machine_id,
+                            handle,
+                            arg_type,
+                            &[],
+                        )?
+                    } else {
+                        self.context.lower_type(self.machine_id, arg_type, &[])?
+                    };
+                    if let Some(value) = lowered {
+                        if let Some(handle) = arg_ref {
+                            Some(self.context.stored_field_type(
+                                self.machine_id,
+                                handle,
+                                arg_type,
+                                value,
+                            )?)
+                        } else if let Some(access) = self.context.reference_access(arg_type) {
+                            let descriptor = self.context.intern_reference_record(
+                                self.machine_id,
+                                value,
+                                crate::lower::places::borrowed_access(access),
+                            )?;
+                            Some(ValueType::record(descriptor))
+                        } else {
+                            Some(value)
+                        }
+                    } else {
+                        None
+                    }
+                } else if !self
                     .context
                     .item_for_symbol(symbol.raw())
                     .is_some_and(|item| {
@@ -278,9 +345,10 @@ impl BodyLowerer<'_, '_> {
                         Construct::Machine,
                         Unserved::Type("layout query requires a type declaration"),
                     ));
+                } else {
+                    self.context
+                        .lower_named_type_symbol(self.machine_id, symbol.raw(), None)?
                 }
-                self.context
-                    .lower_named_type_symbol(self.machine_id, symbol.raw(), None)?
             } else if operand.path.len() == 1 {
                 let spelling = last_ident.as_str(self.context.syntax);
                 match spelling {

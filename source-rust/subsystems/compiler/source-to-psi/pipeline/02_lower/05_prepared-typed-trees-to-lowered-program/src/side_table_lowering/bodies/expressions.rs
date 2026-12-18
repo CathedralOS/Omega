@@ -52,6 +52,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             None
         } else if matches!(node, ExpressionNode::Call(_)) {
             self.expression_value_type(handle).ok().flatten()
+        } else if matches!(
+            node,
+            ExpressionNode::Block(_) | ExpressionNode::StructLiteral(_)
+        ) {
+            match self.expression_value_type(handle) {
+                Ok(ty) => ty.or(expected),
+                Err(_) if expected.is_some() => expected,
+                Err(error) => return Err(error),
+            }
         } else {
             self.expression_value_type(handle)?
         };

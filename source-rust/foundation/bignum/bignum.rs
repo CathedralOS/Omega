@@ -848,6 +848,27 @@ impl<'a> DecimalParts<'a> {
             places: usize::try_from(scale.unsigned_abs()).ok()?,
         })
     }
+
+    /// Returns the exact base-10 scientific exponent `k` such that
+    /// `10^k <= |value| < 10^(k + 1)`, or `None` when the mantissa is zero.
+    fn scientific_exponent(&self) -> Option<i128> {
+        let whole_sig = self.whole.trim_start_matches('0');
+        let sig_len = if !whole_sig.is_empty() {
+            whole_sig.len() + self.fraction.len()
+        } else {
+            let frac_sig = self.fraction.trim_start_matches('0');
+            if frac_sig.is_empty() {
+                return None;
+            }
+            frac_sig.len()
+        };
+        let scale = if self.fractional_scale {
+            -(self.places as i128)
+        } else {
+            self.places as i128
+        };
+        Some(scale + (sig_len as i128 - 1))
+    }
 }
 
 impl BigRational {
@@ -888,6 +909,11 @@ impl BigRational {
         };
         if numerator.is_zero() {
             return Some(Self::signed_zero(negative));
+        }
+        // Guard against adversarial or accidental multi-gigabyte 10^places allocations.
+        const MAX_DECIMAL_SCALE_PLACES: usize = 100_000;
+        if places > MAX_DECIMAL_SCALE_PLACES {
+            return None;
         }
         if negative {
             numerator.negative = true;
@@ -1439,6 +1465,31 @@ impl ExactFloat {
     pub fn from_decimal_str(text: &str) -> Option<Self> {
         Self::special_spelling(text)
             .or_else(|| BigRational::from_decimal_str(text).map(Self::Finite))
+    }
+
+    /// Parses a decimal string for rounding to a bounded IEEE binary format without
+    /// constructing huge `10^exponent` integers when the base-10 order of magnitude
+    /// already guarantees overflow to `±Infinity` (`sci_exp >= overflow_sci_exp`) or
+    /// underflow to `±0.0` (`sci_exp <= underflow_sci_exp`).
+    pub fn from_decimal_str_for_ieee_rounding(
+        text: &str,
+        overflow_sci_exp: i128,
+        underflow_sci_exp: i128,
+    ) -> Option<Self> {
+        if let Some(special) = Self::special_spelling(text) {
+            return Some(special);
+        }
+        let parts = DecimalParts::parse(text)?;
+        match parts.scientific_exponent() {
+            None => Some(Self::Finite(BigRational::signed_zero(parts.negative))),
+            Some(sci_exp) if sci_exp >= overflow_sci_exp => Some(Self::Infinity {
+                negative: parts.negative,
+            }),
+            Some(sci_exp) if sci_exp <= underflow_sci_exp => {
+                Some(Self::Finite(BigRational::signed_zero(parts.negative)))
+            }
+            Some(_) => BigRational::from_decimal_str(text).map(Self::Finite),
+        }
     }
 
     fn special_spelling(text: &str) -> Option<Self> {

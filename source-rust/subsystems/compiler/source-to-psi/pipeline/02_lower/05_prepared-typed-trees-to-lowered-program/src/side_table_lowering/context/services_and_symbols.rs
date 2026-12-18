@@ -2,8 +2,36 @@
 
 use super::*;
 
+const LOCAL_EVALUATED_CONST_ARG_BIT: u32 = 0x2000_0000;
+
 impl<'a> SideTableContext<'a> {
+    pub(super) fn intern_evaluated_const_u64_arg(&mut self, value: u64) -> u32 {
+        let index = if let Some(existing) = self
+            .evaluated_const_u64_args
+            .iter()
+            .position(|&candidate| candidate == value)
+        {
+            existing
+        } else {
+            let next = self.evaluated_const_u64_args.len();
+            self.evaluated_const_u64_args.push(value);
+            next
+        };
+        prepared_source::side_table::SPEC_ARG_CONST_VALUE_TAG
+            | LOCAL_EVALUATED_CONST_ARG_BIT
+            | (index as u32)
+    }
+
     pub(in super::super) fn resolve_raw_const_arg_u64(&self, raw_arg: u32) -> Option<u64> {
+        if (raw_arg & 0xE000_0000)
+            == (prepared_source::side_table::SPEC_ARG_CONST_VALUE_TAG
+                | LOCAL_EVALUATED_CONST_ARG_BIT)
+        {
+            return self
+                .evaluated_const_u64_args
+                .get((raw_arg & 0x1fff_ffff) as usize)
+                .copied();
+        }
         if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_arg) {
             return match self.prepared.const_value(const_id)? {
                 PreparedConstValue::Uint(v) => Some(v),

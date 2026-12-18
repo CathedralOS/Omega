@@ -505,6 +505,24 @@ impl<'input> SideTableTyper<'input> {
         fallback_span: SourceSpan,
         alias_argument: bool,
     ) -> Option<TypeId> {
+        const MAX_TYPE_LOWERING_DEPTH: u16 = 128;
+        if self.type_lowering_depth >= MAX_TYPE_LOWERING_DEPTH {
+            self.record_refusal(TypeRefusalKind::Capacity, fallback_span, None, None);
+            return None;
+        }
+        self.type_lowering_depth += 1;
+        let result =
+            self.lower_type_reference_for_application_inner(handle, fallback_span, alias_argument);
+        self.type_lowering_depth -= 1;
+        result
+    }
+
+    fn lower_type_reference_for_application_inner(
+        &mut self,
+        handle: TypeReferenceHandle,
+        fallback_span: SourceSpan,
+        alias_argument: bool,
+    ) -> Option<TypeId> {
         if !handle.is_valid() {
             return Some(TypeId::UNIT);
         }

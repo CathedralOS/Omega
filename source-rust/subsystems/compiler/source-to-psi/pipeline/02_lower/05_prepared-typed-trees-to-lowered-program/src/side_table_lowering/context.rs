@@ -788,6 +788,7 @@ pub(crate) struct SideTableContext<'a> {
     /// Active `const` generic parameter overrides `(param_index, value)` while lowering a
     /// specialized generic `boundary trait` signature whose const argument was inferred.
     pub(crate) active_const_overrides: Vec<(usize, u64)>,
+    pub(crate) evaluated_const_u64_args: Vec<u64>,
     /// Active machine's generic type parameters while lowering its signature (before
     /// `machine_plans.push`).
     pub(crate) active_type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
@@ -902,6 +903,7 @@ impl<'a> SideTableContext<'a> {
             selected_generic_members: Vec::new(),
             selected_provider_methods: Vec::new(),
             active_const_overrides: Vec::new(),
+            evaluated_const_u64_args: Vec::new(),
             active_type_parameters: None,
             active_spec_type_arg_refs: Vec::new(),
             active_alias_const_params: Vec::new(),

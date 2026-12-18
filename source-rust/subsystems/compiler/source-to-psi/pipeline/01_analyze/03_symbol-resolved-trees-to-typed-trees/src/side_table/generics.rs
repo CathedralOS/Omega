@@ -217,11 +217,20 @@ fn substitute_type_bounded(
                 FixedArrayExtent::ConstParameter { symbol_slot } => bindings
                     .iter()
                     .find_map(|&(param_sym, replacement)| {
-                        (param_sym == symbol_slot)
-                            .then(|| pool.const_u64_value(replacement))
-                            .flatten()
+                        if param_sym != symbol_slot {
+                            return None;
+                        }
+                        if let Some(literal) = pool.const_u64_value(replacement) {
+                            return Some(FixedArrayExtent::Literal(literal));
+                        }
+                        let replacement_row = pool.row(replacement)?;
+                        if replacement_row.kind == TypeKind::GenericParam {
+                            return Some(FixedArrayExtent::ConstParameter {
+                                symbol_slot: replacement_row.data_first,
+                            });
+                        }
+                        None
                     })
-                    .map(FixedArrayExtent::Literal)
                     .unwrap_or(extent),
                 other => other,
             };
