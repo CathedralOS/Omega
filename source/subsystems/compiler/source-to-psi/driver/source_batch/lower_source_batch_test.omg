@@ -3065,7 +3065,11 @@ machine check_default_call(
         |type_batch|::ModuleResult::Complete -> {
             check(valid);
             |type_batch|::load_page(@work.typed_pages[0], @mutable work.typed);
-            let application: u32 = find_application(@work.typed.default_trait_applications[..], 0);
+            let site: u64 = default_site(@work.typed.default_trait_applications[..], 0);
+            let application: u32 = match site < work.typed.default_trait_applications.length {
+                true -> work.typed.default_trait_applications[site],
+                false -> |types|::TYPE_NONE
+            };
             check(|types|::type_kind(@work.typed.pool, application) == |types|::TY_KIND_GENERIC_INSTANCE);
             check(|types|::type_data_a(@work.typed.pool, application) == work.bindings[1].root_syms[2]);
             let first: u64 = |types|::type_data_b(@work.typed.pool, application) as u64;
@@ -3077,22 +3081,66 @@ machine check_default_call(
                         _ -> check(false)
                     }
             };
+            check(|prepare|::prepare_with_entry(
+                @work.pages[0].parsed.roots,
+                @work.entry_binding,
+                @work.pages[1..],
+                @work.bindings[..],
+                @work.typed_pages[..],
+                @mutable work.symbols,
+                @mutable work.typed,
+                @mutable work.prepared,
+                @mutable work.facts[..]
+            ) in |prepare|::ModuleResult::Complete);
+            let spec: u64 = match site < work.facts[0].calls.length {
+                false -> 0,
+                true ->
+                    match work.facts[0].calls[site].target {
+                        |prep|::CallTarget::Machine { spec as selected } -> selected as u64,
+                        _ -> 0
+                    }
+            };
+            match spec > 0 && spec <= |prep|::MAX_SPECS && first < work.typed.pool.args.length {
+                false -> check(false),
+                true -> {
+                    let start: u64 = work.prepared.specs.arg_start[spec - 1] as u64;
+                    check(work.prepared.specs.provider[spec - 1] == work.bindings[1].root_syms[3]);
+                    check(work.prepared.specs.arg_count[spec - 1] == 2);
+                    check(|prep|::argument_type(@work.prepared.specs, start, @work.typed.sym_types[..]) == work.typed.pool.args[first]);
+                    let method: |prep|::ConstValue = |prep|::argument_const_value(@work.prepared.specs, start +| 1);
+                    check(method.kind == |prep|::CONST_UINT && method.u64_val == 17);
+                }
+            };
+            check(|lower|::lower_with_entry(
+                entry,
+                @work.pages[0].parsed,
+                @work.entry_binding,
+                @pool[..],
+                @work.pages[1..],
+                @work.bindings[..],
+                @work.typed_pages[..],
+                @work.facts[..],
+                @mutable work.symbols,
+                @mutable work.typed,
+                @mutable work.prepared,
+                @mutable work.program
+            ) in |lower|::ModuleResult::Complete);
         },
         |type_batch|::ModuleResult::Refused { source_id, refusal } -> check(!valid && source_id == 0 && refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH),
         _ -> check(false)
     };
 
-    machine find_application(
+    machine default_site(
         rows: @[u32],
         index: u64
-    ) -> u32
+    ) -> u64
         requires index <= rows.length
         terminates by rows.length - index
     {
         transition {
-            index == rows.length -> 0,
-            rows[index] != 0 -> rows[index],
-            _ -> find_application(rows, index + 1)
+            index == rows.length -> index,
+            rows[index] != 0 -> index,
+            _ -> default_site(rows, index + 1)
         }
     }
 }
