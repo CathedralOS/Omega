@@ -31,3 +31,32 @@ public machine payload_contracts_case_payload_field_is_valid_scalar(
 ) -> bool {
     |scalar_contracts|::case_payload_field_is_valid_scalar(is_erased, is_scalar)
 }
+
+public machine payload_contracts_intersect_scalar_observations(
+    retained: @mutable [|predicates|::ScalarObsRow],
+    ret_len: u64,
+    incoming: @[|predicates|::ScalarObsRow]
+) -> |predicates|::IntersectResult
+    requires ret_len <= retained.length
+{
+    |predicates|::intersect_scalar_observations(retained, ret_len, incoming)
+}
+
+public machine payload_contracts_expand_scalar_expression_limits(
+    nodes: @[|predicates|::ExprExpandNode],
+    root_idx: u64,
+    max_depth: u64,
+    max_nodes: u64
+) -> bool {
+    |predicates|::expand_scalar_expression_limits(nodes, root_idx, max_depth, max_nodes)
+}
+
+public machine payload_contracts_expand_scalar_expression_limits_with_scratch(
+    nodes: @[|predicates|::ExprExpandNode],
+    root_idx: u64,
+    max_depth: u64,
+    max_nodes: u64,
+    stack: @mutable [|predicates|::ExpandFrame]
+) -> bool {
+    |predicates|::expand_scalar_expression_limits_with_scratch(nodes, root_idx, max_depth, max_nodes, stack)
+}

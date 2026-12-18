@@ -218,3 +218,61 @@ public machine test_wired_all_payload_contracts_entrypoints()
     assert_true(|entrypoints|::payload_contracts_case_payload_field_is_valid_scalar(false, true));
     assert_true(!|entrypoints|::payload_contracts_case_payload_field_is_valid_scalar(true, true));
 }
+
+machine build_binary_expand_spine(
+    nodes: @mutable [|preds|::ExprExpandNode],
+    node_cursor: u64,
+    spine_len: u64
+)
+    requires spine_len <= 500u64
+    requires node_cursor <= spine_len
+    requires spine_len + 1u64 <= nodes.length
+    terminates by spine_len - node_cursor
+{
+    transition node_cursor == spine_len {
+        true -> {
+            nodes[spine_len] = |preds|::ExprExpandNode {
+                kind: |preds|::EXP_LEAF,
+                scalar_type: 1u32,
+                actual_type: 1u32,
+                has_denotation: false,
+                denotation_idx: 0u64,
+                left_idx: 0u64,
+                right_idx: 0u64
+            };
+        },
+        false -> {
+            nodes[node_cursor] = |preds|::ExprExpandNode {
+                kind: |preds|::EXP_BINARY,
+                scalar_type: 1u32,
+                actual_type: 1u32,
+                has_denotation: false,
+                denotation_idx: 0u64,
+                left_idx: spine_len,
+                right_idx: node_cursor + 1u64
+            };
+            build_binary_expand_spine(nodes, node_cursor + 1u64, spine_len)
+        }
+    }
+}
+
+public machine scalar_expression_expansion_unbounded_scratch_test()
+    satisfies PsiSemanticsPayloadContractsTests::run
+    crashes? Trap
+{
+    // 80-deep binary spine pushes 81 simultaneous frames (exceeds both legacy 32-frame and default 65-frame stacks).
+    mutable nodes: [|preds|::ExprExpandNode; 81];
+    build_binary_expand_spine(@mutable nodes[..], 0u64, 80u64);
+
+    mutable deep_stack: [|preds|::ExpandFrame; 100];
+    assert_true(|entrypoints|::payload_contracts_expand_scalar_expression_limits_with_scratch(@nodes[..], 0u64, 100u64, 512u64, @mutable deep_stack[..]));
+    // Starting at node 30 gives a 50-deep spine (51 simultaneous frames > legacy 32), which passes on the 65-frame default wrapper.
+    assert_true(|entrypoints|::payload_contracts_expand_scalar_expression_limits(@nodes[..], 30u64, 64u64, 256u64));
+    // Undersized caller stack fails closed on deep spine.
+    mutable small_stack: [|preds|::ExpandFrame; 20];
+    assert_true(!|entrypoints|::payload_contracts_expand_scalar_expression_limits_with_scratch(@nodes[..], 0u64, 100u64, 512u64, @mutable small_stack[..]));
+    // Empty stack fails closed on composite root, but leaf fast-path still succeeds.
+    mutable empty_stack: [|preds|::ExpandFrame; 0] = [];
+    assert_true(!|entrypoints|::payload_contracts_expand_scalar_expression_limits_with_scratch(@nodes[..], 0u64, 100u64, 512u64, @mutable empty_stack[..]));
+    assert_true(|entrypoints|::payload_contracts_expand_scalar_expression_limits_with_scratch(@nodes[..], 80u64, 0u64, 1u64, @mutable empty_stack[..]));
+}
