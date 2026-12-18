@@ -212,6 +212,21 @@ machine encode_signed_imm19(
     }
 }
 
+machine encode_signed_imm14(
+    val: i64
+) -> u32
+    requires val >= -8192i64 && val < 8192i64
+    ensures result <= 16383u32
+{
+    match val >= 0i64 {
+        true -> val as u32,
+        _ -> {
+            let neg: u64 = (0i64 - val) as u64;
+            (16384u64 - neg) as u32
+        }
+    }
+}
+
 machine invert_cond(
     cond: u8
 ) -> u8
@@ -383,32 +398,62 @@ public machine encode_fused_compare_i64_zero_branch_nonzero_to_cbnz(
 }
 
 // Label-free plan assembler mirroring `plan_words.rs::assemble`.
-machine find_label_pos_loop(
-    plan: @[PlanStep],
-    target_label: u8,
-    i: u64
-) -> u64
-    requires i <= plan.length
-    ensures result <= plan.length
-    terminates by plan.length - i
+public const MAX_ASSEMBLE_PLAN_STEPS: u64 = 1048576u64;
+
+machine init_label_table(
+    label_pos: @mutable [u64],
+    sentinel: u64,
+    idx: u64
+)
+    requires label_pos.length == 256u64 && idx <= 256u64
+    terminates by 256u64 - idx
 {
-    transition i < plan.length {
-        true ->
-            match plan[i].has_label && plan[i].label == target_label {
-                true -> i,
-                _ -> find_label_pos_loop(plan, target_label, i + 1u64)
-            },
-        _ -> plan.length
+    transition idx < 256u64 {
+        false -> {},
+        true -> {
+            label_pos[idx] = sentinel;
+            init_label_table(label_pos, sentinel, idx + 1u64)
+        }
+    }
+}
+
+machine index_plan_labels(
+    plan: @[PlanStep],
+    label_pos: @mutable [u64],
+    idx: u64
+)
+    requires label_pos.length == 256u64 && idx <= plan.length
+    terminates by plan.length - idx
+{
+    transition idx < plan.length {
+        false -> {},
+        true -> {
+            let st: PlanStep = plan[idx];
+            match st.has_label {
+                true -> {
+                    let slot: u64 = st.label as u64;
+                    match label_pos[slot] == plan.length {
+                        true -> {
+                            label_pos[slot] = idx;
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            index_plan_labels(plan, label_pos, idx + 1u64)
+        }
     }
 }
 
 machine assemble_plan_loop(
     plan: @[PlanStep],
+    label_pos: @[u64],
     i: u64,
     out: @mutable [u8],
     pos: u64
 ) -> |io|::AppendBytesResult
-    requires i <= plan.length && plan.length <= 256u64 && pos <= out.length
+    requires label_pos.length == 256u64 && i <= plan.length && plan.length <= MAX_ASSEMBLE_PLAN_STEPS && pos <= out.length
     ensures result.next_len <= out.length
     terminates by plan.length - i
 {
@@ -422,7 +467,7 @@ machine assemble_plan_loop(
                         true -> {
                             let r: |io|::AppendBytesResult = push_word_le(out, pos, word_movz(st.r0, 0u16, 0u8));
                             match r.ok {
-                                true -> assemble_plan_loop(plan, i + 1u64, out, r.next_len),
+                                true -> assemble_plan_loop(plan, label_pos, i + 1u64, out, r.next_len),
                                 _ -> r
                             }
                         },
@@ -431,7 +476,7 @@ machine assemble_plan_loop(
                                 true -> {
                                     let r: |io|::AppendBytesResult = push_word_le(out, pos, word_movz(st.r0, 1u16, 0u8));
                                     match r.ok {
-                                        true -> assemble_plan_loop(plan, i + 1u64, out, r.next_len),
+                                        true -> assemble_plan_loop(plan, label_pos, i + 1u64, out, r.next_len),
                                         _ -> r
                                     }
                                 },
@@ -440,7 +485,7 @@ machine assemble_plan_loop(
                                         true -> {
                                             let r: |io|::AppendBytesResult = push_word_le(out, pos, word_rrr(945842176u32, st.r0, st.r1, st.r2_or_cond));
                                             match r.ok {
-                                                true -> assemble_plan_loop(plan, i + 1u64, out, r.next_len),
+                                                true -> assemble_plan_loop(plan, label_pos, i + 1u64, out, r.next_len),
                                                 _ -> r
                                             }
                                         },
@@ -453,7 +498,7 @@ machine assemble_plan_loop(
                                                         word_rri12(|io|::ADD_IMMEDIATE, st.r0, st.r1, st.imm_or_target)
                                                     );
                                                     match r.ok {
-                                                        true -> assemble_plan_loop(plan, i + 1u64, out, r.next_len),
+                                                        true -> assemble_plan_loop(plan, label_pos, i + 1u64, out, r.next_len),
                                                         _ -> r
                                                     }
                                                 },
@@ -462,7 +507,7 @@ machine assemble_plan_loop(
                                                         true -> {
                                                             let r: |io|::AppendBytesResult = push_word_le(out, pos, word_cmp_reg(st.r0, st.r1));
                                                             match r.ok {
-                                                                true -> assemble_plan_loop(plan, i + 1u64, out, r.next_len),
+                                                                true -> assemble_plan_loop(plan, label_pos, i + 1u64, out, r.next_len),
                                                                 _ -> r
                                                             }
                                                         },
@@ -477,7 +522,7 @@ machine assemble_plan_loop(
                                                                                 word_cmp_imm(true, st.r0, st.imm_or_target)
                                                                             );
                                                                             match r.ok {
-                                                                                true -> assemble_plan_loop(plan, i + 1u64, out, r.next_len),
+                                                                                true -> assemble_plan_loop(plan, label_pos, i + 1u64, out, r.next_len),
                                                                                 _ -> r
                                                                             }
                                                                         },
@@ -487,27 +532,25 @@ machine assemble_plan_loop(
                                                                     match st.imm_or_target <= 255u16 {
                                                                         false -> |io|::AppendBytesResult { ok: false, next_len: pos },
                                                                         true -> {
-                                                                            let lbl: u8 = st.imm_or_target as u8;
-                                                                            let tgt: u64 = find_label_pos_loop(plan, lbl, 0u64);
+                                                                            let tgt: u64 = label_pos[st.imm_or_target as u64];
                                                                             match tgt < plan.length {
                                                                                 true -> {
                                                                                     let disp: i64 = (tgt as i64) - (i as i64);
-                                                                                    let r: |io|::AppendBytesResult = match st.kind == STEP_CBZ {
+                                                                                    let r: |io|::AppendBytesResult = match st.kind == STEP_CBZ
+                                                                                            && disp >= -262144i64 && disp < 262144i64 {
                                                                                         true -> push_word_le(out, pos, word_cbz(st.r0, disp)),
                                                                                         _ ->
-                                                                                            match st.kind == STEP_B_COND && st.r2_or_cond < 16u8 {
+                                                                                            match st.kind == STEP_B_COND && st.r2_or_cond < 16u8
+                                                                                                    && disp >= -262144i64 && disp < 262144i64 {
                                                                                                 true -> push_word_le(out, pos, word_b_cond(st.r2_or_cond, disp)),
                                                                                                 _ ->
                                                                                                     match st.kind == STEP_B {
                                                                                                         true -> push_word_le(out, pos, word_b(disp)),
                                                                                                         _ ->
-                                                                                                            match st.kind == STEP_TBNZ7 {
+                                                                                                            match st.kind == STEP_TBNZ7 && disp >= -8192i64
+                                                                                                                    && disp < 8192i64 {
                                                                                                                 true -> {
-                                                                                                                    let imm14: u32 = match disp >= 0i64 {
-                                                                                                                        true -> (disp as u32) & 16383u32,
-                                                                                                                        _ ->
-                                                                                                                            ((16384u64 - ((0i64 - disp) as u64)) as u32) & 16383u32
-                                                                                                                    };
+                                                                                                                    let imm14: u32 = encode_signed_imm14(disp);
                                                                                                                     push_word_le(
                                                                                                                         out,
                                                                                                                         pos,
@@ -524,7 +567,7 @@ machine assemble_plan_loop(
                                                                                             }
                                                                                     };
                                                                                     match r.ok {
-                                                                                        true -> assemble_plan_loop(plan, i + 1u64, out, r.next_len),
+                                                                                        true -> assemble_plan_loop(plan, label_pos, i + 1u64, out, r.next_len),
                                                                                         _ -> r
                                                                                     }
                                                                                 },
@@ -551,8 +594,13 @@ public machine assemble_plan_words(
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length
 {
-    match plan.length <= 256u64 {
-        true -> assemble_plan_loop(plan, 0u64, out, 0u64),
+    match plan.length <= MAX_ASSEMBLE_PLAN_STEPS {
+        true -> {
+            mutable label_pos: [u64; 256];
+            init_label_table(@mutable label_pos[..], plan.length, 0u64);
+            index_plan_labels(plan, @mutable label_pos[..], 0u64);
+            assemble_plan_loop(plan, @label_pos[..], 0u64, out, 0u64)
+        },
         _ -> |io|::AppendBytesResult { ok: false, next_len: 0u64 }
     }
 }

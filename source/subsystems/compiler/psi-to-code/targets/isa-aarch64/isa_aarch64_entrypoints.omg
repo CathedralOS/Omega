@@ -180,6 +180,15 @@ public machine aarch64_encode_fused_cbnz(
     |sfe|::encode_fused_compare_i64_zero_branch_nonzero_to_cbnz(output, position, register, byte_displacement)
 }
 
+public machine aarch64_assemble_plan_words(
+    plan: @[|sfe|::PlanStep],
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    |sfe|::assemble_plan_words(plan, output)
+}
+
 public machine aarch64_encode_prefetch_read(
     base_register: u8,
     streaming: bool,
