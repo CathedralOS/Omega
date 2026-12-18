@@ -184,7 +184,7 @@ public machine test_demand_order_frontier_and_domain_reflection_twins()
     };
 
     // Positive twin: acyclic 2-round demand schedule settles cleanly with authenticated route.
-    let ok_outcome: |demand_stage|::DemandFrontierOutcome = |demand_stage|::orchestrate_demand_and_frontier(
+    let ok_outcome: |demand_stage|::DemandFrontierOutcome = |entry|::orchestrate_demand_and_frontier(
         @acyclic_rows[..],
         @acyclic_edges[..],
         @no_described[..],
@@ -317,7 +317,7 @@ public machine test_demand_order_frontier_and_domain_reflection_twins()
     require_ok(self_outcome.refusal.code == |ref|::CTI_ERR_DEMAND_CYCLE_SELF);
 
     // Negative twin 3: round-limit exceeded (2 rounds required, max_rounds = 1).
-    let round_limit_outcome: |demand_stage|::DemandFrontierOutcome = |demand_stage|::orchestrate_demand_and_frontier(
+    let round_limit_outcome: |demand_stage|::DemandFrontierOutcome = |entry|::orchestrate_demand_and_frontier(
         @acyclic_rows[..],
         @acyclic_edges[..],
         @no_described[..],
@@ -578,7 +578,7 @@ public machine test_constants_providers_initializers_and_receipts_twins()
     let initial_reached: [|const_val_pkg|::SymbolKey; 1] = [req_sym];
 
     // Positive twin: full constants pipeline succeeds deterministically.
-    let ok_const: |constants_stage|::ConstantsPipelineOutcome = |constants_stage|::orchestrate_constants_pipeline(
+    let ok_const: |constants_stage|::ConstantsPipelineOutcome = |entry|::orchestrate_constants_pipeline(
         @valid_carrier[..],
         @no_field_refs[..],
         @no_subs[..],
@@ -630,7 +630,7 @@ public machine test_constants_providers_initializers_and_receipts_twins()
         scalar_result: true,
         has_evaluate_application: false
     };
-    let overflow_outcome: |constants_stage|::ConstantsPipelineOutcome = |constants_stage|::orchestrate_constants_pipeline(
+    let overflow_outcome: |constants_stage|::ConstantsPipelineOutcome = |entry|::orchestrate_constants_pipeline(
         @valid_carrier[..],
         @no_field_refs[..],
         @no_subs[..],
@@ -1065,7 +1065,7 @@ public machine test_compile_time_calls_selection_schema_rounds_and_execution_twi
     let scalar_conds: [u64; 1] = [20u64];
 
     // Positive twin: complete CTFE call pipeline succeeds with deterministic counts.
-    let ok_calls: |calls_stage|::CallsPipelineOutcome = |calls_stage|::orchestrate_compile_time_calls(
+    let ok_calls: |calls_stage|::CallsPipelineOutcome = |entry|::orchestrate_compile_time_calls(
         sel_input,
         @proof_callables[..],
         @machine_syms[..],
@@ -1284,7 +1284,7 @@ public machine test_compile_time_calls_selection_schema_rounds_and_execution_twi
         provider_has_name: round_exec.provider_has_name,
         provider_name_id: round_exec.provider_name_id
     };
-    let depth_outcome: |calls_stage|::CallsPipelineOutcome = |calls_stage|::orchestrate_compile_time_calls(
+    let depth_outcome: |calls_stage|::CallsPipelineOutcome = |entry|::orchestrate_compile_time_calls(
         sel_input,
         @proof_callables[..],
         @machine_syms[..],
@@ -2090,4 +2090,27 @@ public machine test_compile_time_invocations_entrypoints_wiring()
     require_ok(|entry|::refusal_is_ok(|entry|::refusal_ok()));
     require_ok(|entry|::is_power_of_two_u64(8u64));
     require_ok(!|entry|::is_power_of_two_u64(6u64));
+
+    let empty_spans: [|demand_order_pkg|::SliceSpan; 0] = [];
+    let empty_syms: [|demand_order_pkg|::SymbolKey; 0] = [];
+    let empty_self: [bool; 0] = [];
+    let ok_sched: |ref|::CtiRefusal = |entry|::verify_explicit_demand_schedule(
+        @empty_spans[..],
+        @empty_syms[..],
+        @empty_spans[..],
+        @empty_syms[..],
+        @empty_self[..],
+        4u64
+    );
+    require_ok(|entry|::refusal_is_ok(ok_sched));
+
+    let bad_sched: |ref|::CtiRefusal = |entry|::verify_explicit_demand_schedule(
+        @empty_spans[..],
+        @empty_syms[..],
+        @empty_spans[..],
+        @empty_syms[..],
+        @empty_self[..],
+        64u64
+    );
+    require_ok(!|entry|::refusal_is_ok(bad_sched) && bad_sched.code == |ref|::CTI_ERR_DEMAND_ROUND_LIMIT);
 }

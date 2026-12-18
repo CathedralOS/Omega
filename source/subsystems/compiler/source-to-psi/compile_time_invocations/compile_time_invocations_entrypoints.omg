@@ -1,6 +1,29 @@
+// Canonical package entrypoints wiring all six sibling modules of
+// `source/subsystems/compiler/source-to-psi/compile_time_invocations`.
+
 use compile_time_invocations.omg as cti;
+use calls_orchestration.omg as calls_stage;
+use constants_orchestration.omg as constants_stage;
+use demand_and_frontier.omg as demand_stage;
 use fixed_layouts_orchestration.omg as layouts_stage;
 use refusals.omg as ref;
+
+use {compiler_compile_time_calls_source_selection}/source_selection.omg as source_sel_pkg;
+use {compiler_compile_time_calls_typed_call}/typed_call.omg as typed_call_pkg;
+use {compiler_compile_time_calls_arguments}/arguments.omg as call_args_pkg;
+use {compiler_compile_time_calls_schema_input}/schema_input.omg as schema_input_pkg;
+use {compiler_compile_time_calls_program}/calls_program.omg as calls_prog_pkg;
+use {compiler_compile_time_calls_round_callers}/round_callers.omg as round_callers_pkg;
+use {compiler_compile_time_calls_execution}/execution.omg as calls_exec_pkg;
+use {compiler_compile_time_constants_arguments}/constants_arguments.omg as const_args_pkg;
+use {compiler_compile_time_constants_initializers}/initializers.omg as const_init_pkg;
+use {compiler_compile_time_constants_providers}/providers.omg as const_prov_pkg;
+use {compiler_compile_time_constants_validation}/constants_validation.omg as const_val_pkg;
+use {compiler_compile_time_demand_order}/demand_order.omg as demand_order_pkg;
+use {compiler_compile_time_demanded_values}/demanded_values.omg as demanded_values_pkg;
+use {source_to_psi_demands_and_frontier}/frontier.omg as frontier_pkg;
+use {source_to_psi_domain_access_plans}/reflection.omg as domain_reflect_pkg;
+use {compiler_compile_time_candidates_and_scopes}/candidates_and_scopes.omg as candidates_pkg;
 
 public machine validate_envelope(
     domain_scope: u8,
@@ -40,4 +63,247 @@ public machine is_power_of_two_u64(
     reaches none
 {
     |layouts_stage|::is_power_of_two_u64(alignment)
+}
+
+public machine verify_explicit_demand_schedule(
+    holder_spans: @[|demand_order_pkg|::SliceSpan],
+    holder_symbols: @[|demand_order_pkg|::SymbolKey],
+    read_spans: @[|demand_order_pkg|::SliceSpan],
+    read_symbols: @[|demand_order_pkg|::SymbolKey],
+    waits_for_itself: @[bool],
+    max_rounds: u64
+) -> |ref|::CtiRefusal
+    reaches none
+{
+    |demand_stage|::verify_explicit_demand_schedule(holder_spans, holder_symbols, read_spans, read_symbols, waits_for_itself, max_rounds)
+}
+
+public machine orchestrate_demand_and_frontier(
+    dependency_rows: @[|demanded_values_pkg|::SymbolDependencyRow],
+    dependency_edges: @[|demand_order_pkg|::SymbolKey],
+    only_described_edges: @[|demand_order_pkg|::SymbolKey],
+    reach_roots: @[|demand_order_pkg|::SymbolKey],
+    demanded_kinds: @[|demanded_values_pkg|::DemandedKindSpec],
+    demanded_specs: @[|demanded_values_pkg|::DemandedValueSpec],
+    holder_symbols: @[|demand_order_pkg|::SymbolKey],
+    root_symbols: @[|demand_order_pkg|::SymbolKey],
+    max_rounds: u64,
+    recorded_work: |frontier_pkg|::RecordedWorkSummary,
+    frontier_constants: @[|frontier_pkg|::ConstDeclarationRow],
+    constant_use_sites: @[|frontier_pkg|::ConstantUseSite],
+    designated_type_arguments: @[|frontier_pkg|::DesignatedTypeArgumentRow],
+    pre_check_continuations: @[|frontier_pkg|::PreCheckEvaluationState],
+    typed_invocation_requester: |frontier_pkg|::SymbolSpanRow,
+    typed_invocation_expression_valid: bool,
+    candidate_machines: @[|candidates_pkg|::MachineDesc],
+    candidate_states: @[u32],
+    candidate_data_defs: @[|candidates_pkg|::DataDefDesc],
+    candidate_type_refs: @[|candidates_pkg|::TypeRefDesc],
+    specialized_entries: @[|candidates_pkg|::SpecializedEntryDesc],
+    provider_selections: @[|candidates_pkg|::ProviderSelectionDesc],
+    captured_apps: @[|candidates_pkg|::CapturedAppDesc],
+    captured_instances: @[u32],
+    initial_scope_entries: @[u32],
+    domain_scope: u8,
+    description_scope: u8,
+    subject_schema_input: |domain_reflect_pkg|::SubjectSchemaInput,
+    route_descriptions: @[|domain_reflect_pkg|::Description],
+    route_description_bytes: @[u8],
+    requested_route_callable: |domain_reflect_pkg|::CallableDescription,
+    requested_route_bytes: @[u8]
+) -> |demand_stage|::DemandFrontierOutcome
+    reaches none
+{
+    |demand_stage|::orchestrate_demand_and_frontier(
+        dependency_rows,
+        dependency_edges,
+        only_described_edges,
+        reach_roots,
+        demanded_kinds,
+        demanded_specs,
+        holder_symbols,
+        root_symbols,
+        max_rounds,
+        recorded_work,
+        frontier_constants,
+        constant_use_sites,
+        designated_type_arguments,
+        pre_check_continuations,
+        typed_invocation_requester,
+        typed_invocation_expression_valid,
+        candidate_machines,
+        candidate_states,
+        candidate_data_defs,
+        candidate_type_refs,
+        specialized_entries,
+        provider_selections,
+        captured_apps,
+        captured_instances,
+        initial_scope_entries,
+        domain_scope,
+        description_scope,
+        subject_schema_input,
+        route_descriptions,
+        route_description_bytes,
+        requested_route_callable,
+        requested_route_bytes
+    )
+}
+
+public machine orchestrate_constants_pipeline(
+    carrier_nodes: @[|const_args_pkg|::CarrierNode],
+    carrier_field_refs: @[u64],
+    carrier_subs: @[|const_args_pkg|::CarrierSubRow],
+    carrier_root: u64,
+    allow_aggregate_carrier: bool,
+    pending_argument: |const_args_pkg|::PendingArgInfo,
+    known_argument_ids: @[u64],
+    has_explicit_extent_carrier: bool,
+    explicit_extent_symbol: u32,
+    explicit_extent_domain: u32,
+    extent_exprs: @[|const_args_pkg|::ExtentExprNode],
+    extent_root: u64,
+    owner_decls: @[|const_args_pkg|::OwnerDeclRow],
+    target_count: u64,
+    provider_requirements: @[|const_prov_pkg|::TargetRequirementRow],
+    needs_selected_provider: bool,
+    anchor_target: u64,
+    init_decls: @[|const_init_pkg|::ConstDeclRow],
+    existing_machines: @[u64],
+    layout_scopes: @[|const_init_pkg|::LayoutScopeRow],
+    deployment_outcomes: @[|const_init_pkg|::DeploymentOutcomeRow],
+    initializer_check: |constants_stage|::ConstantInitializerCheck,
+    program_owner_id: u64,
+    receipt_decls: @[|const_val_pkg|::ConstantDeclRow],
+    evaluation_receipts: @[|const_val_pkg|::EvaluationReceiptRow],
+    symbol_owners: @[|const_val_pkg|::SymbolOwnerRow],
+    conformances: @[|const_val_pkg|::ConformanceRealizationRow],
+    machine_ref_edges: @[|const_val_pkg|::MachineRefEdge],
+    provider_coords: @[|const_val_pkg|::SymbolKey],
+    provider_overrides: @[|const_val_pkg|::ProviderSelectionRow],
+    provider_defaults: @[|const_val_pkg|::ProviderSelectionRow],
+    initial_reached_symbols: @[|const_val_pkg|::SymbolKey]
+) -> |constants_stage|::ConstantsPipelineOutcome
+    reaches none
+{
+    |constants_stage|::orchestrate_constants_pipeline(
+        carrier_nodes,
+        carrier_field_refs,
+        carrier_subs,
+        carrier_root,
+        allow_aggregate_carrier,
+        pending_argument,
+        known_argument_ids,
+        has_explicit_extent_carrier,
+        explicit_extent_symbol,
+        explicit_extent_domain,
+        extent_exprs,
+        extent_root,
+        owner_decls,
+        target_count,
+        provider_requirements,
+        needs_selected_provider,
+        anchor_target,
+        init_decls,
+        existing_machines,
+        layout_scopes,
+        deployment_outcomes,
+        initializer_check,
+        program_owner_id,
+        receipt_decls,
+        evaluation_receipts,
+        symbol_owners,
+        conformances,
+        machine_ref_edges,
+        provider_coords,
+        provider_overrides,
+        provider_defaults,
+        initial_reached_symbols
+    )
+}
+
+public machine orchestrate_compile_time_calls(
+    selection_input: |calls_stage|::CallSelectionCheckInput,
+    proof_callables: @[|source_sel_pkg|::ProofCallableRow],
+    machine_symbols: @[u64],
+    boundary_symbols: @[u64],
+    symbol_provenance: @[|source_sel_pkg|::SymbolProvenanceRow],
+    consent_rules: @[|source_sel_pkg|::ConsentRule],
+    typed_prep_input: |calls_stage|::CallTypedPrepInput,
+    type_params: @[|typed_call_pkg|::TypeParamDesc],
+    static_args: @[|typed_call_pkg|::StaticArgDesc],
+    arg_check_input: |calls_stage|::CallArgumentCheckInput,
+    supplied_field_idents: @[|call_args_pkg|::MemberIdentity],
+    declared_cases: @[|call_args_pkg|::MemberIdentity],
+    literal_nodes: @[|call_args_pkg|::ValueNode],
+    literal_children: @[u32],
+    array_elem_keys: @[u64],
+    array_elem_shareable: @[bool],
+    schema_formals: @[|schema_input_pkg|::EntryFormalParam],
+    schema_types: @[|schema_input_pkg|::SchemaTypeDecl],
+    schema_cases: @[|schema_input_pkg|::SchemaCaseDecl],
+    schema_fields: @[|schema_input_pkg|::SchemaFieldDecl],
+    schema_clauses: @[|schema_input_pkg|::SchemaClause],
+    schema_values: @[|schema_input_pkg|::SchemaValueNode],
+    schema_array_items: @[u32],
+    schema_field_bindings: @[|schema_input_pkg|::SchemaFieldBinding],
+    schema_root_value: u32,
+    program_input: |calls_stage|::CallProgramCheckInput,
+    program_boundaries: @[|calls_prog_pkg|::BoundaryExecutionRow],
+    program_operands: @[|calls_prog_pkg|::StaticOperandNode],
+    scope_supplies: @[|calls_prog_pkg|::ScopeSupplySpec],
+    scope_header_deps: @[u32],
+    scope_requirements: @[|calls_prog_pkg|::ScopeRequirementRow],
+    round_plans: @[|round_callers_pkg|::PlannedCallRow],
+    round_exec_input: |calls_stage|::CallRoundExecutionInput,
+    exec_layout_inputs: @[|calls_exec_pkg|::InputLayoutValue],
+    exec_operations: @[|calls_exec_pkg|::OperationSummary],
+    exec_headers: @[|calls_exec_pkg|::CallableHeader],
+    dispatch_targets: @[|calls_exec_pkg|::TargetDispatchEntry],
+    scalar_applications: @[u64],
+    scalar_entry_conditions: @[u64]
+) -> |calls_stage|::CallsPipelineOutcome
+    reaches none
+{
+    |calls_stage|::orchestrate_compile_time_calls(
+        selection_input,
+        proof_callables,
+        machine_symbols,
+        boundary_symbols,
+        symbol_provenance,
+        consent_rules,
+        typed_prep_input,
+        type_params,
+        static_args,
+        arg_check_input,
+        supplied_field_idents,
+        declared_cases,
+        literal_nodes,
+        literal_children,
+        array_elem_keys,
+        array_elem_shareable,
+        schema_formals,
+        schema_types,
+        schema_cases,
+        schema_fields,
+        schema_clauses,
+        schema_values,
+        schema_array_items,
+        schema_field_bindings,
+        schema_root_value,
+        program_input,
+        program_boundaries,
+        program_operands,
+        scope_supplies,
+        scope_header_deps,
+        scope_requirements,
+        round_plans,
+        round_exec_input,
+        exec_layout_inputs,
+        exec_operations,
+        exec_headers,
+        dispatch_targets,
+        scalar_applications,
+        scalar_entry_conditions
+    )
 }

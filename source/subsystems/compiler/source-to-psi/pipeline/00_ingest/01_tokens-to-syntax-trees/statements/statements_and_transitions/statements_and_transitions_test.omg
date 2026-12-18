@@ -13,6 +13,11 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
 use statements.omg;
 use transitions.omg;
+use assembly.omg as asm;
+use pattern_fields.omg as pat_fields;
+use proof_outputs.omg as proofs;
+use transition_blocks.omg as tblocks;
+use {stage01_types_and_cast_entries}/references.omg as refs;
 use statements_and_transitions_entrypoints.omg as entry;
 
 public trait Stage01StatementsAndTransitionsTests {
@@ -694,4 +699,48 @@ public machine test_statements_and_transitions_entrypoints_wiring()
         false,
         true
     )));
+
+    let source: @[u8] = "{}";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, 2u32);
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_BRACE, 0u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 1u32));
+    |tokens|::stream_finish(@mutable stream);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+
+    // sequence: empty block parses zero statements cleanly through entrypoints.
+    assert_true(|entry|::parse_statements(source, @stream, |input|::cursor_advance(@stream, cursor), 1u32, false, @mutable tables) in |sequence|::Result::Parsed);
+
+    // compound_assignment: empty handle is not a copyable place.
+    assert_true(|entry|::copy_compound_assignment_target(@mutable tables.expressions, |relocation|::PageHandle { .. }) in |compound|::CopyResult::NotPlace);
+
+    // pattern_fields: named pattern starting at '}' fails closed with MissingBrace; positional at '}' fails closed.
+    let close_cursor: |input|::ParserCursor = |input|::cursor_advance(@stream, cursor);
+    assert_true(|entry|::parse_named_pattern_fields(source, @stream, close_cursor, 1u32, @mutable tables.expressions) in |pat_fields|::Result::Refused);
+    assert_true(!(|entry|::parse_positional_pattern_fields(source, @stream, close_cursor, 1u32, @mutable tables.expressions) in |pat_fields|::Result::Parsed));
+
+    // pattern_let: empty initializer handle fails closed.
+    assert_true(!|entry|::bind_pattern_let(
+        @mutable tables,
+        1u32,
+        0u32,
+        |relocation|::PageHandle { .. },
+        |relocation|::PageHandle { .. },
+        |relocation|::SyntaxSourceSpan { .. }
+    ));
+
+    // proof_outputs: '}' after '(' fails closed with NoMatch.
+    assert_true(|entry|::try_parse_proof_output_binding(source, @stream, cursor, 1u32, @mutable tables) in |proofs|::Result::NoMatch);
+
+    // assembly: non-assembly token stream at '}' fails closed without Parsed.
+    assert_true(!(|entry|::parse_assembly_machine_body(source, @stream, close_cursor, 1u32, @mutable tables) in |asm|::Result::Parsed));
+
+    // transition_blocks: '}' without transition header fails closed without Parsed.
+    mutable pending: |tblocks|::Pending;
+    pending.subject_count = 0u64;
+    mutable type_stack: |refs|::Stack;
+    assert_true(!(|entry|::parse_transition_block(source, @stream, close_cursor, 1u32, @mutable tables, @mutable pending, @mutable type_stack) in |tblocks|::Result::Parsed));
 }

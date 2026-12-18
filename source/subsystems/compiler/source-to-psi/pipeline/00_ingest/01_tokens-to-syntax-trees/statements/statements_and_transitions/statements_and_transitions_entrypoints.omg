@@ -1,8 +1,20 @@
+// Canonical package entrypoints wiring all nine sibling modules of
+// `statements_and_transitions`.
+
 use {psi_tokens}/compact.omg as tokens;
 use {source_parser_token_input}/token_input.omg as input;
+use {stage01_types_and_cast_entries}/references.omg as refs;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use assembly.omg as asm;
+use compound_assignment.omg as compound;
+use pattern_fields.omg as pat_fields;
+use pattern_let.omg as pat_let;
+use proof_outputs.omg as proofs;
 use sequence.omg;
 use statements.omg;
+use transition_blocks.omg as tblocks;
 use transitions.omg;
 
 public machine parse_statements(
@@ -32,4 +44,78 @@ public machine classify_transition_arm_target(
     has_empty_receiver_path: bool
 ) -> u8 {
     |transitions|::classify_transition_arm_target(kinds, starts_named_target, is_static_call_without_machine_arguments, has_empty_receiver_path)
+}
+
+public machine parse_assembly_machine_body(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> |asm|::Result
+    crashes? Trap
+{
+    |asm|::parse_machine_body(source, stream, cursor, generation, table)
+}
+
+public machine copy_compound_assignment_target(
+    table: @mutable |values|::ExpressionTable,
+    target: |spans|::PageHandle
+) -> |compound|::CopyResult {
+    |compound|::copy_target(table, target)
+}
+
+public machine parse_positional_pattern_fields(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    opening: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable
+) -> |pat_fields|::Result {
+    |pat_fields|::positional(source, stream, opening, generation, table)
+}
+
+public machine parse_named_pattern_fields(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    opening: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable
+) -> |pat_fields|::Result {
+    |pat_fields|::named(source, stream, opening, generation, table)
+}
+
+public machine bind_pattern_let(
+    table: @mutable |trees|::SyntaxTreeTables,
+    first: u32,
+    end: u32,
+    head: |spans|::PageHandle,
+    initializer: |spans|::PageHandle,
+    span: |spans|::SyntaxSourceSpan
+) -> bool {
+    |pat_let|::bind(table, first, end, head, initializer, span)
+}
+
+public machine try_parse_proof_output_binding(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    opening: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> |proofs|::Result {
+    |proofs|::try_parse_proof_output_binding(source, stream, opening, generation, table)
+}
+
+public machine parse_transition_block(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    pending: @mutable |tblocks|::Pending,
+    parser: @mutable |refs|::Stack
+) -> |tblocks|::Result
+    crashes? Trap
+{
+    |tblocks|::parse_transition_block(source, stream, cursor, generation, tables, pending, parser)
 }
