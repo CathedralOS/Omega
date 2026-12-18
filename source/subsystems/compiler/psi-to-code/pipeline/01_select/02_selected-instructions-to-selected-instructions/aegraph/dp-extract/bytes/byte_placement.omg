@@ -1,7 +1,7 @@
 // Independent placement proof and search over recorded scalar and SIMD alternatives.
 // Mirrors `aegraph/byte_placement.rs` 1:1.
 
-use byte_oracle.omg as bo;
+use bytes/byte_oracle.omg as bo;
 
 public const PLACEMENT_MAX_CLASSES: u64 = 64u64;
 public const PLACEMENT_MAX_OPTIONAL_READS: u64 = 256u64;

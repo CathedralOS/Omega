@@ -2,7 +2,7 @@
 // Mirrors `source-rust/.../aegraph/schedule_oracle.rs` 1:1 using a flat
 // intrusive `u32` frontier bucket arena (zero per-bucket heap allocations).
 
-use cost_model.omg as cm;
+use oracles/cost_model.omg as cm;
 
 public const SCHED_CLASS_LIMIT: u64 = 16u64;
 public const SCHED_NODE_LIMIT: u64 = 128u64;

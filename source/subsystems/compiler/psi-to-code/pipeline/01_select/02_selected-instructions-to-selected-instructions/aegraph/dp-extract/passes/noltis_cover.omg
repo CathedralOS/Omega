@@ -3,7 +3,7 @@
 // pre-placement extraction.
 // Mirrors `aegraph/noltis.rs` and `aegraph/noltis/cover.rs` 1:1.
 
-use byte_oracle.omg as bo;
+use bytes/byte_oracle.omg as bo;
 
 public const NOLTIS_MAX_CLASSES: u64 = 32u64;
 public const NOLTIS_MAX_NODES: u64 = 34u64;

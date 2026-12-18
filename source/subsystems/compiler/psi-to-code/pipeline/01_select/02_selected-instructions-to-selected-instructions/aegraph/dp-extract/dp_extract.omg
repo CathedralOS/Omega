@@ -1,6 +1,15 @@
-// 1:1 port of aegraph/dp_extract.rs bottom-up Sethi-Ullman DP solver, scheduler, and live-register meter.
+// Canonical entry point for Stage 02 `selected_aegraph_dp_extract` (bottom-up
+// Sethi-Ullman DP solver, scheduler, and live-register meter; 1:1 port of
+// `aegraph/dp_extract.rs`).
+//
+// Directory map:
+// - Root: `dp_extract` (core DP extraction), `dp_extract_entrypoints` (facade)
+// - `bytes/`: `byte_cost`, `byte_oracle`, `byte_placement`
+// - `oracles/`: `cost_model`, `dag_oracle_and_calibrator`, `schedule_oracle`
+// - `passes/`: `bounded`, `copy_validation`, `noltis_cover`, `simd`,
+//   `width_elimination`
 
-use cost_model.omg as cm;
+use oracles/cost_model.omg as cm;
 
 public data ENodeRecord [copy] {
     const_val: u64;
