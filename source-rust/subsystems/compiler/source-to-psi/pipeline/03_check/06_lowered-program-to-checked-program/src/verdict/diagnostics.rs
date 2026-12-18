@@ -463,14 +463,22 @@ pub(super) fn owned_local_name<'a>(
     names: &'a terminal_check_tables::names::MachineNames,
     place: semantic_vocabulary::PlaceId,
 ) -> Option<&'a str> {
-    let (home, _) = body.producing_operation(place)?;
-    if !matches!(
-        home.kind,
-        terminal_psi::OperationKind::EstablishStructuralLocal {}
-    ) {
+    let span = if let Some((home, _)) = body.producing_operation(place) {
+        if !matches!(
+            home.kind,
+            terminal_psi::OperationKind::EstablishStructuralLocal {}
+        ) {
+            return None;
+        }
+        sources.operations.get(home.id)?.span()?
+    } else if let Some(declaration) = body.structural_place(place)
+        && let semantic_vocabulary::StructuralPlaceKind::BlockParameter { block, .. } =
+            declaration.kind
+    {
+        sources.blocks.get(block)?.span()?
+    } else {
         return None;
-    }
-    let span = sources.operations.get(home.id)?.span()?;
+    };
     match names.binder(span)? {
         terminal_check_tables::names::Binder::Local(name) => Some(name),
         terminal_check_tables::names::Binder::ReturnValue => None,

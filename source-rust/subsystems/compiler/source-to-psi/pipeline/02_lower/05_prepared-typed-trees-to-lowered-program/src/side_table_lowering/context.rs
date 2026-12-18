@@ -4243,6 +4243,229 @@ impl<'a> SideTableContext<'a> {
         Ok(id)
     }
 
+    fn type_reference_has_constrained_descendant(&self, handle: TypeReferenceHandle) -> bool {
+        if !handle.is_valid() {
+            return false;
+        }
+        match self.syntax.type_references.type_reference(handle) {
+            syntax_trees::types::TypeReferenceNode::Constrained { .. } => true,
+            syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } => self
+                .syntax
+                .type_references
+                .type_reference_handles(*arguments)
+                .iter()
+                .any(|&arg| self.type_reference_has_constrained_descendant(arg)),
+            syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
+                self.type_reference_has_constrained_descendant(*referee)
+            }
+            syntax_trees::types::TypeReferenceNode::Slice { element_type }
+            | syntax_trees::types::TypeReferenceNode::FixedArray { element_type, .. } => {
+                self.type_reference_has_constrained_descendant(*element_type)
+            }
+            _ => false,
+        }
+    }
+
+    fn value_type_qualification_key(&self, ty: ValueType) -> String {
+        match ty {
+            ValueType::Record(record_id, qualification, _) => {
+                let mut key = format!("r{record_id:?}");
+                if !qualification.domains.is_empty() {
+                    key.push('[');
+                    for (idx, domain) in qualification.domains.members().enumerate() {
+                        if idx > 0 {
+                            key.push('&');
+                        }
+                        key.push_str(&format!("d{:?}:{}", domain.declaration, domain.identity.0));
+                    }
+                    key.push(']');
+                }
+                key
+            }
+            ValueType::Scalar(scalar, qualification) => {
+                format!("s{}", self.scalar_identity(scalar, qualification))
+            }
+            ValueType::Rigid(rigid) => format!("g{}", rigid.0),
+        }
+    }
+
+    fn qualify_generic_data_record(
+        &mut self,
+        machine_id: MachineId,
+        base_id: StructuralTypeId,
+        definition: &DataDefinition,
+        arg_refs: &[TypeReferenceHandle],
+        instance_args: &[u32],
+        spec_type_args: &[u32],
+    ) -> Checked<StructuralTypeId> {
+        if arg_refs.len() != instance_args.len()
+            || !arg_refs
+                .iter()
+                .any(|&arg| self.type_reference_has_constrained_descendant(arg))
+        {
+            return Ok(base_id);
+        }
+        let mut lowered_args = Vec::with_capacity(arg_refs.len());
+        for (&arg_ref, &raw_arg) in arg_refs.iter().zip(instance_args.iter()) {
+            let lowered = if let Some(arg_type_id) = TypeId::new(raw_arg) {
+                self.lower_type_for_reference(machine_id, arg_ref, arg_type_id, spec_type_args)?
+            } else {
+                None
+            };
+            lowered_args.push(lowered);
+        }
+        let Some(base) = self.records.get(base_id).cloned() else {
+            return Ok(base_id);
+        };
+        let tparam_names: Vec<String> = self
+            .syntax
+            .items
+            .type_parameters(definition.type_parameters)
+            .iter()
+            .map(|parameter| parameter.name.as_str(self.syntax).to_owned())
+            .collect();
+        let members: Vec<DataMember> = self.syntax.items.data_members(definition.members).to_vec();
+        let param_index_for_type_ref = |type_ref: TypeReferenceHandle| -> Option<usize> {
+            if !type_ref.is_valid() {
+                return None;
+            }
+            let syntax_trees::types::TypeReferenceNode::Named(name) =
+                self.syntax.type_references.type_reference(type_ref)
+            else {
+                return None;
+            };
+            let name_str = name.as_str(self.syntax);
+            tparam_names.iter().position(|param| param == name_str)
+        };
+        let mut changed_keys = Vec::new();
+        let mut changed = false;
+        let shape = match base.shape.clone() {
+            StorageShape::Sum(cases) => {
+                let variant_members: Vec<_> = members
+                    .iter()
+                    .filter_map(|member| match member {
+                        DataMember::Variant(variant) => Some(variant),
+                        _ => None,
+                    })
+                    .collect();
+                let mut new_cases = Vec::with_capacity(cases.len());
+                for (case_idx, mut case) in cases.into_iter().enumerate() {
+                    let payload_refs: Vec<TypeReferenceHandle> = variant_members
+                        .get(case_idx)
+                        .map(|variant| {
+                            self.syntax
+                                .items
+                                .data_payload_fields(variant.payload)
+                                .iter()
+                                .filter(|f| f.relevance != language_core::BindingRelevance::Erased)
+                                .map(|f| f.type_reference)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    for (field_idx, field) in case.fields.iter_mut().enumerate() {
+                        if let Some(&type_ref) = payload_refs.get(field_idx)
+                            && let Some(tp_idx) = param_index_for_type_ref(type_ref)
+                            && let Some(Some(qual_ty)) = lowered_args.get(tp_idx)
+                            && *qual_ty != field.value_type
+                        {
+                            field.value_type = *qual_ty;
+                            changed = true;
+                            changed_keys.push((tp_idx, *qual_ty));
+                        }
+                    }
+                    new_cases.push(case);
+                }
+                StorageShape::Sum(new_cases)
+            }
+            StorageShape::Record(fields) => {
+                let field_refs: Vec<TypeReferenceHandle> = members
+                    .iter()
+                    .filter_map(|member| match member {
+                        DataMember::Field(field)
+                            if field.relevance != language_core::BindingRelevance::Erased =>
+                        {
+                            Some(field.type_reference)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let mut new_fields = Vec::with_capacity(fields.len());
+                for (field_idx, mut field) in fields.into_iter().enumerate() {
+                    if let Some(&type_ref) = field_refs.get(field_idx)
+                        && let Some(tp_idx) = param_index_for_type_ref(type_ref)
+                        && let Some(Some(qual_ty)) = lowered_args.get(tp_idx)
+                        && *qual_ty != field.value_type
+                    {
+                        field.value_type = *qual_ty;
+                        changed = true;
+                        changed_keys.push((tp_idx, *qual_ty));
+                    }
+                    new_fields.push(field);
+                }
+                StorageShape::Record(new_fields)
+            }
+            other => other,
+        };
+        if !changed {
+            return Ok(base_id);
+        }
+        changed_keys.sort_by_key(|(idx, _)| *idx);
+        changed_keys.dedup();
+        let suffix: Vec<String> = changed_keys
+            .iter()
+            .map(|(idx, ty)| format!("{idx}={}", self.value_type_qualification_key(*ty)))
+            .collect();
+        let qualified_identity = format!("{}[qual:{}]", base.identity, suffix.join(","));
+        if let Some((existing_id, _)) = self
+            .records
+            .iter()
+            .find(|(_, row)| row.identity == qualified_identity)
+        {
+            return Ok(existing_id);
+        }
+        let shape = match shape {
+            StorageShape::Sum(cases) => StorageShape::Sum(
+                cases
+                    .into_iter()
+                    .map(|mut case| {
+                        case.id = self.allocate_case_id();
+                        for field in &mut case.fields {
+                            field.id = self.allocate_field_id();
+                        }
+                        case
+                    })
+                    .collect(),
+            ),
+            StorageShape::Record(fields) => StorageShape::Record(
+                fields
+                    .into_iter()
+                    .map(|mut field| {
+                        field.id = self.allocate_field_id();
+                        field
+                    })
+                    .collect(),
+            ),
+            other => other,
+        };
+        let id = self.records.push(RecordType {
+            identity: qualified_identity,
+            shape,
+            ..base
+        });
+        let meta = self
+            .record_metadata
+            .get(base_id)
+            .cloned()
+            .unwrap_or_else(|| LoweredRecordMetadata {
+                owner: None,
+                field_names: Vec::new(),
+                case_names: Vec::new(),
+                case_field_names: Vec::new(),
+            });
+        self.record_metadata.push(meta);
+        Ok(id)
+    }
+
     fn atomic_record(
         &mut self,
         machine_id: MachineId,
@@ -4581,19 +4804,33 @@ impl<'a> SideTableContext<'a> {
                 .active_type_parameters
                 .filter(|span| !span.is_empty())
                 .or_else(|| {
-                    self.machine_plans
+                    let plan = self
+                        .machine_plans
                         .iter()
-                        .find(|plan| plan.machine_id == machine_id)
-                        .and_then(|plan| self.machine_decl(plan.source))
+                        .find(|plan| plan.machine_id == machine_id)?;
+                    let machine_span = self
+                        .machine_decl(plan.source)
                         .map(|decl| self.effective_machine_type_parameters(decl))
+                        .filter(|span| !span.is_empty());
+                    machine_span.or_else(|| match plan.source {
+                        MachineSource::ConformanceMember {
+                            conformance_item, ..
+                        } => match self.syntax.items.item(conformance_item) {
+                            Item::Conformance(conf) if !conf.type_parameters.is_empty() => {
+                                Some(conf.type_parameters)
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    })
                 });
-            if arg_refs.len() == raw_instance_args.len()
-                && let Some(tparams_span) = tparams_span
-            {
-                let machine_tparams = self.syntax.items.type_parameters(tparams_span);
+            if arg_refs.len() == raw_instance_args.len() {
+                let machine_tparams = tparams_span
+                    .map(|span| self.syntax.items.type_parameters(span))
+                    .unwrap_or(&[]);
                 let mut instance_args = Vec::with_capacity(raw_instance_args.len());
                 let mut substituted_any = false;
-                for (arg_ref, raw_arg) in arg_refs.into_iter().zip(raw_instance_args) {
+                for (&arg_ref, &raw_arg) in arg_refs.iter().zip(raw_instance_args.iter()) {
                     let argument_symbol = match self.syntax.type_references.type_reference(arg_ref)
                     {
                         syntax_trees::types::TypeReferenceNode::Named(_) => {
@@ -4631,20 +4868,87 @@ impl<'a> SideTableContext<'a> {
                         instance_args.push(raw_arg);
                     }
                 }
-                if substituted_any
+                if (substituted_any
+                    || arg_refs
+                        .iter()
+                        .any(|&arg| self.type_reference_has_constrained_descendant(arg)))
                     && let Some(item_handle) = self.item_for_symbol(owner_symbol)
                     && let Item::Data(definition) = self.syntax.items.item(item_handle).clone()
                 {
-                    let record_id = self.materialize_data_record(
+                    let record_id = if substituted_any {
+                        self.materialize_data_record(
+                            machine_id,
+                            owner_symbol,
+                            &definition,
+                            &instance_args,
+                            spec_type_args,
+                            None,
+                        )?
+                    } else if let Some(ValueType::Record(base_id, _, _)) =
+                        self.lower_type(machine_id, type_id, spec_type_args)?
+                    {
+                        base_id
+                    } else {
+                        self.materialize_data_record(
+                            machine_id,
+                            owner_symbol,
+                            &definition,
+                            &instance_args,
+                            spec_type_args,
+                            None,
+                        )?
+                    };
+                    let qualified_id = self.qualify_generic_data_record(
                         machine_id,
-                        owner_symbol,
+                        record_id,
                         &definition,
+                        &arg_refs,
                         &instance_args,
                         spec_type_args,
-                        None,
                     )?;
-                    return Ok(Some(ValueType::record(record_id)));
+                    return Ok(Some(ValueType::record(qualified_id)));
                 }
+            }
+        }
+        if type_reference.is_valid()
+            && spec_type_args.is_empty()
+            && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
+                *self.syntax.type_references.type_reference(type_reference)
+            && let Some(row) = self.typed.type_pool.row(type_id)
+            && row.kind == TypeKind::GenericInstance
+            && !self
+                .builtin_atomic_generic_symbols
+                .contains(&row.data_first)
+        {
+            let owner_symbol = row.data_first;
+            let arg_refs: Vec<TypeReferenceHandle> = self
+                .syntax
+                .type_references
+                .type_reference_handles(arguments)
+                .to_vec();
+            let raw_instance_args: Vec<u32> = self
+                .typed
+                .type_pool
+                .arguments_slice(row.data_second, row.data_third)
+                .to_vec();
+            if arg_refs.len() == raw_instance_args.len()
+                && arg_refs
+                    .iter()
+                    .any(|&arg| self.type_reference_has_constrained_descendant(arg))
+                && let Some(item_handle) = self.item_for_symbol(owner_symbol)
+                && let Item::Data(definition) = self.syntax.items.item(item_handle).clone()
+                && let Some(ValueType::Record(base_id, qual, mult)) =
+                    self.lower_type(machine_id, type_id, spec_type_args)?
+            {
+                let qualified_id = self.qualify_generic_data_record(
+                    machine_id,
+                    base_id,
+                    &definition,
+                    &arg_refs,
+                    &raw_instance_args,
+                    spec_type_args,
+                )?;
+                return Ok(Some(ValueType::Record(qualified_id, qual, mult)));
             }
         }
         if type_reference.is_valid()
@@ -6331,6 +6635,13 @@ impl<'a> SideTableContext<'a> {
             .any(|(owner, record)| {
                 record == destination && self.record_for_symbol(owner) == Some(source)
             })
+        {
+            return true;
+        }
+        if let Some(owner) = self
+            .record_metadata_for(destination)
+            .and_then(|meta| meta.owner)
+            && self.record_for_symbol(owner.raw()) == Some(source)
         {
             return true;
         }

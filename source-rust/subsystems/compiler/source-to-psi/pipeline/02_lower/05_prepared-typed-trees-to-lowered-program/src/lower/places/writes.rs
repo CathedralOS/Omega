@@ -516,22 +516,39 @@ impl<'a> Lowering<'a> {
         let ValueType::Record(record, _, _) = actual else {
             return Err(self.internal("a byte store has no descriptor type"));
         };
-        let writable = match self.record_type(record)?.shape {
+        match self.record_type(record)?.shape {
             StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
-                access: Some(StructuralAccess::MutableBorrow),
-            }) => true,
+                access: Some(granted),
+            }) => {
+                super::reads::require_access(
+                    self.id,
+                    source,
+                    granted,
+                    StructuralAccess::WriteOnlyBorrow,
+                )?;
+                if granted != StructuralAccess::MutableBorrow {
+                    return Err(self.internal("a byte store lost mutable descriptor access"));
+                }
+            }
             StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
                 access: None,
             }) => {
-                path.is_empty()
-                    && self
-                        .root_loan_access(root)
-                        .is_some_and(|access| StructuralAccess::WriteOnlyBorrow.admits(access))
+                if !path.is_empty() {
+                    return Err(self.internal("a byte store lost mutable descriptor access"));
+                }
+                let granted = self
+                    .root_loan_access(root)
+                    .ok_or_else(|| self.internal("a byte store lost mutable descriptor access"))?;
+                super::reads::require_access(
+                    self.id,
+                    source,
+                    granted,
+                    StructuralAccess::WriteOnlyBorrow,
+                )?;
             }
-            _ => false,
-        };
-        if !writable {
-            return Err(self.internal("a byte store lost mutable descriptor access"));
+            _ => {
+                return Err(self.internal("a byte store lost mutable descriptor access"));
+            }
         }
         self.name_contents(exact, actual)?;
         let selector = continuing!(self.scalar(index));

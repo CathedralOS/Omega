@@ -1218,12 +1218,12 @@ impl Lowering<'_> {
             ..Arrivals::default()
         };
         self.match_arrivals(subjects, arms, default, source, &mut arrivals)?;
-        self.join(
-            arrivals,
-            result_type,
-            SourceOrigin::Unpositioned(Unpositioned::MatchJoin),
-            before,
-        )
+        let join_source = if source.span().is_some() {
+            source
+        } else {
+            SourceOrigin::Unpositioned(Unpositioned::MatchJoin)
+        };
+        self.join(arrivals, result_type, join_source, before)
     }
 
     /// Lowers match arms directly into the caller's join block. Nested scalar

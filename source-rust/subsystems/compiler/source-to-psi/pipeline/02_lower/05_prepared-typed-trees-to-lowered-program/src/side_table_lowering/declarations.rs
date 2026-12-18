@@ -402,7 +402,7 @@ pub(crate) fn lower_declarations_and_signatures(
         let Item::Trait(trait_def) = context.syntax.items.item(*item_handle) else {
             continue;
         };
-        if !trait_def.is_boundary || !trait_def.type_parameters.is_empty() {
+        if !trait_def.is_boundary {
             continue;
         }
         if !in_scope(trait_def.name.source_span().source_id) {
@@ -2010,6 +2010,65 @@ fn parameter_carrier(context: &SideTableContext<'_>, concrete_type_id: TypeId) -
     }
 }
 
+pub(super) fn register_specialized_boundary_machine(
+    context: &mut SideTableContext<'_>,
+    machine_id: MachineId,
+    symbol_id: u32,
+    machine_decl: &Machine,
+    spec_type_args: &[u32],
+) -> Checked<semantic_vocabulary::BoundaryMachineId> {
+    let prev_active_tparams = context.active_type_parameters;
+    context.active_type_parameters = Some(context.effective_machine_type_parameters(machine_decl));
+    let states = context.syntax.items.state_handles(machine_decl.states);
+    let first_state = states
+        .first()
+        .map(|&state_handle| context.syntax.items.state(state_handle));
+    let result = lower_machine_signature_with_args(
+        context,
+        machine_id,
+        machine_decl,
+        symbol_id,
+        first_state,
+        None,
+        None,
+        spec_type_args.to_vec(),
+    );
+    context.active_type_parameters = prev_active_tparams;
+    let mut signature = result?;
+    if matches!(signature.crashes, CrashCeiling::Inferred) {
+        signature.crashes = CrashCeiling::DeclaredNone;
+    }
+    let boundary_name = machine_decl.name.as_str(context.syntax).to_owned();
+    let boundary_id = context.register_boundary(
+        symbol_id,
+        None,
+        boundary_name,
+        signature,
+        crate::declare::boundary_sources::BoundaryOrigin::Authored(
+            machine_decl.name.source_span().source_id,
+        ),
+    );
+    if let Some(state) = first_state {
+        let syntax = context.syntax;
+        let lifetime_inputs = boundary_result_lifetime_inputs(
+            syntax,
+            syntax.items.state_parameters(state.parameters),
+            state.return_type,
+        );
+        if let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
+            boundary.result_lifetime_inputs = lifetime_inputs;
+        }
+    }
+    if machine_decl.terminates_guarantee
+        && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id)
+    {
+        boundary.envelope.termination = terminal_psi::TerminalCallableTermination::Terminates {
+            premises: Vec::new(),
+        };
+    }
+    Ok(boundary_id)
+}
+
 fn lower_machine_signature(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
@@ -2078,7 +2137,29 @@ fn lower_machine_signature_inner(
     } else {
         Vec::new()
     };
+    lower_machine_signature_with_args(
+        context,
+        machine_id,
+        machine_decl,
+        declaration_symbol_id,
+        state,
+        plan,
+        spec_id,
+        spec_type_args,
+    )
+}
 
+#[allow(clippy::too_many_arguments)]
+fn lower_machine_signature_with_args(
+    context: &mut SideTableContext<'_>,
+    machine_id: MachineId,
+    machine_decl: &Machine,
+    declaration_symbol_id: u32,
+    state: Option<&State>,
+    plan: Option<LoweredMachinePlan>,
+    spec_id: Option<SpecId>,
+    spec_type_args: Vec<u32>,
+) -> Checked<Signature> {
     let mut parameters = Vec::new();
     let mut erased = Vec::new();
     let mut borrowed = Vec::new();

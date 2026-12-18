@@ -396,14 +396,160 @@ impl BodyLowerer<'_, '_> {
                 },
             }));
         }
-        if library_member(self.context, path, LAYOUT, "read") {
-            let [argument] = args else {
-                return Err(fail());
-            };
+        if library_member(self.context, path, ACCESS, "view_resident_mut")
+            || library_member(self.context, path, ACCESS, "view_resident")
+        {
+            let is_mut = library_member(self.context, path, ACCESS, "view_resident_mut");
+            let [argument] = args else { return Err(fail()) };
             let ExpressionNode::Borrow(borrow) = expressions.expression(*argument) else {
                 return Err(fail());
             };
-            if borrow.access != language_core::ReferenceAccess::Shared {
+            let required_access = if is_mut {
+                language_core::ReferenceAccess::Mutable
+            } else {
+                language_core::ReferenceAccess::Shared
+            };
+            if borrow.access != required_access {
+                return Err(fail());
+            }
+            let Some(ValueType::Record(carrier, ..)) = expected else {
+                return Err(fail());
+            };
+            let [_placement_argument, source_argument, view_argument] =
+                call.machine_arguments.as_ref()
+            else {
+                return Err(fail());
+            };
+            let [source_type] = source_argument.path.as_ref() else {
+                return Err(fail());
+            };
+            if source_argument.application.is_some()
+                || placed(self.context, machine, view_argument.type_reference)? != Some(carrier)
+            {
+                return Err(fail());
+            }
+            let view = self
+                .context
+                .views
+                .iter()
+                .find(|view| view.carrier == carrier)
+                .ok_or_else(fail)?;
+            let item = self
+                .context
+                .item_for_symbol(view.domain.identity.0)
+                .ok_or_else(fail)?;
+            let Item::Domain(domain) = self.context.syntax.items.item(item) else {
+                return Err(fail());
+            };
+            if self
+                .context
+                .format_schema_type_reference(domain.target_type)
+                != source_type.as_str(self.context.syntax)
+            {
+                return Err(fail());
+            }
+            let place = self.lower_expression(borrow.target)?;
+            let Some(ValueType::Record(extent_carrier, qualification, _)) = place.result else {
+                return Err(fail());
+            };
+            let extent_record = self.context.records.get(extent_carrier).ok_or_else(fail)?;
+            let extent_meta = self
+                .context
+                .record_metadata
+                .get(extent_carrier)
+                .ok_or_else(fail)?;
+            let StorageShape::Record(extent_fields) = &extent_record.shape else {
+                return Err(fail());
+            };
+            let field_id_named = |target_name: &str| {
+                extent_meta
+                    .field_names
+                    .iter()
+                    .position(|name| name == target_name)
+                    .and_then(|idx| extent_fields.get(idx))
+                    .map(|field| field.id)
+            };
+            let base = field_id_named("base").ok_or_else(fail)?;
+            let length = field_id_named("length").ok_or_else(fail)?;
+            let mut granted = None;
+            let mut resident = None;
+            for member in qualification.domains.members() {
+                if let Some(domain_item) = self.context.item_for_symbol(member.identity.0)
+                    && let Item::Domain(domain_decl) = self.context.syntax.items.item(domain_item)
+                {
+                    let domain_name = domain_decl.name.as_str(self.context.syntax);
+                    if domain_name == "Granted" || domain_name.ends_with("::Granted") {
+                        granted = Some(member);
+                    } else if domain_name == "Resident" || domain_name.ends_with("::Resident") {
+                        resident = Some(member);
+                    }
+                }
+            }
+            let (Some(granted), Some(resident)) = (granted, resident) else {
+                return Err(fail());
+            };
+            let reference = self.context.intern_reference_record(
+                machine,
+                ValueType::record(carrier),
+                if is_mut {
+                    StructuralAccess::MutableBorrow
+                } else {
+                    StructuralAccess::SharedBorrow
+                },
+            )?;
+            return Ok(Some(Expression {
+                source,
+                call_context: None,
+                result: Some(ValueType::record(reference)),
+                kind: ExpressionKind::EstablishAccessReference {
+                    access: borrow.access,
+                    place: Box::new(place),
+                    resident: Some(crate::body::ReadResidentReference {
+                        extent_carrier,
+                        base,
+                        length,
+                        granted,
+                        resident,
+                    }),
+                },
+            }));
+        }
+        let accessor_kind = if library_member(self.context, path, LAYOUT, "read") {
+            Some(TerminalAccessorKind::Read)
+        } else if library_member(self.context, path, LAYOUT, "write") {
+            Some(TerminalAccessorKind::Write)
+        } else if library_member(self.context, path, LAYOUT, "take") {
+            Some(TerminalAccessorKind::Take)
+        } else if library_member(self.context, path, LAYOUT, "swap") {
+            Some(TerminalAccessorKind::Swap)
+        } else {
+            None
+        };
+        if let Some(accessor_kind) = accessor_kind {
+            let (borrow_arg, value_arg) = match accessor_kind {
+                TerminalAccessorKind::Read | TerminalAccessorKind::Take => {
+                    let [argument] = args else {
+                        return Err(fail());
+                    };
+                    (*argument, None)
+                }
+                TerminalAccessorKind::Write | TerminalAccessorKind::Swap => {
+                    let [argument, value] = args else {
+                        return Err(fail());
+                    };
+                    (*argument, Some(*value))
+                }
+            };
+            let ExpressionNode::Borrow(borrow) = expressions.expression(borrow_arg) else {
+                return Err(fail());
+            };
+            let required_access = match accessor_kind {
+                TerminalAccessorKind::Read => language_core::ReferenceAccess::Shared,
+                TerminalAccessorKind::Write
+                | TerminalAccessorKind::Take
+                | TerminalAccessorKind::Swap => language_core::ReferenceAccess::Mutable,
+            };
+            if borrow.access != required_access {
                 return Err(fail());
             }
             let place = self.lower_expression(borrow.target)?;
@@ -423,119 +569,31 @@ impl BodyLowerer<'_, '_> {
                 .flat_map(|view| &view.fields)
                 .find(|field| field.accessor_leaf == leaf)
                 .ok_or_else(fail)?;
+            let denied_verb = match accessor_kind {
+                TerminalAccessorKind::Read => "readable",
+                TerminalAccessorKind::Write => "writable",
+                TerminalAccessorKind::Take => "takeable",
+                TerminalAccessorKind::Swap => "swappable",
+            };
             let boundary = field
                 .operations
                 .iter()
-                .find(|operation| operation.kind == TerminalAccessorKind::Read)
+                .find(|operation| operation.kind == accessor_kind)
                 .ok_or_else(|| {
                     crate::reject(
                         machine,
                         rejection_origin,
                         format!(
-                            "field `{}` is not readable under its access policy",
+                            "field `{}` is not {denied_verb} under its access policy",
                             field.view_field_identity
                         ),
                     )
                 })?
                 .boundary;
-            let [accessor, result_type] = call.machine_arguments.as_ref() else {
-                return Err(fail());
+            let lowered_value = match value_arg {
+                Some(value) => Some(self.lower_expression(value)?),
+                None => None,
             };
-            let application = accessor.application.as_deref().ok_or_else(fail)?;
-            let [element] = application.arguments.as_ref() else {
-                return Err(fail());
-            };
-            let expected = self
-                .context
-                .boundaries
-                .rows
-                .get(boundary)
-                .and_then(|row| row.signature.result)
-                .ok_or_else(fail)?;
-            let scalar = super::scalar_identity(expected).ok_or_else(fail)?;
-            let same_scalar = [element, result_type].iter().all(|argument| {
-                let [name] = argument.path.as_ref() else {
-                    return false;
-                };
-                argument.application.is_none()
-                    && application_identity::type_identity::compiler_type_identity(
-                        name.as_str(self.context.syntax),
-                    ) == scalar
-            });
-            if !library_member(self.context, &accessor.path, LAYOUT, "Accessor")
-                || application.member.is_valid()
-                || !application.lifetime_arguments.is_empty()
-                || !same_scalar
-            {
-                return Err(fail());
-            }
-            let argument = Expression {
-                source,
-                call_context: None,
-                result: place.result,
-                kind: ExpressionKind::Borrow {
-                    access: borrow.access,
-                    place: Box::new(place),
-                    home: None,
-                    window: None,
-                },
-            };
-            return Ok(Some(Expression {
-                source,
-                call_context: None,
-                result: Some(expected),
-                kind: ExpressionKind::Call {
-                    callee: CallTarget::Boundary {
-                        boundary,
-                        installed_interrupt: None,
-                    },
-                    required_contract: None,
-                    static_reach_binding: None,
-                    static_reach_arguments: Vec::new(),
-                    forwarded_binders: Vec::new(),
-                    proof_arguments: Vec::new(),
-                    arguments: vec![argument],
-                    designated: None,
-                },
-            }));
-        }
-        if library_member(self.context, path, LAYOUT, "write") {
-            let [argument, value] = args else {
-                return Err(fail());
-            };
-            let ExpressionNode::Borrow(borrow) = expressions.expression(*argument) else {
-                return Err(fail());
-            };
-            if borrow.access != language_core::ReferenceAccess::Mutable {
-                return Err(fail());
-            }
-            let place = self.lower_expression(borrow.target)?;
-            let Some(ValueType::Record(leaf, ..)) = place.result else {
-                return Err(fail());
-            };
-            let boundary = self
-                .context
-                .views
-                .iter()
-                .flat_map(|view| &view.fields)
-                .find(|field| field.accessor_leaf == leaf)
-                .and_then(|field| {
-                    field
-                        .operations
-                        .iter()
-                        .find(|operation| operation.kind == TerminalAccessorKind::Write)
-                })
-                .ok_or_else(|| {
-                    crate::refuse(
-                        machine,
-                        terminal_check_tables::Construct::Machine,
-                        crate::Unserved::Call(
-                            "access policy does not authorize a write to this field",
-                        ),
-                    )
-                })?
-                .boundary;
-            let value = self.lower_expression(*value)?;
             let [accessor, argument_type] = call.machine_arguments.as_ref() else {
                 return Err(fail());
             };
@@ -543,15 +601,21 @@ impl BodyLowerer<'_, '_> {
             let [element] = application.arguments.as_ref() else {
                 return Err(fail());
             };
-            let expected = self
+            let row = self
                 .context
                 .boundaries
                 .rows
                 .get(boundary)
-                .and_then(|row| row.signature.parameters.get(1))
-                .copied()
                 .ok_or_else(fail)?;
-            let scalar = super::scalar_identity(expected).ok_or_else(fail)?;
+            let expected_scalar = match accessor_kind {
+                TerminalAccessorKind::Read | TerminalAccessorKind::Take => row.signature.result,
+                TerminalAccessorKind::Write | TerminalAccessorKind::Swap => {
+                    row.signature.parameters.get(1).copied()
+                }
+            }
+            .ok_or_else(fail)?;
+            let result_type = row.signature.result;
+            let scalar = super::scalar_identity(expected_scalar).ok_or_else(fail)?;
             let same_scalar = [element, argument_type].iter().all(|argument| {
                 let [name] = argument.path.as_ref() else {
                     return false;
@@ -564,7 +628,9 @@ impl BodyLowerer<'_, '_> {
             if !library_member(self.context, &accessor.path, LAYOUT, "Accessor")
                 || application.member.is_valid()
                 || !application.lifetime_arguments.is_empty()
-                || value.result != Some(expected)
+                || lowered_value
+                    .as_ref()
+                    .is_some_and(|value| value.result != Some(expected_scalar))
                 || !same_scalar
             {
                 return Err(fail());
@@ -580,7 +646,75 @@ impl BodyLowerer<'_, '_> {
                     window: None,
                 },
             };
+            let mut arguments = vec![argument];
+            if let Some(value) = lowered_value {
+                arguments.push(value);
+            }
             return Ok(Some(Expression {
+                source,
+                call_context: None,
+                result: result_type,
+                kind: ExpressionKind::Call {
+                    callee: CallTarget::Boundary {
+                        boundary,
+                        installed_interrupt: None,
+                    },
+                    required_contract: None,
+                    static_reach_binding: None,
+                    static_reach_arguments: Vec::new(),
+                    forwarded_binders: Vec::new(),
+                    proof_arguments: Vec::new(),
+                    arguments,
+                    designated: None,
+                },
+            }));
+        }
+        Ok(None)
+    }
+
+    pub(super) fn accessor_write_statement(
+        &mut self,
+        target: Expression,
+        value: Expression,
+        source: crate::SourceOrigin,
+    ) -> Checked<Option<crate::body::Statement>> {
+        let Some(ValueType::Record(leaf, ..)) = target.result else {
+            return Ok(None);
+        };
+        let Some(field) = self
+            .context
+            .views
+            .iter()
+            .flat_map(|view| &view.fields)
+            .find(|field| field.accessor_leaf == leaf)
+        else {
+            return Ok(None);
+        };
+        let boundary = field
+            .operations
+            .iter()
+            .find(|operation| operation.kind == TerminalAccessorKind::Write)
+            .ok_or_else(|| {
+                crate::reject(
+                    self.machine_id,
+                    source,
+                    "this field is not writable under its access policy",
+                )
+            })?
+            .boundary;
+        let borrow_arg = Expression {
+            source,
+            call_context: None,
+            result: target.result,
+            kind: ExpressionKind::Borrow {
+                access: language_core::ReferenceAccess::Mutable,
+                place: Box::new(target),
+                home: None,
+                window: None,
+            },
+        };
+        Ok(Some(crate::body::Statement::Evaluate {
+            expression: Expression {
                 source,
                 call_context: None,
                 result: None,
@@ -594,11 +728,91 @@ impl BodyLowerer<'_, '_> {
                     static_reach_arguments: Vec::new(),
                     forwarded_binders: Vec::new(),
                     proof_arguments: Vec::new(),
-                    arguments: vec![argument, value],
+                    arguments: vec![borrow_arg, value],
                     designated: None,
                 },
-            }));
+            },
+            discards_result: true,
+        }))
+    }
+
+    pub(super) fn coerce_accessor_read(
+        &mut self,
+        expr: &mut Expression,
+        expected: ValueType,
+    ) -> Checked<bool> {
+        let Some(ValueType::Record(leaf, ..)) = expr.result else {
+            return Ok(false);
+        };
+        if matches!(expected, ValueType::Record(expected_rec, ..) if expected_rec == leaf) {
+            return Ok(false);
         }
-        Ok(None)
+        let Some(field) = self
+            .context
+            .views
+            .iter()
+            .flat_map(|view| &view.fields)
+            .find(|field| field.accessor_leaf == leaf)
+        else {
+            return Ok(false);
+        };
+        let source = expr.source;
+        let boundary = field
+            .operations
+            .iter()
+            .find(|operation| operation.kind == TerminalAccessorKind::Read)
+            .ok_or_else(|| {
+                crate::reject(
+                    self.machine_id,
+                    source,
+                    "this field is not readable under its access policy",
+                )
+            })?
+            .boundary;
+        let result_type = self
+            .context
+            .boundaries
+            .rows
+            .get(boundary)
+            .and_then(|row| row.signature.result);
+        let place = std::mem::replace(
+            expr,
+            Expression {
+                source,
+                call_context: None,
+                result: None,
+                kind: ExpressionKind::Zero,
+            },
+        );
+        let borrow_arg = Expression {
+            source,
+            call_context: None,
+            result: place.result,
+            kind: ExpressionKind::Borrow {
+                access: language_core::ReferenceAccess::Shared,
+                place: Box::new(place),
+                home: None,
+                window: None,
+            },
+        };
+        *expr = Expression {
+            source,
+            call_context: None,
+            result: result_type,
+            kind: ExpressionKind::Call {
+                callee: CallTarget::Boundary {
+                    boundary,
+                    installed_interrupt: None,
+                },
+                required_contract: None,
+                static_reach_binding: None,
+                static_reach_arguments: Vec::new(),
+                forwarded_binders: Vec::new(),
+                proof_arguments: Vec::new(),
+                arguments: vec![borrow_arg],
+                designated: None,
+            },
+        };
+        Ok(true)
     }
 }

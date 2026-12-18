@@ -3638,3 +3638,45 @@ fn specialization_depth_refuses_the_first_excessive_descendant() {
     assert_eq!(refusal.kind, PrepareRefusalKind::SpecializationDepthLimit);
     assert_eq!(refusal.specialization, Some(excess));
 }
+
+#[test]
+fn inferred_fixed_array_const_extent_encodes_as_spec_const_value() {
+    use super::unify_type_param_from_reference;
+    use syntax_trees::types::{FixedArrayLength, TypeReferenceNode};
+    use typed_trees::side_table::{FixedArrayExtent, TypeId, TypedSideTable, TypedSideTableCounts};
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let element_ref = syntax
+        .type_references
+        .insert(TypeReferenceNode::Named(Identifier::generated("u8")));
+    let param_ident = Identifier::generated("N");
+    let array_ref = syntax
+        .type_references
+        .insert(TypeReferenceNode::FixedArray {
+            element_type: element_ref,
+            length: FixedArrayLength::ConstParameter(param_ident),
+        });
+    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts::default());
+    let actual_array = typed
+        .type_pool
+        .intern_array(TypeId::U8, FixedArrayExtent::Literal(2))
+        .expect("intern [u8; 2]");
+    let mut prepared = prepared_source::side_table::PreparedSideTable::new();
+
+    let encoded = unify_type_param_from_reference(
+        &syntax,
+        &typed,
+        &mut prepared,
+        "N",
+        array_ref,
+        actual_array.raw(),
+        0,
+    )
+    .expect("fixed-array const parameter must infer from literal extent");
+    let const_id = prepared_source::side_table::decode_spec_const_value(encoded)
+        .expect("inferred fixed-array extent `2` must encode via encode_spec_const_value");
+    assert_eq!(
+        prepared.const_value(const_id),
+        Some(PreparedConstValue::Uint(2))
+    );
+}
