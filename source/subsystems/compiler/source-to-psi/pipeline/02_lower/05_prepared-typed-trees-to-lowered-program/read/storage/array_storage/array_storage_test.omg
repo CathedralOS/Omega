@@ -418,3 +418,158 @@ public machine test_wired_all_array_storage_entrypoints()
     assert_true(|ep|::extent_carrier_valid(false, true, true, 64u64));
     assert_true(!|ep|::extent_carrier_valid(true, true, true, 64u64));
 }
+
+data LargeArrayStorageScratch {
+    nodes: [|ex|::ExtentTypeNode; 400];
+    work: [u64; 16];
+    apps: [u64; 16];
+    out_ids: [u64; 8];
+    records: [|at|::StorageRecordDesc; 102];
+}
+
+public machine test_lifted_256_step_extents_and_32_dim_arrays()
+    satisfies Stage05ArrayStorageTests::run
+    crashes? Trap
+{
+    mutable scratch: LargeArrayStorageScratch;
+    // 1. 400-node unary-wrap chain ending at TNODE_OPEN_ARRAY (identity 9999), exceeding old 256-step cap.
+    init_extent_chain(@mutable scratch.nodes[..], 0u64);
+    scratch.nodes[399u64] = |ex|::ExtentTypeNode {
+        kind: |ex|::TNODE_OPEN_ARRAY,
+        identity_hash: 9999u64,
+        child: 400u64,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    let empty_fields: [u64; 0] = [];
+    let roots: [u64; 1] = [0u64];
+    let found_count: u64 = |ep|::collect_open_identities(
+        @scratch.nodes[..],
+        @empty_fields[..],
+        @roots[..],
+        |ex|::TNODE_OPEN_ARRAY,
+        @mutable scratch.work[..],
+        @mutable scratch.apps[..],
+        @mutable scratch.out_ids[..]
+    );
+    assert_true(found_count == 1u64 && scratch.out_ids[0u64] == 9999u64);
+
+    // Negative twin: explicit budget below chain depth (100 < 400) stops cleanly before reaching leaf.
+    let low_budget_count: u64 = |ep|::collect_open_identities_with_budget(
+        @scratch.nodes[..],
+        @empty_fields[..],
+        @roots[..],
+        |ex|::TNODE_OPEN_ARRAY,
+        @mutable scratch.work[..],
+        @mutable scratch.apps[..],
+        @mutable scratch.out_ids[..],
+        100u64
+    );
+    assert_true(low_budget_count == 0u64);
+
+    // Negative twin: cyclic unary-wrap chain terminates cleanly without matching.
+    scratch.nodes[399u64] = |ex|::ExtentTypeNode {
+        kind: |ex|::TNODE_UNARY_WRAP,
+        identity_hash: 0u64,
+        child: 0u64,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    let cycle_count: u64 = |ep|::collect_open_identities(
+        @scratch.nodes[..],
+        @empty_fields[..],
+        @roots[..],
+        |ex|::TNODE_OPEN_ARRAY,
+        @mutable scratch.work[..],
+        @mutable scratch.apps[..],
+        @mutable scratch.out_ids[..]
+    );
+    assert_true(cycle_count == 0u64);
+
+    // 2. 50-dimension nested fixed-array matching (> old 32-dimension cap):
+    // actual chain 0..49 -> leaf 100; expected chain 50..99 -> leaf 100.
+    init_array_chain(@mutable scratch.records[..], 0u64, 50u64, 100u64);
+    init_array_chain(@mutable scratch.records[..], 50u64, 100u64, 100u64);
+    scratch.records[100u64] = |at|::StorageRecordDesc {
+        shape: |at|::SHAPE_OTHER,
+        declaration_valid: false,
+        declaration_sym: 0u64,
+        multiplicity: 1u64,
+        has_requires_or_cleanup: false,
+        authored_layout: 0u64,
+        has_erased_lifetimes: false,
+        erased_hash: 0u64,
+        element_id: 0u64,
+        element_qual: 0u64,
+        extent: |at|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 0u64 },
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    let empty_rfields: [|at|::RecordFieldDesc; 0] = [];
+    let empty_slots: [|at|::FormalValueSlot; 0] = [];
+    assert_true(|ep|::array_argument_storage_matches(@scratch.records[..], @empty_rfields[..], 0u64, 50u64, 0u64, 0u64, @empty_slots[..], @empty_slots[..]));
+
+    // Negative twin: mismatch at the 50th dimension (index 99) fails closed.
+    scratch.records[99u64].extent = |at|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 9u64 };
+    assert_true(!|ep|::array_argument_storage_matches(@scratch.records[..], @empty_rfields[..], 0u64, 50u64, 0u64, 0u64, @empty_slots[..], @empty_slots[..]));
+
+    machine init_extent_chain(
+        nodes: @mutable [|ex|::ExtentTypeNode],
+        idx: u64
+    )
+        requires nodes.length == 400u64
+        requires idx <= 399u64
+        terminates by 399u64 - idx
+    {
+        transition idx < 399u64 {
+            false -> {},
+            true -> {
+                nodes[idx] = |ex|::ExtentTypeNode {
+                    kind: |ex|::TNODE_UNARY_WRAP,
+                    identity_hash: 0u64,
+                    child: idx + 1u64,
+                    fields_start: 0u64,
+                    fields_len: 0u64
+                };
+                init_extent_chain(nodes, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_array_chain(
+        records: @mutable [|at|::StorageRecordDesc],
+        idx: u64,
+        end: u64,
+        leaf_id: u64
+    )
+        requires records.length == 102u64
+        requires idx <= end && end <= 100u64
+        terminates by end - idx
+    {
+        transition idx < end {
+            false -> {},
+            true -> {
+                let next_elem: u64 = match idx + 1u64 == end {
+                    true -> leaf_id,
+                    false -> idx + 1u64
+                };
+                records[idx] = |at|::StorageRecordDesc {
+                    shape: |at|::SHAPE_FIXED_ARRAY,
+                    declaration_valid: false,
+                    declaration_sym: 0u64,
+                    multiplicity: 1u64,
+                    has_requires_or_cleanup: false,
+                    authored_layout: 0u64,
+                    has_erased_lifetimes: false,
+                    erased_hash: 0u64,
+                    element_id: next_elem,
+                    element_qual: 0u64,
+                    extent: |at|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 4u64 },
+                    fields_start: 0u64,
+                    fields_len: 0u64
+                };
+                init_array_chain(records, idx + 1u64, end, leaf_id)
+            }
+        }
+    }
+}

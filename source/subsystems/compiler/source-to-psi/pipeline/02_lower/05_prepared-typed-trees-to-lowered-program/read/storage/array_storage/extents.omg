@@ -137,6 +137,40 @@ machine push_fields_rev_loop(
 // Collects deduplicated open array-extent or open integer-width identities
 // using an inner unary-peel step so wrappers (`&T`, `T in D`, `[T]`, `[T; N]`)
 // do not churn the work stack.
+machine saturating_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= 18446744073709551615u64 - b {
+        true -> a + b,
+        false -> 18446744073709551615u64
+    }
+}
+
+machine saturating_mul_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a == 0u64 || b == 0u64 {
+        true -> 0u64,
+        false ->
+            match a <= 4294967295u64 && b <= 4294967295u64 {
+                true -> a * b,
+                false -> 18446744073709551615u64
+            }
+    }
+}
+
+machine default_collect_open_budget(
+    node_count: u64,
+    field_ref_count: u64,
+    root_count: u64
+) -> u64 {
+    let entries: u64 = saturating_add_u64(saturating_add_u64(root_count, field_ref_count), 1u64);
+    let depth_bound: u64 = saturating_add_u64(node_count, 2u64);
+    saturating_mul_u64(entries, depth_bound)
+}
+
 machine collect_open_loop(
     nodes: @[ExtentTypeNode],
     field_refs: @[u64],
@@ -149,16 +183,15 @@ machine collect_open_loop(
     app_len: u64,
     out_ids: @mutable [u64],
     out_len: u64,
-    step: u64
+    remaining_steps: u64
 ) -> u64
     requires sp <= work.length
     requires app_len <= apps.length
     requires out_len <= out_ids.length
-    requires step <= 256u64
     ensures result <= out_ids.length
-    terminates by 256u64 - step
+    terminates by remaining_steps
 {
-    match step == 256u64 {
+    match remaining_steps == 0u64 {
         true -> out_len,
         false ->
             match !cur_valid {
@@ -167,17 +200,43 @@ machine collect_open_loop(
                         true -> out_len,
                         false -> {
                             let next_ref: u64 = work[sp - 1u64];
-                            collect_open_loop(nodes, field_refs, want_kind, true, next_ref, work, sp - 1u64, apps, app_len, out_ids, out_len, step + 1u64)
+                            collect_open_loop(
+                                nodes,
+                                field_refs,
+                                want_kind,
+                                true,
+                                next_ref,
+                                work,
+                                sp - 1u64,
+                                apps,
+                                app_len,
+                                out_ids,
+                                out_len,
+                                remaining_steps - 1u64
+                            )
                         }
                     },
                 false ->
                     match cur_ref >= nodes.length {
-                        true -> collect_open_loop(nodes, field_refs, want_kind, false, 0u64, work, sp, apps, app_len, out_ids, out_len, step + 1u64),
+                        true -> collect_open_loop(nodes, field_refs, want_kind, false, 0u64, work, sp, apps, app_len, out_ids, out_len, remaining_steps - 1u64),
                         false -> {
                             let node: ExtentTypeNode = nodes[cur_ref];
                             match node.kind == TNODE_UNARY_WRAP || node.kind == TNODE_CLOSED_ARRAY {
                                 true ->
-                                    collect_open_loop(nodes, field_refs, want_kind, true, node.child, work, sp, apps, app_len, out_ids, out_len, step + 1u64),
+                                    collect_open_loop(
+                                        nodes,
+                                        field_refs,
+                                        want_kind,
+                                        true,
+                                        node.child,
+                                        work,
+                                        sp,
+                                        apps,
+                                        app_len,
+                                        out_ids,
+                                        out_len,
+                                        remaining_steps - 1u64
+                                    ),
                                 false ->
                                     match node.kind == want_kind {
                                         true -> {
@@ -201,7 +260,7 @@ machine collect_open_loop(
                                                 app_len,
                                                 out_ids,
                                                 next_out,
-                                                step + 1u64
+                                                remaining_steps - 1u64
                                             )
                                         },
                                         false ->
@@ -219,7 +278,7 @@ machine collect_open_loop(
                                                         app_len,
                                                         out_ids,
                                                         out_len,
-                                                        step + 1u64
+                                                        remaining_steps - 1u64
                                                     ),
                                                 false ->
                                                     match node.kind == TNODE_DATA_APP && !u64_list_contains(@apps[..], app_len, cur_ref, 0u64)
@@ -239,7 +298,7 @@ machine collect_open_loop(
                                                                 app_len + 1u64,
                                                                 out_ids,
                                                                 out_len,
-                                                                step + 1u64
+                                                                remaining_steps - 1u64
                                                             )
                                                         },
                                                         false ->
@@ -255,7 +314,7 @@ machine collect_open_loop(
                                                                 app_len,
                                                                 out_ids,
                                                                 out_len,
-                                                                step + 1u64
+                                                                remaining_steps - 1u64
                                                             )
                                                     }
                                             }
@@ -265,6 +324,22 @@ machine collect_open_loop(
                     }
             }
     }
+}
+
+public machine collect_open_identities_with_budget(
+    nodes: @[ExtentTypeNode],
+    field_refs: @[u64],
+    roots: @[u64],
+    want_kind: u64,
+    work: @mutable [u64],
+    apps: @mutable [u64],
+    out_ids: @mutable [u64],
+    max_steps: u64
+) -> u64
+    ensures result <= out_ids.length
+{
+    let sp: u64 = push_fields_rev_loop(roots, 0u64, roots.length, work, 0u64);
+    collect_open_loop(nodes, field_refs, want_kind, false, 0u64, work, sp, apps, 0u64, out_ids, 0u64, max_steps)
 }
 
 public machine collect_open_identities(
@@ -278,8 +353,8 @@ public machine collect_open_identities(
 ) -> u64
     ensures result <= out_ids.length
 {
-    let sp: u64 = push_fields_rev_loop(roots, 0u64, roots.length, work, 0u64);
-    collect_open_loop(nodes, field_refs, want_kind, false, 0u64, work, sp, apps, 0u64, out_ids, 0u64, 0u64)
+    let budget: u64 = default_collect_open_budget(nodes.length, field_refs.length, roots.length);
+    collect_open_identities_with_budget(nodes, field_refs, roots, want_kind, work, apps, out_ids, budget)
 }
 
 machine find_open_extent_loop(
