@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -371,4 +370,116 @@ public machine test_settle_in_demand_order_rounds_and_cycles()
     require_true(cyc_out.cycle.primary_span_id == 500u32);
     require_true(cyc_out.cycle.positions[0u64] == 0u32);
     require_true(cyc_out.cycle.positions[1u64] == 1u32);
+}
+
+machine fill_80_symbol_dep_chain(
+    rows: @mutable [|dv|::SymbolDependencyRow],
+    edges: @mutable [|order|::SymbolKey],
+    index: u64
+)
+    requires rows.length == 80u64 && edges.length == 79u64 && index <= 79u64
+    terminates by 79u64 - index
+{
+    transition index < 79u64 {
+        true -> {
+            edges[index] = sym((index + 1u64) as u32);
+            let only_desc_start: u64 = match index == 78u64 {
+                true -> 0u64,
+                false -> 0u64
+            };
+            let only_desc_len: u64 = match index == 78u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            rows[index] = |dv|::SymbolDependencyRow {
+                valid: true,
+                refusal_target: sym(index as u32),
+                edge_start: index,
+                edge_len: 1u64,
+                only_described_start: only_desc_start,
+                only_described_len: only_desc_len
+            };
+            fill_80_symbol_dep_chain(rows, edges, index + 1u64)
+        },
+        false -> {
+            rows[79u64] = |dv|::SymbolDependencyRow {
+                valid: true,
+                refusal_target: sym(79u32),
+                edge_start: 0u64,
+                edge_len: 0u64,
+                only_described_start: 0u64,
+                only_described_len: 0u64
+            };
+        }
+    }
+}
+
+public machine test_computation_reach_with_scratch_above_64_symbols()
+    satisfies CompileTimeDemandedValuesTests::run
+    crashes? Trap
+{
+    mutable rows: [|dv|::SymbolDependencyRow; 80];
+    mutable edges: [|order|::SymbolKey; 79];
+    fill_80_symbol_dep_chain(@mutable rows[..], @mutable edges[..], 0u64);
+    let only_desc: [|order|::SymbolKey; 1] = [sym(79u32)];
+    let start: [|order|::SymbolKey; 1] = [sym(0u32)];
+    mutable out_source: [|order|::SymbolKey; 80];
+    mutable out_executed: [|order|::SymbolKey; 80];
+
+    // Legacy 64-symbol wrapper fails closed with overflow=true above 64 rows.
+    let legacy: |dv|::ReachSummary = |dv|::computation_reach(
+        @rows[..],
+        @edges[..],
+        @only_desc[..],
+        @start[..],
+        @mutable out_source[..],
+        @mutable out_executed[..]
+    );
+    require_true(legacy.overflow);
+
+    // Caller-supplied 80-symbol scratch reaches all 80 source symbols and 79 executed symbols.
+    mutable pending: [|order|::SymbolKey; 80];
+    mutable described: [|order|::SymbolKey; 80];
+    mutable visited: [bool; 80];
+    let ok: |dv|::ReachSummary = |dv|::computation_reach_with_scratch(
+        @rows[..],
+        @edges[..],
+        @only_desc[..],
+        @start[..],
+        @mutable pending[..],
+        @mutable described[..],
+        @mutable visited[..],
+        @mutable out_source[..],
+        @mutable out_executed[..]
+    );
+    require_true(!ok.overflow && ok.source_len == 80u64 && ok.executed_len == 79u64);
+    require_true(out_source[0u64].arena_index == 0u32 && out_source[79u64].arena_index == 79u32);
+    require_true(out_executed[0u64].arena_index == 0u32 && out_executed[78u64].arena_index == 78u32);
+
+    // Undersized visited or empty pending scratch fails closed with overflow=true.
+    let small_vis: |dv|::ReachSummary = |dv|::computation_reach_with_scratch(
+        @rows[..],
+        @edges[..],
+        @only_desc[..],
+        @start[..],
+        @mutable pending[..],
+        @mutable described[..],
+        @mutable visited[0u64..79u64],
+        @mutable out_source[..],
+        @mutable out_executed[..]
+    );
+    require_true(small_vis.overflow);
+
+    let small_pend: |dv|::ReachSummary = |dv|::computation_reach_with_scratch(
+        @rows[..],
+        @edges[..],
+        @only_desc[..],
+        @start[..],
+        @mutable pending[0u64..0u64],
+        @mutable described[..],
+        @mutable visited[..],
+        @mutable out_source[..],
+        @mutable out_executed[..]
+    );
+    require_true(small_pend.overflow);
 }
