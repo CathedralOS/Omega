@@ -28,6 +28,101 @@ public machine daf_demand_order_needs_bounds(
     |ord|::demand_order_needs_bounds(order, value_index)
 }
 
+public machine daf_demand_order_build_slices(
+    header: @mutable |ord|::DemandOrderHeader,
+    waiting_for: @mutable [u32],
+    need_starts: @mutable [u32],
+    needs: @mutable [u32],
+    reader_starts: @mutable [u32],
+    readers: @mutable [u32],
+    settled: @mutable [bool],
+    ready: @mutable [u32],
+    held_bindings_scratch: @mutable [|ord|::HolderBinding],
+    reader_counts_scratch: @mutable [u32],
+    next_reader_cursors_scratch: @mutable [u32],
+    holder_starts: @[u32],
+    holder_symbols: @[|dem|::SymbolKey],
+    read_starts: @[u32],
+    read_symbols: @[|dem|::SymbolKey],
+    waits_for_itself: @[bool],
+    suppressed_edges: @[|ord|::EdgePolicyPair]
+) -> u8
+    reaches none
+{
+    |ord|::demand_order_build_slices(
+        header,
+        waiting_for,
+        need_starts,
+        needs,
+        reader_starts,
+        readers,
+        settled,
+        ready,
+        held_bindings_scratch,
+        reader_counts_scratch,
+        next_reader_cursors_scratch,
+        holder_starts,
+        holder_symbols,
+        read_starts,
+        read_symbols,
+        waits_for_itself,
+        suppressed_edges
+    )
+}
+
+public machine daf_demand_order_needs_bounds_slices(
+    header: @|ord|::DemandOrderHeader,
+    need_starts: @[u32],
+    value_index: u64
+) -> |ord|::NeedSliceBounds
+    reaches none
+{
+    |ord|::demand_order_needs_bounds_slices(header, need_starts, value_index)
+}
+
+public machine daf_demand_order_extract_cycle_slices(
+    header: @|ord|::DemandOrderHeader,
+    need_starts: @[u32],
+    needs: @[u32],
+    settled: @[bool],
+    visit_steps_plus_one_scratch: @mutable [u32],
+    walk_path_scratch: @mutable [u32],
+    output_cycle: @mutable [u32]
+) -> |ord|::RoundOutcome
+    reaches none
+{
+    |ord|::demand_order_extract_cycle_slices(header, need_starts, needs, settled, visit_steps_plus_one_scratch, walk_path_scratch, output_cycle)
+}
+
+public machine daf_demand_order_next_round_slices(
+    header: @mutable |ord|::DemandOrderHeader,
+    need_starts: @[u32],
+    needs: @[u32],
+    settled: @[bool],
+    ready: @[u32],
+    visit_steps_plus_one_scratch: @mutable [u32],
+    walk_path_scratch: @mutable [u32],
+    output_positions: @mutable [u32]
+) -> |ord|::RoundOutcome
+    reaches none
+{
+    |ord|::demand_order_next_round_slices(header, need_starts, needs, settled, ready, visit_steps_plus_one_scratch, walk_path_scratch, output_positions)
+}
+
+public machine daf_demand_order_settle_slices(
+    header: @mutable |ord|::DemandOrderHeader,
+    waiting_for: @mutable [u32],
+    reader_starts: @[u32],
+    readers: @[u32],
+    settled: @mutable [bool],
+    ready: @mutable [u32],
+    value_index: u64
+) -> u8
+    reaches none
+{
+    |ord|::demand_order_settle_slices(header, waiting_for, reader_starts, readers, settled, ready, value_index)
+}
+
 // 3. demanded_values.omg
 public machine daf_value_kind_waits_for_itself(
     kind: u8

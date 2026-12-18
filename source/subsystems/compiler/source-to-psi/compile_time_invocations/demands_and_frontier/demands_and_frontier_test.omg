@@ -3278,3 +3278,347 @@ public machine test_wired_all_demands_and_frontier_entrypoints()
     // 6. typed_invocation.omg
     assert_true(|daf_ep|::daf_typed_invocation_refusal_is_none(|invocation_lifecycle|::TypedInvocationRefusal::None));
 }
+
+machine fill_u32_dirty(
+    buf: @mutable [u32],
+    val: u32,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = val;
+            fill_u32_dirty(buf, val, idx + 1u64)
+        }
+    }
+}
+
+machine build_100_dag_inputs(
+    holder_starts: @mutable [u32],
+    holder_symbols: @mutable [|demand_types|::SymbolKey],
+    read_starts: @mutable [u32],
+    read_symbols: @mutable [|demand_types|::SymbolKey],
+    waits_for_itself: @mutable [bool],
+    idx: u64
+)
+    requires idx <= 100u64 && holder_starts.length >= 101u64 && holder_symbols.length >= 100u64
+    requires read_starts.length >= 101u64 && read_symbols.length >= 100u64 && waits_for_itself.length >= 100u64
+    terminates by 100u64 - idx
+{
+    transition idx < 100u64 {
+        false -> {
+            holder_starts[100u64] = 100u32;
+            read_starts[100u64] = 90u32;
+        },
+        true -> {
+            holder_starts[idx] = idx as u32;
+            holder_symbols[idx] = |demand_types|::SymbolKey { arena_index: (idx + 1u64) as u32, generation: 1u32 };
+            waits_for_itself[idx] = false;
+            // Layer structure: 10 roots (0..10) have 0 reads; value `i >= 10` depends on `i - 10`.
+            match idx < 10u64 {
+                true -> {
+                    read_starts[idx] = 0u32;
+                },
+                false -> {
+                    let r_pos: u64 = idx - 10u64;
+                    read_starts[idx] = r_pos as u32;
+                    read_symbols[r_pos] = |demand_types|::SymbolKey { arena_index: (r_pos + 1u64) as u32, generation: 1u32 };
+                }
+            };
+            build_100_dag_inputs(holder_starts, holder_symbols, read_starts, read_symbols, waits_for_itself, idx + 1u64)
+        }
+    }
+}
+
+machine settle_layer_positions(
+    header: @mutable |order_engine|::DemandOrderHeader,
+    waiting_for: @mutable [u32],
+    reader_starts: @[u32],
+    readers: @[u32],
+    settled: @mutable [bool],
+    ready: @mutable [u32],
+    positions: @[u32],
+    count: u64,
+    idx: u64,
+    expected_base: u64
+)
+    requires count <= 100u64 && idx <= count && count <= positions.length && expected_base <= 100u64
+    crashes? Trap
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let pos: u64 = positions[idx] as u64;
+            assert_true(pos == expected_base + idx);
+            let st: u8 = |daf_ep|::daf_demand_order_settle_slices(header, waiting_for, reader_starts, readers, settled, ready, pos);
+            assert_true(st == |order_engine|::ORDER_STATUS_OK);
+            settle_layer_positions(header, waiting_for, reader_starts, readers, settled, ready, positions, count, idx + 1u64, expected_base)
+        }
+    }
+}
+
+machine run_10_layers(
+    header: @mutable |order_engine|::DemandOrderHeader,
+    waiting_for: @mutable [u32],
+    need_starts: @[u32],
+    needs: @[u32],
+    reader_starts: @[u32],
+    readers: @[u32],
+    settled: @mutable [bool],
+    ready: @mutable [u32],
+    visit_scratch: @mutable [u32],
+    walk_scratch: @mutable [u32],
+    out_positions: @mutable [u32],
+    layer: u64
+)
+    requires layer <= 10u64 && out_positions.length >= 10u64
+    crashes? Trap
+    terminates by 10u64 - layer
+{
+    transition layer < 10u64 {
+        false -> {},
+        true -> {
+            let rd: |order_engine|::RoundOutcome = |daf_ep|::daf_demand_order_next_round_slices(
+                header,
+                need_starts,
+                needs,
+                @settled[..],
+                @ready[..],
+                visit_scratch,
+                walk_scratch,
+                out_positions
+            );
+            assert_true(rd.kind == |order_engine|::ROUND_KIND_EVALUATE && rd.item_count == 10u64);
+            settle_layer_positions(header, waiting_for, reader_starts, readers, settled, ready, @out_positions[..], 10u64, 0u64, layer * 10u64);
+            run_10_layers(
+                header,
+                waiting_for,
+                need_starts,
+                needs,
+                reader_starts,
+                readers,
+                settled,
+                ready,
+                visit_scratch,
+                walk_scratch,
+                out_positions,
+                layer + 1u64
+            )
+        }
+    }
+}
+
+machine build_80_stem_cycle_inputs(
+    holder_starts: @mutable [u32],
+    holder_symbols: @mutable [|demand_types|::SymbolKey],
+    read_starts: @mutable [u32],
+    read_symbols: @mutable [|demand_types|::SymbolKey],
+    waits_for_itself: @mutable [bool],
+    idx: u64
+)
+    requires idx <= 80u64 && holder_starts.length >= 81u64 && holder_symbols.length >= 80u64
+    requires read_starts.length >= 81u64 && read_symbols.length >= 80u64 && waits_for_itself.length >= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> {
+            holder_starts[80u64] = 80u32;
+            read_starts[80u64] = 80u32;
+        },
+        true -> {
+            holder_starts[idx] = idx as u32;
+            holder_symbols[idx] = |demand_types|::SymbolKey { arena_index: (idx + 1u64) as u32, generation: 2u32 };
+            waits_for_itself[idx] = false;
+            read_starts[idx] = idx as u32;
+            // Stem 0 -> 1 -> ... -> 70 -> 71 -> ... -> 79 -> 70 (10-node cycle on 70..79).
+            let target_idx: u64 = match idx == 79u64 {
+                true -> 70u64,
+                false -> idx + 1u64
+            };
+            read_symbols[idx] = |demand_types|::SymbolKey { arena_index: (target_idx + 1u64) as u32, generation: 2u32 };
+            build_80_stem_cycle_inputs(holder_starts, holder_symbols, read_starts, read_symbols, waits_for_itself, idx + 1u64)
+        }
+    }
+}
+
+public machine test_demand_order_unbounded_100_dag_and_80_cycle()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    // 1. 100-value 10-layer DAG (> legacy DEMAND_ORDER_MAX_VALUES = 64) with dirty scratch.
+    mutable holder_starts100: [u32; 101];
+    mutable holder_syms100: [|demand_types|::SymbolKey; 100];
+    mutable read_starts100: [u32; 101];
+    mutable read_syms100: [|demand_types|::SymbolKey; 100];
+    mutable self_wait100: [bool; 100];
+    let empty_suppressed: [|order_engine|::EdgePolicyPair; 0] = [];
+    build_100_dag_inputs(
+        @mutable holder_starts100[..],
+        @mutable holder_syms100[..],
+        @mutable read_starts100[..],
+        @mutable read_syms100[..],
+        @mutable self_wait100[..],
+        0u64
+    );
+
+    mutable hdr: |order_engine|::DemandOrderHeader = |order_engine|::demand_order_header_empty();
+    mutable waiting_for: [u32; 100];
+    mutable need_starts: [u32; 101];
+    mutable needs: [u32; 100];
+    mutable reader_starts: [u32; 101];
+    mutable readers: [u32; 100];
+    mutable settled: [bool; 100];
+    mutable ready: [u32; 100];
+    mutable held_scratch: [|order_engine|::HolderBinding; 100];
+    mutable reader_counts: [u32; 100];
+    mutable next_cursors: [u32; 100];
+    mutable visit_scratch: [u32; 100];
+    mutable walk_scratch: [u32; 100];
+    mutable out_positions: [u32; 100];
+    fill_u32_dirty(@mutable reader_counts[..], 777u32, 0u64);
+    fill_u32_dirty(@mutable visit_scratch[..], 999u32, 0u64);
+
+    let build_st: u8 = |daf_ep|::daf_demand_order_build_slices(
+        @mutable hdr,
+        @mutable waiting_for[..],
+        @mutable need_starts[..],
+        @mutable needs[..],
+        @mutable reader_starts[..],
+        @mutable readers[..],
+        @mutable settled[..],
+        @mutable ready[..],
+        @mutable held_scratch[..],
+        @mutable reader_counts[..],
+        @mutable next_cursors[..],
+        @holder_starts100[..],
+        @holder_syms100[..],
+        @read_starts100[..],
+        @read_syms100[0u64..90u64],
+        @self_wait100[..],
+        @empty_suppressed[..]
+    );
+    assert_true(build_st == |order_engine|::ORDER_STATUS_OK && hdr.value_count == 100u64 && hdr.need_edge_count == 90u64 && hdr.ready_count == 10u64);
+
+    let b99: |order_engine|::NeedSliceBounds = |daf_ep|::daf_demand_order_needs_bounds_slices(@hdr, @need_starts[..], 99u64);
+    assert_true(b99.start_offset <= b99.end_offset && b99.end_offset - b99.start_offset == 1u64 && b99.start_offset < 100u64 && needs[b99.start_offset] == 89u32);
+
+    // Negative twin: settling a waiting node (99) fails closed.
+    let wait_st: u8 = |daf_ep|::daf_demand_order_settle_slices(
+        @mutable hdr,
+        @mutable waiting_for[..],
+        @reader_starts[..],
+        @readers[..],
+        @mutable settled[..],
+        @mutable ready[..],
+        99u64
+    );
+    assert_true(wait_st == |order_engine|::ORDER_STATUS_STILL_WAITING);
+
+    run_10_layers(
+        @mutable hdr,
+        @mutable waiting_for[..],
+        @need_starts[..],
+        @needs[..],
+        @reader_starts[..],
+        @readers[..],
+        @mutable settled[..],
+        @mutable ready[..],
+        @mutable visit_scratch[..],
+        @mutable walk_scratch[..],
+        @mutable out_positions[..],
+        0u64
+    );
+    let done: |order_engine|::RoundOutcome = |daf_ep|::daf_demand_order_next_round_slices(
+        @mutable hdr,
+        @need_starts[..],
+        @needs[..],
+        @settled[..],
+        @ready[..],
+        @mutable visit_scratch[..],
+        @mutable walk_scratch[..],
+        @mutable out_positions[..]
+    );
+    assert_true(done.kind == |order_engine|::ROUND_KIND_FINISHED && done.item_count == 0u64);
+
+    // Negative twin: settling an already-settled node fails closed.
+    let dup_st: u8 = |daf_ep|::daf_demand_order_settle_slices(
+        @mutable hdr,
+        @mutable waiting_for[..],
+        @reader_starts[..],
+        @readers[..],
+        @mutable settled[..],
+        @mutable ready[..],
+        0u64
+    );
+    assert_true(dup_st == |order_engine|::ORDER_STATUS_ALREADY_SETTLED);
+
+    // Negative twin: undersized needs slice fails closed with ORDER_STATUS_CAPACITY_EXCEEDED.
+    let cap_st: u8 = |daf_ep|::daf_demand_order_build_slices(
+        @mutable hdr,
+        @mutable waiting_for[..],
+        @mutable need_starts[..],
+        @mutable needs[0u64..50u64],
+        @mutable reader_starts[..],
+        @mutable readers[..],
+        @mutable settled[..],
+        @mutable ready[..],
+        @mutable held_scratch[..],
+        @mutable reader_counts[..],
+        @mutable next_cursors[..],
+        @holder_starts100[..],
+        @holder_syms100[..],
+        @read_starts100[..],
+        @read_syms100[0u64..90u64],
+        @self_wait100[..],
+        @empty_suppressed[..]
+    );
+    assert_true(cap_st == |order_engine|::ORDER_STATUS_CAPACITY_EXCEEDED);
+
+    // 2. 80-value stem + 10-node cycle (70..79) > legacy 64-value cap on dirty visit scratch.
+    mutable hs80: [u32; 81];
+    mutable hsym80: [|demand_types|::SymbolKey; 80];
+    mutable rs80: [u32; 81];
+    mutable rsym80: [|demand_types|::SymbolKey; 80];
+    mutable sw80: [bool; 80];
+    build_80_stem_cycle_inputs(@mutable hs80[..], @mutable hsym80[..], @mutable rs80[..], @mutable rsym80[..], @mutable sw80[..], 0u64);
+    fill_u32_dirty(@mutable reader_counts[..], 555u32, 0u64);
+    fill_u32_dirty(@mutable visit_scratch[..], 888u32, 0u64);
+
+    let cyc_build: u8 = |daf_ep|::daf_demand_order_build_slices(
+        @mutable hdr,
+        @mutable waiting_for[..],
+        @mutable need_starts[..],
+        @mutable needs[..],
+        @mutable reader_starts[..],
+        @mutable readers[..],
+        @mutable settled[..],
+        @mutable ready[..],
+        @mutable held_scratch[..],
+        @mutable reader_counts[..],
+        @mutable next_cursors[..],
+        @hs80[..],
+        @hsym80[..],
+        @rs80[..],
+        @rsym80[..],
+        @sw80[..],
+        @empty_suppressed[..]
+    );
+    assert_true(cyc_build == |order_engine|::ORDER_STATUS_OK && hdr.ready_count == 0u64);
+
+    let cyc: |order_engine|::RoundOutcome = |daf_ep|::daf_demand_order_next_round_slices(
+        @mutable hdr,
+        @need_starts[..],
+        @needs[..],
+        @settled[..],
+        @ready[..],
+        @mutable visit_scratch[..],
+        @mutable walk_scratch[..],
+        @mutable out_positions[..]
+    );
+    assert_true(cyc.kind == |order_engine|::ROUND_KIND_NO_FIRST_STEP && cyc.item_count == 10u64);
+    assert_true(out_positions[0u64] == 70u32 && out_positions[1u64] == 71u32 && out_positions[9u64] == 79u32);
+}
