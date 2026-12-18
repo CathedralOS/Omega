@@ -87,7 +87,7 @@ public machine storage_observation(
 public machine reference_operation(
     kind: u8
 ) -> bool {
-    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |structural|::OP_RELEASE_REFERENCE
+    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || kind == |structural|::OP_RELEASE_REFERENCE
 }
 
 public machine local_record_operation(
@@ -1190,8 +1190,9 @@ machine unit_operation(
 machine storage_operation(
     kind: u8
 ) -> bool {
-    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || returns_record(kind) || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || kind == |structural|::OP_STRUCTURAL_LEAF_COPY
-        || kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || local_constructor(kind) || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL
+    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || returns_record(kind) || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY
+        || kind == |structural|::OP_STRUCTURAL_LEAF_COPY || kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || kind == |structural|::OP_MOVE_STRUCTURAL_VALUE
+        || local_constructor(kind) || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL
 }
 
 machine read_operations(
@@ -1606,6 +1607,7 @@ machine pass_argument(
         },
         locals.open_reference == 0 -> source.path.len == 0 && |local_records|::pass_record(locals, place, source.access),
         place == 0 || place > locals.slots.length || locals.open_reference != place -> false,
+        locals.slots[place - 1].byte_view -> source.path.len == 0 && source.access == |tags|::ACCESS_SHARED_BORROW && locals.slots[place - 1].live,
         _ -> {
             let home: |local_records|::Place = locals.slots[place - 1];
             home.live && home.referent != 0 && source.path.len == 1 && source.path.segments[0].tag == |places|::SEG_REFERENT && (source.access == home.access
@@ -1734,6 +1736,49 @@ machine establish_reference(
     }
 }
 
+// EstablishElementView names both the descriptor and the source element
+// declaration. A matching integer width alone does not identify the type.
+machine establish_byte_view(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable ScalarOperation,
+    locals: @mutable |local_records|::Locals,
+    produced: @|result_wire|::DecodeOperationResult
+) -> bool {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    let destination: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+    mutable source: |operands|::StructuralArgument;
+    let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
+    let element: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+    let result: u64 = produced.prefix.slot_id;
+    let place: u64 = source.place;
+    pos.offset = reader.offset;
+    transition {
+        destination.status != |err|::CODEC_OK || result == 0 || result > locals.slots.length || |local_records|::local_id(locals, destination.value) != result ->
+            false,
+        !locals.slots[result - 1].byte_view || status != |err|::CODEC_OK -> false,
+        element.status != |err|::CODEC_OK || source.path.len != 0 || source.access != |tags|::ACCESS_SHARED_BORROW -> false,
+        !byte_is(bytes, pos, |structural|::ELEMENT_VIEW_REGION_WHOLE_COLLECTION) -> false,
+        place == 0 || place > locals.slots.length -> false,
+        _ -> {
+            let array: |local_records|::Place = locals.slots[place - 1];
+            transition {
+                !array.live || array.extent == 0 || array.element_storage != element.value || !same_type(admitted_type(array.element), unsigned_type(8)) ->
+                    false,
+                !|local_records|::establish(produced, op.id, locals).live -> false,
+                _ -> {
+                    locals.open_reference = result;
+                    locals.slots[result - 1].origin = place;
+                    op.left = result;
+                    op.right = place;
+                    op.constant = array.extent;
+                    true
+                }
+            }
+        }
+    }
+}
+
 machine read_operands(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -1761,6 +1806,8 @@ machine read_operands(
         locals.open_reference != 0 && (storage_operation(op.kind) || (unit_operation(op.kind) && op.kind != UNIT_CALL)) -> false,
         locals.open_reference != 0 && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && (local_record_operation(op.kind) || op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ) ->
             false,
+        op.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW -> establish_byte_view(bytes, pos, op, locals, produced),
+        produced.prefix.slot_id > 0 && produced.prefix.slot_id <= locals.slots.length && locals.slots[produced.prefix.slot_id - 1].byte_view -> false,
         op.kind == |storage_ops|::OP_ESTABLISH_REFERENCE -> establish_reference(bytes, pos, op, locals, produced, layout, records),
         produced.prefix.slot_id > 0 && produced.prefix.slot_id <= locals.slots.length && locals.slots[produced.prefix.slot_id - 1].referent != 0 && !returns_record(op.kind) ->
             false,
@@ -3723,7 +3770,8 @@ machine check_array_reads(
             let call: bool = direct_call(operation.kind) && args.count != 0;
             let measure: bool = operation.kind == INTEGER_CONSTANT && place != 0;
             let observation: bool = storage_observation(operation.kind) && place > 0 && place <= body.layout.array_elements.length && body.layout.array_elements[place - 1].tag != 0;
-            let read: bool = measure || observation || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+            let view: bool = operation.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW;
+            let read: bool = view || measure || observation || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
             let construct: bool = scalar_array_constructor(@operation);
             let slot: u64 = match read || construct || call {
                 true -> owner(table, body, index, body.block_count),
@@ -3743,6 +3791,7 @@ machine check_array_reads(
                     }
                 },
                 !read -> true,
+                view -> array_use(table, body, definitions, slot, operation.right, true),
                 !array_use(table, body, definitions, slot, place, runtime.value != 0) -> false,
                 measure -> {
                     ops[index].left = 0;

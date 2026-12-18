@@ -1394,6 +1394,48 @@ machine indexed_read(
     }
 }
 
+// Array dominance has already required a backing home. Bind the descriptor
+// to that same address and its element count without copying the array.
+machine borrow_bytes(
+    locals: @mutable LocalFields,
+    op: |body|::ScalarOperation,
+    dest: u64,
+    operations: @mutable [|ir|::AdmittedOpInput]
+) -> FieldStep {
+    let failed: FieldStep = FieldStep { next_dest: dest, .. };
+    let place: u64 = op.left;
+    let array: u64 = op.right;
+    let count: u64 = locals.next_register;
+    transition {
+        place == 0 || place > locals.homes.length || array == 0 || array > locals.arrays.length || array > locals.homes.length || array > locals.layout.array_elements.length ->
+            failed,
+        !locals.arrays[array - 1].live || op.constant == 0 || op.constant != (locals.arrays[array - 1].extent as u64) -> failed,
+        !|body|::same_type(locals.layout.array_elements[array - 1], |body|::unsigned_type(8)) -> failed,
+        !|body|::same_type(|body|::local_field_type(@locals.layout, place, 0), |body|::address_type()) || !|body|::same_type(|body|::local_field_type(@locals.layout, place, 1), |body|::unsigned_type(64)) ->
+            failed,
+        dest >= operations.length || count == 0 || count >= |ir|::MAX_ABSTRACT_VREGS -> failed,
+        _ -> {
+            let address: u64 = locals.homes[array - 1].address;
+            transition {
+                address == 0 || address >= count || !establish(locals, place, 2) -> failed,
+                _ -> {
+                    let pointer: LocalField = field_at(locals, place, 0);
+                    let extent: LocalField = field_at(locals, place, 1);
+                    transition store_field(locals, pointer, address) && store_field(locals, extent, count) {
+                        false -> failed,
+                        true -> {
+                            operations[dest] = constant(count, op.constant);
+                            locals.next_register = count + 1;
+                            locals.homes[place - 1].reference = true;
+                            FieldStep { ok: true, next_dest: dest + 1 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine lower(
     records: @|inputs|::Table,
     arguments: @[u64],
@@ -1407,6 +1449,7 @@ public machine lower(
     let unit: bool = op.result.id == 0u64 && |body|::same_type(op.result.scalar_type, |body|::unit_result_type());
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
     transition {
+        unit && op.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW -> borrow_bytes(locals, op, dest, @mutable out_input.operations[..]),
         |body|::reference_operation(op.kind) -> {
             let ok: bool = match {
                 !unit || op.left == 0 || op.left > locals.homes.length -> false,
