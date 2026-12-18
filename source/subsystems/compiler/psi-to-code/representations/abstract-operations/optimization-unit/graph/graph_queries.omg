@@ -114,10 +114,10 @@ public machine function_index(
                 true -> {
                     transition functions[guess].machine_id == machine_id {
                         true -> OptIndex { found: true, index: guess },
-                        _ -> bsearch(functions, machine_id, 0u64, functions.length, functions.length)
+                        _ -> bsearch(functions, machine_id, 0u64, functions.length)
                     }
                 },
-                _ -> bsearch(functions, machine_id, 0u64, functions.length, functions.length)
+                _ -> bsearch(functions, machine_id, 0u64, functions.length)
             }
         },
         _ -> OptIndex { found: false, index: 0u64 }
@@ -126,23 +126,35 @@ public machine function_index(
     machine bsearch(
         functions: @[FunctionIndexRow],
         machine_id: u64,
-        lo: u64,
-        hi: u64,
-        remaining: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> OptIndex
-        requires lo <= hi && hi <= functions.length
-        terminates by remaining
+        requires low_index <= functions.length && remaining_span <= functions.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let mid_id: u64 = functions[mid].machine_id;
-                transition mid_id == machine_id {
-                    true -> OptIndex { found: true, index: mid },
-                    _ -> {
-                        transition mid_id < machine_id {
-                            true -> bsearch(functions, machine_id, mid + 1u64, hi, remaining - 1u64),
-                            _ -> bsearch(functions, machine_id, lo, mid, remaining - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < functions.length - low_index {
+                    false -> OptIndex { found: false, index: 0u64 },
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        let mid_id: u64 = functions[mid].machine_id;
+                        transition mid_id == machine_id {
+                            true -> OptIndex { found: true, index: mid },
+                            _ -> {
+                                transition mid_id < machine_id {
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= functions.length && next_span <= functions.length - next_low && next_span < remaining_span {
+                                            true -> bsearch(functions, machine_id, next_low, next_span),
+                                            false -> OptIndex { found: false, index: 0u64 }
+                                        }
+                                    },
+                                    _ -> bsearch(functions, machine_id, low_index, half_span)
+                                }
+                            }
                         }
                     }
                 }
@@ -205,10 +217,10 @@ public machine block_index(
                 true -> {
                     transition blocks[guess].block_id == block_id {
                         true -> OptIndex { found: true, index: guess },
-                        _ -> bsearch(blocks, block_id, 0u64, blocks.length, blocks.length)
+                        _ -> bsearch(blocks, block_id, 0u64, blocks.length)
                     }
                 },
-                _ -> bsearch(blocks, block_id, 0u64, blocks.length, blocks.length)
+                _ -> bsearch(blocks, block_id, 0u64, blocks.length)
             }
         },
         _ -> OptIndex { found: false, index: 0u64 }
@@ -217,24 +229,37 @@ public machine block_index(
     machine bsearch(
         blocks: @[BlockIndexRow],
         block_id: u64,
-        lo: u64,
-        hi: u64,
-        remaining: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> OptIndex
-        requires lo <= hi && hi <=
-        blocks.length
-        terminates by remaining
+        requires low_index <=
+        blocks.length && remaining_span <=
+        blocks.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let mid_id: u64 = blocks[mid].block_id;
-                transition mid_id == block_id {
-                    true -> OptIndex { found: true, index: mid },
-                    _ -> {
-                        transition mid_id < block_id {
-                            true -> bsearch(blocks, block_id, mid + 1u64, hi, remaining - 1u64),
-                            _ -> bsearch(blocks, block_id, lo, mid, remaining - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < blocks.length - low_index {
+                    false -> OptIndex { found: false, index: 0u64 },
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        let mid_id: u64 = blocks[mid].block_id;
+                        transition mid_id == block_id {
+                            true -> OptIndex { found: true, index: mid },
+                            _ -> {
+                                transition mid_id < block_id {
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= blocks.length && next_span <= blocks.length - next_low && next_span < remaining_span {
+                                            true -> bsearch(blocks, block_id, next_low, next_span),
+                                            false -> OptIndex { found: false, index: 0u64 }
+                                        }
+                                    },
+                                    _ -> bsearch(blocks, block_id, low_index, half_span)
+                                }
+                            }
                         }
                     }
                 }

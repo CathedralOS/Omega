@@ -245,27 +245,39 @@ public machine retained_fact(
         obligation: obligation,
         ..
     };
-    search(facts, key, 0, facts.length, facts.length)
+    search(facts, key, 0, facts.length)
 
     machine search(
         facts: @[AcceptedObligationFactRecord],
         key: AcceptedObligationFactRecord,
-        lo: u64,
-        hi: u64,
-        remaining: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> ObligationLookup
-        requires lo <= hi && hi <= facts.length
-        terminates by remaining
+        requires low_index <= facts.length && remaining_span <= facts.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi && remaining != 0 {
+        transition remaining_span != 0 {
             false -> ObligationLookup { .. },
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
-                let fact: AcceptedObligationFactRecord = facts[mid];
-                match {
-                    fact_key_eq(fact, key) -> ObligationLookup { found: true, identity: fact.identity },
-                    fact_key_lt(fact, key) -> search(facts, key, mid + 1, hi, remaining - 1),
-                    _ -> search(facts, key, lo, mid, remaining - 1)
+                let half_span: u64 = remaining_span / 2;
+                transition half_span < remaining_span && half_span < facts.length - low_index {
+                    false -> ObligationLookup { .. },
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        let fact: AcceptedObligationFactRecord = facts[mid];
+                        match {
+                            fact_key_eq(fact, key) -> ObligationLookup { found: true, identity: fact.identity },
+                            fact_key_lt(fact, key) -> {
+                                let next_low: u64 = mid + 1;
+                                let next_span: u64 = remaining_span - half_span - 1;
+                                transition next_low <= facts.length && next_span <= facts.length - next_low && next_span < remaining_span {
+                                    true -> search(facts, key, next_low, next_span),
+                                    false -> ObligationLookup { .. }
+                                }
+                            },
+                            _ -> search(facts, key, low_index, half_span)
+                        }
+                    }
                 }
             }
         }

@@ -480,7 +480,7 @@ public machine publication_site_ordinal(
     };
     transition !ordered {
         true -> OptU32 { some: false, value: 0u32 },
-        _ -> search(sites, 0u64, sites.length, kind, id, sites.length)
+        _ -> search(sites, 0u64, sites.length, kind, id)
     }
 
     machine sites_strictly_ordered(
@@ -503,25 +503,37 @@ public machine publication_site_ordinal(
 
     machine search(
         sites: @[PublicationSiteRow],
-        lo: u64,
-        hi: u64,
+        low_index: u64,
+        remaining_span: u64,
         kind: u8,
-        id: u64,
-        remaining: u64
+        id: u64
     ) -> OptU32
-        requires lo <= hi && hi <= sites.length
-        terminates by remaining
+        requires low_index <= sites.length && remaining_span <= sites.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let row: PublicationSiteRow = sites[mid];
-                transition row.kind == kind && row.id == id {
-                    true -> OptU32 { some: true, value: row.ordinal },
-                    _ -> {
-                        transition site_lt(row.kind, row.id, kind, id) {
-                            true -> search(sites, mid + 1u64, hi, kind, id, remaining - 1u64),
-                            _ -> search(sites, lo, mid, kind, id, remaining - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < sites.length - low_index {
+                    false -> OptU32 { some: false, value: 0u32 },
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        let row: PublicationSiteRow = sites[mid];
+                        transition row.kind == kind && row.id == id {
+                            true -> OptU32 { some: true, value: row.ordinal },
+                            _ -> {
+                                transition site_lt(row.kind, row.id, kind, id) {
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= sites.length && next_span <= sites.length - next_low && next_span < remaining_span {
+                                            true -> search(sites, next_low, next_span, kind, id),
+                                            false -> OptU32 { some: false, value: 0u32 }
+                                        }
+                                    },
+                                    _ -> search(sites, low_index, half_span, kind, id)
+                                }
+                            }
                         }
                     }
                 }
