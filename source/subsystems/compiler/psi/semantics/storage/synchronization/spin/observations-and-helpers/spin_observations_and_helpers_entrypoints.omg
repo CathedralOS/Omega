@@ -14,3 +14,37 @@ public machine spin_observations_is_direct_helper_call(
 ) -> bool {
     |seh|::is_direct_helper_call(gate)
 }
+
+public machine spin_observations_validate_retry_dag_topological_slice(
+    blocks: @[|ror|::ObsBlockRow],
+    entry: u64,
+    has_retry_region: bool,
+    retry_region: @[bool],
+    indeg: @mutable [u64],
+    reachable: @mutable [bool],
+    worklist: @mutable [u64]
+) -> |ror|::DagCheckResult {
+    |ror|::validate_retry_dag_topological_slice(blocks, entry, has_retry_region, retry_region, indeg, reachable, worklist)
+}
+
+public machine spin_observations_evaluate_expressions_slice(
+    steps: @[|seh|::ExprStep],
+    step_len: u64,
+    cells: @[|seh|::CellReading],
+    params: @[|seh|::CellReading],
+    results: @mutable [|seh|::CellReading]
+) -> |seh|::EvalOutcome {
+    |seh|::evaluate_expressions_slice(steps, step_len, cells, params, results)
+}
+
+public machine spin_observations_inline_scalar_helper_slice(
+    machines: @[|seh|::HelperMachineSpec],
+    blocks: @[|seh|::HelperBlockSpec],
+    gate: |seh|::HelperCallGate,
+    arg_count: u64,
+    any_arg_reads_cell: bool,
+    entered_machines: @mutable [bool],
+    visited_blocks: @mutable [bool]
+) -> |seh|::HelperInlineResult {
+    |seh|::inline_scalar_helper_slice(machines, blocks, gate, arg_count, any_arg_reads_cell, entered_machines, visited_blocks)
+}
