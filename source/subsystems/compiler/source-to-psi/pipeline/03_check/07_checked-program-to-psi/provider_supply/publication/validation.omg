@@ -339,22 +339,37 @@ machine binary_search_selection_key(
     machine search_range(
         keys: @[SelectionDeclarationKey],
         target_key: SelectionDeclarationKey,
-        low: u64,
-        high: u64,
-        remaining_steps: u64
+        low_index: u64,
+        upper_bound: u64,
+        remaining_span: u64
     ) -> bool
-        requires low <= high && high <= keys.length
-        terminates by remaining_steps
+        requires upper_bound <= keys.length
+        requires low_index <= upper_bound
+        requires remaining_span <= upper_bound - low_index
+        terminates by remaining_span
     {
-        transition low >= high || remaining_steps == 0u64 {
+        transition remaining_span == 0u64 {
             true -> false,
             false -> {
-                let middle: u64 = low + ((high - low) / 2u64);
-                let ordering: u8 = compare_selection_key(keys[middle], target_key);
-                transition ordering {
-                    1u8 -> true,
-                    0u8 -> search_range(keys, target_key, middle + 1u64, high, remaining_steps - 1u64),
-                    _ -> search_range(keys, target_key, low, middle, remaining_steps - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span <= upper_bound - low_index {
+                    false -> false,
+                    true -> {
+                        let middle: u64 = low_index + half_span;
+                        let ordering: u8 = compare_selection_key(keys[middle], target_key);
+                        transition ordering {
+                            1u8 -> true,
+                            0u8 -> {
+                                let next_low: u64 = middle + 1u64;
+                                let next_span: u64 = (remaining_span - half_span) - 1u64;
+                                match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                    true -> search_range(keys, target_key, next_low, upper_bound, next_span),
+                                    false -> false
+                                }
+                            },
+                            _ -> search_range(keys, target_key, low_index, upper_bound, half_span)
+                        }
+                    }
                 }
             }
         }
@@ -396,36 +411,36 @@ machine sort_selection_keys_in_place(
     machine sift_down(
         buffer: @mutable [SelectionDeclarationKey],
         root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires heap_len <= buffer.length && root < heap_len
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_len - root) - 1u64;
+        transition root < remaining_after_root {
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                let right: u64 = left + 1u64;
-                let best_left: u64 = match left < heap_len {
-                    true -> match compare_selection_key(buffer[left], buffer[root]) == ORDER_GREATER {
-                        true -> left,
-                        false -> root
-                    },
+                let tail_count: u64 = remaining_after_root - root;
+                let left: u64 = heap_len - tail_count;
+                let best_left: u64 = match compare_selection_key(buffer[left], buffer[root]) == ORDER_GREATER {
+                    true -> left,
                     false -> root
                 };
-                let best: u64 = match right < heap_len {
-                    true -> match compare_selection_key(buffer[right], buffer[best_left]) == ORDER_GREATER {
-                        true -> right,
-                        false -> best_left
+                let best: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right: u64 = heap_len - (tail_count - 1u64);
+                        match compare_selection_key(buffer[right], buffer[best_left]) == ORDER_GREATER {
+                            true -> right,
+                            false -> best_left
+                        }
                     },
                     false -> best_left
                 };
-                match best != root {
+                match best != root && best < heap_len && heap_len - best < heap_len - root {
                     true -> {
                         let tmp: SelectionDeclarationKey = buffer[root];
                         buffer[root] = buffer[best];
                         buffer[best] = tmp;
-                        sift_down(buffer, best, heap_len, steps_remaining - 1u64)
+                        sift_down(buffer, best, heap_len)
                     },
                     false -> {}
                 }
@@ -444,7 +459,7 @@ machine sort_selection_keys_in_place(
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
-                sift_down(buffer, parent, count, 64u64);
+                sift_down(buffer, parent, count);
                 heapify(buffer, parent, count)
             },
             false -> {}
@@ -463,7 +478,7 @@ machine sort_selection_keys_in_place(
                 let tmp: SelectionDeclarationKey = buffer[0u64];
                 buffer[0u64] = buffer[last];
                 buffer[last] = tmp;
-                sift_down(buffer, 0u64, last, 64u64);
+                sift_down(buffer, 0u64, last);
                 extract(buffer, last)
             },
             false -> {}
@@ -551,36 +566,36 @@ public machine sort_and_dedup_u32_in_place(
     machine sift_down(
         buffer: @mutable [u32],
         root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires heap_len <= buffer.length && root < heap_len
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_len - root) - 1u64;
+        transition root < remaining_after_root {
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                let right: u64 = left + 1u64;
-                let best_left: u64 = match left < heap_len {
-                    true -> match buffer[root] < buffer[left] {
-                        true -> left,
-                        false -> root
-                    },
+                let tail_count: u64 = remaining_after_root - root;
+                let left: u64 = heap_len - tail_count;
+                let best_left: u64 = match buffer[root] < buffer[left] {
+                    true -> left,
                     false -> root
                 };
-                let best: u64 = match right < heap_len {
-                    true -> match buffer[best_left] < buffer[right] {
-                        true -> right,
-                        false -> best_left
+                let best: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right: u64 = heap_len - (tail_count - 1u64);
+                        match buffer[best_left] < buffer[right] {
+                            true -> right,
+                            false -> best_left
+                        }
                     },
                     false -> best_left
                 };
-                match best != root {
+                match best != root && best < heap_len && heap_len - best < heap_len - root {
                     true -> {
                         let tmp: u32 = buffer[root];
                         buffer[root] = buffer[best];
                         buffer[best] = tmp;
-                        sift_down(buffer, best, heap_len, steps_remaining - 1u64)
+                        sift_down(buffer, best, heap_len)
                     },
                     false -> {}
                 }
@@ -599,7 +614,7 @@ public machine sort_and_dedup_u32_in_place(
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
-                sift_down(buffer, parent, count, 64u64);
+                sift_down(buffer, parent, count);
                 heapify(buffer, parent, count)
             },
             false -> {}
@@ -618,7 +633,7 @@ public machine sort_and_dedup_u32_in_place(
                 let tmp: u32 = buffer[0u64];
                 buffer[0u64] = buffer[last];
                 buffer[last] = tmp;
-                sift_down(buffer, 0u64, last, 64u64);
+                sift_down(buffer, 0u64, last);
                 extract(buffer, last)
             },
             false -> {}
@@ -664,24 +679,39 @@ public machine binary_search_u32(
     machine search_u32_range(
         values: @[u32],
         target_value: u32,
-        low: u64,
-        high: u64,
-        remaining_steps: u64
+        low_index: u64,
+        upper_bound: u64,
+        remaining_span: u64
     ) -> bool
-        requires low <= high && high <= values.length
-        terminates by remaining_steps
+        requires upper_bound <= values.length
+        requires low_index <= upper_bound
+        requires remaining_span <= upper_bound - low_index
+        terminates by remaining_span
     {
-        transition low >= high || remaining_steps == 0u64 {
+        transition remaining_span == 0u64 {
             true -> false,
             false -> {
-                let middle: u64 = low + ((high - low) / 2u64);
-                let candidate: u32 = values[middle];
-                transition candidate == target_value {
-                    true -> true,
-                    false -> {
-                        transition candidate < target_value {
-                            true -> search_u32_range(values, target_value, middle + 1u64, high, remaining_steps - 1u64),
-                            false -> search_u32_range(values, target_value, low, middle, remaining_steps - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span <= upper_bound - low_index {
+                    false -> false,
+                    true -> {
+                        let middle: u64 = low_index + half_span;
+                        let candidate: u32 = values[middle];
+                        transition candidate == target_value {
+                            true -> true,
+                            false -> {
+                                transition candidate < target_value {
+                                    true -> {
+                                        let next_low: u64 = middle + 1u64;
+                                        let next_span: u64 = (remaining_span - half_span) - 1u64;
+                                        match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                            true -> search_u32_range(values, target_value, next_low, upper_bound, next_span),
+                                            false -> false
+                                        }
+                                    },
+                                    false -> search_u32_range(values, target_value, low_index, upper_bound, half_span)
+                                }
+                            }
                         }
                     }
                 }

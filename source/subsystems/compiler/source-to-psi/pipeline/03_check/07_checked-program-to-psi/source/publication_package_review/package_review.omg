@@ -76,26 +76,37 @@ machine insert_sorted_unique_u32(
 
     machine find_slot(
         buf: @[u32],
-        lo: u64,
-        hi: u64,
-        target: u32,
-        rem: u64
+        low_index: u64,
+        upper_bound: u64,
+        remaining_span: u64,
+        target: u32
     ) -> u64
-        requires lo <= hi, hi <= buf.length
-        terminates by rem
+        requires upper_bound <= buf.length
+        requires low_index <= upper_bound
+        requires remaining_span <= upper_bound - low_index
+        ensures result <= upper_bound
+        terminates by remaining_span
     {
-        transition rem == 0u64 || lo == hi {
-            true -> lo,
+        transition remaining_span == 0u64 {
+            true -> low_index,
             _ -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                transition mid >= lo && mid < hi {
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span <= upper_bound - low_index {
+                    false -> low_index,
                     true -> {
+                        let mid: u64 = low_index + half_span;
                         transition buf[mid] < target {
-                            true -> find_slot(buf, mid + 1u64, hi, target, rem - 1u64),
-                            _ -> find_slot(buf, lo, mid, target, rem - 1u64)
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = (remaining_span - half_span) - 1u64;
+                                match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                    true -> find_slot(buf, next_low, upper_bound, next_span, target),
+                                    false -> next_low
+                                }
+                            },
+                            _ -> find_slot(buf, low_index, upper_bound, half_span, target)
                         }
-                    },
-                    _ -> lo
+                    }
                 }
             }
         }
@@ -126,7 +137,7 @@ machine insert_sorted_unique_u32(
     ) -> u64
         requires count <= buf.length
     {
-        let slot: u64 = find_slot(@buf[..], 0u64, count, value, 64u64);
+        let slot: u64 = find_slot(@buf[..], 0u64, count, count, value);
         let dup: bool = match slot < count {
             true -> buf[slot] == value,
             _ -> false
@@ -134,7 +145,7 @@ machine insert_sorted_unique_u32(
         transition dup {
             true -> count,
             _ -> {
-                transition count < buf.length && slot <= count {
+                transition count < buf.length {
                     true -> {
                         shift_right(buf, count, slot);
                         buf[slot] = value;
@@ -194,32 +205,42 @@ machine contains_u32_sorted(
         true -> count,
         _ -> sorted.length
     };
-    bsearch(sorted, 0u64, lim, target, 64u64)
+    bsearch(sorted, 0u64, lim, lim, target)
 
     machine bsearch(
         items: @[u32],
-        lo: u64,
-        hi: u64,
-        target: u32,
-        rem: u64
+        low_index: u64,
+        upper_bound: u64,
+        remaining_span: u64,
+        target: u32
     ) -> bool
-        requires lo <= hi, hi <= items.length
-        terminates by rem
+        requires upper_bound <= items.length
+        requires low_index <= upper_bound
+        requires remaining_span <= upper_bound - low_index
+        terminates by remaining_span
     {
-        transition rem == 0u64 || lo == hi {
+        transition remaining_span == 0u64 {
             true -> false,
             _ -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                transition mid >= lo && mid < hi {
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span <= upper_bound - low_index {
+                    false -> false,
                     true -> {
+                        let mid: u64 = low_index + half_span;
                         let v: u32 = items[mid];
                         transition {
                             v == target -> true,
-                            v < target -> bsearch(items, mid + 1u64, hi, target, rem - 1u64),
-                            _ -> bsearch(items, lo, mid, target, rem - 1u64)
+                            v < target -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = (remaining_span - half_span) - 1u64;
+                                match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                    true -> bsearch(items, next_low, upper_bound, next_span, target),
+                                    false -> false
+                                }
+                            },
+                            _ -> bsearch(items, low_index, upper_bound, half_span, target)
                         }
-                    },
-                    _ -> false
+                    }
                 }
             }
         }
@@ -370,29 +391,38 @@ public machine lookup_cached_root_set(
         true -> count,
         _ -> cache.length
     };
-    bsearch_cache(cache, 0u64, lim, root_hash, 64u64)
+    bsearch_cache(cache, 0u64, lim, lim, root_hash)
 
     machine bsearch_cache(
         entries: @[CachedRootEntry],
-        lo: u64,
-        hi: u64,
-        target: u64,
-        rem: u64
+        low_index: u64,
+        upper_bound: u64,
+        remaining_span: u64,
+        target: u64
     ) -> CacheLookupResult
-        requires lo <= hi, hi <= entries.length
-        terminates by rem
+        requires upper_bound <= entries.length
+        requires low_index <= upper_bound
+        requires remaining_span <= upper_bound - low_index
+        terminates by remaining_span
     {
-        transition rem == 0u64 || lo == hi {
+        transition remaining_span == 0u64 {
             true -> CacheLookupResult {
                     found: false,
-                    slot: lo,
+                    slot: low_index,
                     result_offset: 0u32,
                     result_count: 0u32
                 },
             _ -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                transition mid >= lo && mid < hi {
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span <= upper_bound - low_index {
+                    false -> CacheLookupResult {
+                            found: false,
+                            slot: low_index,
+                            result_offset: 0u32,
+                            result_count: 0u32
+                        },
                     true -> {
+                        let mid: u64 = low_index + half_span;
                         let cur: CachedRootEntry = entries[mid];
                         transition {
                             cur.root_hash == target ->
@@ -402,16 +432,22 @@ public machine lookup_cached_root_set(
                                     result_offset: cur.result_offset,
                                     result_count: cur.result_count
                                 },
-                            cur.root_hash < target -> bsearch_cache(entries, mid + 1u64, hi, target, rem - 1u64),
-                            _ -> bsearch_cache(entries, lo, mid, target, rem - 1u64)
+                            cur.root_hash < target -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = (remaining_span - half_span) - 1u64;
+                                match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                    true -> bsearch_cache(entries, next_low, upper_bound, next_span, target),
+                                    false -> CacheLookupResult {
+                                            found: false,
+                                            slot: next_low,
+                                            result_offset: 0u32,
+                                            result_count: 0u32
+                                        }
+                                }
+                            },
+                            _ -> bsearch_cache(entries, low_index, upper_bound, half_span, target)
                         }
-                    },
-                    _ -> CacheLookupResult {
-                            found: false,
-                            slot: lo,
-                            result_offset: 0u32,
-                            result_count: 0u32
-                        }
+                    }
                 }
             }
         }
