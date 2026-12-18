@@ -249,9 +249,8 @@ machine expand_array_argument(
         _ -> {
             let argument: u32 = typed.pool.args[slot];
             let extent: |types|::FixedArrayLength = |types|::argument_extent(@typed.pool, argument);
-            match (extent, typed.index_values[id - 1]) {
-                (|types|::FixedArrayLength::Literal { value }, |types|::IndexValue::Literal { value as offset }) ->
-                    close_array_alias(typed, alias, value, offset),
+            match extent {
+                |types|::FixedArrayLength::Literal { value } -> close_array_alias(typed, alias, value),
                 _ if |types|::type_kind(@typed.pool, argument) == |types|::TY_KIND_GENERIC_PARAM ->
                     |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, alias, start, 1),
                 _ -> |types|::TYPE_NONE
@@ -263,19 +262,34 @@ machine expand_array_argument(
 public machine close_array_alias(
     typed: @mutable |types|::TypedSyntaxSideTable,
     alias: u32,
-    value: u64,
-    offset: u64
+    value: u64
 ) -> u32 {
     let id: u64 = alias as u64;
     transition {
-        id == 0 || id > typed.sym_types.length || |types|::type_kind(@typed.pool, typed.sym_types[id - 1]) != |types|::TY_KIND_ARRAY -> |types|::TYPE_NONE,
-        value > 18446744073709551615u64 - offset -> {
-            |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_ARRAY_EXTENT, 0, 0, alias, 0);
-            |types|::TYPE_NONE
-        },
+        id == 0 || id > typed.index_values.length || id > typed.sym_types.length || |types|::type_kind(@typed.pool, typed.sym_types[id - 1]) != |types|::TY_KIND_ARRAY ->
+            |types|::TYPE_NONE,
         _ -> {
-            let element: u32 = |types|::type_data_a(@typed.pool, typed.sym_types[id - 1]);
-            |types|::intern_array(@mutable typed.pool, element, |types|::FixedArrayLength::Literal { value: value + offset })
+            let saved: |types|::IndexValue = typed.index_values[id - 1];
+            transition saved {
+                |types|::IndexValue::Literal { value as offset } -> {
+                    transition value > 18446744073709551615u64 - offset {
+                        true -> {
+                            |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_ARRAY_EXTENT, 0, 0, alias, 0);
+                            |types|::TYPE_NONE
+                        },
+                        false -> {
+                            let element: u32 = |types|::type_data_a(@typed.pool, typed.sym_types[id - 1]);
+                            let result: u32 = |types|::intern_array(@mutable typed.pool, element, |types|::FixedArrayLength::Literal { value: value + offset });
+                            match result == 0 {
+                                true -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CAPACITY, 0, 0, alias, 0),
+                                false -> {}
+                            };
+                            result
+                        }
+                    }
+                },
+                _ -> |types|::TYPE_NONE
+            }
         }
     }
 }

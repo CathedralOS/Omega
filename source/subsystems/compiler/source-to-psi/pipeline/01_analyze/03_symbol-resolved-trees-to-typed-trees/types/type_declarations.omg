@@ -1301,11 +1301,7 @@ public machine lower_type_or_application(
                                                                 |tside|::TYPE_NONE
                                                             },
                                                             base_kind == |rside|::KIND_TYPE_ALIAS && lifetime_arguments.count == 0 && stored_index(typed, base_sym) in |tside|::IndexValue::Literal ->
-                                                                match stored_index(typed, base_sym) {
-                                                                    |tside|::IndexValue::Literal { value } ->
-                                                                        apply_array_alias(tables, resolved, base_sym, arguments, value, typed),
-                                                                    _ -> |tside|::TYPE_NONE
-                                                                },
+                                                                apply_array_alias(tables, resolved, base_sym, arguments, typed),
                                                             base_kind == |rside|::KIND_TYPE_ALIAS && |implementation_values|::deferred(resolved, base_sym) ->
                                                                 close_provider_alias(tables, resolved, base_sym, arguments, lifetime_arguments.count, typed),
                                                             base_kind == |rside|::KIND_TYPE_ALIAS && lifetime_arguments.count > 0 && arguments.count == 0 && |tside|::type_kind(@typed.pool, get_sym_type(typed, base_sym)) == |tside|::TY_KIND_MACHINE ->
@@ -1539,7 +1535,6 @@ machine apply_array_alias(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     alias: u32,
     arguments: |rel|::PageHandleSpan,
-    offset: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     let first: u64 = arguments.start.arena_index as u64;
@@ -1549,7 +1544,7 @@ machine apply_array_alias(
     };
     let extent: |tside|::FixedArrayLength = |tside|::argument_extent(@typed.pool, argument);
     transition extent {
-        |tside|::FixedArrayLength::Literal { value } -> |substitution|::close_array_alias(typed, alias, value, offset),
+        |tside|::FixedArrayLength::Literal { value } -> |substitution|::close_array_alias(typed, alias, value),
         _ -> open_const_application(tables, resolved, alias, arguments, typed)
     }
 }
