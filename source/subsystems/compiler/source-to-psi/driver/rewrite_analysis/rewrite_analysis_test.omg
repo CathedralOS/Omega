@@ -160,3 +160,254 @@ public machine test_effect_fixpoint_chain_and_fail_closed()
     // Node 4 stayed completely pure
     assert_true((!nodes[4u64].may_diverge) && (!nodes[4u64].may_suspend) && (!nodes[4u64].may_block) && nodes[4u64].crash_mask == 0u64 && nodes[4u64].service_mask == 0u64);
 }
+
+machine insert_sym_keys_64_reverse(
+    items: @mutable [|rw|::SymbolKey],
+    len: u64,
+    remaining: u64
+) -> u64
+    requires len <= items.length && remaining <= 64u64
+    ensures result <= items.length
+    terminates by remaining
+    crashes? Trap
+{
+    transition remaining == 0u64 {
+        true -> len,
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            let k: |rw|::SymbolKey = |rw|::SymbolKey {
+                arena_index: idx * 2u64 + 1u64,
+                generation: (idx % 3u64) + 1u64
+            };
+            let res: |rw|::SymbolKeySetInsertResult = |rw|::symbol_key_set_insert_slice(items, len, k);
+            assert_true(res.ok);
+            insert_sym_keys_64_reverse(items, res.new_len, idx)
+        }
+    }
+}
+
+machine verify_sym_keys_64(
+    items: @[|rw|::SymbolKey],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= items.length && idx <= 64u64
+    terminates by 64u64 - idx
+{
+    transition idx == 64u64 {
+        true -> true,
+        false -> {
+            let k_hit: |rw|::SymbolKey = |rw|::SymbolKey {
+                arena_index: idx * 2u64 + 1u64,
+                generation: (idx % 3u64) + 1u64
+            };
+            let k_miss: |rw|::SymbolKey = |rw|::SymbolKey { arena_index: idx * 2u64 + 2u64, generation: 1u64 };
+            match |rw|::symbol_key_set_contains_slice(items, len, k_hit) && !|rw|::symbol_key_set_contains_slice(items, len, k_miss) {
+                true -> verify_sym_keys_64(items, len, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine build_64_deep_effect_graph(
+    nodes: @mutable [|rw|::MachineEffectNode],
+    edges: @mutable [|rw|::CallEdge],
+    idx: u64
+)
+    requires nodes.length == 64u64 && edges.length == 65u64 && idx <= 64u64
+    terminates by 64u64 - idx
+{
+    transition idx < 64u64 {
+        false -> {},
+        true -> {
+            // Chain 0 -> 1 -> ... -> 59 (depth 60 > legacy 16-round cap!) with back-edge 30 -> 20,
+            // node 59 is non-rewritable boundary carrying suspend + crash bit 8 + service bit 16,
+            // node 60 has an unresolved call edge, node 61 -> 60 inherits fail-closed,
+            // nodes 62..63 are isolated pure machines.
+            let is_sink: bool = idx == 59u64;
+            nodes[idx] = |rw|::MachineEffectNode {
+                rewritable: !is_sink,
+                may_diverge: false,
+                may_suspend: is_sink,
+                may_block: false,
+                all_crashes: false,
+                crash_mask: match is_sink {
+                    true -> 8u64,
+                    false ->
+                        match idx == 10u64 {
+                            true -> 4u64,
+                            false -> 0u64
+                        }
+                },
+                all_invokes: false,
+                service_mask: match is_sink {
+                    true -> 16u64,
+                    false -> 0u64
+                }
+            };
+            match idx < 59u64 {
+                true -> {
+                    edges[idx] = |rw|::CallEdge { caller: idx, callee: idx + 1u64, unresolved: false };
+                },
+                false -> {}
+            };
+            build_64_deep_effect_graph(nodes, edges, idx + 1u64)
+        }
+    }
+}
+
+machine dirty_u64_loop(
+    buf: @mutable [u64],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        true -> {
+            buf[idx] = 5555u64 + ((idx % 11u64) * 7u64);
+            dirty_u64_loop(buf, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine dirty_bool_loop(
+    buf: @mutable [bool],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        true -> {
+            buf[idx] = true;
+            dirty_bool_loop(buf, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine verify_effect_nodes_equal(
+    a: @[|rw|::MachineEffectNode],
+    b: @[|rw|::MachineEffectNode],
+    idx: u64
+) -> bool
+    requires a.length == b.length && idx <= a.length
+    terminates by a.length - idx
+{
+    transition idx < a.length {
+        false -> true,
+        true -> {
+            let x: |rw|::MachineEffectNode = a[idx];
+            let y: |rw|::MachineEffectNode = b[idx];
+            let eq: bool = x.rewritable == y.rewritable && x.may_diverge == y.may_diverge && x.may_suspend == y.may_suspend && x.may_block == y.may_block
+                && x.all_crashes == y.all_crashes && x.crash_mask == y.crash_mask && x.all_invokes == y.all_invokes && x.service_mask == y.service_mask;
+            match eq {
+                true -> verify_effect_nodes_equal(a, b, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine test_unbounded_symbol_key_slices_and_64deep_effect_worklist()
+    satisfies CompilerDriverRewriteAnalysisTests::run
+    crashes? Trap
+{
+    // 1. Unbounded SymbolKey slice set (> legacy RW_MAX_ITEMS = 16): 64 reverse inserts,
+    // duplicate-on-full ok, and fail-closed 65th distinct key.
+    mutable keys: [|rw|::SymbolKey; 64] = zero_value::<[|rw|::SymbolKey; 64]>();
+    let klen: u64 = insert_sym_keys_64_reverse(@mutable keys[..], 0u64, 64u64);
+    assert_true(klen == 64u64 && verify_sym_keys_64(@keys[..], klen, 0u64));
+
+    let dup_res: |rw|::SymbolKeySetInsertResult = |rw|::symbol_key_set_insert_slice(
+        @mutable keys[..],
+        klen,
+        |rw|::SymbolKey { arena_index: 1u64, generation: 1u64 }
+    );
+    let ovf_res: |rw|::SymbolKeySetInsertResult = |rw|::symbol_key_set_insert_slice(
+        @mutable keys[..],
+        klen,
+        |rw|::SymbolKey { arena_index: 999u64, generation: 1u64 }
+    );
+    assert_true(dup_res.ok && dup_res.new_len == 64u64 && !ovf_res.ok && ovf_res.new_len == 64u64);
+
+    // 2. 60-deep cyclic call chain (> legacy 16-round truncation!) comparing
+    // O(V + E) reverse-CSR worklist against `run_effect_fixpoint` with dirty scratch.
+    mutable nodes_wl: [|rw|::MachineEffectNode; 64] = zero_value::<[|rw|::MachineEffectNode; 64]>();
+    mutable nodes_ref: [|rw|::MachineEffectNode; 64] = zero_value::<[|rw|::MachineEffectNode; 64]>();
+    mutable edges: [|rw|::CallEdge; 65] = zero_value::<[|rw|::CallEdge; 65]>();
+    build_64_deep_effect_graph(@mutable nodes_wl[..], @mutable edges[..], 0u64);
+    build_64_deep_effect_graph(@mutable nodes_ref[..], @mutable edges[..], 0u64);
+    // Back-edge 30 -> 20, diamond skip 5 -> 55, self-edge 0 -> 0, unresolved 60 -> 999, 61 -> 60, pure 62 -> 63.
+    edges[59u64] = |rw|::CallEdge { caller: 30u64, callee: 20u64, unresolved: false };
+    edges[60u64] = |rw|::CallEdge { caller: 5u64, callee: 55u64, unresolved: false };
+    edges[61u64] = |rw|::CallEdge { caller: 0u64, callee: 0u64, unresolved: false };
+    edges[62u64] = |rw|::CallEdge { caller: 60u64, callee: 999u64, unresolved: true };
+    edges[63u64] = |rw|::CallEdge { caller: 61u64, callee: 60u64, unresolved: false };
+    edges[64u64] = |rw|::CallEdge { caller: 62u64, callee: 63u64, unresolved: false };
+
+    mutable rev_offsets: [u64; 65] = zero_value::<[u64; 65]>();
+    mutable rev_callers: [u64; 65] = zero_value::<[u64; 65]>();
+    mutable worklist: [u64; 64] = zero_value::<[u64; 64]>();
+    mutable in_queue: [bool; 64] = zero_value::<[bool; 64]>();
+    dirty_u64_loop(@mutable rev_offsets[..], 0u64);
+    dirty_u64_loop(@mutable rev_callers[..], 0u64);
+    dirty_u64_loop(@mutable worklist[..], 0u64);
+    dirty_bool_loop(@mutable in_queue[..], 0u64);
+
+    let wl_res: |rw|::EffectFixpointWorklistResult = |rw|::run_effect_fixpoint_worklist(
+        @mutable nodes_wl[..],
+        @edges[..],
+        @mutable rev_offsets[..],
+        @mutable rev_callers[..],
+        @mutable worklist[..],
+        @mutable in_queue[..]
+    );
+    |rw|::run_effect_fixpoint(@mutable nodes_ref[..], @edges[..]);
+
+    assert_true(wl_res.ok && wl_res.converged);
+    assert_true(verify_effect_nodes_equal(@nodes_wl[..], @nodes_ref[..], 0u64));
+    // Node 0 propagated all 59 hops from sink 59 AND bit 4 from node 10.
+    assert_true(nodes_wl[0u64].may_suspend && !nodes_wl[0u64].may_diverge && nodes_wl[0u64].crash_mask == 12u64 && nodes_wl[0u64].service_mask == 16u64);
+    // Node 61 inherited fail-closed all-effects from node 60's unresolved call; node 62 stayed pure.
+    assert_true(nodes_wl[61u64].may_diverge && nodes_wl[61u64].may_suspend && nodes_wl[61u64].all_crashes && nodes_wl[61u64].all_invokes);
+    assert_true(!nodes_wl[62u64].may_diverge && !nodes_wl[62u64].may_suspend && nodes_wl[62u64].crash_mask == 0u64);
+
+    // 3. Fail-closed negative twins: undersized rev_offsets, rev_callers, worklist, in_queue.
+    let bad_off: |rw|::EffectFixpointWorklistResult = |rw|::run_effect_fixpoint_worklist(
+        @mutable nodes_wl[..],
+        @edges[..],
+        @mutable rev_offsets[0u64..64u64],
+        @mutable rev_callers[..],
+        @mutable worklist[..],
+        @mutable in_queue[..]
+    );
+    let bad_cal: |rw|::EffectFixpointWorklistResult = |rw|::run_effect_fixpoint_worklist(
+        @mutable nodes_wl[..],
+        @edges[..],
+        @mutable rev_offsets[..],
+        @mutable rev_callers[0u64..64u64],
+        @mutable worklist[..],
+        @mutable in_queue[..]
+    );
+    let bad_wl: |rw|::EffectFixpointWorklistResult = |rw|::run_effect_fixpoint_worklist(
+        @mutable nodes_wl[..],
+        @edges[..],
+        @mutable rev_offsets[..],
+        @mutable rev_callers[..],
+        @mutable worklist[0u64..63u64],
+        @mutable in_queue[..]
+    );
+    let bad_iq: |rw|::EffectFixpointWorklistResult = |rw|::run_effect_fixpoint_worklist(
+        @mutable nodes_wl[..],
+        @edges[..],
+        @mutable rev_offsets[..],
+        @mutable rev_callers[..],
+        @mutable worklist[..],
+        @mutable in_queue[0u64..63u64]
+    );
+    assert_true(!bad_off.ok && !bad_cal.ok && !bad_wl.ok && !bad_iq.ok);
+}

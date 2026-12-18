@@ -143,27 +143,34 @@ public data FlatSymbolKeySet [copy] {
     len: u64;
 }
 
-machine sym_lower_bound(
+public data SymbolKeySetInsertResult [copy] {
+    ok: bool;
+    new_len: u64;
+}
+
+machine sym_lower_bound_slice(
     xs: @[SymbolKey],
+    end_bound: u64,
     lo: u64,
     span: u64,
     key: SymbolKey
 ) -> u64
-    requires lo <= xs.length && span <= xs.length - lo
+    requires end_bound <= xs.length && lo <= end_bound && span <= end_bound - lo
+    ensures result <= end_bound
     reaches none
     terminates by span
 {
-    match (span == 0u64) {
+    match span == 0u64 {
         true -> lo,
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match (half <= span_m1 && half < xs.length - lo) {
+            match half <= span_m1 && half < end_bound - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    match (sym_lt(xs[mid], key)) {
-                        true -> sym_lower_bound(xs, mid + 1u64, span_m1 - half, key),
-                        false -> sym_lower_bound(xs, lo, half, key)
+                    match sym_lt(xs[mid], key) {
+                        true -> sym_lower_bound_slice(xs, end_bound, mid + 1u64, span_m1 - half, key),
+                        false -> sym_lower_bound_slice(xs, end_bound, lo, half, key)
                     }
                 },
                 false -> lo
@@ -172,38 +179,102 @@ machine sym_lower_bound(
     }
 }
 
-machine sym_shift_right(
-    set: @mutable FlatSymbolKeySet,
+machine sym_shift_right_slice(
+    items: @mutable [SymbolKey],
     pos: u64,
     cur: u64
 )
-    requires pos <= cur && cur < RW_MAX_ITEMS
+    requires pos <= cur && cur < items.length
     reaches none
     terminates by cur - pos
 {
-    transition (cur > pos) {
+    transition cur > pos {
         false -> {},
         true -> {
             let prev: u64 = cur - 1u64;
-            set.items[cur] = set.items[prev];
-            sym_shift_right(set, pos, prev)
+            items[cur] = items[prev];
+            sym_shift_right_slice(items, pos, prev)
         }
     }
 }
 
-machine sym_insert_at(
-    set: @mutable FlatSymbolKeySet,
-    pos: u64,
+// Caller-owned unbounded sorted SymbolKey set insertion with O(1) ascending-append
+// fast path and O(log N) binary search. Returns `ok = true` on duplicate even at full
+// capacity; fails closed (`ok = false`) when a new distinct key exceeds `items.length`.
+public machine symbol_key_set_insert_slice(
+    items: @mutable [SymbolKey],
+    len: u64,
     key: SymbolKey
-) -> bool {
-    let len: u64 = set.len;
-    transition (len < RW_MAX_ITEMS && pos <= len) {
-        false -> false,
-        true -> {
-            sym_shift_right(set, pos, len);
-            set.items[pos] = key;
-            set.len = len + 1u64;
-            true
+) -> SymbolKeySetInsertResult
+    requires len <= items.length
+    ensures result.new_len <= items.length
+    reaches none
+{
+    transition len == 0u64 {
+        true ->
+            match items.length > 0u64 {
+                true -> {
+                    items[0u64] = key;
+                    SymbolKeySetInsertResult { ok: true, new_len: 1u64 }
+                },
+                false -> SymbolKeySetInsertResult { ok: false, new_len: 0u64 }
+            },
+        false -> {
+            let last: SymbolKey = items[len - 1u64];
+            transition sym_lt(last, key) {
+                true ->
+                    match len < items.length {
+                        true -> {
+                            items[len] = key;
+                            SymbolKeySetInsertResult { ok: true, new_len: len + 1u64 }
+                        },
+                        false -> SymbolKeySetInsertResult { ok: false, new_len: len }
+                    },
+                false -> {
+                    transition sym_eq(last, key) {
+                        true -> SymbolKeySetInsertResult { ok: true, new_len: len },
+                        false -> {
+                            let pos: u64 = sym_lower_bound_slice(@items[..], len, 0u64, len, key);
+                            let dup: bool = match pos < len {
+                                true -> sym_eq(items[pos], key),
+                                false -> false
+                            };
+                            transition dup {
+                                true -> SymbolKeySetInsertResult { ok: true, new_len: len },
+                                false ->
+                                    match len < items.length && pos <= len {
+                                        true -> {
+                                            sym_shift_right_slice(items, pos, len);
+                                            items[pos] = key;
+                                            SymbolKeySetInsertResult { ok: true, new_len: len + 1u64 }
+                                        },
+                                        false -> SymbolKeySetInsertResult { ok: false, new_len: len }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine symbol_key_set_contains_slice(
+    items: @[SymbolKey],
+    len: u64,
+    key: SymbolKey
+) -> bool
+    requires len <= items.length
+    reaches none
+{
+    transition len == 0u64 {
+        true -> false,
+        false -> {
+            let pos: u64 = sym_lower_bound_slice(items, len, 0u64, len, key);
+            match pos < len {
+                true -> sym_eq(items[pos], key),
+                false -> false
+            }
         }
     }
 }
@@ -213,19 +284,12 @@ public machine symbol_key_set_insert(
     key: SymbolKey
 ) -> bool {
     let len: u64 = set.len;
-    transition (len <= RW_MAX_ITEMS) {
+    transition len <= RW_MAX_ITEMS {
         false -> false,
         true -> {
-            let pos: u64 = sym_lower_bound(set.items[0u64..len], 0u64, len, key);
-            transition (pos < len) {
-                true -> {
-                    transition (sym_eq(set.items[pos], key)) {
-                        true -> true,
-                        false -> sym_insert_at(set, pos, key)
-                    }
-                },
-                false -> sym_insert_at(set, pos, key)
-            }
+            let res: SymbolKeySetInsertResult = symbol_key_set_insert_slice(@mutable set.items[..], len, key);
+            set.len = res.new_len;
+            res.ok
         }
     }
 }
@@ -235,15 +299,9 @@ public machine symbol_key_set_contains(
     key: SymbolKey
 ) -> bool {
     let len: u64 = set.len;
-    transition (len <= RW_MAX_ITEMS) {
+    transition len <= RW_MAX_ITEMS {
         false -> false,
-        true -> {
-            let pos: u64 = sym_lower_bound(set.items[0u64..len], 0u64, len, key);
-            transition (pos < len) {
-                true -> sym_eq(set.items[pos], key),
-                false -> false
-            }
-        }
+        true -> symbol_key_set_contains_slice(@set.items[..], len, key)
     }
 }
 
@@ -271,21 +329,76 @@ public data EffectPropagationStep [copy] {
     changed: bool;
 }
 
+public data EffectFixpointWorklistResult [copy] {
+    ok: bool;
+    converged: bool;
+}
+
+machine node_has_any_effect(
+    node: MachineEffectNode
+) -> bool
+    reaches none
+{
+    node.may_diverge || node.may_suspend || node.may_block || node.all_crashes || node.crash_mask != 0u64 || node.all_invokes || node.service_mask != 0u64
+}
+
+machine join_callee_into_caller(
+    nodes: @mutable [MachineEffectNode],
+    caller: u64,
+    callee: u64
+) -> bool
+    requires caller < nodes.length && callee < nodes.length
+    reaches none
+{
+    let dst: MachineEffectNode = nodes[caller];
+    match dst.rewritable && caller != callee {
+        false -> false,
+        true -> {
+            let src: MachineEffectNode = nodes[callee];
+            let new_div: bool = dst.may_diverge || src.may_diverge;
+            let new_sus: bool = dst.may_suspend || src.may_suspend;
+            let new_blk: bool = dst.may_block || src.may_block;
+            let new_all_c: bool = dst.all_crashes || src.all_crashes;
+            let new_cmask: u64 = dst.crash_mask | src.crash_mask;
+            let new_all_i: bool = dst.all_invokes || src.all_invokes;
+            let new_smask: u64 = dst.service_mask | src.service_mask;
+            let changed: bool = (new_div != dst.may_diverge) || (new_sus != dst.may_suspend) || (new_blk != dst.may_block) || (new_all_c != dst.all_crashes)
+                || (new_cmask != dst.crash_mask) || (new_all_i != dst.all_invokes) || (new_smask != dst.service_mask);
+            match changed {
+                false -> false,
+                true -> {
+                    nodes[caller] = MachineEffectNode {
+                        rewritable: true,
+                        may_diverge: new_div,
+                        may_suspend: new_sus,
+                        may_block: new_blk,
+                        all_crashes: new_all_c,
+                        crash_mask: new_cmask,
+                        all_invokes: new_all_i,
+                        service_mask: new_smask
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
+
 public machine propagate_call_edge(
     nodes: @mutable [MachineEffectNode],
     edge: CallEdge
 ) -> bool {
-    transition (edge.caller < nodes.length) {
+    transition edge.caller < nodes.length {
         false -> false,
         true -> {
             let dst: MachineEffectNode = nodes[edge.caller];
-            transition (dst.rewritable) {
+            transition dst.rewritable {
                 false -> false,
                 true -> {
-                    transition (edge.unresolved || edge.callee >= nodes.length) {
+                    transition edge.unresolved || edge.callee >= nodes.length {
                         true -> {
                             let need: bool = (!dst.may_diverge) || (!dst.may_suspend) || (!dst.may_block) || (!dst.all_crashes) || (!dst.all_invokes);
-                            transition (need) {
+                            transition need {
                                 false -> false,
                                 true -> {
                                     nodes[edge.caller] = MachineEffectNode {
@@ -302,39 +415,7 @@ public machine propagate_call_edge(
                                 }
                             }
                         },
-                        false -> {
-                            transition (edge.caller == edge.callee) {
-                                true -> false,
-                                false -> {
-                                    let src: MachineEffectNode = nodes[edge.callee];
-                                    let new_div: bool = dst.may_diverge || src.may_diverge;
-                                    let new_sus: bool = dst.may_suspend || src.may_suspend;
-                                    let new_blk: bool = dst.may_block || src.may_block;
-                                    let new_all_c: bool = dst.all_crashes || src.all_crashes;
-                                    let new_cmask: u64 = dst.crash_mask | src.crash_mask;
-                                    let new_all_i: bool = dst.all_invokes || src.all_invokes;
-                                    let new_smask: u64 = dst.service_mask | src.service_mask;
-                                    let changed: bool = (new_div != dst.may_diverge) || (new_sus != dst.may_suspend) || (new_blk != dst.may_block)
-                                        || (new_all_c != dst.all_crashes) || (new_cmask != dst.crash_mask) || (new_all_i != dst.all_invokes) || (new_smask != dst.service_mask);
-                                    transition (changed) {
-                                        false -> false,
-                                        true -> {
-                                            nodes[edge.caller] = MachineEffectNode {
-                                                rewritable: true,
-                                                may_diverge: new_div,
-                                                may_suspend: new_sus,
-                                                may_block: new_blk,
-                                                all_crashes: new_all_c,
-                                                crash_mask: new_cmask,
-                                                all_invokes: new_all_i,
-                                                service_mask: new_smask
-                                            };
-                                            true
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        false -> join_callee_into_caller(nodes, edge.caller, edge.callee)
                     }
                 }
             }
@@ -352,7 +433,7 @@ machine propagate_all_edges_once(
     reaches none
     terminates by edges.length - idx
 {
-    transition (idx < edges.length) {
+    transition idx < edges.length {
         false -> any_changed,
         true -> {
             let c: bool = propagate_call_edge(nodes, edges[idx]);
@@ -369,10 +450,10 @@ machine fixpoint_rounds(
     reaches none
     terminates by rounds_left
 {
-    transition (rounds_left == 0u64) {
+    transition rounds_left == 0u64 {
         true -> {},
         false -> {
-            transition (propagate_all_edges_once(nodes, edges, 0u64, false)) {
+            transition propagate_all_edges_once(nodes, edges, 0u64, false) {
                 false -> {},
                 true -> fixpoint_rounds(nodes, edges, rounds_left - 1u64)
             }
@@ -384,5 +465,294 @@ public machine run_effect_fixpoint(
     nodes: @mutable [MachineEffectNode],
     edges: @[CallEdge]
 ) {
-    fixpoint_rounds(nodes, edges, 16u64);
+    let rounds: u64 = match nodes.length < 18446744073709551615u64 {
+        true -> nodes.length + 1u64,
+        false -> nodes.length
+    };
+    fixpoint_rounds(nodes, edges, rounds);
+}
+
+machine rw_clear_u64_loop(
+    buf: @mutable [u64],
+    idx: u64,
+    limit: u64
+)
+    requires limit <= buf.length && idx <= limit
+    reaches none
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> {},
+        true -> {
+            buf[idx] = 0u64;
+            rw_clear_u64_loop(buf, idx + 1u64, limit)
+        }
+    }
+}
+
+machine rw_clear_bool_loop(
+    buf: @mutable [bool],
+    idx: u64,
+    limit: u64
+)
+    requires limit <= buf.length && idx <= limit
+    reaches none
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> {},
+        true -> {
+            buf[idx] = false;
+            rw_clear_bool_loop(buf, idx + 1u64, limit)
+        }
+    }
+}
+
+machine rw_apply_unresolved_and_count_rev_edges(
+    nodes: @mutable [MachineEffectNode],
+    edges: @[CallEdge],
+    rev_offsets: @mutable [u64],
+    edge_idx: u64
+)
+    requires nodes.length < rev_offsets.length && edge_idx <= edges.length
+    reaches none
+    terminates by edges.length - edge_idx
+{
+    transition edge_idx < edges.length {
+        false -> {},
+        true -> {
+            let edge: CallEdge = edges[edge_idx];
+            match edge.caller < nodes.length && nodes[edge.caller].rewritable {
+                false -> {},
+                true ->
+                    match edge.unresolved || edge.callee >= nodes.length {
+                        true -> {
+                            _ = propagate_call_edge(nodes, edge);
+                        },
+                        false ->
+                            match edge.caller != edge.callee {
+                                true -> {
+                                    let cur: u64 = rev_offsets[edge.callee];
+                                    match cur < edges.length {
+                                        true -> {
+                                            rev_offsets[edge.callee] = cur + 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            }
+                    }
+            };
+            rw_apply_unresolved_and_count_rev_edges(nodes, edges, rev_offsets, edge_idx + 1u64)
+        }
+    }
+}
+
+machine rw_prefix_sum_offsets(
+    rev_offsets: @mutable [u64],
+    idx: u64,
+    node_count: u64,
+    running_total: u64,
+    edge_limit: u64
+) -> u64
+    requires node_count < rev_offsets.length && idx <= node_count && running_total <= edge_limit
+    ensures result <= edge_limit
+    reaches none
+    terminates by node_count - idx
+{
+    transition idx < node_count {
+        false -> {
+            rev_offsets[node_count] = running_total;
+            running_total
+        },
+        true -> {
+            let count: u64 = rev_offsets[idx];
+            let next_total: u64 = match count <= edge_limit - running_total {
+                true -> running_total + count,
+                false -> edge_limit
+            };
+            rev_offsets[idx] = next_total;
+            rw_prefix_sum_offsets(rev_offsets, idx + 1u64, node_count, next_total, edge_limit)
+        }
+    }
+}
+
+machine rw_scatter_rev_callers(
+    nodes: @[MachineEffectNode],
+    edges: @[CallEdge],
+    rev_offsets: @mutable [u64],
+    rev_callers: @mutable [u64],
+    edge_idx: u64
+)
+    requires nodes.length < rev_offsets.length && edges.length <= rev_callers.length && edge_idx <= edges.length
+    reaches none
+    terminates by edges.length - edge_idx
+{
+    transition edge_idx < edges.length {
+        false -> {},
+        true -> {
+            let edge: CallEdge = edges[edge_idx];
+            match edge.caller < nodes.length && nodes[edge.caller].rewritable && !edge.unresolved && edge.callee < nodes.length && edge.caller != edge.callee {
+                false -> {},
+                true -> {
+                    let slot_end: u64 = rev_offsets[edge.callee];
+                    match slot_end > 0u64 && slot_end <= rev_callers.length {
+                        true -> {
+                            let pos: u64 = slot_end - 1u64;
+                            rev_offsets[edge.callee] = pos;
+                            rev_callers[pos] = edge.caller;
+                        },
+                        false -> {}
+                    };
+                }
+            };
+            rw_scatter_rev_callers(nodes, edges, rev_offsets, rev_callers, edge_idx + 1u64)
+        }
+    }
+}
+
+machine rw_seed_worklist(
+    nodes: @[MachineEffectNode],
+    rev_offsets: @[u64],
+    worklist: @mutable [u64],
+    in_queue: @mutable [bool],
+    idx: u64,
+    wl_len: u64
+) -> u64
+    requires nodes.length < rev_offsets.length && nodes.length <= worklist.length && nodes.length <= in_queue.length
+    requires idx <= nodes.length && wl_len <= idx
+    ensures result <= nodes.length
+    reaches none
+    terminates by nodes.length - idx
+{
+    transition idx < nodes.length {
+        false -> wl_len,
+        true -> {
+            let has_callers: bool = rev_offsets[idx] < rev_offsets[idx + 1u64];
+            match has_callers && node_has_any_effect(nodes[idx]) {
+                true -> {
+                    worklist[wl_len] = idx;
+                    in_queue[idx] = true;
+                    rw_seed_worklist(nodes, rev_offsets, worklist, in_queue, idx + 1u64, wl_len + 1u64)
+                },
+                false -> rw_seed_worklist(nodes, rev_offsets, worklist, in_queue, idx + 1u64, wl_len)
+            }
+        }
+    }
+}
+
+machine rw_propagate_rev_bucket(
+    nodes: @mutable [MachineEffectNode],
+    rev_callers: @[u64],
+    worklist: @mutable [u64],
+    in_queue: @mutable [bool],
+    callee: u64,
+    cursor: u64,
+    end_pos: u64,
+    wl_len: u64
+) -> u64
+    requires callee < nodes.length && nodes.length <= worklist.length && nodes.length <= in_queue.length
+    requires cursor <= end_pos && end_pos <= rev_callers.length && wl_len <= worklist.length
+    ensures result <= worklist.length
+    reaches none
+    terminates by end_pos - cursor
+{
+    transition cursor < end_pos {
+        false -> wl_len,
+        true -> {
+            let caller: u64 = rev_callers[cursor];
+            let next_wl_len: u64 = match caller < nodes.length {
+                false -> wl_len,
+                true ->
+                    match join_callee_into_caller(nodes, caller, callee) {
+                        false -> wl_len,
+                        true ->
+                            match !in_queue[caller] && wl_len < worklist.length {
+                                true -> {
+                                    in_queue[caller] = true;
+                                    worklist[wl_len] = caller;
+                                    wl_len + 1u64
+                                },
+                                false -> wl_len
+                            }
+                    }
+            };
+            rw_propagate_rev_bucket(nodes, rev_callers, worklist, in_queue, callee, cursor + 1u64, end_pos, next_wl_len)
+        }
+    }
+}
+
+machine rw_drain_worklist(
+    nodes: @mutable [MachineEffectNode],
+    rev_offsets: @[u64],
+    rev_callers: @[u64],
+    worklist: @mutable [u64],
+    in_queue: @mutable [bool],
+    wl_len: u64,
+    budget: u64
+) -> EffectFixpointWorklistResult
+    requires nodes.length < rev_offsets.length && nodes.length <= worklist.length && nodes.length <= in_queue.length
+    requires wl_len <= worklist.length
+    reaches none
+    terminates by budget
+{
+    transition wl_len == 0u64 {
+        true -> EffectFixpointWorklistResult { ok: true, converged: true },
+        false -> {
+            transition budget == 0u64 {
+                true -> EffectFixpointWorklistResult { ok: true, converged: false },
+                false -> {
+                    let top_idx: u64 = wl_len - 1u64;
+                    let callee: u64 = worklist[top_idx];
+                    match callee < nodes.length {
+                        false -> rw_drain_worklist(nodes, rev_offsets, rev_callers, worklist, in_queue, top_idx, budget - 1u64),
+                        true -> {
+                            in_queue[callee] = false;
+                            let start_pos: u64 = rev_offsets[callee];
+                            let end_pos: u64 = rev_offsets[callee + 1u64];
+                            let next_wl_len: u64 = match start_pos <= end_pos && end_pos <= rev_callers.length {
+                                true -> rw_propagate_rev_bucket(nodes, rev_callers, worklist, in_queue, callee, start_pos, end_pos, top_idx),
+                                false -> top_idx
+                            };
+                            rw_drain_worklist(nodes, rev_offsets, rev_callers, worklist, in_queue, next_wl_len, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(V + E) reverse-CSR monotone worklist least-fixed-point solver over arbitrary-depth
+// call graphs with dirty-scratch clearing, push-time `in_queue` deduplication, and
+// fail-closed scratch capacity checks (`ok = false` when scratch slices are undersized).
+public machine run_effect_fixpoint_worklist(
+    nodes: @mutable [MachineEffectNode],
+    edges: @[CallEdge],
+    rev_offsets: @mutable [u64],
+    rev_callers: @mutable [u64],
+    worklist: @mutable [u64],
+    in_queue: @mutable [bool]
+) -> EffectFixpointWorklistResult
+    reaches none
+{
+    match nodes.length == 0u64 {
+        true -> EffectFixpointWorklistResult { ok: true, converged: true },
+        false ->
+            match rev_offsets.length <= nodes.length || rev_callers.length < edges.length || worklist.length < nodes.length || in_queue.length < nodes.length
+                    || nodes.length > 1000000000u64 {
+                true -> EffectFixpointWorklistResult { ok: false, converged: false },
+                false -> {
+                    rw_clear_u64_loop(rev_offsets, 0u64, nodes.length + 1u64);
+                    rw_clear_bool_loop(in_queue, 0u64, nodes.length);
+                    rw_apply_unresolved_and_count_rev_edges(nodes, edges, rev_offsets, 0u64);
+                    _ = rw_prefix_sum_offsets(rev_offsets, 0u64, nodes.length, 0u64, edges.length);
+                    rw_scatter_rev_callers(@nodes[..], edges, rev_offsets, rev_callers, 0u64);
+                    let init_wl: u64 = rw_seed_worklist(@nodes[..], @rev_offsets[..], worklist, in_queue, 0u64, 0u64);
+                    let budget: u64 = nodes.length * 134u64 + 1u64;
+                    rw_drain_worklist(nodes, @rev_offsets[..], @rev_callers[..], worklist, in_queue, init_wl, budget)
+                }
+            }
+    }
 }
