@@ -5,7 +5,71 @@
 //! at zero and the scalar seed is needed only once, after the horizontal add.
 
 use super::*;
-use selected_instructions::{SelectedInstructionKind as Kind, SelectedValueTransport};
+use selected_instructions::{
+    SelectedAddressBase, SelectedInstructionKind as Kind, SelectedStructuralBinding,
+    SelectedStructuralTransport, SelectedValueTransport,
+};
+
+/// When scalar cleanup is off, selection reloads borrowed block parameters
+/// from frame slots before the test and writes the same pointers back on the
+/// edge. Keep the reloads before both paths. Only identity transfers may be
+/// skipped by the packed iterations.
+pub(super) struct ForwardedBases(SmallMap<LocalStorageSlotId, VirtualRegisterId>);
+
+impl ForwardedBases {
+    pub(super) fn parse(header: &SelectedBlock) -> Option<Self> {
+        let mut bases = SmallMap::new();
+        for pair in header.instructions.chunks_exact(2) {
+            let [address, load] = pair else { break };
+            let Kind::FrameAddress {
+                slot:
+                    FrameStorageSlotId::Local(
+                        slot @ LocalStorageSlotId::StructuralBlockParameter { .. },
+                    ),
+                byte_offset: 0,
+            } = address.kind
+            else {
+                break;
+            };
+            let [source, result] = load.operands.as_slice() else {
+                return None;
+            };
+            if load.kind != (Kind::Load64 { byte_offset: 0 })
+                || !address.vreg_defs().eq([source.virtual_register])
+                || bases.get(&slot).is_some()
+                || pair.iter().any(|row| {
+                    row.provenance.has_any_obligations()
+                        || !row.provenance.work_settles_only_claimed_sites()
+                })
+            {
+                return None;
+            }
+            bases.insert(slot, result.virtual_register);
+        }
+        Some(Self(bases))
+    }
+
+    pub(super) fn instruction_count(&self) -> usize {
+        2 * self.0.entries.len()
+    }
+
+    pub(super) fn forwards(&self, slot: LocalStorageSlotId, source: VirtualRegisterId) -> bool {
+        self.0.get(&slot) == Some(&source)
+    }
+
+    pub(super) fn preserves(&self, binding: &SelectedStructuralBinding) -> bool {
+        match binding.transport {
+            SelectedStructuralTransport::Unused => true,
+            SelectedStructuralTransport::Address {
+                base: SelectedAddressBase::Register(source),
+                byte_offset: 0,
+                destination,
+                ..
+            } => binding.source_indices.is_empty() && self.forwards(destination, source),
+            _ => false,
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Recurrence {
@@ -27,6 +91,31 @@ impl Recurrence {
         else {
             return None;
         };
+        // A boundary can settle work between instructions. The packed path
+        // would skip that event even if every scalar opcode were pure.
+        if function.boundary_settlements.iter().any(|settlement| {
+            settlement.block == successor.block || blocks.contains(&settlement.block)
+        }) {
+            return None;
+        }
+        let body = blocks
+            .iter()
+            .flat_map(|block| &function.blocks[block.0 as usize].instructions);
+        // Edge transfers snapshot the arguments before assigning parameters.
+        // A bound or coefficient passed through those copies is invariant.
+        // The caller rejects duplicate definitions and intermediate rebindings.
+        let mut originals = VregTable::new(function.virtual_registers.len());
+        for instruction in body.clone() {
+            if let (Kind::CopyI64, [source, destination]) =
+                (instruction.kind, instruction.operands.as_slice())
+            {
+                let original = originals
+                    .get(&source.virtual_register)
+                    .copied()
+                    .unwrap_or(source.virtual_register);
+                originals.insert(destination.virtual_register, original);
+            }
+        }
         let mut carried = successor
             .bindings
             .iter()
@@ -34,7 +123,12 @@ impl Recurrence {
                 SelectedValueTransport::Registers {
                     parameter,
                     argument,
-                } if parameter != index && parameter != argument => Some((parameter, argument)),
+                } if parameter != index
+                    && parameter != argument
+                    && originals.get(&argument) != Some(&parameter) =>
+                {
+                    Some((parameter, argument))
+                }
                 _ => None,
             });
         let (accumulator, mut result) = carried.next()?;
@@ -51,9 +145,6 @@ impl Recurrence {
             IntegerSign::Signed => Kind::SignExtendI32,
             IntegerSign::Unsigned => Kind::ZeroExtendU32,
         };
-        let body = blocks
-            .iter()
-            .flat_map(|block| &function.blocks[block.0 as usize].instructions);
         let mut normalized = false;
         let mut recurrence = None;
         for instruction in body.rev() {
@@ -109,6 +200,7 @@ impl Recurrence {
         root: usize,
         constraints: &SelectedSelectionConstraints,
         header: &SelectedBlock,
+        reloads: usize,
     ) -> Option<(usize, Reduction)> {
         let keys = &constraints.keys;
         keys.packed_materialize_zero?;
@@ -116,15 +208,13 @@ impl Recurrence {
         keys.packed_reduce_int_reg?;
         // A materialized bound lives in the original scalar header. The
         // packed path skips it, so it cannot supply a seed or load base.
-        for defined in header
-            .instructions
-            .iter()
-            .flat_map(SelectedInstruction::vreg_defs)
-        {
-            if defined == self.accumulator || dag.iter().any(|node| {
-                matches!(node, VecDagNode::Load { base, .. } if base.root_vreg() == defined)
-            }) {
-                return None;
+        for (position, instruction) in header.instructions.iter().enumerate() {
+            for defined in instruction.vreg_defs() {
+                if defined == self.accumulator || (position >= reloads && dag.iter().any(|node| {
+                    matches!(node, VecDagNode::Load { base, .. } if base.root_vreg() == defined)
+                })) {
+                    return None;
+                }
             }
         }
         // Turn the terminal multiply into MLA. Both the indexed cleanup
@@ -154,6 +244,7 @@ impl Recurrence {
         Some((
             input,
             Reduction {
+                reloads,
                 accumulator: self.accumulator,
                 normalize: self.normalize,
                 multiplier,
@@ -164,6 +255,7 @@ impl Recurrence {
 
 #[derive(Clone, Copy)]
 pub(super) struct Reduction {
+    pub(super) reloads: usize,
     pub(super) accumulator: VirtualRegisterId,
     pub(super) normalize: Kind,
     pub(super) multiplier: Option<usize>,

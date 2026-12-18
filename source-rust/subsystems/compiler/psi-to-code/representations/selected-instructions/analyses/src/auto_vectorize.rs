@@ -941,8 +941,9 @@ pub fn vectorize_scalar_loops(
 /// greater-than branch reverses the two registers, never an immediate.
 fn match_header_branch(
     block: &SelectedBlock,
+    reloads: usize,
 ) -> Option<(VirtualRegisterId, LoopLimit, &SelectedSuccessor)> {
-    let (compare, setup) = block.instructions.split_last()?;
+    let (compare, setup) = block.instructions.get(reloads..)?.split_last()?;
     let (body, reversed) = match &block.terminator {
         SelectedTerminator::ConditionalBranchU64LessThan { when_less, .. }
         | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { when_less, .. } => {
@@ -1256,7 +1257,9 @@ fn analyze_loop_at_header(
         }
         _ => return Err("header_not_source"),
     };
-    let (iv, limit, body_edge) = match_header_branch(header).ok_or("no_header_branch")?;
+    let bases = reduction::ForwardedBases::parse(header).ok_or("invalid_base_reload")?;
+    let reloads = bases.instruction_count();
+    let (iv, limit, body_edge) = match_header_branch(header, reloads).ok_or("no_header_branch")?;
     if limit == LoopLimit::Register(iv) {
         return Err("iv_eq_limit");
     }
@@ -1411,6 +1414,9 @@ fn analyze_loop_at_header(
         return Err("no_load");
     }
     let recurrence = if has_unit_stride_store {
+        if reloads != 0 {
+            return Err("store_with_base_reload");
+        }
         None
     } else {
         if !matches!(pass, LoopPass::Selection { has_neon: true, .. })
@@ -1435,13 +1441,12 @@ fn analyze_loop_at_header(
     // The scalar alias and constant tables describe a single definition.
     // Reject new broadcasts when a second write or edge transfer could make
     // those facts stale. The induction backedge is checked separately below.
-    let rebinds = |edge: &SelectedSuccessor| {
-        edge.structural_case.is_some()
+    let rebinds =
+        |edge: &SelectedSuccessor| {
+            edge.structural_case.is_some()
             || (promoted && !edge.structural_bindings.is_empty())
             || (recurrence.is_some()
-                && edge.structural_bindings.iter().any(|binding| {
-                    binding.transport != selected_instructions::SelectedStructuralTransport::Unused
-                }))
+                && edge.structural_bindings.iter().any(|binding| !bases.preserves(binding)))
             || (edge.block != header.id && edge.bindings.iter().any(|binding| {
                 matches!(
                     binding.transport,
@@ -1449,7 +1454,7 @@ fn analyze_loop_at_header(
                         if parameter != argument
                 )
             }))
-    };
+        };
     let mut stable_inputs = !rebinds(body_edge);
     for &bid in loop_blocks {
         let blk = cfg_index.block(function, bid).ok_or("missing_loop_block")?;
@@ -1461,7 +1466,7 @@ fn analyze_loop_at_header(
                 // A folded compare/select or rescale must not hide a write
                 // to the scalar induction variable. Only the explicit unit
                 // increment and its checked backedge copy may define it.
-                if promoted
+                if (promoted || recurrence.is_some())
                     && def == iv
                     && !matches!(
                         inst.kind,
@@ -1502,6 +1507,13 @@ fn analyze_loop_at_header(
 
     if recurrence.is_some() && !stable_inputs {
         return Err("unstable_reduction_input");
+    }
+    if header.instructions[..reloads]
+        .iter()
+        .flat_map(SelectedInstruction::vreg_defs)
+        .any(|register| loop_defs.contains(&register))
+    {
+        return Err("overwritten_base_reload");
     }
     let broadcast_class = broadcast_class.filter(|_| stable_inputs);
 
@@ -1897,6 +1909,15 @@ fn analyze_loop_at_header(
                     {
                         slot_ptr_vregs
                             .insert(inst.operands[0].virtual_register, (local, byte_offset));
+                    }
+                    SelectedInstructionKind::Store64 {
+                        slot: FrameStorageSlotId::Local(local),
+                        byte_offset: 0,
+                    } if recurrence.is_some()
+                        && inst
+                            .operands
+                            .first()
+                            .is_some_and(|value| bases.forwards(local, value.virtual_register)) => {
                     }
                     SelectedInstructionKind::Store64 {
                         slot: FrameStorageSlotId::Local(local),
@@ -2503,10 +2524,10 @@ fn analyze_loop_at_header(
                 } else {
                     return Err("backedge_iv_mismatch");
                 }
-            } else if parameter != argument
-                && recurrence.is_none_or(|sum| parameter != sum.accumulator)
-            {
+            } else if parameter != argument && recurrence.is_none() {
                 return Err("extra_loop_carried_param");
+            } else if recurrence.is_some() && loop_defs.contains(&parameter) {
+                return Err("redefined_reduction_parameter");
             }
         }
     }
@@ -2551,6 +2572,7 @@ fn analyze_loop_at_header(
                 reduction_root.ok_or("no_sum")?,
                 constraints,
                 header,
+                reloads,
             )
             .ok_or("unsupported_reduction")?;
         return Ok(candidate(
@@ -2895,7 +2917,15 @@ fn transform_loop(
     let header_mut = function
         .block_mut(lp.header_block)
         .ok_or(VectorizationError::MalformedLoop)?;
-    let orig_header_insts = std::mem::replace(&mut header_mut.instructions, header_instructions);
+    let orig_header_insts = if let LoopOutput::Reduce(sum) = lp.output
+        && sum.reloads != 0
+    {
+        let scalar_test = header_mut.instructions.split_off(sum.reloads);
+        header_mut.instructions.extend(header_instructions);
+        scalar_test
+    } else {
+        std::mem::replace(&mut header_mut.instructions, header_instructions)
+    };
     let orig_header_term = std::mem::replace(&mut header_mut.terminator, new_header_term);
     let op_origin = SelectedBlockOrigin::Operation {
         source: lp.header_src_block,

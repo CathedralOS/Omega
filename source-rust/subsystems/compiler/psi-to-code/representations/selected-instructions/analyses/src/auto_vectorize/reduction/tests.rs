@@ -136,6 +136,12 @@ impl Fixture {
             &[accumulator, contribution],
         );
         let normalized = emit(normalize, keys.copy_i64, &[sum]);
+        // Selection snapshots even a loop-invariant coefficient on the edge,
+        // then copies the snapshot again into the actual backedge argument.
+        let forwarded = factor.map(|coefficient| {
+            let snapshot = emit(Kind::CopyI64, keys.copy_i64, &[coefficient]);
+            emit(Kind::CopyI64, keys.copy_i64, &[snapshot])
+        });
         let output = emit(Kind::CopyI64, keys.copy_i64, &[normalized]);
         function.virtual_registers[output.0 as usize].origin =
             VirtualRegisterOrigin::InstructionResult {
@@ -147,6 +153,19 @@ impl Fixture {
         let SelectedTerminator::Jump { successor, .. } = &mut function.blocks[1].terminator else {
             unreachable!()
         };
+        if let (Some(coefficient), Some(forwarded)) = (factor, forwarded) {
+            successor.bindings.push(SelectedValueBinding {
+                semantic: ValueBinding {
+                    parameter: ValueId::new(6).unwrap(),
+                    argument: ValueId::new(7).unwrap(),
+                    scalar_type: word,
+                },
+                transport: SelectedValueTransport::Registers {
+                    parameter: coefficient,
+                    argument: forwarded,
+                },
+            });
+        }
         successor.bindings.push(SelectedValueBinding {
             semantic: ValueBinding {
                 parameter,
@@ -203,6 +222,7 @@ fn independent_accumulators_fold_once_before_the_original_scalar_tail() {
         (Term::Load, IntegerSign::Unsigned, Some(4), 1),
         (Term::Product, IntegerSign::Signed, Some(9), 2),
         (Term::Scaled, IntegerSign::Unsigned, Some(256), 4),
+        (Term::Scaled, IntegerSign::Signed, None, 4),
         (Term::Product, IntegerSign::Unsigned, None, 4),
         (Term::Load, IntegerSign::Signed, None, 4),
     ] {
@@ -300,6 +320,103 @@ fn independent_accumulators_fold_once_before_the_original_scalar_tail() {
 }
 
 #[test]
+fn only_the_same_borrowed_pointer_may_return_to_its_header_slot() {
+    for changes_base in [false, true] {
+        let mut fixture = Fixture::new(Term::Product, IntegerSign::Signed, None);
+        let function = &mut fixture.function;
+        let keys = &fixture.constraints.keys;
+        let local = LocalStorageSlotId::StructuralBlockParameter {
+            block: semantic_vocabulary::BlockId::new(1).unwrap(),
+            place: PlaceId::new(2).unwrap(),
+        };
+        function
+            .local_storage_slots
+            .push(selected_instructions::SelectedLocalStorageSlot {
+                id: local,
+                byte_size: 8,
+                alignment: 8,
+            });
+        let slot = FrameStorageSlotId::Local(local);
+        let provenance = function.blocks[0].instructions[0].provenance.clone();
+        let source = function.virtual_registers[1].clone();
+        let mut scratch = |instruction, operand| {
+            push_vreg(
+                function,
+                source.class,
+                source.scalar_type,
+                SelectedInstructionId(instruction),
+                operand,
+            )
+            .unwrap()
+        };
+        let address = scratch(101, 0);
+        let pointer = scratch(102, 1);
+        let temporary = scratch(103, 1);
+        let make = |instruction, kind, key, operands: &[VirtualRegisterId]| {
+            build_inst(
+                SelectedInstructionId(instruction),
+                kind,
+                key,
+                operands,
+                &fixture.catalog,
+                provenance.clone(),
+            )
+            .unwrap()
+        };
+        let reloads = [
+            make(
+                101,
+                Kind::FrameAddress {
+                    slot,
+                    byte_offset: 0,
+                },
+                keys.frame_address.unwrap(),
+                &[address],
+            ),
+            make(
+                102,
+                Kind::Load64 { byte_offset: 0 },
+                keys.load64.unwrap(),
+                &[address, pointer],
+            ),
+        ];
+        function.blocks[0].instructions.splice(..0, reloads.clone());
+        let body = &mut function.blocks[1].instructions;
+        for operand in body.iter_mut().flat_map(|row| &mut row.operands) {
+            if operand.virtual_register == source.id {
+                operand.virtual_register = pointer;
+            }
+        }
+        let returned = if changes_base {
+            VirtualRegisterId(2)
+        } else {
+            pointer
+        };
+        body.push(make(
+            103,
+            Kind::Store64 {
+                slot,
+                byte_offset: 0,
+            },
+            keys.store64.unwrap(),
+            &[returned, temporary],
+        ));
+        let original = function.clone();
+        let selected = fixture.select(true);
+        if changes_base {
+            assert_eq!(selected, original);
+        } else {
+            assert_eq!(selected.blocks[0].instructions[..2], reloads);
+            assert!(
+                selected
+                    .instructions()
+                    .any(|row| matches!(row.kind, Kind::PackedReduceIntReg { .. }))
+            );
+        }
+    }
+}
+
+#[test]
 fn rejects_unsupported_or_dependent_reductions_without_changing_the_loop() {
     let reject = |neon, mutate: fn(&mut Fixture)| {
         // Substituting the seed for a live-in coefficient leaves no unused
@@ -310,6 +427,26 @@ fn rejects_unsupported_or_dependent_reductions_without_changing_the_loop() {
         assert_eq!(fixture.select(neon), original);
     };
     reject(false, |_| {});
+    reject(true, |fixture| {
+        use selected_instructions::{
+            SelectedBoundarySettlement, SelectedBoundarySettlementPayload,
+        };
+        fixture
+            .function
+            .boundary_settlements
+            .push(SelectedBoundarySettlement {
+                block: SelectedBlockId(1),
+                instruction_index: 1,
+                settlement: SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                    edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                    execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                        target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                    ),
+                    boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                    source: ValueId::new(1).unwrap(),
+                },
+            });
+    });
     reject(true, |fixture| {
         fixture.constraints.keys.packed_reduce_int_reg = None
     });
@@ -356,7 +493,7 @@ fn rejects_unsupported_or_dependent_reductions_without_changing_the_loop() {
             unreachable!()
         };
         let SelectedValueTransport::Registers { argument, .. } =
-            &mut successor.bindings[1].transport
+            &mut successor.bindings[2].transport
         else {
             unreachable!()
         };
@@ -364,23 +501,20 @@ fn rejects_unsupported_or_dependent_reductions_without_changing_the_loop() {
     });
     reject(true, |fixture| {
         let body = &mut fixture.function.blocks[1];
-        let factor = body
-            .instructions
-            .iter()
-            .find(|row| row.kind == Kind::WrappingMultiplyI64)
-            .unwrap()
-            .operands[1]
-            .virtual_register;
         let SelectedTerminator::Jump { successor, .. } = &mut body.terminator else {
             unreachable!()
         };
-        let mut changing_factor = successor.bindings[1].clone();
-        changing_factor.semantic.parameter = ValueId::new(6).unwrap();
-        let SelectedValueTransport::Registers { parameter, .. } = &mut changing_factor.transport
+        let SelectedValueTransport::Registers {
+            argument: new_sum, ..
+        } = successor.bindings[2].transport
         else {
             unreachable!()
         };
-        *parameter = factor;
-        successor.bindings.push(changing_factor);
+        let SelectedValueTransport::Registers { argument, .. } =
+            &mut successor.bindings[1].transport
+        else {
+            unreachable!()
+        };
+        *argument = new_sum;
     });
 }
