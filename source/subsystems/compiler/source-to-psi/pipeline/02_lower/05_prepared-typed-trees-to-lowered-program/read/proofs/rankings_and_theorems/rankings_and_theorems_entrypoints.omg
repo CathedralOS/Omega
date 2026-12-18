@@ -61,6 +61,22 @@ public machine validate_theorem_contract_header(
     |thm|::validate_theorem_contract_header(hdr)
 }
 
+public machine resolve_stored_theorem_into(
+    bindings: @[|thm|::StoredBinding],
+    exprs: @[|thm|::StoredExpr],
+    fields: @[|thm|::StoredField],
+    root_symbol: u64,
+    member_atom: u64,
+    visited: @mutable [u64],
+    member_stack: @mutable [u64],
+    seen_exprs: @mutable [bool]
+) -> |thm|::TheoremSourceResult
+    requires visited.length > 0u64
+    requires member_stack.length > 0u64
+{
+    |thm|::resolve_stored_theorem_into(bindings, exprs, fields, root_symbol, member_atom, visited, member_stack, seen_exprs)
+}
+
 public machine resolve_stored_theorem(
     bindings: @[|thm|::StoredBinding],
     exprs: @[|thm|::StoredExpr],
@@ -93,6 +109,48 @@ public machine flatten_theorem_inputs(
     requires param_shapes.length <= out_subjects.length
 {
     |thm|::flatten_theorem_inputs(param_shapes, param_types, out_subjects)
+}
+
+public machine flatten_record_subject_into(
+    records: @[|thm|::FlatRecordDesc],
+    fields: @[|thm|::FlatFieldDesc],
+    invariants: @[u64],
+    root_rec_idx: u64,
+    frame_rec: @mutable [u64],
+    frame_next_field: @mutable [u64],
+    frame_inv_done: @mutable [bool],
+    prefix: @mutable [u64],
+    path_arena: @mutable [u64],
+    out_leaves: @mutable [|thm|::FlattenedLeaf],
+    out_invariants: @mutable [|thm|::FlattenedInvariant],
+    w_rec: @mutable [u64],
+    w_off: @mutable [u64],
+    w_acc: @mutable [u64],
+    work: @mutable [u64],
+    state: @mutable [u64]
+) -> |thm|::FlattenRecordResult
+    requires frame_rec.length > 0u64
+    requires frame_rec.length == frame_next_field.length
+    requires frame_rec.length == frame_inv_done.length
+{
+    |thm|::flatten_record_subject_into(
+        records,
+        fields,
+        invariants,
+        root_rec_idx,
+        frame_rec,
+        frame_next_field,
+        frame_inv_done,
+        prefix,
+        path_arena,
+        out_leaves,
+        out_invariants,
+        w_rec,
+        w_off,
+        w_acc,
+        work,
+        state
+    )
 }
 
 public machine flatten_record_subject(

@@ -385,9 +385,8 @@ machine resolve_stored_loop(
 ) -> TheoremSourceResult
     requires visited_len <= visited.length
     requires msp <= member_stack.length
-    requires seen_exprs.length >= 128u64
-    requires rem_visited <= 1024u64
-    requires rem_exprs <= 128u64
+    requires rem_visited <= MAX_THEOREM_NODES
+    requires rem_exprs <= MAX_THEOREM_NODES
     terminates by rem_visited + rem_exprs
 {
     match cur_is_sym {
@@ -429,7 +428,7 @@ machine resolve_stored_loop(
                 }
             },
         false ->
-            match cur_id < exprs.length && cur_id < 128u64 {
+            match cur_id < exprs.length && cur_id < seen_exprs.length {
                 false -> thm_err(THM_FOREIGN),
                 true ->
                     match seen_exprs[cur_id] || rem_exprs == 0u64 {
@@ -539,6 +538,52 @@ machine resolve_stored_loop(
     }
 }
 
+public const MAX_THEOREM_NODES: u64 = 1048576u64;
+
+machine zero_seen_exprs_loop(
+    seen_exprs: @mutable [bool],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= seen_exprs.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> {},
+        true -> {
+            seen_exprs[idx] = false;
+            zero_seen_exprs_loop(seen_exprs, limit, idx + 1u64)
+        }
+    }
+}
+
+public machine resolve_stored_theorem_into(
+    bindings: @[StoredBinding],
+    exprs: @[StoredExpr],
+    fields: @[StoredField],
+    root_symbol: u64,
+    member_atom: u64,
+    visited: @mutable [u64],
+    member_stack: @mutable [u64],
+    seen_exprs: @mutable [bool]
+) -> TheoremSourceResult
+    requires visited.length > 0u64
+    requires member_stack.length > 0u64
+{
+    match exprs.length > seen_exprs.length || exprs.length > MAX_THEOREM_NODES {
+        true -> thm_err(THM_FOREIGN),
+        false -> {
+            zero_seen_exprs_loop(seen_exprs, exprs.length, 0u64);
+            let init_vis: u64 = match visited.length <= MAX_THEOREM_NODES {
+                true -> visited.length,
+                false -> MAX_THEOREM_NODES
+            };
+            member_stack[0u64] = member_atom;
+            resolve_stored_loop(bindings, exprs, fields, true, root_symbol, visited, 0u64, member_stack, 1u64, seen_exprs, init_vis, exprs.length)
+        }
+    }
+}
+
 public machine resolve_stored_theorem(
     bindings: @[StoredBinding],
     exprs: @[StoredExpr],
@@ -560,6 +605,7 @@ public machine resolve_stored_theorem(
         true -> exprs.length,
         false -> 128u64
     };
+    zero_seen_exprs_loop(@mutable seen_exprs[..], init_exprs, 0u64);
     member_stack[0u64] = member_atom;
     resolve_stored_loop(bindings, exprs, fields, true, root_symbol, visited, 0u64, member_stack, 1u64, @mutable seen_exprs[..], init_vis, init_exprs)
 }
@@ -787,8 +833,8 @@ machine scan_record_fields_work(
     work: @[u64],
     state: @[u64]
 ) -> RecordWorkScan
-    requires work.length >= 64u64
-    requires state.length >= 64u64
+    requires records.length <= work.length
+    requires records.length <= state.length
     requires f_off <= rec.fields_len
     requires acc <= 1000000000u64
     terminates by rec.fields_len - f_off
@@ -813,7 +859,7 @@ machine scan_record_fields_work(
                             },
                         true -> {
                             let child: u64 = f.scalar_or_type_id;
-                            match child < records.length && child < 64u64 {
+                            match child < records.length {
                                 false ->
                                     match acc + 1u64 <= 1000000000u64 {
                                         true -> scan_record_fields_work(records, fields, rec, f_off + 1u64, acc + 1u64, work, state),
@@ -851,72 +897,77 @@ machine compute_record_work_loop(
     w_sp: u64,
     work: @mutable [u64],
     state: @mutable [u64],
-    rem_unvisited: u64
+    step_budget: u64
 ) -> bool
-    requires w_rec.length >= 64u64
-    requires w_off.length >= 64u64
-    requires w_acc.length >= 64u64
-    requires work.length >= 64u64
-    requires state.length >= 64u64
-    requires w_sp <= 64u64
-    requires rem_unvisited <= 64u64
-    terminates by 65u64 * rem_unvisited + w_sp
+    requires records.length <= MAX_THEOREM_NODES
+    requires records.length <= w_rec.length
+    requires records.length <= w_off.length
+    requires records.length <= w_acc.length
+    requires records.length <= work.length
+    requires records.length <= state.length
+    requires w_sp <= records.length
+    terminates by step_budget
 {
     match w_sp == 0u64 {
         true -> true,
-        false -> {
-            let top: u64 = w_sp - 1u64;
-            let rec_idx: u64 = w_rec[top];
-            match rec_idx < records.length && rec_idx < 64u64 {
-                false -> false,
-                true -> {
-                    let rec: FlatRecordDesc = records[rec_idx];
-                    match rec.shape != SHAPE_RECORD {
+        false ->
+            match step_budget == 0u64 {
+                true -> false,
+                false -> {
+                    let top: u64 = w_sp - 1u64;
+                    let rec_idx: u64 = w_rec[top];
+                    match rec_idx < records.length {
+                        false -> false,
                         true -> {
-                            work[rec_idx] = 1u64;
-                            state [rec_idx] = 2u64;
-                            compute_record_work_loop(records, fields, w_rec, w_off, w_acc, top, work, state, rem_unvisited)
-                        },
-                        false -> {
-                            let cur_off: u64 = w_off[top];
-                            let cur_acc: u64 = w_acc[top];
-                            match cur_off <= rec.fields_len && cur_acc <= 1000000000u64 {
-                                false -> false,
+                            let rec: FlatRecordDesc = records[rec_idx];
+                            match rec.shape != SHAPE_RECORD {
                                 true -> {
-                                    let sc: RecordWorkScan = scan_record_fields_work(records, fields, rec, cur_off, cur_acc, @work[..], @state [..]);
-                                    match sc.kind == 2u64 {
-                                        true -> false,
-                                        false ->
-                                            match sc.kind == 1u64 {
-                                                true ->
-                                                    match w_sp < 64u64 && rem_unvisited > 0u64 && sc.child_rec < 64u64 {
-                                                        false -> false,
-                                                        true -> {
-                                                            w_off[top] = sc.next_off;
-                                                            w_acc[top] = sc.acc;
-                                                            state [sc.child_rec] = 1u64;
-                                                            w_rec[w_sp] = sc.child_rec;
-                                                            w_off[w_sp] = 0u64;
-                                                            w_acc[w_sp] = 2u64;
-                                                            compute_record_work_loop(
-                                                                records,
-                                                                fields,
-                                                                w_rec,
-                                                                w_off,
-                                                                w_acc,
-                                                                w_sp + 1u64,
-                                                                work,
-                                                                state,
-                                                                rem_unvisited - 1u64
-                                                            )
+                                    work[rec_idx] = 1u64;
+                                    state [rec_idx] = 2u64;
+                                    compute_record_work_loop(records, fields, w_rec, w_off, w_acc, top, work, state, step_budget - 1u64)
+                                },
+                                false -> {
+                                    let cur_off: u64 = w_off[top];
+                                    let cur_acc: u64 = w_acc[top];
+                                    match cur_off <= rec.fields_len && cur_acc <= 1000000000u64 {
+                                        false -> false,
+                                        true -> {
+                                            let sc: RecordWorkScan = scan_record_fields_work(records, fields, rec, cur_off, cur_acc, @work[..], @state [..]);
+                                            match sc.kind == 2u64 {
+                                                true -> false,
+                                                false ->
+                                                    match sc.kind == 1u64 {
+                                                        true ->
+                                                            match w_sp < records.length && sc.child_rec < records.length {
+                                                                false -> false,
+                                                                true -> {
+                                                                    w_off[top] = sc.next_off;
+                                                                    w_acc[top] = sc.acc;
+                                                                    state [sc.child_rec] = 1u64;
+                                                                    w_rec[w_sp] = sc.child_rec;
+                                                                    w_off[w_sp] = 0u64;
+                                                                    w_acc[w_sp] = 2u64;
+                                                                    compute_record_work_loop(
+                                                                        records,
+                                                                        fields,
+                                                                        w_rec,
+                                                                        w_off,
+                                                                        w_acc,
+                                                                        w_sp + 1u64,
+                                                                        work,
+                                                                        state,
+                                                                        step_budget - 1u64
+                                                                    )
+                                                                }
+                                                            },
+                                                        false -> {
+                                                            work[rec_idx] = sc.acc;
+                                                            state [rec_idx] = 2u64;
+                                                            compute_record_work_loop(records, fields, w_rec, w_off, w_acc, top, work, state, step_budget - 1u64)
                                                         }
-                                                    },
-                                                false -> {
-                                                    work[rec_idx] = sc.acc;
-                                                    state [rec_idx] = 2u64;
-                                                    compute_record_work_loop(records, fields, w_rec, w_off, w_acc, top, work, state, rem_unvisited)
-                                                }
+                                                    }
                                             }
+                                        }
                                     }
                                 }
                             }
@@ -924,7 +975,6 @@ machine compute_record_work_loop(
                     }
                 }
             }
-        }
     }
 }
 
@@ -1188,7 +1238,26 @@ machine flatten_record_loop(
     }
 }
 
-public machine flatten_record_subject(
+machine zero_record_work_scratch_loop(
+    work: @mutable [u64],
+    state: @mutable [u64],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= work.length && limit <= state.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> {},
+        true -> {
+            work[idx] = 0u64;
+            state [idx] = 0u64;
+            zero_record_work_scratch_loop(work, state, limit, idx + 1u64)
+        }
+    }
+}
+
+public machine flatten_record_subject_into(
     records: @[FlatRecordDesc],
     fields: @[FlatFieldDesc],
     invariants: @[u64],
@@ -1199,13 +1268,19 @@ public machine flatten_record_subject(
     prefix: @mutable [u64],
     path_arena: @mutable [u64],
     out_leaves: @mutable [FlattenedLeaf],
-    out_invariants: @mutable [FlattenedInvariant]
+    out_invariants: @mutable [FlattenedInvariant],
+    w_rec: @mutable [u64],
+    w_off: @mutable [u64],
+    w_acc: @mutable [u64],
+    work: @mutable [u64],
+    state: @mutable [u64]
 ) -> FlattenRecordResult
     requires frame_rec.length > 0u64
     requires frame_rec.length == frame_next_field.length
     requires frame_rec.length == frame_inv_done.length
 {
-    match root_rec_idx < records.length && root_rec_idx < 64u64 {
+    let n: u64 = records.length;
+    match root_rec_idx < n && n <= MAX_THEOREM_NODES && n <= w_rec.length && n <= w_off.length && n <= w_acc.length && n <= work.length && n <= state.length {
         false -> FlattenRecordResult {
                 status: THM_FOREIGN,
                 leaf_count: 0u64,
@@ -1213,30 +1288,13 @@ public machine flatten_record_subject(
                 path_arena_len: 0u64
             },
         true -> {
-            mutable w_rec: [u64; 64];
-            mutable w_off: [u64; 64];
-            mutable w_acc: [u64; 64];
-            mutable work: [u64; 64];
-            mutable state: [u64; 64];
-            let init_rem: u64 = match records.length <= 64u64 {
-                true -> records.length - 1u64,
-                false -> 63u64
-            };
+            zero_record_work_scratch_loop(work, state, n, 0u64);
             state [root_rec_idx] = 1u64;
             w_rec[0u64] = root_rec_idx;
             w_off[0u64] = 0u64;
             w_acc[0u64] = 2u64;
-            let acyclic: bool = compute_record_work_loop(
-                records,
-                fields,
-                @mutable w_rec[..],
-                @mutable w_off[..],
-                @mutable w_acc[..],
-                1u64,
-                @mutable work[..],
-                @mutable state [..],
-                init_rem
-            );
+            let step_budget: u64 = n * 2u64 + 1u64;
+            let acyclic: bool = compute_record_work_loop(records, fields, w_rec, w_off, w_acc, 1u64, work, state, step_budget);
             match acyclic {
                 false -> FlattenRecordResult {
                         status: THM_FOREIGN,
@@ -1272,6 +1330,48 @@ public machine flatten_record_subject(
     }
 }
 
+public machine flatten_record_subject(
+    records: @[FlatRecordDesc],
+    fields: @[FlatFieldDesc],
+    invariants: @[u64],
+    root_rec_idx: u64,
+    frame_rec: @mutable [u64],
+    frame_next_field: @mutable [u64],
+    frame_inv_done: @mutable [bool],
+    prefix: @mutable [u64],
+    path_arena: @mutable [u64],
+    out_leaves: @mutable [FlattenedLeaf],
+    out_invariants: @mutable [FlattenedInvariant]
+) -> FlattenRecordResult
+    requires frame_rec.length > 0u64
+    requires frame_rec.length == frame_next_field.length
+    requires frame_rec.length == frame_inv_done.length
+{
+    mutable w_rec: [u64; 64];
+    mutable w_off: [u64; 64];
+    mutable w_acc: [u64; 64];
+    mutable work: [u64; 64];
+    mutable state: [u64; 64];
+    flatten_record_subject_into(
+        records,
+        fields,
+        invariants,
+        root_rec_idx,
+        frame_rec,
+        frame_next_field,
+        frame_inv_done,
+        prefix,
+        path_arena,
+        out_leaves,
+        out_invariants,
+        @mutable w_rec[..],
+        @mutable w_off[..],
+        @mutable w_acc[..],
+        @mutable work[..],
+        @mutable state [..]
+    )
+}
+
 // Peels dependent evidence arrows `(x: T) -> P(x) -> codomain` by handle index
 // without cloning `MathTypeNode` records.
 machine peel_arrows_loop(
@@ -1281,15 +1381,17 @@ machine peel_arrows_loop(
     structural_count: u64,
     premise_count: u64,
     out_premises: @mutable [u64],
-    step: u64
+    step: u64,
+    max_steps: u64
 ) -> EvidencePeelResult
     requires premise_count <= out_premises.length
-    requires step <= 64u64
+    requires max_steps <= MAX_THEOREM_NODES
+    requires step <= max_steps
     requires scalar_count <= step
     requires structural_count <= step
-    terminates by 64u64 - step
+    terminates by max_steps - step
 {
-    match step == 64u64 || current >= nodes.length {
+    match step == max_steps || current >= nodes.length {
         true ->
             EvidencePeelResult {
                 status: THM_OK,
@@ -1332,7 +1434,8 @@ machine peel_arrows_loop(
                                                 structural_count,
                                                 premise_count,
                                                 out_premises,
-                                                step + 1u64
+                                                step + 1u64,
+                                                max_steps
                                             ),
                                         false ->
                                             match dom.ordinary_shape == SHAPE_RECORD || dom.ordinary_shape == SHAPE_SUM {
@@ -1344,7 +1447,8 @@ machine peel_arrows_loop(
                                                         structural_count + 1u64,
                                                         premise_count,
                                                         out_premises,
-                                                        step + 1u64
+                                                        step + 1u64,
+                                                        max_steps
                                                     ),
                                                 false ->
                                                     EvidencePeelResult {
@@ -1377,7 +1481,8 @@ machine peel_arrows_loop(
                                                         structural_count,
                                                         premise_count + 1u64,
                                                         out_premises,
-                                                        step + 1u64
+                                                        step + 1u64,
+                                                        max_steps
                                                     )
                                                 }
                                             },
@@ -1403,7 +1508,16 @@ public machine peel_evidence_field_arrows(
     root: u64,
     out_premises: @mutable [u64]
 ) -> EvidencePeelResult {
-    peel_arrows_loop(nodes, root, 0u64, 0u64, 0u64, out_premises, 0u64)
+    match nodes.length <= MAX_THEOREM_NODES {
+        false -> EvidencePeelResult {
+                status: THM_FOREIGN,
+                scalar_count: 0u64,
+                structural_count: 0u64,
+                premise_count: 0u64,
+                codomain_node: root
+            },
+        true -> peel_arrows_loop(nodes, root, 0u64, 0u64, 0u64, out_premises, 0u64, nodes.length)
+    }
 }
 
 // Reused-buffer hex carrier identity encoding: writes lowercase hex nibble
