@@ -29,9 +29,9 @@ use {native_borrows}/native_borrows.omg;
 use {psi_semantics_returned_addresses}/returned_addresses.omg;
 use {psi_semantics_shared_mutation}/inline_carriers.omg;
 use {psi_semantics_shared_mutation}/shared_mutation.omg;
-use affine_verifier.omg;
-use lock_order_verifier.omg;
-use sync_and_borrows_verifier.omg;
+use pillars/affine_verifier.omg;
+use pillars/lock_order_verifier.omg;
+use pillars/sync_and_borrows_verifier.omg;
 
 public machine init_module_affine_input(
     machine_count: u64,
