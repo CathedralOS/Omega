@@ -10,9 +10,22 @@ use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {system}/time_host.omg as time_host;
 
 machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "bench_runtime_simd" };
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedScalarCleanup);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedStoredLoadForwarding);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAddressOffsetFold);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::LoopInvariantScalarMotion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetInstructionFusion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::PostAllocPeephole);
+    builder.product = BuildProduct::Application { name: "bench_runtime_simd" };
     builder.cpu_features.windows_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
         feature: |x86|::Feature::Avx2,
         policy: CpuFeaturePolicy::Guaranteed

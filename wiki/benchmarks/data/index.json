@@ -12,7 +12,7 @@
           "id": "apple-m4-10c-16g",
           "label": "Apple M4 (10c · 16 GiB)",
           "file": "macos_arm64--apple-m4-10c-16g.json",
-          "nativeFile": "native/macos_arm64--apple-m4-10c-16g--2fd7aa66055.json"
+          "nativeFile": "native/macos_arm64--apple-m4-10c-16g--2fd7aa66055-15-passes.json"
         }
       ]
     },
