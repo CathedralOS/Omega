@@ -1351,3 +1351,111 @@ public machine test_slot_sharing_euler_nlogn_canonical_index_above_64_slots()
     require_true(renames_out[74u64].from_slot_id == 1154u32 && renames_out[74u64].to_slot_id == 1074u32);
     require_true(renames_out[75u64].from_slot_id == 1157u32 && renames_out[75u64].to_slot_id == 1000u32);
 }
+
+public machine test_two_tier_roots_worklist_1100_slots_above_1024()
+    satisfies SharedParametersTests::run
+    crashes? Trap
+{
+    // 1,100 slots (> legacy 1,024 cap):
+    // - 0..549: Pass 1 invariant chain seeded by invariant root 77 at slot 0.
+    // - 550..1098: Pass 2 anchor chain seeded by opaque edge at slot 550.
+    // - 1099: conflict slot taking edges from both 549 (invariant 77) and 1098 (anchor 550) -> BOTTOM.
+    mutable slots: [|sp|::SlotDescriptor; 1100];
+    mutable edge_pool: [|sp|::SlotEdge; 1101];
+    init_1100_root_chains(@mutable slots[..], @mutable edge_pool[..], 0u64);
+    slots[1099u64] = |sp|::SlotDescriptor {
+        unwritten: true,
+        has_case_dispatch: false,
+        has_opaque_edge: false,
+        edge_start: 1099u32,
+        edge_count: 2u32
+    };
+    edge_pool[1099u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 549u32 };
+    edge_pool[1100u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 1098u32 };
+
+    mutable pass1_out: [|sp|::RootLatticeValue; 1100];
+    mutable pass2_out: [|sp|::RootLatticeValue; 1100];
+    mutable is_anchor: [bool; 1100];
+    mutable consumer_counts: [u64; 1100];
+    mutable consumer_offsets: [u64; 1101];
+    mutable consumer_targets: [u64; 1101];
+    mutable worklist: [u64; 4400];
+    mutable in_worklist: [bool; 1100];
+
+    |ep|::shared_params_solve_two_tier_roots_worklist(
+        @slots[..],
+        @edge_pool[..],
+        @mutable pass1_out[..],
+        @mutable pass2_out[..],
+        @mutable is_anchor[..],
+        @mutable consumer_counts[..],
+        @mutable consumer_offsets[..],
+        @mutable consumer_targets[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+
+    require_true(pass1_out[0u64].tag == |sp|::LATTICE_INVARIANT && pass1_out[0u64].root_id == 77u32);
+    require_true(pass1_out[549u64].tag == |sp|::LATTICE_INVARIANT && pass1_out[549u64].root_id == 77u32);
+    require_true(pass2_out[549u64].tag == |sp|::LATTICE_INVARIANT && pass2_out[549u64].root_id == 77u32);
+
+    require_true(pass1_out[550u64].tag == |sp|::LATTICE_BOTTOM && is_anchor[550u64]);
+    require_true(pass2_out[550u64].tag == |sp|::LATTICE_ANCHOR && pass2_out[550u64].root_id == 550u32);
+    require_true(pass2_out[1098u64].tag == |sp|::LATTICE_ANCHOR && pass2_out[1098u64].root_id == 550u32);
+
+    // Negative twin: conflicting invariant + anchor predecessors converge to BOTTOM in both passes.
+    require_true(pass1_out[1099u64].tag == |sp|::LATTICE_BOTTOM && pass2_out[1099u64].tag == |sp|::LATTICE_BOTTOM);
+
+    machine init_1100_root_chains(
+        slots_out: @mutable [|sp|::SlotDescriptor],
+        edges_out: @mutable [|sp|::SlotEdge],
+        idx: u64
+    )
+        requires slots_out.length == 1100u64
+        requires edges_out.length == 1101u64
+        requires idx <= 1099u64
+        terminates by 1099u64 - idx
+    {
+        transition idx == 1099u64 {
+            true -> {},
+            false -> {
+                match idx == 0u64 {
+                    true -> {
+                        slots_out[0u64] = |sp|::SlotDescriptor {
+                            unwritten: true,
+                            has_case_dispatch: false,
+                            has_opaque_edge: false,
+                            edge_start: 0u32,
+                            edge_count: 1u32
+                        };
+                        edges_out[0u64] = |sp|::SlotEdge { kind: |sp|::EDGE_INVARIANT, target_id: 77u32 };
+                    },
+                    false ->
+                        match idx == 550u64 {
+                            true -> {
+                                slots_out[550u64] = |sp|::SlotDescriptor {
+                                    unwritten: true,
+                                    has_case_dispatch: false,
+                                    has_opaque_edge: true,
+                                    edge_start: 550u32,
+                                    edge_count: 1u32
+                                };
+                                edges_out[550u64] = |sp|::SlotEdge { kind: |sp|::EDGE_OPAQUE, target_id: 0u32 };
+                            },
+                            false -> {
+                                slots_out[idx] = |sp|::SlotDescriptor {
+                                    unwritten: true,
+                                    has_case_dispatch: false,
+                                    has_opaque_edge: false,
+                                    edge_start: idx as u32,
+                                    edge_count: 1u32
+                                };
+                                edges_out[idx] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: (idx - 1u64) as u32 };
+                            }
+                        }
+                };
+                init_1100_root_chains(slots_out, edges_out, idx + 1u64)
+            }
+        }
+    }
+}
