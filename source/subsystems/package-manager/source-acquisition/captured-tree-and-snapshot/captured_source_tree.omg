@@ -116,18 +116,18 @@ public machine tree_new(
     }
 }
 
-machine validate_entry_loop(
-    src: @[u8; 32],
+machine validate_entry_slice_loop(
+    src: @[u8],
     idx: u64,
-    end: u64,
     seg_len: u64,
     seg_dots: u64
 ) -> bool
-    requires end <= 32u64
-    requires idx <= end
-    terminates by end - idx
+    requires idx <= src.length
+    requires seg_len <= idx
+    requires seg_dots <= seg_len
+    terminates by src.length - idx
 {
-    transition (idx >= end) {
+    transition (idx >= src.length) {
         true -> {
             seg_len > 0u64 && !(seg_len == seg_dots && seg_len <= 2u64)
         },
@@ -140,18 +140,13 @@ machine validate_entry_loop(
                         true -> {
                             transition (seg_len == 0u64 || (seg_len == seg_dots && seg_len <= 2u64)) {
                                 true -> false,
-                                false -> validate_entry_loop(src, idx + 1u64, end, 0u64, 0u64)
+                                false -> validate_entry_slice_loop(src, idx + 1u64, 0u64, 0u64)
                             }
                         },
                         false -> {
-                            transition (seg_len < 32u64 && seg_dots < 32u64) {
-                                true -> {
-                                    transition (b == 46u8) {
-                                        true -> validate_entry_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots + 1u64),
-                                        false -> validate_entry_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots)
-                                    }
-                                },
-                                false -> false
+                            transition (b == 46u8) {
+                                true -> validate_entry_slice_loop(src, idx + 1u64, seg_len + 1u64, seg_dots + 1u64),
+                                false -> validate_entry_slice_loop(src, idx + 1u64, seg_len + 1u64, seg_dots)
                             }
                         }
                     }
@@ -161,12 +156,12 @@ machine validate_entry_loop(
     }
 }
 
-public machine validate_entry_path(
-    path: Path32
+public machine validate_entry_path_slice(
+    path: @[u8]
 ) -> u64 {
-    transition (path.len > 0u64 && path.len <= 32u64) {
+    transition (path.length > 0u64) {
         true -> {
-            transition (validate_entry_loop(@path.bytes, 0u64, path.len, 0u64, 0u64)) {
+            transition (validate_entry_slice_loop(path, 0u64, 0u64, 0u64)) {
                 true -> TREE_OK,
                 false -> ERR_INVALID_INPUT
             }
@@ -175,23 +170,30 @@ public machine validate_entry_path(
     }
 }
 
+public machine validate_entry_path(
+    path: Path32
+) -> u64 {
+    transition (path.len > 0u64 && path.len <= 32u64) {
+        true -> validate_entry_path_slice(@path.bytes[0u64..path.len]),
+        false -> ERR_INVALID_INPUT
+    }
+}
+
 // Lexicographic byte comparison: 0 = less, 1 = equal, 2 = greater.
-machine cmp_path_loop(
-    a: @[u8; 32],
-    a_len: u64,
-    b: @[u8; 32],
-    b_len: u64,
+machine cmp_path_slice_loop(
+    a: @[u8],
+    b: @[u8],
     idx: u64
 ) -> u64
-    requires idx <= 32u64
-    terminates by 32u64 - idx
+    requires idx <= a.length && idx <= b.length
+    terminates by a.length - idx
 {
-    transition (idx >= a_len || idx >= b_len || idx >= 32u64) {
+    transition (idx >= a.length || idx >= b.length) {
         true -> {
-            transition (a_len < b_len) {
+            transition (a.length < b.length) {
                 true -> 0u64,
                 false -> {
-                    transition (a_len == b_len) {
+                    transition (a.length == b.length) {
                         true -> 1u64,
                         false -> 2u64
                     }
@@ -206,7 +208,7 @@ machine cmp_path_loop(
                 false -> {
                     transition (ba > bb) {
                         true -> 2u64,
-                        false -> cmp_path_loop(a, a_len, b, b_len, idx + 1u64)
+                        false -> cmp_path_slice_loop(a, b, idx + 1u64)
                     }
                 }
             }
@@ -214,11 +216,40 @@ machine cmp_path_loop(
     }
 }
 
+public machine cmp_path_slice(
+    a: @[u8],
+    b: @[u8]
+) -> u64 {
+    cmp_path_slice_loop(a, b, 0u64)
+}
+
+machine clamp32(
+    v: u64
+) -> u64
+    ensures result <= 32u64
+{
+    transition (v <= 32u64) {
+        true -> v,
+        false -> 32u64
+    }
+}
+
 public machine cmp_path32(
     a: Path32,
     b: Path32
 ) -> u64 {
-    cmp_path_loop(@a.bytes, a.len, @b.bytes, b.len, 0u64)
+    let eff_a: u64 = clamp32(a.len);
+    let eff_b: u64 = clamp32(b.len);
+    let cmp: u64 = cmp_path_slice(@a.bytes[0u64..eff_a], @b.bytes[0u64..eff_b]);
+    transition (cmp == 1u64 && a.len != b.len) {
+        true -> {
+            transition (a.len < b.len) {
+                true -> 0u64,
+                false -> 2u64
+            }
+        },
+        false -> cmp
+    }
 }
 
 machine bsearch_slot_loop(
@@ -1099,6 +1130,783 @@ public machine tree_read_to_string_cached(
                                                             },
                                                             false -> {
                                                                 cache.states[slot] = UTF8_VIEW_INVALID;
+                                                                failed_utf8_read(ERR_INVALID_DATA, slot, false)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// =========================================================================
+// Unbounded span- and slice-backed CapturedSourceTree APIs (no 16-entry,
+// 32-byte path, 16-depth directory stack, or 16-slot UTF-8 cache cap).
+// =========================================================================
+
+public const NONE_SLICE_SLOT: u64 = 18446744073709551615u64;
+
+public data TreeSpanEntry [copy] {
+    path_offset: u64;
+    path_len: u64;
+    kind: u64;
+    symlink_offset: u64;
+    symlink_len: u64;
+}
+
+public data CapturedTreeHeader [copy] {
+    len: u64;
+    sorted_fast_pushes: u64;
+    binary_searches: u64;
+    err: u64;
+}
+
+public data SpanResolveResult [copy] {
+    err: u64;
+    resolved_slot: u64;
+    kind: u64;
+    link_hops: u64;
+}
+
+public data Utf8ViewCacheHeader [copy] {
+    validations_performed: u64;
+}
+
+public machine tree_header_new(
+) -> CapturedTreeHeader
+    reaches none
+{
+    CapturedTreeHeader {
+        len: 0u64,
+        sorted_fast_pushes: 0u64,
+        binary_searches: 0u64,
+        err: TREE_OK
+    }
+}
+
+public machine utf8_view_cache_header_new(
+) -> Utf8ViewCacheHeader
+    reaches none
+{
+    Utf8ViewCacheHeader { validations_performed: 0u64 }
+}
+
+machine cmp_span_entry_to_slice(
+    path_pool: @[u8],
+    entry: TreeSpanEntry,
+    needle: @[u8]
+) -> u64 {
+    let po: u64 = entry.path_offset;
+    let pl: u64 = entry.path_len;
+    transition (po <= path_pool.length && pl <= path_pool.length - po && po <= 18446744073709551615u64 - pl) {
+        true -> cmp_path_slice(@path_pool[po..po + pl], needle),
+        false -> 2u64
+    }
+}
+
+machine cmp_two_tree_span_entries(
+    path_pool: @[u8],
+    a: TreeSpanEntry,
+    b: TreeSpanEntry
+) -> u64 {
+    let ao: u64 = a.path_offset;
+    let al: u64 = a.path_len;
+    let bo: u64 = b.path_offset;
+    let bl: u64 = b.path_len;
+    transition (ao <= path_pool.length && al <= path_pool.length - ao && ao <= 18446744073709551615u64 - al && bo <= path_pool.length && bl <= path_pool.length - bo
+            && bo <= 18446744073709551615u64 - bl) {
+        true -> cmp_path_slice(@path_pool[ao..ao + al], @path_pool[bo..bo + bl]),
+        false -> 2u64
+    }
+}
+
+machine validate_span_entry_path(
+    path_pool: @[u8],
+    offset: u64,
+    len: u64
+) -> u64 {
+    transition (offset <= path_pool.length && len <= path_pool.length - offset && offset <= 18446744073709551615u64 - len) {
+        true -> validate_entry_path_slice(@path_pool[offset..offset + len]),
+        false -> ERR_INVALID_INPUT
+    }
+}
+
+machine span_entries_valid_loop(
+    path_pool: @[u8],
+    entries: @[TreeSpanEntry],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= entries.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            let entry: TreeSpanEntry = entries[idx];
+            transition (!is_valid_node_kind(entry.kind) || validate_span_entry_path(path_pool, entry.path_offset, entry.path_len) != TREE_OK) {
+                true -> false,
+                false -> {
+                    transition (idx == 0u64) {
+                        true -> span_entries_valid_loop(path_pool, entries, len, idx + 1u64),
+                        false -> {
+                            transition (cmp_two_tree_span_entries(path_pool, entries[idx - 1u64], entry) == 0u64) {
+                                false -> false,
+                                true -> span_entries_valid_loop(path_pool, entries, len, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bsearch_span_slot_loop(
+    path_pool: @[u8],
+    entries: @[TreeSpanEntry],
+    lo: u64,
+    hi: u64,
+    needle: @[u8]
+) -> u64
+    requires lo <= hi && hi <= entries.length
+    ensures result <= entries.length
+    terminates by hi - lo
+{
+    transition (lo >= hi) {
+        true -> lo,
+        false -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            let ord: u64 = cmp_span_entry_to_slice(path_pool, entries[mid], needle);
+            transition (ord == 1u64) {
+                true -> mid,
+                false -> {
+                    transition (ord == 0u64) {
+                        true -> {
+                            transition (mid < hi && hi - (mid + 1u64) < span) {
+                                true -> bsearch_span_slot_loop(path_pool, entries, mid + 1u64, hi, needle),
+                                false -> lo
+                            }
+                        },
+                        false -> {
+                            transition (mid >= lo && mid - lo < span) {
+                                true -> bsearch_span_slot_loop(path_pool, entries, lo, mid, needle),
+                                false -> lo
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine tree_find_slice_trusted(
+    path_pool: @[u8],
+    entries: @[TreeSpanEntry],
+    len: u64,
+    path: @[u8]
+) -> u64
+    requires len <= entries.length
+{
+    match len == 0u64 || path.length == 0u64 {
+        true -> NONE_SLICE_SLOT,
+        false -> {
+            let first_ord: u64 = cmp_span_entry_to_slice(path_pool, entries[0u64], path);
+            match first_ord == 1u64 {
+                true -> 0u64,
+                false ->
+                    match first_ord == 2u64 {
+                        true -> NONE_SLICE_SLOT,
+                        false -> {
+                            let last_index: u64 = len - 1u64;
+                            match last_index == 0u64 {
+                                true -> NONE_SLICE_SLOT,
+                                false -> {
+                                    let last_ord: u64 = cmp_span_entry_to_slice(path_pool, entries[last_index], path);
+                                    match last_ord == 1u64 {
+                                        true -> last_index,
+                                        false ->
+                                            match last_ord == 0u64 || last_index <= 1u64 {
+                                                true -> NONE_SLICE_SLOT,
+                                                false -> {
+                                                    let slot: u64 = bsearch_span_slot_loop(path_pool, entries, 1u64, last_index, path);
+                                                    match slot < len && cmp_span_entry_to_slice(path_pool, entries[slot], path) == 1u64 {
+                                                        true -> slot,
+                                                        false -> NONE_SLICE_SLOT
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine tree_find_slice(
+    path_pool: @[u8],
+    entries: @[TreeSpanEntry],
+    len: u64,
+    path: @[u8]
+) -> u64 {
+    match len == 0u64 || len > entries.length || path.length == 0u64 || !span_entries_valid_loop(path_pool, entries, len, 0u64) {
+        true -> NONE_SLICE_SLOT,
+        false -> tree_find_slice_trusted(path_pool, entries, len, path)
+    }
+}
+
+machine shift_right_span_loop(
+    entries: @mutable [TreeSpanEntry],
+    idx: u64,
+    slot: u64
+)
+    requires idx < entries.length
+    requires slot <= idx
+    terminates by idx - slot
+{
+    transition (idx > slot) {
+        true -> {
+            entries[idx] = entries[idx - 1u64];
+            shift_right_span_loop(entries, idx - 1u64, slot)
+        },
+        false -> {}
+    }
+}
+
+machine bump_header_fast_pushes(
+    header: @mutable CapturedTreeHeader
+) {
+    transition (header.sorted_fast_pushes < 18446744073709551615u64) {
+        true -> {
+            header.sorted_fast_pushes = header.sorted_fast_pushes + 1u64;
+        },
+        false -> {}
+    }
+}
+
+machine bump_header_binary_searches(
+    header: @mutable CapturedTreeHeader
+) {
+    transition (header.binary_searches < 18446744073709551615u64) {
+        true -> {
+            header.binary_searches = header.binary_searches + 1u64;
+        },
+        false -> {}
+    }
+}
+
+public machine tree_insert_slice(
+    header: @mutable CapturedTreeHeader,
+    path_pool: @[u8],
+    entries: @mutable [TreeSpanEntry],
+    entry: TreeSpanEntry
+) {
+    transition (header.err != TREE_OK) {
+        true -> {},
+        false -> {
+            let eo: u64 = entry.path_offset;
+            let el: u64 = entry.path_len;
+            transition (eo <= path_pool.length && el <= path_pool.length - eo && eo <= 18446744073709551615u64 - el) {
+                false -> {
+                    header.err = ERR_INVALID_INPUT;
+                },
+                true -> {
+                    let entry_path: @[u8] = @path_pool[eo..eo + el];
+                    transition (validate_entry_path_slice(entry_path) != TREE_OK || !is_valid_node_kind(entry.kind)) {
+                        true -> {
+                            header.err = ERR_INVALID_INPUT;
+                        },
+                        false -> {
+                            let cur_len: u64 = header.len;
+                            transition (cur_len >= entries.length) {
+                                true -> {
+                                    header.err = ERR_INVALID_INPUT;
+                                },
+                                false -> {
+                                    transition (cur_len == 0u64) {
+                                        true -> {
+                                            entries[0u64] = entry;
+                                            header.len = 1u64;
+                                            bump_header_fast_pushes(header);
+                                        },
+                                        false -> {
+                                            let last_ord: u64 = cmp_span_entry_to_slice(path_pool, entries[cur_len - 1u64], entry_path);
+                                            transition (last_ord == 0u64) {
+                                                true -> {
+                                                    entries[cur_len] = entry;
+                                                    header.len = cur_len + 1u64;
+                                                    bump_header_fast_pushes(header);
+                                                },
+                                                false -> {
+                                                    bump_header_binary_searches(header);
+                                                    let slot: u64 = bsearch_span_slot_loop(path_pool, @entries[..], 0u64, cur_len, entry_path);
+                                                    transition (slot < cur_len && cmp_span_entry_to_slice(path_pool, entries[slot], entry_path) == 1u64) {
+                                                        true -> {
+                                                            header.err = ERR_ALREADY_EXISTS;
+                                                        },
+                                                        false -> {
+                                                            transition (slot <= cur_len) {
+                                                                true -> {
+                                                                    shift_right_span_loop(entries, cur_len, slot);
+                                                                    entries[slot] = entry;
+                                                                    header.len = cur_len + 1u64;
+                                                                },
+                                                                false -> {
+                                                                    header.err = ERR_INVALID_INPUT;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine rfind_slash_slice_loop(
+    bytes: @[u8],
+    idx: u64
+) -> u64
+    requires idx <= bytes.length
+    ensures result <= bytes.length || result == NONE_SLICE_SLOT
+    terminates by idx
+{
+    transition (idx > 0u64) {
+        true -> {
+            let pos: u64 = idx - 1u64;
+            transition (bytes[pos] == 47u8) {
+                true -> pos,
+                false -> rfind_slash_slice_loop(bytes, pos)
+            }
+        },
+        false -> NONE_SLICE_SLOT
+    }
+}
+
+machine slice_prefix_bytes_equal_loop(
+    prefix: @[u8],
+    target: @[u8],
+    byte_index: u64
+) -> bool
+    requires prefix.length <= target.length && byte_index <= prefix.length
+    terminates by prefix.length - byte_index
+{
+    transition byte_index < prefix.length {
+        false -> true,
+        true -> {
+            transition prefix[byte_index] == target [byte_index] {
+                true -> slice_prefix_bytes_equal_loop(prefix, target, byte_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine slice_is_strict_dir_ancestor(
+    candidate_ancestor: @[u8],
+    target_path: @[u8]
+) -> bool {
+    transition candidate_ancestor.length < target_path.length {
+        false -> false,
+        true -> {
+            transition target_path[candidate_ancestor.length] == 47u8 {
+                false -> false,
+                true -> slice_prefix_bytes_equal_loop(candidate_ancestor, target_path, 0u64)
+            }
+        }
+    }
+}
+
+machine unwind_open_dir_slots_loop(
+    path_pool: @[u8],
+    entries: @[TreeSpanEntry],
+    open_dir_slots: @[u64],
+    stack_length: u64,
+    parent: @[u8]
+) -> DirectoryStackUnwindResult
+    requires stack_length <= open_dir_slots.length
+    ensures result.stack_length <= open_dir_slots.length
+    terminates by stack_length
+{
+    transition stack_length == 0u64 {
+        true -> DirectoryStackUnwindResult { matched: false, stack_length: 0u64 },
+        false -> {
+            let top_slot: u64 = open_dir_slots[stack_length - 1u64];
+            transition (top_slot < entries.length) {
+                false -> DirectoryStackUnwindResult { matched: false, stack_length: 0u64 },
+                true -> {
+                    let top_entry: TreeSpanEntry = entries[top_slot];
+                    let to: u64 = top_entry.path_offset;
+                    let tl: u64 = top_entry.path_len;
+                    transition (to <= path_pool.length && tl <= path_pool.length - to && to <= 18446744073709551615u64 - tl) {
+                        false -> DirectoryStackUnwindResult { matched: false, stack_length: 0u64 },
+                        true -> {
+                            let top_path: @[u8] = @path_pool[to..to + tl];
+                            transition cmp_path_slice(top_path, parent) == 1u64 {
+                                true -> DirectoryStackUnwindResult { matched: true, stack_length: stack_length },
+                                false -> {
+                                    transition slice_is_strict_dir_ancestor(top_path, parent) {
+                                        true -> DirectoryStackUnwindResult { matched: false, stack_length: stack_length },
+                                        false -> unwind_open_dir_slots_loop(path_pool, entries, open_dir_slots, stack_length - 1u64, parent)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_parents_monotonic_stack_slice_loop(
+    path_pool: @[u8],
+    entries: @[TreeSpanEntry],
+    len: u64,
+    entry_index: u64,
+    open_dir_slots: @mutable [u64],
+    stack_length: u64
+) -> u64
+    requires len <= entries.length
+    requires entry_index <= len
+    requires stack_length <= open_dir_slots.length
+    terminates by len - entry_index
+{
+    transition entry_index >= len {
+        true -> TREE_OK,
+        false -> {
+            let entry: TreeSpanEntry = entries[entry_index];
+            let eo: u64 = entry.path_offset;
+            let el: u64 = entry.path_len;
+            transition (eo <= path_pool.length && el <= path_pool.length - eo && eo <= 18446744073709551615u64 - el) {
+                false -> ERR_INVALID_INPUT,
+                true -> {
+                    let entry_path: @[u8] = @path_pool[eo..eo + el];
+                    let slash: u64 = rfind_slash_slice_loop(entry_path, entry_path.length);
+                    transition slash == NONE_SLICE_SLOT || slash >= entry_path.length {
+                        true -> {
+                            transition entry.kind == NODE_DIRECTORY {
+                                false -> verify_parents_monotonic_stack_slice_loop(path_pool, entries, len, entry_index + 1u64, open_dir_slots, stack_length),
+                                true -> {
+                                    transition stack_length < open_dir_slots.length {
+                                        false -> ERR_INVALID_INPUT,
+                                        true -> {
+                                            open_dir_slots[stack_length] = entry_index;
+                                            verify_parents_monotonic_stack_slice_loop(
+                                                path_pool,
+                                                entries,
+                                                len,
+                                                entry_index + 1u64,
+                                                open_dir_slots,
+                                                stack_length + 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let parent: @[u8] = @entry_path[0u64..slash];
+                            let unwound: DirectoryStackUnwindResult = unwind_open_dir_slots_loop(path_pool, entries, @open_dir_slots[..], stack_length, parent);
+                            transition unwound.matched {
+                                false -> ERR_INVALID_INPUT,
+                                true -> {
+                                    transition entry.kind == NODE_DIRECTORY {
+                                        false ->
+                                            verify_parents_monotonic_stack_slice_loop(
+                                                path_pool,
+                                                entries,
+                                                len,
+                                                entry_index + 1u64,
+                                                open_dir_slots,
+                                                unwound.stack_length
+                                            ),
+                                        true -> {
+                                            transition unwound.stack_length < open_dir_slots.length {
+                                                false -> ERR_INVALID_INPUT,
+                                                true -> {
+                                                    open_dir_slots[unwound.stack_length] = entry_index;
+                                                    verify_parents_monotonic_stack_slice_loop(
+                                                        path_pool,
+                                                        entries,
+                                                        len,
+                                                        entry_index + 1u64,
+                                                        open_dir_slots,
+                                                        unwound.stack_length + 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(N) monotonic open-directory stack over arbitrary sorted span entries using a
+// caller-provided `open_dir_slots` index slice (zero path copies, no 16-depth cap).
+public machine tree_verify_parents_monotonic_stack_slice(
+    header: @CapturedTreeHeader,
+    path_pool: @[u8],
+    entries: @[TreeSpanEntry],
+    open_dir_slots: @mutable [u64]
+) -> u64 {
+    transition header.err != TREE_OK {
+        true -> header.err,
+        false -> {
+            transition header.len <= entries.length && span_entries_valid_loop(path_pool, entries, header.len, 0u64) {
+                false -> ERR_INVALID_INPUT,
+                true -> verify_parents_monotonic_stack_slice_loop(path_pool, entries, header.len, 0u64, open_dir_slots, 0u64)
+            }
+        }
+    }
+}
+
+machine resolve_symlink_slot_loop(
+    path_pool: @[u8],
+    entries: @[TreeSpanEntry],
+    len: u64,
+    slot: u64,
+    hops: u64
+) -> SpanResolveResult
+    requires len <= entries.length && slot < len
+    requires hops <= MAX_SYMLINK_HOPS
+    terminates by MAX_SYMLINK_HOPS - hops
+{
+    let entry: TreeSpanEntry = entries[slot];
+    transition (entry.kind == NODE_SYMLINK) {
+        false -> SpanResolveResult {
+                err: TREE_OK,
+                resolved_slot: slot,
+                kind: entry.kind,
+                link_hops: hops
+            },
+        true -> {
+            transition (hops >= MAX_SYMLINK_HOPS) {
+                true -> SpanResolveResult {
+                        err: ERR_INVALID_DATA,
+                        resolved_slot: NONE_SLICE_SLOT,
+                        kind: 0u64,
+                        link_hops: hops
+                    },
+                false -> {
+                    let so: u64 = entry.symlink_offset;
+                    let sl: u64 = entry.symlink_len;
+                    transition (sl > 0u64 && so <= path_pool.length && sl <= path_pool.length - so && so <= 18446744073709551615u64 - sl) {
+                        false -> SpanResolveResult {
+                                err: ERR_INVALID_INPUT,
+                                resolved_slot: NONE_SLICE_SLOT,
+                                kind: 0u64,
+                                link_hops: hops + 1u64
+                            },
+                        true -> {
+                            let next_target: @[u8] = @path_pool[so..so + sl];
+                            transition (validate_entry_path_slice(next_target) != TREE_OK) {
+                                true -> SpanResolveResult {
+                                        err: ERR_PERMISSION_DENIED,
+                                        resolved_slot: NONE_SLICE_SLOT,
+                                        kind: 0u64,
+                                        link_hops: hops + 1u64
+                                    },
+                                false -> {
+                                    let next_slot: u64 = tree_find_slice_trusted(path_pool, entries, len, next_target);
+                                    transition (next_slot < len) {
+                                        false -> SpanResolveResult {
+                                                err: ERR_NOT_FOUND,
+                                                resolved_slot: NONE_SLICE_SLOT,
+                                                kind: 0u64,
+                                                link_hops: hops + 1u64
+                                            },
+                                        true -> resolve_symlink_slot_loop(path_pool, entries, len, next_slot, hops + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine tree_resolve_slice(
+    path_pool: @[u8],
+    entries: @[TreeSpanEntry],
+    len: u64,
+    path: @[u8]
+) -> SpanResolveResult {
+    transition (len > entries.length || validate_entry_path_slice(path) != TREE_OK || !span_entries_valid_loop(path_pool, entries, len, 0u64)) {
+        true -> SpanResolveResult {
+                err: ERR_INVALID_INPUT,
+                resolved_slot: NONE_SLICE_SLOT,
+                kind: 0u64,
+                link_hops: 0u64
+            },
+        false -> {
+            let slot: u64 = tree_find_slice_trusted(path_pool, entries, len, path);
+            transition (slot < len) {
+                false -> SpanResolveResult {
+                        err: ERR_NOT_FOUND,
+                        resolved_slot: NONE_SLICE_SLOT,
+                        kind: 0u64,
+                        link_hops: 0u64
+                    },
+                true -> {
+                    let entry: TreeSpanEntry = entries[slot];
+                    transition (entry.kind == NODE_SYMLINK) {
+                        true -> resolve_symlink_slot_loop(path_pool, entries, len, slot, 0u64),
+                        false -> SpanResolveResult {
+                                err: TREE_OK,
+                                resolved_slot: slot,
+                                kind: entry.kind,
+                                link_hops: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine tree_resolve_direct_index_slice(
+    path_pool: @[u8],
+    entries: @[TreeSpanEntry],
+    len: u64,
+    path: @[u8]
+) -> u64 {
+    match len <= entries.length && validate_entry_path_slice(path) == TREE_OK && span_entries_valid_loop(path_pool, entries, len, 0u64) {
+        false -> NONE_SLICE_SLOT,
+        true -> {
+            let slot: u64 = tree_find_slice_trusted(path_pool, entries, len, path);
+            match slot < len {
+                false -> NONE_SLICE_SLOT,
+                true -> {
+                    let kind: u64 = entries[slot].kind;
+                    match kind == NODE_DIRECTORY || kind == NODE_FILE {
+                        true -> slot,
+                        false -> NONE_SLICE_SLOT
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine tree_read_to_string_cached_slice(
+    path_pool: @[u8],
+    entries: @[TreeSpanEntry],
+    len: u64,
+    payload_spans: @[FilePayloadSpan],
+    payload_bytes: @[u8],
+    cache_header: @mutable Utf8ViewCacheHeader,
+    cache_states: @mutable [u8],
+    path: @[u8]
+) -> CachedUtf8ReadOutcome {
+    match len <= entries.length && validate_entry_path_slice(path) == TREE_OK && span_entries_valid_loop(path_pool, entries, len, 0u64) {
+        false -> failed_utf8_read(ERR_INVALID_INPUT, NONE_SLICE_SLOT, false),
+        true -> {
+            let direct: u64 = tree_find_slice_trusted(path_pool, entries, len, path);
+            match direct < len {
+                false -> failed_utf8_read(ERR_NOT_FOUND, NONE_SLICE_SLOT, false),
+                true ->
+                    match entries[direct].kind == NODE_DIRECTORY || entries[direct].kind == NODE_FILE {
+                        true -> read_span_entry_at_slot(entries, direct, payload_spans, payload_bytes, cache_header, cache_states),
+                        false -> {
+                            let resolved: SpanResolveResult = resolve_symlink_slot_loop(path_pool, entries, len, direct, 0u64);
+                            match resolved.err != TREE_OK {
+                                true -> failed_utf8_read(resolved.err, NONE_SLICE_SLOT, false),
+                                false ->
+                                    match resolved.resolved_slot < len {
+                                        false -> failed_utf8_read(ERR_IS_A_DIRECTORY, NONE_SLICE_SLOT, false),
+                                        true ->
+                                            read_span_entry_at_slot(entries, resolved.resolved_slot, payload_spans, payload_bytes, cache_header, cache_states)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine read_span_entry_at_slot(
+        entries: @[TreeSpanEntry],
+        slot: u64,
+        payload_spans: @[FilePayloadSpan],
+        payload_bytes: @[u8],
+        cache_header: @mutable Utf8ViewCacheHeader,
+        cache_states: @mutable [u8]
+    ) -> CachedUtf8ReadOutcome
+        requires slot < entries.length
+    {
+        let kind: u64 = entries[slot].kind;
+        match kind == NODE_DIRECTORY {
+            true -> failed_utf8_read(ERR_IS_A_DIRECTORY, slot, false),
+            false ->
+                match kind != NODE_FILE || slot >= payload_spans.length || slot >= cache_states.length {
+                    true -> failed_utf8_read(ERR_INVALID_DATA, slot, false),
+                    false -> {
+                        let span: FilePayloadSpan = payload_spans[slot];
+                        match span.start <= payload_bytes.length {
+                            false -> failed_utf8_read(ERR_INVALID_DATA, slot, false),
+                            true -> {
+                                let tail: @[u8] = @payload_bytes[span.start..payload_bytes.length];
+                                match span.len <= tail.length {
+                                    false -> failed_utf8_read(ERR_INVALID_DATA, slot, false),
+                                    true -> {
+                                        let cached_state: u8 = cache_states[slot];
+                                        match cached_state == UTF8_VIEW_VALID {
+                                            true ->
+                                                CachedUtf8ReadOutcome {
+                                                    err: TREE_OK,
+                                                    entry_index: slot,
+                                                    payload_start: span.start,
+                                                    payload_len: span.len,
+                                                    reused_cached_view: true
+                                                },
+                                            false ->
+                                                match cached_state == UTF8_VIEW_INVALID {
+                                                    true -> failed_utf8_read(ERR_INVALID_DATA, slot, true),
+                                                    false -> {
+                                                        cache_header.validations_performed = cache_header.validations_performed +% 1u64;
+                                                        match bytes_are_valid_utf8(@tail[0u64..span.len]) {
+                                                            true -> {
+                                                                cache_states[slot] = UTF8_VIEW_VALID;
+                                                                CachedUtf8ReadOutcome {
+                                                                    err: TREE_OK,
+                                                                    entry_index: slot,
+                                                                    payload_start: span.start,
+                                                                    payload_len: span.len,
+                                                                    reused_cached_view: false
+                                                                }
+                                                            },
+                                                            false -> {
+                                                                cache_states[slot] = UTF8_VIEW_INVALID;
                                                                 failed_utf8_read(ERR_INVALID_DATA, slot, false)
                                                             }
                                                         }
