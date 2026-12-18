@@ -6,7 +6,6 @@ pub(super) struct NatIsqrtOps {
     pub(super) nat_isqrt_rem_unique: u32,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_nat_isqrt_ops(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,

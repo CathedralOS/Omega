@@ -1,7 +1,6 @@
 use super::bitlist_lemmas::BitlistLemmas;
 use super::*;
 
-#[allow(clippy::too_many_arguments, unused_variables)]
 pub(super) fn emit_narrow_roundtrip(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
@@ -22,7 +21,6 @@ pub(super) fn emit_narrow_roundtrip(
         count_s,
         count_rec,
         split_bits_ty,
-        split_small,
         split_full,
         split_bits_rec,
         split_bits,
@@ -31,7 +29,6 @@ pub(super) fn emit_narrow_roundtrip(
         ieee_widen_32_to_64,
         ieee_narrow_64_to_32,
         strip_ty,
-        strip_mk,
         strip_rec,
         sl_ty,
         sl_mk,
@@ -73,8 +70,6 @@ pub(super) fn emit_narrow_roundtrip(
         count_lt,
         strip_len,
         split_bits_spec,
-        bitlist_to_bin_zeros,
-        zeros_len,
         pad_to_bits_len,
         bitlist_to_bin_pad,
         rem_info_zeros,

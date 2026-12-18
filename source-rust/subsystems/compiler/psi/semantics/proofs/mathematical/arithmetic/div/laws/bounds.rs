@@ -1,7 +1,6 @@
 use super::core_rem::DivCoreRemLaws;
 use super::*;
 
-#[allow(dead_code)]
 pub(super) struct DivBoundLaws {
     pub(super) int_div_bound_nonneg: u32,
     pub(super) int_div_bound_nonpos: u32,
@@ -15,7 +14,7 @@ pub(super) struct DivBoundLaws {
     pub(super) int_quot_bound_neg_lower: u32,
 }
 
-#[allow(clippy::too_many_arguments, unused_variables)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_bound_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
@@ -29,17 +28,10 @@ pub(super) fn emit_bound_laws(
     let DivCoreRemLaws {
         nat_add_zero_right,
         nat_add_succ_right,
-        nat_add_comm,
-        nat_div_rem_spec,
         int_quot_rem_eq,
         int_rem_nonneg,
         int_rem_nonpos,
-        nat_rem_le_dividend,
-        int_rem_le_upper,
-        int_rem_ge_lower,
-        nat_div_le_dividend,
-        int_quot_le_dividend,
-        int_quot_lt_dividend,
+        ..
     } = *cr;
     // 14. int_div_bound_nonneg : Π(a b : Int). int_le int_zero a -> int_le (int_mul (int_quot a b) b) a
     let int_div_bound_nonneg = push_def(

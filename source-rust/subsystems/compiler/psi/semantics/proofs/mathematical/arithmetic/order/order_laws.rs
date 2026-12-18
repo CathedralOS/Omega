@@ -1,7 +1,6 @@
 use super::group_laws::GroupLaws;
 use super::*;
 
-#[allow(unused_variables)]
 pub(super) fn emit_order_core_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,

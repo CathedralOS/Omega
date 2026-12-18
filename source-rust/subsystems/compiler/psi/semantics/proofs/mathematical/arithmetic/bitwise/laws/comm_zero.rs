@@ -1,16 +1,10 @@
 use super::nat_bits::NatBitLemmas;
 use super::*;
 
-#[allow(dead_code)]
 pub(super) struct CommZeroLaws {
-    pub(super) nat_bit_op_comm: u32,
     pub(super) nat_add_comm: u32,
-    pub(super) nat_and_comm: u32,
-    pub(super) nat_or_comm: u32,
     pub(super) int_and_comm: u32,
     pub(super) int_or_comm: u32,
-    pub(super) nat_or_fuel_zero_left: u32,
-    pub(super) nat_and_not_fuel_zero_right: u32,
     pub(super) int_and_zero_left: u32,
     pub(super) int_and_zero_right: u32,
     pub(super) int_or_zero_left: u32,
@@ -30,7 +24,7 @@ pub(super) struct CommZeroLaws {
     pub(super) int_or_odd_odd: u32,
 }
 
-#[allow(clippy::too_many_arguments, unused_variables)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_comm_zero_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
@@ -43,26 +37,12 @@ pub(super) fn emit_comm_zero_laws(
 ) -> Option<CommZeroLaws> {
     let NatBitLemmas {
         int_nonneg_inj,
-        nat_lsb_double,
-        nat_lsb_succ_double,
-        nat_half_double,
-        nat_half_succ_double,
-        nat_lsb_bit_cons,
-        nat_half_bit_cons,
         nat_reconstruct,
-        nat_le_succ_mono,
-        nat_le_succ_self,
-        nat_le_pred_of_succ,
-        nat_half_succ_le,
-        nat_half_le_self,
         nat_half_le_pred,
         nat_eq_zero_of_le_zero,
-        nat_bit_op_zero_zero,
-        nat_bit_op_fuel_indep,
         nat_le_add_left,
-        nat_le_add_right,
-        nat_bit_op_unfold,
         nat_bit_op_step_cons,
+        ..
     } = *nb;
     // 20. nat_bit_op_comm :
     //     Π(op). (Π(x y : Two). Id Two (op x y) (op y x)) ->
@@ -1644,14 +1624,9 @@ pub(super) fn emit_comm_zero_laws(
     let int_or_odd_odd = emit_bin_step(arena, declarations, false, true, true)?;
 
     Some(CommZeroLaws {
-        nat_bit_op_comm,
         nat_add_comm,
-        nat_and_comm,
-        nat_or_comm,
         int_and_comm,
         int_or_comm,
-        nat_or_fuel_zero_left,
-        nat_and_not_fuel_zero_right,
         int_and_zero_left,
         int_and_zero_right,
         int_or_zero_left,

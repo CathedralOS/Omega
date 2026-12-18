@@ -1,31 +1,19 @@
 use super::*;
 
-#[allow(dead_code)]
 pub(super) struct NatBitLemmas {
     pub(super) int_nonneg_inj: u32,
-    pub(super) nat_lsb_double: u32,
-    pub(super) nat_lsb_succ_double: u32,
-    pub(super) nat_half_double: u32,
-    pub(super) nat_half_succ_double: u32,
-    pub(super) nat_lsb_bit_cons: u32,
-    pub(super) nat_half_bit_cons: u32,
     pub(super) nat_reconstruct: u32,
     pub(super) nat_le_succ_mono: u32,
     pub(super) nat_le_succ_self: u32,
     pub(super) nat_le_pred_of_succ: u32,
-    pub(super) nat_half_succ_le: u32,
-    pub(super) nat_half_le_self: u32,
     pub(super) nat_half_le_pred: u32,
     pub(super) nat_eq_zero_of_le_zero: u32,
-    pub(super) nat_bit_op_zero_zero: u32,
-    pub(super) nat_bit_op_fuel_indep: u32,
     pub(super) nat_le_add_left: u32,
     pub(super) nat_le_add_right: u32,
     pub(super) nat_bit_op_unfold: u32,
     pub(super) nat_bit_op_step_cons: u32,
 }
 
-#[allow(clippy::too_many_arguments, unused_variables)]
 pub(super) fn emit_nat_bit_lemmas(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
@@ -1927,22 +1915,12 @@ pub(super) fn emit_nat_bit_lemmas(
     )?;
     Some(NatBitLemmas {
         int_nonneg_inj,
-        nat_lsb_double,
-        nat_lsb_succ_double,
-        nat_half_double,
-        nat_half_succ_double,
-        nat_lsb_bit_cons,
-        nat_half_bit_cons,
         nat_reconstruct,
         nat_le_succ_mono,
         nat_le_succ_self,
         nat_le_pred_of_succ,
-        nat_half_succ_le,
-        nat_half_le_self,
         nat_half_le_pred,
         nat_eq_zero_of_le_zero,
-        nat_bit_op_zero_zero,
-        nat_bit_op_fuel_indep,
         nat_le_add_left,
         nat_le_add_right,
         nat_bit_op_unfold,

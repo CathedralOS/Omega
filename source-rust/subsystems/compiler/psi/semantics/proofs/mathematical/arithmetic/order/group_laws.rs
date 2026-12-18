@@ -1,6 +1,5 @@
 use super::*;
 
-#[allow(dead_code)]
 pub(super) struct GroupLaws {
     pub(super) int_succ_pred: u32,
     pub(super) int_pred_succ: u32,

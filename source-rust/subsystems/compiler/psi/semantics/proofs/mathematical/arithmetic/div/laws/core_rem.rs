@@ -1,6 +1,5 @@
 use super::*;
 
-#[allow(dead_code)]
 pub(super) struct DivCoreRemLaws {
     pub(super) nat_add_zero_right: u32,
     pub(super) nat_add_succ_right: u32,
@@ -17,7 +16,6 @@ pub(super) struct DivCoreRemLaws {
     pub(super) int_quot_lt_dividend: u32,
 }
 
-#[allow(clippy::too_many_arguments, unused_variables)]
 pub(super) fn emit_core_rem_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,

@@ -18,6 +18,6 @@ pub(in crate::arithmetic) fn emit_bitwise_laws(
 ) -> Option<IntegerBitwiseLaws> {
     let nb = nat_bits::emit_nat_bit_lemmas(arena, declarations, c, o, bw)?;
     let cz = comm_zero::emit_comm_zero_laws(arena, declarations, c, o, m, p, bw, &nb)?;
-    let op2 = order_pow2::emit_order_pow2_laws(arena, declarations, c, o, m, p, bw, &nb, &cz)?;
+    let op2 = order_pow2::emit_order_pow2_laws(arena, declarations, c, o, p, bw, &nb, &cz)?;
     split_signed::emit_split_signed_laws(arena, declarations, c, o, m, p, bw, ba, &nb, &cz, &op2)
 }

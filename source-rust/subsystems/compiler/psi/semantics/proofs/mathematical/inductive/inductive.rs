@@ -816,10 +816,8 @@ fn instantiate_under(
 
 /// Perform 1-step iota-reduction for
 /// `I_m.rec[levels] params... motives... minors... indices... (C_k params... fields...)`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn reduce_recursor(
     arena: &mut TermArena,
-    _recursor_decl: u32,
     rec_levels: &[Level],
     recursor: &RecursorInfo,
     rec_prefix: Option<TermHandle>,
