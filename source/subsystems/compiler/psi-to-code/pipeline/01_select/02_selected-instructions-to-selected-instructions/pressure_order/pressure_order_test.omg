@@ -1629,7 +1629,7 @@ public machine test_pressure_order_unbounded_slices()
     dirty_po_scratch(@mutable def_positions[..], @mutable use_counts[..], @mutable defined_flags[..], @mutable leaves_a[..], @mutable leaves_b[..], 0u64);
 
     let term_reg: u32 = 158u32;
-    let before_cost: |po|::PressureCost = |po|::measure_live_pressure_cost_slice(
+    let before_cost: |po|::PressureCost = |po_ep|::po_measure_live_pressure_cost_slice(
         @before[..],
         159u64,
         term_reg,
@@ -1648,7 +1648,7 @@ public machine test_pressure_order_unbounded_slices()
         remaining_candidates: 16u64,
         remaining_checks: 10000u64
     };
-    let decision: |po|::ReductionDecision = |po|::evaluate_reduction_candidate_slice(
+    let decision: |po|::ReductionDecision = |po_ep|::po_evaluate_reduction_candidate_slice(
         @before[..],
         159u64,
         term_reg,
@@ -1666,7 +1666,7 @@ public machine test_pressure_order_unbounded_slices()
     require_true(decision.accepted && decision.next_budget.remaining_commits == 3u64);
 
     // After reassociation + scheduling: peak_live drops 80 -> 2, call_crossings drops 3160 -> 79!
-    let after_cost: |po|::PressureCost = |po|::measure_live_pressure_cost_slice(
+    let after_cost: |po|::PressureCost = |po_ep|::po_measure_live_pressure_cost_slice(
         @scheduled_out[..],
         159u64,
         term_reg,
@@ -1678,7 +1678,7 @@ public machine test_pressure_order_unbounded_slices()
 
     // Independent certificate check over pre-dirtied scratch passes.
     dirty_po_scratch(@mutable def_positions[..], @mutable use_counts[..], @mutable defined_flags[..], @mutable leaves_a[..], @mutable leaves_b[..], 0u64);
-    require_true(|po|::verify_reduction_certificate_slice(
+    require_true(|po_ep|::po_verify_reduction_certificate_slice(
         @before[..],
         @scheduled_out[..],
         159u64,
@@ -1697,7 +1697,7 @@ public machine test_pressure_order_unbounded_slices()
     let reassoc_rules: [u8; 1] = [|catalog|::OPT_SELECTED_REDUCTION_REASSOCIATION];
     let sel_reassoc: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@reassoc_rules[..]).selections;
     mutable reassoc_only: [|po|::SelectedRow; 257];
-    let applied: |po|::ReductionDecision = |po|::apply_selected_reduction_slice(
+    let applied: |po|::ReductionDecision = |po_ep|::po_apply_selected_reduction_slice(
         sel_reassoc,
         |catalog|::OPT_SELECTED_REDUCTION_REASSOCIATION,
         @before[..],
@@ -1718,7 +1718,7 @@ public machine test_pressure_order_unbounded_slices()
     // Fail-closed twin 1: corrupting a call's instruction_id past index 64 fails certificate verification.
     let saved_id: u32 = scheduled_out[120u64].instruction_id;
     scheduled_out[120u64].instruction_id = 99999u32;
-    require_true(!|po|::verify_reduction_certificate_slice(
+    require_true(!|po_ep|::po_verify_reduction_certificate_slice(
         @before[..],
         @scheduled_out[..],
         159u64,
@@ -1737,7 +1737,7 @@ public machine test_pressure_order_unbounded_slices()
     // Fail-closed twin 2: clobber hazard (implicit_use_mask & clobber_mask != 0) on a crossed call fails certificate.
     before[70u64].implicit_use_mask = 1u64;
     scheduled_out[139u64].implicit_use_mask = 1u64;
-    require_true(!|po|::verify_reduction_certificate_slice(
+    require_true(!|po_ep|::po_verify_reduction_certificate_slice(
         @before[..],
         @scheduled_out[..],
         159u64,
@@ -1754,7 +1754,7 @@ public machine test_pressure_order_unbounded_slices()
 
     // Fail-closed twin 3: 129 calls + 128 XORs (257 rows, chain_len = 128 > Rust policy limit 127) rejected by plan_reduction_schedule_slice.
     fill_unbounded_call_xor_chain(@mutable before[..], 129u64, 257u64, 0u64);
-    let over_chain: |po|::SchedulePlanResult = |po|::plan_reduction_schedule_slice(
+    let over_chain: |po|::SchedulePlanResult = |po_ep|::po_plan_reduction_schedule_slice(
         @before[..],
         257u64,
         256u32,
@@ -1959,6 +1959,8 @@ public machine test_latency_and_feedback_unbounded_slices()
         12u64
     );
     require_true(fb_slice.found && fb_slice.first_row == 36u64 && fb_slice.last_row == 38u64 && fb_slice.feedback_reg == 3u32 && fb_slice.independent_reg == 7u32);
+    require_true(|po_ep|::po_carried_input_slices(@body40[..], 40u64, 39u64, @empty_edge[..], 0u64, @bindings40[..], 40u64, true) == 3u32);
+    require_true(|po_ep|::po_carried_input_slices(@body40[..], 40u64, 38u64, @empty_edge[..], 0u64, @bindings40[..], 40u64, true) == |po|::NO_REGISTER);
     require_true(|fb|::apply_feedback_exchange(@mutable body40[..], 40u64, fb_slice));
     require_true(body40[36u64].right_use == 7u32 && body40[38u64].right_use == 3u32);
 
@@ -2134,6 +2136,24 @@ public machine test_interactions_and_predicates_unbounded_slices()
         @mutable out_steps[..]
     );
     require_true(slice_sched.improved && slice_sched.step_count == 340u64 && slice_sched.before_cost == 800u64 && slice_sched.after_cost == 20u64);
+    let pred_chk: |pred|::PredicateCheckResult = |po_ep|::po_check_predicate_plan_slices(
+        @events300[..],
+        300u64,
+        |pred|::PRED_OP_AND,
+        @tests40[..],
+        40u64,
+        @empty_lazy[..],
+        0u64,
+        @out_steps[..],
+        340u64,
+        |pred|::PRED_OP_AND,
+        @empty_lazy[..],
+        0u64,
+        400u64,
+        @mutable event_test_slots[..],
+        @mutable test_ready[..]
+    );
+    require_true(pred_chk.valid && pred_chk.before_cost == 800u64 && pred_chk.after_cost == 20u64 && pred_chk.minimum_cost == 20u64);
 
     machine fill_u64_const(
         dst: @mutable [u64],
