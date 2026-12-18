@@ -424,24 +424,23 @@ pub fn local_storage_overlays(
                             if direct_structurals
                                 && let Ok(order_entry_index) =
                                     order.binary_search_by_key(&slot, |row| row.0)
-                                && let Some(reads) =
-                                    address_uses::confined_reads(function, selected, block, point)
+                                && let local_slot_index = order[order_entry_index].1
+                                && let Some(accesses) = address_uses::confined_accesses(
+                                    function,
+                                    selected,
+                                    block,
+                                    point,
+                                    access.byte_offset,
+                                    slots[local_slot_index].byte_size,
+                                )
                             {
-                                let local_slot_index = order[order_entry_index].1;
-                                let last_read_point = reads.last().copied().unwrap_or(point) as u32;
+                                let last_use =
+                                    accesses.last().map_or(point as u32, |access| access.point);
                                 spans[local_slot_index].occupied.push((
                                     offsets[block] + point as u32,
-                                    offsets[block] + last_read_point,
+                                    offsets[block] + last_use,
                                 ));
-                                for read in reads {
-                                    spans[local_slot_index].accesses.push(Access {
-                                        block: block as u32,
-                                        point: read as u32,
-                                        start: 0,
-                                        end: slots[local_slot_index].byte_size,
-                                        write: false,
-                                    });
-                                }
+                                spans[local_slot_index].accesses.extend(accesses);
                                 continue;
                             }
                             (slot, 0, 0, false)

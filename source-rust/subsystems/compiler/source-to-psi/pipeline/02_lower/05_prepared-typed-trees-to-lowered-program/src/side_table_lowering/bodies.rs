@@ -566,6 +566,8 @@ fn visit_expression_calls_mut(
 #[derive(Default)]
 pub(crate) struct SlotScope {
     slots: Vec<ValueType>,
+    // Nullary cases known at immutable bindings, including aliases.
+    static_cases: Vec<Option<usize>>,
     borrowed_slots: Vec<Option<language_core::ReferenceAccess>>,
     homed_slots: Vec<bool>,
     mutable_slots: Vec<bool>,
@@ -582,6 +584,8 @@ pub(crate) struct SlotScope {
 impl SlotScope {
     fn reset_for_formals(&mut self, signature: &Signature) {
         self.slots.clear();
+        self.static_cases.clear();
+        self.static_cases.resize(signature.parameters.len(), None);
         self.slots.extend_from_slice(&signature.parameters);
         self.borrowed_slots.clear();
         self.borrowed_slots.resize(signature.parameters.len(), None);
@@ -642,6 +646,7 @@ impl SlotScope {
         let slot = self.slots.len();
         self.slots.push(value_type);
         self.borrowed_slots.push(None);
+        self.static_cases.push(None);
         self.homed_slots.push(false);
         self.mutable_slots.push(false);
         self.erased_slots.push(false);

@@ -216,7 +216,7 @@ mod side_table_root_grants_tests {
         let build_id = files
             .add_checked_instance(
                 Path::new("pkg_a/build.omg").to_path_buf(),
-                "public machine build_entry() -> u32 { 0u32 }",
+                "public machine build_entry() { local(); remote(); } machine local() {} machine remote() {}",
                 "pkg_a".into(),
                 Some(pkg_a),
                 source_admission::SourceOrigin::User,
@@ -260,8 +260,8 @@ boundary trait HiddenClock { machine now() -> u64 reaches HiddenClock; }",
         let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(req);
         assert!(resolved.is_ok());
 
-        let occ_local = SourceSpan::new(build_id, Span::new(0, 6));
-        let occ_pub = SourceSpan::new(build_id, Span::new(7, 14));
+        let occ_local = SourceSpan::new(build_id, Span::new(31, 38));
+        let occ_pub = SourceSpan::new(build_id, Span::new(40, 48));
         let activation = SymbolId::new(1).unwrap();
         let make_req = |path: &str, occ: SourceSpan| {
             Arc::new(ProductDeclarationRequest {

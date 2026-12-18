@@ -1024,9 +1024,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .effective_expression_symbol(self.active_spec, expression)
             .and_then(|symbol| self.context.resolved.intrinsic(symbol.raw()));
         if intrinsic == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::AtomicFence)
-            && arg_handles.len() == 1
-            && let Some(ordering) = self.parse_fence_ordering(arg_handles[0])
+            && let [argument] = arg_handles.as_slice()
         {
+            let value = self.lower_expression(*argument)?;
+            let ordering = self.parse_fence_ordering(&value).ok_or_else(|| {
+                crate::reject(
+                    self.machine_id,
+                    source,
+                    "an atomic fence requires a statically known FenceOrdering case",
+                )
+            })?;
             return Ok(Some(Expression {
                 call_context: None,
                 kind: ExpressionKind::Atomic(AtomicOperation::Fence(ordering)),
@@ -1325,20 +1332,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
     }
 
-    pub(super) fn parse_fence_ordering(
-        &self,
-        expr_handle: ExpressionHandle,
-    ) -> Option<terminal_psi::FenceOrdering> {
-        let leaf = match self.context.syntax.expressions.expression(expr_handle) {
-            ExpressionNode::Name { members, .. } => self
-                .context
-                .syntax
-                .expressions
-                .identifier_path_members(*members)
-                .last()
-                .map(|ident| ident.as_str(self.context.syntax)),
+    pub(super) fn static_case(&self, value: &Expression) -> Option<usize> {
+        match &value.kind {
+            ExpressionKind::Case {
+                case,
+                fields,
+                erased,
+                ..
+            } if fields.is_empty() && erased.is_empty() => Some(*case),
+            ExpressionKind::Slot(slot) => self.scope.static_cases.get(*slot).copied().flatten(),
             _ => None,
-        }?;
+        }
+    }
+
+    fn parse_fence_ordering(&self, value: &Expression) -> Option<terminal_psi::FenceOrdering> {
+        let ValueType::Record(record, ..) = value.result? else {
+            return None;
+        };
+        let leaf = self
+            .context
+            .record_metadata_for(record)?
+            .case_names
+            .get(self.static_case(value)?)?
+            .as_str();
         match leaf {
             "Receive" => Some(terminal_psi::FenceOrdering::Receive),
             "Publish" => Some(terminal_psi::FenceOrdering::Publish),

@@ -2566,6 +2566,12 @@ fn gui_windowed_apps_publish_via_side_tables_and_library_providers_fail_closed()
     ] {
         let artifact = publish_sample_entry_with_imports(&root, rel, &library_root)
             .unwrap_or_else(|diags| panic!("{rel} failed to publish via side-tables: {diags:?}"));
+        let module = artifact.view().module();
+        assert!(terminal_codec::first_unreviewed_row(module, module.entry).is_some());
+        assert!(terminal_codec::first_unreviewed_publication_row(module, module.entry).is_some());
+        let mut incomplete = module.clone();
+        incomplete.interfaces.services.clear();
+        assert!(terminal_codec::admit_psi_publication(&incomplete).is_err());
         assert!(
             artifact.semantic_bytes().starts_with(b"PSITERM\0"),
             "{rel} must publish canonical PSITERM artifact"
@@ -4885,14 +4891,39 @@ fn stage05_publication_and_refusal_twins() {
     ] {
         assert_refused(sample, publish(sample), kind, reason);
     }
-    for (sample, from, to, kind, reason) in [
+    // Stage 03 now rejects the mismatched implementation before Stage 05.
+    // Require both sides of the contract, at the argument and the returned call.
+    let source = std::fs::read_to_string(
+        root.join("samples/spec/language/implementation_region_forwarding/main.omg"),
+    )
+    .unwrap();
+    let call = "forward::<8u64>(value)";
+    let invalid = source.replace("forward::<N>(value)", call);
+    let errors = publish_additive_portable_for_entry(&invalid, "main", true)
+        .expect_err("different generic implementations must not publish");
+    for (expression, expected) in [
         (
-            "implementation_region_forwarding",
-            "forward::<N>(value)",
-            "forward::<8u64>(value)",
-            CheckingRefusalKind::RuleViolation,
-            "generic application",
+            "value",
+            "the parameter expects `Holder<Choice<8>>` but got `Holder<Choice<N>>`",
         ),
+        (
+            call,
+            "the machine's result expects `Holder<Choice<N>>` but got `Holder<Choice<8>>`",
+        ),
+    ] {
+        assert!(
+            errors.iter().any(|error| error.message.contains(expected)
+                && error
+                    .message
+                    .contains("these types select different implementations (TypeMismatch)")
+                && error
+                    .source_span
+                    .is_some_and(|source| invalid.get(source.span.start..source.span.end)
+                        == Some(expression))),
+            "{errors:?}"
+        );
+    }
+    for (sample, from, to, kind, reason) in [
         (
             "atomic_bounded_fetch",
             "fetch_and(mask",
@@ -6227,7 +6258,15 @@ fn synthetic_conformance_body_resolves_nested_generic_boundary_calls() {
                 resolved: &typed.resolved,
                 typed: &typed.typed,
                 prepared: &prepared,
-                entry_specialization: None,
+                entry_specialization: Some(
+                    super::find_entry_specialization_by_name(
+                        &typed.ast,
+                        &typed.dense_index,
+                        &prepared,
+                        "main",
+                    )
+                    .expect("exercise the provider through main"),
+                ),
             },
             &sources,
             &[],

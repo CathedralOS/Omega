@@ -176,11 +176,17 @@ pub(crate) fn run(arguments: InspectTerminalArguments, diagnostics: DiagnosticOu
             std::process::exit(exit);
         }
     };
-    if let Some(path) = output
-        && let Err(error) = std::fs::write(path, inspection.artifact.to_bytes())
-    {
-        eprintln!("cannot write Psi artifact: {error}");
-        std::process::exit(1);
+    if let Some(path) = output {
+        if let Err(error) =
+            terminal_codec::admit_psi_publication(inspection.artifact.semantic_module())
+        {
+            eprintln!("cannot publish Psi artifact: {error}");
+            std::process::exit(1);
+        }
+        if let Err(error) = std::fs::write(path, inspection.artifact.to_bytes()) {
+            eprintln!("cannot write Psi artifact: {error}");
+            std::process::exit(1);
+        }
     }
     print!(
         "{}",

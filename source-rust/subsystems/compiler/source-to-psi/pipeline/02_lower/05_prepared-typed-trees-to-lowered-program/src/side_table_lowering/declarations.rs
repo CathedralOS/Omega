@@ -316,11 +316,13 @@ pub(crate) fn lower_declarations_and_signatures(
         let Item::Machine(machine_decl) = context.syntax.items.item(item_handle) else {
             continue;
         };
-        // A sealed observation consumes its operand in Psi. Publishing a
-        // provider slot here would demand an unrelated host implementation.
+        // Sealed observations and fences lower directly to Psi operations.
+        // Registering them would demand a second, external implementation.
         if SymbolId::new(symbol_id)
             .and_then(|symbol| context.resolved.core_observation(symbol))
             .is_some()
+            || context.resolved.intrinsic(symbol_id)
+                == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::AtomicFence)
             || !machine_decl.type_parameters.is_empty()
         {
             continue;

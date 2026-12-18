@@ -223,6 +223,7 @@ pub enum SynchronizationRow {
     MayBlock,
     CallerTransfer,
     Atomic(AtomicAccessEvent),
+    Fence(terminal_psi::FenceOrdering),
     CatalogCall,
     BoundaryCall(BoundaryMachineId),
     ProcessExit(BoundaryMachineId),
@@ -263,6 +264,7 @@ impl SynchronizationRow {
             Self::MayBlock => 121,
             Self::CallerTransfer => 127,
             Self::CatalogCall => 111,
+            Self::Fence(_) => 76,
             Self::Atomic(event) => match event {
                 AtomicAccessEvent::Load { .. } => 71,
                 AtomicAccessEvent::Store { .. } => 72,
@@ -321,6 +323,7 @@ fn reviewed(row: SynchronizationRow) -> bool {
         SynchronizationRow::MayBlock => true,
         SynchronizationRow::CallerTransfer => true,
         SynchronizationRow::Atomic(_) => true,
+        SynchronizationRow::Fence(_) => false,
         SynchronizationRow::CatalogCall => true,
         SynchronizationRow::BoundaryCall(_) => true,
         SynchronizationRow::ProcessExit(_) => true,
@@ -330,6 +333,57 @@ fn reviewed(row: SynchronizationRow) -> bool {
 
 fn reviewed_for_publication(row: SynchronizationRow) -> bool {
     reviewed(row) || matches!(row, SynchronizationRow::Other(141 | 142))
+}
+
+/// An uninstalled portable module can describe an open service contract.
+/// No body has been supplied. Preserve each synchronous entry as a concrete
+/// obligation and require its exact checked callable envelope. A partially
+/// installed module must instead pass the provider choice checks below.
+fn open_service_contract(module: &TerminalModule, id: BoundaryMachineId) -> bool {
+    let interfaces = &module.interfaces;
+    if !interfaces.provider_candidates.is_empty()
+        || !interfaces.provider_selections.is_empty()
+        || !interfaces.external_providers.is_empty()
+        || !interfaces.boundary_application_candidates.is_empty()
+        || !interfaces.callback_applications.is_empty()
+        || !interfaces.installed_interrupt_registrations.is_empty()
+        || !interfaces.calling_abi_signatures.is_empty()
+    {
+        return false;
+    }
+    let Some(requirement) = module.boundary_machine(id) else {
+        return false;
+    };
+    let Some(callable) = &requirement.declaration else {
+        return false;
+    };
+    let Some(envelope) = module.execution.callables.boundary_envelope(id) else {
+        return false;
+    };
+    let entries = &requirement.published_synchronous_entries;
+    let known = |service| {
+        module
+            .service(service)
+            .and_then(|row| module.identities.text(row.identity))
+            .is_some_and(|name| !name.is_empty())
+    };
+    requirement.role == terminal_psi::BoundaryDeclarationRole::Callable
+        && callable.execution == terminal_psi::CheckedBoundaryExecution::Provider
+        && callable.service_declaration != [0; 32]
+        && callable.source.contract != [0; 32]
+        && !callable.source.published_may_suspend
+        && !callable.source.published_may_block
+        && !envelope.suspends
+        && !envelope.blocks
+        && requirement.owning_service.is_some_and(known)
+        && !entries.is_empty()
+        && entries.windows(2).all(|pair| pair[0] < pair[1])
+        && entries.iter().copied().all(known)
+        && envelope.service_reach == requirement.published_service_ceiling
+        && envelope.invocations.iter().cloned().eq(entries
+            .iter()
+            .copied()
+            .map(terminal_psi::TerminalCallableInvocation::Service))
 }
 
 /// Portable publication scans all local candidates. Native lowering also
@@ -413,6 +467,7 @@ fn local_provider_choice(
 enum Admission {
     Native,
     Publication,
+    Preparation,
 }
 
 fn first_unreviewed_hardware_row(
@@ -422,7 +477,7 @@ fn first_unreviewed_hardware_row(
 ) -> Option<(u64, u8)> {
     let interrupts = interrupts::reviewed(module);
     let portable = std::cell::LazyCell::new(|| {
-        admission == Admission::Publication && transfers::portable_provider_calls(module)
+        admission != Admission::Native && transfers::portable_provider_calls(module)
     });
     first_unreviewed_with(
         module,
@@ -433,9 +488,11 @@ fn first_unreviewed_hardware_row(
         },
         |id| {
             local_provider_choice(module, id, admission, interrupts)
+                || (admission != Admission::Native && open_service_contract(module, id))
                 || (module.activation_operation(id).is_some() && *portable)
         },
         interrupts,
+        admission != Admission::Publication,
     )
 }
 
@@ -445,6 +502,7 @@ fn first_unreviewed_with(
     admit_row: impl Fn(SynchronizationRow) -> bool,
     pending_provider: impl Fn(BoundaryMachineId) -> bool,
     interrupts: bool,
+    checked_fences: bool,
 ) -> Option<(u64, u8)> {
     let caller = std::cell::LazyCell::new(
         || matches!(root, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id)),
@@ -462,6 +520,32 @@ fn first_unreviewed_with(
                     || (module.activation_operation(id).is_some() && *caller)
             }
             SynchronizationRow::Other(152 | 153) if interrupts => true,
+            // A fence has no resident access event. Require the enclosing
+            // checked callable and its matching operational envelope. Raw
+            // bodies with an inserted fence remain outside this profile.
+            SynchronizationRow::Fence(_) => {
+                checked_fences
+                    && machine.is_some_and(|body| {
+                        body.declaration.as_ref().is_some_and(|declaration| {
+                            declaration.contract != [0; 32]
+                                && module
+                                    .identities
+                                    .text(declaration.semantic_declaration)
+                                    .is_some_and(|name| !name.is_empty())
+                                && module
+                                    .execution
+                                    .callables
+                                    .machine_envelope(body.id)
+                                    .is_some_and(|envelope| {
+                                        envelope.blocks == declaration.published_may_block
+                                            && envelope.suspends
+                                                == declaration.published_may_suspend
+                                            && envelope.service_reach
+                                                == body.published_service_ceiling
+                                    })
+                        })
+                    })
+            }
             _ => admit_row(row),
         };
         if !accepted {
@@ -478,7 +562,7 @@ pub fn first_unreviewed_row(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
 ) -> Option<(u64, u8)> {
-    first_unreviewed_with(module, root, reviewed, |_| false, false)
+    first_unreviewed_with(module, root, reviewed, |_| false, false, true)
 }
 
 /// Check every body before native lowering. Checked hardware assembly and
@@ -496,18 +580,24 @@ pub fn first_unreviewed_publication_row(
 /// machine checks membership only. All bodies are scanned, and the host
 /// must independently admit the actual root and its provider installation.
 pub fn admit_psi_publication(module: &TerminalModule) -> Result<(), String> {
-    if module.entry.is_none() && module.machines.is_empty() {
-        return Ok(());
-    }
+    admit_program(module, Admission::Publication)
+}
+
+/// Check a compiler-produced in-memory program before host selection.
+/// A checked machine may execute a local fence. Saving a portable image
+/// still requires the stricter publication profile.
+pub fn admit_psi_preparation(module: &TerminalModule) -> Result<(), String> {
+    admit_program(module, Admission::Preparation)
+}
+
+fn admit_program(module: &TerminalModule, admission: Admission) -> Result<(), String> {
     let root = module.entry.or_else(|| {
         module
             .machines
             .first()
             .map(|body| TargetMachineCallable::Machine(body.id))
     });
-    if let Some((machine, tag)) =
-        first_unreviewed_hardware_row(module, root, Admission::Publication)
-    {
+    if let Some((machine, tag)) = first_unreviewed_hardware_row(module, root, admission) {
         return Err(format!(
             "Psi synchronization admission refused machine {machine}, tag {tag}"
         ));
@@ -715,7 +805,8 @@ fn review_inventory(module: &TerminalModule) -> Result<(), String> {
                     .all(|&id| module.service(id).is_some())
         })
     };
-    if let Some((machine, tag)) = first_unreviewed_with(module, root, inventory_row, pending, false)
+    if let Some((machine, tag)) =
+        first_unreviewed_with(module, root, inventory_row, pending, false, false)
     {
         return Err(format!(
             "Psi package review refused machine {machine}, tag {tag}"
@@ -979,7 +1070,7 @@ fn operation(kind: &OperationKind) -> SynchronizationRow {
             return SynchronizationRow::Atomic(*event);
         }
         AtomicAccess { .. } => 255,
-        AtomicFence { .. } => 76,
+        AtomicFence { ordering } => return SynchronizationRow::Fence(*ordering),
         EstablishActivationClaim { .. }
         | SplitActivationClaim { .. }
         | MergeActivationClaim { .. } => 125,

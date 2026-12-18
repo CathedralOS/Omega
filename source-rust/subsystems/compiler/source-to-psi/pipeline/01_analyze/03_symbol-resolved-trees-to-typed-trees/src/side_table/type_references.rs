@@ -699,7 +699,16 @@ impl<'input> SideTableTyper<'input> {
                     | FixedArrayLength::ConstCall(ident) => {
                         // Stage 02 binds the extent on the array handle, independently of
                         // the element. A same-named binder need not own this occurrence.
-                        let symbol = self.resolved.type_symbol(self.dense_index, handle)?;
+                        let Some(symbol) = self.resolved.type_symbol(self.dense_index, handle)
+                        else {
+                            self.record_refusal(
+                                TypeRefusalKind::InvalidArrayExtent,
+                                ident.source_span(),
+                                None,
+                                None,
+                            );
+                            return None;
+                        };
                         if matches!(length, FixedArrayLength::ConstCall(_))
                             && let Some(ret_ty) = self
                                 .symbol_type(symbol)

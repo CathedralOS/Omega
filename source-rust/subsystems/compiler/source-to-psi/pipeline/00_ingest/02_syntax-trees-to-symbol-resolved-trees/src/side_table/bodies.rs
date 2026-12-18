@@ -3167,6 +3167,15 @@ fn resolve_call_expression(
     handle: ExpressionHandle,
     call: &TableCallExpression,
 ) -> Option<SymbolId> {
+    let missing_call = |sink: &mut ResolveSink<'_>, span, related_symbol| {
+        sink.side_table.record_refusal(ResolveRefusal {
+            kind: ResolveRefusalKind::UndeclaredIdentifier,
+            span,
+            existing_symbol: None,
+            related_symbol,
+            type_lookup: Some(TypeLookup::Call),
+        });
+    };
     let receiver_symbol = if call.receiver.is_valid() {
         resolve_expression(ast, sink, symbols, scope, source_id, call.receiver, false)
     } else {
@@ -3331,26 +3340,14 @@ fn resolve_call_expression(
                         let span = member_idents
                             .last()
                             .map_or(SourceSpan::default(), |ident| ident.source_span());
-                        SideTableSymbolIndex::record_refusal(
-                            sink.side_table,
-                            ResolveRefusalKind::UndeclaredIdentifier,
-                            span,
-                            None,
-                            Some(parent),
-                        );
+                        missing_call(sink, span, Some(parent));
                         None
                     }
                     QualifiedNameLookup::NotFound => {
                         let span = member_idents
                             .first()
                             .map_or(SourceSpan::default(), |ident| ident.source_span());
-                        SideTableSymbolIndex::record_refusal(
-                            sink.side_table,
-                            ResolveRefusalKind::UndeclaredIdentifier,
-                            span,
-                            None,
-                            None,
-                        );
+                        missing_call(sink, span, None);
                         None
                     }
                 }
@@ -3420,23 +3417,11 @@ fn resolve_call_expression(
                     Some(selected)
                 }
                 QualifiedNameLookup::UnknownMember { parent } => {
-                    SideTableSymbolIndex::record_refusal(
-                        sink.side_table,
-                        ResolveRefusalKind::UndeclaredIdentifier,
-                        call.target.source_span(),
-                        None,
-                        Some(parent),
-                    );
+                    missing_call(sink, call.target.source_span(), Some(parent));
                     None
                 }
                 QualifiedNameLookup::NotFound => {
-                    SideTableSymbolIndex::record_refusal(
-                        sink.side_table,
-                        ResolveRefusalKind::UndeclaredIdentifier,
-                        call.target.source_span(),
-                        None,
-                        None,
-                    );
+                    missing_call(sink, call.target.source_span(), None);
                     None
                 }
             })
@@ -3468,26 +3453,14 @@ fn resolve_call_expression(
                     Some(selected)
                 }
                 QualifiedNameLookup::UnknownMember { parent } => {
-                    SideTableSymbolIndex::record_refusal(
-                        sink.side_table,
-                        ResolveRefusalKind::UndeclaredIdentifier,
-                        call.target.source_span(),
-                        None,
-                        Some(parent),
-                    );
+                    missing_call(sink, call.target.source_span(), Some(parent));
                     None
                 }
                 QualifiedNameLookup::NotFound => {
                     // Receiver method calls (`value.method(...)`) are resolved during typing
                     // once the receiver's type is known.
                     if !call.receiver.is_valid() {
-                        SideTableSymbolIndex::record_refusal(
-                            sink.side_table,
-                            ResolveRefusalKind::UndeclaredIdentifier,
-                            call.target.source_span(),
-                            None,
-                            None,
-                        );
+                        missing_call(sink, call.target.source_span(), None);
                     }
                     None
                 }

@@ -2519,7 +2519,7 @@ fn lower_from_side_tables_internal(
         });
     }
     let mut elaboration = crate::elaboration::lower_side_table_program(
-        program_entry.map(|_| entry),
+        (program_entry.is_some() || matches!(scope, EntryScope::Initializer(_))).then_some(entry),
         &mut declarations,
         &context.scalar_applications,
         &bodies,
@@ -4242,7 +4242,6 @@ fn lower_from_side_tables_internal(
         &mut elaboration.module,
         &mut identities,
     );
-    attach_side_table_closed_reach_applications(&context, &mut elaboration.module, &mut identities);
     access::publish_conformers(&mut elaboration.module, &mut identities, &domains)?;
     elaboration.module.identities = identities.build();
     views::publish(&context, entry, &signatures, &mut elaboration.module)?;
@@ -4456,7 +4455,7 @@ fn lower_from_side_tables_internal(
         })
         .collect();
 
-    let roots = SideTableLoweredRoots {
+    let mut roots = SideTableLoweredRoots {
         service_aliases: context.service_aliases.clone(),
         private_helpers: context
             .machine_plans
@@ -4484,8 +4483,8 @@ fn lower_from_side_tables_internal(
             })
             .collect(),
         indexed_helpers: indexed_helpers(&context),
-        erased_private_machines: context.erased_private_machines,
-        specializations: context.spec_to_machine,
+        erased_private_machines: std::mem::take(&mut context.erased_private_machines),
+        specializations: Vec::new(),
         machines: extra_root_machines,
         policy_machines,
         machine_sources,
@@ -4501,6 +4500,15 @@ fn lower_from_side_tables_internal(
         &roots,
         sources,
     )?;
+    // The callback template commits to the final contract, including the write frame inferred during storage planning.
+    let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
+    attach_side_table_closed_reach_applications(
+        &context,
+        &mut elaboration.module,
+        &mut identities,
+    )?;
+    elaboration.module.identities = identities.build();
+    roots.specializations = context.spec_to_machine;
     Ok((
         elaboration,
         collected_calls,
@@ -5675,12 +5683,12 @@ fn attach_side_table_closed_reach_applications(
     context: &self::context::SideTableContext<'_>,
     module: &mut terminal_psi::TerminalModule,
     identities: &mut terminal_psi::TerminalIdentityTableBuilder,
-) {
+) -> Checked<()> {
     use semantic_vocabulary::ServiceId;
     use terminal_psi::{
         CheckedMachineSpecialization, ClosedReachApplication, ClosedReachCall,
-        ClosedReachMachineBinding, ClosedReachParameter, ClosedWriteFrameDependency,
-        ContractDependency, NominalDeclarationIdentity, PublishedWriteFrame,
+        ClosedReachMachineBinding, ClosedReachParameter, ContractDependency,
+        NominalDeclarationIdentity, PublishedWriteFrame,
     };
 
     // Snapshot per-machine metadata needed when constructing callback bindings.
@@ -5723,13 +5731,22 @@ fn attach_side_table_closed_reach_applications(
         })
         .collect();
 
-    for plan in &context.machine_plans {
+    // A forwarded call needs its callee's completed application. Revisit
+    // deferred plans only when a newly attached application can help.
+    let mut pending: std::collections::VecDeque<_> = context
+        .machine_plans
+        .iter()
+        .filter(|plan| plan.state_index == 0 && plan.spec_id.is_some())
+        .collect();
+    let mut remaining = pending.len();
+    while remaining > 0 {
+        let Some(plan) = pending.pop_front() else {
+            break;
+        };
+        remaining -= 1;
         let Some(spec_id) = plan.spec_id else {
             continue;
         };
-        if plan.state_index != 0 {
-            continue;
-        }
         let Some(machine_decl) = context.machine_decl(plan.source) else {
             continue;
         };
@@ -5842,10 +5859,59 @@ fn attach_side_table_closed_reach_applications(
                 }
             }
         }
-        if calls.is_empty() {
+        let mut forwarded_calls = Vec::new();
+        for invocation in module.machines[machine_index].module_invocations() {
+            if invocation.static_reach_binding.is_some() {
+                continue;
+            }
+            let callee = invocation.inputs.callee;
+            let Some(application) = module
+                .machine(callee)
+                .and_then(|callee| callee.closed_reach_application.as_ref())
+            else {
+                continue;
+            };
+            let mut bindings = Vec::new();
+            for &binder in &application.reach_dependency.parameters {
+                let Some(ClosedReachParameter::Machine(selection)) = application.parameter(binder)
+                else {
+                    continue;
+                };
+                let mut matching = callback_binders
+                    .iter()
+                    .filter(|(_, selected)| Some(*selected) == selection.callee);
+                if let Some(&(owner, _)) = matching.next()
+                    && matching.next().is_none()
+                {
+                    bindings.push((binder, owner));
+                    called_binders.push(owner);
+                }
+            }
+            if !bindings.is_empty() {
+                let site = match invocation.site {
+                    semantic_vocabulary::InvocationSite::Operation(id) => {
+                        terminal_psi::CallSite::Operation(id)
+                    }
+                    semantic_vocabulary::InvocationSite::ExternalCompletion(id)
+                    | semantic_vocabulary::InvocationSite::InvokeNoNormal(id)
+                    | semantic_vocabulary::InvocationSite::Cleanup { edge: id, .. } => {
+                        terminal_psi::CallSite::Edge(id)
+                    }
+                };
+                forwarded_calls.push(terminal_psi::ClosedForwardedCall {
+                    site,
+                    callee,
+                    bindings,
+                });
+            }
+        }
+        forwarded_calls.sort_unstable_by_key(|call| call.site);
+        if calls.is_empty() && forwarded_calls.is_empty() {
+            pending.push_back(plan);
             continue;
         }
         called_binders.sort_unstable();
+        called_binders.dedup();
         concrete_services.sort_unstable();
         concrete_services.dedup();
 
@@ -5862,20 +5928,13 @@ fn attach_side_table_closed_reach_applications(
         }
         total_reach.sort_unstable();
         total_reach.dedup();
-        let callback_takes_structural = callback_binders.iter().any(|&(_, mid)| {
-            module
-                .machines
-                .iter()
-                .find(|m| m.id == mid)
-                .is_some_and(|m| !m.contract.structural_parameters.is_empty())
-        });
+
         let existing_ceiling = &module.machines[machine_index].published_service_ceiling;
-        let exceeds_authored_ceiling = !existing_ceiling.is_empty()
-            && total_reach
-                .iter()
-                .any(|svc| !existing_ceiling.contains(svc));
-        if total_reach.is_empty() || callback_takes_structural || exceeds_authored_ceiling {
-            // Reset static_reach_binding markers when no service reach needs ClosedReachApplication.
+        if total_reach
+            .iter()
+            .any(|service| !existing_ceiling.contains(service))
+        {
+            // Preserve the original call for the checker's reach diagnostic.
             for block in &mut module.machines[machine_index].blocks {
                 for operation in &mut block.operations {
                     operation.static_reach_binding = None;
@@ -5883,7 +5942,15 @@ fn attach_side_table_closed_reach_applications(
             }
             continue;
         }
-        module.machines[machine_index].published_service_ceiling = total_reach;
+        // The published ceiling also includes declared services and direct
+        // boundary calls. A quiet callback cannot narrow that contract.
+        concrete_services.extend(
+            existing_ceiling
+                .iter()
+                .copied()
+                .filter(|service| total_reach.binary_search(service).is_err()),
+        );
+        concrete_services.sort_unstable();
 
         let machine_name = machine_decl.name.as_str(context.syntax);
         let template_identity = identities.intern(&format!("template::{machine_name}"));
@@ -5971,7 +6038,19 @@ fn attach_side_table_closed_reach_applications(
             concrete: published_may_diverge && !any_cb_diverge,
             parameters: called_binders.clone(),
         };
-        let write_frame_dependency = ClosedWriteFrameDependency::None;
+        let machine = &module.machines[machine_index];
+        let write_frame_dependency = terminal_semantics::closed_reach::body_write_dependency(
+            module,
+            machine,
+            &forwarded_calls,
+        )
+        .map_err(|detail| {
+            terminal_check_tables::Refusal::at(
+                terminal_check_tables::RefusalReason::ForeignIdentity,
+                machine.id.into(),
+                detail,
+            )
+        })?;
 
         let service_identities: Vec<(ServiceId, String)> = module
             .interfaces
@@ -5997,7 +6076,14 @@ fn attach_side_table_closed_reach_applications(
                     .find(|(id, _)| *id == svc_id)
                     .map(|(_, text)| text.as_str())
             },
-            |_, _| Err("write frame unused"),
+            |formal, fields| {
+                terminal_semantics::borrowed_storage::portable_write_path(
+                    module,
+                    &machine.contract,
+                    formal,
+                    fields,
+                )
+            },
         ) else {
             continue;
         };
@@ -6037,9 +6123,11 @@ fn attach_side_table_closed_reach_applications(
                 parameters: called_binders,
             },
             calls,
-            forwarded_calls: Vec::new(),
+            forwarded_calls,
         });
+        remaining = pending.len();
     }
+    Ok(())
 }
 
 // Bodies and contracts observe the same selected place. A type argument

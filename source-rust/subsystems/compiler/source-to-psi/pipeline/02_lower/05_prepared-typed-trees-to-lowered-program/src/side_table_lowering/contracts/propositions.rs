@@ -1367,7 +1367,7 @@ pub(in super::super) fn lookup_record_or_sum_field(
     }
 }
 
-pub(super) fn scalar_type_from_type_id(
+pub(in super::super) fn scalar_type_from_type_id(
     context: &SideTableContext<'_>,
     type_id: TypeId,
 ) -> Option<ScalarType> {

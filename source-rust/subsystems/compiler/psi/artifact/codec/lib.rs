@@ -32,7 +32,7 @@ mod observation;
 mod synchronization;
 pub use closed_module::ClosedTerminalModule;
 pub use synchronization::{
-    SynchronizationReport, SynchronizationRow, admit_psi_publication,
+    SynchronizationReport, SynchronizationRow, admit_psi_preparation, admit_psi_publication,
     first_unreviewed_publication_row, first_unreviewed_row, visit as visit_synchronization_rows,
     visit_at as visit_synchronization_rows_at,
 };

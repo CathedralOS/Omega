@@ -322,6 +322,29 @@ pub(super) fn publish(
     )
 }
 
+pub(super) fn is_placed_borrow(
+    context: &mut SideTableContext<'_>,
+    machine: MachineId,
+    call: &TableCallExpression,
+) -> Checked<bool> {
+    let [_, view] = call.machine_arguments.as_ref() else {
+        return Ok(false);
+    };
+    if !call.callee.is_valid() {
+        return Ok(false);
+    }
+    let expressions = &context.syntax.expressions;
+    let ExpressionNode::Name { members, .. } = expressions.expression(call.callee) else {
+        return Ok(false);
+    };
+    Ok(library_member(
+        context,
+        expressions.identifier_path_members(*members),
+        ACCESS,
+        "view_mut",
+    ) && placed(context, machine, view.type_reference)?.is_some())
+}
+
 impl BodyLowerer<'_, '_> {
     pub(super) fn access_operation(
         &mut self,

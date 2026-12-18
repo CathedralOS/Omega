@@ -1689,95 +1689,14 @@ fn compile_product_for_extent_target(
         }
     }
 
-    // Unselected monomorphic boundary-trait conformances in user product sources
-    // must still be statically checked against their requirement contracts in Stage 06.
-    for &handle in typed.ast.root_item_handles() {
-        let syntax_trees::item::Item::Conformance(conformance) = typed.ast.root_item(handle) else {
-            continue;
-        };
-        if !conformance.type_parameters.is_empty() {
-            continue;
-        }
-        let source_id = conformance.trait_name.source_span().source_id;
-        let is_user_product = source
-            .parsed
-            .files
-            .get(source_id)
-            .is_some_and(|file| is_subject_root_file(file, source.product.subject, review_all));
-        if !is_user_product {
-            continue;
-        }
-        let Some(conf_sym) = typed.resolved.item_symbol(&typed.dense_index, handle) else {
-            continue;
-        };
-        if provider_conformance_symbols
-            .iter()
-            .any(|&(symbol, _)| symbol == conf_sym.raw())
-        {
-            continue;
-        }
-        let Some(trait_sym) = typed.resolved.conformance_trait(conf_sym) else {
-            continue;
-        };
-        let Some(trait_def) = typed
-            .ast
-            .root_item_handles()
-            .iter()
-            .find_map(|&item_handle| {
-                if typed.resolved.item_symbol(&typed.dense_index, item_handle) != Some(trait_sym) {
-                    return None;
-                }
-                match typed.ast.root_item(item_handle) {
-                    syntax_trees::item::Item::Trait(trait_def) if trait_def.is_boundary => {
-                        Some(trait_def)
-                    }
-                    _ => None,
-                }
-            })
-        else {
-            continue;
-        };
-        let methods = DeclaredBoundaryMethod::for_trait_with_parents(
-            &typed.ast,
-            &typed.dense_index,
-            &typed.resolved,
-            trait_sym,
-            trait_def,
-        )
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
-        if methods.is_empty() {
-            continue;
-        }
-        let schema_name = trait_def.name.as_str(&typed.ast).to_owned();
-        let provider_name = conformance
-            .alias
-            .as_ref()
-            .map(|alias| alias.as_str(&typed.ast))
-            .unwrap_or(conformance.trait_name.as_str(&typed.ast))
-            .to_owned();
-        let package = source
-            .parsed
-            .files
-            .get(source_id)
-            .and_then(|file| file.package_identity)
-            .or(source.product.subject);
-        let custody = match package {
-            Some(pkg) => semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(pkg),
-            None => semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
-        };
-        provider_conformance_symbols.push((conf_sym.raw(), true));
-        prepared_provider_selections.push(PreparedProviderSelection {
-            target_name: String::new(),
-            schema_name,
-            trait_symbol_id: trait_sym.raw(),
-            provider_name,
-            conformance_symbol_id: conf_sym.raw(),
-            package,
-            custody,
-            selected: false,
-            methods,
-        });
-    }
+    collect_user_providers(
+        &typed,
+        &source.parsed.files,
+        review_all,
+        source.product.subject,
+        &mut provider_conformance_symbols,
+        &mut prepared_provider_selections,
+    )?;
 
     // The full Build roster has been admitted. Keep the same target set for
     // ABI publication and for checking supplies against the published declarations.
@@ -2180,11 +2099,7 @@ fn compile_product_for_extent_target(
             &prepared_product.policy.native_export_constants,
         )?
     };
-    let dependency_calls = if reach_policy.edges.is_empty() {
-        Vec::new()
-    } else {
-        collect_side_table_dependency_calls(&typed, &source.parsed.imports, &elaboration)
-    };
+
     // Ordinary compilation releases all frontend tables after lowering.
     drop(prepared_side_table);
     if let Some(declarations) = review_declarations {
@@ -2301,190 +2216,6 @@ fn compile_product_for_extent_target(
         advisories,
         stats,
     })
-}
-
-fn collect_side_table_dependency_calls(
-    typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
-    imports: &[crate::source_symbols::SourceScopedTopLevelBinding],
-    elaboration: &terminal_check_tables::program::Elaboration,
-) -> Vec<lowered_source_publication::SourceDependencyCallSummary> {
-    use semantic_vocabulary::dependency_reach::DependencyCallOrigin;
-    use syntax_trees::expression::ExpressionNode;
-    use terminal_psi::{OperationKind, Terminator};
-
-    let ast = &typed.ast;
-    let mut alias_edges: Vec<(
-        usize,
-        &str,
-        Option<(&str, semantic_vocabulary::PackageKeyIdentity)>,
-    )> = imports
-        .iter()
-        .filter_map(|binding| {
-            let (file_alias, _) = binding.file_import_alias()?;
-            Some((
-                binding.reference_source().0,
-                file_alias,
-                binding.dependency_edge(),
-            ))
-        })
-        .collect();
-    if alias_edges.is_empty() {
-        return Vec::new();
-    }
-    alias_edges.sort_unstable_by_key(|&(source_id, file_alias, _)| (source_id, file_alias));
-    let lookup_dependency_file_use =
-        |source_id: source_text::SourceId,
-         file_alias: &str|
-         -> Option<(&str, semantic_vocabulary::PackageKeyIdentity)> {
-            let key = (source_id.0, file_alias);
-            let start = alias_edges.partition_point(|&(src, alias, _)| (src, alias) < key);
-            let end = alias_edges.partition_point(|&(src, alias, _)| (src, alias) <= key);
-            if end - start != 1 {
-                return None;
-            }
-            alias_edges[start].2
-        };
-
-    let span_key =
-        |span: source_text::SourceSpan| (span.source_id.0, span.span.start, span.span.end);
-    let mut origins_by_span: Vec<(source_text::SourceSpan, String, DependencyCallOrigin)> =
-        Vec::new();
-
-    for (handle, node) in ast.expressions.iter_expressions() {
-        let raw_path = match node {
-            ExpressionNode::Call(call) => {
-                let target = call.target.as_str(ast);
-                if target.starts_with('|') {
-                    Some(target)
-                } else {
-                    let mut found = None;
-                    for candidate in [call.receiver, call.callee] {
-                        if candidate.is_valid()
-                            && let ExpressionNode::Name { members, .. } =
-                                ast.expressions.expression(candidate)
-                            && let Some(first) =
-                                ast.expressions.identifier_path_members(*members).first()
-                        {
-                            let text = first.as_str(ast);
-                            if text.starts_with('|') {
-                                found = Some(text);
-                                break;
-                            }
-                        }
-                    }
-                    found
-                }
-            }
-            ExpressionNode::Name { members, .. } => ast
-                .expressions
-                .identifier_path_members(*members)
-                .first()
-                .map(|first| first.as_str(ast))
-                .filter(|text| text.starts_with('|')),
-            _ => None,
-        };
-        let Some(raw_path) = raw_path else {
-            continue;
-        };
-        let file_alias = semantic_vocabulary::SourceLocator::parse(raw_path)
-            .and_then(|locator| locator.alias)
-            .or_else(|| semantic_vocabulary::SourceLocator::alias_component(raw_path));
-        let Some(file_alias) = file_alias else {
-            continue;
-        };
-        let span = ast.expressions.source_span(handle);
-        let Some((alias, package)) = lookup_dependency_file_use(span.source_id, file_alias) else {
-            continue;
-        };
-        origins_by_span.push((
-            span,
-            raw_path.to_owned(),
-            DependencyCallOrigin {
-                alias: alias.to_owned(),
-                package,
-            },
-        ));
-    }
-    if origins_by_span.is_empty() {
-        return Vec::new();
-    }
-    origins_by_span.sort_unstable_by_key(|(span, _, _)| span_key(*span));
-    origins_by_span.dedup_by_key(|(span, _, _)| span_key(*span));
-
-    let lookup_origin = |span: source_text::SourceSpan| -> Option<(&str, &DependencyCallOrigin)> {
-        let key = span_key(span);
-        let index = origins_by_span
-            .binary_search_by_key(&key, |(entry_span, _, _)| span_key(*entry_span))
-            .ok()?;
-        let (_, path, origin) = &origins_by_span[index];
-        Some((path.as_str(), origin))
-    };
-
-    let mut summaries = Vec::new();
-    for machine in &elaboration.module.machines {
-        let Some(machine_sources) = elaboration.sources.get(machine.id) else {
-            continue;
-        };
-        for block in &machine.blocks {
-            for operation in &block.operations {
-                let is_direct_call = matches!(
-                    operation.kind,
-                    OperationKind::BoundaryCall { .. }
-                        | OperationKind::Call { .. }
-                        | OperationKind::CallUnit { .. }
-                        | OperationKind::CallStructural { .. }
-                        | OperationKind::CallStructuralScalar { .. }
-                        | OperationKind::CallStructuralWithScalarArguments { .. }
-                );
-                if !is_direct_call {
-                    continue;
-                }
-                let Some(span) = machine_sources
-                    .operations
-                    .get(operation.id)
-                    .and_then(|origin| origin.span())
-                else {
-                    continue;
-                };
-                if let Some((path, origin)) = lookup_origin(span) {
-                    summaries.push(lowered_source_publication::SourceDependencyCallSummary {
-                        machine: machine.id,
-                        site: semantic_vocabulary::InvocationSite::Operation(operation.id),
-                        path: path.to_owned(),
-                        span,
-                        origin: Some(origin.clone()),
-                    });
-                }
-            }
-            let terminator_site = match &block.terminator {
-                Terminator::InvokeNoNormal { edge, .. } => Some((
-                    semantic_vocabulary::InvocationSite::InvokeNoNormal(*edge),
-                    *edge,
-                )),
-                Terminator::ExternalCompletion { edge, .. } => Some((
-                    semantic_vocabulary::InvocationSite::ExternalCompletion(*edge),
-                    *edge,
-                )),
-                _ => None,
-            };
-            if let Some((site, edge)) = terminator_site
-                && let Some(span) = machine_sources
-                    .edges
-                    .get(edge)
-                    .and_then(|origin| origin.span())
-                && let Some((path, origin)) = lookup_origin(span)
-            {
-                summaries.push(lowered_source_publication::SourceDependencyCallSummary {
-                    machine: machine.id,
-                    site,
-                    path: path.to_owned(),
-                    span,
-                    origin: Some(origin.clone()),
-                });
-            }
-        }
-    }
-    summaries
 }
 
 fn complete_native_supplies(
@@ -2686,6 +2417,107 @@ fn native_supply_selection(
         supplier_package,
         source_span: selection.source_span,
     })
+}
+
+pub(super) fn collect_user_providers(
+    typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    files: &crate::source_inputs::SourceMap,
+    review_all: bool,
+    subject: Option<semantic_vocabulary::PackageKeyIdentity>,
+    provider_conformance_symbols: &mut Vec<(u32, bool)>,
+    prepared_provider_selections: &mut Vec<
+        prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection,
+    >,
+) -> Result<(), Vec<Diagnostic>> {
+    use prepared_typed_trees_to_lowered_program::side_table_lowering::{
+        DeclaredBoundaryMethod, PreparedProviderSelection,
+    };
+    // Unselected monomorphic boundary-trait conformances in user product sources
+    // must still be statically checked against their requirement contracts in Stage 06.
+    for &handle in typed.ast.root_item_handles() {
+        let syntax_trees::item::Item::Conformance(conformance) = typed.ast.root_item(handle) else {
+            continue;
+        };
+        if !conformance.type_parameters.is_empty() {
+            continue;
+        }
+        let source_id = conformance.trait_name.source_span().source_id;
+        let is_user_product = files
+            .get(source_id)
+            .is_some_and(|file| is_subject_root_file(file, subject, review_all));
+        if !is_user_product {
+            continue;
+        }
+        let Some(conf_sym) = typed.resolved.item_symbol(&typed.dense_index, handle) else {
+            continue;
+        };
+        if provider_conformance_symbols
+            .iter()
+            .any(|&(symbol, _)| symbol == conf_sym.raw())
+        {
+            continue;
+        }
+        let Some(trait_sym) = typed.resolved.conformance_trait(conf_sym) else {
+            continue;
+        };
+        let Some(trait_def) = typed
+            .ast
+            .root_item_handles()
+            .iter()
+            .find_map(|&item_handle| {
+                if typed.resolved.item_symbol(&typed.dense_index, item_handle) != Some(trait_sym) {
+                    return None;
+                }
+                match typed.ast.root_item(item_handle) {
+                    syntax_trees::item::Item::Trait(trait_def) if trait_def.is_boundary => {
+                        Some(trait_def)
+                    }
+                    _ => None,
+                }
+            })
+        else {
+            continue;
+        };
+        let methods = DeclaredBoundaryMethod::for_trait_with_parents(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            trait_sym,
+            trait_def,
+        )
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        if methods.is_empty() {
+            continue;
+        }
+        let schema_name = trait_def.name.as_str(&typed.ast).to_owned();
+        let provider_name = conformance
+            .alias
+            .as_ref()
+            .map(|alias| alias.as_str(&typed.ast))
+            .unwrap_or(conformance.trait_name.as_str(&typed.ast))
+            .to_owned();
+        let package = files
+            .get(source_id)
+            .and_then(|file| file.package_identity)
+            .or(subject);
+        let custody = match package {
+            Some(pkg) => semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(pkg),
+            None => semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
+        };
+        provider_conformance_symbols.push((conf_sym.raw(), true));
+        prepared_provider_selections.push(PreparedProviderSelection {
+            target_name: String::new(),
+            schema_name,
+            trait_symbol_id: trait_sym.raw(),
+            provider_name,
+            conformance_symbol_id: conf_sym.raw(),
+            package,
+            custody,
+            selected: false,
+            methods,
+        });
+    }
+    Ok(())
 }
 
 fn side_table_provider_to_selection(
@@ -3442,6 +3274,19 @@ fn build_side_table_dependency_calls(
     if collected_calls.is_empty() || imports.is_empty() {
         return Vec::new();
     }
+    // Resolve each lowered call against the importing file's own alias.
+    // The same package can be reached through distinct dependency edges.
+    let mut alias_edges: Vec<_> = imports
+        .iter()
+        .filter_map(|binding| {
+            let (alias, _) = binding.file_import_alias()?;
+            Some((
+                (binding.reference_source().0, alias),
+                binding.dependency_edge(),
+            ))
+        })
+        .collect();
+    alias_edges.sort_unstable_by_key(|&(key, _)| key);
     let span_key =
         |span: source_text::SourceSpan| (span.source_id.0, span.span.start, span.span.end);
     let mut calls_by_span: Vec<((usize, usize, usize), &str)> = collected_calls
@@ -3492,28 +3337,22 @@ fn build_side_table_dependency_calls(
             if matching_paths.next().is_some() {
                 continue;
             }
-            let Some(alias) = SourceLocator::parse(path).and_then(|locator| locator.alias) else {
+            let Some(alias) = SourceLocator::parse(path)
+                .and_then(|locator| locator.alias)
+                .or_else(|| SourceLocator::alias_component(path))
+            else {
                 continue;
             };
-            let mut bindings = imports.iter().filter(|binding| {
-                binding.reference_source() == span.source_id
-                    && binding
-                        .file_import_alias()
-                        .is_some_and(|(file, _)| file == alias)
+            let key = (span.source_id.0, alias);
+            let start = alias_edges.partition_point(|&(candidate, _)| candidate < key);
+            let end = alias_edges.partition_point(|&(candidate, _)| candidate <= key);
+            let [(_, edge)] = &alias_edges[start..end] else {
+                continue;
+            };
+            let origin = edge.map(|(alias, package)| DependencyCallOrigin {
+                alias: alias.to_owned(),
+                package,
             });
-            let Some(binding) = bindings.next() else {
-                continue;
-            };
-            if bindings.next().is_some() {
-                continue;
-            }
-            let origin =
-                binding
-                    .dependency()
-                    .map(|(dep_alias, dep_package)| DependencyCallOrigin {
-                        alias: dep_alias.to_owned(),
-                        package: dep_package,
-                    });
             summaries.push(lowered_source_publication::SourceDependencyCallSummary {
                 machine: machine.id,
                 site,
@@ -3972,10 +3811,7 @@ machine main() { }
         let build_span =
             source_text::SourceSpan::new(build_source_id, source_text::Span::new(8, 13));
         let provider_req = Arc::new(ProductDeclarationRequest {
-            source_span: source_text::SourceSpan::new(
-                build_source_id,
-                source_text::Span::new(0, 5),
-            ),
+            source_span: build_span,
             operation: BuildOperation::ProviderSelection,
             operands: vec![
                 ProductDeclarationOperand {

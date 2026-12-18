@@ -77,7 +77,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
     pub(super) fn reject_local_borrow_escape(
         &self,
-        target: &Expression,
+        target: Option<&Expression>,
         dest_ty: ValueType,
         value: &Expression,
     ) -> Checked<()> {
@@ -124,11 +124,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             None
         }
-        let Some(target_slot) = root_slot(target) else {
-            return Ok(());
-        };
-        // Only assignments into a caller-owned formal parameter can escape the call.
-        if target_slot >= self.names.formals.len() {
+        // A return always leaves this activation. Assignments can escape via a formal.
+        if let Some(target) = target
+            && root_slot(target).is_none_or(|slot| slot >= self.names.formals.len())
+        {
             return Ok(());
         }
         let dest_carries_borrow = matches!(
@@ -137,6 +136,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if self.context.records.get(record_id).is_some_and(|record| matches!(
                     record.shape,
                     StorageShape::Reference { .. }
+                        | StorageShape::ElementView { access: Some(_), .. }
                         | StorageShape::ByteSequence(
                             terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
                         )
@@ -157,6 +157,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if self.context.records.get(*record_id).is_some_and(|record| matches!(
                     record.shape,
                     StorageShape::Reference { .. }
+                        | StorageShape::ElementView { access: Some(_), .. }
                         | StorageShape::ByteSequence(
                             terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
                         )

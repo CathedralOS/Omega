@@ -8,7 +8,7 @@ use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{ByteSequenceCarrier, StructuralAccess};
 
 impl BodyLowerer<'_, '_> {
-    fn writable_window_backing(&self, mut place: &Expression) -> bool {
+    pub(super) fn writable_window_backing(&self, mut place: &Expression) -> bool {
         loop {
             match &place.kind {
                 ExpressionKind::Slot(slot) => {

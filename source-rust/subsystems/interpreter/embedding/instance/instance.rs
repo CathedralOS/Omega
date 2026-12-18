@@ -211,6 +211,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                 Row::MayBlock => 1,
                 Row::CallerTransfer => 14,
                 Row::Atomic(_) => 9,
+                Row::Fence(_) => 15,
                 Row::CatalogCall => 10,
                 Row::BoundaryCall(id) | Row::ProcessExit(id) => {
                     let exit = matches!(row, Row::ProcessExit(_));

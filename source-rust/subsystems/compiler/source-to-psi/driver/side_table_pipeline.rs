@@ -905,9 +905,51 @@ fn lower_syntax_to_psi_via_side_tables_inner(
         prepared: &prepared,
         entry_specialization,
     };
-    let (elaboration, mathematics) =
-        lower_with_mathematics_and_sources(input, sources_for_usage.as_deref())
-            .map_err(lowering_diagnostics)?;
+    let (elaboration, mathematics) = if let Some(files) = sources_for_usage.as_deref() {
+        let mut providers = Vec::new();
+        let mut symbols = Vec::new();
+        super::compile_product::collect_user_providers(
+            &typed_program,
+            files,
+            false,
+            None,
+            &mut symbols,
+            &mut providers,
+        )?;
+        // Standalone providers must not turn an executable into a declaration product.
+        let entry = entry_specialization.or_else(|| {
+            ["main", "entry", "entry_start"]
+                .into_iter()
+                .find_map(|name| {
+                    find_entry_specialization_by_name(
+                        &typed_program.ast,
+                        &typed_program.dense_index,
+                        &prepared,
+                        name,
+                    )
+                })
+        });
+        if !providers.is_empty() && entry.is_none() {
+            return Err(vec![Diagnostic::error(
+                "standalone providers require a program entry",
+            )]);
+        }
+        let input = SideTableLoweringInput {
+            entry_specialization: if providers.is_empty() {
+                entry_specialization
+            } else {
+                entry
+            },
+            ..input
+        };
+        let (elaboration, mathematics, ..) =
+            prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
+                input, files, &[], &symbols, &[], &providers, Default::default(),
+            ).map_err(lowering_diagnostics)?;
+        (elaboration, mathematics)
+    } else {
+        lower_with_mathematics_and_sources(input, None).map_err(lowering_diagnostics)?
+    };
     let declaration_forms =
         prepared_typed_trees_to_lowered_program::lower_side_table_declaration_forms(
             SideTableLoweringInput {

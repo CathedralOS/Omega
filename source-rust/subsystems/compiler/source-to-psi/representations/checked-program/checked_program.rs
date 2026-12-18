@@ -350,7 +350,7 @@ fn prepare(
                 .map_err(PublicationError::Semantic)?;
         }
         PublicationPurpose::Program => {
-            terminal_codec::admit_psi_publication(module.module())
+            terminal_codec::admit_psi_preparation(module.module())
                 .map_err(PublicationError::Semantic)?;
         }
         PublicationPurpose::PackageReview => {
