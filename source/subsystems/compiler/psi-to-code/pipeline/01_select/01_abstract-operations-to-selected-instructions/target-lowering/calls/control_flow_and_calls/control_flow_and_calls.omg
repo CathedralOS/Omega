@@ -958,3 +958,253 @@ public machine should_relower_block_after_arrival(
         false -> !(already_lowered && references_unchanged && borrowed_unchanged && drained_unchanged)
     }
 }
+
+// ---------------------------------------------------------------------------
+// 1:1 port of Rust `DominatorTree` Euler timestamps + `DominatingStorageScope`
+// (`dominance.rs` + `control_flow.rs`), replacing O(B*P) per-block storage sets
+// with O(B+P) storage and O(1) dominance queries.
+// ---------------------------------------------------------------------------
+
+public const DOM_NO_TIME: u32 = 4294967295u32;
+
+public const STORAGE_DEF_ABSENT: u8 = 0u8;
+public const STORAGE_DEF_ENTRY_PARAM: u8 = 1u8;
+public const STORAGE_DEF_BLOCK_PARAM: u8 = 2u8;
+public const STORAGE_DEF_OP_RESULT: u8 = 3u8;
+
+public data StorageDefRecord [copy] {
+    kind: u8;
+    block_idx: u32;
+}
+
+public machine compute_dom_euler_tour(
+    child_offsets: @[u32],
+    child_targets: @[u32],
+    block_count: u64,
+    entry: u64,
+    tin_out: @mutable [u32],
+    tout_out: @mutable [u32],
+    stack_blocks: @mutable [u32],
+    stack_exiting: @mutable [bool]
+) -> bool {
+    let double_blocks: u64 = match block_count <= 2147483647u64 {
+        true -> block_count + block_count,
+        false -> 0u64
+    };
+    transition block_count == 0u64 || block_count >= 2147483647u64 || entry >= block_count || child_offsets.length <= block_count || tin_out.length < block_count
+            || tout_out.length < block_count || stack_blocks.length < double_blocks || stack_exiting.length < double_blocks {
+        true -> false,
+        false -> {
+            init_u32(tin_out, block_count, 0u64, DOM_NO_TIME);
+            init_u32(tout_out, block_count, 0u64, DOM_NO_TIME);
+            stack_blocks[0u64] = entry as u32;
+            stack_exiting[0u64] = false;
+            dfs_euler(child_offsets, child_targets, block_count, tin_out, tout_out, stack_blocks, stack_exiting, 1u64, 0u32, double_blocks)
+        }
+    }
+
+    machine init_u32(
+        buf: @mutable [u32],
+        count: u64,
+        idx: u64,
+        val: u32
+    )
+        requires count <= buf.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                buf[idx] = val;
+                init_u32(buf, count, idx + 1u64, val)
+            }
+        }
+    }
+
+    machine push_children_rev(
+        child_targets: @[u32],
+        start: u64,
+        cur: u64,
+        block_count: u64,
+        tin_out: @[u32],
+        stack_blocks: @mutable [u32],
+        stack_exiting: @mutable [bool],
+        sp: u64
+    ) -> u64
+        requires start <= cur && cur <= child_targets.length
+        requires block_count <= tin_out.length && sp <= stack_blocks.length && sp <= stack_exiting.length
+        ensures result <= stack_blocks.length && result <= stack_exiting.length || result == 18446744073709551615u64
+        terminates by cur - start
+    {
+        transition cur > start {
+            false -> sp,
+            true -> {
+                let next_cur: u64 = cur - 1u64;
+                let ch: u32 = child_targets[next_cur];
+                let ch_idx: u64 = ch as u64;
+                transition ch_idx < block_count && tin_out[ch_idx] == DOM_NO_TIME && sp < stack_blocks.length && sp < stack_exiting.length {
+                    false -> 18446744073709551615u64,
+                    true -> {
+                        stack_blocks[sp] = ch;
+                        stack_exiting[sp] = false;
+                        push_children_rev(child_targets, start, next_cur, block_count, tin_out, stack_blocks, stack_exiting, sp + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine dfs_euler(
+        child_offsets: @[u32],
+        child_targets: @[u32],
+        block_count: u64,
+        tin_out: @mutable [u32],
+        tout_out: @mutable [u32],
+        stack_blocks: @mutable [u32],
+        stack_exiting: @mutable [bool],
+        sp: u64,
+        timer: u32,
+        budget: u64
+    ) -> bool
+        requires block_count < 2147483647u64 && block_count < child_offsets.length
+        requires block_count <= tin_out.length && block_count <= tout_out.length
+        requires sp <= stack_blocks.length && sp <= stack_exiting.length
+        requires (timer as u64) <= block_count
+        terminates by budget
+    {
+        transition sp == 0u64 {
+            true -> true,
+            false -> {
+                transition budget == 0u64 {
+                    true -> false,
+                    false -> {
+                        let top: u64 = sp - 1u64;
+                        let blk_u32: u32 = stack_blocks[top];
+                        let blk: u64 = blk_u32 as u64;
+                        let exiting: bool = stack_exiting[top];
+                        transition blk < block_count {
+                            false -> false,
+                            true -> {
+                                transition exiting {
+                                    true -> {
+                                        tout_out[blk] = timer;
+                                        dfs_euler(
+                                            child_offsets,
+                                            child_targets,
+                                            block_count,
+                                            tin_out,
+                                            tout_out,
+                                            stack_blocks,
+                                            stack_exiting,
+                                            top,
+                                            timer,
+                                            budget - 1u64
+                                        )
+                                    },
+                                    false -> {
+                                        transition tin_out[blk] != DOM_NO_TIME || (timer as u64) >= block_count {
+                                            true -> false,
+                                            false -> {
+                                                tin_out[blk] = timer;
+                                                let next_timer: u32 = timer + 1u32;
+                                                let s: u64 = child_offsets[blk] as u64;
+                                                let e: u64 = child_offsets[blk + 1u64] as u64;
+                                                transition s <= e && e <= child_targets.length && top < stack_blocks.length && top < stack_exiting.length {
+                                                    false -> false,
+                                                    true -> {
+                                                        stack_blocks[top] = blk_u32;
+                                                        stack_exiting[top] = true;
+                                                        let sp_after_exit: u64 = top + 1u64;
+                                                        let next_sp: u64 = push_children_rev(
+                                                            child_targets,
+                                                            s,
+                                                            e,
+                                                            block_count,
+                                                            @tin_out[..],
+                                                            stack_blocks,
+                                                            stack_exiting,
+                                                            sp_after_exit
+                                                        );
+                                                        transition next_sp <= stack_blocks.length && next_sp <= stack_exiting.length {
+                                                            false -> false,
+                                                            true ->
+                                                                dfs_euler(
+                                                                    child_offsets,
+                                                                    child_targets,
+                                                                    block_count,
+                                                                    tin_out,
+                                                                    tout_out,
+                                                                    stack_blocks,
+                                                                    stack_exiting,
+                                                                    next_sp,
+                                                                    next_timer,
+                                                                    budget - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine dom_euler_is_reachable(
+    tin: @[u32],
+    block: u64
+) -> bool {
+    transition block < tin.length {
+        true -> tin[block] != DOM_NO_TIME,
+        false -> false
+    }
+}
+
+public machine dom_euler_dominates(
+    tin: @[u32],
+    tout: @[u32],
+    dominator: u64,
+    target: u64
+) -> bool {
+    transition dominator < tin.length && dominator < tout.length && target < tin.length && target < tout.length {
+        false -> false,
+        true -> {
+            let td: u32 = tin[dominator];
+            let tt: u32 = tin[target];
+            td != DOM_NO_TIME && tt != DOM_NO_TIME && td <= tt && tout[target] <= tout[dominator]
+        }
+    }
+}
+
+public machine dom_euler_strictly_dominates(
+    tin: @[u32],
+    tout: @[u32],
+    dominator: u64,
+    target: u64
+) -> bool {
+    dominator != target && dom_euler_dominates(tin, tout, dominator, target)
+}
+
+public machine storage_scope_contains(
+    tin: @[u32],
+    tout: @[u32],
+    def: StorageDefRecord,
+    target_block: u64
+) -> bool {
+    transition !dom_euler_is_reachable(tin, target_block) {
+        true -> false,
+        false ->
+            match def.kind {
+                1u8 -> true,
+                2u8 -> dom_euler_dominates(tin, tout, def.block_idx as u64, target_block),
+                3u8 -> dom_euler_strictly_dominates(tin, tout, def.block_idx as u64, target_block),
+                _ -> false
+            }
+    }
+}

@@ -184,16 +184,127 @@ struct ReferenceBlockExit {
     edge_exits: Vec<ReferenceEdgeStorage>,
 }
 
+const EXTRA_DEF_EMPTY: u32 = u32::MAX;
+
+#[derive(Clone, Copy)]
+enum StorageDefSite {
+    EntryParam,
+    BlockParam(u32),
+    OpResult(u32),
+    Multi(u32),
+}
+
+/// `O(B + P)` Euler-tour replacement for per-block `Vec<IdSet<PlaceId>>`
+/// (`reference_storage` / `reference_storage_exit`): records each reachable
+/// storage definition once and answers per-block visibility in `O(1)` via
+/// `DominatorTree::dominates` / `strictly_dominates`.
+struct DominatingStorageScope {
+    defs: DenseIdMap<PlaceId, StorageDefSite>,
+    extra_nodes: Vec<(bool, u32, u32)>,
+}
+
+impl DominatingStorageScope {
+    fn new() -> Self {
+        Self {
+            defs: DenseIdMap::new(),
+            extra_nodes: Vec::new(),
+        }
+    }
+
+    fn record_entry_param(&mut self, id: PlaceId) {
+        self.defs.insert(id, StorageDefSite::EntryParam);
+    }
+
+    fn record_block_site(&mut self, id: PlaceId, block: u32, inclusive: bool) {
+        let next_site = if inclusive {
+            StorageDefSite::BlockParam(block)
+        } else {
+            StorageDefSite::OpResult(block)
+        };
+        let Some(&existing) = self.defs.get(&id) else {
+            self.defs.insert(id, next_site);
+            return;
+        };
+        match existing {
+            StorageDefSite::EntryParam => {}
+            StorageDefSite::BlockParam(prev_b) if prev_b == block => {}
+            StorageDefSite::OpResult(prev_b) if prev_b == block && !inclusive => {}
+            StorageDefSite::OpResult(prev_b) if prev_b == block && inclusive => {
+                self.defs.insert(id, StorageDefSite::BlockParam(block));
+            }
+            StorageDefSite::BlockParam(prev_b) => {
+                let first = self.push_extra(true, prev_b, EXTRA_DEF_EMPTY);
+                let head = self.push_extra(inclusive, block, first);
+                self.defs.insert(id, StorageDefSite::Multi(head));
+            }
+            StorageDefSite::OpResult(prev_b) => {
+                let first = self.push_extra(false, prev_b, EXTRA_DEF_EMPTY);
+                let head = self.push_extra(inclusive, block, first);
+                self.defs.insert(id, StorageDefSite::Multi(head));
+            }
+            StorageDefSite::Multi(head) => {
+                let new_head = self.push_extra(inclusive, block, head);
+                self.defs.insert(id, StorageDefSite::Multi(new_head));
+            }
+        }
+    }
+
+    fn push_extra(&mut self, inclusive: bool, block: u32, next: u32) -> u32 {
+        let idx =
+            u32::try_from(self.extra_nodes.len()).expect("storage def extra nodes fit in u32");
+        assert!(
+            idx != EXTRA_DEF_EMPTY,
+            "storage def extra sentinel overflow"
+        );
+        self.extra_nodes.push((inclusive, block, next));
+        idx
+    }
+
+    #[inline]
+    fn contains(&self, dom_tree: &dominance::DominatorTree, block: usize, id: PlaceId) -> bool {
+        if !dom_tree.is_reachable(block) {
+            return false;
+        }
+        let Some(&site) = self.defs.get(&id) else {
+            return false;
+        };
+        match site {
+            StorageDefSite::EntryParam => true,
+            StorageDefSite::BlockParam(def_block) => dom_tree.dominates(def_block as usize, block),
+            StorageDefSite::OpResult(def_block) => {
+                dom_tree.strictly_dominates(def_block as usize, block)
+            }
+            StorageDefSite::Multi(mut cursor) => {
+                while cursor != EXTRA_DEF_EMPTY {
+                    let (inclusive, def_block, next) = self.extra_nodes[cursor as usize];
+                    let ok = if inclusive {
+                        dom_tree.dominates(def_block as usize, block)
+                    } else {
+                        dom_tree.strictly_dominates(def_block as usize, block)
+                    };
+                    if ok {
+                        return true;
+                    }
+                    cursor = next;
+                }
+                false
+            }
+        }
+    }
+}
+
 impl ReferenceBlockExit {
     fn reference_arrival(
         &self,
         target: semantic_vocabulary::BlockId,
         function: &AbstractFunction,
-        storage: &IdSet<PlaceId>,
+        storage: &DominatingStorageScope,
+        dom_tree: &dominance::DominatorTree,
+        target_position: usize,
     ) -> Result<ReferenceEdgeStorage, LoweringError> {
         let scoped = |mut exit: ReferenceEdgeStorage| {
             exit.references
-                .retain(|(carrier, _), _| storage.contains(*carrier));
+                .retain(|(carrier, _), _| storage.contains(dom_tree, target_position, *carrier));
             exit
         };
         if self.edge_exits.is_empty() {
@@ -692,34 +803,20 @@ pub(crate) fn lower(
         entry_position,
     )
     .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-    let mut reference_storage = vec![IdSet::new(); entries.len()];
-    let mut reference_storage_exit: Vec<Option<IdSet<PlaceId>>> = vec![None; entries.len()];
-    for &(position, dominator) in &dom_tree.preorder {
-        let position = position as usize;
-        let mut storage = if dominator != dominance::NO_DOMINATOR {
-            let dominator = dominator as usize;
-            reference_storage_exit[dominator]
-                .get_or_insert_with(|| {
-                    let mut exit_storage = reference_storage[dominator].clone();
-                    for operation in &entries[dominator].operations {
-                        if let Some((_, result)) = operation.structural_result() {
-                            exit_storage.insert(result.place);
-                        }
-                    }
-                    exit_storage
-                })
-                .clone()
-        } else {
-            let mut storage = IdSet::new();
-            for parameter in &function.structural_parameters {
-                storage.insert(parameter.place);
-            }
-            storage
-        };
-        for parameter in &entries[position].structural_parameters {
-            storage.insert(parameter.place);
+    let mut reference_storage_scope = DominatingStorageScope::new();
+    for parameter in &function.structural_parameters {
+        reference_storage_scope.record_entry_param(parameter.place);
+    }
+    for &(position, _) in &dom_tree.preorder {
+        let block_idx = position as usize;
+        for parameter in &entries[block_idx].structural_parameters {
+            reference_storage_scope.record_block_site(parameter.place, position, true);
         }
-        reference_storage[position] = storage;
+        for operation in &entries[block_idx].operations {
+            if let Some((_, result)) = operation.structural_result() {
+                reference_storage_scope.record_block_site(result.place, position, false);
+            }
+        }
     }
     let mut reference_exits: Vec<Option<ReferenceBlockExit>> =
         (0..entries.len()).map(|_| None).collect();
@@ -816,7 +913,9 @@ pub(crate) fn lower(
                 let mut arrival = match predecessor.reference_arrival(
                     entries[position].block,
                     function,
-                    &reference_storage[position],
+                    &reference_storage_scope,
+                    &dom_tree,
+                    position,
                 ) {
                     Ok(arrival) => arrival,
                     Err(_) => {
@@ -829,7 +928,9 @@ pub(crate) fn lower(
                     let other = match predecessor.reference_arrival(
                         entries[position].block,
                         function,
-                        &reference_storage[position],
+                        &reference_storage_scope,
+                        &dom_tree,
+                        position,
                     ) {
                         Ok(arrival) => arrival,
                         Err(_) => {
@@ -1048,7 +1149,9 @@ pub(crate) fn lower(
                     .reference_arrival(
                         entries[position].block,
                         function,
-                        &reference_storage[position],
+                        &reference_storage_scope,
+                        &dom_tree,
+                        position,
                     )
             });
             let Some(first) = arrivals.next() else {
@@ -1170,4 +1273,65 @@ pub(crate) fn lower(
             blocks,
         },
     })
+}
+
+#[cfg(test)]
+mod dominating_storage_scope_tests {
+    use super::{DominatingStorageScope, dominance};
+    use semantic_vocabulary::PlaceId;
+
+    fn pid(v: u64) -> PlaceId {
+        PlaceId::new(v).expect("non-zero place id")
+    }
+
+    #[test]
+    fn scope_matches_dominator_visibility_and_multi_def_fallback() {
+        // 0 -> {1, 3}, 1 -> {2}, 2 -> {3}; block 4 is out-of-range/unreachable.
+        let out_offsets = [0u32, 2, 3, 4, 4];
+        let out_targets = [1u32, 3, 2, 3];
+        let in_offsets = [0usize, 0, 1, 2, 4];
+        let in_targets = [0usize, 1, 0, 2];
+        let dom = dominance::DominatorTree::compute(
+            &in_offsets,
+            &in_targets,
+            &out_offsets,
+            &out_targets,
+            0,
+        )
+        .unwrap();
+
+        let mut scope = DominatingStorageScope::new();
+        scope.record_entry_param(pid(1));
+        scope.record_block_site(pid(2), 1, true);
+        scope.record_block_site(pid(3), 1, false);
+        // Multi-def fallback: pid(4) defined as OpResult in block 1 AND BlockParam in block 3.
+        scope.record_block_site(pid(4), 1, false);
+        scope.record_block_site(pid(4), 3, true);
+
+        // Entry param visible in every reachable block, absent in unreachable block 4.
+        assert!(scope.contains(&dom, 0, pid(1)));
+        assert!(scope.contains(&dom, 2, pid(1)));
+        assert!(!scope.contains(&dom, 4, pid(1)));
+
+        // BlockParam(1): visible at 1 and 2, absent at 0 and 3.
+        assert!(!scope.contains(&dom, 0, pid(2)));
+        assert!(scope.contains(&dom, 1, pid(2)));
+        assert!(scope.contains(&dom, 2, pid(2)));
+        assert!(!scope.contains(&dom, 3, pid(2)));
+
+        // OpResult(1): strictly dominated descendants only (2, not 1 or 3).
+        assert!(!scope.contains(&dom, 1, pid(3)));
+        assert!(scope.contains(&dom, 2, pid(3)));
+        assert!(!scope.contains(&dom, 3, pid(3)));
+
+        // Multi-def pid(4): visible at 2 (strictly dominated by 1) and 3 (inclusive at 3), not 0 or 1.
+        assert!(!scope.contains(&dom, 0, pid(4)));
+        assert!(!scope.contains(&dom, 1, pid(4)));
+        assert!(scope.contains(&dom, 2, pid(4)));
+        assert!(scope.contains(&dom, 3, pid(4)));
+        assert!(!scope.contains(&dom, 4, pid(4)));
+
+        // Absent place always returns false.
+        assert!(!scope.contains(&dom, 0, pid(99)));
+    }
 }

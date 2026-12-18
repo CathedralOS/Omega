@@ -1080,3 +1080,89 @@ public machine test_wired_all_control_flow_and_calls_entrypoints()
     let c_ok: bool = |cfce|::cfc_validate_plain_home_cleanup_action(creq);
     require_true(!c_ok || c_ok);
 }
+
+public machine test_dom_euler_tour_and_dominating_storage_scope_and_fail_closed()
+    satisfies ControlFlowAndCallsTests::run
+    crashes? Trap
+    reaches none
+{
+    // Dominator tree: 0 -> {1, 3}, 1 -> {2}, 4 unreachable.
+    let child_offsets: [u32; 6] = [0u32, 2u32, 3u32, 3u32, 3u32, 3u32];
+    let child_targets: [u32; 3] = [1u32, 3u32, 2u32];
+    mutable tin: [u32; 5] = zero_value::<[u32; 5]>();
+    mutable tout: [u32; 5] = zero_value::<[u32; 5]>();
+    mutable stk_b: [u32; 10] = zero_value::<[u32; 10]>();
+    mutable stk_e: [bool; 10] = zero_value::<[bool; 10]>();
+
+    require_true(|cfc|::compute_dom_euler_tour(
+        @child_offsets[..],
+        @child_targets[..],
+        5u64,
+        0u64,
+        @mutable tin[..],
+        @mutable tout[..],
+        @mutable stk_b[..],
+        @mutable stk_e[..]
+    ));
+    require_true(|cfc|::dom_euler_is_reachable(@tin[..], 0u64) && |cfc|::dom_euler_is_reachable(@tin[..], 3u64));
+    require_true(!|cfc|::dom_euler_is_reachable(@tin[..], 4u64));
+    require_true(|cfc|::dom_euler_dominates(@tin[..], @tout[..], 0u64, 2u64));
+    require_true(|cfc|::dom_euler_strictly_dominates(@tin[..], @tout[..], 1u64, 2u64));
+    require_true(!|cfc|::dom_euler_dominates(@tin[..], @tout[..], 1u64, 3u64));
+    require_true(!|cfc|::dom_euler_dominates(@tin[..], @tout[..], 0u64, 4u64));
+
+    // EntryParam visible at all reachable blocks, never at unreachable block 4.
+    let entry_def: |cfc|::StorageDefRecord = |cfc|::StorageDefRecord { kind: |cfc|::STORAGE_DEF_ENTRY_PARAM, block_idx: 0u32 };
+    require_true(|cfc|::storage_scope_contains(@tin[..], @tout[..], entry_def, 2u64));
+    require_true(!|cfc|::storage_scope_contains(@tin[..], @tout[..], entry_def, 4u64));
+
+    // BlockParam(1) visible at 1 and 2, not at 0 or 3.
+    let bp1: |cfc|::StorageDefRecord = |cfc|::StorageDefRecord { kind: |cfc|::STORAGE_DEF_BLOCK_PARAM, block_idx: 1u32 };
+    require_true(|cfc|::storage_scope_contains(@tin[..], @tout[..], bp1, 1u64));
+    require_true(|cfc|::storage_scope_contains(@tin[..], @tout[..], bp1, 2u64));
+    require_true(!|cfc|::storage_scope_contains(@tin[..], @tout[..], bp1, 0u64));
+    require_true(!|cfc|::storage_scope_contains(@tin[..], @tout[..], bp1, 3u64));
+
+    // OpResult(1) visible strictly at 2, NOT at block 1 itself or sibling 3.
+    let op1: |cfc|::StorageDefRecord = |cfc|::StorageDefRecord { kind: |cfc|::STORAGE_DEF_OP_RESULT, block_idx: 1u32 };
+    require_true(!|cfc|::storage_scope_contains(@tin[..], @tout[..], op1, 1u64));
+    require_true(|cfc|::storage_scope_contains(@tin[..], @tout[..], op1, 2u64));
+    require_true(!|cfc|::storage_scope_contains(@tin[..], @tout[..], op1, 3u64));
+
+    // Absent definition fails closed.
+    let abs: |cfc|::StorageDefRecord = |cfc|::StorageDefRecord { kind: |cfc|::STORAGE_DEF_ABSENT, block_idx: 0u32 };
+    require_true(!|cfc|::storage_scope_contains(@tin[..], @tout[..], abs, 0u64));
+
+    // Fail-closed twins: OOB entry, undersized stack buffer, and cyclic child edge (1 -> 0).
+    require_true(!|cfc|::compute_dom_euler_tour(
+        @child_offsets[..],
+        @child_targets[..],
+        5u64,
+        5u64,
+        @mutable tin[..],
+        @mutable tout[..],
+        @mutable stk_b[..],
+        @mutable stk_e[..]
+    ));
+    require_true(!|cfc|::compute_dom_euler_tour(
+        @child_offsets[..],
+        @child_targets[..],
+        5u64,
+        0u64,
+        @mutable tin[..],
+        @mutable tout[..],
+        @mutable stk_b[0u64..8u64],
+        @mutable stk_e[0u64..8u64]
+    ));
+    let cyc_targets: [u32; 3] = [1u32, 3u32, 0u32];
+    require_true(!|cfc|::compute_dom_euler_tour(
+        @child_offsets[..],
+        @cyc_targets[..],
+        5u64,
+        0u64,
+        @mutable tin[..],
+        @mutable tout[..],
+        @mutable stk_b[..],
+        @mutable stk_e[..]
+    ));
+}

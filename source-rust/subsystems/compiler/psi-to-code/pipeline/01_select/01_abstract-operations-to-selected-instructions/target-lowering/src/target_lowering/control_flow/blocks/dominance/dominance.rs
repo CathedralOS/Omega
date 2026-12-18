@@ -13,6 +13,8 @@ pub(crate) struct DominatorTree {
     pub(crate) entry: u32,
     child_offsets: Vec<u32>,
     child_targets: Vec<u32>,
+    tin: Vec<u32>,
+    tout: Vec<u32>,
     pub(crate) reachable_count: u32,
     pub(crate) has_backedge: bool,
     pub(crate) preorder: Vec<(u32, u32)>,
@@ -82,18 +84,28 @@ impl DominatorTree {
         }
 
         let mut preorder = Vec::with_capacity(rpo.len());
-        let mut stack = Vec::with_capacity(rpo.len());
-        stack.push(entry_u32);
-        while let Some(block) = stack.pop() {
+        let mut tin = vec![NO_DOMINATOR; block_count];
+        let mut tout = vec![NO_DOMINATOR; block_count];
+        let mut timer = 0u32;
+        let mut stack = Vec::with_capacity(rpo.len().saturating_mul(2));
+        stack.push((entry_u32, false));
+        while let Some((block, exiting)) = stack.pop() {
             let block_idx = block as usize;
+            if exiting {
+                tout[block_idx] = timer;
+                continue;
+            }
+            tin[block_idx] = timer;
+            timer += 1;
             let dom = forest[block_idx]
                 .immediate_dominator()
                 .map_or(NO_DOMINATOR, |parent| parent as u32);
             preorder.push((block, dom));
+            stack.push((block, true));
             let children = &child_targets
                 [child_offsets[block_idx] as usize..child_offsets[block_idx + 1] as usize];
             for &child in children.iter().rev() {
-                stack.push(child);
+                stack.push((child, false));
             }
         }
 
@@ -101,6 +113,8 @@ impl DominatorTree {
             entry: entry_u32,
             child_offsets,
             child_targets,
+            tin,
+            tout,
             reachable_count: rpo.len() as u32,
             has_backedge,
             preorder,
@@ -111,6 +125,30 @@ impl DominatorTree {
     pub(crate) fn children(&self, block: usize) -> &[u32] {
         &self.child_targets
             [self.child_offsets[block] as usize..self.child_offsets[block + 1] as usize]
+    }
+
+    #[inline]
+    pub(crate) fn is_reachable(&self, block: usize) -> bool {
+        self.tin.get(block).is_some_and(|&t| t != NO_DOMINATOR)
+    }
+
+    /// Returns `true` iff `dominator` dominates `target` (both reachable).
+    #[inline]
+    pub(crate) fn dominates(&self, dominator: usize, target: usize) -> bool {
+        let (Some(&tin_d), Some(&tout_d)) = (self.tin.get(dominator), self.tout.get(dominator))
+        else {
+            return false;
+        };
+        let (Some(&tin_t), Some(&tout_t)) = (self.tin.get(target), self.tout.get(target)) else {
+            return false;
+        };
+        tin_d != NO_DOMINATOR && tin_t != NO_DOMINATOR && tin_d <= tin_t && tout_t <= tout_d
+    }
+
+    /// Returns `true` iff `dominator` strictly dominates `target`.
+    #[inline]
+    pub(crate) fn strictly_dominates(&self, dominator: usize, target: usize) -> bool {
+        dominator != target && self.dominates(dominator, target)
     }
 }
 
@@ -214,4 +252,14 @@ fn dominator_tree_orders_children_by_rpo_for_asymmetric_dag_joins() {
     let deep_pos = visit_positions.iter().position(|&b| b == 2).unwrap();
     let join_pos = visit_positions.iter().position(|&b| b == 3).unwrap();
     assert!(deep_pos < join_pos);
+    // Euler dominance queries: 0 dominates all, 1 dominates 2 only, 2 does not dominate 3.
+    assert!(tree.dominates(0, 0) && !tree.strictly_dominates(0, 0));
+    assert!(
+        tree.strictly_dominates(0, 1)
+            && tree.strictly_dominates(0, 2)
+            && tree.strictly_dominates(0, 3)
+    );
+    assert!(tree.dominates(1, 2) && tree.strictly_dominates(1, 2));
+    assert!(!tree.dominates(1, 3) && !tree.dominates(2, 3) && !tree.dominates(3, 2));
+    assert!(!tree.is_reachable(4) && !tree.dominates(0, 4) && !tree.dominates(4, 0));
 }
