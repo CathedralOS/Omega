@@ -3,7 +3,6 @@
 use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/structural/structural_operation_encode.omg as sop_enc;
 use codecs/proofs/proposition_table.omg as proposition;
-use {psi_semantics_proof_bearing_scalar}/canonical_goal.omg as goal;
 use {psi_declaration_encoding}/declarations/places.omg;
 
 public data ScalarInterval [copy] {
@@ -39,16 +38,18 @@ machine interval_max(
 public machine full_range(
     ty: |scalar|::ScalarType
 ) -> ScalarInterval {
-    let sign: u8 = match ty.signed {
-        true -> |goal|::SIGN_SIGNED,
-        false -> |goal|::SIGN_UNSIGNED
-    };
-    let range: |goal|::FixedBounds = |goal|::fixed_bounds(|goal|::IntegerTypeMeta { carrier: |goal|::CARRIER_FIXED, sign: sign, bits: ty.width as u64 });
-    ScalarInterval {
-        valid: ty.tag == |places|::SCALAR_INTEGER && !ty.is_address && range.valid,
-        lo: range.minimum,
-        hi: range.maximum,
-        ty: ty
+    // Decoded scalar integers occupy one wire word. Use the widened
+    // endpoint type so u64::MAX remains positive.
+    transition {
+        ty.tag != |places|::SCALAR_INTEGER || ty.is_address || ty.width == 0 || ty.width > 64 -> ScalarInterval { .. },
+        _ -> {
+            let mask: u64 = 18446744073709551615u64 >>(64u64 - (ty.width as u64));
+            let highest: i128 = (mask >> 1) as i128;
+            match ty.signed {
+                true -> ScalarInterval { valid: true, lo: -1i128 -% highest, hi: highest, ty: ty },
+                false -> ScalarInterval { valid: true, lo: 0, hi: mask as i128, ty: ty }
+            }
+        }
     }
 }
 
