@@ -77,16 +77,33 @@ machine review_key_cmp(
     }
 }
 
+machine review_idx_lt(
+    reviews: @[CandidateReviewHeader],
+    a_idx: u64,
+    b_idx: u64
+) -> bool {
+    match a_idx < reviews.length && b_idx < reviews.length {
+        true -> {
+            let c: i8 = review_key_cmp(@reviews[a_idx], @reviews[b_idx]);
+            c < 0i8 || (c == 0i8 && a_idx < b_idx)
+        },
+        _ -> a_idx < b_idx
+    }
+}
+
 machine sort_review_indices(
     reviews: @[CandidateReviewHeader],
     n: u64,
     order: @mutable [u64]
 )
-    requires n <= reviews.length && n <= order.length
+    requires n <= 576460752303423487u64 && n <= reviews.length && n <= order.length
 {
     init_order(order, n, 0u64);
     match n > 1u64 {
-        true -> sort_loop(reviews, order, n, 1u64),
+        true -> {
+            build_heap(reviews, order, n, n / 2u64);
+            drain_heap(reviews, order, n);
+        },
         _ -> {}
     };
 
@@ -107,52 +124,102 @@ machine sort_review_indices(
         }
     }
 
-    machine sort_loop(
+    machine sift_down(
+        reviews: @[CandidateReviewHeader],
+        order: @mutable [u64],
+        root: u64,
+        end: u64,
+        remaining: u64
+    )
+        requires root < end && end <= 576460752303423487u64 && end <= order.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let left: u64 = (root * 2u64) + 1u64;
+                transition left < end {
+                    false -> {},
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let best_left: u64 = match review_idx_lt(reviews, order[root], order[left]) {
+                            true -> left,
+                            _ -> root
+                        };
+                        let best: u64 = match right < end {
+                            true ->
+                                match review_idx_lt(reviews, order[best_left], order[right]) {
+                                    true -> right,
+                                    _ -> best_left
+                                },
+                            _ -> best_left
+                        };
+                        transition best > root && best < end {
+                            true -> {
+                                let tmp: u64 = order[root];
+                                order[root] = order[best];
+                                order[best] = tmp;
+                                sift_down(reviews, order, best, end, remaining - 1u64)
+                            },
+                            _ -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_heap(
         reviews: @[CandidateReviewHeader],
         order: @mutable [u64],
         n: u64,
-        i: u64
+        pos: u64
     )
-        requires n <= reviews.length && n <= order.length && i <= n
-        terminates by n - i
+        requires n <= 576460752303423487u64 && n <= order.length && pos <= n
+        terminates by pos
     {
-        transition i < n {
+        transition pos > 0u64 {
             true -> {
-                let key_idx: u64 = order[i];
-                shift(reviews, order, key_idx, i);
-                sort_loop(reviews, order, n, i + 1u64)
+                sift_down(reviews, order, pos - 1u64, n, n);
+                build_heap(reviews, order, n, pos - 1u64)
             },
             _ -> {}
         }
     }
 
-    machine shift(
+    machine drain_heap(
         reviews: @[CandidateReviewHeader],
         order: @mutable [u64],
-        key_idx: u64,
-        j: u64
+        end: u64
     )
-        requires j < order.length
-        terminates by j
+        requires end <= 576460752303423487u64 && end <= order.length
+        terminates by end
     {
-        transition j > 0u64 {
+        transition end > 1u64 {
             true -> {
-                let prev_idx: u64 = order[j - 1u64];
-                let should_swap: bool = key_idx < reviews.length && prev_idx < reviews.length && review_key_cmp(@reviews[key_idx], @reviews[prev_idx]) < 0i8;
-                match should_swap {
-                    true -> {
-                        order[j] = prev_idx;
-                        shift(reviews, order, key_idx, j - 1u64)
-                    },
-                    _ -> {
-                        order[j] = key_idx;
-                    }
-                }
+                let last: u64 = end - 1u64;
+                let tmp: u64 = order[0u64];
+                order[0u64] = order[last];
+                order[last] = tmp;
+                sift_down(reviews, order, 0u64, last, last);
+                drain_heap(reviews, order, last)
             },
-            _ -> {
-                order[0u64] = key_idx;
-            }
+            _ -> {}
         }
+    }
+}
+
+machine custody_idx_lt(
+    custodies: @[CustodyHeader],
+    a_idx: u64,
+    b_idx: u64
+) -> bool {
+    match a_idx < custodies.length && b_idx < custodies.length {
+        true -> {
+            let c: i8 = |rep|::digest32_cmp(@custodies[a_idx].key_digest, @custodies[b_idx].key_digest);
+            c < 0i8 || (c == 0i8 && a_idx < b_idx)
+        },
+        _ -> a_idx < b_idx
     }
 }
 
@@ -161,11 +228,14 @@ machine sort_custody_indices(
     n: u64,
     order: @mutable [u64]
 )
-    requires n <= custodies.length && n <= order.length
+    requires n <= 576460752303423487u64 && n <= custodies.length && n <= order.length
 {
     init_order(order, n, 0u64);
     match n > 1u64 {
-        true -> sort_loop(custodies, order, n, 1u64),
+        true -> {
+            build_heap(custodies, order, n, n / 2u64);
+            drain_heap(custodies, order, n);
+        },
         _ -> {}
     };
 
@@ -186,64 +256,174 @@ machine sort_custody_indices(
         }
     }
 
-    machine sort_loop(
+    machine sift_down(
+        custodies: @[CustodyHeader],
+        order: @mutable [u64],
+        root: u64,
+        end: u64,
+        remaining: u64
+    )
+        requires root < end && end <= 576460752303423487u64 && end <= order.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let left: u64 = (root * 2u64) + 1u64;
+                transition left < end {
+                    false -> {},
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let best_left: u64 = match custody_idx_lt(custodies, order[root], order[left]) {
+                            true -> left,
+                            _ -> root
+                        };
+                        let best: u64 = match right < end {
+                            true ->
+                                match custody_idx_lt(custodies, order[best_left], order[right]) {
+                                    true -> right,
+                                    _ -> best_left
+                                },
+                            _ -> best_left
+                        };
+                        transition best > root && best < end {
+                            true -> {
+                                let tmp: u64 = order[root];
+                                order[root] = order[best];
+                                order[best] = tmp;
+                                sift_down(custodies, order, best, end, remaining - 1u64)
+                            },
+                            _ -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_heap(
         custodies: @[CustodyHeader],
         order: @mutable [u64],
         n: u64,
-        i: u64
+        pos: u64
     )
-        requires n <= custodies.length && n <= order.length && i <= n
-        terminates by n - i
+        requires n <= 576460752303423487u64 && n <= order.length && pos <= n
+        terminates by pos
     {
-        transition i < n {
+        transition pos > 0u64 {
             true -> {
-                let key_idx: u64 = order[i];
-                shift(custodies, order, key_idx, i);
-                sort_loop(custodies, order, n, i + 1u64)
+                sift_down(custodies, order, pos - 1u64, n, n);
+                build_heap(custodies, order, n, pos - 1u64)
             },
             _ -> {}
         }
     }
 
-    machine shift(
+    machine drain_heap(
         custodies: @[CustodyHeader],
         order: @mutable [u64],
-        key_idx: u64,
-        j: u64
+        end: u64
     )
-        requires j < order.length
-        terminates by j
+        requires end <= 576460752303423487u64 && end <= order.length
+        terminates by end
     {
-        transition j > 0u64 {
+        transition end > 1u64 {
             true -> {
-                let prev_idx: u64 = order[j - 1u64];
-                let should_swap: bool = key_idx < custodies.length && prev_idx < custodies.length && |rep|::digest32_cmp(
-                    @custodies[key_idx].key_digest,
-                    @custodies[prev_idx].key_digest
-                ) < 0i8;
-                match should_swap {
-                    true -> {
-                        order[j] = prev_idx;
-                        shift(custodies, order, key_idx, j - 1u64)
-                    },
-                    _ -> {
-                        order[j] = key_idx;
-                    }
-                }
+                let last: u64 = end - 1u64;
+                let tmp: u64 = order[0u64];
+                order[0u64] = order[last];
+                order[last] = tmp;
+                sift_down(custodies, order, 0u64, last, last);
+                drain_heap(custodies, order, last)
             },
-            _ -> {
-                order[0u64] = key_idx;
-            }
+            _ -> {}
         }
+    }
+}
+
+machine roster_key_cmp(
+    a_key: @[u8; 32],
+    a_purpose: u8,
+    b_key: @[u8; 32],
+    b_purpose: u8
+) -> i8 {
+    let c0: i8 = |rep|::digest32_cmp(a_key, b_key);
+    match c0 != 0i8 {
+        true -> c0,
+        _ ->
+            match a_purpose < b_purpose {
+                true -> -1i8,
+                _ ->
+                    match a_purpose > b_purpose {
+                        true -> 1i8,
+                        _ -> 0i8
+                    }
+            }
+    }
+}
+
+machine is_roster_sorted(
+    roster: @[RosterOccurrence],
+    i: u64
+) -> bool
+    requires i <= roster.length
+    terminates by roster.length - i
+{
+    transition i < roster.length && i > 0u64 {
+        true ->
+            match roster_key_cmp(@roster[i - 1u64].key_digest, roster[i - 1u64].purpose, @roster[i].key_digest, roster[i].purpose) <= 0i8 {
+                true -> is_roster_sorted(roster, i + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine roster_contains_bsearch(
+    roster: @[RosterOccurrence],
+    key: @[u8; 32],
+    purpose: u8,
+    lo: u64,
+    hi: u64,
+    remaining: u64
+) -> bool
+    requires lo <= hi && hi <= roster.length
+    terminates by remaining
+{
+    transition remaining > 0u64 && lo < hi {
+        true -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            match half < span {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let c: i8 = roster_key_cmp(@roster[mid].key_digest, roster[mid].purpose, key, purpose);
+                    match c == 0i8 {
+                        true -> true,
+                        _ ->
+                            match c < 0i8 {
+                                true -> roster_contains_bsearch(roster, key, purpose, mid + 1u64, hi, remaining - 1u64),
+                                _ -> roster_contains_bsearch(roster, key, purpose, lo, mid, remaining - 1u64)
+                            }
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> false
     }
 }
 
 machine roster_contains(
     roster: @[RosterOccurrence],
+    roster_sorted: bool,
     key: @[u8; 32],
     purpose: u8
 ) -> bool {
-    scan(roster, key, purpose, 0u64)
+    match roster_sorted {
+        true -> roster_contains_bsearch(roster, key, purpose, 0u64, roster.length, roster.length),
+        _ -> scan(roster, key, purpose, 0u64)
+    }
 
     machine scan(
         roster: @[RosterOccurrence],
@@ -338,10 +518,12 @@ public machine validate_candidate_reviews_unbounded(
                                                 },
                                                 _ -> |mrg|::empty_context()
                                             };
+                                            let roster_sorted: bool = roster.length <= 1u64 || is_roster_sorted(roster, 1u64);
                                             let check_res: CandidateProjectionResult = validate_each_review(
                                                 reviews,
                                                 out_order,
                                                 roster,
+                                                roster_sorted,
                                                 product_target,
                                                 @first_ctx,
                                                 budget,
@@ -400,6 +582,7 @@ public machine validate_candidate_reviews_unbounded(
         reviews: @[CandidateReviewHeader],
         order: @[u64],
         roster: @[RosterOccurrence],
+        roster_sorted: bool,
         product_target: @[u8],
         first_ctx: @|mrg|::CheckedContextSummary,
         budget: @mutable |lim|::Budget,
@@ -430,7 +613,7 @@ public machine validate_candidate_reviews_unbounded(
                                             offending_index: r_idx
                                         },
                                     _ ->
-                                        match !roster_contains(roster, @rev.key_digest, rev.context.purpose) {
+                                        match !roster_contains(roster, roster_sorted, @rev.key_digest, rev.context.purpose) {
                                             true -> CandidateProjectionResult {
                                                     status: PROJ_ERR_PURPOSE_MISMATCH,
                                                     count: 0u64,
@@ -473,7 +656,17 @@ public machine validate_candidate_reviews_unbounded(
                                                                     count: 0u64,
                                                                     offending_index: r_idx
                                                                 },
-                                                            _ -> validate_each_review(reviews, order, roster, product_target, first_ctx, budget, i + 1u64)
+                                                            _ ->
+                                                                validate_each_review(
+                                                                    reviews,
+                                                                    order,
+                                                                    roster,
+                                                                    roster_sorted,
+                                                                    product_target,
+                                                                    first_ctx,
+                                                                    budget,
+                                                                    i + 1u64
+                                                                )
                                                         }
                                                 }
                                             }

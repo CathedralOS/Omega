@@ -80,6 +80,22 @@ machine is_deps_already_sorted(
     }
 }
 
+machine dep_idx_lt(
+    deps: @[DependencySelectionRecord],
+    a_idx: u32,
+    b_idx: u32
+) -> bool {
+    let au: u64 = a_idx as u64;
+    let bu: u64 = b_idx as u64;
+    match au < deps.length && bu < deps.length {
+        true -> {
+            let c: i8 = binding_cmp(@deps[au], @deps[bu]);
+            c < 0i8 || (c == 0i8 && a_idx < b_idx)
+        },
+        _ -> a_idx < b_idx
+    }
+}
+
 machine sort_dep_indices_u32(
     deps: @[DependencySelectionRecord],
     n: u64,
@@ -89,7 +105,10 @@ machine sort_dep_indices_u32(
 {
     init_order(order, n, 0u64);
     match n > 1u64 {
-        true -> sort_loop(deps, order, n, 1u64),
+        true -> {
+            build_heap(deps, order, n, n / 2u64);
+            drain_heap(deps, order, n);
+        },
         _ -> {}
     };
 
@@ -110,53 +129,87 @@ machine sort_dep_indices_u32(
         }
     }
 
-    machine sort_loop(
+    machine sift_down(
+        deps: @[DependencySelectionRecord],
+        order: @mutable [u32],
+        root: u64,
+        end: u64,
+        remaining: u64
+    )
+        requires root < end && end <= MAX_U32_DEPS && end <= order.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let left: u64 = (root * 2u64) + 1u64;
+                transition left < end {
+                    false -> {},
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let best_left: u64 = match dep_idx_lt(deps, order[root], order[left]) {
+                            true -> left,
+                            _ -> root
+                        };
+                        let best: u64 = match right < end {
+                            true ->
+                                match dep_idx_lt(deps, order[best_left], order[right]) {
+                                    true -> right,
+                                    _ -> best_left
+                                },
+                            _ -> best_left
+                        };
+                        transition best > root && best < end {
+                            true -> {
+                                let tmp: u32 = order[root];
+                                order[root] = order[best];
+                                order[best] = tmp;
+                                sift_down(deps, order, best, end, remaining - 1u64)
+                            },
+                            _ -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_heap(
         deps: @[DependencySelectionRecord],
         order: @mutable [u32],
         n: u64,
-        i: u64
+        pos: u64
     )
-        requires n <= MAX_U32_DEPS && n <= deps.length && n <= order.length && i <= n
-        terminates by n - i
+        requires n <= MAX_U32_DEPS && n <= order.length && pos <= n
+        terminates by pos
     {
-        transition i < n {
+        transition pos > 0u64 {
             true -> {
-                let key_idx: u32 = order[i];
-                shift(deps, order, key_idx, i);
-                sort_loop(deps, order, n, i + 1u64)
+                sift_down(deps, order, pos - 1u64, n, n);
+                build_heap(deps, order, n, pos - 1u64)
             },
             _ -> {}
         }
     }
 
-    machine shift(
+    machine drain_heap(
         deps: @[DependencySelectionRecord],
         order: @mutable [u32],
-        key_idx: u32,
-        j: u64
+        end: u64
     )
-        requires j < order.length
-        terminates by j
+        requires end <= MAX_U32_DEPS && end <= order.length
+        terminates by end
     {
-        transition j > 0u64 {
+        transition end > 1u64 {
             true -> {
-                let prev_idx: u32 = order[j - 1u64];
-                let key_u64: u64 = key_idx as u64;
-                let prev_u64: u64 = prev_idx as u64;
-                let should_swap: bool = key_u64 < deps.length && prev_u64 < deps.length && binding_cmp(@deps[key_u64], @deps[prev_u64]) < 0i8;
-                match should_swap {
-                    true -> {
-                        order[j] = prev_idx;
-                        shift(deps, order, key_idx, j - 1u64)
-                    },
-                    _ -> {
-                        order[j] = key_idx;
-                    }
-                }
+                let last: u64 = end - 1u64;
+                let tmp: u32 = order[0u64];
+                order[0u64] = order[last];
+                order[last] = tmp;
+                sift_down(deps, order, 0u64, last, last);
+                drain_heap(deps, order, last)
             },
-            _ -> {
-                order[0u64] = key_idx;
-            }
+            _ -> {}
         }
     }
 }
