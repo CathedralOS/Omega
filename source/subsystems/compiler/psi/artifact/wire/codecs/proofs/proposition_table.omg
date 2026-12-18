@@ -10,6 +10,8 @@ use {wire}/record_views.omg as views;
 const MAX_U64: u64 = 18446744073709551615u64;
 
 public const TRUTH: u8 = 1;
+public const FALSEHOOD: u8 = 2;
+public const CASE_MEMBERSHIP: u8 = 13;
 public const EQUAL: u8 = 4;
 public const LESS: u8 = 5;
 public const LESS_OR_EQUAL: u8 = 6;
@@ -39,6 +41,34 @@ public data Statement [copy] {
     end: u64;
     children: u64;
     rows: u64;
+}
+
+// The same Boolean equality occurs in crash guards and contract rows.
+// A zero value means the terms do not form Value(Boolean) == Boolean.
+public data BooleanTest [copy] {
+    value: u64;
+    expected: bool;
+}
+
+public machine read_boolean_test(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader
+) -> BooleanTest {
+    let left: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let ty: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let right: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+    let constant: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let literal: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        left.status != |codec|::CODEC_OK || tag.status != |codec|::CODEC_OK || id.status != |codec|::CODEC_OK || ty.status != |codec|::CODEC_OK ->
+            BooleanTest { .. },
+        right.status != |codec|::CODEC_OK || constant.status != |codec|::CODEC_OK -> BooleanTest { .. },
+        left.value != 1 || tag.value != 1 || id.value == 0 || ty.value != |places|::SCALAR_BOOLEAN -> BooleanTest { .. },
+        right.value != 1 || constant.value != 2 || literal.status != |codec|::CODEC_OK || literal.value > 1 -> BooleanTest { .. },
+        _ -> BooleanTest { value: id.value, expected: literal.value == 1 }
+    }
 }
 
 public machine read(
@@ -860,7 +890,7 @@ machine decode_declaration_identity(
     }
 }
 
-machine decode_proposition_row(
+public machine decode_proposition_row(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     stack: @mutable |term_table|::TermTableStack,
@@ -872,7 +902,7 @@ machine decode_proposition_row(
         false -> {
             let row_tag: u8 = tag_result.value;
             transition {
-                row_tag == TRUTH || row_tag == 2u8 -> |codec|::CODEC_OK,
+                row_tag == TRUTH || row_tag == FALSEHOOD -> |codec|::CODEC_OK,
                 row_tag == 3u8 -> |wire|::read_id(reader, bytes).status,
                 (row_tag >= EQUAL && row_tag <= LESS_OR_EQUAL) || row_tag == 28u8 || row_tag == 29u8 -> {
                     mutable left: |places|::ScalarTypeWire;
@@ -939,7 +969,7 @@ machine decode_proposition_row(
                         }
                     }
                 },
-                row_tag == 13u8 -> {
+                row_tag == CASE_MEMBERSHIP -> {
                     let subject_status: u8 = decode_canonical_structural_field_stream(reader, bytes);
                     match subject_status != |codec|::CODEC_OK {
                         true -> subject_status,
