@@ -1137,10 +1137,20 @@ impl<'input> SideTableTyper<'input> {
     }
 
     fn eval_const_u64(&self, handle: ExpressionHandle, depth: usize) -> Option<u64> {
+        self.fold_const_u64(handle, depth).ok().flatten()
+    }
+
+    // A symbolic extent may be resolved by a later substitution. A known
+    // overflow must survive folding even when nested in a larger expression.
+    fn fold_const_u64(
+        &self,
+        handle: ExpressionHandle,
+        depth: usize,
+    ) -> Result<Option<u64>, SourceSpan> {
         if !handle.is_valid() || depth >= 32 {
-            return None;
+            return Ok(None);
         }
-        match self.ast.expressions.expression(handle) {
+        Ok(match self.ast.expressions.expression(handle) {
             ExpressionNode::Integer(literal) => literal.value_u64(),
             ExpressionNode::Call(call) => {
                 if let Some(transfer) = self.integer_supplier_exit(handle)
@@ -1154,13 +1164,15 @@ impl<'input> SideTableTyper<'input> {
                     && let ExpressionNode::Integer(literal) =
                         self.ast.expressions.expression(*value)
                 {
-                    return literal.value_u64();
+                    return Ok(literal.value_u64());
                 }
                 self.eval_const_u64_machine_call(handle, call, depth + 1)
             }
             ExpressionNode::Name { .. } => {
                 // A missing binding or a dependency still waiting to fold has no value yet.
-                let symbol = self.resolved.expression_symbol(self.dense_index, handle)?;
+                let Some(symbol) = self.resolved.expression_symbol(self.dense_index, handle) else {
+                    return Ok(None);
+                };
                 self.const_value_for_symbol(symbol).or_else(|| {
                     self.active_const_param_values
                         .iter()
@@ -1168,12 +1180,25 @@ impl<'input> SideTableTyper<'input> {
                 })
             }
             ExpressionNode::Binary(binary) => {
-                let left = self.eval_const_u64(binary.left, depth + 1)?;
-                let right = self.eval_const_u64(binary.right, depth + 1)?;
+                let Some(left) = self.fold_const_u64(binary.left, depth + 1)? else {
+                    return Ok(None);
+                };
+                let Some(right) = self.fold_const_u64(binary.right, depth + 1)? else {
+                    return Ok(None);
+                };
+                let checked = |value: Option<u64>| {
+                    if value.is_none()
+                        && binary.policy == numerics::arithmetic::ArithmeticDomain::Exact
+                    {
+                        Err(self.ast.expressions.source_span(handle))
+                    } else {
+                        Ok(value)
+                    }
+                };
                 match binary.operator {
-                    BinaryOperator::Add => left.checked_add(right),
-                    BinaryOperator::Subtract => left.checked_sub(right),
-                    BinaryOperator::Multiply => left.checked_mul(right),
+                    BinaryOperator::Add => checked(left.checked_add(right))?,
+                    BinaryOperator::Subtract => checked(left.checked_sub(right))?,
+                    BinaryOperator::Multiply => checked(left.checked_mul(right))?,
                     BinaryOperator::Divide => left.checked_div(right),
                     BinaryOperator::Modulo => left.checked_rem(right),
                     BinaryOperator::BitwiseAnd => Some(left & right),
@@ -1188,7 +1213,7 @@ impl<'input> SideTableTyper<'input> {
                     _ => None,
                 }
             }
-            ExpressionNode::Cast(cast) => self.eval_const_u64(cast.value, depth + 1),
+            ExpressionNode::Cast(cast) => self.fold_const_u64(cast.value, depth + 1)?,
             ExpressionNode::Block(block) => {
                 if self
                     .ast
@@ -1197,13 +1222,13 @@ impl<'input> SideTableTyper<'input> {
                     .is_empty()
                     && block.tail.is_valid()
                 {
-                    self.eval_const_u64(block.tail, depth + 1)
+                    self.fold_const_u64(block.tail, depth + 1)?
                 } else {
                     None
                 }
             }
             _ => None,
-        }
+        })
     }
 
     fn expression_references_const_generic_param(
@@ -4516,7 +4541,19 @@ impl<'input> SideTableTyper<'input> {
                         let folded = if let TypeReferenceNode::ConstExpression(expr) =
                             self.ast.type_references.type_reference(*expression_ref)
                         {
-                            self.eval_const_u64(*expr, 0)
+                            match self.fold_const_u64(*expr, 0) {
+                                Ok(value) => value,
+                                Err(span) => {
+                                    self.record_diagnostic(
+                                        TypeRefusalKind::InvalidArrayExtent,
+                                        span,
+                                        None,
+                                        None,
+                                        "computed array extent: exact arithmetic may overflow `u64`".into(),
+                                    );
+                                    return None;
+                                }
+                            }
                         } else {
                             None
                         };
@@ -8379,7 +8416,10 @@ impl<'input> SideTableTyper<'input> {
                         let _ = self.type_at_destination(
                             field.value,
                             expected_field_type,
-                            Destination::Field,
+                            Destination::Field {
+                                owner: owner_symbol,
+                                declared: raw_expected_field_type,
+                            },
                         );
                     }
                 }

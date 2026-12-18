@@ -20,6 +20,55 @@ use syntax_trees::statement::{
 use typed_trees::side_table::{CoercionKind, REFERENCE_ACCESS_SHARED, TypeId, TypeRefusalKind};
 
 #[test]
+fn alias_payload_mismatch_names_the_declared_parameter() {
+    let source = "
+        data Either<Left [copy], Right [copy]> [copy] {
+            case First(value: Left);
+            case Second(value: Right);
+        }
+        data Saved<Item [copy]> = Either<u32, Item>;
+        machine read() -> Saved<u32> { Saved::Second { value: 1u32 } }
+    ";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    let wrong = parse_resolve_and_type(&source.replace("1u32", "true"));
+    assert!(matches!(wrong.refusals(), [refusal] if refusal.kind == TypeRefusalKind::TypeMismatch));
+    let diagnostics = wrong.typing_diagnostics();
+    assert!(
+        diagnostics[0]
+            .message
+            .contains("requires `Either` with `Right = u32`, but this value carries `bool`"),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn applied_alias_extent_preserves_nested_overflow() {
+    let source = "
+        data Bytes<const Count: u64> = [u8; (Count + 1u64) * 2u64];
+        machine read(value: Bytes<1u64>) -> [u8; 4] { value }
+    ";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    let wrong =
+        parse_resolve_and_type(&source.replace("Bytes<1u64>", "Bytes<18446744073709551615u64>"));
+    let diagnostics = wrong.typing_diagnostics();
+    assert!(
+        wrong
+            .refusals()
+            .iter()
+            .zip(&diagnostics)
+            .any(
+                |(refusal, diagnostic)| refusal.kind == TypeRefusalKind::InvalidArrayExtent
+                    && diagnostic
+                        .message
+                        .contains("computed array extent: exact arithmetic may overflow `u64`")
+            ),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
 fn saved_payload_fields_keep_their_pattern_owner() {
     let source = "
         data Pair [copy] { left: u64; right: u64; }
