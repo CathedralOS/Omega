@@ -317,55 +317,72 @@ public machine leaf_classifier_finish(
     }
 }
 
-data WalkStack [copy] {
-    mode: [u8; 34];
-    shape_id: [u16; 34];
-    base_offset: [u16; 34];
-    cursor: [u16; 34];
-    limit: [u16; 34];
-    stride: [u16; 34];
+public data BoundaryWalkFrame [copy] {
+    mode: u8;
+    shape_id: u16;
+    base_offset: u16;
+    cursor: u16;
+    limit: u16;
+    stride: u16;
 }
 
-// Classify a root shape in a normalized boundary value graph under `policy`.
-public machine classify_boundary_value(
+// Classify a root shape in a normalized boundary value graph under `policy`
+// using a caller-owned DFS scratch slice (zero fixed nesting ceiling).
+public machine classify_boundary_value_with_scratch(
     shapes: @[BoundaryValueShape],
     fields: @[BoundaryValueField],
     root: u16,
-    policy: u8
+    policy: u8,
+    stack_scratch: @mutable [BoundaryWalkFrame]
 ) -> BoundaryClassifyResult {
     let dummy: |voc|::ValueShape = |voc|::shape_integer(0u32, 1u16);
     transition (root as u64) < shapes.length {
         true -> {
-            let s: BoundaryValueShape = shapes[root as u64];
-            let sz: u32 = s.byte_size as u32;
-            let al: u16 = s.alignment;
+            let root_shape: BoundaryValueShape = shapes[root as u64];
+            let byte_size: u32 = root_shape.byte_size as u32;
+            let alignment: u16 = root_shape.alignment;
             transition {
-                s.class_kind == BOUNDARY_CLASS_INTEGER || s.class_kind == BOUNDARY_CLASS_REFERENCE ->
-                    BoundaryClassifyResult { error: BV_OK, shape: |voc|::shape_integer(sz, al) },
-                s.class_kind == BOUNDARY_CLASS_FLOAT ->
+                root_shape.class_kind == BOUNDARY_CLASS_INTEGER || root_shape.class_kind == BOUNDARY_CLASS_REFERENCE ->
+                    BoundaryClassifyResult {
+                        error: BV_OK,
+                        shape: |voc|::shape_integer(byte_size, alignment)
+                    },
+                root_shape.class_kind == BOUNDARY_CLASS_FLOAT ->
                     BoundaryClassifyResult {
                         error: BV_OK,
                         shape: |voc|::ValueShape {
                             class_kind: |voc|::VAL_CLASS_FLOAT,
                             aux_a: 0u8,
                             aux_b: 0u8,
-                            byte_size: sz,
-                            alignment: al
+                            byte_size: byte_size,
+                            alignment: alignment
                         }
                     },
-                s.class_kind == BOUNDARY_CLASS_FIXED_ARRAY || s.class_kind == BOUNDARY_CLASS_RECORD -> {
+                root_shape.class_kind == BOUNDARY_CLASS_FIXED_ARRAY || root_shape.class_kind == BOUNDARY_CLASS_RECORD -> {
                     transition policy == |voc|::POLICY_MICROSOFT_X64 {
-                        true -> BoundaryClassifyResult { error: BV_OK, shape: |voc|::shape_integer(sz, al) },
+                        true -> BoundaryClassifyResult {
+                                error: BV_OK,
+                                shape: |voc|::shape_integer(byte_size, alignment)
+                            },
                         _ -> {
-                            mutable acc: LeafClassifier = leaf_classifier_new(|voc|::shape_integer(sz, al), policy);
-                            mutable st: WalkStack;
-                            st.mode[0u64] = FRAME_ENTER;
-                            st.shape_id[0u64] = root;
-                            st.base_offset[0u64] = 0u16;
-                            let walk_err: u8 = walk_graph(shapes, fields, @mutable st, 1u64, @mutable acc, TRAVERSAL_STEP_LIMIT);
-                            transition walk_err == BV_OK {
-                                true -> leaf_classifier_finish(@acc),
-                                _ -> BoundaryClassifyResult { error: walk_err, shape: dummy }
+                            transition stack_scratch.length == 0u64 {
+                                true -> BoundaryClassifyResult { error: BV_ERR_NESTING_LIMIT, shape: dummy },
+                                _ -> {
+                                    mutable classifier: LeafClassifier = leaf_classifier_new(|voc|::shape_integer(byte_size, alignment), policy);
+                                    stack_scratch[0u64] = BoundaryWalkFrame {
+                                        mode: FRAME_ENTER,
+                                        shape_id: root,
+                                        base_offset: 0u16,
+                                        cursor: 0u16,
+                                        limit: 0u16,
+                                        stride: 0u16
+                                    };
+                                    let walk_error: u8 = walk_graph(shapes, fields, stack_scratch, 1u64, @mutable classifier, TRAVERSAL_STEP_LIMIT);
+                                    transition walk_error == BV_OK {
+                                        true -> leaf_classifier_finish(@classifier),
+                                        _ -> BoundaryClassifyResult { error: walk_error, shape: dummy }
+                                    }
+                                }
                             }
                         }
                     }
@@ -379,63 +396,71 @@ public machine classify_boundary_value(
     machine walk_graph(
         shapes: @[BoundaryValueShape],
         fields: @[BoundaryValueField],
-        st: @mutable WalkStack,
-        sp: u64,
-        acc: @mutable LeafClassifier,
-        steps: u64
+        stack_frames: @mutable [BoundaryWalkFrame],
+        stack_depth: u64,
+        classifier: @mutable LeafClassifier,
+        remaining_steps: u64
     ) -> u8
-        requires sp <= 34u64
-        terminates by steps
+        requires stack_depth <= stack_frames.length
+        terminates by remaining_steps
     {
         transition {
-            sp == 0u64 -> BV_OK,
-            steps == 0u64 -> BV_ERR_NESTING_LIMIT,
+            stack_depth == 0u64 -> BV_OK,
+            remaining_steps == 0u64 -> BV_ERR_NESTING_LIMIT,
             _ -> {
-                let top: u64 = sp - 1u64;
-                let mode: u8 = st.mode[top];
+                let top_index: u64 = stack_depth - 1u64;
+                let frame: BoundaryWalkFrame = stack_frames[top_index];
                 transition {
-                    mode == FRAME_ENTER -> {
-                        let sid: u16 = st.shape_id[top];
-                        let base: u16 = st.base_offset[top];
-                        transition (sid as u64) < shapes.length {
+                    frame.mode == FRAME_ENTER -> {
+                        let shape_index: u64 = frame.shape_id as u64;
+                        let base_offset: u16 = frame.base_offset;
+                        transition shape_index < shapes.length {
                             true -> {
-                                let sh: BoundaryValueShape = shapes[sid as u64];
+                                let current_shape: BoundaryValueShape = shapes[shape_index];
                                 transition {
-                                    sh.class_kind == BOUNDARY_CLASS_INTEGER || sh.class_kind == BOUNDARY_CLASS_REFERENCE -> {
-                                        leaf_classifier_push(acc, base as u32, sh.byte_size as u32, false);
-                                        walk_graph(shapes, fields, st, top, acc, steps - 1u64)
+                                    current_shape.class_kind == BOUNDARY_CLASS_INTEGER || current_shape.class_kind == BOUNDARY_CLASS_REFERENCE -> {
+                                        leaf_classifier_push(classifier, base_offset as u32, current_shape.byte_size as u32, false);
+                                        walk_graph(shapes, fields, stack_frames, top_index, classifier, remaining_steps - 1u64)
                                     },
-                                    sh.class_kind == BOUNDARY_CLASS_FLOAT -> {
-                                        leaf_classifier_push(acc, base as u32, sh.byte_size as u32, true);
-                                        walk_graph(shapes, fields, st, top, acc, steps - 1u64)
+                                    current_shape.class_kind == BOUNDARY_CLASS_FLOAT -> {
+                                        leaf_classifier_push(classifier, base_offset as u32, current_shape.byte_size as u32, true);
+                                        walk_graph(shapes, fields, stack_frames, top_index, classifier, remaining_steps - 1u64)
                                     },
-                                    sh.class_kind == BOUNDARY_CLASS_FIXED_ARRAY -> {
-                                        let elem: u16 = sh.aux_a;
-                                        let len: u16 = sh.aux_b;
-                                        transition (elem as u64) < shapes.length {
+                                    current_shape.class_kind == BOUNDARY_CLASS_FIXED_ARRAY -> {
+                                        let element_shape_id: u16 = current_shape.aux_a;
+                                        let element_count: u16 = current_shape.aux_b;
+                                        transition (element_shape_id as u64) < shapes.length {
                                             true -> {
-                                                let es: BoundaryValueShape = shapes[elem as u64];
-                                                st.mode[top] = FRAME_ARRAY;
-                                                st.shape_id[top] = elem;
-                                                st.cursor[top] = 0u16;
-                                                st.limit[top] = len;
-                                                st.stride[top] = es.byte_size;
-                                                walk_graph(shapes, fields, st, sp, acc, steps - 1u64)
+                                                let element_shape: BoundaryValueShape = shapes[element_shape_id as u64];
+                                                stack_frames[top_index] = BoundaryWalkFrame {
+                                                    mode: FRAME_ARRAY,
+                                                    shape_id: element_shape_id,
+                                                    base_offset: base_offset,
+                                                    cursor: 0u16,
+                                                    limit: element_count,
+                                                    stride: element_shape.byte_size
+                                                };
+                                                walk_graph(shapes, fields, stack_frames, stack_depth, classifier, remaining_steps - 1u64)
                                             },
                                             _ -> BV_ERR_ARRAY_ELEMENT_OUT_OF_RANGE
                                         }
                                     },
-                                    sh.class_kind == BOUNDARY_CLASS_RECORD -> {
-                                        let first: u64 = sh.aux_a as u64;
-                                        let count: u64 = sh.aux_b as u64;
+                                    current_shape.class_kind == BOUNDARY_CLASS_RECORD -> {
+                                        let first_field: u64 = current_shape.aux_a as u64;
+                                        let field_count: u64 = current_shape.aux_b as u64;
                                         transition {
-                                            first > 65535u64 - count -> BV_ERR_FIELD_RANGE_OVERFLOW,
-                                            first + count > fields.length -> BV_ERR_FIELD_RANGE_OUT_OF_RANGE,
+                                            first_field > 65535u64 - field_count -> BV_ERR_FIELD_RANGE_OVERFLOW,
+                                            first_field + field_count > fields.length -> BV_ERR_FIELD_RANGE_OUT_OF_RANGE,
                                             _ -> {
-                                                st.mode[top] = FRAME_RECORD;
-                                                st.cursor[top] = sh.aux_a;
-                                                st.limit[top] = (first + count) as u16;
-                                                walk_graph(shapes, fields, st, sp, acc, steps - 1u64)
+                                                stack_frames[top_index] = BoundaryWalkFrame {
+                                                    mode: FRAME_RECORD,
+                                                    shape_id: frame.shape_id,
+                                                    base_offset: base_offset,
+                                                    cursor: current_shape.aux_a,
+                                                    limit: (first_field + field_count) as u16,
+                                                    stride: 0u16
+                                                };
+                                                walk_graph(shapes, fields, stack_frames, stack_depth, classifier, remaining_steps - 1u64)
                                             }
                                         }
                                     },
@@ -445,60 +470,106 @@ public machine classify_boundary_value(
                             _ -> BV_ERR_ROOT_OUT_OF_RANGE
                         }
                     },
-                    mode == FRAME_ARRAY -> {
-                        let cur: u16 = st.cursor[top];
-                        let lim: u16 = st.limit[top];
-                        transition cur < lim {
+                    frame.mode == FRAME_ARRAY -> {
+                        transition frame.cursor < frame.limit {
                             true -> {
-                                let stride: u32 = st.stride[top] as u32;
-                                let mul: u32 = stride * (cur as u32);
-                                let base: u32 = st.base_offset[top] as u32;
+                                let stride_bytes: u32 = frame.stride as u32;
+                                let element_offset: u32 = stride_bytes * (frame.cursor as u32);
+                                let base_bytes: u32 = frame.base_offset as u32;
                                 transition {
-                                    mul > 65535u32 || base + mul > 65535u32 -> BV_ERR_ARRAY_OFFSET_OVERFLOW,
-                                    sp > MAX_BOUNDARY_NESTING -> BV_ERR_NESTING_LIMIT,
+                                    element_offset > 65535u32 || base_bytes + element_offset > 65535u32 -> BV_ERR_ARRAY_OFFSET_OVERFLOW,
+                                    stack_depth >= stack_frames.length -> BV_ERR_NESTING_LIMIT,
                                     _ -> {
-                                        st.cursor[top] = cur + 1u16;
-                                        st.mode[sp] = FRAME_ENTER;
-                                        st.shape_id[sp] = st.shape_id[top];
-                                        st.base_offset[sp] = (base + mul) as u16;
-                                        walk_graph(shapes, fields, st, sp + 1u64, acc, steps - 1u64)
+                                        stack_frames[top_index].cursor = frame.cursor + 1u16;
+                                        stack_frames[stack_depth] = BoundaryWalkFrame {
+                                            mode: FRAME_ENTER,
+                                            shape_id: frame.shape_id,
+                                            base_offset: (base_bytes + element_offset) as u16,
+                                            cursor: 0u16,
+                                            limit: 0u16,
+                                            stride: 0u16
+                                        };
+                                        walk_graph(shapes, fields, stack_frames, stack_depth + 1u64, classifier, remaining_steps - 1u64)
                                     }
                                 }
                             },
-                            _ -> walk_graph(shapes, fields, st, top, acc, steps - 1u64)
+                            _ -> walk_graph(shapes, fields, stack_frames, top_index, classifier, remaining_steps - 1u64)
                         }
                     },
                     _ -> {
-                        let cur: u16 = st.cursor[top];
-                        let lim: u16 = st.limit[top];
-                        transition cur < lim {
+                        transition frame.cursor < frame.limit {
                             true -> {
-                                transition (cur as u64) < fields.length {
+                                transition (frame.cursor as u64) < fields.length {
                                     true -> {
-                                        let f: BoundaryValueField = fields[cur as u64];
-                                        let base: u32 = st.base_offset[top] as u32;
-                                        let foff: u32 = f.byte_offset as u32;
+                                        let field_entry: BoundaryValueField = fields[frame.cursor as u64];
+                                        let base_bytes: u32 = frame.base_offset as u32;
+                                        let field_offset: u32 = field_entry.byte_offset as u32;
                                         transition {
-                                            base + foff > 65535u32 -> BV_ERR_FIELD_OFFSET_OVERFLOW,
-                                            sp > MAX_BOUNDARY_NESTING -> BV_ERR_NESTING_LIMIT,
+                                            base_bytes + field_offset > 65535u32 -> BV_ERR_FIELD_OFFSET_OVERFLOW,
+                                            stack_depth >= stack_frames.length -> BV_ERR_NESTING_LIMIT,
                                             _ -> {
-                                                st.cursor[top] = cur + 1u16;
-                                                st.mode[sp] = FRAME_ENTER;
-                                                st.shape_id[sp] = f.shape;
-                                                st.base_offset[sp] = (base + foff) as u16;
-                                                walk_graph(shapes, fields, st, sp + 1u64, acc, steps - 1u64)
+                                                stack_frames[top_index].cursor = frame.cursor + 1u16;
+                                                stack_frames[stack_depth] = BoundaryWalkFrame {
+                                                    mode: FRAME_ENTER,
+                                                    shape_id: field_entry.shape,
+                                                    base_offset: (base_bytes + field_offset) as u16,
+                                                    cursor: 0u16,
+                                                    limit: 0u16,
+                                                    stride: 0u16
+                                                };
+                                                walk_graph(shapes, fields, stack_frames, stack_depth + 1u64, classifier, remaining_steps - 1u64)
                                             }
                                         }
                                     },
                                     _ -> BV_ERR_FIELD_RANGE_OUT_OF_RANGE
                                 }
                             },
-                            _ -> walk_graph(shapes, fields, st, top, acc, steps - 1u64)
+                            _ -> walk_graph(shapes, fields, stack_frames, top_index, classifier, remaining_steps - 1u64)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+// Classify a root shape in a normalized boundary value graph under `policy`.
+public machine classify_boundary_value(
+    shapes: @[BoundaryValueShape],
+    fields: @[BoundaryValueField],
+    root: u16,
+    policy: u8
+) -> BoundaryClassifyResult {
+    mutable walk_stack: [BoundaryWalkFrame; 33];
+    classify_boundary_value_with_scratch(shapes, fields, root, policy, @mutable walk_stack[..])
+}
+
+// Validate that `abi` matches the semantic size/alignment and calling-policy class of `root`
+// using a caller-owned DFS scratch slice.
+public machine validate_abi_shape_with_scratch(
+    shapes: @[BoundaryValueShape],
+    fields: @[BoundaryValueField],
+    root: u16,
+    abi: |voc|::ValueShape,
+    policy: u8,
+    stack_scratch: @mutable [BoundaryWalkFrame]
+) -> u8 {
+    transition (root as u64) < shapes.length {
+        true -> {
+            let root_shape: BoundaryValueShape = shapes[root as u64];
+            transition abi.byte_size == (root_shape.byte_size as u32) && abi.alignment == root_shape.alignment {
+                true -> {
+                    let classified: BoundaryClassifyResult = classify_boundary_value_with_scratch(shapes, fields, root, policy, stack_scratch);
+                    transition {
+                        classified.error != BV_OK -> classified.error,
+                        |voc|::shape_eq(abi, classified.shape) -> BV_OK,
+                        _ -> BV_ERR_CLASS_MISMATCH
+                    }
+                },
+                _ -> BV_ERR_SIZE_ALIGNMENT_MISMATCH
+            }
+        },
+        _ -> BV_ERR_ROOT_OUT_OF_RANGE
     }
 }
 
@@ -510,21 +581,6 @@ public machine validate_abi_shape(
     abi: |voc|::ValueShape,
     policy: u8
 ) -> u8 {
-    transition (root as u64) < shapes.length {
-        true -> {
-            let s: BoundaryValueShape = shapes[root as u64];
-            transition abi.byte_size == (s.byte_size as u32) && abi.alignment == s.alignment {
-                true -> {
-                    let cls: BoundaryClassifyResult = classify_boundary_value(shapes, fields, root, policy);
-                    transition {
-                        cls.error != BV_OK -> cls.error,
-                        |voc|::shape_eq(abi, cls.shape) -> BV_OK,
-                        _ -> BV_ERR_CLASS_MISMATCH
-                    }
-                },
-                _ -> BV_ERR_SIZE_ALIGNMENT_MISMATCH
-            }
-        },
-        _ -> BV_ERR_ROOT_OUT_OF_RANGE
-    }
+    mutable walk_stack: [BoundaryWalkFrame; 33];
+    validate_abi_shape_with_scratch(shapes, fields, root, abi, policy, @mutable walk_stack[..])
 }
