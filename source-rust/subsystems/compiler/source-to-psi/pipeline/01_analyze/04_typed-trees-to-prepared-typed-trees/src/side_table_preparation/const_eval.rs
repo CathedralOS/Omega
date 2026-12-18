@@ -806,7 +806,16 @@ pub(super) fn evaluate_const_expression_inner(
             }
         }
         ExpressionNode::Binary(binary) => {
-            if !require_const
+            if let Some(format @ (TypeId::F32 | TypeId::F64)) =
+                typed.expression_type(expression_slot)
+                && let Some(value) = anonymous_float_value(syntax, expression)
+            {
+                let rounded = match format {
+                    TypeId::F32 => f64::from(value.to_f32()),
+                    _ => value.to_f64(),
+                };
+                Some(PreparedConstValue::FloatBits(rounded.to_bits()))
+            } else if !require_const
                 && binary.policy == ArithmeticDomain::Exact
                 && let Some((numerator, 1)) = evaluate_exact_rational_const(syntax, expression)
             {

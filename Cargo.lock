@@ -3397,6 +3397,7 @@ version = "0.1.0"
 dependencies = [
  "application-identity",
  "arena",
+ "bignum",
  "diagnostics",
  "language-core",
  "layout-planning",

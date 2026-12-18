@@ -106,6 +106,45 @@ pub(super) fn reduce_rational(numerator: i128, denominator: i128) -> Option<(i12
     Some((num / divisor, den / divisor))
 }
 
+// Anonymous decimal arithmetic has a single rounding boundary. A named
+// operand, suffix or cast selects its own arithmetic and must go through
+// ordinary typed evaluation instead.
+pub(super) fn anonymous_float_value(
+    syntax: &SyntaxTrees,
+    expression: ExpressionHandle,
+) -> Option<bignum::ExactFloat> {
+    use bignum::{BigRational, ExactFloat};
+    match syntax.expressions.expression(expression) {
+        ExpressionNode::Float(spelling) => {
+            let literal = spelling.literal(syntax)?;
+            if literal.landing().is_some() {
+                return None;
+            }
+            ExactFloat::from_decimal_str(literal.text())
+        }
+        ExpressionNode::Integer(literal) if literal.landing().is_none() => Some(
+            ExactFloat::Finite(BigRational::from_integer(literal.value_bignum()?)),
+        ),
+        ExpressionNode::Block(block) if block.statements.is_empty() && block.tail.is_valid() => {
+            anonymous_float_value(syntax, block.tail)
+        }
+        ExpressionNode::Binary(binary) if binary.policy == ArithmeticDomain::Exact => {
+            let left = anonymous_float_value(syntax, binary.left)?;
+            let right = anonymous_float_value(syntax, binary.right)?;
+            match binary.operator {
+                BinaryOperator::Add => Some(left.add(&right)),
+                BinaryOperator::Subtract => Some(left.sub(&right)),
+                BinaryOperator::Multiply => Some(left.mul(&right)),
+                BinaryOperator::Divide if !matches!(&right, ExactFloat::Finite(r) if r.is_zero()) => {
+                    Some(left.div(&right))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn evaluate_exact_rational_const(
     syntax: &SyntaxTrees,
     expression: ExpressionHandle,

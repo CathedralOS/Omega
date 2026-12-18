@@ -1476,6 +1476,65 @@ fn closes_builtin_atomic_method_calls_and_refuses_unknown_methods() {
 }
 
 #[test]
+fn float_constant_rounds_the_anonymous_expression_once() {
+    use syntax_trees::FloatSpelling;
+
+    let fold = |format, big: &str, small: &str| {
+        let mut syntax = SyntaxTrees::new(SourceId(0));
+        let large = syntax
+            .expressions
+            .insert(ExpressionNode::Float(FloatSpelling::generated(big)));
+        let unit = syntax
+            .expressions
+            .insert(ExpressionNode::Float(FloatSpelling::generated(small)));
+        let binary = |left, operator, right| {
+            ExpressionNode::Binary(TableBinaryExpression {
+                left,
+                operator,
+                right,
+                policy: ArithmeticDomain::Exact,
+                negation: false,
+            })
+        };
+        let sum = syntax
+            .expressions
+            .insert(binary(large, BinaryOperator::Add, unit));
+        let other = syntax
+            .expressions
+            .insert(ExpressionNode::Float(FloatSpelling::generated(big)));
+        let result = syntax
+            .expressions
+            .insert(binary(sum, BinaryOperator::Subtract, other));
+        let item = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+            name: Identifier::generated("OFFSET"),
+            initializer: result,
+            ..Default::default()
+        })));
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        resolved.bind_item_symbol(&dense, item, SymbolId::from_zero_based(1));
+        let mut typed = build_typed_side_table(&syntax, 4);
+        typed.bind_expression_type(dense.expression_slot(result).unwrap(), format);
+        let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
+        prepared.symbol_const_value(SymbolId::from_zero_based(1).raw())
+    };
+    // Rounding either sum before subtraction loses the unit.
+    for (format, big) in [
+        (TypeId::F32, "16777216.0"),
+        (TypeId::F64, "9007199254740992.0"),
+    ] {
+        assert_eq!(
+            fold(format, big, "1.0"),
+            Some(PreparedConstValue::FloatBits(1.0f64.to_bits()))
+        );
+    }
+    assert_eq!(
+        fold(TypeId::F32, "1.0", "0.1"),
+        Some(PreparedConstValue::FloatBits(f64::from(0.1f32).to_bits()))
+    );
+}
+
+#[test]
 fn side_table_const_division_accepts_exact_untyped_quotient_and_refuses_fractional_intermediate() {
     let build_const_div = |numerator: i64, denominator: i64| {
         let mut syntax = SyntaxTrees::new(SourceId(0));
