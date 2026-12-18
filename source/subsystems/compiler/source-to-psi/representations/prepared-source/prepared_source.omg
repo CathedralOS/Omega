@@ -33,6 +33,13 @@ public data DomainSchema [copy] {
     semantic_domain_id: u32;
 }
 
+public data PreparedTypedTreesSummary [copy] {
+    source_identity: u64;
+    constant_count: u64;
+    entry_count: u64;
+    domain_schema_count: u64;
+}
+
 public data PreparedTypedTrees {
     source_identity: u64;
     constant_count: u64;
@@ -71,6 +78,84 @@ public machine entry_application_eq(
     a.source_identity == b.source_identity && a.application_handle == b.application_handle
 }
 
+public machine prepared_new_into(
+    issuer: PreparationIssuer,
+    view: @|val|::ProgramValidationView,
+    values: @[|val|::ValueInputs],
+    const_decls: @[|val|::ConstDeclEntry],
+    entries: @[EntryBinding],
+    domain_schemas: @[DomainSchema],
+    wanted_scratch: @mutable [|val|::SymbolKey],
+    found_scratch: @mutable [bool],
+    out_constants: @mutable [u32],
+    out_entries: @mutable [EntryBinding],
+    out_domain_schemas: @mutable [DomainSchema],
+    out_summary: @mutable PreparedTypedTreesSummary
+) -> u8 {
+    let _seal: u8 = issuer.seal;
+    match entries.length > out_entries.length || domain_schemas.length > out_domain_schemas.length {
+        true -> |val|::PREP_ERR_CAPACITY_EXCEEDED,
+        _ -> {
+            mutable resolved_summary: |val|::ResolvedConstantsSummary;
+            let status: u8 = |val|::resolve_constant_inputs_into(
+                view,
+                values,
+                const_decls,
+                wanted_scratch,
+                found_scratch,
+                out_constants,
+                @mutable resolved_summary
+            );
+            match status != |val|::PREP_OK {
+                true -> status,
+                _ -> {
+                    out_summary.source_identity = view.source_identity;
+                    out_summary.constant_count = resolved_summary.count;
+                    out_summary.entry_count = entries.length;
+                    out_summary.domain_schema_count = domain_schemas.length;
+                    copy_entries(out_entries, entries, 0u64);
+                    copy_schemas(out_domain_schemas, domain_schemas, 0u64);
+                    |val|::PREP_OK
+                }
+            }
+        }
+    }
+
+    machine copy_entries(
+        out_entries: @mutable [EntryBinding],
+        source_entries: @[EntryBinding],
+        entry_index: u64
+    )
+        requires source_entries.length <= out_entries.length && entry_index <= source_entries.length
+        terminates by source_entries.length - entry_index
+    {
+        transition entry_index < source_entries.length {
+            true -> {
+                out_entries[entry_index] = source_entries[entry_index];
+                copy_entries(out_entries, source_entries, entry_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine copy_schemas(
+        out_domain_schemas: @mutable [DomainSchema],
+        source_schemas: @[DomainSchema],
+        schema_index: u64
+    )
+        requires source_schemas.length <= out_domain_schemas.length && schema_index <= source_schemas.length
+        terminates by source_schemas.length - schema_index
+    {
+        transition schema_index < source_schemas.length {
+            true -> {
+                out_domain_schemas[schema_index] = source_schemas[schema_index];
+                copy_schemas(out_domain_schemas, source_schemas, schema_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
 public machine prepared_new(
     issuer: PreparationIssuer,
     view: @|val|::ProgramValidationView,
@@ -80,81 +165,67 @@ public machine prepared_new(
     domain_schemas: @[DomainSchema],
     out: @mutable PreparedTypedTrees
 ) -> u8 {
-    let _seal: u8 = issuer.seal;
-    match entries.length > MAX_ENTRIES || domain_schemas.length > MAX_DOMAIN_SCHEMAS {
-        true -> |val|::PREP_ERR_CAPACITY_EXCEEDED,
-        _ -> {
-            mutable resolved: |val|::ResolvedConstants;
-            let st: u8 = |val|::resolve_constant_inputs(view, values, const_decls, @mutable resolved);
-            match st != |val|::PREP_OK {
-                true -> st,
-                _ ->
-                    match resolved.count <= |val|::MAX_WANTED_CONSTANTS {
-                        true -> {
-                            out.source_identity = view.source_identity;
-                            out.constant_count = resolved.count;
-                            copy_constants(out, @resolved.handles[..], 0u64, resolved.count);
-                            out.entry_count = entries.length;
-                            copy_entries(out, entries, 0u64);
-                            out.domain_schema_count = domain_schemas.length;
-                            copy_schemas(out, domain_schemas, 0u64);
-                            |val|::PREP_OK
-                        },
-                        _ -> |val|::PREP_ERR_CAPACITY_EXCEEDED
-                    }
+    mutable wanted_scratch: [|val|::SymbolKey; 64];
+    mutable found_scratch: [bool; 64];
+    mutable summary: PreparedTypedTreesSummary;
+    let status: u8 = prepared_new_into(
+        issuer,
+        view,
+        values,
+        const_decls,
+        entries,
+        domain_schemas,
+        @mutable wanted_scratch[..],
+        @mutable found_scratch[..],
+        @mutable out.constants[..],
+        @mutable out.entries[..],
+        @mutable out.domain_schemas[..],
+        @mutable summary
+    );
+    match status == |val|::PREP_OK {
+        true -> {
+            out.source_identity = summary.source_identity;
+            out.constant_count = summary.constant_count;
+            out.entry_count = summary.entry_count;
+            out.domain_schema_count = summary.domain_schema_count;
+        },
+        _ -> {}
+    };
+    status
+}
+
+public machine prepared_entry_for_application_slice(
+    entries: @[EntryBinding],
+    entry_count: u64,
+    application: EntryApplication
+) -> OptSymbolKey {
+    match entry_count <= entries.length {
+        true -> scan(entries, 0u64, entry_count, application),
+        _ -> OptSymbolKey {
+                found: false,
+                symbol: |val|::SymbolKey { arena_index: 0u32, generation: 0u32 }
             }
-        }
     }
 
-    machine copy_constants(
-        out: @mutable PreparedTypedTrees,
-        src: @[u32],
-        i: u64,
-        n: u64
-    )
-        requires n <= |val|::MAX_WANTED_CONSTANTS && n <= src.length && i <= n
-        terminates by n - i
+    machine scan(
+        entries: @[EntryBinding],
+        entry_index: u64,
+        entry_count: u64,
+        application: EntryApplication
+    ) -> OptSymbolKey
+        requires entry_count <= entries.length && entry_index <= entry_count
+        terminates by entry_count - entry_index
     {
-        transition i < n {
-            true -> {
-                out.constants[i] = src[i];
-                copy_constants(out, src, i + 1u64, n)
-            },
-            _ -> {}
-        }
-    }
-
-    machine copy_entries(
-        out: @mutable PreparedTypedTrees,
-        src: @[EntryBinding],
-        i: u64
-    )
-        requires src.length <= MAX_ENTRIES && i <= src.length
-        terminates by src.length - i
-    {
-        transition i < src.length {
-            true -> {
-                out.entries[i] = src[i];
-                copy_entries(out, src, i + 1u64)
-            },
-            _ -> {}
-        }
-    }
-
-    machine copy_schemas(
-        out: @mutable PreparedTypedTrees,
-        src: @[DomainSchema],
-        i: u64
-    )
-        requires src.length <= MAX_DOMAIN_SCHEMAS && i <= src.length
-        terminates by src.length - i
-    {
-        transition i < src.length {
-            true -> {
-                out.domain_schemas[i] = src[i];
-                copy_schemas(out, src, i + 1u64)
-            },
-            _ -> {}
+        transition entry_index < entry_count {
+            true ->
+                match entry_application_eq(entries[entry_index].application, application) {
+                    true -> OptSymbolKey { found: true, symbol: entries[entry_index].machine_symbol },
+                    _ -> scan(entries, entry_index + 1u64, entry_count, application)
+                },
+            _ -> OptSymbolKey {
+                    found: false,
+                    symbol: |val|::SymbolKey { arena_index: 0u32, generation: 0u32 }
+                }
         }
     }
 }
@@ -164,33 +235,11 @@ public machine prepared_entry_for_application(
     application: EntryApplication
 ) -> OptSymbolKey {
     match prepared.entry_count <= MAX_ENTRIES {
-        true -> scan(prepared, 0u64, prepared.entry_count, application),
+        true -> prepared_entry_for_application_slice(@prepared.entries[..], prepared.entry_count, application),
         _ -> OptSymbolKey {
                 found: false,
                 symbol: |val|::SymbolKey { arena_index: 0u32, generation: 0u32 }
             }
-    }
-
-    machine scan(
-        prepared: @PreparedTypedTrees,
-        i: u64,
-        n: u64,
-        application: EntryApplication
-    ) -> OptSymbolKey
-        requires n <= MAX_ENTRIES && i <= n
-        terminates by n - i
-    {
-        transition i < n {
-            true ->
-                match entry_application_eq(prepared.entries[i].application, application) {
-                    true -> OptSymbolKey { found: true, symbol: prepared.entries[i].machine_symbol },
-                    _ -> scan(prepared, i + 1u64, n, application)
-                },
-            _ -> OptSymbolKey {
-                    found: false,
-                    symbol: |val|::SymbolKey { arena_index: 0u32, generation: 0u32 }
-                }
-        }
     }
 }
 
