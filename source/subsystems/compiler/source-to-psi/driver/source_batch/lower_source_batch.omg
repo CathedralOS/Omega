@@ -239,9 +239,10 @@ machine emit(
                     };
                 },
                 (Pass::Records, |parser|::Root::Trait { declaration }) -> {
+                    let owner: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_TRAIT);
+                    retain_requirement_crash_ceilings(roots, resolved, declaration.machines, owner, program, 0u32);
                     match declaration.is_boundary {
                         true -> {
-                            let owner: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_TRAIT);
                             |service_ceilings|::retain_requirements(
                                 @roots.tables.type_references,
                                 resolved,
@@ -270,7 +271,8 @@ machine emit(
                         |rside|::body_deferred(resolved, symbol) -> {},
                         !|pside|::body_prepared(resolved, prepared, symbol) -> {},
                         symbol == |rside|::SYMBOL_NONE -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
-                        _ ->
+                        _ -> {
+                            let before: u32 = program.machine_count;
                             |stage05|::lower_machine_with_core(
                                 |stage05|::CoreRankings {
                                     implicit: !resolved.has_file_selection && symbols.length == 0,
@@ -294,12 +296,106 @@ machine emit(
                                 declaration,
                                 symbol,
                                 program
-                            )
+                            );
+                            let req_sym: u32 = satisfied_requirement_symbol(source, roots, resolved, declaration.satisfies_clause);
+                            |lpir|::record_machine_requirement(program, before, req_sym);
+                        }
                     }
                 },
                 _ -> {}
             };
             emit(pass, source, decoded, roots, symbols, resolved, typed, prepared, program, index + 1)
+        }
+    }
+
+    machine retain_requirement_crash_ceilings(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        signatures: |rel|::PageHandleSpan,
+        owner: u32,
+        program: @mutable |lpir|::LoweredProgram,
+        offset: u32
+    )
+        requires offset <= signatures.count
+        terminates by signatures.count - offset
+    {
+        let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
+        transition {
+            offset == signatures.count || !|lpir|::is_ok(program) -> {},
+            signatures.start.arena_index == 0u32 || at == 0u64 || at >(roots.signatures.used as u64) -> {},
+            _ -> {
+                let slot: u64 = at - 1u64;
+                let member: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_STATE);
+                match member != |rside|::SYMBOL_NONE && slot < roots.signatures.items.length {
+                    true -> {
+                        let mask: u8 = collect_clause_crash_mask(roots, roots.signatures.items[slot].clauses, 0u32, 0u8);
+                        |lpir|::record_requirement_crash_ceiling(program, member, mask);
+                    },
+                    false -> {}
+                };
+                retain_requirement_crash_ceilings(roots, resolved, signatures, owner, program, offset + 1u32)
+            }
+        }
+
+        machine collect_clause_crash_mask(
+            roots: @|parser|::ParsedRootItems,
+            clauses: |rel|::PageHandleSpan,
+            idx: u32,
+            acc: u8
+        ) -> u8
+            requires idx <= clauses.count
+            terminates by clauses.count - idx
+        {
+            let pos: u64 = (clauses.start.arena_index as u64) + (idx as u64);
+            transition {
+                idx == clauses.count || clauses.start.arena_index == 0u32 || pos == 0u64 || pos >(roots.clauses.used as u64) -> acc,
+                _ -> {
+                    let cslot: u64 = pos - 1u64;
+                    let next: u8 = match cslot < roots.clauses.items.length {
+                        true ->
+                            match roots.clauses.items[cslot].kind {
+                                |machine_decl|::ClauseKind::Crashes { cause,.. } ->
+                                    match cause {
+                                        1u32 -> acc | |tside|::BOUNDARY_CRASH_TRAP,
+                                        2u32 -> acc | |tside|::BOUNDARY_CRASH_ABORT,
+                                        _ -> acc
+                                    },
+                                _ -> acc
+                            },
+                        false -> acc
+                    };
+                    collect_clause_crash_mask(roots, clauses, idx + 1u32, next)
+                }
+            }
+        }
+    }
+
+    machine satisfied_requirement_symbol(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        clause_handle: |rel|::PageHandle
+    ) -> u32 {
+        let clause: u64 = clause_handle.arena_index as u64;
+        transition {
+            clause == 0u64 || clause >(roots.clauses.realization_count as u64) || clause > roots.clauses.realizations.length -> |rside|::SYMBOL_NONE,
+            _ -> {
+                let edge: |machine_decl|::SatisfiesClause = roots.clauses.realizations[clause - 1u64];
+                let ref_idx: u64 = edge.trait_reference.arena_index as u64;
+                let req_span: |rel|::ByteSpan = edge.requirement.source_span.span;
+                transition {
+                    ref_idx == 0u64 || ref_idx > resolved.type_syms.length -> |rside|::SYMBOL_NONE,
+                    req_span.start >= req_span.end || req_span.end > source.length -> |rside|::SYMBOL_NONE,
+                    _ -> {
+                        let trait_sym: u32 = resolved.type_syms[ref_idx - 1u64];
+                        let name_id: u32 = |rside|::lookup_name_id(@resolved.names, @source[req_span.start..req_span.end]);
+                        match trait_sym != |rside|::SYMBOL_NONE && name_id != 0u32 {
+                            true -> |rside|::find_child_by_name_and_kind(resolved, trait_sym, name_id, |rside|::KIND_STATE),
+                            false -> |rside|::SYMBOL_NONE
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -459,7 +555,8 @@ machine emit(
                                     !|pside|::body_prepared(resolved, prepared, member_symbol) -> {},
                                     member_symbol == |rside|::SYMBOL_NONE ->
                                         |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member_symbol),
-                                    _ ->
+                                    _ -> {
+                                        let before: u32 = program.machine_count;
                                         |stage05|::lower_machine(
                                             source,
                                             decoded,
@@ -472,7 +569,23 @@ machine emit(
                                             member_decl,
                                             member_symbol,
                                             program
-                                        )
+                                        );
+                                        let ref_idx: u64 = declaration.trait_reference.arena_index as u64;
+                                        let mem_slot: u64 = (member_symbol as u64) -| 1u64;
+                                        match ref_idx > 0u64 && ref_idx <= resolved.type_syms.length && member_symbol > 0u32 && mem_slot < resolved.symbol_name.length {
+                                            true -> {
+                                                let trait_sym: u32 = resolved.type_syms[ref_idx - 1u64];
+                                                let req_sym: u32 = |rside|::find_child_by_name_and_kind(
+                                                    resolved,
+                                                    trait_sym,
+                                                    resolved.symbol_name[mem_slot],
+                                                    |rside|::KIND_STATE
+                                                );
+                                                |lpir|::record_machine_requirement(program, before, req_sym);
+                                            },
+                                            false -> {}
+                                        };
+                                    }
                                 };
                             },
                             _ -> {}
