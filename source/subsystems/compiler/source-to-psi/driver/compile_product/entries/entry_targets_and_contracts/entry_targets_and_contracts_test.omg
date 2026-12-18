@@ -468,3 +468,143 @@ public machine test_wired_all_entry_targets_and_contracts_entrypoints()
 
     require_true(|entry|::entry_targets_schema_uses_target_arrival(|targets|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION));
 }
+
+public machine test_unbounded_alternate_slots_and_visible_parameter_projection_slices()
+    satisfies CompilerDriverEntryTargetsAndContractsTests::run
+    crashes? Trap
+{
+    let profile: |targets|::SourceTargetProfile = sample_hosted_target(1u64, 10u64, 1000u64, 0u64, 1001u64);
+    let make_alt: [|targets|::SourceEntrySlotDescriptor; 6] = [
+        |targets|::SourceEntrySlotDescriptor {
+            owner_id: 10u64,
+            slot_name_id: 2001u64,
+            schema_kind: |targets|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION,
+            semantic_requirement_id: 201u64,
+            has_boundary_schema: true,
+            boundary_schema_id: 601u64,
+            visible_parameter_count: 0u64,
+            visible_parameter_ordinals: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        },
+        |targets|::SourceEntrySlotDescriptor {
+            owner_id: 10u64,
+            slot_name_id: 2002u64,
+            schema_kind: |targets|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION,
+            semantic_requirement_id: 202u64,
+            has_boundary_schema: true,
+            boundary_schema_id: 602u64,
+            visible_parameter_count: 0u64,
+            visible_parameter_ordinals: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        },
+        |targets|::SourceEntrySlotDescriptor {
+            owner_id: 10u64,
+            slot_name_id: 2003u64,
+            schema_kind: |targets|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION,
+            semantic_requirement_id: 203u64,
+            has_boundary_schema: true,
+            boundary_schema_id: 603u64,
+            visible_parameter_count: 0u64,
+            visible_parameter_ordinals: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        },
+        |targets|::SourceEntrySlotDescriptor {
+            owner_id: 10u64,
+            slot_name_id: 2004u64,
+            schema_kind: |targets|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION,
+            semantic_requirement_id: 204u64,
+            has_boundary_schema: true,
+            boundary_schema_id: 604u64,
+            visible_parameter_count: 0u64,
+            visible_parameter_ordinals: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        },
+        |targets|::SourceEntrySlotDescriptor {
+            owner_id: 10u64,
+            slot_name_id: 2005u64,
+            schema_kind: |targets|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION,
+            semantic_requirement_id: 205u64,
+            has_boundary_schema: true,
+            boundary_schema_id: 605u64,
+            visible_parameter_count: 0u64,
+            visible_parameter_ordinals: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        },
+        |targets|::SourceEntrySlotDescriptor {
+            owner_id: 10u64,
+            slot_name_id: 2006u64,
+            schema_kind: |targets|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION,
+            semantic_requirement_id: 206u64,
+            has_boundary_schema: true,
+            boundary_schema_id: 606u64,
+            visible_parameter_count: 0u64,
+            visible_parameter_ordinals: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        }
+    ];
+
+    // 6th alternate slot (beyond legacy MAX_ALTERNATE_SLOTS = 4) is found by name and boundary schema.
+    let found_sixth: |targets|::SlotLookupResult = |entry|::entry_targets_slot_named_in_slice(profile.primary_slot, @make_alt[..], 2006u64);
+    require_true(found_sixth.found && found_sixth.slot.semantic_requirement_id == 206u64);
+    require_true(|entry|::entry_targets_owns_boundary_schema_in_slice(profile.primary_slot, @make_alt[..], 606u64));
+    require_true(!|entry|::entry_targets_owns_boundary_schema_in_slice(profile.primary_slot, @make_alt[..], 699u64));
+
+    let requirements: [|shapes|::ArrivalRequirementDescriptor; 1] = [|shapes|::ArrivalRequirementDescriptor { requirement_id: 206u64, is_target_physical: true, target_name_id: 1u64, schema_symbol_id: 406u64, requirement_symbol_id: 407u64, parameter_count: 10u64, parameter_symbol_ids: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] }];
+    // 10 visible parameters (beyond legacy MAX_VISIBLE_PARAMETERS = 8) in reversed ordinal order.
+    let ordinals: [u64; 10] = [9u64, 8u64, 7u64, 6u64, 5u64, 4u64, 3u64, 2u64, 1u64, 0u64];
+    let req_symbols: [u64; 10] = [
+        700u64,
+        701u64,
+        702u64,
+        703u64,
+        704u64,
+        705u64,
+        706u64,
+        707u64,
+        708u64,
+        709u64
+    ];
+    mutable out_ordinals: [u64; 10];
+    mutable out_symbols: [u64; 10];
+    let binding: |shapes|::BoundEntryShapeInput = |shapes|::BoundEntryShapeInput {
+        is_target_qualified: true,
+        owner_id: 10u64,
+        slot_name_id: 2006u64,
+        implementation_symbol_id: 999u64
+    };
+    let projected: |shapes|::ProjectedEntryShapeHeader = |entry|::entry_targets_project_bound_entry_shape_into(
+        binding,
+        profile,
+        @make_alt[..],
+        @requirements[..],
+        @ordinals[..],
+        @req_symbols[..],
+        @mutable out_ordinals[..],
+        @mutable out_symbols[..]
+    );
+    require_true(projected.status == |shapes|::SHAPE_OK);
+    require_true(projected.arrival_description_kind == |shapes|::ARRIVAL_DESCRIPTION_INSTALLED_SUPPLIED);
+    require_true(projected.semantic_schema_symbol_id == 406u64 && projected.visible_parameter_count == 10u64);
+    require_true(out_ordinals[0u64] == 9u64 && out_symbols[0u64] == 709u64);
+    require_true(out_ordinals[9u64] == 0u64 && out_symbols[9u64] == 700u64);
+
+    // Fail closed when output slice capacity is too small.
+    let overflow: |shapes|::ProjectedEntryShapeHeader = |entry|::entry_targets_project_bound_entry_shape_into(
+        binding,
+        profile,
+        @make_alt[..],
+        @requirements[..],
+        @ordinals[..],
+        @req_symbols[..],
+        @mutable out_ordinals[0u64..8u64],
+        @mutable out_symbols[..]
+    );
+    require_true(overflow.status == |shapes|::SHAPE_OUTPUT_CAPACITY_EXCEEDED);
+
+    // Fail closed when ordinal exceeds requirement_parameter_symbols.length.
+    let oob: |shapes|::ProjectedEntryShapeHeader = |entry|::entry_targets_project_bound_entry_shape_into(
+        binding,
+        profile,
+        @make_alt[..],
+        @requirements[..],
+        @ordinals[..],
+        @req_symbols[0u64..9u64],
+        @mutable out_ordinals[..],
+        @mutable out_symbols[..]
+    );
+    require_true(oob.status == |shapes|::SHAPE_PARAMETER_OUT_OF_RANGE);
+}

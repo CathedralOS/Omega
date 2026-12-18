@@ -33,3 +33,47 @@ public machine entry_targets_schema_uses_target_arrival(
 {
     |targets|::entry_schema_uses_target_arrival(schema_kind)
 }
+
+public machine entry_targets_slot_named_in_slice(
+    primary_slot: |targets|::SourceEntrySlotDescriptor,
+    alternate_slots: @[|targets|::SourceEntrySlotDescriptor],
+    slot_name_id: u64
+) -> |targets|::SlotLookupResult
+    reaches none
+{
+    |targets|::target_entry_slot_named_in_slice(primary_slot, alternate_slots, slot_name_id)
+}
+
+public machine entry_targets_owns_boundary_schema_in_slice(
+    primary_slot: |targets|::SourceEntrySlotDescriptor,
+    alternate_slots: @[|targets|::SourceEntrySlotDescriptor],
+    schema_id: u64
+) -> bool
+    reaches none
+{
+    |targets|::target_owns_boundary_schema_in_slice(primary_slot, alternate_slots, schema_id)
+}
+
+public machine entry_targets_project_bound_entry_shape_into(
+    binding: |shapes|::BoundEntryShapeInput,
+    profile: |targets|::SourceTargetProfile,
+    alternate_slots: @[|targets|::SourceEntrySlotDescriptor],
+    requirements: @[|shapes|::ArrivalRequirementDescriptor],
+    visible_parameter_ordinals: @[u64],
+    requirement_parameter_symbols: @[u64],
+    out_ordinals: @mutable [u64],
+    out_symbols: @mutable [u64]
+) -> |shapes|::ProjectedEntryShapeHeader
+    reaches none
+{
+    |shapes|::project_bound_entry_shape_into(
+        binding,
+        profile,
+        alternate_slots,
+        requirements,
+        visible_parameter_ordinals,
+        requirement_parameter_symbols,
+        out_ordinals,
+        out_symbols
+    )
+}

@@ -187,3 +187,30 @@ public machine test_wired_all_native_export_data_entrypoints()
     require_true(!|ep|::needs_data_only_shared_library_anchor(false, 1u64, 0u64));
     require_true(!|ep|::needs_data_only_shared_library_anchor(true, 0u64, 0u64));
 }
+
+public machine test_layout_byte_encoder_slices_above_sixteen_bytes()
+    satisfies CompilerDriverNativeExportDataTests::run
+    crashes? Trap
+{
+    mutable wide: [u8; 40];
+    wide[24u64] = 238u8;
+    wide[25u64] = 238u8;
+    wide[26u64] = 238u8;
+    wide[27u64] = 238u8;
+
+    // 8-byte LE write at offset 16 (beyond legacy MAX_EXPORT_BYTES = 16).
+    require_true(|ep|::write_unsigned_bytes_into(@mutable wide[..], 16u64, 8u64, true, 72623859790382856u64) == |encoder_mod|::ENCODE_OK);
+    require_true(wide[16u64] == 8u8 && wide[17u64] == 7u8 && wide[22u64] == 2u8 && wide[23u64] == 1u8);
+
+    // 32-bit LE bitfield write at offset 24 preserving surrounding 0xee bits.
+    require_true(|ep|::write_bitfield_value_into(@mutable wide[..], 24u64, 32u64, true, 4u64, 0u64, 12u64, 2748u64) == |encoder_mod|::ENCODE_OK);
+    require_true(wide[24u64] == 206u8 && wide[25u64] == 171u8 && wide[26u64] == 238u8 && wide[27u64] == 238u8);
+
+    // 4-byte BE write at offset 36 (last 4 bytes of 40-byte slice).
+    require_true(|ep|::write_unsigned_bytes_into(@mutable wide[..], 36u64, 4u64, false, 287454020u64) == |encoder_mod|::ENCODE_OK);
+    require_true(wide[36u64] == 17u8 && wide[37u64] == 34u8 && wide[38u64] == 51u8 && wide[39u64] == 68u8);
+
+    // Fail closed past slice end.
+    require_true(|ep|::write_unsigned_bytes_into(@mutable wide[..], 38u64, 4u64, true, 1u64) == |encoder_mod|::ENCODE_OUT_OF_BOUNDS);
+    require_true(|ep|::write_bitfield_value_into(@mutable wide[..], 37u64, 32u64, true, 0u64, 0u64, 8u64, 1u64) == |encoder_mod|::ENCODE_OUT_OF_BOUNDS);
+}
