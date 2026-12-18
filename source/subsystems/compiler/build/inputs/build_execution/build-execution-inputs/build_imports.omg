@@ -410,7 +410,7 @@ machine write_path(
     }
 }
 
-machine dependency(
+public machine dependency(
     entry: |graph|::PackageKeyDigest,
     packages: @[|graph|::PackageKeyDigest],
     edges: @[|graph|::PackageDependencyEdge],
@@ -536,6 +536,17 @@ public machine enqueue_local(
     name: @[u8],
     imports: @mutable EntryImports
 ) -> u64 {
+    enqueue_member(name, 0, imports)
+}
+
+// A Build can select a declaration without a Product use occurrence.
+// Owner zero denotes the Product entry package, the others are the
+// one-based keys in the same closed graph used by ordinary imports.
+public machine enqueue_member(
+    name: @[u8],
+    owner: u64,
+    imports: @mutable EntryImports
+) -> u64 {
     mutable header: EntryImportsHeader = EntryImportsHeader {
         capture_only: imports.capture_only,
         count: imports.count,
@@ -544,11 +555,18 @@ public machine enqueue_local(
         local_count: imports.local_count,
         package_count: imports.package_count
     };
-    let slot: u64 = enqueue_local_slices(name, @mutable header, @mutable imports.paths[..], @mutable imports.local_paths[..], @mutable imports.owners[..]);
+    let result: Reservation = reserve_slices(
+        name,
+        owner,
+        @mutable header,
+        @mutable imports.paths[..],
+        @mutable imports.local_paths[..],
+        @mutable imports.owners[..]
+    );
     write_header_to_imports(imports, header);
-    match slot == INVALID_SLOT {
-        true -> IMPORT_CAPACITY,
-        false -> slot
+    match result {
+        Reservation::Local { slot } -> slot,
+        _ -> IMPORT_CAPACITY
     }
 }
 

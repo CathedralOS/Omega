@@ -409,15 +409,33 @@ public machine test_product_paths_are_scoped_to_the_issuing_package()
     files[2].package_identity.digest = packages[2].bytes;
     mutable output: |prelude|::PreparedSources;
     check(!|local_sources|::assemble_package(key, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
-    check(|local_sources|::assemble_product(key, @packages[..], @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
+    check(|local_sources|::assemble_product(key, @packages[..], 0, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
     check(output.file_count == 3 && output.import_count == 4);
     check(output.imports[0].declaration_source_id == 1 && output.imports[1].declaration_source_id == 1);
     check(output.imports[2].declaration_source_id == 2 && output.imports[3].declaration_source_id == 1);
+    // The first file is selected only by Build. Its own imports still
+    // discover the second file. No synthesized entry import is needed.
+    let first: |authored|::Occurrence = input.edges[0];
+    let second: |authored|::Occurrence = input.edges[1];
+    input.edges[0] = input.edges[2];
+    input.edges[1] = input.edges[3];
+    input.count = 2;
+    check(!|local_sources|::assemble_product(key, @packages[..], 0, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
+    check(|local_sources|::assemble_product(key, @packages[..], 1, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
+    check(output.roots.private_count == 1 && output.import_count == 2 && output.imports[0].importer_source_id == 1);
+    input.count = 0;
+    check(!|local_sources|::assemble_product(key, @packages[..], 1, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
+    check(!|local_sources|::assemble_product(key, @packages[..], 3, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
+    check(|local_sources|::assemble_product(key, @packages[..], 2, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
+    check(output.roots.private_count == 2 && output.import_count == 0);
+    input.edges[0] = first;
+    input.edges[1] = second;
+    input.count = 4;
     files[0].package_identity.digest[31] = 9;
-    check(!|local_sources|::assemble_product(files[0].package_identity, @packages[..], @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
+    check(!|local_sources|::assemble_product(files[0].package_identity, @packages[..], 0, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
     files[0].package_identity = key;
     files[2].package_identity = files[1].package_identity;
-    check(!|local_sources|::assemble_product(key, @packages[..], @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
+    check(!|local_sources|::assemble_product(key, @packages[..], 0, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
     check(output.file_count == 0 && output.import_count == 0);
 
     machine qualified(

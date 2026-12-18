@@ -1,3 +1,5 @@
+use {build_entry}/product/service_declarations.omg;
+use {build_entry}/host/dependency_ceilings.omg as ceilings;
 use {application_test_groups}/entries.omg as test_entries;
 use project_build/compare_tests.omg as test_compare;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
@@ -2620,6 +2622,7 @@ machine accept_child(
                                 child.execution.dependencies.last_activation != child.execution.dependencies.host.registrations.owner.activation_id ->
                                     fail_child(command, name, "invalid nested dependency owner"),
                                 _ -> {
+                                    let first_service: u64 = child.query.inputs.packages.ceilings.count;
                                     transition |acquisition|::descend(
                                             @child.cursors[depth],
                                             @child.execution.dependencies.host,
@@ -2633,30 +2636,12 @@ machine accept_child(
                                         |scope|::Step::Capacity -> fail_child(command, name, "nested dependencies exceed hosted storage"),
                                         |scope|::Step::Invalid -> fail_child(command, name, "invalid nested package return"),
                                         |scope|::Step::Entered -> {
-                                            match child.execution.dependencies.host.roots.deferred_count != 0 {
-                                                true -> {
-                                                    let import_count: u64 = child.frontend_workspace.parsed.roots.import_count;
-                                                    let member_count: u64 = child.frontend_workspace.parsed.roots.used as u64;
-                                                    let annotated: bool = child.inputs.source_length <= child.inputs.pool.length && child.frontend_workspace.parsed.roots.tables.text.count == 1
-                                                        && import_count <= child.frontend_workspace.parsed.roots.imports.length && member_count <= child.frontend_workspace.parsed.roots.members.length
-                                                        && |packages|::annotate_deferred_ceilings(
-                                                        @mutable child.query.inputs.packages.ceilings,
-                                                        @child.inputs.pool[..child.inputs.source_length],
-                                                        0u64,
-                                                        child.frontend_workspace.parsed.roots.tables.text.sources[0].generation,
-                                                        @child.frontend_workspace.parsed.roots.imports[..import_count],
-                                                        @child.frontend_workspace.parsed.roots.members[..member_count]
-                                                    );
-                                                    match !annotated {
-                                                        true -> {
-                                                            child.query.inputs.packages.requires_admission = true;
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                },
-                                                false -> {}
-                                            };
-                                            transition |scope|::project(@child.scopes, @mutable child.nested) {
+                                            transition |build_sources|::capture_services(
+                                                    @child.inputs,
+                                                    @child.frontend_workspace.parsed.roots,
+                                                    @mutable child.query.inputs.packages,
+                                                    first_service
+                                                ) && |scope|::project(@child.scopes, @mutable child.nested) {
                                                 false -> fail_child(command, path, "invalid nested dependency registrations"),
                                                 true -> true
                                             }
@@ -3284,6 +3269,7 @@ public machine prepare_application(
                     ),
                 _ -> |local|::PlanResult::Refused
             };
+            let first_service: u64 = child.query.inputs.packages.ceilings.count;
             let closure_status: |packages|::Status = match manifest in |local|::PlanResult::NeedsPackages {
                 true ->
                     |packages|::finish_application(
@@ -3294,29 +3280,6 @@ public machine prepare_application(
                         @mutable product.planning.validated
                     ),
                 false -> |packages|::Status::Unavailable
-            };
-            match closure_status in |packages|::Status::Closed && child.query.inputs.packages.ceilings.deferred_count != 0 {
-                true -> {
-                    let import_count: u64 = parsed.roots.import_count;
-                    let member_count: u64 = parsed.roots.used as u64;
-                    let annotated_root: bool = inputs.source_length <= inputs.pool.length && parsed.roots.tables.text.count == 1 && import_count <= parsed.roots.imports.length
-                        && member_count <= parsed.roots.members.length && |packages|::annotate_deferred_ceilings(
-                        @mutable child.query.inputs.packages.ceilings,
-                        @inputs.pool[..inputs.source_length],
-                        0u64,
-                        parsed.roots.tables.text.sources[0].generation,
-                        @parsed.roots.imports[..import_count],
-                        @parsed.roots.members[..member_count]
-                    );
-                    let resolved_deferred: bool = annotated_root && |packages|::resolve_deferred_ceilings(@mutable child.query.inputs.packages);
-                    match !resolved_deferred {
-                        true -> {
-                            child.query.inputs.packages.requires_admission = true;
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
             };
             // Only a closed ordinary registration graph may supply
             // dependency roots during the selected Product's capture.
@@ -3329,6 +3292,8 @@ public machine prepare_application(
             // Keep the diagnostic borrow tied to a single source. The root
             // uses the caller's spelling and later stages use the frozen path.
             transition {
+                registered && !|build_sources|::capture_services(inputs, @parsed.roots, @mutable child.query.inputs.packages, first_service) ->
+                    fail_child(command, root_display, "invalid dependency service import"),
                 closure_status in |packages|::Status::Cycle -> fail_child(command, root_display, "cyclic package dependency"),
                 closure_status in |packages|::Status::Invalid -> fail_child(command, root_display, "invalid package dependency graph"),
                 closure_status in |packages|::Status::Capacity -> fail_child(command, root_display, "package dependencies exceed hosted storage"),
@@ -3518,6 +3483,43 @@ machine admit_reach(
 // One Product capture is shared by the targets of this command. The
 // completed child query has released its page storage. Keep the Build
 // inputs live for the binding and for the successor capture checks.
+machine bind_services(
+    pages: @mutable |build_sources|::Workspace,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    index: u64,
+    count: u64
+) -> u64
+    requires index <= count
+    terminates by count - index
+{
+    transition {
+        index == count -> count,
+        index >= pages.packages.ceilings.services.length -> index,
+        _ ->
+            match pages.packages.ceilings.services[index].identity {
+                |ceilings|::Identity::Reflected -> bind_services(pages, resolved, index + 1, count),
+                |ceilings|::Identity::Selected { page, member } -> {
+                    let slot: u64 = page -| 1;
+                    transition {
+                        page == 0 || page >= pages.retained || slot >= pages.additional_bindings.length || pages.additional_bindings[slot].headers_only -> index,
+                        _ -> {
+                            let scope: u32 = pages.additional_bindings[slot].module_scope;
+                            let symbol: u32 = |service_declarations|::resolve(resolved, scope, @pages.packages.ceilings.names[..], member);
+                            transition {
+                                symbol == 0 || index >= pages.packages.ceilings.services.length -> index,
+                                _ -> {
+                                    pages.packages.ceilings.services[index].identity = |ceilings|::Identity::Resolved { symbol: symbol };
+                                    bind_services(pages, resolved, index + 1, count)
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> index
+            }
+    }
+}
+
 machine prepare_bound_member<'stage, 'library>(
     inputs: @|build_sources|::Workspace,
     roots: @|parser|::ParsedRootItems,
@@ -3558,32 +3560,43 @@ machine prepare_bound_member<'stage, 'library>(
                         _ -> {
                             let logical_path: @[u8] = @product.pool[..path.len];
                             let loaded: SourceCheck = blocks? lower_product(origin, source, logical_path, prefix, inventory, pages, @mutable product.checked);
-                            match loaded in SourceCheck::Pending && (!|providers|::bind(
-                                    inputs,
-                                    roots,
-                                    @product.planning,
-                                    pages,
-                                    @product.checked.resolved,
-                                    @product.checked.typed,
-                                    @mutable product.checked.lowered
-                                ) || !|child_selections|::bind(
-                                    retained_children,
-                                    pages,
-                                    @product.checked.resolved,
-                                    @product.checked.typed,
-                                    @mutable product.checked.lowered
-                                )) {
-                                true -> |ir|::record_refusal(@mutable product.checked.lowered, |ir|::LOWER_REFUSAL_MACHINE_SUPPLY, 0, 0, 0),
-                                false -> {}
+                            let count: u64 = pages.packages.ceilings.count;
+                            let index: u64 = match loaded in SourceCheck::Pending {
+                                true -> bind_services(pages, @product.checked.resolved, 0, count),
+                                false -> count
                             };
-                            match check_lowered_product(loaded, source, logical_path, pages, @mutable product.checked) {
-                                SourceCheck::Finished { outcome,.. } -> {
-                                    match {
-                                        !(outcome in |frontend|::ParseThroughCheckResult::Complete) -> |bound|::Preparation::CheckFailed { outcome: outcome },
-                                        _ -> |bound|::Preparation::Ready
+                            match index < count {
+                                true -> |bound|::Preparation::InvalidService { index: index },
+                                false -> {
+                                    match loaded in SourceCheck::Pending && (!|providers|::bind(
+                                            inputs,
+                                            roots,
+                                            @product.planning,
+                                            pages,
+                                            @product.checked.resolved,
+                                            @product.checked.typed,
+                                            @mutable product.checked.lowered
+                                        ) || !|child_selections|::bind(
+                                            retained_children,
+                                            pages,
+                                            @product.checked.resolved,
+                                            @product.checked.typed,
+                                            @mutable product.checked.lowered
+                                        )) {
+                                        true -> |ir|::record_refusal(@mutable product.checked.lowered, |ir|::LOWER_REFUSAL_MACHINE_SUPPLY, 0, 0, 0),
+                                        false -> {}
+                                    };
+                                    match check_lowered_product(loaded, source, logical_path, pages, @mutable product.checked) {
+                                        SourceCheck::Finished { outcome,.. } -> {
+                                            match {
+                                                !(outcome in |frontend|::ParseThroughCheckResult::Complete) ->
+                                                    |bound|::Preparation::CheckFailed { outcome: outcome },
+                                                _ -> |bound|::Preparation::Ready
+                                            }
+                                        },
+                                        _ -> |bound|::Preparation::InvalidSources
                                     }
-                                },
-                                _ -> |bound|::Preparation::InvalidSources
+                                }
                             }
                         }
                     };
@@ -3699,6 +3712,28 @@ machine finish_application<'stage, 'library>(
                 report_binding_failure(command, display_path, inputs, prefix, product) -> false,
                 _ ->
                     match prepared {
+                        |bound|::Preparation::InvalidService { index } -> {
+                            match index < pages.packages.ceilings.count && index < pages.packages.ceilings.services.length {
+                                false -> source_error(command, "", display_path, "", ": ", |bound|::preparation_message(prepared)),
+                                true -> {
+                                    let start: u64 = pages.packages.ceilings.services[index].name.offset;
+                                    let end: u64 = start +| pages.packages.ceilings.services[index].name.length;
+                                    match start < end && end <= pages.packages.ceilings.used && end <= pages.packages.ceilings.names.length {
+                                        true ->
+                                            source_error(
+                                                command,
+                                                "service description operand `",
+                                                @pages.packages.ceilings.names[start..end],
+                                                "` must name one visible boundary trait declaration",
+                                                "",
+                                                ""
+                                            ),
+                                        false -> source_error(command, "", display_path, "", ": ", |bound|::preparation_message(prepared))
+                                    }
+                                }
+                            };
+                            false
+                        },
                         |bound|::Preparation::CheckFailed { outcome as refusal } -> report_member_check(command, prefix, product, refusal),
                         _ -> {
                             source_error(command, "", display_path, "", ": ", |bound|::preparation_message(prepared));

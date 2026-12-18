@@ -34,8 +34,8 @@ public data SourceNamespace [copy] {
     name_end: u64;
 }
 
-// Product checks every authored body. Only its installed dependencies
-// can supply declarations without also selecting all their implementations.
+// Product checks authored imports. Installed dependencies and independent
+// declaration roots can supply implementations on demand.
 // Build also selects imported helpers by reference.
 public data DeferredBodies [copy] {
     case None;
@@ -45,7 +45,10 @@ public data DeferredBodies [copy] {
 
 public data SourceRoots [copy] {
     deferred_bodies: DeferredBodies;
+    // Additional pages start with shared declarations, followed by
+    // independently selected modules with no required import alias.
     shared_count: u64;
+    private_count: u64;
     namespace_count: u64;
     namespaces: [SourceNamespace; SRC_MAX_FILES];
 }
