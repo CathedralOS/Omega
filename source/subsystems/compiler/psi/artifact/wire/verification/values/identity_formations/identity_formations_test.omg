@@ -6,6 +6,14 @@ public trait IdentityFormationsTests {
         reaches none;
 }
 
+public data IdentityFormationsTestFn = machine() crashes? Trap;
+
+public machine run_identity_formations_test<const Test: IdentityFormationsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )
@@ -621,4 +629,184 @@ public machine test_unbounded_identity_formations_slices()
         @expected_carriers[0u64..16u64],
         @app_terms[0u64..36u64]
     ) == |idf|::ERR_APP_OPEN_CONTEXT);
+}
+
+public machine test_flat_csr_subjects_over_4_and_sorted_carriers()
+    satisfies IdentityFormationsTests::run
+    crashes? Trap
+    reaches none
+{
+    // Build a single Id formation row with 8 subjects (> MAX_SUBJECTS = 4):
+    // Terms:
+    //   0: Two (hash 101)
+    //   1: TwoZero (hash 102)
+    //   2: Sort (hash 103)
+    //   3: Id (hash 104)
+    //   4..11: 8 nested Lambdas (dom=0, body=5..11, 3) -> chain starts at term 4
+    //   12..19: 8 nested Pis (dom=0, cod=13..19, 2) -> chain starts at term 12
+    let header: |idf|::IdentityCatalogHeader = |idf|::IdentityCatalogHeader {
+        proof_evidence_present: 1u64,
+        level_arity: 0u64,
+        context_len: 0u64,
+        root_term: 1u64,
+        root_expected: 0u64,
+        kernel_check_ok: 1u64
+    };
+    mutable terms: [|idf|::TermNode; 20];
+    terms[0u64] = |idf|::TermNode {
+        kind: |idf|::TERM_TWO,
+        domain_term: 0u64,
+        body_or_codomain: 0u64,
+        structural_hash: 101u64,
+        sort_valid: 1u64,
+        carrier_key: 11u64
+    };
+    terms[1u64] = |idf|::TermNode {
+        kind: |idf|::TERM_TWO_ZERO,
+        domain_term: 0u64,
+        body_or_codomain: 0u64,
+        structural_hash: 102u64,
+        sort_valid: 1u64,
+        carrier_key: 12u64
+    };
+    terms[2u64] = |idf|::TermNode {
+        kind: |idf|::TERM_SORT,
+        domain_term: 0u64,
+        body_or_codomain: 0u64,
+        structural_hash: 103u64,
+        sort_valid: 1u64,
+        carrier_key: 13u64
+    };
+    terms[3u64] = |idf|::TermNode {
+        kind: |idf|::TERM_ID,
+        domain_term: 0u64,
+        body_or_codomain: 0u64,
+        structural_hash: 104u64,
+        sort_valid: 1u64,
+        carrier_key: 14u64
+    };
+    init_8_binders(@mutable terms[..], 0u64);
+
+    let signature: [|idf|::KernelDeclaration; 2] = [
+        |idf|::KernelDeclaration {
+            level_arity: 0u64,
+            ty_term: 2u64,
+            has_body: 1u64,
+            body_term: 0u64,
+            decl_hash: 777u64
+        },
+        |idf|::KernelDeclaration {
+            level_arity: 0u64,
+            ty_term: 12u64,
+            has_body: 1u64,
+            body_term: 4u64,
+            decl_hash: 888u64
+        }
+    ];
+
+    let rows: [|idf|::FlatIdentityFormationRow; 1] = [|idf|::FlatIdentityFormationRow { declaration: 1u64, source_owner: 500u64, source_carrier: 501u64, subject_start: 0u32, subject_count: 8u32, origin_start: 0u32, origin_count: 8u32 }];
+    mutable subj_carriers: [u64; 8];
+    mutable subj_origins: [|idf|::SubjectOrigin; 8];
+    init_8_subjects(@mutable subj_carriers[..], @mutable subj_origins[..], 0u64);
+
+    // 8 XORs of domain hash 101 cancel to 0, so judgment_hash = 0 ^ 104 ^ 103.
+    let exp_judgment: u64 = 104u64 ^ 103u64;
+    let exp_rows: [|idf|::FlatExpectedFormationRow; 1] = [|idf|::FlatExpectedFormationRow { source_owner: 500u64, source_carrier: 501u64, judgment_hash: exp_judgment, subject_start: 0u32, subject_count: 8u32 }];
+
+    require_true(|idf|::validate_identity_formations_flat(@header, @rows[..], @subj_carriers[..], @subj_origins[..], @signature[..], @terms[..]) == |idf|::ID_OK);
+    require_true(|idf|::verify_identity_formations_flat(
+        @header,
+        @rows[..],
+        @subj_carriers[..],
+        @subj_origins[..],
+        @signature[..],
+        @terms[..],
+        777u64,
+        @exp_rows[..],
+        @subj_carriers[..],
+        @subj_origins[..]
+    ) == |idf|::ID_OK);
+
+    // Negative twin 1: invalid subject origin at index 7 (> MAX_SUBJECTS=4) fails closed.
+    subj_origins[7u64] = |idf|::SubjectOrigin { start: 90u64, end: 80u64 };
+    require_true(|idf|::validate_identity_formations_flat(@header, @rows[..], @subj_carriers[..], @subj_origins[..], @signature[..], @terms[..]) == |idf|::ERR_SUBJECT_ORIGINS_INVALID);
+    subj_origins[7u64] = |idf|::SubjectOrigin { start: 70u64, end: 75u64 };
+
+    // Negative twin 2: domain tampering on 8th Pi binder (term 19) fails closed.
+    terms[19u64].domain_term = 1u64;
+    require_true(|idf|::verify_identity_formations_flat(
+        @header,
+        @rows[..],
+        @subj_carriers[..],
+        @subj_origins[..],
+        @signature[..],
+        @terms[..],
+        777u64,
+        @exp_rows[..],
+        @subj_carriers[..],
+        @subj_origins[..]
+    ) == |idf|::ERR_SUBJECT_DOMAIN_CHANGED);
+    terms[19u64].domain_term = 0u64;
+
+    // Negative twin 3: out-of-bounds subject CSR slice fails closed with ERR_CAPACITY_EXCEEDED.
+    require_true(|idf|::validate_identity_formations_flat(@header, @rows[..], @subj_carriers[0u64..4u64], @subj_origins[..], @signature[..], @terms[..]) == |idf|::ERR_CAPACITY_EXCEEDED);
+
+    machine init_8_binders(
+        terms: @mutable [|idf|::TermNode],
+        i: u64
+    )
+        requires terms.length == 20u64 && i <= 8u64
+        terminates by 8u64 - i
+        reaches none
+    {
+        transition i < 8u64 {
+            true -> {
+                let next_lam: u64 = match i == 7u64 {
+                    true -> 3u64,
+                    false -> 4u64 + i + 1u64
+                };
+                let next_pi: u64 = match i == 7u64 {
+                    true -> 2u64,
+                    false -> 12u64 + i + 1u64
+                };
+                terms[4u64 + i] = |idf|::TermNode {
+                    kind: |idf|::TERM_LAMBDA,
+                    domain_term: 0u64,
+                    body_or_codomain: next_lam,
+                    structural_hash: 200u64 + i,
+                    sort_valid: 1u64,
+                    carrier_key: 0u64
+                };
+                terms[12u64 + i] = |idf|::TermNode {
+                    kind: |idf|::TERM_PI,
+                    domain_term: 0u64,
+                    body_or_codomain: next_pi,
+                    structural_hash: 300u64 + i,
+                    sort_valid: 1u64,
+                    carrier_key: 0u64
+                };
+                init_8_binders(terms, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine init_8_subjects(
+        carriers: @mutable [u64],
+        origins: @mutable [|idf|::SubjectOrigin],
+        i: u64
+    )
+        requires carriers.length == 8u64 && origins.length == 8u64 && i <= 8u64
+        terminates by 8u64 - i
+        reaches none
+    {
+        transition i < 8u64 {
+            true -> {
+                carriers[i] = 600u64 + i;
+                origins[i] = |idf|::SubjectOrigin { start: i * 10u64, end: i * 10u64 + 5u64 };
+                init_8_subjects(carriers, origins, i + 1u64)
+            },
+            false -> {}
+        }
+    }
 }
