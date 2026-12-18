@@ -52,13 +52,19 @@ data CheckedI64 [copy] {
     value: i64;
 }
 
+const I64_MIN: i64 = -9223372036854775808i64;
+const I64_MAX: i64 = 9223372036854775807i64;
+const I64_MIN_I128: i128 = -9223372036854775808i128;
+const I64_MAX_I128: i128 = 9223372036854775807i128;
+
 machine checked_add_i64(
     a: i64,
     b: i64
 ) -> CheckedI64 {
-    match a < -1073741824i64 || a > 1073741824i64 || b < -1073741824i64 || b > 1073741824i64 {
-        true -> CheckedI64 { ok: false, value: 0i64 },
-        false -> CheckedI64 { ok: true, value: a + b }
+    let sum: i128 = (a as i128) + (b as i128);
+    match sum >= I64_MIN_I128 && sum <= I64_MAX_I128 {
+        true -> CheckedI64 { ok: true, value: sum as i64 },
+        false -> CheckedI64 { ok: false, value: 0i64 }
     }
 }
 
@@ -66,9 +72,10 @@ machine checked_sub_i64(
     a: i64,
     b: i64
 ) -> CheckedI64 {
-    match a < -1073741824i64 || a > 1073741824i64 || b < -1073741824i64 || b > 1073741824i64 {
-        true -> CheckedI64 { ok: false, value: 0i64 },
-        false -> CheckedI64 { ok: true, value: a - b }
+    let diff: i128 = (a as i128) - (b as i128);
+    match diff >= I64_MIN_I128 && diff <= I64_MAX_I128 {
+        true -> CheckedI64 { ok: true, value: diff as i64 },
+        false -> CheckedI64 { ok: false, value: 0i64 }
     }
 }
 
@@ -76,9 +83,10 @@ machine checked_mul_i64(
     a: i64,
     b: i64
 ) -> CheckedI64 {
-    match a < -32768i64 || a > 32768i64 || b < -32768i64 || b > 32768i64 {
-        true -> CheckedI64 { ok: false, value: 0i64 },
-        false -> CheckedI64 { ok: true, value: a * b }
+    let prod: i128 = (a as i128) * (b as i128);
+    match prod >= I64_MIN_I128 && prod <= I64_MAX_I128 {
+        true -> CheckedI64 { ok: true, value: prod as i64 },
+        false -> CheckedI64 { ok: false, value: 0i64 }
     }
 }
 
@@ -86,7 +94,7 @@ machine checked_div_i64(
     a: i64,
     b: i64
 ) -> CheckedI64 {
-    match a < -1073741824i64 || a > 1073741824i64 || b < -1073741824i64 || b > 1073741824i64 || b == 0i64 {
+    match b == 0i64 || (a == I64_MIN && b == -1i64) {
         true -> CheckedI64 { ok: false, value: 0i64 },
         false -> CheckedI64 { ok: true, value: a / b }
     }
@@ -234,18 +242,23 @@ machine eval_truth_bounds_step(
                         }
                     },
                 AffineStepKind::Remainder ->
-                    match step.operand == 0i64 || step.operand < -1073741824i64 || step.operand > 1073741824i64 {
+                    match step.operand == 0i64 {
                         true -> TruthBoundsResult {
                                 status: TruthBoundsStatus::MappedBoundOverflow,
                                 minimum: 0i64,
                                 maximum: 0i64
                             },
                         false -> {
-                            let abs_d: i64 = match step.operand < 0i64 {
-                                true -> 0i64 - step.operand,
-                                false -> step.operand
+                            let next_max: i64 = match step.operand == I64_MIN {
+                                true -> I64_MAX,
+                                false -> {
+                                    let abs_d: i64 = match step.operand < 0i64 {
+                                        true -> 0i64 - step.operand,
+                                        false -> step.operand
+                                    };
+                                    abs_d - 1i64
+                                }
                             };
-                            let next_max: i64 = abs_d - 1i64;
                             let next_min: i64 = match is_signed {
                                 true -> 0i64 - next_max,
                                 false -> 0i64

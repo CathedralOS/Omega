@@ -28,3 +28,49 @@ public machine integer_bounds_poly_constant(
 ) -> |pnf|::PolyNormalForm {
     |pnf|::poly_constant(value, modulus)
 }
+
+public machine integer_bounds_monomial_cmp_slices(
+    a: @[|pnf|::Factor],
+    b: @[|pnf|::Factor]
+) -> i8 {
+    |pnf|::monomial_cmp_slices(a, b)
+}
+
+public machine integer_bounds_multiply_monomials_slice(
+    left: @[|pnf|::Factor],
+    right: @[|pnf|::Factor],
+    out: @mutable [|pnf|::Factor]
+) -> |pnf|::MonomialSliceResult {
+    |pnf|::multiply_monomials_slice(left, right, out)
+}
+
+public machine integer_bounds_poly_merge_csr(
+    left_factors: @[|pnf|::Factor],
+    left_terms: @[|pnf|::PolyTermSpan],
+    right_factors: @[|pnf|::Factor],
+    right_terms: @[|pnf|::PolyTermSpan],
+    negate: bool,
+    modulus: i64,
+    out_factors: @mutable [|pnf|::Factor],
+    out_terms: @mutable [|pnf|::PolyTermSpan]
+) -> |pnf|::PolySliceResult {
+    |pnf|::poly_merge_csr(left_factors, left_terms, right_factors, right_terms, negate, modulus, out_factors, out_terms)
+}
+
+public machine integer_bounds_poly_subject_offset_csr(
+    factors: @[|pnf|::Factor],
+    terms: @[|pnf|::PolyTermSpan]
+) -> |pnf|::SubjectOffsetResult {
+    |pnf|::poly_subject_offset_csr(factors, terms)
+}
+
+public machine integer_bounds_poly_constant_difference_csr(
+    left_factors: @[|pnf|::Factor],
+    left_terms: @[|pnf|::PolyTermSpan],
+    right_factors: @[|pnf|::Factor],
+    right_terms: @[|pnf|::PolyTermSpan],
+    scratch_factors: @mutable [|pnf|::Factor],
+    scratch_terms: @mutable [|pnf|::PolyTermSpan]
+) -> |pnf|::ConstDiffResult {
+    |pnf|::poly_constant_difference_csr(left_factors, left_terms, right_factors, right_terms, scratch_factors, scratch_terms)
+}
