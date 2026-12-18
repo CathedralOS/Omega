@@ -144,6 +144,71 @@ public machine places_inline_array_element(
 }
 
 // Wires direct module `projected_callables`.
+public machine places_propagate_origin_graph_worklist(
+    node_count: u64,
+    edge_offsets: @[u32],
+    edge_targets: @[u32],
+    node_origin_masks: @mutable [u64],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires node_count <= 4294967295u64
+    requires node_count + 1u64 <= edge_offsets.length
+    requires node_count <= node_origin_masks.length
+    requires node_count <= in_worklist.length
+    requires node_count <= worklist.length
+{
+    |pc|::propagate_origin_graph_worklist(node_count, edge_offsets, edge_targets, node_origin_masks, in_worklist, worklist)
+}
+
+public machine places_collect_backward_live_positions_bfs(
+    block_count: u64,
+    total_positions: u64,
+    origin_block: u64,
+    origin_pos: u64,
+    block_term_pos: @[u32],
+    block_flat_offsets: @[u32],
+    pred_offsets: @[u32],
+    pred_blocks: @[u32],
+    use_count: u64,
+    use_blocks: @[u32],
+    use_positions: @[u32],
+    visited_stamp: @mutable [u32],
+    stamp: u32,
+    live_blocks: @mutable [u32],
+    live_positions: @mutable [u32],
+    stack_blocks: @mutable [u32],
+    stack_positions: @mutable [u32]
+) -> u64
+    requires block_count <= 4294967295u64
+    requires total_positions <= 4294967295u64
+    requires block_count <= block_term_pos.length
+    requires block_count <= block_flat_offsets.length
+    requires block_count + 1u64 <= pred_offsets.length
+    requires use_count <= use_blocks.length
+    requires use_count <= use_positions.length
+{
+    |pc|::collect_backward_live_positions_bfs(
+        block_count,
+        total_positions,
+        origin_block,
+        origin_pos,
+        block_term_pos,
+        block_flat_offsets,
+        pred_offsets,
+        pred_blocks,
+        use_count,
+        use_blocks,
+        use_positions,
+        visited_stamp,
+        stamp,
+        live_blocks,
+        live_positions,
+        stack_blocks,
+        stack_positions
+    )
+}
+
 public machine places_merge_sorted_origin_sets(
     destination_count: u64,
     destination_items: @[u32],
@@ -151,8 +216,8 @@ public machine places_merge_sorted_origin_sets(
     source_items: @[u32],
     output_items: @mutable [u32]
 ) -> |pc|::SortedOriginMergeResult
-    requires destination_count <= 65536u64
-    requires source_count <= 65536u64
+    requires destination_count <= 4294967295u64
+    requires source_count <= 4294967295u64
     requires destination_count <= destination_items.length
     requires source_count <= source_items.length
 {

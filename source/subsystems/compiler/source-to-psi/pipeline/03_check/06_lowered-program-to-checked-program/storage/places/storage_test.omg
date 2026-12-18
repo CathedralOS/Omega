@@ -1380,3 +1380,160 @@ public machine test_inline_bitset_inline_and_spill_twins()
     let oob: |bs|::InlineBitsetMutation = |bs|::inline_bitset_insert(clean_sp, @mutable spill[..], 400u64);
     assert_true(!oob.ok);
 }
+
+data LargeProjectedCallablesScratch {
+    block_term_pos: [u32; 1200];
+    block_flat_offsets: [u32; 1200];
+    pred_offsets: [u32; 1201];
+    pred_blocks: [u32; 1199];
+    visited_stamp: [u32; 4800];
+    live_blocks: [u32; 4800];
+    live_positions: [u32; 4800];
+    stack_blocks: [u32; 4800];
+    stack_positions: [u32; 4800];
+    edge_offsets: [u32; 1201];
+    edge_targets: [u32; 1199];
+    origin_masks: [u64; 1200];
+    in_worklist: [bool; 1200];
+    worklist: [u32; 1200];
+}
+
+public machine test_lifted_projected_callables_1200_blocks_4800_positions()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    mutable scratch: LargeProjectedCallablesScratch;
+    fill_1200_blocks(
+        @mutable scratch.block_term_pos[..],
+        @mutable scratch.block_flat_offsets[..],
+        @mutable scratch.pred_offsets[..],
+        @mutable scratch.pred_blocks[..],
+        @mutable scratch.edge_offsets[..],
+        @mutable scratch.edge_targets[..],
+        @mutable scratch.origin_masks[..],
+        @mutable scratch.in_worklist[..],
+        0u64
+    );
+    scratch.pred_offsets[1200u64] = 1199u32;
+    scratch.edge_offsets[1200u64] = 1199u32;
+
+    // 1. 1,200 blocks x 4 positions = 4,800 positions (> old 1024-block and 4096-position caps).
+    // Origin at (block 0, pos 0); sole use at (block 1199, pos 3) -> 4,799 live positions strictly after origin.
+    let use_blocks: [u32; 1] = [1199u32];
+    let use_positions: [u32; 1] = [3u32];
+    let live_count: u64 = |se|::places_collect_backward_live_positions_bfs(
+        1200u64,
+        4800u64,
+        0u64,
+        0u64,
+        @scratch.block_term_pos[..],
+        @scratch.block_flat_offsets[..],
+        @scratch.pred_offsets[..],
+        @scratch.pred_blocks[..],
+        1u64,
+        @use_blocks[..],
+        @use_positions[..],
+        @mutable scratch.visited_stamp[..],
+        1u32,
+        @mutable scratch.live_blocks[..],
+        @mutable scratch.live_positions[..],
+        @mutable scratch.stack_blocks[..],
+        @mutable scratch.stack_positions[..]
+    );
+    assert_true(live_count == 4799u64);
+
+    // Negative twin: undersized live_blocks output fails closed with NOT_FOUND.
+    let live_oob: u64 = |se|::places_collect_backward_live_positions_bfs(
+        1200u64,
+        4800u64,
+        0u64,
+        0u64,
+        @scratch.block_term_pos[..],
+        @scratch.block_flat_offsets[..],
+        @scratch.pred_offsets[..],
+        @scratch.pred_blocks[..],
+        1u64,
+        @use_blocks[..],
+        @use_positions[..],
+        @mutable scratch.visited_stamp[..],
+        2u32,
+        @mutable scratch.live_blocks[0u64..100u64],
+        @mutable scratch.live_positions[..],
+        @mutable scratch.stack_blocks[..],
+        @mutable scratch.stack_positions[..]
+    );
+    assert_true(live_oob == |pc|::NOT_FOUND);
+
+    // 2. Wired origin-graph CSR worklist over 1,200 nodes with dirty in_worklist.
+    let og_res: u64 = |se|::places_propagate_origin_graph_worklist(
+        1200u64,
+        @scratch.edge_offsets[..],
+        @scratch.edge_targets[..],
+        @mutable scratch.origin_masks[..],
+        @mutable scratch.in_worklist[..],
+        @mutable scratch.worklist[..]
+    );
+    assert_true(og_res == 0u64 && scratch.origin_masks[1199u64] == (1u64 << 5u64));
+
+    machine fill_1200_blocks(
+        block_term_pos: @mutable [u32],
+        block_flat_offsets: @mutable [u32],
+        pred_offsets: @mutable [u32],
+        pred_blocks: @mutable [u32],
+        edge_offsets: @mutable [u32],
+        edge_targets: @mutable [u32],
+        origin_masks: @mutable [u64],
+        in_worklist: @mutable [bool],
+        idx: u64
+    )
+        requires block_term_pos.length == 1200u64 && block_flat_offsets.length == 1200u64
+        requires pred_offsets.length == 1201u64 && pred_blocks.length == 1199u64
+        requires edge_offsets.length == 1201u64 && edge_targets.length == 1199u64
+        requires origin_masks.length == 1200u64 && in_worklist.length == 1200u64 && idx <= 1200u64
+        terminates by 1200u64 - idx
+    {
+        transition idx < 1200u64 {
+            false -> {},
+            true -> {
+                block_term_pos[idx] = 3u32;
+                block_flat_offsets[idx] = (idx * 4u64) as u32;
+                pred_offsets[idx] = match idx == 0u64 {
+                    true -> 0u32,
+                    false -> (idx - 1u64) as u32
+                };
+                match idx > 0u64 {
+                    false -> {},
+                    true -> {
+                        pred_blocks[idx - 1u64] = (idx - 1u64) as u32;
+                    }
+                };
+                edge_offsets[idx] = match idx < 1199u64 {
+                    true -> idx as u32,
+                    false -> 1199u32
+                };
+                match idx < 1199u64 {
+                    false -> {},
+                    true -> {
+                        edge_targets[idx] = (idx + 1u64) as u32;
+                    }
+                };
+                origin_masks[idx] = match idx == 0u64 {
+                    true -> 1u64 << 5u64,
+                    false -> 0u64
+                };
+                in_worklist[idx] = true;
+                fill_1200_blocks(
+                    block_term_pos,
+                    block_flat_offsets,
+                    pred_offsets,
+                    pred_blocks,
+                    edge_offsets,
+                    edge_targets,
+                    origin_masks,
+                    in_worklist,
+                    idx + 1u64
+                )
+            }
+        }
+    }
+}

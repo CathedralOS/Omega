@@ -471,7 +471,7 @@ machine backward_live_positions_loop(
     stack_positions: @mutable [u32],
     progress: BackwardStepProgress
 ) -> u64
-    requires block_count <= 1024u64
+    requires block_count <= 4294967295u64
     requires block_count <= block_term_pos.length
     requires block_count <= block_flat_offsets.length
     requires block_count + 1u64 <= pred_offsets.length
@@ -636,8 +636,8 @@ public machine collect_backward_live_positions_bfs(
     stack_blocks: @mutable [u32],
     stack_positions: @mutable [u32]
 ) -> u64
-    requires block_count <= 1024u64
-    requires total_positions <= 4096u64
+    requires block_count <= 4294967295u64
+    requires total_positions <= 4294967295u64
     requires block_count <= block_term_pos.length
     requires block_count <= block_flat_offsets.length
     requires block_count + 1u64 <= pred_offsets.length
@@ -713,8 +713,8 @@ machine find_first_missing_source_position(
     source_count: u64,
     source_items: @[u32]
 ) -> SubsetScanResult
-    requires destination_count <= 65536u64
-    requires source_count <= 65536u64
+    requires destination_count <= 4294967295u64
+    requires source_count <= 4294967295u64
     requires destination_count <= destination_items.length
     requires source_count <= source_items.length
     requires destination_index <= destination_count
@@ -807,8 +807,8 @@ machine merge_sorted_origin_tail_step(
     output_items: @mutable [u32],
     output_count: u64
 ) -> u64
-    requires destination_count <= 65536u64
-    requires source_count <= 65536u64
+    requires destination_count <= 4294967295u64
+    requires source_count <= 4294967295u64
     requires destination_count <= destination_items.length
     requires source_count <= source_items.length
     requires destination_index <= destination_count
@@ -892,8 +892,8 @@ public machine merge_sorted_origin_sets(
     source_items: @[u32],
     output_items: @mutable [u32]
 ) -> SortedOriginMergeResult
-    requires destination_count <= 65536u64
-    requires source_count <= 65536u64
+    requires destination_count <= 4294967295u64
+    requires source_count <= 4294967295u64
     requires destination_count <= destination_items.length
     requires source_count <= source_items.length
 {
