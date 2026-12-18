@@ -123,7 +123,7 @@ impl Capture {
     pub(super) fn record(
         &mut self,
         graph: &AeGraph,
-        roots: &[EClassId],
+        model: &TargetCostModel,
         plan: &DpExtraction,
         schedule: &[EClassId],
         rows: &EmitRows<'_>,
@@ -131,7 +131,8 @@ impl Capture {
     ) {
         let mut ids = vec![None; graph.class_count()];
         let mut pending = Vec::new();
-        let outputs = roots
+        let outputs = scratch
+            .root_classes
             .iter()
             .map(|&root| intern(graph.find_const(root), &mut pending, &mut ids).to_string())
             .collect::<Vec<_>>()
@@ -179,7 +180,7 @@ impl Capture {
                         .replace(' ', "");
                     (name, bytes)
                 };
-                let latency = TargetCostModel::for_architecture(rows.arch).node_latency(node);
+                let latency = model.node_latency(node);
                 alternatives.push((format!("{name}~{latency}"), bytes, node_id, node));
             }
             alternatives.sort_by(|left, right| left.0.cmp(&right.0));

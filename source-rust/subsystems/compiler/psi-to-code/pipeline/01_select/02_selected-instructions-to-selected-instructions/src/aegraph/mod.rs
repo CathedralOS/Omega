@@ -18,7 +18,7 @@
     strength-reduction saturation (`rewrites.rs`), and compares single- and multi-root
     schedules using sharing-aware, register-pressure-aware extraction
     (`dp_extract/dp_extract.rs`).
-  - Ranks AArch64 and x86-64 SIMD placements on dependency length, issue demand and
+  - Ranks native SIMD placements on dependency length, issue demand and
     estimated spills before encoded bytes. Other regions keep size first.
 */
 
@@ -131,7 +131,7 @@ pub(crate) fn optimize_function_aegraph(
     if !matches!(arch, Architecture::Aarch64 | Architecture::X86_64) {
         return false;
     }
-    let model = TargetCostModel::for_architecture(arch);
+    let model = TargetCostModel::for_target(environment.target());
     optimize_function_aegraph_with_model(
         function,
         environment,
@@ -2135,7 +2135,7 @@ fn optimize_pure_region(
                 eg.add(n)
             }
             SelectedInstructionKind::PackedCopy128Reg => {
-                baseline_cycles = baseline_cycles.saturating_add(1);
+                baseline_cycles = baseline_cycles.saturating_add(model.table.simd.copy.latency);
                 get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register)
             }
             SelectedInstructionKind::PackedAddI16x8Reg => {
@@ -2490,14 +2490,7 @@ fn optimize_pure_region(
     }
     #[cfg(feature = "dag-bytes")]
     if let Some(capture) = capture.as_deref_mut() {
-        capture.record(
-            &eg,
-            &scratch.root_classes,
-            &dp,
-            &schedule,
-            emit_rows,
-            scratch,
-        );
+        capture.record(&eg, model, &dp, &schedule, emit_rows, scratch);
     }
     let mut class_sched_pos: Vec<u32> = vec![NO_REGION_POS; eg.class_count()];
     for (sched_idx, &c) in schedule.iter().enumerate() {
@@ -2697,7 +2690,18 @@ fn optimize_pure_region(
     let extra_copies =
         external_copies.len() + internal_outputs.len() + preserved.len() + direct_copies;
     let total_new_insts = new_inst_count + extra_copies;
-    let new_cycles = new_cycles.saturating_add(extra_copies as u32);
+    // A region can mix scalar and SIMD outputs. Charge each actual copy
+    // in its own register bank, including temporary saves and late copies.
+    let mut copy_cycles = 0u32;
+    let mut build_copy = |vector: bool, source, destination, id, provenance| {
+        if vector {
+            copy_cycles = copy_cycles.saturating_add(model.table.simd.copy.latency);
+            emit_rows.build_vec_copy(source, destination, id, provenance)
+        } else {
+            copy_cycles = copy_cycles.saturating_add(1);
+            Some(emit_rows.build_copy(source, destination, id, provenance))
+        }
+    };
 
     // Pricing the emitted rows includes deferred copies, rematerialized
     // literals and temporary saves. Keep the proposal private until it wins.
@@ -2757,11 +2761,7 @@ fn optimize_pure_region(
                     &mut proposed_registers,
                 );
                 let provenance = SelectedInstructionProvenance::default();
-                emitted.push(if vector {
-                    emit_rows.build_vec_copy(v, temporary, id, provenance)?
-                } else {
-                    emit_rows.build_copy(v, temporary, id, provenance)
-                });
+                emitted.push(build_copy(vector, v, temporary, id, provenance)?);
                 class_vreg[root.0 as usize] = Some(temporary);
             } else if let Some((destination, position)) = primary_root_for_class[root.0 as usize] {
                 let original = &region[position];
@@ -2770,11 +2770,13 @@ fn optimize_pure_region(
                     merge_provenance_into(&mut provenance, &merged_region_prov);
                     attached_merged_prov = true;
                 }
-                emitted.push(if is_vec128[destination.0 as usize] {
-                    emit_rows.build_vec_copy(v, destination, original.id, provenance)?
-                } else {
-                    emit_rows.build_copy(v, destination, original.id, provenance)
-                });
+                emitted.push(build_copy(
+                    is_vec128[destination.0 as usize],
+                    v,
+                    destination,
+                    original.id,
+                    provenance,
+                )?);
                 class_vreg[root.0 as usize] = Some(destination);
             }
             continue;
@@ -2884,22 +2886,13 @@ fn optimize_pure_region(
                     &mut proposed_registers,
                 )
             };
-            let scratch_copy = if is_vec128[dst_vreg.0 as usize] {
-                emit_rows.build_vec_copy(
-                    src_vreg,
-                    scratch,
-                    id,
-                    SelectedInstructionProvenance::default(),
-                )?
-            } else {
-                emit_rows.build_copy(
-                    src_vreg,
-                    scratch,
-                    id,
-                    SelectedInstructionProvenance::default(),
-                )
-            };
-            emitted.push(scratch_copy);
+            emitted.push(build_copy(
+                is_vec128[dst_vreg.0 as usize],
+                src_vreg,
+                scratch,
+                id,
+                SelectedInstructionProvenance::default(),
+            )?);
             *register = Some(scratch);
             actual_src = Some(scratch);
         }
@@ -2916,12 +2909,13 @@ fn optimize_pure_region(
             merge_provenance_into(&mut prov, &merged_region_prov);
             attached_merged_prov = true;
         }
-        let copy_inst = if is_vec128[dst_vreg.0 as usize] {
-            emit_rows.build_vec_copy(resolved_src, dst_vreg, orig.id, prov)?
-        } else {
-            emit_rows.build_copy(resolved_src, dst_vreg, orig.id, prov)
-        };
-        emitted.push(copy_inst);
+        emitted.push(build_copy(
+            is_vec128[dst_vreg.0 as usize],
+            resolved_src,
+            dst_vreg,
+            orig.id,
+            prov,
+        )?);
     }
     for (class, destination, position) in internal_outputs {
         let mut emitted_exact = false;
@@ -2960,6 +2954,8 @@ fn optimize_pure_region(
                         if let Some(capture) = capture.as_deref_mut() {
                             capture.transport(position);
                         }
+                        // Keep the existing scalar rematerialization charge.
+                        new_cycles = new_cycles.saturating_add(1);
                         emitted.push(exact_inst);
                         emitted_exact = true;
                         break;
@@ -2978,14 +2974,16 @@ fn optimize_pure_region(
             merge_provenance_into(&mut prov, &merged_region_prov);
             attached_merged_prov = true;
         }
-        let copy_inst = if is_vec128[dst_vreg.0 as usize] {
-            emit_rows.build_vec_copy(src_vreg, dst_vreg, orig.id, prov)?
-        } else {
-            emit_rows.build_copy(src_vreg, dst_vreg, orig.id, prov)
-        };
-        emitted.push(copy_inst);
+        emitted.push(build_copy(
+            is_vec128[dst_vreg.0 as usize],
+            src_vreg,
+            dst_vreg,
+            orig.id,
+            prov,
+        )?);
     }
 
+    let new_cycles = new_cycles.saturating_add(copy_cycles);
     debug_assert_eq!(emitted.len(), total_new_insts);
     // Use real placements on both sides. The schedule before placement
     // cannot account for all copies or their additional live ranges.
@@ -5226,8 +5224,8 @@ mod tests {
         assert!(arm.table.msub.latency < arm.table.mul.latency + arm.table.alu.latency);
         assert_eq!(arm.table.select.latency, 1);
         assert!(
-            arm.table.vec_int_fma.latency
-                < arm.table.vec_int_mul.latency + arm.table.vec_int_alu.latency
+            arm.table.simd.mla_i32.latency
+                < arm.table.simd.mul_i32.latency + arm.table.simd.int_alu.latency
         );
 
         let x86 = TargetCostModel::for_architecture(Architecture::X86_64);
@@ -5237,13 +5235,14 @@ mod tests {
         assert_eq!(x86.table.lea_3op.latency, 1);
         assert_eq!(x86.table.mul.latency, 3);
         assert_eq!(x86.table.select.latency, 2);
+        let simd = x86.table.simd;
         assert_eq!(
-            x86.table.vec_int_fma.latency,
-            x86.table.vec_int_mul.latency + x86.table.vec_int_alu.latency
+            simd.mla_i16.latency,
+            simd.mul_i16.latency + simd.int_alu.latency
         );
         assert_eq!(
-            x86.table.vec_int_fma.recip_throughput_q4,
-            x86.table.vec_int_mul.recip_throughput_q4 + x86.table.vec_int_alu.recip_throughput_q4
+            simd.mla_i16.recip_throughput_q4,
+            simd.mul_i16.recip_throughput_q4 + simd.int_alu.recip_throughput_q4
         );
         assert!(x86.spill_penalty_per_reg >= arm.spill_penalty_per_reg);
         assert!(x86.vec_spill_penalty_per_reg >= arm.vec_spill_penalty_per_reg);

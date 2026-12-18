@@ -47,6 +47,7 @@ fn select_map(
             allow_vector128_copy: true,
             isa: LoopIsa::for_target(Some(profile), X86FeatureSet::from_feature(feature)),
         },
+        profile.native_target(),
         &constraints,
         &catalog,
     )
@@ -288,6 +289,7 @@ fn baseline_supports_word_add_but_never_selects_sse41_multiply() {
                 allow_vector128_copy: true,
                 isa: LoopIsa::for_target(Some(profile), X86FeatureSet::BASELINE_X86_64),
             },
+            profile.native_target(),
             &constraints,
             &catalog,
         )

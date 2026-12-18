@@ -9,11 +9,13 @@ use target::NativeTarget;
 fn compare_equal_work_before_charging_spills_and_breaking_ties() {
     let demand = Demand {
         x86: false,
+        wide: false,
         reduction: None,
+        profile: &SimdProfile::APPLE_M4,
         loads: 2,
         arithmetic: 2,
-        arithmetic_q4: u32::from(OpCost::M4_VECTOR_MUL.recip_throughput_q4)
-            + u32::from(OpCost::M4_VECTOR_ALU.recip_throughput_q4),
+        arithmetic_q4: u32::from(SimdProfile::APPLE_M4.mul_i32.recip_throughput_q4)
+            + u32::from(SimdProfile::APPLE_M4.int_alu.recip_throughput_q4),
         broadcasts: 1,
         peak_vectors: 2,
         live_gprs: 6,
@@ -71,6 +73,8 @@ fn reductions_price_independent_chains_at_equal_work() {
     ] {
         let demand = Demand {
             x86: false,
+            wide: false,
+            profile: &SimdProfile::APPLE_M4,
             loads,
             arithmetic: 1,
             arithmetic_q4: u32::from(operation.recip_throughput_q4),
@@ -108,6 +112,38 @@ fn reductions_price_independent_chains_at_equal_work() {
                     paired: false
                 }
             );
+        }
+    }
+}
+
+#[test]
+fn neoverse_dot_products_forward_only_the_accumulator() {
+    for (profile, expected) in [
+        (&SimdProfile::ARM64_NEOVERSE_V2, [4, 6, 11]),
+        (&SimdProfile::ARM64_NEOVERSE_N2, [5, 8, 16]),
+    ] {
+        let operation = profile.recurrent_mla_i32();
+        assert_eq!(operation.latency, 1);
+        assert_eq!(profile.mla_i32.latency, 4);
+        let demand = Demand {
+            profile,
+            x86: false,
+            wide: false,
+            loads: 2,
+            arithmetic: 1,
+            arithmetic_q4: u32::from(operation.recip_throughput_q4),
+            reduction: Some(operation),
+            broadcasts: 0,
+            peak_vectors: 2,
+            live_gprs: 7,
+            register_cutoff: true,
+        };
+        // V2 needs eight Q loads for the four-copy dot product, with no
+        // store in the loop. N2 is limited by its single MLA pipeline.
+        for (vectors, quarters) in [1, 2, 4].into_iter().zip(expected) {
+            let choice = select(demand, vectors, true);
+            assert_eq!(u64::from(choice.vectors), vectors);
+            assert_eq!(demand.cost(choice).cycles_q4, quarters);
         }
     }
 }
@@ -303,5 +339,53 @@ fn fixed_group_tests_the_first_invalid_start_in_bytes() {
                 .count(),
             (step / 32) as usize
         );
+    }
+}
+
+#[test]
+fn each_profile_backs_off_at_the_first_vector_spill() {
+    // Three live results per copy. Each invariant lives across the entire
+    // group. The same four-copy cover crosses 14 XMM registers before
+    // reaching the 24- or 28-register Arm budgets.
+    for (profile, budget, penalty) in [
+        (&SimdProfile::X86_64_SKYLAKE, 14, 5),
+        (&SimdProfile::X86_64_ALDER_LAKE_P, 14, 5),
+        (&SimdProfile::X86_64_ZEN4, 14, 9),
+        (&SimdProfile::APPLE_M4, 24, 7),
+        (&SimdProfile::ARM64_NEOVERSE_N2, 28, 8),
+        (&SimdProfile::ARM64_NEOVERSE_V2, 28, 8),
+    ] {
+        let demand = Demand {
+            profile,
+            x86: budget == 14,
+            wide: false,
+            reduction: None,
+            loads: 1,
+            arithmetic: 1,
+            arithmetic_q4: u32::from(profile.int_alu.recip_throughput_q4),
+            broadcasts: budget - 12,
+            peak_vectors: 3,
+            live_gprs: 5,
+            register_cutoff: false,
+        };
+        let extra = Demand {
+            broadcasts: demand.broadcasts + 1,
+            ..demand
+        };
+        let full = select(demand, 4, false);
+        assert_eq!(full.vectors, 4, "{profile:?}");
+        assert_eq!(
+            extra.cost(full).cycles_q4 - demand.cost(full).cycles_q4,
+            4 * penalty
+        );
+        assert_eq!(select(extra, 4, false).vectors, 2);
+        if demand.x86 {
+            let wide = Demand {
+                wide: true,
+                ..extra
+            };
+            assert_eq!(wide.cost(full).cycles_q4 - extra.cost(full).cycles_q4, 4);
+            assert_eq!(select(wide, 4, false).vectors, 2);
+        }
     }
 }

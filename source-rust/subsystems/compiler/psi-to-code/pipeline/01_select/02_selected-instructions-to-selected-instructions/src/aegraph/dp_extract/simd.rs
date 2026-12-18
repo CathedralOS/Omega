@@ -109,7 +109,7 @@ pub(in super::super) fn placed_score(
     let mut costs = arithmetic.iter().rev();
     let complete = instructions.iter().rev().try_for_each(|instruction| {
         let operation = if instruction.kind == SelectedInstructionKind::PackedCopy128Reg {
-            OpCost::new(1, 1)
+            model.table.simd.copy
         } else {
             *costs.next()?
         };
@@ -142,7 +142,7 @@ mod tests {
     use super::*;
     use target::Architecture;
 
-    fn arm_bytes(node: ENode) -> Option<u32> {
+    fn fixed_width_bytes(node: ENode) -> Option<u32> {
         Some(if matches!(node, ENode::ExternalVec(_)) {
             0
         } else {
@@ -278,12 +278,12 @@ mod tests {
             addend: second,
         };
         assert!(graph.add_equivalent(root, fused));
-        let mut model = TargetCostModel::for_architecture(Architecture::X86_64);
         for target in [
             NativeTarget::linux_x64(),
             NativeTarget::macos_x64(),
             NativeTarget::windows_x64(),
         ] {
+            let mut model = TargetCostModel::for_target(target);
             let environment = baseline_target_register_environment(target).unwrap();
             let rows = EmitRows::resolve(
                 &environment,
@@ -304,14 +304,13 @@ mod tests {
             .unwrap();
             let cost = plan.class_cost(&graph, root).unwrap();
             assert_eq!(graph.node(cost.best_node), sum);
-            assert_eq!(cost.cycle_cost, 5);
+            assert_eq!(cost.cycle_cost, 4);
+            assert_eq!(cost.throughput_q4, 5);
             let schedule = plan.schedule_roots(&graph, &[root]);
-            assert_eq!(graph_score(&graph, &plan, &model, &schedule, &[root]), 20);
+            assert_eq!(graph_score(&graph, &plan, &model, &schedule, &[root]), 16);
             // Four inputs are simultaneously live at entry.
-            let budget = model.target_vec_reg_budget;
             model.target_vec_reg_budget = 3;
-            assert_eq!(graph_score(&graph, &plan, &model, &schedule, &[root]), 48);
-            model.target_vec_reg_budget = budget;
+            assert_eq!(graph_score(&graph, &plan, &model, &schedule, &[root]), 52);
         }
     }
 
@@ -331,10 +330,21 @@ mod tests {
             .unwrap()
             .operands[0]
             .class;
-        let model = TargetCostModel::for_architecture(target.architecture);
-        // Independent products take max(3, count) cycles. Sharing costs
-        // four cycles through the last copy, even though it saves bytes.
-        for count in [2u32, 5] {
+        // Skylake takes ten cycles for a product and one for a copy.
+        // Independent products take max(10, count) cycles. Sharing costs
+        // eleven cycles, so only the twelve-output case wins on throughput.
+        // Zen 4 eliminates the copy latency and needs half a cycle per
+        // product, so sharing two products already wins on encoded size.
+        use selected_instruction_analyses::simd_cost::SimdProfile;
+        for (profile, count, share) in [
+            (SimdProfile::X86_64_SKYLAKE, 2u32, false),
+            (SimdProfile::X86_64_SKYLAKE, 12, true),
+            (SimdProfile::X86_64_ZEN4, 2, true),
+            (SimdProfile::X86_64_ZEN4, 5, true),
+        ] {
+            let mut model = TargetCostModel::for_target(target);
+            model.table.simd = profile;
+            model.vec_spill_penalty_per_reg = profile.registers.vector_spill_cycles;
             let region = (0..count)
                 .map(|index| {
                     rows.build_instruction(
@@ -372,7 +382,7 @@ mod tests {
                 #[cfg(feature = "dag-bytes")]
                 None,
             );
-            if count == 2 {
+            if !share {
                 assert!(result.is_none());
                 assert_eq!((next_instruction, next_register), (2, 4));
             } else {
@@ -389,7 +399,62 @@ mod tests {
     }
 
     #[test]
+    fn removing_one_vector_copy_reports_the_deployment_latency() {
+        use crate::aegraph::{EmitRows, RegionScratch, optimize_pure_region};
+        use register_environment::baseline_target_register_environment;
+        use selected_instructions::{SelectedInstructionId, SelectedInstructionProvenance};
+        use target::NativeTarget;
+
+        for (target, saved_cycles) in [
+            (NativeTarget::macos_arm64(), 1),
+            (NativeTarget::linux_arm64(), 2),
+            (NativeTarget::linux_x64(), 0),
+        ] {
+            let environment = baseline_target_register_environment(target).unwrap();
+            let keys = environment.selected_keys();
+            let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+            let gpr = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+            let region = [0, 1].map(|index| {
+                rows.build_vec_copy(
+                    VirtualRegisterId(index),
+                    VirtualRegisterId(index + 1),
+                    SelectedInstructionId(index),
+                    SelectedInstructionProvenance::default(),
+                )
+                .unwrap()
+            });
+            let mut next_instruction = 2;
+            let mut next_register = 3;
+            let (selected, saving) = optimize_pure_region(
+                &region,
+                None,
+                3,
+                &[1; 3],
+                &[None; 3],
+                &[None; 3],
+                &[true; 3],
+                &rows,
+                &TargetCostModel::for_target(target),
+                gpr,
+                &mut next_instruction,
+                &mut next_register,
+                &mut Vec::new(),
+                &mut RegionScratch::new(3),
+                #[cfg(feature = "dag-profile")]
+                None,
+                #[cfg(feature = "dag-bytes")]
+                None,
+            )
+            .expect("a single copy issues less work");
+            assert_eq!(selected.len(), 1);
+            assert_eq!(saving, saved_cycles, "{target:?}");
+        }
+    }
+
+    #[test]
     fn parallel_products_beat_a_smaller_serial_multiply_accumulate() {
+        use target::NativeTarget;
+
         let mut graph = AeGraph::with_capacity(8);
         let [left, right, scale, bias] =
             [0, 1, 2, 3].map(|index| graph.add(ENode::ExternalVec(VirtualRegisterId(index))));
@@ -405,27 +470,42 @@ mod tests {
                 addend,
             }
         ));
-        let mut model = TargetCostModel::for_architecture(Architecture::Aarch64);
-        let plan =
-            DpExtraction::solve_legal_roots(&graph, &model, &[root], |_| true, arm_bytes).unwrap();
-        assert_eq!(
-            graph.node(plan.class_cost(&graph, root).unwrap().best_node),
-            sum
-        );
-        let schedule = plan.schedule_roots(&graph, &[root]);
-        // The independent multiplies take three cycles together. The add
-        // costs two more. An MLA dependent on the first multiply takes six.
-        assert_eq!(
-            graph_score(&graph, &plan, &model, &schedule, &[root]),
-            5 * 4
-        );
-        // All four live-ins need homes, even though the tree needs only
-        // three temporaries when each leaf can be produced on demand.
-        model.target_vec_reg_budget = 3;
-        assert_eq!(
-            graph_score(&graph, &plan, &model, &schedule, &[root]),
-            (5 + 7) * 4
-        );
+        for (target, cycles, issue, spill) in [
+            (NativeTarget::macos_arm64(), 5, 3, 7),
+            (NativeTarget::linux_arm64(), 6, 5, 8),
+            (NativeTarget::windows_arm64(), 6, 5, 8),
+            (NativeTarget::linux_x64(), 4, 5, 9),
+        ] {
+            let mut model = TargetCostModel::for_target(target);
+            // Both multiplies can start together. The fused alternative
+            // must wait for the addend. Do not admit a fused x86 opcode.
+            let plan = DpExtraction::solve_legal_roots(
+                &graph,
+                &model,
+                &[root],
+                |node| {
+                    model.arch == Architecture::Aarch64
+                        || !matches!(node, ENode::VecMulAddI32x4 { .. })
+                },
+                fixed_width_bytes,
+            )
+            .unwrap();
+            let cost = plan.class_cost(&graph, root).unwrap();
+            assert_eq!(graph.node(cost.best_node), sum);
+            assert_eq!(cost.throughput_q4, issue);
+            let schedule = plan.schedule_roots(&graph, &[root]);
+            assert_eq!(
+                graph_score(&graph, &plan, &model, &schedule, &[root]),
+                cycles * 4
+            );
+            // All four live inputs need homes, even though the tree can be
+            // evaluated with three temporaries when leaves arrive on demand.
+            model.target_vec_reg_budget = 3;
+            assert_eq!(
+                graph_score(&graph, &plan, &model, &schedule, &[root]),
+                (cycles + spill) * 4
+            );
+        }
     }
 
     #[test]
@@ -444,14 +524,14 @@ mod tests {
             // The second, synthetic rate still favors one MLA in isolation.
             // Two MLAs then need 28 quarter cycles, versus 20 for a shared
             // product feeding two independent adds.
-            model.table.vec_int_fma.recip_throughput_q4 = issue_q4;
+            model.table.simd.mla_i32.recip_throughput_q4 = issue_q4;
             let mut route = Err("unreported");
             let plan = DpExtraction::solve_recorded(
                 &graph,
                 &model,
                 &roots,
                 |_| true,
-                arm_bytes,
+                fixed_width_bytes,
                 Some(&mut route),
             )
             .unwrap();
