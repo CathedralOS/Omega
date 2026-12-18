@@ -225,6 +225,8 @@ machine eval_single_owner(
     finalize_owner_row(spec, accumulated, apply_conservative)
 }
 
+public const MAX_SPECIALIZATION_OWNERS: u64 = 1048576u64;
+
 machine initial_round_specializations_step(
     owner_index: u64,
     owner_count: u64,
@@ -238,7 +240,7 @@ machine initial_round_specializations_step(
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> WorklistPushResult
-    requires owner_count <= 256u64
+    requires owner_count <= MAX_SPECIALIZATION_OWNERS
     requires owner_count <= specs.length
     requires owner_count + 1u64 <= reverse_offsets.length
     requires owner_count <= rows.length
@@ -330,7 +332,7 @@ machine specializations_worklist_loop(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires owner_count <= 256u64
+    requires owner_count <= MAX_SPECIALIZATION_OWNERS
     requires owner_count <= specs.length
     requires owner_count + 1u64 <= reverse_offsets.length
     requires owner_count <= rows.length
@@ -448,7 +450,7 @@ public machine propagate_closed_specializations_worklist(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires owner_count <= 256u64
+    requires owner_count <= MAX_SPECIALIZATION_OWNERS
     requires owner_count <= specs.length
     requires owner_count + 1u64 <= reverse_offsets.length
     requires owner_count <= rows.length
@@ -600,7 +602,7 @@ machine rebuild_commitment_slots_step(
     slot_count: u64,
     entries: @[TemplateCommitmentEntry],
     slots: @mutable [u64]
-) -> u64
+) -> bool
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires entry_limit <= entries.length
@@ -608,11 +610,13 @@ machine rebuild_commitment_slots_step(
     terminates by entry_limit - entry_index
 {
     transition entry_index == entry_limit {
-        true -> entry_limit,
+        true -> true,
         false -> {
             let start_slot: u64 = template_commitment_key_hash(entries[entry_index].template_key) % slot_count;
-            _ = insert_slot_entry_step(0u64, start_slot, slot_count, entry_index, slots);
-            rebuild_commitment_slots_step(entry_index + 1u64, entry_limit, slot_count, entries, slots)
+            match insert_slot_entry_step(0u64, start_slot, slot_count, entry_index, slots) {
+                false -> false,
+                true -> rebuild_commitment_slots_step(entry_index + 1u64, entry_limit, slot_count, entries, slots)
+            }
         }
     }
 }
@@ -693,7 +697,7 @@ machine insert_commitment_open_step(
     entries: @mutable [TemplateCommitmentEntry],
     slots: @mutable [u64],
     incoming: TemplateCommitmentEntry
-) -> u64
+) -> WorklistPushResult
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires slot_index < slot_count
@@ -702,7 +706,7 @@ machine insert_commitment_open_step(
     terminates by slot_count - probe_step
 {
     transition probe_step == slot_count {
-        true -> entry_limit,
+        true -> WorklistPushResult { ok: false, len: entry_limit },
         false -> {
             let stored_entry_index: u64 = slots[slot_index];
             match stored_entry_index == TEMPLATE_COMMITMENT_EMPTY_SLOT {
@@ -711,9 +715,9 @@ machine insert_commitment_open_step(
                         true -> {
                             entries[entry_limit] = incoming;
                             slots[slot_index] = entry_limit;
-                            entry_limit + 1u64
+                            WorklistPushResult { ok: true, len: entry_limit + 1u64 }
                         },
-                        false -> entry_limit
+                        false -> WorklistPushResult { ok: false, len: entry_limit }
                     },
                 false ->
                     match stored_entry_index < entry_limit && stored_entry_index < entries.length {
@@ -721,7 +725,7 @@ machine insert_commitment_open_step(
                             match template_commitment_keys_equal(entries[stored_entry_index].template_key, incoming.template_key) {
                                 true -> {
                                     entries[stored_entry_index] = incoming;
-                                    entry_limit
+                                    WorklistPushResult { ok: true, len: entry_limit }
                                 },
                                 false -> {
                                     let next_slot: u64 = match slot_index + 1u64 == slot_count {
@@ -769,27 +773,44 @@ public machine template_commitment_insert(
                     match entry_limit < entries.length {
                         false -> false,
                         true -> {
-                            entries[entry_limit] = incoming;
                             let next_count: u64 = entry_limit + 1u64;
-                            table.entry_count = next_count;
                             match next_count > TEMPLATE_COMMITMENT_INLINE_LIMIT {
-                                true -> {
-                                    _ = clear_commitment_slots_step(0u64, slot_count, slots);
-                                    _ = rebuild_commitment_slots_step(0u64, next_count, slot_count, @entries[..], slots);
-                                    table.using_open_slots = true;
-                                },
-                                false -> {}
-                            };
-                            true
+                                true ->
+                                    match slot_count >= next_count {
+                                        false -> false,
+                                        true -> {
+                                            entries[entry_limit] = incoming;
+                                            _ = clear_commitment_slots_step(0u64, slot_count, slots);
+                                            match rebuild_commitment_slots_step(0u64, next_count, slot_count, @entries[..], slots) {
+                                                false -> false,
+                                                true -> {
+                                                    table.entry_count = next_count;
+                                                    table.using_open_slots = true;
+                                                    true
+                                                }
+                                            }
+                                        }
+                                    },
+                                false -> {
+                                    entries[entry_limit] = incoming;
+                                    table.entry_count = next_count;
+                                    true
+                                }
+                            }
                         }
                     }
             }
         },
         true -> {
             let start_slot: u64 = template_commitment_key_hash(incoming.template_key) % slot_count;
-            let next_count: u64 = insert_commitment_open_step(0u64, start_slot, slot_count, entry_limit, entries, slots, incoming);
-            table.entry_count = next_count;
-            true
+            let step: WorklistPushResult = insert_commitment_open_step(0u64, start_slot, slot_count, entry_limit, entries, slots, incoming);
+            match step.ok {
+                true -> {
+                    table.entry_count = step.len;
+                    true
+                },
+                false -> false
+            }
         }
     }
 }
