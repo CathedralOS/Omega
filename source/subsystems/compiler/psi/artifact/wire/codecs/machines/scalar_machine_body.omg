@@ -6,6 +6,7 @@ use codecs/layout/record_inputs.omg as inputs;
 // Canonical Terminal Machine, BlockRow, OperationRow and Contract for an
 // unranked scalar control-flow graph.
 use codecs/machines/scalar_requirements.omg as conditions;
+use codecs/machines/structural_cases.omg as cases;
 use codecs/proofs/proposition_table.omg as proposition;
 use codecs/machines/scalar_intervals.omg as ranges;
 use codecs/structural/structural_operation_encode.omg as structural;
@@ -623,6 +624,7 @@ public data ScalarExit [copy] {
     case ReturnStructural(edge: u64, source: u64);
     case Jump(successor: ScalarSuccessor);
     case Conditional(condition: u64, when_true: ScalarSuccessor, when_false: ScalarSuccessor);
+    case StructuralCase(dispatch: |cases|::Dispatch);
     case Crash(edge: u64, cause: u8);
 }
 
@@ -653,6 +655,7 @@ public data CrashGuards [copy] {
 }
 
 public data ScalarBlocks {
+    cases: |cases|::Table;
     transfers: [|inputs|::BlockInputs; 512];
     records: |inputs|::Table;
     guards: [CrashGuards; 512];
@@ -668,6 +671,8 @@ public machine reset_blocks(
 ) {
     table.count = 0;
     table.param_count = 0;
+    table.cases.count = 0;
+    table.cases.used = 0;
     table.records.count = 0;
 }
 
@@ -1189,6 +1194,7 @@ machine write_terminator(
             head.tag = |terminator|::TAG_CONDITIONAL;
             head.primary_id = condition;
         },
+        ScalarExit::StructuralCase { .. } -> {},
         ScalarExit::Crash { edge, cause } -> {
             head.tag = |terminator|::TAG_CRASH;
             head.primary_id = edge;
@@ -1201,7 +1207,7 @@ machine write_terminator(
         true -> write_guarded_crash(out, offset, head, guard),
         false -> |terminator|::encode_terminator_head(out, offset, head)
     };
-    transition prefix.code == |terminator|::OK {
+    transition prefix.code == |terminator|::OK && !(exit in ScalarExit::StructuralCase) {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
             let result: |codec_bytes|::WriteResult = match exit {
@@ -2596,6 +2602,7 @@ machine ordered_homes(
                 ScalarExit::ReturnUnit { .. } -> remaining == 1,
                 ScalarExit::ReturnStructural { .. } -> remaining == 1,
                 ScalarExit::Conditional { .. } -> true,
+                ScalarExit::StructuralCase { .. } -> true,
                 _ -> false
             }
         }
@@ -2737,6 +2744,7 @@ machine read_blocks(
                                         body,
                                         @mutable row,
                                         @mutable guards,
+                                        @mutable table.cases,
                                         @mutable table.records,
                                         @mutable transfers
                                     ) {
@@ -2895,6 +2903,7 @@ machine read_exit(
     body: @mutable ScalarBodyResult,
     row: @mutable ScalarBlock,
     guards: @mutable CrashGuards,
+    dispatches: @mutable |cases|::Table,
     records: @mutable |inputs|::Table,
     transfers: @mutable |inputs|::BlockInputs
 ) -> bool {
@@ -2903,6 +2912,12 @@ machine read_exit(
     transition {
         offset >= bytes.length || end > ops.length -> false,
         bytes[offset] == |terminator|::TAG_CRASH -> |sets|::empty(locals.roots) && locals.discard == 0 && read_crash_exit(bytes, pos, body, row, guards),
+        bytes[offset] == |terminator|::TAG_STRUCTURAL_CASE -> {
+            // Payload projections do not create ArrivalInvariant obligations.
+            let dispatch: |cases|::Dispatch = |cases|::read(bytes, pos, locals, dispatches);
+            row.exit = ScalarExit::StructuralCase { dispatch: dispatch };
+            dispatch.count != 0
+        },
         bytes[offset] == |terminator|::TAG_INVOKE_NO_NORMAL -> {
             transition index < sites.length && end < ops.length && |sets|::empty(locals.roots) && locals.discard == 0 && locals.open_reference == 0 {
                 true -> read_invoke(bytes, pos, locals, arguments, body, row, records, sites[index], ops, end),
@@ -3901,6 +3916,7 @@ machine analyze(
                     ScalarExit::Jump { successor } -> edge(table, body, walk, successor.target),
                     ScalarExit::Conditional { condition as _, when_true, when_false } ->
                         edge(table, body, walk, when_true.target) && edge(table, body, walk, when_false.target),
+                    ScalarExit::StructuralCase { dispatch } -> case_edges(table, body, walk, dispatch.first, dispatch.count),
                     ScalarExit::Crash { cause,.. } -> !body.declared_must_crash || declared_crash(body.crash_mask, cause),
                     _ -> !body.declared_must_crash
                 };
@@ -3912,6 +3928,23 @@ machine analyze(
                     _ -> false
                 }
             }
+        }
+    }
+
+    machine case_edges(
+        table: @ScalarBlocks,
+        body: @ScalarBodyResult,
+        walk: @mutable BlockGraph,
+        first: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            first >= table.cases.count || first >= table.cases.arms.length -> false,
+            !edge(table, body, walk, table.cases.arms[first].target) -> false,
+            _ -> case_edges(table, body, walk, first + 1, remaining - 1)
         }
     }
 
@@ -4338,6 +4371,50 @@ machine visible_type(
     }
 }
 
+// Payload fields supply the target's scalar formals in wire order.
+// The branch owns the case proof. No other arm can supply these fields.
+machine valid_arms(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    source: u64,
+    first: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        first >= table.cases.count || first >= table.cases.arms.length -> false,
+        _ -> {
+            let arm: |cases|::Arm = table.cases.arms[first];
+            let slot: u64 = block_index(table, body, arm.target, body.block_count);
+            transition {
+                slot >= MAX_BLOCKS || table.transfers[slot].parameters.count != 0 || table.rows[slot].param_count != arm.count -> false,
+                !bind(table, @body.layout, source, arm.first, table.rows[slot].first_param, arm.count) -> false,
+                _ -> valid_arms(table, body, source, first + 1, remaining - 1)
+            }
+        }
+    }
+
+    machine bind(
+        table: @ScalarBlocks,
+        layout: @FieldLayout,
+        source: u64,
+        field: u64,
+        param: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            field >= table.cases.used || field >= table.cases.fields.length || param >= table.param_count || param >= table.params.length -> false,
+            !same_type(local_field_type(layout, source, table.cases.fields[field] as u64), table.params[param].scalar_type) -> false,
+            _ -> bind(table, layout, source, field + 1, param + 1, remaining - 1)
+        }
+    }
+}
+
 machine check_transfer(
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
@@ -4431,6 +4508,7 @@ machine unique_predecessor(
             let index: u64 = body.first_block + count - 1;
             let row: ScalarBlock = table.rows[index];
             let incoming: bool = match row.exit {
+                ScalarExit::StructuralCase { dispatch } -> |cases|::has_target(@table.cases, dispatch, target),
                 ScalarExit::Jump { successor } -> successor.target == target,
                 ScalarExit::Conditional { when_true, when_false,.. } -> when_true.target == target || when_false.target == target,
                 _ -> false
@@ -4731,6 +4809,11 @@ machine guard_from_transfers(
                             _ -> incoming(table, body, args, target, expected, remaining - 1, true)
                         }
                     },
+                    ScalarExit::StructuralCase { dispatch } ->
+                        match |cases|::has_target(@table.cases, dispatch, target) {
+                            true -> false,
+                            false -> incoming(table, body, args, target, expected, remaining - 1, found)
+                        },
                     _ -> incoming(table, body, args, target, expected, remaining - 1, found)
                 }
             }
@@ -4857,6 +4940,7 @@ machine check_values(
                                 when_true,
                                 table.transfers[block_slot].taken
                             ) && check_transfer(table, body, block_slot, params, ops, arguments, at, when_false, table.transfers[block_slot].other),
+                        ScalarExit::StructuralCase { dispatch } -> native_admission && valid_arms(table, body, dispatch.source, dispatch.first, dispatch.count),
                         ScalarExit::Crash { edge as _, cause } ->
                             match guards.first.value == 0 {
                                 true -> declared_crash(body.crash_mask, cause),
@@ -5490,6 +5574,7 @@ machine unique_edge_source(
                 ScalarExit::ReturnUnit { edge as id } -> id == edge,
                 ScalarExit::ReturnStructural { edge as id,.. } -> id == edge,
                 ScalarExit::Conditional { condition as _, when_true, when_false } -> when_true.edge == edge || when_false.edge == edge,
+                ScalarExit::StructuralCase { dispatch } -> !|cases|::fresh_edge(@table.cases, dispatch.first, dispatch.count, edge),
                 ScalarExit::Crash { edge as id, cause as _ } -> id == edge
             };
             transition {
@@ -5893,6 +5978,7 @@ machine operand_range(
             transition formal.block != 0 && formal.block != body.entry_block && incoming(
                     bytes,
                     body.requirements,
+                    @table.cases,
                     blocks,
                     arguments,
                     params,
@@ -5940,6 +6026,7 @@ machine operand_range(
     machine incoming(
         bytes: @[u8],
         facts: |conditions|::Conditions,
+        dispatches: @|cases|::Table,
         blocks: @[ScalarBlock],
         arguments: @[u64],
         params: @[ScalarValue],
@@ -5956,6 +6043,7 @@ machine operand_range(
             _ -> {
                 let block: ScalarBlock = blocks[count - 1];
                 let ok: bool = match block.exit {
+                    ScalarExit::StructuralCase { dispatch } -> !|cases|::has_target(dispatches, dispatch, formal.block),
                     ScalarExit::Jump { successor } -> include(bytes, facts, arguments, params, prior, formal, successor, result),
                     ScalarExit::Conditional { when_true, when_false,.. } ->
                         include(bytes, facts, arguments, params, prior, formal, when_true, result) && include(
@@ -5972,7 +6060,7 @@ machine operand_range(
                 };
                 transition ok {
                     false -> false,
-                    true -> incoming(bytes, facts, blocks, arguments, params, prior, formal, count - 1, result)
+                    true -> incoming(bytes, facts, dispatches, blocks, arguments, params, prior, formal, count - 1, result)
                 }
             }
         }

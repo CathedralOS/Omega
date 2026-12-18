@@ -1414,6 +1414,36 @@ public machine test_sum_membership_compares_the_incoming_discriminant(
     require_ok(expected.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && expected.immediate_magnitude == 19 && expected.result_value_id == 4);
     require_ok(observed.operation_kind == |abstract_ir|::ADMIT_OP_COMPARE && observed.comparison.predicate == |abstract_ir|::COMPARE_EQUAL);
     require_ok(observed.left_value_id == 1 && observed.right_value_id == 4 && observed.result_value_id == 3 && observed.psi_operation == 6);
+
+    // Dispatch uses the same incoming tag, while binding the payload
+    // directly from its own leaf. There is no wire operation for the test.
+    mutable cursor: u64 = step.next_dest;
+    let test: u64 = |places|::case_test(@mutable locals, 1, 20, @mutable bufs.bridge_workspace.input_program.operations[..], @mutable cursor);
+    require_ok(test == 5 && cursor == 4);
+    let compare: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[3];
+    require_ok(compare.psi_operation == 0 && compare.result_value_id == test && compare.left_value_id == 1);
+    mutable fields: [u8; 1];
+    fields[0] = 1;
+    require_ok(|places|::payload_values(
+        @mutable locals,
+        1,
+        @fields[..],
+        @mutable bufs.bridge_workspace.input_program.operations[..],
+        @mutable cursor,
+        @mutable values[..],
+        0
+    ));
+    require_ok(values[0] == 2 && cursor == 4);
+    fields[0] = 0;
+    require_ok(!|places|::payload_values(
+        @mutable locals,
+        1,
+        @fields[..],
+        @mutable bufs.bridge_workspace.input_program.operations[..],
+        @mutable cursor,
+        @mutable values[..],
+        0
+    ));
 }
 
 public machine test_array_argument_forwards_one_home_and_loads_a_fixed_element(
