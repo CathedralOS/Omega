@@ -151,12 +151,23 @@ impl<'function> ScalarExpressions<'function> {
         if formals.len() > 1 && !formals.is_sorted() {
             formals.sort_unstable();
         }
-        let mut types: Vec<(ValueId, ScalarType)> = Vec::with_capacity(function.parameters.len());
+        let mut block_param_count = 0usize;
+        let mut definition_count = 0usize;
+        let mut incoming_count = 0usize;
+        for block in &function.blocks {
+            block_param_count += block.parameters.len();
+            for node in &block.nodes {
+                definition_count += node.definitions.len();
+                incoming_count += node.successors.len();
+            }
+        }
+        let mut types: Vec<(ValueId, ScalarType)> =
+            Vec::with_capacity(function.parameters.len() + block_param_count + definition_count);
         for parameter in &function.parameters {
             types.push((parameter.value, parameter.scalar_type));
         }
         let mut blocks = Vec::with_capacity(function.blocks.len());
-        let mut owners = Vec::new();
+        let mut owners = Vec::with_capacity(block_param_count);
         for block in &function.blocks {
             blocks.push((block.id, block));
             for parameter in &block.parameters {
@@ -165,10 +176,10 @@ impl<'function> ScalarExpressions<'function> {
             }
         }
         let blocks = build_last_wins(blocks);
-        let mut definitions = Vec::new();
+        let mut definitions = Vec::with_capacity(definition_count);
         let mut booleans = Vec::new();
         let mut integers = Vec::new();
-        let mut incoming = Vec::new();
+        let mut incoming = Vec::with_capacity(incoming_count);
         for block in &function.blocks {
             for (index, node) in block.nodes.iter().enumerate() {
                 for definition in &node.definitions {
