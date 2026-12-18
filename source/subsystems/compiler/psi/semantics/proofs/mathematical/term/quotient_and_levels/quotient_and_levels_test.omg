@@ -212,3 +212,116 @@ public machine test_wired_all_quotient_and_levels_entrypoints()
     require_true(|entrypoints|::quotient_and_levels_level_parameter_arity(@nodes[..], 0u32) == 0u32);
     require_true(|entrypoints|::quotient_and_levels_level_parameter_arity(@nodes[..], 1u32) == 1u32);
 }
+
+machine fill_succ_chain(
+    nodes: @mutable [|ula|::LevelNode],
+    start: u64,
+    end: u64,
+    idx: u64
+)
+    requires start >= 1u64 && start <= end && end <= nodes.length && end <= 4294967295u64 && idx >= start && idx <= end
+    terminates by end - idx
+{
+    transition idx < end {
+        true -> {
+            nodes[idx] = |ula|::LevelNode {
+                tag: 2u8,
+                value: 0u32,
+                left: (idx - 1u64) as u32,
+                right: 0u32
+            };
+            fill_succ_chain(nodes, start, end, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_max_diamond(
+    nodes: @mutable [|ula|::LevelNode],
+    start: u64,
+    end: u64,
+    idx: u64
+)
+    requires start >= 1u64 && start <= end && end <= nodes.length && end <= 4294967295u64 && idx >= start && idx <= end
+    terminates by end - idx
+{
+    transition idx < end {
+        true -> {
+            let prev: u32 = (idx - 1u64) as u32;
+            nodes[idx] = |ula|::LevelNode { tag: 3u8, value: 0u32, left: prev, right: prev };
+            fill_max_diamond(nodes, start, end, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+// Positive & fail-closed negative twins for unbounded slice level operations
+// scaling past the legacy 60-node `dag_weight` and 32-stack caps, plus an
+// 80-deep shared diamond DAG proving O(V) linear arity traversal.
+public machine test_universe_levels_slices_beyond_60_nodes_and_diamonds()
+    satisfies QuotientAndLevelsTests::run
+    crashes? Trap
+{
+    // 1. 80-deep shared Maximum(prev, prev) diamond over Parameter(6) (> 60 nodes, 2^80 paths).
+    mutable diamond: [|ula|::LevelNode; 81];
+    diamond[0u64] = |ula|::LevelNode { tag: 1u8, value: 6u32, left: 0u32, right: 0u32 };
+    fill_max_diamond(@mutable diamond[..], 1u64, 81u64, 1u64);
+
+    mutable arity_stack: [u32; 192];
+    mutable arity_seen: [u64; 2];
+    require_true(|entrypoints|::quotient_and_levels_level_parameter_arity_slice(@diamond[..], 80u32, @mutable arity_stack[..], @mutable arity_seen[..]) == 7u32);
+
+    // Fail-closed negative twins: undersized seen bitset (1 word = 64 bits < 81 nodes) and empty stack.
+    require_true(|entrypoints|::quotient_and_levels_level_parameter_arity_slice(@diamond[..], 80u32, @mutable arity_stack[..], @mutable arity_seen[0u64..1u64]) == 4294967295u32);
+    require_true(|entrypoints|::quotient_and_levels_level_parameter_arity_slice(@diamond[..], 80u32, @mutable arity_stack[0u64..0u64], @mutable arity_seen[..]) == 4294967295u32);
+
+    // 2. Two independent 75-deep successor chains (> 60 nodes):
+    //    Chain A: node 0 = Param(4), nodes 1..76 = Succ^75(Param(4)) -> offset 75
+    //    Chain B: node 76 = Param(4), nodes 77..152 = Succ^75(Param(4)) -> offset 75
+    //    Node 152: Succ(151) -> offset 76
+    mutable chains: [|ula|::LevelNode; 153];
+    chains[0u64] = |ula|::LevelNode { tag: 1u8, value: 4u32, left: 0u32, right: 0u32 };
+    fill_succ_chain(@mutable chains[..], 1u64, 76u64, 1u64);
+    chains[76u64] = |ula|::LevelNode { tag: 1u8, value: 4u32, left: 0u32, right: 0u32 };
+    fill_succ_chain(@mutable chains[..], 77u64, 153u64, 77u64);
+
+    mutable lbuf: [|ula|::NormalLevelEntry; 8];
+    mutable rbuf: [|ula|::NormalLevelEntry; 8];
+    mutable work: [|ula|::LevelWorkItem; 16];
+
+    let nf_a: |ula|::NormalLevel = |entrypoints|::quotient_and_levels_normal_form_level_slice(@chains[..], 75u32, @mutable lbuf[..], @mutable work[..], 256u64);
+    require_true(nf_a.ok && nf_a.param_count == 1u64 && lbuf[0u64].param == 4u32 && lbuf[0u64].offset == 75u64);
+
+    require_true(|entrypoints|::quotient_and_levels_levels_equal_slice(
+        @chains[..],
+        75u32,
+        151u32,
+        @mutable lbuf[..],
+        @mutable rbuf[..],
+        @mutable work[..],
+        256u64
+    ));
+    require_true(!|entrypoints|::quotient_and_levels_levels_equal_slice(
+        @chains[..],
+        75u32,
+        152u32,
+        @mutable lbuf[..],
+        @mutable rbuf[..],
+        @mutable work[..],
+        256u64
+    ));
+    require_true(|entrypoints|::quotient_and_levels_level_leq_slice(@chains[..], 75u32, 152u32, @mutable lbuf[..], @mutable rbuf[..], @mutable work[..], 256u64));
+    require_true(!|entrypoints|::quotient_and_levels_level_leq_slice(
+        @chains[..],
+        152u32,
+        75u32,
+        @mutable lbuf[..],
+        @mutable rbuf[..],
+        @mutable work[..],
+        256u64
+    ));
+
+    // Fail-closed negative twins: exhausted step budget (20 < 75) and empty work stack.
+    require_true(!|entrypoints|::quotient_and_levels_normal_form_level_slice(@chains[..], 75u32, @mutable lbuf[..], @mutable work[..], 20u64).ok);
+    require_true(!|entrypoints|::quotient_and_levels_normal_form_level_slice(@chains[..], 75u32, @mutable lbuf[..], @mutable work[0u64..0u64], 256u64).ok);
+}

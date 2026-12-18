@@ -34,3 +34,46 @@ public machine quotient_and_levels_universe_parameter_arity(
 ) -> |levels_arity|::ArityResult {
     |levels_arity|::universe_parameter_arity_checked(terms, children, roots, seen, stack)
 }
+
+public machine quotient_and_levels_level_parameter_arity_slice(
+    nodes: @[|levels_arity|::LevelNode],
+    root: u32,
+    stack: @mutable [u32],
+    seen: @mutable [u64]
+) -> u32 {
+    |levels_arity|::level_parameter_arity_slice(nodes, root, stack, seen)
+}
+
+public machine quotient_and_levels_normal_form_level_slice(
+    nodes: @[|levels_arity|::LevelNode],
+    root: u32,
+    entries: @mutable [|levels_arity|::NormalLevelEntry],
+    stack: @mutable [|levels_arity|::LevelWorkItem],
+    max_steps: u64
+) -> |levels_arity|::NormalLevel {
+    |levels_arity|::normal_form_level_slice(nodes, root, entries, stack, max_steps)
+}
+
+public machine quotient_and_levels_levels_equal_slice(
+    nodes: @[|levels_arity|::LevelNode],
+    left_root: u32,
+    right_root: u32,
+    left_buf: @mutable [|levels_arity|::NormalLevelEntry],
+    right_buf: @mutable [|levels_arity|::NormalLevelEntry],
+    stack: @mutable [|levels_arity|::LevelWorkItem],
+    max_steps: u64
+) -> bool {
+    |levels_arity|::levels_equal_slice(nodes, left_root, right_root, left_buf, right_buf, stack, max_steps)
+}
+
+public machine quotient_and_levels_level_leq_slice(
+    nodes: @[|levels_arity|::LevelNode],
+    left_root: u32,
+    right_root: u32,
+    left_buf: @mutable [|levels_arity|::NormalLevelEntry],
+    right_buf: @mutable [|levels_arity|::NormalLevelEntry],
+    stack: @mutable [|levels_arity|::LevelWorkItem],
+    max_steps: u64
+) -> bool {
+    |levels_arity|::level_leq_slice(nodes, left_root, right_root, left_buf, right_buf, stack, max_steps)
+}
