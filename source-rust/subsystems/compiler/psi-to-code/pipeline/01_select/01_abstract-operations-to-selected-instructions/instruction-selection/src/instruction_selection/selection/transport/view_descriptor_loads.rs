@@ -899,7 +899,7 @@ impl DescriptorMutability {
         &mut self,
         inst: &SelectedInstruction,
         all_accesses: &[SelectedMemoryAccess],
-        indices: &[usize],
+        indices: &[u32],
     ) {
         if is_non_writing_instruction(inst.kind) {
             return;
@@ -921,7 +921,7 @@ impl DescriptorMutability {
             return;
         }
         for &idx in indices {
-            let access = &all_accesses[idx];
+            let access = &all_accesses[idx as usize];
             match access.role {
                 SelectedMemoryAccessRole::WriteByteSpan { .. }
                     if matches!(inst.kind, SelectedInstructionKind::Store { .. }) => {}
@@ -1137,7 +1137,7 @@ fn is_packed_memory_write_instruction(kind: SelectedInstructionKind) -> bool {
 fn is_plain_store_with_explicit_writes(
     kind: SelectedInstructionKind,
     all_accesses: &[SelectedMemoryAccess],
-    indices: &[usize],
+    indices: &[u32],
 ) -> bool {
     if indices.is_empty() {
         return false;
@@ -1152,7 +1152,7 @@ fn is_plain_store_with_explicit_writes(
     {
         return indices.iter().any(|&idx| {
             matches!(
-                all_accesses[idx].role,
+                all_accesses[idx as usize].role,
                 SelectedMemoryAccessRole::WriteByteSequence { .. }
                     | SelectedMemoryAccessRole::WriteElementView { .. }
                     | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
@@ -1749,7 +1749,7 @@ fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<PlaceId> {
 
 struct InstructionAccessIndex {
     offsets: Vec<u32>,
-    access_indices: Vec<usize>,
+    access_indices: Vec<u32>,
 }
 
 impl InstructionAccessIndex {
@@ -1760,6 +1760,10 @@ impl InstructionAccessIndex {
                 access_indices: Vec::new(),
             };
         }
+        assert!(
+            function.memory_accesses.len() <= u32::MAX as usize,
+            "instruction memory accesses exceeded u32 index range"
+        );
         let max_id = function
             .memory_accesses
             .iter()
@@ -1777,11 +1781,11 @@ impl InstructionAccessIndex {
         // Reuse `counts` as write cursors to avoid an extra `max_id + 1` Vec clone.
         counts.copy_from_slice(&offsets[..max_id]);
         let total = offsets[max_id] as usize;
-        let mut access_indices = vec![0usize; total];
+        let mut access_indices = vec![0u32; total];
         for (access_idx, access) in function.memory_accesses.iter().enumerate() {
             let idx = access.instruction.0 as usize;
             let pos = counts[idx] as usize;
-            access_indices[pos] = access_idx;
+            access_indices[pos] = access_idx as u32;
             counts[idx] += 1;
         }
         Self {
@@ -1790,7 +1794,7 @@ impl InstructionAccessIndex {
         }
     }
 
-    fn of(&self, id: SelectedInstructionId) -> &[usize] {
+    fn of(&self, id: SelectedInstructionId) -> &[u32] {
         let idx = id.0 as usize;
         if idx + 1 >= self.offsets.len() {
             return &[];
@@ -2225,13 +2229,13 @@ impl RegisterUsage {
 
 fn address_local_view_place(
     all_accesses: &[SelectedMemoryAccess],
-    indices: &[usize],
+    indices: &[u32],
     slot: LocalStorageSlotId,
     view_places: &[PlaceId],
 ) -> Option<PlaceId> {
     let mut found = None;
     for &idx in indices {
-        let access = &all_accesses[idx];
+        let access = &all_accesses[idx as usize];
         if let SelectedMemoryAccessRole::AddressLocal { slot: s } = access.role
             && s == slot
             && access.byte_offset == 0
@@ -2274,7 +2278,7 @@ fn collect_view_aliases(
                     offset,
                 ) {
                     for &idx in indices {
-                        let access_place = function.memory_accesses[idx].place;
+                        let access_place = function.memory_accesses[idx as usize].place;
                         if access_place != root_place {
                             aliases.push((access_place, root_place));
                         }
@@ -2294,13 +2298,13 @@ fn collect_view_aliases(
 
 fn is_any_view_descriptor_read(
     all_accesses: &[SelectedMemoryAccess],
-    indices: &[usize],
+    indices: &[u32],
     view_places: &[PlaceId],
     byte_offset: u32,
 ) -> bool {
     !indices.is_empty()
         && indices.iter().all(|&idx| {
-            let access = &all_accesses[idx];
+            let access = &all_accesses[idx as usize];
             matches!(access.role, SelectedMemoryAccessRole::ReadPlace)
                 && view_places.binary_search(&access.place).is_ok()
                 && access.byte_offset == byte_offset
@@ -2353,7 +2357,7 @@ fn is_non_writing_instruction(kind: SelectedInstructionKind) -> bool {
 fn invalidate_available_for_instruction(
     inst: &SelectedInstruction,
     all_accesses: &[SelectedMemoryAccess],
-    indices: &[usize],
+    indices: &[u32],
     mutability: &DescriptorMutability,
     available_words: &mut Vec<(DescriptorWordKey, VirtualRegisterId)>,
 ) {
@@ -2387,7 +2391,7 @@ fn invalidate_available_for_instruction(
     // or slot. Backing-element writes (`WriteByteSequence`, `WriteElementView`,
     // `WriteIndexed*`) and outgoing argument stores never mutate a descriptor.
     for &idx in indices {
-        let access = &all_accesses[idx];
+        let access = &all_accesses[idx as usize];
         match access.role {
             SelectedMemoryAccessRole::WriteByteSpan { .. }
                 if matches!(inst.kind, SelectedInstructionKind::Store { .. }) => {}

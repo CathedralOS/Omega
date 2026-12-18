@@ -833,7 +833,7 @@ pub(super) fn forward_local_slot_loads(
                 continue;
             }
             for &idx in indices {
-                match ctx.function.memory_accesses[idx].role {
+                match ctx.function.memory_accesses[idx as usize].role {
                     SelectedMemoryAccessRole::WriteByteSequence { .. }
                     | SelectedMemoryAccessRole::WriteElementView { .. }
                     | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }

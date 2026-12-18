@@ -534,36 +534,37 @@ public machine candidate_has_higher_priority(
     }
 }
 
-public machine select_hoisted_float_constants(
+public machine select_hoisted_float_constants_with_scratch(
     candidates: @[FloatConstCandidate],
     budget: u64,
+    visited: @mutable [bool],
     actions_out: @mutable [FloatHoistAction]
 ) -> u64
-    requires candidates.length <= 32u64
+    requires candidates.length <= visited.length
     requires candidates.length <= actions_out.length
 {
-    mutable visited: [bool; 32];
     mutable hoisted_keys: [HoistedKeyEntry; 4];
-    init_visited(@mutable visited[..], 0u64);
+    init_visited(visited, candidates.length, 0u64);
     let capped_budget: u64 = match budget < 4u64 {
         true -> budget,
         false -> 4u64
     };
     let max_actions: u64 = actions_out.length;
-    pick_loop(candidates, capped_budget, @mutable visited[..], @mutable hoisted_keys[..], 0u64, actions_out, max_actions, 0u64, candidates.length)
+    pick_loop(candidates, capped_budget, visited, @mutable hoisted_keys[..], 0u64, actions_out, max_actions, 0u64, candidates.length)
 
     machine init_visited(
         visited: @mutable [bool],
+        count: u64,
         slot_index: u64
     )
-        requires slot_index <= visited.length
-        terminates by visited.length - slot_index
+        requires count <= visited.length && slot_index <= count
+        terminates by count - slot_index
     {
-        transition (slot_index < visited.length) {
+        transition (slot_index < count) {
             false -> {},
             true -> {
                 visited[slot_index] = false;
-                init_visited(visited, slot_index + 1u64)
+                init_visited(visited, count, slot_index + 1u64)
             }
         }
     }
@@ -575,7 +576,7 @@ public machine select_hoisted_float_constants(
         has_best: bool,
         best_index: u64
     ) -> u64
-        requires candidates.length <= 32u64 && visited.length == 32u64
+        requires candidates.length <= visited.length
         requires scan_index <= candidates.length
         requires !has_best || best_index < candidates.length
         terminates by candidates.length - scan_index
@@ -584,7 +585,7 @@ public machine select_hoisted_float_constants(
             false ->
                 match has_best {
                     true -> best_index,
-                    false -> 32u64
+                    false -> candidates.length
                 },
             true -> {
                 match visited[scan_index] {
@@ -636,7 +637,7 @@ public machine select_hoisted_float_constants(
         action_count: u64,
         remaining: u64
     ) -> u64
-        requires candidates.length <= 32u64 && visited.length == 32u64
+        requires candidates.length <= visited.length
         requires capped_budget <= 4u64 && hoisted_keys.length == 4u64 && hoisted_count <= 4u64
         requires max_actions == actions_out.length && action_count <= max_actions
         terminates by remaining
@@ -645,7 +646,7 @@ public machine select_hoisted_float_constants(
             true -> action_count,
             false -> {
                 let best_index: u64 = find_best_unvisited(candidates, @visited[..], 0u64, false, 0u64);
-                match best_index < candidates.length && best_index < 32u64 {
+                match best_index < candidates.length {
                     false -> action_count,
                     true -> {
                         visited[best_index] = true;
@@ -727,4 +728,16 @@ public machine select_hoisted_float_constants(
             }
         }
     }
+}
+
+public machine select_hoisted_float_constants(
+    candidates: @[FloatConstCandidate],
+    budget: u64,
+    actions_out: @mutable [FloatHoistAction]
+) -> u64
+    requires candidates.length <= 32u64
+    requires candidates.length <= actions_out.length
+{
+    mutable visited: [bool; 32];
+    select_hoisted_float_constants_with_scratch(candidates, budget, @mutable visited[..], actions_out)
 }
