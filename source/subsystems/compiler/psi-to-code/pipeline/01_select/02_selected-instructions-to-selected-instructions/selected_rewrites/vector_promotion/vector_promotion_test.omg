@@ -1201,3 +1201,135 @@ public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
         }
     }
 }
+
+public machine test_chunk_liveness_csr_beyond_64_blocks_and_fail_closed()
+    satisfies VectorPromotionTests::run
+    crashes? Trap
+{
+    // 72-block CSR CFG (> 64-block bitmask cap):
+    // Spine 0 -> 1 -> ... -> 68 -> 69 -> 70 -> {68 (loop backedge), 71 (exit)}
+    // - Block 71 uses chunk 0 (mask 1); block 66 kills chunk 0 -> live_in[67..72] has bit 0, live_in[0..67] does not.
+    // - Block 70 has edge_read_masks[70] = 2 (chunk 1) -> propagates through 70, 69, 68, ..., 0.
+    // - Block 69 uses chunk 2 (mask 4); block 68 kills chunk 2 -> live_in[69] has bit 2, live_in[68] & live_in[70] do not.
+    mutable succ_offsets: [u64; 73];
+    mutable succ_targets: [u64; 72];
+    mutable use_masks: [u64; 72];
+    mutable kill_masks: [u64; 72];
+    mutable edge_reads: [u64; 72];
+    mutable live_in: [u64; 72];
+    mutable pred_counts: [u64; 72];
+    mutable pred_offsets: [u64; 73];
+    mutable pred_targets: [u64; 72];
+    mutable worklist: [u64; 72];
+    mutable in_worklist: [bool; 72];
+
+    init_spine(@mutable succ_offsets[..], @mutable succ_targets[..], @mutable use_masks[..], @mutable kill_masks[..], @mutable edge_reads[..], 0u64);
+
+    // Block 70: two successors -> 68 (back-edge) and 71 (exit)
+    succ_offsets[70u64] = 70u64;
+    succ_targets[70u64] = 68u64;
+    succ_targets[71u64] = 71u64;
+    succ_offsets[71u64] = 72u64;
+    succ_offsets[72u64] = 72u64;
+
+    kill_masks[66u64] = 1u64;
+    kill_masks[68u64] = 4u64;
+    use_masks[69u64] = 4u64;
+    edge_reads[70u64] = 2u64;
+    use_masks[71u64] = 1u64;
+
+    // Positive: 72-block CSR worklist liveness converges with exact bitmasks across kill & loop back-edge.
+    let ok: bool = |vpe|::vp_compute_chunk_liveness_csr(
+        72u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @use_masks[..],
+        @kill_masks[..],
+        @edge_reads[..],
+        @mutable live_in[..],
+        @mutable pred_counts[..],
+        @mutable pred_offsets[..],
+        @mutable pred_targets[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(ok);
+    require_true(live_in[0u64] == 2u64);
+    require_true(live_in[66u64] == 2u64);
+    require_true(live_in[67u64] == 3u64);
+    require_true(live_in[68u64] == 3u64);
+    require_true(live_in[69u64] == 7u64);
+    require_true(live_in[70u64] == 3u64);
+    require_true(live_in[71u64] == 1u64);
+
+    // Negative twin 1: out-of-bounds CSR target (72 >= 72) fails closed (all chunks live everywhere).
+    succ_targets[71u64] = 72u64;
+    let bad_tgt: bool = |vpe|::vp_compute_chunk_liveness_csr(
+        72u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @use_masks[..],
+        @kill_masks[..],
+        @edge_reads[..],
+        @mutable live_in[..],
+        @mutable pred_counts[..],
+        @mutable pred_offsets[..],
+        @mutable pred_targets[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(!bad_tgt && live_in[0u64] == 18446744073709551615u64 && live_in[71u64] == 18446744073709551615u64);
+    succ_targets[71u64] = 71u64;
+
+    // Negative twin 2: undersized pred_targets scratch (< 72) fails closed.
+    mutable short_preds: [u64; 64];
+    let bad_buf: bool = |vpe|::vp_compute_chunk_liveness_csr(
+        72u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @use_masks[..],
+        @kill_masks[..],
+        @edge_reads[..],
+        @mutable live_in[..],
+        @mutable pred_counts[..],
+        @mutable pred_offsets[..],
+        @mutable short_preds[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(!bad_buf && live_in[0u64] == 18446744073709551615u64 && live_in[71u64] == 18446744073709551615u64);
+
+    machine init_spine(
+        succ_offsets: @mutable [u64],
+        succ_targets: @mutable [u64],
+        use_masks: @mutable [u64],
+        kill_masks: @mutable [u64],
+        edge_reads: @mutable [u64],
+        i: u64
+    )
+        requires succ_offsets.length == 73u64
+            && succ_targets.length == 72u64
+            && use_masks.length == 72u64
+            && kill_masks.length == 72u64
+            && edge_reads.length == 72u64
+            && i <= 72u64
+        terminates by 72u64 - i
+    {
+        transition i < 72u64 {
+            false -> {},
+            true -> {
+                use_masks[i] = 0u64;
+                kill_masks[i] = 0u64;
+                edge_reads[i] = 0u64;
+                match i < 70u64 {
+                    true -> {
+                        succ_offsets[i] = i;
+                        succ_targets[i] = i + 1u64;
+                    },
+                    false -> {}
+                };
+                init_spine(succ_offsets, succ_targets, use_masks, kill_masks, edge_reads, i + 1u64)
+            }
+        }
+    }
+}

@@ -1705,3 +1705,463 @@ public machine compute_in_call_cycle_scc_csr(
         }
     }
 }
+
+// =========================================================================
+// Unbounded CSR worklist backward chunk liveness (no 64-block cap)
+// =========================================================================
+
+/// Unbounded CSR counterpart to `compute_chunk_liveness_with_scratch`:
+/// builds reverse CSR predecessors in O(V + E) and runs worklist backward
+/// bitset liveness over arbitrarily many blocks (> 64). Fails closed
+/// (returns `false` and marks all 64 chunks live-in at every block) on
+/// malformed CSR offsets/targets, undersized `pred_targets`, or non-convergence.
+public machine compute_chunk_liveness_csr(
+    num_blocks: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    chunk_use_masks: @[u64],
+    chunk_kill_masks: @[u64],
+    edge_read_masks: @[u64],
+    live_in_out: @mutable [u64],
+    pred_counts: @mutable [u64],
+    pred_offsets: @mutable [u64],
+    pred_targets: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool]
+) -> bool
+    requires num_blocks < succ_offsets.length
+        && num_blocks <= chunk_use_masks.length
+        && num_blocks <= chunk_kill_masks.length
+        && num_blocks <= edge_read_masks.length
+        && num_blocks <= live_in_out.length
+        && num_blocks <= pred_counts.length
+        && num_blocks < pred_offsets.length
+        && num_blocks <= worklist.length
+        && num_blocks <= in_worklist.length
+{
+    match num_blocks <= 1073741823u64 && succ_targets.length <= 1073741823u64 && succ_targets.length <= pred_targets.length && csr_valid_blocks(
+            num_blocks,
+            succ_offsets,
+            succ_targets,
+            0u64
+        ) {
+        false -> {
+            fill_all_live_csr(num_blocks, live_in_out, 0u64);
+            false
+        },
+        true -> {
+            init_csr_liveness(num_blocks, live_in_out, pred_counts, worklist, in_worklist, 0u64);
+            count_preds_blocks(num_blocks, succ_offsets, succ_targets, pred_counts, pred_targets.length, 0u64);
+            pred_offsets[0u64] = 0u64;
+            prefix_sum_preds(pred_counts, pred_offsets, num_blocks, pred_targets.length, 0u64);
+            copy_pred_cursors(pred_offsets, pred_counts, num_blocks, 0u64);
+            scatter_preds_blocks(num_blocks, succ_offsets, succ_targets, pred_counts, pred_targets, 0u64);
+            let step_budget: u64 = num_blocks + succ_targets.length * 64u64 + 1u64;
+            let converged: bool = drain_csr_worklist(
+                num_blocks,
+                succ_offsets,
+                succ_targets,
+                @pred_offsets[..],
+                @pred_targets[..],
+                chunk_use_masks,
+                chunk_kill_masks,
+                edge_read_masks,
+                worklist,
+                in_worklist,
+                num_blocks,
+                step_budget,
+                live_in_out
+            );
+            match converged {
+                true -> true,
+                false -> {
+                    fill_all_live_csr(num_blocks, live_in_out, 0u64);
+                    false
+                }
+            }
+        }
+    }
+
+    machine fill_all_live_csr(
+        num_blocks: u64,
+        live_in_out: @mutable [u64],
+        idx: u64
+    )
+        requires num_blocks <= live_in_out.length && idx <= num_blocks
+        terminates by num_blocks - idx
+    {
+        transition idx < num_blocks {
+            false -> {},
+            true -> {
+                live_in_out[idx] = 18446744073709551615u64;
+                fill_all_live_csr(num_blocks, live_in_out, idx + 1u64)
+            }
+        }
+    }
+
+    machine csr_valid_edges(
+        succ_targets: @[u64],
+        edge_idx: u64,
+        edge_end: u64,
+        num_blocks: u64
+    ) -> bool
+        requires edge_idx <= edge_end && edge_end <= succ_targets.length
+        terminates by edge_end - edge_idx
+    {
+        transition edge_idx < edge_end {
+            false -> true,
+            true ->
+                match succ_targets[edge_idx] < num_blocks {
+                    false -> false,
+                    true -> csr_valid_edges(succ_targets, edge_idx + 1u64, edge_end, num_blocks)
+                }
+        }
+    }
+
+    machine csr_valid_blocks(
+        num_blocks: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        idx: u64
+    ) -> bool
+        requires num_blocks < succ_offsets.length && idx <= num_blocks
+        terminates by num_blocks - idx
+    {
+        transition idx < num_blocks {
+            false -> true,
+            true -> {
+                let s: u64 = succ_offsets[idx];
+                let e: u64 = succ_offsets[idx + 1u64];
+                match s <= e && e <= succ_targets.length {
+                    false -> false,
+                    true ->
+                        match csr_valid_edges(succ_targets, s, e, num_blocks) {
+                            false -> false,
+                            true -> csr_valid_blocks(num_blocks, succ_offsets, succ_targets, idx + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine init_csr_liveness(
+        num_blocks: u64,
+        live_in_out: @mutable [u64],
+        pred_counts: @mutable [u64],
+        worklist: @mutable [u64],
+        in_worklist: @mutable [bool],
+        idx: u64
+    )
+        requires num_blocks <= live_in_out.length
+            && num_blocks <= pred_counts.length
+            && num_blocks <= worklist.length
+            && num_blocks <= in_worklist.length
+            && idx <= num_blocks
+        terminates by num_blocks - idx
+    {
+        transition idx < num_blocks {
+            false -> {},
+            true -> {
+                live_in_out[idx] = 0u64;
+                pred_counts[idx] = 0u64;
+                worklist[idx] = idx;
+                in_worklist[idx] = true;
+                init_csr_liveness(num_blocks, live_in_out, pred_counts, worklist, in_worklist, idx + 1u64)
+            }
+        }
+    }
+
+    machine count_preds_edges(
+        succ_targets: @[u64],
+        edge_idx: u64,
+        edge_end: u64,
+        num_blocks: u64,
+        pred_counts: @mutable [u64],
+        max_edges: u64
+    )
+        requires edge_idx <= edge_end && edge_end <= succ_targets.length && num_blocks <= pred_counts.length
+        terminates by edge_end - edge_idx
+    {
+        transition edge_idx < edge_end {
+            false -> {},
+            true -> {
+                let tgt: u64 = succ_targets[edge_idx];
+                match tgt < num_blocks {
+                    true -> {
+                        match pred_counts[tgt] < max_edges {
+                            true -> {
+                                pred_counts[tgt] = pred_counts[tgt] + 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                count_preds_edges(succ_targets, edge_idx + 1u64, edge_end, num_blocks, pred_counts, max_edges)
+            }
+        }
+    }
+
+    machine count_preds_blocks(
+        num_blocks: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        pred_counts: @mutable [u64],
+        max_edges: u64,
+        blk: u64
+    )
+        requires num_blocks < succ_offsets.length && num_blocks <= pred_counts.length && blk <= num_blocks
+        terminates by num_blocks - blk
+    {
+        transition blk < num_blocks {
+            false -> {},
+            true -> {
+                let s: u64 = succ_offsets[blk];
+                let e: u64 = succ_offsets[blk + 1u64];
+                match s <= e && e <= succ_targets.length {
+                    true -> {
+                        count_preds_edges(succ_targets, s, e, num_blocks, pred_counts, max_edges);
+                    },
+                    false -> {}
+                };
+                count_preds_blocks(num_blocks, succ_offsets, succ_targets, pred_counts, max_edges, blk + 1u64)
+            }
+        }
+    }
+
+    machine prefix_sum_preds(
+        pred_counts: @[u64],
+        pred_offsets: @mutable [u64],
+        num_blocks: u64,
+        max_edges: u64,
+        idx: u64
+    )
+        requires num_blocks <= pred_counts.length && num_blocks < pred_offsets.length && idx <= num_blocks
+        terminates by num_blocks - idx
+    {
+        transition idx < num_blocks {
+            false -> {},
+            true -> {
+                let base: u64 = pred_offsets[idx];
+                let cnt: u64 = pred_counts[idx];
+                let next_off: u64 = match base <= max_edges && cnt <= max_edges - base {
+                    true -> base + cnt,
+                    false -> max_edges
+                };
+                pred_offsets[idx + 1u64] = next_off;
+                prefix_sum_preds(pred_counts, pred_offsets, num_blocks, max_edges, idx + 1u64)
+            }
+        }
+    }
+
+    machine copy_pred_cursors(
+        pred_offsets: @[u64],
+        pred_cursors: @mutable [u64],
+        num_blocks: u64,
+        idx: u64
+    )
+        requires num_blocks < pred_offsets.length && num_blocks <= pred_cursors.length && idx <= num_blocks
+        terminates by num_blocks - idx
+    {
+        transition idx < num_blocks {
+            false -> {},
+            true -> {
+                pred_cursors[idx] = pred_offsets[idx];
+                copy_pred_cursors(pred_offsets, pred_cursors, num_blocks, idx + 1u64)
+            }
+        }
+    }
+
+    machine scatter_preds_edges(
+        src_blk: u64,
+        succ_targets: @[u64],
+        edge_idx: u64,
+        edge_end: u64,
+        num_blocks: u64,
+        pred_cursors: @mutable [u64],
+        pred_targets: @mutable [u64]
+    )
+        requires edge_idx <= edge_end && edge_end <= succ_targets.length && num_blocks <= pred_cursors.length
+        terminates by edge_end - edge_idx
+    {
+        transition edge_idx < edge_end {
+            false -> {},
+            true -> {
+                let tgt: u64 = succ_targets[edge_idx];
+                match tgt < num_blocks {
+                    true -> {
+                        let pos: u64 = pred_cursors[tgt];
+                        match pos < pred_targets.length {
+                            true -> {
+                                pred_targets[pos] = src_blk;
+                                pred_cursors[tgt] = pos + 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scatter_preds_edges(src_blk, succ_targets, edge_idx + 1u64, edge_end, num_blocks, pred_cursors, pred_targets)
+            }
+        }
+    }
+
+    machine scatter_preds_blocks(
+        num_blocks: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        pred_cursors: @mutable [u64],
+        pred_targets: @mutable [u64],
+        blk: u64
+    )
+        requires num_blocks < succ_offsets.length && num_blocks <= pred_cursors.length && blk <= num_blocks
+        terminates by num_blocks - blk
+    {
+        transition blk < num_blocks {
+            false -> {},
+            true -> {
+                let s: u64 = succ_offsets[blk];
+                let e: u64 = succ_offsets[blk + 1u64];
+                match s <= e && e <= succ_targets.length {
+                    true -> {
+                        scatter_preds_edges(blk, succ_targets, s, e, num_blocks, pred_cursors, pred_targets);
+                    },
+                    false -> {}
+                };
+                scatter_preds_blocks(num_blocks, succ_offsets, succ_targets, pred_cursors, pred_targets, blk + 1u64)
+            }
+        }
+    }
+
+    machine union_succ_live_edges(
+        succ_targets: @[u64],
+        edge_idx: u64,
+        edge_end: u64,
+        num_blocks: u64,
+        live_in_out: @[u64],
+        acc_mask: u64
+    ) -> u64
+        requires edge_idx <= edge_end && edge_end <= succ_targets.length && num_blocks <= live_in_out.length
+        terminates by edge_end - edge_idx
+    {
+        transition edge_idx < edge_end {
+            false -> acc_mask,
+            true -> {
+                let succ: u64 = succ_targets[edge_idx];
+                let next_mask: u64 = match succ < num_blocks {
+                    true -> acc_mask | live_in_out[succ],
+                    false -> acc_mask
+                };
+                union_succ_live_edges(succ_targets, edge_idx + 1u64, edge_end, num_blocks, live_in_out, next_mask)
+            }
+        }
+    }
+
+    machine enqueue_pred_edges(
+        pred_targets: @[u64],
+        edge_idx: u64,
+        edge_end: u64,
+        num_blocks: u64,
+        worklist: @mutable [u64],
+        in_worklist: @mutable [bool],
+        worklist_len: u64
+    ) -> u64
+        requires edge_idx <= edge_end && edge_end <= pred_targets.length && num_blocks <= in_worklist.length && worklist_len <= worklist.length
+        ensures result <= worklist.length
+        terminates by edge_end - edge_idx
+    {
+        transition edge_idx < edge_end {
+            false -> worklist_len,
+            true -> {
+                let pred: u64 = pred_targets[edge_idx];
+                let next_len: u64 = match pred < num_blocks {
+                    false -> worklist_len,
+                    true ->
+                        match !in_worklist[pred] && worklist_len < worklist.length {
+                            true -> {
+                                in_worklist[pred] = true;
+                                worklist[worklist_len] = pred;
+                                worklist_len + 1u64
+                            },
+                            false -> worklist_len
+                        }
+                };
+                enqueue_pred_edges(pred_targets, edge_idx + 1u64, edge_end, num_blocks, worklist, in_worklist, next_len)
+            }
+        }
+    }
+
+    machine drain_csr_worklist(
+        num_blocks: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        pred_offsets: @[u64],
+        pred_targets: @[u64],
+        chunk_use_masks: @[u64],
+        chunk_kill_masks: @[u64],
+        edge_read_masks: @[u64],
+        worklist: @mutable [u64],
+        in_worklist: @mutable [bool],
+        worklist_len: u64,
+        remaining_steps: u64,
+        live_in_out: @mutable [u64]
+    ) -> bool
+        requires num_blocks < succ_offsets.length
+            && num_blocks < pred_offsets.length
+            && num_blocks <= chunk_use_masks.length
+            && num_blocks <= chunk_kill_masks.length
+            && num_blocks <= edge_read_masks.length
+            && num_blocks <= live_in_out.length
+            && num_blocks <= in_worklist.length
+            && worklist_len <= worklist.length
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 && worklist_len > 0u64 {
+            false -> worklist_len == 0u64,
+            true -> {
+                let popped_len: u64 = worklist_len - 1u64;
+                let blk: u64 = worklist[popped_len];
+                let next_len: u64 = match blk < num_blocks {
+                    false -> popped_len,
+                    true -> {
+                        in_worklist[blk] = false;
+                        let ss: u64 = succ_offsets[blk];
+                        let se: u64 = succ_offsets[blk + 1u64];
+                        let out_mask: u64 = match ss <= se && se <= succ_targets.length {
+                            true -> union_succ_live_edges(succ_targets, ss, se, num_blocks, @live_in_out[..], edge_read_masks[blk]),
+                            false -> edge_read_masks[blk]
+                        };
+                        let next_in: u64 = chunk_use_masks[blk] | (out_mask & (~chunk_kill_masks[blk]));
+                        match next_in != live_in_out[blk] {
+                            false -> popped_len,
+                            true -> {
+                                live_in_out[blk] = next_in;
+                                let ps: u64 = pred_offsets[blk];
+                                let pe: u64 = pred_offsets[blk + 1u64];
+                                match ps <= pe && pe <= pred_targets.length {
+                                    true -> enqueue_pred_edges(pred_targets, ps, pe, num_blocks, worklist, in_worklist, popped_len),
+                                    false -> popped_len
+                                }
+                            }
+                        }
+                    }
+                };
+                drain_csr_worklist(
+                    num_blocks,
+                    succ_offsets,
+                    succ_targets,
+                    pred_offsets,
+                    pred_targets,
+                    chunk_use_masks,
+                    chunk_kill_masks,
+                    edge_read_masks,
+                    worklist,
+                    in_worklist,
+                    next_len,
+                    remaining_steps - 1u64,
+                    live_in_out
+                )
+            }
+        }
+    }
+}
