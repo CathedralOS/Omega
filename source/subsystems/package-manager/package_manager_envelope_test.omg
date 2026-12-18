@@ -32,7 +32,7 @@ public machine test_validate_package_manager_envelope()
 {
     let ok: |env|::PackageManagerEnvelopeResult = |env|::validate_package_manager_envelope(true);
     require_ok(ok.status == |env|::PM_SUB_ENVELOPE_OK);
-    require_ok(ok.checked_subpackages == 92u64);
+    require_ok(ok.checked_subpackages == 93u64);
     let disabled: |env|::PackageManagerEnvelopeResult = |env|::validate_package_manager_envelope(false);
     require_ok(disabled.status == 1u64);
     require_ok(disabled.checked_subpackages == 0u64);
@@ -198,4 +198,13 @@ public machine test_package_manager_entrypoints_wiring()
 
     let staged: |pm_sentry|::StagedEntry = |pm_ep|::pm_staged_entry("pkg/build.omg", false);
     require_ok(staged.parent_end == 3u64 && staged.name_start == 4u64 && staged.name_end == 13u64);
+
+    // Lockfile v4 default limits match Rust PackageLockRecoveryLimits::default().
+    let lock_limits: |pm_drv|::LockfileLimits = |pm_ep|::pm_default_lockfile_limits();
+    require_ok(lock_limits.maximum_bytes == 134217728u64 && lock_limits.maximum_targets == 32u64 && lock_limits.maximum_packages == 16384u64 && lock_limits.maximum_dependency_requests == 262144u64
+        && lock_limits.maximum_decisions == 65536u64 && lock_limits.maximum_policy_elements == 1048576u64);
+
+    // Local source-acquisition entrypoint positive/negative twin.
+    require_ok(|pm_ep|::pm_local_valid_source_relative_path("src/main.omg"));
+    require_ok(!|pm_ep|::pm_local_valid_source_relative_path("../escape.omg"));
 }

@@ -39,14 +39,14 @@ use {pm_source_patch_audit}/source_patch_audit.omg as patch_audit;
 use {pm_subject_validation_and_pins}/git_pin_policy.omg as git_pins;
 use {source_acquisition_selection}/selection.omg as acq_selection;
 
-public const DEFAULT_MAX_LOCKFILE_BYTES: u64 = 16777216u64;
-public const DEFAULT_MAX_LOCKFILE_TARGETS: u64 = 16u64;
-public const DEFAULT_MAX_LOCKFILE_PACKAGES: u64 = 4096u64;
-public const DEFAULT_MAX_LOCKFILE_REQUESTS: u64 = 16384u64;
+public const DEFAULT_MAX_LOCKFILE_BYTES: u64 = 134217728u64;
+public const DEFAULT_MAX_LOCKFILE_TARGETS: u64 = 32u64;
+public const DEFAULT_MAX_LOCKFILE_PACKAGES: u64 = 16384u64;
+public const DEFAULT_MAX_LOCKFILE_REQUESTS: u64 = 262144u64;
 public const DEFAULT_MAX_LOCKFILE_DECISIONS: u64 = 65536u64;
-public const DEFAULT_MAX_LOCKFILE_POLICY_ELEMENTS: u64 = 65536u64;
+public const DEFAULT_MAX_LOCKFILE_POLICY_ELEMENTS: u64 = 1048576u64;
 
-const MAX_TRACKED_TARGETS: u64 = 16u64;
+const MAX_TRACKED_TARGETS: u64 = 32u64;
 const MAX_TRACKED_OCCURRENCES: u64 = 128u64;
 const DIGEST_BYTE_LENGTH: u64 = 32u64;
 
@@ -203,7 +203,7 @@ data DecisionsSectionSummary [copy] {
 }
 
 data LockParseAccumulator [copy] {
-    targets: [|lock_reader|::LockTargetSectionInput; 16];
+    targets: [|lock_reader|::LockTargetSectionInput; 32];
     target_count: u64;
     occurrences: [|lock_reader|::LockOccurrenceInput; 128];
     occurrence_count: u64;

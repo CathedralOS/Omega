@@ -90,6 +90,7 @@ use {signature_and_declaration_validation}/declaration_and_boundary_validation.o
 use {source_acquisition_selection}/selection.omg as pm_sub_89;
 use {text_recovery_and_external_validation}/text_framing_scanner.omg as pm_sub_90;
 use {pm_bundled_build_store}/bundled_store_and_prep.omg as pm_sub_91;
+use {package_manager_source_acquisition_local}/local_entrypoints.omg as pm_sub_92;
 use {pm_catalog_and_accepted}/catalog_validation.omg as pm_w_cat;
 use {pm_subject_encoding}/subject_selection_encoding.omg as pm_w_senc;
 use {pm_subject_requests_and_construction}/subject_construction_and_budget.omg as pm_w_scon;
@@ -531,7 +532,8 @@ machine check_phase5_evidence_and_boundaries(
         && |pm_sub_90|::hex_nibble(48u8) == 0u8 && |pm_sub_91|::targets_already_canonical(@canon91_ok[..], 2u64) && !|pm_sub_91|::targets_already_canonical(
         @canon91_bad[..],
         2u64
-    ) && |pm_sub_91|::is_eligible_bundled_child(child91_ok) && !|pm_sub_91|::is_eligible_bundled_child(child91_bad)
+    ) && |pm_sub_91|::is_eligible_bundled_child(child91_ok) && !|pm_sub_91|::is_eligible_bundled_child(child91_bad) && |pm_sub_92|::local_valid_source_relative_path("src/main.omg")
+        && !|pm_sub_92|::local_valid_source_relative_path("../escape.omg")
 }
 
 public machine admit_package_manager_closure(
@@ -566,7 +568,7 @@ public machine admit_package_manager_closure(
                                                 status: PM_ENVELOPE_ERR_EVIDENCE_AND_BOUNDARIES,
                                                 checked_subpackages: 72u64
                                             },
-                                        false -> PackageManagerEnvelopeResult { status: PM_SUB_ENVELOPE_OK, checked_subpackages: 92u64 }
+                                        false -> PackageManagerEnvelopeResult { status: PM_SUB_ENVELOPE_OK, checked_subpackages: 93u64 }
                                     }
                                 }
                             }
