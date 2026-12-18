@@ -2,6 +2,7 @@
 
 use callables/calling_vocabulary.omg as cv;
 use definitions/domains/domain_aliases.omg as da;
+use definitions/machine_parameter_scope.omg as mps;
 
 public data DeclHelpersTestBufs {
     traits: [|cv|::CallingTraitRow; 8];
@@ -256,4 +257,193 @@ public machine test_domain_alias_leaves_dedup_fast_path_and_cycles(
     assert_yes(|da|::da_resolve_leaves(@bufs.graph, @mutable bufs.scratch, 4u32) == |da|::DA_ERR_CYCLE);
     assert_yes(|da|::da_resolve_leaves(@bufs.graph, @mutable bufs.scratch, 6u32) == |da|::DA_ERR_EMPTY_ALIAS);
     assert_yes(|da|::da_resolve_leaves(@bufs.graph, @mutable bufs.scratch, 99u32) == |da|::DA_ERR_NO_DECLARATION);
+}
+
+machine seed_unbounded_domain_leaves_and_members(
+    defs: @mutable [|da|::DomainDefRow],
+    members: @mutable [|da|::DomainMemberEdge],
+    i: u64,
+    n: u64
+)
+    requires n <= 72u64 && i <= n && defs.length >= 73u64 && members.length >= 72u64
+    reaches none
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let sym: u32 = (i + 1u64) as u32;
+            let sem: u32 = (i + 1000u64) as u32;
+            defs[i] = |da|::DomainDefRow {
+                symbol: sym,
+                semantic_id: sem,
+                has_type_params: false,
+                has_complete_application: true,
+                is_alias: false,
+                inherited_start: 0u32,
+                inherited_len: 0u32,
+                constituents_start: 0u32,
+                constituents_len: 0u32
+            };
+            members[i] = |da|::DomainMemberEdge { domain_symbol: sym, semantic_id: sem };
+            seed_unbounded_domain_leaves_and_members(defs, members, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+machine verify_unbounded_domain_leaves(
+    leaves: @[|da|::DomainLeaf],
+    i: u64,
+    n: u64
+)
+    requires n <= 72u64 && n <= leaves.length && i <= n
+    crashes? Trap
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            assert_yes(leaves[i].symbol == ((i + 1u64) as u32) && leaves[i].semantic_id == ((i + 1000u64) as u32));
+            verify_unbounded_domain_leaves(leaves, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+machine seed_unbounded_scopes(
+    scopes: @mutable [|mps|::LexicalScopeRow],
+    params: @mutable [|mps|::ScopeParamRow],
+    i: u64,
+    n: u64
+)
+    requires n <= 80u64 && i <= n && scopes.length >= 80u64 && params.length >= 82u64
+    reaches none
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            // Scope 0 is outermost (no parent); scope i > 0 has parent (i - 1).
+            let parent: u32 = match i == 0u64 {
+                true -> |mps|::MPS_INVALID_SYM,
+                false -> (i - 1u64) as u32
+            };
+            scopes[i] = |mps|::LexicalScopeRow {
+                scope_symbol: i as u32,
+                parent_symbol: parent,
+                params_start: i as u32,
+                params_len: 1u32
+            };
+            params[i] = |mps|::ScopeParamRow {
+                symbol: (i + 1000u64) as u32,
+                name_id: (i + 500u64) as u32,
+                is_machine_kind: true,
+                contract_id: (i + 7000u64) as u32
+            };
+            seed_unbounded_scopes(scopes, params, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_domain_aliases_and_machine_scopes_unbounded_above_64(
+    bufs: @mutable DeclHelpersTestBufs
+)
+    satisfies DeclHelpersTests::run
+    crashes? Trap
+{
+    // 1. Domain alias resolution with 72 distinct leaf domains + 1 root alias (73 defs > 64 cap) + duplicate inherited edge.
+    mutable defs: [|da|::DomainDefRow; 80] = zero_value::<[|da|::DomainDefRow; 80]>();
+    mutable members: [|da|::DomainMemberEdge; 80] = zero_value::<[|da|::DomainMemberEdge; 80]>();
+    mutable visited: [u8; 80] = zero_value::<[u8; 80]>();
+    mutable edges: [|da|::DomainStackEdge; 160] = zero_value::<[|da|::DomainStackEdge; 160]>();
+    mutable leaves: [|da|::DomainLeaf; 80] = zero_value::<[|da|::DomainLeaf; 80]>();
+
+    seed_unbounded_domain_leaves_and_members(@mutable defs[..], @mutable members[..], 0u64, 72u64);
+    // Duplicate of leaf 0 as inherited member to verify dedup above 64.
+    members[72u64] = |da|::DomainMemberEdge { domain_symbol: 1u32, semantic_id: |da|::DA_INVALID_ID };
+    defs[72u64] = |da|::DomainDefRow {
+        symbol: 900u32,
+        semantic_id: 9900u32,
+        has_type_params: false,
+        has_complete_application: true,
+        is_alias: true,
+        inherited_start: 72u32,
+        inherited_len: 1u32,
+        constituents_start: 0u32,
+        constituents_len: 72u32
+    };
+
+    let resolved: |da|::DomainResolveOutcome = |da|::da_resolve_leaves_slices(
+        @defs[..],
+        73u64,
+        @members[..],
+        73u64,
+        @mutable visited[..],
+        @mutable edges[..],
+        @mutable leaves[..],
+        900u32
+    );
+    assert_yes(resolved.status == |da|::DA_OK && resolved.leaves_len == 72u64);
+    verify_unbounded_domain_leaves(@leaves[..], 0u64, 72u64);
+
+    // Fail closed when output leaf slice is too small.
+    mutable short_leaves: [|da|::DomainLeaf; 8] = zero_value::<[|da|::DomainLeaf; 8]>();
+    let short_resolved: |da|::DomainResolveOutcome = |da|::da_resolve_leaves_slices(
+        @defs[..],
+        73u64,
+        @members[..],
+        73u64,
+        @mutable visited[..],
+        @mutable edges[..],
+        @mutable short_leaves[..],
+        900u32
+    );
+    assert_yes(short_resolved.status == |da|::DA_ERR_OVERFLOW);
+
+    // 2. Machine parameter scope chain of 80 nested scopes (> 64-bit visited_mask ceiling).
+    mutable scopes: [|mps|::LexicalScopeRow; 80] = zero_value::<[|mps|::LexicalScopeRow; 80]>();
+    mutable params: [|mps|::ScopeParamRow; 82] = zero_value::<[|mps|::ScopeParamRow; 82]>();
+    mutable visited_flags: [bool; 80] = zero_value::<[bool; 80]>();
+    mutable visited_scopes: [u32; 80] = zero_value::<[u32; 80]>();
+
+    seed_unbounded_scopes(@mutable scopes[..], @mutable params[..], 0u64, 80u64);
+    // Lookup outermost param (symbol 1000 in scope 0) from innermost scope 79 -> traverses all 80 scopes!
+    let deep_hit: |mps|::MachineContractLookup = |mps|::mps_lookup_machine_parameter_contract_slices(
+        @scopes[..],
+        80u64,
+        @params[..],
+        80u64,
+        @mutable visited_flags[..],
+        @mutable visited_scopes[..],
+        79u32,
+        1000u32
+    );
+    assert_yes(deep_hit.found && deep_hit.contract_id == 7000u32);
+
+    // Shadow name_id 500 in nearer scope 70 -> lookup of outer symbol 1000 from scope 79 is shadowed.
+    params[70u64].name_id = 500u32;
+    let deep_shadowed: |mps|::MachineContractLookup = |mps|::mps_lookup_machine_parameter_contract_slices(
+        @scopes[..],
+        80u64,
+        @params[..],
+        80u64,
+        @mutable visited_flags[..],
+        @mutable visited_scopes[..],
+        79u32,
+        1000u32
+    );
+    assert_yes(!deep_shadowed.found);
+
+    // Introduce a cycle across >64 scopes (scope 0 -> scope 79) -> terminates cleanly with found=false.
+    scopes[0u64].parent_symbol = 79u32;
+    let deep_cycle: |mps|::MachineContractLookup = |mps|::mps_lookup_machine_parameter_contract_slices(
+        @scopes[..],
+        80u64,
+        @params[..],
+        80u64,
+        @mutable visited_flags[..],
+        @mutable visited_scopes[..],
+        79u32,
+        99999u32
+    );
+    assert_yes(!deep_cycle.found && bufs.scratch.leaves_len == 0u64);
 }

@@ -50,7 +50,9 @@ public data DomainAliasGraph [copy] {
     members_len: u64;
 }
 
-data DomainStackEdge [copy] {
+public const DA_MAX_RANK_DIM: u64 = 1073741824u64;
+
+public data DomainStackEdge [copy] {
     kind: u8;
     symbol: u32;
     semantic_id: u32;
@@ -62,6 +64,11 @@ public data DomainLeaf [copy] {
     semantic_id: u32;
 }
 
+public data DomainResolveOutcome [copy] {
+    status: u8;
+    leaves_len: u64;
+}
+
 public data DomainAliasScratch [copy] {
     visited: [u8; 64];
     edges: [DomainStackEdge; 128];
@@ -70,64 +77,63 @@ public data DomainAliasScratch [copy] {
     leaves_len: u64;
 }
 
-machine da_clear_visited(
-    scratch: @mutable DomainAliasScratch,
+machine da_clear_visited_slice(
+    visited: @mutable [u8],
     i: u64,
     n: u64
 )
-    requires n <= DA_MAX_DOMAINS && i <= n
+    requires n <= visited.length && i <= n
     reaches none
     terminates by n - i
 {
     transition i < n {
         true -> {
-            scratch.visited[i] = DA_VISIT_UNSEEN;
-            da_clear_visited(scratch, i + 1u64, n)
+            visited[i] = DA_VISIT_UNSEEN;
+            da_clear_visited_slice(visited, i + 1u64, n)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
-machine da_find_domain(
-    graph: @DomainAliasGraph,
+machine da_find_domain_slice(
+    defs: @[DomainDefRow],
     symbol: u32,
     i: u64,
     n: u64
 ) -> u64
-    requires n <= DA_MAX_DOMAINS && i <= n
+    requires n <= defs.length && i <= n
     ensures result <= n
     reaches none
     terminates by n - i
 {
     transition i < n {
         true -> {
-            transition graph.defs[i].symbol == symbol {
+            transition defs[i].symbol == symbol {
                 true -> i,
-                _ -> da_find_domain(graph, symbol, i + 1u64, n)
+                _ -> da_find_domain_slice(defs, symbol, i + 1u64, n)
             }
         },
         _ -> n
     }
 }
 
-machine da_has_leaf(
-    scratch: @DomainAliasScratch,
+machine da_has_leaf_slice(
+    leaves: @[DomainLeaf],
     symbol: u32,
     semantic_id: u32,
     i: u64,
     n: u64
 ) -> bool
-    requires n <= DA_MAX_LEAVES && i <= n
+    requires n <= leaves.length && i <= n
     reaches none
     terminates by n - i
 {
     transition i < n {
         true -> {
-            let l: DomainLeaf = scratch.leaves[i];
+            let l: DomainLeaf = leaves[i];
             transition l.symbol == symbol && l.semantic_id == semantic_id {
                 true -> true,
-                _ -> da_has_leaf(scratch, symbol, semantic_id, i + 1u64, n)
+                _ -> da_has_leaf_slice(leaves, symbol, semantic_id, i + 1u64, n)
             }
         },
         _ -> false
@@ -135,31 +141,32 @@ machine da_has_leaf(
 }
 
 // Push member slice `[start, end)` in reverse order onto the DFS stack so pop visits in authored order.
-machine da_push_members_rev(
-    graph: @DomainAliasGraph,
-    scratch: @mutable DomainAliasScratch,
+machine da_push_members_rev_slice(
+    members: @[DomainMemberEdge],
+    edges: @mutable [DomainStackEdge],
+    edges_len: @mutable u64,
     start: u64,
     end: u64
 ) -> bool
-    requires start <= end && end <= DA_MAX_MEMBERS
+    requires start <= end && end <= members.length
     reaches none
     terminates by end - start
 {
     transition end > start {
         true -> {
-            let elen: u64 = scratch.edges_len;
-            transition elen < DA_MAX_EDGES {
+            let elen: u64 = $edges_len;
+            transition elen < edges.length {
                 true -> {
                     let idx: u64 = end - 1u64;
-                    let m: DomainMemberEdge = graph.members[idx];
-                    scratch.edges[elen] = DomainStackEdge {
+                    let m: DomainMemberEdge = members[idx];
+                    edges[elen] = DomainStackEdge {
                         kind: DA_EDGE_ENTER,
                         symbol: m.domain_symbol,
                         semantic_id: m.semantic_id,
                         position: 0u64
                     };
-                    scratch.edges_len = elen + 1u64;
-                    da_push_members_rev(graph, scratch, start, idx)
+                    $edges_len = elen + 1u64;
+                    da_push_members_rev_slice(members, edges, edges_len, start, idx)
                 },
                 _ -> false
             }
@@ -168,95 +175,119 @@ machine da_push_members_rev(
     }
 }
 
-machine da_dfs_loop(
-    graph: @DomainAliasGraph,
-    scratch: @mutable DomainAliasScratch,
+machine da_dfs_loop_slice(
+    defs: @[DomainDefRow],
+    dlen: u64,
+    members: @[DomainMemberEdge],
+    mlen: u64,
+    visited: @mutable [u8],
+    edges: @mutable [DomainStackEdge],
+    edges_len: u64,
+    leaves: @mutable [DomainLeaf],
+    leaves_len: @mutable u64,
     rem_unvisited: u64
 ) -> u8
-    requires rem_unvisited <= DA_MAX_DOMAINS
-    requires scratch.edges_len <= DA_MAX_EDGES
+    requires dlen <= defs.length && dlen <= visited.length
+    requires mlen <= members.length
+    requires edges.length < DA_MAX_RANK_DIM
+    requires rem_unvisited <= DA_MAX_RANK_DIM
+    requires edges_len <= edges.length
     reaches none
-    terminates by 129u64 * rem_unvisited + scratch.edges_len
+    terminates by 1073741824u64 * rem_unvisited + edges_len
 {
-    let elen: u64 = scratch.edges_len;
-    let dlen: u64 = graph.defs_len;
-    let mlen: u64 = graph.members_len;
-    transition elen == 0u64 {
+    transition edges_len == 0u64 {
         true -> DA_OK,
         _ -> {
-            transition dlen <= DA_MAX_DOMAINS && mlen <= DA_MAX_MEMBERS {
+            let top: u64 = edges_len - 1u64;
+            let edge: DomainStackEdge = edges[top];
+            transition edge.kind == DA_EDGE_FINISH {
                 true -> {
-                    let top: u64 = elen - 1u64;
-                    let edge: DomainStackEdge = scratch.edges[top];
-                    scratch.edges_len = top;
-                    transition edge.kind == DA_EDGE_FINISH {
+                    transition edge.position < dlen {
                         true -> {
-                            transition edge.position < dlen {
-                                true -> {
-                                    scratch.visited[edge.position] = DA_VISIT_COMPLETE;
-                                    da_dfs_loop(graph, scratch, rem_unvisited)
-                                },
-                                _ -> DA_ERR_OVERFLOW
-                            }
+                            visited[edge.position] = DA_VISIT_COMPLETE;
+                            da_dfs_loop_slice(defs, dlen, members, mlen, visited, edges, top, leaves, leaves_len, rem_unvisited)
                         },
+                        _ -> DA_ERR_OVERFLOW
+                    }
+                },
+                _ -> {
+                    let pos: u64 = da_find_domain_slice(defs, edge.symbol, 0u64, dlen);
+                    transition pos == dlen {
+                        true -> DA_ERR_NO_DECLARATION,
                         _ -> {
-                            let pos: u64 = da_find_domain(graph, edge.symbol, 0u64, dlen);
-                            transition pos == dlen {
-                                true -> DA_ERR_NO_DECLARATION,
-                                _ -> {
-                                    let def: DomainDefRow = graph.defs[pos];
-                                    transition def.is_alias {
-                                        true -> {
-                                            let state: u8 = scratch.visited[pos];
-                                            transition state == DA_VISIT_COMPLETE {
-                                                true -> da_dfs_loop(graph, scratch, rem_unvisited),
+                            let def: DomainDefRow = defs[pos];
+                            transition def.is_alias {
+                                true -> {
+                                    let state: u8 = visited[pos];
+                                    transition state == DA_VISIT_COMPLETE {
+                                        true -> da_dfs_loop_slice(defs, dlen, members, mlen, visited, edges, top, leaves, leaves_len, rem_unvisited),
+                                        _ -> {
+                                            transition state == DA_VISIT_ACTIVE {
+                                                true -> DA_ERR_CYCLE,
                                                 _ -> {
-                                                    transition state == DA_VISIT_ACTIVE {
-                                                        true -> DA_ERR_CYCLE,
+                                                    transition rem_unvisited == 0u64 {
+                                                        true -> DA_ERR_OVERFLOW,
                                                         _ -> {
-                                                            transition rem_unvisited == 0u64 {
-                                                                true -> DA_ERR_OVERFLOW,
+                                                            visited[pos] = DA_VISIT_ACTIVE;
+                                                            transition def.constituents_len == 0u32 {
+                                                                true -> DA_ERR_EMPTY_ALIAS,
                                                                 _ -> {
-                                                                    scratch.visited[pos] = DA_VISIT_ACTIVE;
-                                                                    transition def.constituents_len == 0u32 {
-                                                                        true -> DA_ERR_EMPTY_ALIAS,
-                                                                        _ -> {
-                                                                            let cur_e: u64 = scratch.edges_len;
-                                                                            scratch.edges[cur_e] = DomainStackEdge {
-                                                                                kind: DA_EDGE_FINISH,
-                                                                                symbol: 0u32,
-                                                                                semantic_id: 0u32,
-                                                                                position: pos
-                                                                            };
-                                                                            scratch.edges_len = cur_e + 1u64;
-                                                                            let i_start: u64 = def.inherited_start as u64;
-                                                                            let i_end: u64 = i_start + (def.inherited_len as u64);
-                                                                            let c_start: u64 = def.constituents_start as u64;
-                                                                            let c_end: u64 = c_start + (def.constituents_len as u64);
-                                                                            transition i_start <= i_end && i_end <= mlen && c_start <= c_end && c_end <= mlen {
-                                                                                true -> {
-                                                                                    let ok1: bool = da_push_members_rev(graph, scratch, i_start, i_end);
-                                                                                    transition !ok1 {
+                                                                    edges[top] = DomainStackEdge {
+                                                                        kind: DA_EDGE_FINISH,
+                                                                        symbol: 0u32,
+                                                                        semantic_id: 0u32,
+                                                                        position: pos
+                                                                    };
+                                                                    mutable cur_e: u64 = top + 1u64;
+                                                                    let i_start: u64 = def.inherited_start as u64;
+                                                                    let i_end: u64 = i_start + (def.inherited_len as u64);
+                                                                    let c_start: u64 = def.constituents_start as u64;
+                                                                    let c_end: u64 = c_start + (def.constituents_len as u64);
+                                                                    transition i_start <= i_end && i_end <= mlen && c_start <= c_end && c_end <= mlen {
+                                                                        true -> {
+                                                                            let ok1: bool = da_push_members_rev_slice(
+                                                                                members,
+                                                                                edges,
+                                                                                @mutable cur_e,
+                                                                                i_start,
+                                                                                i_end
+                                                                            );
+                                                                            transition !ok1 {
+                                                                                true -> DA_ERR_OVERFLOW,
+                                                                                _ -> {
+                                                                                    let ok2: bool = da_push_members_rev_slice(
+                                                                                        members,
+                                                                                        edges,
+                                                                                        @mutable cur_e,
+                                                                                        c_start,
+                                                                                        c_end
+                                                                                    );
+                                                                                    transition !ok2 {
                                                                                         true -> DA_ERR_OVERFLOW,
                                                                                         _ -> {
-                                                                                            let ok2: bool = da_push_members_rev(graph, scratch, c_start, c_end);
-                                                                                            transition !ok2 {
-                                                                                                true -> DA_ERR_OVERFLOW,
-                                                                                                _ -> {
-                                                                                                    let next_e: u64 = scratch.edges_len;
-                                                                                                    transition next_e <= DA_MAX_EDGES && 129u64 * (rem_unvisited - 1u64) + next_e < 129u64 * rem_unvisited + elen {
-                                                                                                        true ->
-                                                                                                            da_dfs_loop(graph, scratch, rem_unvisited - 1u64),
-                                                                                                        _ -> DA_ERR_OVERFLOW
-                                                                                                    }
-                                                                                                }
+                                                                                            let next_e: u64 = cur_e;
+                                                                                            transition next_e <= edges.length && 1073741824u64 * (rem_unvisited - 1u64) + next_e < 1073741824u64 * rem_unvisited + edges_len {
+                                                                                                true ->
+                                                                                                    da_dfs_loop_slice(
+                                                                                                        defs,
+                                                                                                        dlen,
+                                                                                                        members,
+                                                                                                        mlen,
+                                                                                                        visited,
+                                                                                                        edges,
+                                                                                                        next_e,
+                                                                                                        leaves,
+                                                                                                        leaves_len,
+                                                                                                        rem_unvisited - 1u64
+                                                                                                    ),
+                                                                                                _ -> DA_ERR_OVERFLOW
                                                                                             }
                                                                                         }
                                                                                     }
-                                                                                },
-                                                                                _ -> DA_ERR_OVERFLOW
+                                                                                }
                                                                             }
-                                                                        }
+                                                                        },
+                                                                        _ -> DA_ERR_OVERFLOW
                                                                     }
                                                                 }
                                                             }
@@ -264,35 +295,47 @@ machine da_dfs_loop(
                                                     }
                                                 }
                                             }
-                                        },
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    let identity: u32 = match edge.semantic_id == DA_INVALID_ID && !def.has_type_params {
+                                        true -> def.semantic_id,
+                                        _ -> edge.semantic_id
+                                    };
+                                    transition !def.has_complete_application || identity == DA_INVALID_ID {
+                                        true -> DA_ERR_INCOMPLETE_APPLICATION,
                                         _ -> {
-                                            let identity: u32 = match edge.semantic_id == DA_INVALID_ID && !def.has_type_params {
-                                                true -> def.semantic_id,
-                                                _ -> edge.semantic_id
-                                            };
-                                            transition !def.has_complete_application || identity == DA_INVALID_ID {
-                                                true -> DA_ERR_INCOMPLETE_APPLICATION,
-                                                _ -> {
-                                                    let llen: u64 = scratch.leaves_len;
-                                                    transition llen <= DA_MAX_LEAVES {
-                                                        true -> {
-                                                            transition da_has_leaf(scratch, edge.symbol, identity, 0u64, llen) {
-                                                                true -> da_dfs_loop(graph, scratch, rem_unvisited),
-                                                                _ -> {
-                                                                    transition llen < DA_MAX_LEAVES {
-                                                                        true -> {
-                                                                            scratch.leaves[llen] = DomainLeaf { symbol: edge.symbol, semantic_id: identity };
-                                                                            scratch.leaves_len = llen + 1u64;
-                                                                            da_dfs_loop(graph, scratch, rem_unvisited)
-                                                                        },
-                                                                        _ -> DA_ERR_OVERFLOW
-                                                                    }
-                                                                }
+                                            let llen: u64 = $leaves_len;
+                                            transition llen <= leaves.length {
+                                                true -> {
+                                                    transition da_has_leaf_slice(leaves, edge.symbol, identity, 0u64, llen) {
+                                                        true ->
+                                                            da_dfs_loop_slice(defs, dlen, members, mlen, visited, edges, top, leaves, leaves_len, rem_unvisited),
+                                                        _ -> {
+                                                            transition llen < leaves.length {
+                                                                true -> {
+                                                                    leaves[llen] = DomainLeaf { symbol: edge.symbol, semantic_id: identity };
+                                                                    $leaves_len = llen + 1u64;
+                                                                    da_dfs_loop_slice(
+                                                                        defs,
+                                                                        dlen,
+                                                                        members,
+                                                                        mlen,
+                                                                        visited,
+                                                                        edges,
+                                                                        top,
+                                                                        leaves,
+                                                                        leaves_len,
+                                                                        rem_unvisited
+                                                                    )
+                                                                },
+                                                                _ -> DA_ERR_OVERFLOW
                                                             }
-                                                        },
-                                                        _ -> DA_ERR_OVERFLOW
+                                                        }
                                                     }
-                                                }
+                                                },
+                                                _ -> DA_ERR_OVERFLOW
                                             }
                                         }
                                     }
@@ -300,10 +343,85 @@ machine da_dfs_loop(
                             }
                         }
                     }
-                },
-                _ -> DA_ERR_OVERFLOW
+                }
             }
         }
+    }
+}
+
+public machine da_resolve_leaves_slices(
+    defs: @[DomainDefRow],
+    defs_len: u64,
+    members: @[DomainMemberEdge],
+    members_len: u64,
+    visited: @mutable [u8],
+    edges: @mutable [DomainStackEdge],
+    leaves: @mutable [DomainLeaf],
+    root_symbol: u32
+) -> DomainResolveOutcome
+    ensures result.leaves_len <= leaves.length
+    reaches none
+{
+    transition defs_len <= defs.length && defs_len <= visited.length && members_len <= members.length && defs_len <= DA_MAX_RANK_DIM && edges.length < DA_MAX_RANK_DIM {
+        true -> {
+            let root_pos: u64 = da_find_domain_slice(defs, root_symbol, 0u64, defs_len);
+            transition root_pos == defs_len {
+                true -> DomainResolveOutcome { status: DA_ERR_NO_DECLARATION, leaves_len: 0u64 },
+                _ -> {
+                    let root: DomainDefRow = defs[root_pos];
+                    // O(1) fast path for non-alias domains: skip visited-table clearing and DFS stack.
+                    transition !root.is_alias {
+                        true -> {
+                            transition !root.has_complete_application || root.semantic_id == DA_INVALID_ID {
+                                true -> DomainResolveOutcome { status: DA_ERR_INCOMPLETE_APPLICATION, leaves_len: 0u64 },
+                                _ -> {
+                                    transition leaves.length > 0u64 {
+                                        true -> {
+                                            leaves[0u64] = DomainLeaf { symbol: root.symbol, semantic_id: root.semantic_id };
+                                            DomainResolveOutcome { status: DA_OK, leaves_len: 1u64 }
+                                        },
+                                        _ -> DomainResolveOutcome { status: DA_ERR_OVERFLOW, leaves_len: 0u64 }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            transition edges.length > 0u64 {
+                                true -> {
+                                    da_clear_visited_slice(visited, 0u64, defs_len);
+                                    edges[0u64] = DomainStackEdge {
+                                        kind: DA_EDGE_ENTER,
+                                        symbol: root.symbol,
+                                        semantic_id: root.semantic_id,
+                                        position: 0u64
+                                    };
+                                    mutable out_leaves: u64 = 0u64;
+                                    let st: u8 = da_dfs_loop_slice(
+                                        defs,
+                                        defs_len,
+                                        members,
+                                        members_len,
+                                        visited,
+                                        edges,
+                                        1u64,
+                                        leaves,
+                                        @mutable out_leaves,
+                                        defs_len
+                                    );
+                                    let final_leaves: u64 = out_leaves;
+                                    match final_leaves <= leaves.length {
+                                        true -> DomainResolveOutcome { status: st, leaves_len: final_leaves },
+                                        false -> DomainResolveOutcome { status: DA_ERR_OVERFLOW, leaves_len: 0u64 }
+                                    }
+                                },
+                                _ -> DomainResolveOutcome { status: DA_ERR_OVERFLOW, leaves_len: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> DomainResolveOutcome { status: DA_ERR_OVERFLOW, leaves_len: 0u64 }
     }
 }
 
@@ -316,41 +434,16 @@ public machine da_resolve_leaves(
 {
     scratch.leaves_len = 0u64;
     scratch.edges_len = 0u64;
-    let dlen: u64 = graph.defs_len;
-    transition dlen <= DA_MAX_DOMAINS {
-        true -> {
-            let root_pos: u64 = da_find_domain(graph, root_symbol, 0u64, dlen);
-            transition root_pos == dlen {
-                true -> DA_ERR_NO_DECLARATION,
-                _ -> {
-                    let root: DomainDefRow = graph.defs[root_pos];
-                    // O(1) fast path for non-alias domains: skip visited-table clearing and DFS stack.
-                    transition !root.is_alias {
-                        true -> {
-                            transition !root.has_complete_application || root.semantic_id == DA_INVALID_ID {
-                                true -> DA_ERR_INCOMPLETE_APPLICATION,
-                                _ -> {
-                                    scratch.leaves[0u64] = DomainLeaf { symbol: root.symbol, semantic_id: root.semantic_id };
-                                    scratch.leaves_len = 1u64;
-                                    DA_OK
-                                }
-                            }
-                        },
-                        _ -> {
-                            da_clear_visited(scratch, 0u64, dlen);
-                            scratch.edges[0u64] = DomainStackEdge {
-                                kind: DA_EDGE_ENTER,
-                                symbol: root.symbol,
-                                semantic_id: root.semantic_id,
-                                position: 0u64
-                            };
-                            scratch.edges_len = 1u64;
-                            da_dfs_loop(graph, scratch, dlen)
-                        }
-                    }
-                }
-            }
-        },
-        _ -> DA_ERR_OVERFLOW
-    }
+    let out: DomainResolveOutcome = da_resolve_leaves_slices(
+        @graph.defs[..],
+        graph.defs_len,
+        @graph.members[..],
+        graph.members_len,
+        @mutable scratch.visited[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.leaves[..],
+        root_symbol
+    );
+    scratch.leaves_len = out.leaves_len;
+    out.status
 }

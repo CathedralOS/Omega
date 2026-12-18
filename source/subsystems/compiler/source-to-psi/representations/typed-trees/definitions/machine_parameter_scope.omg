@@ -43,12 +43,30 @@ public data MachineContractLookup [copy] {
     contract_id: u32;
 }
 
-machine mps_scopes_strictly_sorted(
-    graph: @MachineScopeGraph,
+machine mps_clear_flags_slice(
+    flags: @mutable [bool],
+    i: u64,
+    n: u64
+)
+    requires n <= flags.length && i <= n
+    reaches none
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            flags[i] = false;
+            mps_clear_flags_slice(flags, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+machine mps_scopes_strictly_sorted_slice(
+    scopes: @[LexicalScopeRow],
     scope_index: u64,
     scope_count: u64
 ) -> bool
-    requires scope_count <= MPS_MAX_SCOPES && scope_index <= scope_count
+    requires scope_count <= scopes.length && scope_index <= scope_count
     reaches none
     terminates by scope_count - scope_index
 {
@@ -56,10 +74,10 @@ machine mps_scopes_strictly_sorted(
         false -> true,
         true -> {
             transition scope_index == 0u64 {
-                true -> mps_scopes_strictly_sorted(graph, 1u64, scope_count),
+                true -> mps_scopes_strictly_sorted_slice(scopes, 1u64, scope_count),
                 _ -> {
-                    transition graph.scopes[scope_index - 1u64].scope_symbol < graph.scopes[scope_index].scope_symbol {
-                        true -> mps_scopes_strictly_sorted(graph, scope_index + 1u64, scope_count),
+                    transition scopes[scope_index - 1u64].scope_symbol < scopes[scope_index].scope_symbol {
+                        true -> mps_scopes_strictly_sorted_slice(scopes, scope_index + 1u64, scope_count),
                         _ -> false
                     }
                 }
@@ -68,14 +86,14 @@ machine mps_scopes_strictly_sorted(
     }
 }
 
-machine mps_bsearch_scope(
-    graph: @MachineScopeGraph,
+machine mps_bsearch_scope_slice(
+    scopes: @[LexicalScopeRow],
     scope_symbol: u32,
     low: u64,
     span: u64,
     scope_count: u64
 ) -> u64
-    requires scope_count <= MPS_MAX_SCOPES
+    requires scope_count <= scopes.length
     requires low <= scope_count
     requires span <= scope_count - low
     ensures result <= scope_count
@@ -91,7 +109,7 @@ machine mps_bsearch_scope(
                 false -> scope_count,
                 true -> {
                     let mid: u64 = low + half;
-                    let mid_symbol: u32 = graph.scopes[mid].scope_symbol;
+                    let mid_symbol: u32 = scopes[mid].scope_symbol;
                     transition mid_symbol == scope_symbol {
                         true -> mid,
                         _ -> {
@@ -100,11 +118,11 @@ machine mps_bsearch_scope(
                                     let next_low: u64 = mid + 1u64;
                                     let rem: u64 = span_m1 - half;
                                     transition next_low <= scope_count && rem <= scope_count - next_low {
-                                        true -> mps_bsearch_scope(graph, scope_symbol, next_low, rem, scope_count),
+                                        true -> mps_bsearch_scope_slice(scopes, scope_symbol, next_low, rem, scope_count),
                                         _ -> scope_count
                                     }
                                 },
-                                _ -> mps_bsearch_scope(graph, scope_symbol, low, half, scope_count)
+                                _ -> mps_bsearch_scope_slice(scopes, scope_symbol, low, half, scope_count)
                             }
                         }
                     }
@@ -114,35 +132,35 @@ machine mps_bsearch_scope(
     }
 }
 
-machine mps_find_scope_linear(
-    graph: @MachineScopeGraph,
+machine mps_find_scope_linear_slice(
+    scopes: @[LexicalScopeRow],
     scope_symbol: u32,
     scope_index: u64,
     scope_count: u64
 ) -> u64
-    requires scope_count <= MPS_MAX_SCOPES && scope_index <= scope_count
+    requires scope_count <= scopes.length && scope_index <= scope_count
     ensures result <= scope_count
     reaches none
     terminates by scope_count - scope_index
 {
     transition scope_index < scope_count {
         true -> {
-            transition graph.scopes[scope_index].scope_symbol == scope_symbol {
+            transition scopes[scope_index].scope_symbol == scope_symbol {
                 true -> scope_index,
-                _ -> mps_find_scope_linear(graph, scope_symbol, scope_index + 1u64, scope_count)
+                _ -> mps_find_scope_linear_slice(scopes, scope_symbol, scope_index + 1u64, scope_count)
             }
         },
         _ -> scope_count
     }
 }
 
-machine mps_lookup_scope_index(
-    graph: @MachineScopeGraph,
+machine mps_lookup_scope_index_slice(
+    scopes: @[LexicalScopeRow],
     scope_symbol: u32,
     scope_count: u64,
     scopes_sorted: bool
 ) -> u64
-    requires scope_count <= MPS_MAX_SCOPES
+    requires scope_count <= scopes.length
     ensures result <= scope_count
     reaches none
 {
@@ -151,34 +169,34 @@ machine mps_lookup_scope_index(
             let direct_index: u64 = scope_symbol as u64;
             transition direct_index < scope_count {
                 true -> {
-                    transition graph.scopes[direct_index].scope_symbol == scope_symbol {
+                    transition scopes[direct_index].scope_symbol == scope_symbol {
                         true -> direct_index,
-                        _ -> mps_bsearch_scope(graph, scope_symbol, 0u64, scope_count, scope_count)
+                        _ -> mps_bsearch_scope_slice(scopes, scope_symbol, 0u64, scope_count, scope_count)
                     }
                 },
-                _ -> mps_bsearch_scope(graph, scope_symbol, 0u64, scope_count, scope_count)
+                _ -> mps_bsearch_scope_slice(scopes, scope_symbol, 0u64, scope_count, scope_count)
             }
         },
-        _ -> mps_find_scope_linear(graph, scope_symbol, 0u64, scope_count)
+        _ -> mps_find_scope_linear_slice(scopes, scope_symbol, 0u64, scope_count)
     }
 }
 
 machine mps_find_param_in_slice(
-    graph: @MachineScopeGraph,
+    params: @[ScopeParamRow],
     target_symbol: u32,
     param_index: u64,
     param_end: u64
 ) -> u64
-    requires param_index <= param_end && param_end <= MPS_MAX_PARAMS
+    requires param_index <= param_end && param_end <= params.length
     ensures result >= param_index, result <= param_end
     reaches none
     terminates by param_end - param_index
 {
     transition param_index < param_end {
         true -> {
-            transition graph.params[param_index].symbol == target_symbol {
+            transition params[param_index].symbol == target_symbol {
                 true -> param_index,
-                _ -> mps_find_param_in_slice(graph, target_symbol, param_index + 1u64, param_end)
+                _ -> mps_find_param_in_slice(params, target_symbol, param_index + 1u64, param_end)
             }
         },
         _ -> param_end
@@ -186,28 +204,29 @@ machine mps_find_param_in_slice(
 }
 
 machine mps_slice_contains_name_id(
-    graph: @MachineScopeGraph,
+    params: @[ScopeParamRow],
     target_name_id: u32,
     param_index: u64,
     param_end: u64
 ) -> bool
-    requires param_index <= param_end && param_end <= MPS_MAX_PARAMS
+    requires param_index <= param_end && param_end <= params.length
     reaches none
     terminates by param_end - param_index
 {
     transition param_index < param_end {
         true -> {
-            transition graph.params[param_index].name_id == target_name_id {
+            transition params[param_index].name_id == target_name_id {
                 true -> true,
-                _ -> mps_slice_contains_name_id(graph, target_name_id, param_index + 1u64, param_end)
+                _ -> mps_slice_contains_name_id(params, target_name_id, param_index + 1u64, param_end)
             }
         },
         _ -> false
     }
 }
 
-machine mps_nearer_scopes_shadow_name(
-    graph: @MachineScopeGraph,
+machine mps_nearer_scopes_shadow_name_slice(
+    scopes: @[LexicalScopeRow],
+    params: @[ScopeParamRow],
     visited_scopes: @[u32],
     scope_count: u64,
     param_count: u64,
@@ -215,7 +234,7 @@ machine mps_nearer_scopes_shadow_name(
     visited_cursor: u64,
     visited_count: u64
 ) -> bool
-    requires scope_count <= MPS_MAX_SCOPES && param_count <= MPS_MAX_PARAMS
+    requires scope_count <= scopes.length && param_count <= params.length
     requires visited_count <= visited_scopes.length && visited_cursor <= visited_count
     reaches none
     terminates by visited_count - visited_cursor
@@ -224,19 +243,30 @@ machine mps_nearer_scopes_shadow_name(
         false -> false,
         true -> {
             let nearer_index: u64 = visited_scopes[visited_cursor] as u64;
-            transition nearer_index < scope_count && nearer_index < MPS_MAX_SCOPES {
-                false -> mps_nearer_scopes_shadow_name(graph, visited_scopes, scope_count, param_count, target_name_id, visited_cursor + 1u64, visited_count),
+            transition nearer_index < scope_count {
+                false ->
+                    mps_nearer_scopes_shadow_name_slice(
+                        scopes,
+                        params,
+                        visited_scopes,
+                        scope_count,
+                        param_count,
+                        target_name_id,
+                        visited_cursor + 1u64,
+                        visited_count
+                    ),
                 true -> {
-                    let nearer_row: LexicalScopeRow = graph.scopes[nearer_index];
+                    let nearer_row: LexicalScopeRow = scopes[nearer_index];
                     let slice_start: u64 = nearer_row.params_start as u64;
                     let slice_end: u64 = slice_start + (nearer_row.params_len as u64);
                     transition slice_start <= slice_end && slice_end <= param_count {
                         true -> {
-                            transition mps_slice_contains_name_id(graph, target_name_id, slice_start, slice_end) {
+                            transition mps_slice_contains_name_id(params, target_name_id, slice_start, slice_end) {
                                 true -> true,
                                 _ ->
-                                    mps_nearer_scopes_shadow_name(
-                                        graph,
+                                    mps_nearer_scopes_shadow_name_slice(
+                                        scopes,
+                                        params,
                                         visited_scopes,
                                         scope_count,
                                         param_count,
@@ -247,7 +277,16 @@ machine mps_nearer_scopes_shadow_name(
                             }
                         },
                         _ ->
-                            mps_nearer_scopes_shadow_name(graph, visited_scopes, scope_count, param_count, target_name_id, visited_cursor + 1u64, visited_count)
+                            mps_nearer_scopes_shadow_name_slice(
+                                scopes,
+                                params,
+                                visited_scopes,
+                                scope_count,
+                                param_count,
+                                target_name_id,
+                                visited_cursor + 1u64,
+                                visited_count
+                            )
                     }
                 }
             }
@@ -255,18 +294,21 @@ machine mps_nearer_scopes_shadow_name(
     }
 }
 
-machine mps_walk_scopes(
-    graph: @MachineScopeGraph,
-    scratch: @mutable MachineScopeScratch,
+machine mps_walk_scopes_slice(
+    scopes: @[LexicalScopeRow],
+    params: @[ScopeParamRow],
+    visited_flags: @mutable [bool],
+    visited_scopes: @mutable [u32],
     scope_count: u64,
     param_count: u64,
     scopes_sorted: bool,
     current_scope_symbol: u32,
     target_symbol: u32,
-    visited_mask: u64,
     visited_depth: u64
 ) -> MachineContractLookup
-    requires scope_count <= MPS_MAX_SCOPES && param_count <= MPS_MAX_PARAMS
+    requires scope_count <= scopes.length && scope_count <= visited_flags.length && scope_count <= visited_scopes.length
+    requires scope_count <= 4294967295u64
+    requires param_count <= params.length
     requires visited_depth <= scope_count
     reaches none
     terminates by scope_count - visited_depth
@@ -274,30 +316,30 @@ machine mps_walk_scopes(
     transition visited_depth < scope_count {
         false -> MachineContractLookup { found: false, contract_id: 0u32 },
         true -> {
-            let scope_index: u64 = mps_lookup_scope_index(graph, current_scope_symbol, scope_count, scopes_sorted);
+            let scope_index: u64 = mps_lookup_scope_index_slice(scopes, current_scope_symbol, scope_count, scopes_sorted);
             transition scope_index < scope_count {
                 false -> MachineContractLookup { found: false, contract_id: 0u32 },
                 true -> {
-                    let scope_bit: u64 = 1u64 << scope_index;
-                    transition (visited_mask & scope_bit) != 0u64 {
+                    transition visited_flags[scope_index] {
                         true -> MachineContractLookup { found: false, contract_id: 0u32 },
                         _ -> {
-                            let row: LexicalScopeRow = graph.scopes[scope_index];
+                            let row: LexicalScopeRow = scopes[scope_index];
                             let param_start: u64 = row.params_start as u64;
                             let param_end: u64 = param_start + (row.params_len as u64);
                             transition param_start <= param_end && param_end <= param_count {
                                 false -> MachineContractLookup { found: false, contract_id: 0u32 },
                                 true -> {
-                                    let hit_index: u64 = mps_find_param_in_slice(graph, target_symbol, param_start, param_end);
-                                    transition hit_index < param_end && hit_index < MPS_MAX_PARAMS {
+                                    let hit_index: u64 = mps_find_param_in_slice(params, target_symbol, param_start, param_end);
+                                    transition hit_index < param_end && hit_index < params.length {
                                         true -> {
-                                            let param: ScopeParamRow = graph.params[hit_index];
+                                            let param: ScopeParamRow = params[hit_index];
                                             transition param.is_machine_kind {
                                                 false -> MachineContractLookup { found: false, contract_id: 0u32 },
                                                 true -> {
-                                                    transition mps_nearer_scopes_shadow_name(
-                                                            graph,
-                                                            @scratch.visited[..],
+                                                    transition mps_nearer_scopes_shadow_name_slice(
+                                                            scopes,
+                                                            params,
+                                                            visited_scopes,
                                                             scope_count,
                                                             param_count,
                                                             param.name_id,
@@ -315,17 +357,18 @@ machine mps_walk_scopes(
                                             transition parent_symbol != MPS_INVALID_SYM {
                                                 false -> MachineContractLookup { found: false, contract_id: 0u32 },
                                                 true -> {
-                                                    scratch.visited[visited_depth] = scope_index as u32;
-                                                    scratch.visited_len = visited_depth + 1u64;
-                                                    mps_walk_scopes(
-                                                        graph,
-                                                        scratch,
+                                                    visited_flags[scope_index] = true;
+                                                    visited_scopes[visited_depth] = scope_index as u32;
+                                                    mps_walk_scopes_slice(
+                                                        scopes,
+                                                        params,
+                                                        visited_flags,
+                                                        visited_scopes,
                                                         scope_count,
                                                         param_count,
                                                         scopes_sorted,
                                                         parent_symbol,
                                                         target_symbol,
-                                                        visited_mask | scope_bit,
                                                         visited_depth + 1u64
                                                     )
                                                 }
@@ -342,6 +385,29 @@ machine mps_walk_scopes(
     }
 }
 
+public machine mps_lookup_machine_parameter_contract_slices(
+    scopes: @[LexicalScopeRow],
+    scope_count: u64,
+    params: @[ScopeParamRow],
+    param_count: u64,
+    visited_flags: @mutable [bool],
+    visited_scopes: @mutable [u32],
+    machine_scope_sym: u32,
+    target_sym: u32
+) -> MachineContractLookup
+    reaches none
+{
+    transition scope_count <= scopes.length && scope_count <= visited_flags.length && scope_count <= visited_scopes.length && scope_count <= 4294967295u64
+            && param_count <= params.length {
+        false -> MachineContractLookup { found: false, contract_id: 0u32 },
+        true -> {
+            mps_clear_flags_slice(visited_flags, 0u64, scope_count);
+            let scopes_sorted: bool = mps_scopes_strictly_sorted_slice(scopes, 0u64, scope_count);
+            mps_walk_scopes_slice(scopes, params, visited_flags, visited_scopes, scope_count, param_count, scopes_sorted, machine_scope_sym, target_sym, 0u64)
+        }
+    }
+}
+
 public machine mps_lookup_machine_parameter_contract(
     graph: @MachineScopeGraph,
     scratch: @mutable MachineScopeScratch,
@@ -352,13 +418,15 @@ public machine mps_lookup_machine_parameter_contract(
 {
     scratch.nearer_len = 0u64;
     scratch.visited_len = 0u64;
-    let scope_count: u64 = graph.scopes_len;
-    let param_count: u64 = graph.params_len;
-    transition scope_count <= MPS_MAX_SCOPES && param_count <= MPS_MAX_PARAMS {
-        false -> MachineContractLookup { found: false, contract_id: 0u32 },
-        true -> {
-            let scopes_sorted: bool = mps_scopes_strictly_sorted(graph, 0u64, scope_count);
-            mps_walk_scopes(graph, scratch, scope_count, param_count, scopes_sorted, machine_scope_sym, target_sym, 0u64, 0u64)
-        }
-    }
+    mutable visited_flags: [bool; 64] = zero_value::<[bool; 64]>();
+    mps_lookup_machine_parameter_contract_slices(
+        @graph.scopes[..],
+        graph.scopes_len,
+        @graph.params[..],
+        graph.params_len,
+        @mutable visited_flags[..],
+        @mutable scratch.visited[..],
+        machine_scope_sym,
+        target_sym
+    )
 }
