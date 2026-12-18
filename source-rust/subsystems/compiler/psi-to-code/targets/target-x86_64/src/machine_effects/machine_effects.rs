@@ -1011,6 +1011,11 @@ fn encoded_effects(
         | Semantic::PackedLoad128Pair
         | Semantic::PackedStore128Pair
         | Semantic::PackedLoad64ZeroExtendIndexed
+        | Semantic::PackedWidenHighU8x16ToI16x8Reg
+        | Semantic::PackedWidenMulHighU8x16ToU16x8Reg
+        | Semantic::PackedWidenMulAddHighU8x16ToU16x8Reg
+        | Semantic::PackedWidenMulHighI16x8ToI32x4Reg
+        | Semantic::PackedWidenMulAddHighI16x8ToI32x4Reg
         | Semantic::PackedWidenMulI16x4ToI32x4Reg
         | Semantic::PackedWidenMulAddI16x4ToI32x4Reg
         | Semantic::PackedDifferenceReg
@@ -1461,6 +1466,11 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedLoad128Pair
         | Semantic::PackedStore128Pair
         | Semantic::PackedLoad64ZeroExtendIndexed
+        | Semantic::PackedWidenHighU8x16ToI16x8Reg
+        | Semantic::PackedWidenMulHighU8x16ToU16x8Reg
+        | Semantic::PackedWidenMulAddHighU8x16ToU16x8Reg
+        | Semantic::PackedWidenMulHighI16x8ToI32x4Reg
+        | Semantic::PackedWidenMulAddHighI16x8ToI32x4Reg
         | Semantic::PackedWidenMulI16x4ToI32x4Reg
         | Semantic::PackedWidenMulAddI16x4ToI32x4Reg
         | Semantic::PackedDifferenceReg

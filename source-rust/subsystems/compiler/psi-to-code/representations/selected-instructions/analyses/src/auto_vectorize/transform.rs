@@ -745,7 +745,7 @@ pub(super) fn transform_loop(
         });
         Ok(value)
     };
-    let last_use = if memory.x86 || advance_bytes {
+    let last_use = if memory.x86 || advance_bytes || lp.widening {
         lp.last_uses()
     } else {
         Vec::new()
@@ -1317,7 +1317,7 @@ pub(super) fn transform_loop(
         });
     }
     // The group guard and the single-vector cleanup must use the same units.
-    if advance_bytes || (memory.x86 && lp.narrow.is_none() && !single_vector) {
+    if advance_bytes || lp.widening || (memory.x86 && lp.narrow.is_none() && !single_vector) {
         unroll::GroupLoop {
             memory,
             candidate: lp,

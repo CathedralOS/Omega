@@ -1115,6 +1115,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg => {
             MachineSemanticKind::PackedWidenU8x8ToI16x8Reg
         }
+        SelectedInstructionKind::PackedWidenHighU8x16ToI16x8Reg => {
+            MachineSemanticKind::PackedWidenHighU8x16ToI16x8Reg
+        }
         SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg => {
             MachineSemanticKind::PackedNarrowI16x8ToU8x8SaturatingReg
         }
@@ -1525,14 +1528,26 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg => {
             MachineSemanticKind::PackedWidenMulU8x8ToU16x8Reg
         }
+        SelectedInstructionKind::PackedWidenMulHighU8x16ToU16x8Reg => {
+            MachineSemanticKind::PackedWidenMulHighU8x16ToU16x8Reg
+        }
         SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg => {
             MachineSemanticKind::PackedWidenMulAddU8x8ToU16x8Reg
+        }
+        SelectedInstructionKind::PackedWidenMulAddHighU8x16ToU16x8Reg => {
+            MachineSemanticKind::PackedWidenMulAddHighU8x16ToU16x8Reg
         }
         SelectedInstructionKind::PackedWidenMulI16x4ToI32x4Reg => {
             MachineSemanticKind::PackedWidenMulI16x4ToI32x4Reg
         }
+        SelectedInstructionKind::PackedWidenMulHighI16x8ToI32x4Reg => {
+            MachineSemanticKind::PackedWidenMulHighI16x8ToI32x4Reg
+        }
         SelectedInstructionKind::PackedWidenMulAddI16x4ToI32x4Reg => {
             MachineSemanticKind::PackedWidenMulAddI16x4ToI32x4Reg
+        }
+        SelectedInstructionKind::PackedWidenMulAddHighI16x8ToI32x4Reg => {
+            MachineSemanticKind::PackedWidenMulAddHighI16x8ToI32x4Reg
         }
         SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg => {
             MachineSemanticKind::PackedUdotAddU8x16ToU32x4Reg

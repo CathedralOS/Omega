@@ -25,6 +25,11 @@ struct Demand {
     wide: bool,
     profile: &'static SimdProfile,
     loads: u32,
+    // Narrow streams cover two or four result vectors per Q load.
+    half_loads: u32,
+    quarter_loads: u32,
+    shared_extensions: u32,
+    reused_addresses: u32,
     arithmetic: u32,
     arithmetic_q4: u32,
     reduction: Option<OpCost>,
@@ -54,6 +59,10 @@ impl Demand {
             wide: group.memory.wide,
             profile,
             loads: 0,
+            half_loads: 0,
+            quarter_loads: 0,
+            shared_extensions: 0,
+            reused_addresses: 0,
             arithmetic: 0,
             arithmetic_q4: 0,
             reduction: None,
@@ -69,8 +78,33 @@ impl Demand {
         };
         for node in &candidate.dag {
             match *node {
-                VecDagNode::Load { .. } => {
+                VecDagNode::Load { lane_bytes, .. } => {
                     demand.loads += 1;
+                    if candidate.widening {
+                        match candidate.domain.elem_size() / lane_bytes {
+                            1 => {}
+                            2 => demand.half_loads += 1,
+                            4 => demand.quarter_loads += 1,
+                            _ => return None,
+                        }
+                    }
+                }
+                VecDagNode::Widening(operation) if candidate.widening => {
+                    use widening::{Extension, Operation};
+                    let cost = match operation {
+                        Operation::Extend(..) => {
+                            if operation.output_span(candidate.domain.elem_size()) == 2 {
+                                demand.shared_extensions += 1;
+                            }
+                            profile.widen
+                        }
+                        Operation::Product(Extension::UnsignedByte, _) => profile.mul_i16,
+                        Operation::Product(Extension::SignedHalfword, _) => profile.mul_i32,
+                        Operation::Accumulate(Extension::UnsignedByte, _) => profile.mla_i16,
+                        Operation::Accumulate(Extension::SignedHalfword, _) => profile.mla_i32,
+                    };
+                    demand.arithmetic += 1;
+                    demand.arithmetic_q4 += u32::from(cost.recip_throughput_q4);
                 }
                 VecDagNode::Broadcast(source) => {
                     demand.invariant_vectors = demand.invariant_vectors.saturating_add(1);
@@ -144,6 +178,10 @@ impl Demand {
             // The seed survives the loop until the vector exit.
             demand.live_gprs = demand.live_gprs.saturating_add(1);
         }
+        if candidate.widening {
+            demand.reused_addresses =
+                (demand.loads + 1).checked_sub(group.bases.entries.len() as u32)?;
+        }
         if demand.arithmetic == 0 || demand.loads == 0 {
             return None;
         }
@@ -151,6 +189,17 @@ impl Demand {
         for (position, node) in candidate.dag.iter().enumerate() {
             if matches!(node, VecDagNode::Broadcast(_)) {
                 continue;
+            }
+            if let VecDagNode::Widening(mut operation) = *node {
+                let inputs = operation.operands();
+                for (slot, &input) in inputs.iter().enumerate() {
+                    if last_use[input] == position
+                        && !inputs[..slot].contains(&input)
+                        && !matches!(candidate.dag[input], VecDagNode::Broadcast(_))
+                    {
+                        live -= 1;
+                    }
+                }
             }
             if let VecDagNode::Binary { lhs, rhs, .. } = *node {
                 for input in [Some(lhs), (lhs != rhs).then_some(rhs)]
@@ -180,23 +229,35 @@ impl Demand {
 
     fn cost(self, layout: Layout) -> Score {
         let width = layout.vectors;
-        let loads = self.loads * width;
+        let full_loads = self.loads - self.half_loads - self.quarter_loads;
+        let loads = full_loads * width + self.half_loads * width.div_ceil(2) + self.quarter_loads;
+        let saved_extensions = self.shared_extensions * (width / 2);
         let stores = u32::from(self.reduction.is_none());
         let transfers = loads + stores * width;
         let addresses = if self.x86 || width == 1 {
             0
         } else {
-            self.loads + stores
+            self.loads + stores - self.reused_addresses
         };
-        let memory_instructions = transfers / if layout.paired { 2 } else { 1 };
-        let instructions = memory_instructions + self.arithmetic * width + addresses + 3;
+        // Pair within a stream only. A single Q from each of two
+        // independent bases still requires two loads.
+        let memory_instructions = if layout.paired {
+            (full_loads + stores) * width.div_ceil(2) + self.half_loads + self.quarter_loads
+        } else {
+            transfers
+        };
+        let instructions =
+            memory_instructions + self.arithmetic * width - saved_extensions + addresses + 3;
         // Each accumulator recurs once per group. Doubling the width
         // doubles the issue demand but leaves that dependency length fixed.
         // Invariant splats occupy registers and execute outside the group.
         let pressure_q4 = self
             .profile
             .loop_issue_q4(loads, stores * width, instructions)
-            .max(self.arithmetic_q4 * width);
+            .max(
+                self.arithmetic_q4 * width
+                    - saved_extensions * u32::from(self.profile.widen.recip_throughput_q4),
+            );
         // Only the Arm cover needs an address scratch. x86-64 encodes
         // the scaled index directly. Both may need a group-sized cutoff.
         let gprs = self.live_gprs.saturating_add(if width > 1 {
@@ -261,6 +322,14 @@ fn select(demand: Demand, max_vectors: u64, pairs: bool) -> Layout {
         }
     }
     best
+}
+
+/// Widening streams scale the same group counter by different byte counts.
+/// The preheader assigns a distinct adjusted base to each (pointer, stride).
+/// Reuse the resulting address for all reads and writes of that stream.
+struct GroupTransfers {
+    layout: Layout,
+    addresses: SmallMap<VirtualRegisterId, VirtualRegisterId>,
 }
 
 pub(super) struct GroupLoop<'a> {
@@ -413,14 +482,39 @@ impl GroupLoop<'_> {
         let pairs = !self.memory.x86
             && available(keys.packed_load128_pair)
             && (demand.reduction.is_some() || available(keys.packed_store128_pair));
-        // NEON indexes bytes. SIB indexes elements and scales each transfer.
+        // Widening counts output vectors. Other NEON loops count bytes
+        // and x86 SIB addressing scales an element index.
         let lanes = self.candidate.domain.vector_lanes() * if self.memory.wide { 2 } else { 1 };
-        let step = if self.memory.x86 { lanes } else { 16 };
+        let step = if self.candidate.widening {
+            1
+        } else if self.memory.x86 {
+            lanes
+        } else {
+            16
+        };
         let max_vectors = match self.candidate.limit {
             LoopLimit::Constant(end) => end / lanes,
             LoopLimit::Register(_) => u64::MAX,
         };
         let layout = select(demand, max_vectors, pairs);
+        if self.candidate.widening && layout.vectors > 1 {
+            // The cleanup remains legal even if the target lacks a high half
+            // or the two-vector byte load.
+            let missing_high = self.candidate.dag.iter().any(|node| {
+                let VecDagNode::Widening(operation) = node else {
+                    return false;
+                };
+                layout.vectors as usize > operation.output_span(self.candidate.domain.elem_size())
+                    && operation.half_instruction(constraints, true).is_none()
+            });
+            if missing_high
+                || (layout.vectors == 2
+                    && demand.quarter_loads > 0
+                    && keys.packed_load_64_zero_extend.is_none())
+            {
+                return Ok(());
+            }
+        }
         let mut emit = Emitter {
             function,
             constraints,
@@ -495,12 +589,19 @@ impl GroupLoop<'_> {
                     keys.subtract_i64_immediate,
                     &[bound, cutoff],
                 )?);
-                let remaining = emit.scratch(bound, 2)?;
-                instructions.push(emit.instruction(
-                    SelectedInstructionKind::WrappingSubtractI64,
-                    keys.subtract_i64,
-                    &[bound, self.counter, remaining],
-                )?);
+                let remaining = if self.candidate.widening {
+                    // The preheader biases every base by start and initializes
+                    // the vector counter to zero. The bound is already a distance.
+                    bound
+                } else {
+                    let distance = emit.scratch(bound, 2)?;
+                    instructions.push(emit.instruction(
+                        SelectedInstructionKind::WrappingSubtractI64,
+                        keys.subtract_i64,
+                        &[bound, self.counter, distance],
+                    )?);
+                    distance
+                };
                 instructions.push(emit.compare(remaining, LoopLimit::Constant(extra + 1))?);
                 (
                     LoopLimit::Register(cutoff),
@@ -691,26 +792,54 @@ impl GroupLoop<'_> {
     ) -> Result<Vec<SelectedInstruction>, VectorizationError> {
         let width = layout.vectors as usize;
         let mut body = Vec::new();
+        let mut transfers = GroupTransfers {
+            layout,
+            addresses: SmallMap::new(),
+        };
         let mut results: Vec<[VirtualRegisterId; 4]> = Vec::with_capacity(self.candidate.dag.len());
         for (position, node) in self.candidate.dag.iter().enumerate() {
             let mut values = [self.dag_vregs[position]; 4];
             match *node {
                 VecDagNode::Broadcast(_) => {}
-                VecDagNode::Widening(_) => return Err(VectorizationError::MalformedLoop),
+                VecDagNode::Widening(mut operation) => {
+                    let span = operation.output_span(self.candidate.domain.elem_size());
+                    for (part, slots) in values[..width].chunks_exact_mut(span).enumerate() {
+                        let (kind, key) = operation
+                            .half_instruction(emit.constraints, part % 2 != 0)
+                            .ok_or(VectorizationError::MalformedLoop)?;
+                        let inputs = operation.operands();
+                        let result = emit.scratch(slots[0], inputs.len() as u16)?;
+                        let mut operands = [result; 4];
+                        for (operand, &input) in operands.iter_mut().zip(inputs.iter()) {
+                            *operand = results[input][part * span];
+                        }
+                        body.push(emit.instruction(kind, key, &operands[..=inputs.len()])?);
+                        slots.fill(result);
+                    }
+                }
                 VecDagNode::Load {
                     base,
                     place,
                     instruction,
-                    ..
+                    lane_bytes,
                 } => {
+                    let span = if self.candidate.widening {
+                        usize::from(self.candidate.domain.elem_size() / lane_bytes).min(width)
+                    } else {
+                        1
+                    };
                     self.transfer(
                         emit,
                         &mut body,
-                        layout,
-                        (base, place, instruction),
-                        &mut values[..width],
+                        &mut transfers,
+                        (base, place, instruction, lane_bytes),
+                        &mut values[..width / span],
                         false,
                     )?;
+                    // Expand backwards so aliases do not overwrite the next Q.
+                    for copy in (0..width).rev() {
+                        values[copy] = values[copy / span];
+                    }
                 }
                 VecDagNode::SignExtend { input, shift } => {
                     for (copy, value) in values[..width].iter_mut().enumerate() {
@@ -781,8 +910,8 @@ impl GroupLoop<'_> {
             } => self.transfer(
                 emit,
                 &mut body,
-                layout,
-                (base, place, instruction),
+                &mut transfers,
+                (base, place, instruction, self.candidate.domain.elem_size()),
                 &mut results[root][..width],
                 true,
             )?,
@@ -804,15 +933,20 @@ impl GroupLoop<'_> {
         &self,
         emit: &mut Emitter<'_>,
         body: &mut Vec<SelectedInstruction>,
-        layout: Layout,
-        (base, place, original): (BasePointerSource, PlaceId, SelectedInstructionId),
+        transfers: &mut GroupTransfers,
+        (base, place, original, lane_bytes): (
+            BasePointerSource,
+            PlaceId,
+            SelectedInstructionId,
+            u8,
+        ),
         values: &mut [VirtualRegisterId],
         store: bool,
     ) -> Result<(), VectorizationError> {
         let keys = &emit.constraints.keys;
         let base_register = *self
             .bases
-            .get(&(base, self.candidate.domain.elem_size()))
+            .get(&(base, lane_bytes))
             .ok_or(VectorizationError::MalformedLoop)?;
         if self.memory.x86 {
             let scale = self.candidate.domain.elem_size();
@@ -861,20 +995,42 @@ impl GroupLoop<'_> {
             }
             return Ok(());
         }
-        let address = emit.scratch(self.counter, 2)?;
-        body.push(emit.instruction(
-            SelectedInstructionKind::WrappingAddI64,
-            keys.add_i64,
-            &[base_register, self.counter, address],
-        )?);
-        let count = if layout.paired { 2 } else { 1 };
+        let group_bytes = u32::from(lane_bytes) * self.candidate.domain.vector_lanes() as u32;
+        let layout = transfers.layout;
+        let address = if let Some(&address) = transfers.addresses.get(&base_register) {
+            address
+        } else {
+            let address = emit.scratch(self.counter, 2)?;
+            body.push(emit.instruction(
+                if self.candidate.widening {
+                    SelectedInstructionKind::AddShiftedLeftI64 {
+                        shift: group_bytes.trailing_zeros() as u8,
+                    }
+                } else {
+                    SelectedInstructionKind::WrappingAddI64
+                },
+                keys.add_i64,
+                &[base_register, self.counter, address],
+            )?);
+            if self.candidate.widening {
+                transfers.addresses.insert(base_register, address);
+            }
+            address
+        };
+        let paired = layout.paired && values.len() >= 2;
+        let count = if paired { 2 } else { 1 };
+        let bytes = (layout.vectors * group_bytes).min(16);
         let displacement = self
             .place_index
             .access(emit.function, original)
             .map_or(0, |access| access.byte_offset);
         for (chunk, registers) in values.chunks_exact_mut(count).enumerate() {
             let byte_offset = (chunk * count * 16) as u32;
-            let (kind, key) = match (store, layout.paired) {
+            let (kind, key) = match (store, paired) {
+                (false, false) if bytes == 8 => (
+                    SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset },
+                    keys.packed_load_64_zero_extend,
+                ),
                 (false, false) => (
                     SelectedInstructionKind::PackedLoad128 { byte_offset },
                     keys.packed_load_128,
@@ -914,7 +1070,7 @@ impl GroupLoop<'_> {
                 byte_offset: displacement
                     .checked_add(byte_offset)
                     .ok_or(VectorizationError::MalformedLoop)?,
-                byte_count: count as u32 * 16,
+                byte_count: count as u32 * bytes,
                 role: if store {
                     SelectedMemoryAccessRole::WritePlace
                 } else {

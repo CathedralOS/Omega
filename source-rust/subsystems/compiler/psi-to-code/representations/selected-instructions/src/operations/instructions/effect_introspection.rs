@@ -352,6 +352,7 @@ impl SelectedInstructionKind {
             | Self::PackedShiftRightArithmeticI16x8Reg { .. }
             | Self::PackedShuffleI16x8Reg { .. }
             | Self::PackedWidenU8x8ToI16x8Reg
+            | Self::PackedWidenHighU8x16ToI16x8Reg
             | Self::PackedNarrowI16x8ToU8x8SaturatingReg
             | Self::PackedAddU8x16Reg
             | Self::PackedMinI16x8Reg
@@ -558,9 +559,13 @@ impl SelectedInstructionKind {
             | Self::PackedWidenAddU8x8ToI16x8Reg
             | Self::PackedWidenAddHighU8x16ToI16x8Reg
             | Self::PackedWidenMulU8x8ToU16x8Reg
+            | Self::PackedWidenMulHighU8x16ToU16x8Reg
             | Self::PackedWidenMulAddU8x8ToU16x8Reg
+            | Self::PackedWidenMulAddHighU8x16ToU16x8Reg
             | Self::PackedWidenMulI16x4ToI32x4Reg
+            | Self::PackedWidenMulHighI16x8ToI32x4Reg
             | Self::PackedWidenMulAddI16x4ToI32x4Reg
+            | Self::PackedWidenMulAddHighI16x8ToI32x4Reg
             | Self::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
             | Self::PackedCmpGeU16x8Reg
             | Self::PackedCmpGtU16x8Reg
@@ -1426,6 +1431,7 @@ impl SelectedInstructionKind {
             | Self::PackedShiftRightArithmeticI16x8Reg { .. }
             | Self::PackedShuffleI16x8Reg { .. }
             | Self::PackedWidenU8x8ToI16x8Reg
+            | Self::PackedWidenHighU8x16ToI16x8Reg
             | Self::PackedNarrowI16x8ToU8x8SaturatingReg
             | Self::PackedAddU8x16Reg
             | Self::PackedMinI16x8Reg
@@ -1633,9 +1639,13 @@ impl SelectedInstructionKind {
             | Self::PackedWidenAddU8x8ToI16x8Reg
             | Self::PackedWidenAddHighU8x16ToI16x8Reg
             | Self::PackedWidenMulU8x8ToU16x8Reg
+            | Self::PackedWidenMulHighU8x16ToU16x8Reg
             | Self::PackedWidenMulAddU8x8ToU16x8Reg
+            | Self::PackedWidenMulAddHighU8x16ToU16x8Reg
             | Self::PackedWidenMulI16x4ToI32x4Reg
+            | Self::PackedWidenMulHighI16x8ToI32x4Reg
             | Self::PackedWidenMulAddI16x4ToI32x4Reg
+            | Self::PackedWidenMulAddHighI16x8ToI32x4Reg
             | Self::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
             | Self::PackedCmpGeU16x8Reg
             | Self::PackedCmpGtU16x8Reg

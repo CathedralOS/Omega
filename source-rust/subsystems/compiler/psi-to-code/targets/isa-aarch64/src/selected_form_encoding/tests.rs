@@ -2091,6 +2091,36 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
             &[0xfc62_7820],
         ),
         (
+            Kind::PackedWidenHighU8x16ToI16x8Reg,
+            Fam::PackedWidenHighU8x16ToI16x8Reg,
+            &["q1", "q0"],
+            &[0x6f08_a420],
+        ),
+        (
+            Kind::PackedWidenMulHighU8x16ToU16x8Reg,
+            Fam::PackedWidenMulHighU8x16ToU16x8Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e22_c020],
+        ),
+        (
+            Kind::PackedWidenMulAddHighU8x16ToU16x8Reg,
+            Fam::PackedWidenMulAddHighU8x16ToU16x8Reg,
+            &["q1", "q2", "q0", "q0"],
+            &[0x6e22_8020],
+        ),
+        (
+            Kind::PackedWidenMulHighI16x8ToI32x4Reg,
+            Fam::PackedWidenMulHighI16x8ToI32x4Reg,
+            &["q1", "q2", "q0"],
+            &[0x4e62_c020],
+        ),
+        (
+            Kind::PackedWidenMulAddHighI16x8ToI32x4Reg,
+            Fam::PackedWidenMulAddHighI16x8ToI32x4Reg,
+            &["q1", "q2", "q0", "q0"],
+            &[0x4e62_8020],
+        ),
+        (
             Kind::PackedWidenMulI16x4ToI32x4Reg,
             Fam::PackedWidenMulI16x4ToI32x4Reg,
             &["q1", "q2", "q0"],

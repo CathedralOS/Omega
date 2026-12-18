@@ -99,7 +99,9 @@ pub(super) fn derive(
                 | SelectedInstructionKind::PackedMulAddI16x8Reg
                 | SelectedInstructionKind::PackedMulSubI16x8Reg
                 | SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg
+                | SelectedInstructionKind::PackedWidenMulAddHighU8x16ToU16x8Reg
                 | SelectedInstructionKind::PackedWidenMulAddI16x4ToI32x4Reg
+                | SelectedInstructionKind::PackedWidenMulAddHighI16x8ToI32x4Reg
                 | SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
                 | SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
                 | SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4Reg => {

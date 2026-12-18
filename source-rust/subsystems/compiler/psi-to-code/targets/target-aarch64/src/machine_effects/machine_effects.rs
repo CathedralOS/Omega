@@ -1589,6 +1589,7 @@ fn encoded_effects(
         | S::CopyFloat64
         | S::PackedShiftRightArithmeticI16x8Reg
         | S::PackedWidenU8x8ToI16x8Reg
+        | S::PackedWidenHighU8x16ToI16x8Reg
         | S::PackedNarrowI16x8ToU8x8SaturatingReg
         | S::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg
         | S::PackedAbsI16x8Reg
@@ -1690,7 +1691,9 @@ fn encoded_effects(
         | S::PackedMulAddI16x8Reg
         | S::PackedMulSubI16x8Reg
         | S::PackedWidenMulAddU8x8ToU16x8Reg
-        | S::PackedWidenMulAddI16x4ToI32x4Reg => {
+        | S::PackedWidenMulAddHighU8x16ToU16x8Reg
+        | S::PackedWidenMulAddI16x4ToI32x4Reg
+        | S::PackedWidenMulAddHighI16x8ToI32x4Reg => {
             let mut effects = plain(vec![0, 1, 2], vec![3]);
             let mut clobbers = Vec::new();
             for name in ["q28", "q29", "q30", "q31"] {
@@ -1779,7 +1782,9 @@ fn encoded_effects(
         | S::PackedWidenAddU8x8ToI16x8Reg
         | S::PackedWidenAddHighU8x16ToI16x8Reg
         | S::PackedWidenMulU8x8ToU16x8Reg
+        | S::PackedWidenMulHighU8x16ToU16x8Reg
         | S::PackedWidenMulI16x4ToI32x4Reg
+        | S::PackedWidenMulHighI16x8ToI32x4Reg
         | S::PackedMulI16x8Reg
         | S::PackedTblU8x16Reg
         | S::PackedAlignRightBytesU8x16Reg
@@ -2381,7 +2386,9 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
         | MachineSemanticKind::PackedMulAddI16x8Reg
         | MachineSemanticKind::PackedMulSubI16x8Reg
         | MachineSemanticKind::PackedWidenMulAddU8x8ToU16x8Reg
-        | MachineSemanticKind::PackedWidenMulAddI16x4ToI32x4Reg => {
+        | MachineSemanticKind::PackedWidenMulAddHighU8x16ToU16x8Reg
+        | MachineSemanticKind::PackedWidenMulAddI16x4ToI32x4Reg
+        | MachineSemanticKind::PackedWidenMulAddHighI16x8ToI32x4Reg => {
             MachineSizeKnowledge::EncoderResolved {
                 minimum_bytes: 4,
                 maximum_bytes: Some(12),

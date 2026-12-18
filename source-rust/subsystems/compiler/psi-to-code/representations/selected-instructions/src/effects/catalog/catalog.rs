@@ -186,6 +186,7 @@ machine_semantic_kinds! {
     { fixed PackedShiftRightArithmeticI16x8Reg },
     { fixed PackedShuffleI16x8Reg },
     { fixed PackedWidenU8x8ToI16x8Reg },
+    { fixed PackedWidenHighU8x16ToI16x8Reg },
     { fixed PackedNarrowI16x8ToU8x8SaturatingReg },
     { fixed PackedAddU8x16Reg },
     { fixed PackedMinI16x8Reg },
@@ -508,9 +509,13 @@ machine_semantic_kinds! {
     { fixed PackedWidenAddU8x8ToI16x8Reg },
     { fixed PackedWidenAddHighU8x16ToI16x8Reg },
     { fixed PackedWidenMulU8x8ToU16x8Reg },
+    { fixed PackedWidenMulHighU8x16ToU16x8Reg },
     { fixed PackedWidenMulAddU8x8ToU16x8Reg },
+    { fixed PackedWidenMulAddHighU8x16ToU16x8Reg },
     { fixed PackedWidenMulI16x4ToI32x4Reg },
+    { fixed PackedWidenMulHighI16x8ToI32x4Reg },
     { fixed PackedWidenMulAddI16x4ToI32x4Reg },
+    { fixed PackedWidenMulAddHighI16x8ToI32x4Reg },
     { fixed PackedUdotAddU8x16ToU32x4Reg },
     { fixed PackedSdotAddI8x16ToI32x4Reg },
     { fixed PackedUsdotAddU8I8x16ToI32x4Reg },
@@ -919,6 +924,7 @@ pub enum MachineAlternativeFamily {
     PackedShiftRightArithmeticI16x8Reg,
     PackedShuffleI16x8Reg,
     PackedWidenU8x8ToI16x8Reg,
+    PackedWidenHighU8x16ToI16x8Reg,
     PackedNarrowI16x8ToU8x8SaturatingReg,
     PackedAddU8x16Reg,
     PackedMinI16x8Reg,
@@ -1241,9 +1247,13 @@ pub enum MachineAlternativeFamily {
     PackedWidenAddU8x8ToI16x8Reg,
     PackedWidenAddHighU8x16ToI16x8Reg,
     PackedWidenMulU8x8ToU16x8Reg,
+    PackedWidenMulHighU8x16ToU16x8Reg,
     PackedWidenMulAddU8x8ToU16x8Reg,
+    PackedWidenMulAddHighU8x16ToU16x8Reg,
     PackedWidenMulI16x4ToI32x4Reg,
+    PackedWidenMulHighI16x8ToI32x4Reg,
     PackedWidenMulAddI16x4ToI32x4Reg,
+    PackedWidenMulAddHighI16x8ToI32x4Reg,
     PackedUdotAddU8x16ToU32x4Reg,
     PackedSdotAddI8x16ToI32x4Reg,
     PackedUsdotAddU8I8x16ToI32x4Reg,
@@ -1566,6 +1576,9 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             }
             MachineSemanticKind::PackedShuffleI16x8Reg => Self::PackedShuffleI16x8Reg,
             MachineSemanticKind::PackedWidenU8x8ToI16x8Reg => Self::PackedWidenU8x8ToI16x8Reg,
+            MachineSemanticKind::PackedWidenHighU8x16ToI16x8Reg => {
+                Self::PackedWidenHighU8x16ToI16x8Reg
+            }
             MachineSemanticKind::PackedNarrowI16x8ToU8x8SaturatingReg => {
                 Self::PackedNarrowI16x8ToU8x8SaturatingReg
             }
@@ -1986,14 +1999,26 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
                 Self::PackedWidenAddHighU8x16ToI16x8Reg
             }
             MachineSemanticKind::PackedWidenMulU8x8ToU16x8Reg => Self::PackedWidenMulU8x8ToU16x8Reg,
+            MachineSemanticKind::PackedWidenMulHighU8x16ToU16x8Reg => {
+                Self::PackedWidenMulHighU8x16ToU16x8Reg
+            }
             MachineSemanticKind::PackedWidenMulAddU8x8ToU16x8Reg => {
                 Self::PackedWidenMulAddU8x8ToU16x8Reg
+            }
+            MachineSemanticKind::PackedWidenMulAddHighU8x16ToU16x8Reg => {
+                Self::PackedWidenMulAddHighU8x16ToU16x8Reg
             }
             MachineSemanticKind::PackedWidenMulI16x4ToI32x4Reg => {
                 Self::PackedWidenMulI16x4ToI32x4Reg
             }
+            MachineSemanticKind::PackedWidenMulHighI16x8ToI32x4Reg => {
+                Self::PackedWidenMulHighI16x8ToI32x4Reg
+            }
             MachineSemanticKind::PackedWidenMulAddI16x4ToI32x4Reg => {
                 Self::PackedWidenMulAddI16x4ToI32x4Reg
+            }
+            MachineSemanticKind::PackedWidenMulAddHighI16x8ToI32x4Reg => {
+                Self::PackedWidenMulAddHighI16x8ToI32x4Reg
             }
             MachineSemanticKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg => {
                 Self::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg
