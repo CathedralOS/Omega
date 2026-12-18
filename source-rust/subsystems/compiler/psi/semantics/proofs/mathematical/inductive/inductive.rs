@@ -247,7 +247,31 @@ pub(crate) fn check_inductive_block(
                         let index_types = binders.split_off(np);
                         return Ok((binders, index_types, level));
                     }
-                    _ => return Err(CoreError::InductiveSortNotRelevant),
+                    Term::Sort(Sort::Strict(_))
+                    | Term::Dummy
+                    | Term::Variable(_)
+                    | Term::Lambda { .. }
+                    | Term::Apply { .. }
+                    | Term::Sigma { .. }
+                    | Term::Pair { .. }
+                    | Term::Fst { .. }
+                    | Term::Snd { .. }
+                    | Term::Two
+                    | Term::TwoZero
+                    | Term::TwoOne
+                    | Term::CaseTwo { .. }
+                    | Term::Id { .. }
+                    | Term::Refl { .. }
+                    | Term::IdElim { .. }
+                    | Term::Empty
+                    | Term::EmptyElim { .. }
+                    | Term::Squash { .. }
+                    | Term::SquashIntro { .. }
+                    | Term::SquashElim { .. }
+                    | Term::Box { .. }
+                    | Term::BoxIntro { .. }
+                    | Term::BoxElim { .. }
+                    | Term::Constant { .. } => return Err(CoreError::InductiveSortNotRelevant),
                 }
             }
         })()
@@ -1037,13 +1061,13 @@ pub fn declare_mutual_inductive_family(
                     fcur = ac;
                 }
                 let (head, args) = unwind_app(arena, fcur);
-                let rec_m = match *arena.node(head) {
-                    Term::Constant { declaration, .. }
-                        if declaration >= base && declaration < base + nm as u32 =>
-                    {
-                        (declaration - base) as usize
-                    }
-                    _ => 0,
+                let rec_m = if let Term::Constant { declaration, .. } = *arena.node(head)
+                    && declaration >= base
+                    && declaration < base + nm as u32
+                {
+                    (declaration - base) as usize
+                } else {
+                    0
                 };
                 let index_args = if args.len() >= split {
                     args[split..].to_vec()

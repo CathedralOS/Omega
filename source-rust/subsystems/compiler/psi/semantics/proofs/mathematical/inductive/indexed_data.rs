@@ -245,16 +245,18 @@ impl S {
                 let body = b.term(arena, scope);
                 scope.pop();
                 let body = body?;
-                match self {
-                    Self::Pi(..) => Term::Pi {
+                if let Self::Pi(..) = self {
+                    Term::Pi {
                         domain,
                         codomain: body,
-                    },
-                    Self::Lam(..) => Term::Lambda { domain, body },
-                    _ => Term::Sigma {
+                    }
+                } else if let Self::Lam(..) = self {
+                    Term::Lambda { domain, body }
+                } else {
+                    Term::Sigma {
                         domain,
                         codomain: body,
-                    },
+                    }
                 }
             }
             Self::App(f, x) => Term::Apply {
@@ -310,14 +312,14 @@ fn result_sort_level(
     let mut ty = infer_type(arena, context, function, &mut budget)?;
     loop {
         let head = weak_head_normalize(arena, context.signature(), ty, &mut budget)?;
-        match arena.get(head) {
-            Term::Pi { codomain, .. } => ty = codomain,
-            Term::Sort(sort) => return Ok(sort.level()),
-            _ => {
-                return Err(IndexedDataError::Malformed(
-                    "a field domain or constraint does not return a universe",
-                ));
-            }
+        if let Term::Pi { codomain, .. } = arena.get(head) {
+            ty = codomain;
+        } else if let Term::Sort(sort) = arena.get(head) {
+            return Ok(sort.level());
+        } else {
+            return Err(IndexedDataError::Malformed(
+                "a field domain or constraint does not return a universe",
+            ));
         }
     }
 }

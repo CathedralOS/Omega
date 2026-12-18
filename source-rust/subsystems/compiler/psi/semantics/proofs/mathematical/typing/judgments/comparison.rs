@@ -631,12 +631,11 @@ fn enter_heads<'a>(
         ),
         (&Term::Lambda { body: lb, .. }, &Term::Lambda { body: rb, .. }) => {
             let ty = head(arena, context, shared_type, budget, retained)?;
-            match *arena.node(ty) {
-                Term::Pi { domain, codomain } => {
-                    context.bindings.push(domain);
-                    compare(terms(lb, rb).at(codomain, retained), None)
-                }
-                _ => Step::Complete(false),
+            if let Term::Pi { domain, codomain } = *arena.node(ty) {
+                context.bindings.push(domain);
+                compare(terms(lb, rb).at(codomain, retained), None)
+            } else {
+                Step::Complete(false)
             }
         }
         (
@@ -650,8 +649,8 @@ fn enter_heads<'a>(
             },
         ) => {
             let ty = head(arena, context, shared_type, budget, retained)?;
-            match *arena.node(ty) {
-                Term::Sigma { domain, codomain } => compare(
+            if let Term::Sigma { domain, codomain } = *arena.node(ty) {
+                compare(
                     terms(lf, rf).at(domain, retained),
                     Some(Work::PairFirst(Box::new(PairFirstWork {
                         left: Second::Stored(ls),
@@ -660,8 +659,9 @@ fn enter_heads<'a>(
                         substitution: lf,
                         retained,
                     }))),
-                ),
-                _ => Step::Complete(false),
+                )
+            } else {
+                Step::Complete(false)
             }
         }
         (
@@ -734,9 +734,10 @@ fn enter_heads<'a>(
         ),
         (&Term::Refl { value: lv, .. }, &Term::Refl { value: rv, .. }) => {
             let ty = head(arena, context, shared_type, budget, retained)?;
-            match *arena.node(ty) {
-                Term::Id { ty, .. } => compare(terms(lv, rv).at(ty, retained), None),
-                _ => Step::Complete(false),
+            if let Term::Id { ty, .. } = *arena.node(ty) {
+                compare(terms(lv, rv).at(ty, retained), None)
+            } else {
+                Step::Complete(false)
             }
         }
         (
@@ -768,16 +769,18 @@ fn enter_heads<'a>(
         }
         (&Term::SquashIntro { value: lv, .. }, &Term::SquashIntro { value: rv, .. }) => {
             let ty = head(arena, context, shared_type, budget, retained)?;
-            match *arena.node(ty) {
-                Term::Squash { ty } => compare(terms(lv, rv).at(ty, retained), None),
-                _ => Step::Complete(false),
+            if let Term::Squash { ty } = *arena.node(ty) {
+                compare(terms(lv, rv).at(ty, retained), None)
+            } else {
+                Step::Complete(false)
             }
         }
         (&Term::BoxIntro { value: lv, .. }, &Term::BoxIntro { value: rv, .. }) => {
             let ty = head(arena, context, shared_type, budget, retained)?;
-            match *arena.node(ty) {
-                Term::Box { ty } => compare(terms(lv, rv).at(ty, retained), None),
-                _ => Step::Complete(false),
+            if let Term::Box { ty } = *arena.node(ty) {
+                compare(terms(lv, rv).at(ty, retained), None)
+            } else {
+                Step::Complete(false)
             }
         }
         (
@@ -838,72 +841,68 @@ fn enter_heads<'a>(
         ),
         (&Term::Pair { first, second }, _) => {
             let ty = head(arena, context, shared_type, budget, retained)?;
-            match *arena.node(ty) {
-                Term::Sigma { domain, codomain } => {
-                    let other_first = arena.insert(Term::Fst { pair: right });
-                    compare(
-                        terms(first, other_first).at(domain, retained),
-                        Some(Work::PairFirst(Box::new(PairFirstWork {
-                            left: Second::Stored(second),
-                            right: Second::Project(right),
-                            codomain,
-                            substitution: other_first,
-                            retained,
-                        }))),
-                    )
-                }
-                _ => Step::Complete(false),
+            if let Term::Sigma { domain, codomain } = *arena.node(ty) {
+                let other_first = arena.insert(Term::Fst { pair: right });
+                compare(
+                    terms(first, other_first).at(domain, retained),
+                    Some(Work::PairFirst(Box::new(PairFirstWork {
+                        left: Second::Stored(second),
+                        right: Second::Project(right),
+                        codomain,
+                        substitution: other_first,
+                        retained,
+                    }))),
+                )
+            } else {
+                Step::Complete(false)
             }
         }
         (_, &Term::Pair { first, second }) => {
             let ty = head(arena, context, shared_type, budget, retained)?;
-            match *arena.node(ty) {
-                Term::Sigma { domain, codomain } => {
-                    let other_first = arena.insert(Term::Fst { pair: left });
-                    compare(
-                        terms(other_first, first).at(domain, retained),
-                        Some(Work::PairFirst(Box::new(PairFirstWork {
-                            left: Second::Project(left),
-                            right: Second::Stored(second),
-                            codomain,
-                            substitution: other_first,
-                            retained,
-                        }))),
-                    )
-                }
-                _ => Step::Complete(false),
+            if let Term::Sigma { domain, codomain } = *arena.node(ty) {
+                let other_first = arena.insert(Term::Fst { pair: left });
+                compare(
+                    terms(other_first, first).at(domain, retained),
+                    Some(Work::PairFirst(Box::new(PairFirstWork {
+                        left: Second::Project(left),
+                        right: Second::Stored(second),
+                        codomain,
+                        substitution: other_first,
+                        retained,
+                    }))),
+                )
+            } else {
+                Step::Complete(false)
             }
         }
         (&Term::Lambda { body, .. }, _) => {
             let ty = head(arena, context, shared_type, budget, retained)?;
-            match *arena.node(ty) {
-                Term::Pi { domain, codomain } => {
-                    context.bindings.push(domain);
-                    let lifted = shift(arena, right, 0, 1);
-                    let fresh = arena.insert(Term::Variable(0));
-                    let applied = arena.insert(Term::Apply {
-                        function: lifted,
-                        argument: fresh,
-                    });
-                    compare(terms(body, applied).at(codomain, retained), None)
-                }
-                _ => Step::Complete(false),
+            if let Term::Pi { domain, codomain } = *arena.node(ty) {
+                context.bindings.push(domain);
+                let lifted = shift(arena, right, 0, 1);
+                let fresh = arena.insert(Term::Variable(0));
+                let applied = arena.insert(Term::Apply {
+                    function: lifted,
+                    argument: fresh,
+                });
+                compare(terms(body, applied).at(codomain, retained), None)
+            } else {
+                Step::Complete(false)
             }
         }
         (_, &Term::Lambda { body, .. }) => {
             let ty = head(arena, context, shared_type, budget, retained)?;
-            match *arena.node(ty) {
-                Term::Pi { domain, codomain } => {
-                    context.bindings.push(domain);
-                    let lifted = shift(arena, left, 0, 1);
-                    let fresh = arena.insert(Term::Variable(0));
-                    let applied = arena.insert(Term::Apply {
-                        function: lifted,
-                        argument: fresh,
-                    });
-                    compare(terms(body, applied).at(codomain, retained), None)
-                }
-                _ => Step::Complete(false),
+            if let Term::Pi { domain, codomain } = *arena.node(ty) {
+                context.bindings.push(domain);
+                let lifted = shift(arena, left, 0, 1);
+                let fresh = arena.insert(Term::Variable(0));
+                let applied = arena.insert(Term::Apply {
+                    function: lifted,
+                    argument: fresh,
+                });
+                compare(terms(body, applied).at(codomain, retained), None)
+            } else {
+                Step::Complete(false)
             }
         }
         _ => Step::Complete(false),
@@ -1018,9 +1017,10 @@ impl<'a> Work<'a> {
                     value.require_inferred(),
                     budget,
                 )?;
-                let next = match *tail {
-                    TypeTail::Return => None,
-                    _ => Some(Self::TypesCompared { tail, retained }),
+                let next = if matches!(*tail, TypeTail::Return) {
+                    None
+                } else {
+                    Some(Self::TypesCompared { tail, retained })
                 };
                 compare(types.at(shared, retained), next)
             }
@@ -1110,27 +1110,27 @@ impl<'a> Work<'a> {
             } => {
                 let function_type = value.require_inferred();
                 let type_head = head(arena, context, function_type, budget, retained)?;
-                match *arena.node(type_head) {
-                    Term::Pi { domain, .. } => {
-                        if arguments.left == arguments.right {
-                            compare(functions.at(function_type, retained), None)
-                        } else if functions.left == functions.right {
-                            compare(arguments.at(domain, retained), None)
-                        } else {
-                            compare(
-                                arguments.at(domain, retained),
-                                Some(Self::ThenCompare(functions.at(function_type, retained))),
-                            )
-                        }
+                if let Term::Pi { domain, .. } = *arena.node(type_head) {
+                    if arguments.left == arguments.right {
+                        compare(functions.at(function_type, retained), None)
+                    } else if functions.left == functions.right {
+                        compare(arguments.at(domain, retained), None)
+                    } else {
+                        compare(
+                            arguments.at(domain, retained),
+                            Some(Self::ThenCompare(functions.at(function_type, retained))),
+                        )
                     }
-                    _ => Step::Complete(false),
+                } else {
+                    Step::Complete(false)
                 }
             }
             Self::ProjectionType { pairs, retained } => {
                 let inferred = head(arena, context, value.require_inferred(), budget, retained)?;
-                match arena.node(inferred) {
-                    Term::Sigma { .. } => compare(pairs.at(inferred, retained), None),
-                    _ => Step::Complete(false),
+                if matches!(arena.node(inferred), Term::Sigma { .. }) {
+                    compare(pairs.at(inferred, retained), None)
+                } else {
+                    Step::Complete(false)
                 }
             }
             Self::MotiveType(work) => {
@@ -1249,10 +1249,11 @@ impl<'a> Work<'a> {
                     retained,
                 } = *work;
                 let proof_type = head(arena, context, value.require_inferred(), budget, retained)?;
-                match *arena.node(proof_type) {
-                    Term::Id {
-                        ty, left: fixed, ..
-                    } => compare(
+                if let Term::Id {
+                    ty, left: fixed, ..
+                } = *arena.node(proof_type)
+                {
+                    compare(
                         endpoints.at(ty, retained),
                         Some(Self::IdentityEndpoints(Box::new(IdentityEndpointsWork {
                             motive,
@@ -1263,8 +1264,9 @@ impl<'a> Work<'a> {
                             proof_type,
                             retained,
                         }))),
-                    ),
-                    _ => Step::Complete(false),
+                    )
+                } else {
+                    Step::Complete(false)
                 }
             }
             Self::IdentityEndpoints(work) => {
@@ -1321,8 +1323,8 @@ impl<'a> Work<'a> {
                     retained,
                 } = *work;
                 let inferred = head(arena, context, value.require_inferred(), budget, retained)?;
-                match *arena.node(inferred) {
-                    Term::Squash { ty: carrier } => compare(
+                if let Term::Squash { ty: carrier } = *arena.node(inferred) {
+                    compare(
                         scrutinees.at(inferred, retained),
                         Some(Self::SquashScrutinees(Box::new(SquashScrutineesWork {
                             proposition,
@@ -1330,8 +1332,9 @@ impl<'a> Work<'a> {
                             carrier,
                             retained,
                         }))),
-                    ),
-                    _ => Step::Complete(false),
+                    )
+                } else {
+                    Step::Complete(false)
                 }
             }
             Self::SquashScrutinees(work) => {
@@ -1359,8 +1362,8 @@ impl<'a> Work<'a> {
                     retained,
                 } = *work;
                 let inferred = head(arena, context, value.require_inferred(), budget, retained)?;
-                match *arena.node(inferred) {
-                    Term::Box { ty: payload } => compare(
+                if let Term::Box { ty: payload } = *arena.node(inferred) {
+                    compare(
                         scrutinees.at(inferred, retained),
                         Some(Self::BoxScrutinees(Box::new(BoxScrutineesWork {
                             motive,
@@ -1368,8 +1371,9 @@ impl<'a> Work<'a> {
                             payload,
                             retained,
                         }))),
-                    ),
-                    _ => Step::Complete(false),
+                    )
+                } else {
+                    Step::Complete(false)
                 }
             }
             Self::BoxScrutinees(work) => {

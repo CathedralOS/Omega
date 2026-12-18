@@ -246,7 +246,31 @@ pub fn weak_head_normalize_retaining(
                             break;
                         }
                     }
-                    node => match weak_head_focus(node) {
+                    node @ (Term::Dummy
+                    | Term::Variable(_)
+                    | Term::Sort(_)
+                    | Term::Pi { .. }
+                    | Term::Lambda { .. }
+                    | Term::Apply { .. }
+                    | Term::Sigma { .. }
+                    | Term::Pair { .. }
+                    | Term::Fst { .. }
+                    | Term::Snd { .. }
+                    | Term::Two
+                    | Term::TwoZero
+                    | Term::TwoOne
+                    | Term::CaseTwo { .. }
+                    | Term::Id { .. }
+                    | Term::Refl { .. }
+                    | Term::IdElim { .. }
+                    | Term::Empty
+                    | Term::EmptyElim { .. }
+                    | Term::Squash { .. }
+                    | Term::SquashIntro { .. }
+                    | Term::SquashElim { .. }
+                    | Term::Box { .. }
+                    | Term::BoxIntro { .. }
+                    | Term::BoxElim { .. }) => match weak_head_focus(node) {
                         Some((child, slot)) => {
                             frames.push((current, slot));
                             current = child;
@@ -343,10 +367,10 @@ pub fn weak_head_normalize_retaining(
                     }
                     chain_ok.then_some(frames.get(start).0)
                 };
-                let rec_levels = match arena.node(current) {
-                    Term::Constant { levels, .. } => InlineLevels::from_slice(levels),
-                    _ => unreachable!("pending recursor term is a constant"),
+                let Term::Constant { levels, .. } = arena.node(current) else {
+                    unreachable!("pending recursor term is a constant");
                 };
+                let rec_levels = InlineLevels::from_slice(levels);
                 const INLINE_REC_ARGS: usize = 16;
                 let mut inline_args = [TermHandle::invalid(); INLINE_REC_ARGS];
                 let mut spilled_args = if needed > INLINE_REC_ARGS {
@@ -404,7 +428,24 @@ fn weak_head_focus(node: &Term) -> Option<(TermHandle, usize)> {
         Term::SquashElim { scrutinee, .. } | Term::BoxElim { scrutinee, .. } => {
             Some((*scrutinee, 2))
         }
-        _ => None,
+        Term::Dummy
+        | Term::Variable(_)
+        | Term::Sort(_)
+        | Term::Pi { .. }
+        | Term::Lambda { .. }
+        | Term::Sigma { .. }
+        | Term::Pair { .. }
+        | Term::Two
+        | Term::TwoZero
+        | Term::TwoOne
+        | Term::Id { .. }
+        | Term::Refl { .. }
+        | Term::Empty
+        | Term::Squash { .. }
+        | Term::SquashIntro { .. }
+        | Term::Box { .. }
+        | Term::BoxIntro { .. }
+        | Term::Constant { .. } => None,
     }
 }
 
@@ -505,7 +546,24 @@ fn replace_head_focus(
                 scrutinee: head,
             }
         }
-        _ => return parent,
+        Term::Dummy
+        | Term::Variable(_)
+        | Term::Sort(_)
+        | Term::Pi { .. }
+        | Term::Lambda { .. }
+        | Term::Sigma { .. }
+        | Term::Pair { .. }
+        | Term::Two
+        | Term::TwoZero
+        | Term::TwoOne
+        | Term::Id { .. }
+        | Term::Refl { .. }
+        | Term::Empty
+        | Term::Squash { .. }
+        | Term::SquashIntro { .. }
+        | Term::Box { .. }
+        | Term::BoxIntro { .. }
+        | Term::Constant { .. } => return parent,
     };
     arena.insert(replacement)
 }

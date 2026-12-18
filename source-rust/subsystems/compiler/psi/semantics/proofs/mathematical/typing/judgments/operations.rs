@@ -146,7 +146,30 @@ pub(super) fn step_operation<'a>(
                         return Ok(StepOutcome::Next(Operation::Infer(expected_domain)));
                     }
                 }
-                _ => {}
+                Term::Dummy
+                | Term::Variable(_)
+                | Term::Sort(_)
+                | Term::Pi { .. }
+                | Term::Apply { .. }
+                | Term::Sigma { .. }
+                | Term::Fst { .. }
+                | Term::Snd { .. }
+                | Term::Two
+                | Term::TwoZero
+                | Term::TwoOne
+                | Term::CaseTwo { .. }
+                | Term::Id { .. }
+                | Term::Refl { .. }
+                | Term::IdElim { .. }
+                | Term::Empty
+                | Term::EmptyElim { .. }
+                | Term::Squash { .. }
+                | Term::SquashIntro { .. }
+                | Term::SquashElim { .. }
+                | Term::Box { .. }
+                | Term::BoxIntro { .. }
+                | Term::BoxElim { .. }
+                | Term::Constant { .. } => {}
             }
             let expected_sort = match sort {
                 Some(expected_sort) => Some(expected_sort),
@@ -499,7 +522,14 @@ pub(super) fn step_operation<'a>(
                 });
                 return Ok(StepOutcome::Next(Operation::Infer(proof)));
             }
-            _ => infer_leaf_type(arena, context, term)?,
+            Term::Dummy
+            | Term::Variable(_)
+            | Term::Sort(_)
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::Empty
+            | Term::Constant { .. } => infer_leaf_type(arena, context, term)?,
         }),
     };
     Ok(StepOutcome::Value(value))

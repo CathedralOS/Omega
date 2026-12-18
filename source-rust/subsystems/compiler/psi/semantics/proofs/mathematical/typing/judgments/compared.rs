@@ -23,7 +23,31 @@ pub(super) fn finish_identity_motive<'a>(
                 codomain: motive_codomain,
             });
         }
-        _ => {
+        Term::Dummy
+        | Term::Variable(_)
+        | Term::Pi { .. }
+        | Term::Lambda { .. }
+        | Term::Apply { .. }
+        | Term::Sigma { .. }
+        | Term::Pair { .. }
+        | Term::Fst { .. }
+        | Term::Snd { .. }
+        | Term::Two
+        | Term::TwoZero
+        | Term::TwoOne
+        | Term::CaseTwo { .. }
+        | Term::Id { .. }
+        | Term::Refl { .. }
+        | Term::IdElim { .. }
+        | Term::Empty
+        | Term::EmptyElim { .. }
+        | Term::Squash { .. }
+        | Term::SquashIntro { .. }
+        | Term::SquashElim { .. }
+        | Term::Box { .. }
+        | Term::BoxIntro { .. }
+        | Term::BoxElim { .. }
+        | Term::Constant { .. } => {
             return Err(CoreError::IdentityMotiveCodomainNotAUniverse {
                 codomain: motive_codomain,
             });
@@ -107,7 +131,31 @@ pub(super) fn finish_motive_match<'a>(
                 Term::Sort(Sort::Strict(_)) => {
                     return Err(CoreError::StrictCaseMotiveCodomain { codomain });
                 }
-                _ => {
+                Term::Dummy
+                | Term::Variable(_)
+                | Term::Pi { .. }
+                | Term::Lambda { .. }
+                | Term::Apply { .. }
+                | Term::Sigma { .. }
+                | Term::Pair { .. }
+                | Term::Fst { .. }
+                | Term::Snd { .. }
+                | Term::Two
+                | Term::TwoZero
+                | Term::TwoOne
+                | Term::CaseTwo { .. }
+                | Term::Id { .. }
+                | Term::Refl { .. }
+                | Term::IdElim { .. }
+                | Term::Empty
+                | Term::EmptyElim { .. }
+                | Term::Squash { .. }
+                | Term::SquashIntro { .. }
+                | Term::SquashElim { .. }
+                | Term::Box { .. }
+                | Term::BoxIntro { .. }
+                | Term::BoxElim { .. }
+                | Term::Constant { .. } => {
                     return Err(CoreError::CaseMotiveCodomainNotAUniverse { codomain });
                 }
             }

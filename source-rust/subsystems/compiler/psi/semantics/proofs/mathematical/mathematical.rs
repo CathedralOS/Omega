@@ -16,6 +16,7 @@
 // does not perform proof search, tactic synthesis, or compiler-side lowering.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 #[path = "arithmetic/arithmetic.rs"]
 pub mod arithmetic;

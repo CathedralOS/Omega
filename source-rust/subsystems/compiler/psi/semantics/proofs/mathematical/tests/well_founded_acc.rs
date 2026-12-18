@@ -2624,10 +2624,12 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                 "check_signature failed at decl {}: {:?}\n  arena dump: {:?}",
                 e.declaration,
                 e.error,
-                match e.error {
-                    mathematical_kernel::CoreError::ArgumentTypeMismatch { expected, actual } =>
-                        (arena.get(expected), arena.get(actual)),
-                    _ => (Term::Dummy, Term::Dummy),
+                if let mathematical_kernel::CoreError::ArgumentTypeMismatch { expected, actual } =
+                    e.error
+                {
+                    (arena.get(expected), arena.get(actual))
+                } else {
+                    (Term::Dummy, Term::Dummy)
                 }
             );
         });

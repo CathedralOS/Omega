@@ -601,7 +601,13 @@ impl Term {
                 declaration,
                 levels,
             } if levels.is_empty() => mix64(25, u64::from(*declaration)),
-            _ => self.fast_hash_slow(),
+            Term::Dummy
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::Empty
+            | Term::Sort(Sort::Type(_) | Sort::Strict(_))
+            | Term::Constant { .. } => self.fast_hash_slow(),
         };
         finalize_hash(raw)
     }
@@ -1279,7 +1285,31 @@ impl FrozenTermPrefix {
     pub(crate) fn all_constants_below(&self, decl_limit: usize) -> bool {
         self.terms.iter().all(|term| match term {
             Term::Constant { declaration, .. } => (*declaration as usize) < decl_limit,
-            _ => true,
+            Term::Dummy
+            | Term::Variable(_)
+            | Term::Sort(_)
+            | Term::Pi { .. }
+            | Term::Lambda { .. }
+            | Term::Apply { .. }
+            | Term::Sigma { .. }
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::CaseTwo { .. }
+            | Term::Id { .. }
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::Empty
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::Box { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. } => true,
         })
     }
 }
@@ -2242,7 +2272,20 @@ impl TermArena {
                     self.record_summary(handle, Some((handle.generation(), 0, false, false)));
                     return handle;
                 }
-                _ => {
+                Term::Variable(_)
+                | Term::Sort(_)
+                | Term::Fst { .. }
+                | Term::Snd { .. }
+                | Term::CaseTwo { .. }
+                | Term::IdElim { .. }
+                | Term::EmptyElim { .. }
+                | Term::Squash { .. }
+                | Term::SquashIntro { .. }
+                | Term::SquashElim { .. }
+                | Term::Box { .. }
+                | Term::BoxIntro { .. }
+                | Term::BoxElim { .. }
+                | Term::Constant { .. } => {
                     let hash = term.fast_hash();
                     let base_len = self.base_len;
                     if let Some(base) = &self.base

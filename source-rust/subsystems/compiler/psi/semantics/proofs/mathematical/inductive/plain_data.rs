@@ -137,7 +137,7 @@ impl PlainData {
             if !fields.iter().all(|field| match *field {
                 PlainField::Member(_) => false,
                 PlainField::Function { member, .. } => member == 0,
-                _ => true,
+                PlainField::Recursive | PlainField::Payload(_) => true,
             }) {
                 return None;
             }
@@ -179,7 +179,7 @@ impl PlainData {
                 if !fields.iter().all(|field| match *field {
                     PlainField::Member(member) => member < count && member as usize != own,
                     PlainField::Function { member, .. } => member < count,
-                    _ => true,
+                    PlainField::Recursive | PlainField::Payload(_) => true,
                 }) {
                     return None;
                 }
@@ -469,7 +469,7 @@ impl PlainData {
                     let body = apply(arena, motive, child);
                     pi(arena, argument, body)
                 }
-                _ => {
+                PlainField::Recursive | PlainField::Member(_) | PlainField::Payload(_) => {
                     let motive = shift(arena, motives[member as usize], 0, depth);
                     let value = variable(arena, depth - 1 - field);
                     apply(arena, motive, value)
@@ -1070,7 +1070,7 @@ impl GenericPlainData {
             total_fields = total_fields.checked_add(len)?;
             if !fields.iter().all(|field| match field {
                 GenericPlainField::Parameter(position) => *position < parameters,
-                _ => true,
+                GenericPlainField::Recursive | GenericPlainField::Closed(_) => true,
             }) {
                 return None;
             }
