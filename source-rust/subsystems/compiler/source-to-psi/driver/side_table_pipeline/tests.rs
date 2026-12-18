@@ -5667,3 +5667,219 @@ fn negative_diagnostics_preserve_termination_reach_domain_callback_and_evidence_
         );
     }
 }
+
+#[test]
+fn stored_reference_local_return_preserves_parameter_lifetime_and_rejects_local_escape() {
+    // Positive shared twin: returning a stored reference local (`let view: @u64 = @value.value; view`)
+    // must return the existing reference descriptor directly without re-borrowing the local slot.
+    let positive_shared = r#"
+public data Cell [copy] { value: u64; }
+
+public machine project<'storage>(value: @'storage Cell) -> @'storage u64 {
+    let view: @u64 = @value.value;
+    view
+}
+
+public machine main() -> bool {
+    let cell: Cell = Cell { value: 19u64 };
+    let view: @u64 = project(@cell);
+    $view == 19u64
+}
+"#;
+    assert_main_returns_true(positive_shared);
+
+    // Positive mutable twin: returning a stored mutable reference local also preserves
+    // the caller's backing lifetime without re-borrowing the local slot.
+    let positive_mutable = r#"
+public data Cell { value: u64; }
+
+public machine project_mut<'storage>(value: @'storage mutable Cell) -> @'storage mutable u64 {
+    let view: @mutable u64 = @mutable value.value;
+    view
+}
+
+public machine main() -> bool {
+    mutable cell: Cell = Cell { value: 19u64 };
+    let view: @mutable u64 = project_mut(@mutable cell);
+    $view = 42u64;
+    cell.value == 42u64
+}
+"#;
+    assert_main_returns_true(positive_mutable);
+
+    // Fail-closed negative twin: a stored reference local borrowing stack storage
+    // must still be rejected by loan-escape checking.
+    let negative_local_escape = r#"
+public data Cell [copy] { value: u64; }
+
+public machine escape<'storage>(value: @'storage Cell) -> @'storage u64 {
+    let local_cell: Cell = Cell { value: 19u64 };
+    let view: @u64 = @local_cell.value;
+    view
+}
+
+public machine main() -> bool {
+    let cell: Cell = Cell { value: 19u64 };
+    let view: @u64 = escape(@cell);
+    $view == 19u64
+}
+"#;
+    assert!(
+        check_additive_pipeline(negative_local_escape).is_err(),
+        "returning a stored reference local to stack storage must fail closed"
+    );
+}
+
+#[test]
+fn synthetic_conformance_body_resolves_nested_generic_boundary_calls() {
+    use prepared_typed_trees_to_lowered_program::{
+        SideTableLoweringInput, lower_from_side_tables_with_extra_roots_and_conformances,
+    };
+    use syntax_trees::item::Item;
+
+    let run_with_provider_conformance = |source_text: &str| {
+        let (syntax, sources) = parse_fixture(source_text);
+        let mut request = SideTablePipelineRequest::from_syntax_trees(syntax);
+        request.resolution.sources = Some(sources.clone());
+        let resolved = super::resolve_to_side_table(request.resolution);
+        assert!(
+            resolved.is_ok(),
+            "Stage 02 resolution must succeed: {:?}",
+            resolved.side_table.refusals()
+        );
+        let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+        assert!(
+            typed.is_ok(),
+            "Stage 03 typing must succeed: {:?}",
+            typed.typing_diagnostics()
+        );
+        let prepared = super::prepare_syntax_side_table_with_options(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &typed.typed,
+            typed_trees_to_prepared_typed_trees::PreparationOptions {
+                specialization_requests: &[],
+                explicit_provider_bindings: &[],
+            },
+        );
+        let provider_conformances: Vec<(u32, bool)> = typed
+            .ast
+            .root_item_handles()
+            .iter()
+            .filter_map(|&handle| match typed.ast.root_item(handle) {
+                Item::Conformance(_) => typed
+                    .resolved
+                    .item_symbol(&typed.dense_index, handle)
+                    .map(|symbol| (symbol.raw(), true)),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !provider_conformances.is_empty(),
+            "fixture must declare provider conformances"
+        );
+        lower_from_side_tables_with_extra_roots_and_conformances(
+            SideTableLoweringInput {
+                syntax: &typed.ast,
+                dense_index: &typed.dense_index,
+                resolved: &typed.resolved,
+                typed: &typed.typed,
+                prepared: &prepared,
+                entry_specialization: None,
+            },
+            &sources,
+            &[],
+            &provider_conformances,
+            prepared_typed_trees_to_lowered_program::SideTableTarget::default(),
+        )
+    };
+
+    // Positive twin: a generic provider conformance method (`ForwardingProvider::forward<Value, Alt>`)
+    // calls another generic boundary trait (`Identity::<Value>::identity`), which must be specialized
+    // and bound to the synthetic conformance call-site scope.
+    let positive_source = r#"
+data Payload { value: u64; }
+domain<Value> Payload::Tagged<Value>;
+data Word {}
+data Other {}
+
+boundary trait Identity<Value> {
+    machine identity(value: Payload in Tagged<Value>) -> Payload in Tagged<Value> reaches none;
+}
+
+Provider satisfies Identity<Word> {
+    machine identity(value: Payload in Tagged<Word>) -> Payload in Tagged<Word> { value }
+}
+
+boundary trait Forwarding {
+    machine forward<Value, Alt>(value: Payload in Tagged<Value>) -> Payload in Tagged<Value>
+    reaches Identity<Value>;
+}
+
+ForwardingProvider satisfies Forwarding {
+    machine forward<Value, Alt>(value: Payload in Tagged<Value>) -> Payload in Tagged<Value>
+    reaches Identity<Value>
+    {
+        let first: Payload in Tagged<Value> = Identity::<Value>::identity(value);
+        Identity::<Value>::identity(first)
+    }
+}
+
+public machine main() -> bool reaches Identity<Word>, Forwarding {
+    let payload: Payload in Tagged<Word> = Payload { value: 29u64 } as +Tagged<Word>;
+    let result: Payload in Tagged<Word> = Forwarding::forward::<Word, Other>(payload);
+    result.value == 29u64
+}
+"#;
+    let lowered = run_with_provider_conformance(positive_source);
+    assert!(
+        lowered.is_ok(),
+        "synthetic conformance body calling generic boundary trait must lower cleanly, got: {:?}",
+        lowered.err()
+    );
+
+    // Negative twin: calling `Identity::<Alt>::identity(value)` with a `Payload in Tagged<Value>`
+    // must fail closed when `Value != Alt`.
+    let negative_source = r#"
+data Payload { value: u64; }
+domain<Value> Payload::Tagged<Value>;
+data Word {}
+data Other {}
+
+boundary trait Identity<Value> {
+    machine identity(value: Payload in Tagged<Value>) -> Payload in Tagged<Value> reaches none;
+}
+
+Provider satisfies Identity<Word> {
+    machine identity(value: Payload in Tagged<Word>) -> Payload in Tagged<Word> { value }
+}
+
+OtherProvider satisfies Identity<Other> {
+    machine identity(value: Payload in Tagged<Other>) -> Payload in Tagged<Other> { value }
+}
+
+boundary trait Forwarding {
+    machine forward<Value, Alt>(value: Payload in Tagged<Value>) -> Payload in Tagged<Value>
+    reaches Identity<Value>, Identity<Alt>;
+}
+
+ForwardingProvider satisfies Forwarding {
+    machine forward<Value, Alt>(value: Payload in Tagged<Value>) -> Payload in Tagged<Value>
+    reaches Identity<Value>, Identity<Alt>
+    {
+        Identity::<Alt>::identity(value)
+    }
+}
+
+public machine main() -> bool reaches Identity<Word>, Identity<Other>, Forwarding {
+    let payload: Payload in Tagged<Word> = Payload { value: 29u64 } as +Tagged<Word>;
+    let result: Payload in Tagged<Word> = Forwarding::forward::<Word, Other>(payload);
+    result.value == 29u64
+}
+"#;
+    assert!(
+        run_with_provider_conformance(negative_source).is_err(),
+        "mismatched domain index in synthetic conformance body must fail closed"
+    );
+}

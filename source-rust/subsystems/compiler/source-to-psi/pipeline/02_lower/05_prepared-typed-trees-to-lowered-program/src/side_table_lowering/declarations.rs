@@ -747,21 +747,33 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
 
-    // Generic boundary applications belong to planned callers. Their
-    // signatures in turn determine which provider members need a plan.
-    register_specialized_generic_boundary_methods(
-        context,
-        bootstrap_machine,
-        &root_items,
-        in_scope,
-    );
+    // Generic boundary applications belong to planned callers, including
+    // specialized provider conformance bodies that call further generic
+    // boundary traits. Iterate to a fixed point.
+    loop {
+        let before_boundaries = context.specialized_boundary_methods.len();
+        let before_call_sites = context.call_site_boundary_count();
+        let before_synthetic = context.synthetic_conformance_specs.len();
+        register_specialized_generic_boundary_methods(
+            context,
+            bootstrap_machine,
+            &root_items,
+            &in_scope,
+        );
 
-    plan_specialized_provider_conformance_members(
-        context,
-        &mut signatures,
-        &machine_sources,
-        provider_conformance_symbols,
-    )?;
+        plan_specialized_provider_conformance_members(
+            context,
+            &mut signatures,
+            &machine_sources,
+            provider_conformance_symbols,
+        )?;
+        if context.specialized_boundary_methods.len() == before_boundaries
+            && context.call_site_boundary_count() == before_call_sites
+            && context.synthetic_conformance_specs.len() == before_synthetic
+        {
+            break;
+        }
+    }
 
     // Pass 5: Wire `dropped by <cleanup>` selections onto their lowered `RecordType`s
     // after all machine signatures have been lowered, enforcing the spec cleanup signature
@@ -3785,7 +3797,7 @@ fn register_specialized_generic_boundary_methods(
     // Stage 04 records calls in the caller's local expression coordinates.
     // Index only live applications, in source order and then specialization
     // order, so distinct callers cannot lend each other type arguments.
-    let mut callers = Vec::new();
+    let mut callers: Vec<(u32, super::context::BoundaryCallSiteScope)> = Vec::new();
     let mut live = vec![false; context.prepared.specialization_count()];
     for spec in context.machine_plans.iter().filter_map(|plan| plan.spec_id) {
         live[spec.zero_based_index()] = true;
@@ -3796,7 +3808,7 @@ fn register_specialized_generic_boundary_methods(
             if matches!(node, syntax_trees::expression::ExpressionNode::Call(_))
                 && let Some(slot) = context.dense_index.expression_slot(handle)
             {
-                callers.push((slot, None));
+                callers.push((slot, super::context::BoundaryCallSiteScope::Unspecialized));
             }
         }
     } else {
@@ -3817,18 +3829,64 @@ fn register_specialized_generic_boundary_methods(
                     .body_expression_base
                     .checked_add(site.local_expression_index)
             {
-                callers.push((slot, Some(site.caller_spec)));
+                callers.push((
+                    slot,
+                    super::context::BoundaryCallSiteScope::Spec(site.caller_spec),
+                ));
             }
         }
-        callers.sort_unstable_by_key(|&(slot, spec)| (slot, spec.map(SpecId::zero_based_index)));
     }
+    for plan in &context.machine_plans {
+        let Some(synthetic_index) = plan.synthetic_spec else {
+            continue;
+        };
+        if plan.state_index != 0 {
+            continue;
+        }
+        let Some(machine_decl) = context.machine_decl(plan.source) else {
+            continue;
+        };
+        syntax_trees::visit::visit_machine_expressions(
+            context.syntax,
+            machine_decl,
+            None,
+            &|_| None,
+            &mut |expr_handle| {
+                if matches!(
+                    context.syntax.expressions.expression(expr_handle),
+                    syntax_trees::expression::ExpressionNode::Call(_)
+                ) && let Some(slot) = context.dense_index.expression_slot(expr_handle)
+                {
+                    callers.push((
+                        slot,
+                        super::context::BoundaryCallSiteScope::SyntheticConformance(
+                            synthetic_index,
+                        ),
+                    ));
+                }
+            },
+        );
+    }
+    callers.sort_unstable_by_key(|&(slot, scope)| (slot, scope.sort_key()));
+    callers.dedup();
 
     let mut registered_specializations: Vec<(
         syntax_trees::item::StateSignatureHandle,
         Vec<u32>,
         Vec<(usize, u64)>,
         semantic_vocabulary::BoundaryMachineId,
-    )> = Vec::new();
+    )> = context
+        .specialized_boundary_methods
+        .iter()
+        .map(|entry| {
+            (
+                entry.requirement.signature,
+                entry.type_args.clone(),
+                entry.const_overrides.clone(),
+                entry.boundary_id,
+            )
+        })
+        .collect();
 
     for sites in callers.chunk_by(|a, b| a.0 == b.0) {
         let call_slot = sites[0].0;
@@ -3883,10 +3941,24 @@ fn register_specialized_generic_boundary_methods(
             .state_parameters(context.syntax.items.state_signature(sig_handle).parameters)
             .to_vec();
 
-        for &(_, spec_opt) in sites {
-            let caller_spec_args: Vec<u32> = spec_opt
-                .map(|s| context.prepared.specialization_type_args(s).to_vec())
-                .unwrap_or_default();
+        for &(_, scope) in sites {
+            let spec_opt = scope.active_spec();
+            let (caller_spec_args, caller_const_overrides): (Vec<u32>, Vec<(usize, u64)>) =
+                match scope {
+                    super::context::BoundaryCallSiteScope::Spec(spec_id) => (
+                        context.prepared.specialization_type_args(spec_id).to_vec(),
+                        Vec::new(),
+                    ),
+                    super::context::BoundaryCallSiteScope::SyntheticConformance(
+                        synthetic_index,
+                    ) => {
+                        let synth = &context.synthetic_conformance_specs[synthetic_index];
+                        (synth.type_args.clone(), synth.const_overrides.clone())
+                    }
+                    super::context::BoundaryCallSiteScope::Unspecialized => {
+                        (Vec::new(), Vec::new())
+                    }
+                };
 
             let mut type_args: Vec<u32> = vec![0; total_params];
             let receiver_args = if call.target_is_static
@@ -3934,17 +4006,60 @@ fn register_specialized_generic_boundary_methods(
                     Vec::new()
                 };
 
-            let caller_parameters = spec_opt
-                .and_then(|spec| context.prepared.specs.get(spec.zero_based_index()))
-                .and_then(|entry| context.machine_source_for_symbol(entry.declaration_symbol_id))
-                .and_then(|source| context.machine_decl(source))
-                .map(|declaration| {
+            let caller_parameters: Vec<&syntax_trees::item::TypeParameter> = match scope {
+                super::context::BoundaryCallSiteScope::Spec(spec_id) => context
+                    .prepared
+                    .specs
+                    .get(spec_id.zero_based_index())
+                    .and_then(|entry| {
+                        context.machine_source_for_symbol(entry.declaration_symbol_id)
+                    })
+                    .and_then(|source| context.machine_decl(source))
+                    .map(|declaration| {
+                        context
+                            .syntax
+                            .items
+                            .type_parameters(declaration.type_parameters)
+                            .iter()
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                super::context::BoundaryCallSiteScope::SyntheticConformance(synthetic_index) => {
                     context
-                        .syntax
-                        .items
-                        .type_parameters(declaration.type_parameters)
-                })
-                .unwrap_or_default();
+                        .machine_plans
+                        .iter()
+                        .find(|plan| {
+                            plan.synthetic_spec == Some(synthetic_index) && plan.state_index == 0
+                        })
+                        .map(|plan| {
+                            let mut parameters = Vec::new();
+                            if let Some(conformance_item) = plan.source.conformance()
+                                && let Item::Conformance(conformance_def) =
+                                    context.syntax.items.item(conformance_item)
+                            {
+                                parameters.extend(
+                                    context
+                                        .syntax
+                                        .items
+                                        .type_parameters(conformance_def.type_parameters)
+                                        .iter(),
+                                );
+                            }
+                            if let Some(declaration) = context.machine_decl(plan.source) {
+                                parameters.extend(
+                                    context
+                                        .syntax
+                                        .items
+                                        .type_parameters(declaration.type_parameters)
+                                        .iter(),
+                                );
+                            }
+                            parameters
+                        })
+                        .unwrap_or_default()
+                }
+                super::context::BoundaryCallSiteScope::Unspecialized => Vec::new(),
+            };
 
             let decode_caller_const = |caller_raw: u32| -> Option<u64> {
                 if let Some(const_id) =
@@ -4015,8 +4130,16 @@ fn register_specialized_generic_boundary_methods(
                     if is_const_param
                         && let Some(row) = context.typed.type_pool.row(raw_ty)
                         && row.kind == typed_trees::side_table::TypeKind::GenericParam
-                        && let Some(&caller_raw) = caller_spec_args.get(row.data_second as usize)
-                        && let Some(val) = decode_caller_const(caller_raw)
+                        && let Some(val) = caller_const_overrides
+                            .iter()
+                            .find(|&&(ci, _)| ci == row.data_second as usize)
+                            .map(|&(_, v)| v)
+                            .or_else(|| {
+                                caller_spec_args
+                                    .get(row.data_second as usize)
+                                    .copied()
+                                    .and_then(decode_caller_const)
+                            })
                     {
                         if let Some(const_ty) = find_interned_const_u64(context.typed, val) {
                             type_args[idx] = const_ty;
@@ -4046,7 +4169,12 @@ fn register_specialized_generic_boundary_methods(
                     && let Some(&caller_raw) = caller_spec_args.get(caller_idx)
                 {
                     if is_const_param {
-                        if let Some(val) = decode_caller_const(caller_raw) {
+                        if let Some(val) = caller_const_overrides
+                            .iter()
+                            .find(|&&(ci, _)| ci == caller_idx)
+                            .map(|&(_, v)| v)
+                            .or_else(|| decode_caller_const(caller_raw))
+                        {
                             if let Some(const_ty) = find_interned_const_u64(context.typed, val) {
                                 type_args[idx] = const_ty;
                             }
@@ -4235,7 +4363,7 @@ fn register_specialized_generic_boundary_methods(
                 registered_specializations.push((sig_handle, type_args, const_overrides, id));
                 id
             };
-            context.bind_call_site_boundary(spec_opt, call_slot, boundary_id);
+            context.bind_call_site_boundary(scope, call_slot, boundary_id);
         }
     }
 }
