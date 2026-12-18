@@ -1309,3 +1309,280 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
         }
     }
 }
+
+public machine test_block_local_fast_path_and_general_csr_coloring_over_16(
+    bufs: @mutable LocalLifetimesTestBufs
+)
+    satisfies LocalLifetimesTests::run
+    crashes? Trap
+{
+    require_true(bufs.graph.block_count <= 1000000u64);
+
+    // 1. 24-block linear chain 0 -> 1 -> ... -> 23 with block-local accesses only.
+    // Pre-fill `block_state` with sentinel 0x5A to prove the O(|accesses|) block-local
+    // fast path skips clearing/touching per-block CFG scratch tables completely.
+    mutable pred_offsets: [u64; 25];
+    mutable pred_blocks: [u64; 24];
+    mutable block_offsets: [u64; 25];
+    mutable block_state: [u8; 24];
+    mutable pending: [u64; 24];
+    mutable block_end: [u64; 24];
+    mutable boundaries: [u32; 16];
+    mutable occupied: [|ll|::OccupiedRange; 16];
+    mutable merged: [|ll|::OccupiedRange; 16];
+    mutable accesses: [|ll|::LocalAccess; 8];
+
+    init_chain_24(
+        @mutable pred_offsets[0u64..25u64],
+        @mutable pred_blocks[0u64..24u64],
+        @mutable block_offsets[0u64..25u64],
+        @mutable block_state[0u64..24u64],
+        0u64
+    );
+
+    accesses[0u64] = |ll|::LocalAccess {
+        block_index: 19u64,
+        point: 8u64,
+        byte_start: 0u32,
+        byte_end: 8u32,
+        is_write: false
+    };
+    accesses[1u64] = |ll|::LocalAccess {
+        block_index: 3u64,
+        point: 4u64,
+        byte_start: 0u32,
+        byte_end: 8u32,
+        is_write: true
+    };
+    accesses[2u64] = |ll|::LocalAccess {
+        block_index: 3u64,
+        point: 1u64,
+        byte_start: 0u32,
+        byte_end: 8u32,
+        is_write: true
+    };
+    accesses[3u64] = |ll|::LocalAccess {
+        block_index: 19u64,
+        point: 2u64,
+        byte_start: 0u32,
+        byte_end: 8u32,
+        is_write: true
+    };
+    accesses[4u64] = |ll|::LocalAccess {
+        block_index: 3u64,
+        point: 7u64,
+        byte_start: 0u32,
+        byte_end: 8u32,
+        is_write: false
+    };
+    accesses[5u64] = |ll|::LocalAccess {
+        block_index: 19u64,
+        point: 5u64,
+        byte_start: 0u32,
+        byte_end: 8u32,
+        is_write: false
+    };
+
+    let local_res: |ll|::LifetimeCsrResult = |ll|::solve_local_lifetime_csr(
+        @mutable accesses[0u64..8u64],
+        6u64,
+        @pred_offsets[0u64..25u64],
+        @pred_blocks[0u64..24u64],
+        @block_offsets[0u64..25u64],
+        24u64,
+        0u64,
+        @mutable boundaries[0u64..16u64],
+        @mutable block_state[0u64..24u64],
+        @mutable pending[0u64..24u64],
+        @mutable block_end[0u64..24u64],
+        @mutable occupied[0u64..16u64],
+        0u64,
+        @mutable merged[0u64..16u64]
+    );
+    require_true(!local_res.pinned && local_res.occupied_count == 3u64);
+    require_true(occupied[0u64].start_point == 31u64 && occupied[0u64].end_point == 31u64);
+    require_true(occupied[1u64].start_point == 34u64 && occupied[1u64].end_point == 37u64);
+    require_true(occupied[2u64].start_point == 192u64 && occupied[2u64].end_point == 198u64);
+    // Sentinel untouched proves per-block CFG scratch was bypassed.
+    require_true(block_state[0u64] == 90u8 && block_state[12u64] == 90u8 && block_state[23u64] == 90u8);
+
+    // 2. Partial-byte cross-block fallback: [0..4) block-local, [4..8) live from block 1 to block 5.
+    accesses[0u64] = |ll|::LocalAccess {
+        block_index: 1u64,
+        point: 2u64,
+        byte_start: 0u32,
+        byte_end: 8u32,
+        is_write: true
+    };
+    accesses[1u64] = |ll|::LocalAccess {
+        block_index: 5u64,
+        point: 1u64,
+        byte_start: 0u32,
+        byte_end: 4u32,
+        is_write: true
+    };
+    accesses[2u64] = |ll|::LocalAccess {
+        block_index: 5u64,
+        point: 3u64,
+        byte_start: 0u32,
+        byte_end: 8u32,
+        is_write: false
+    };
+    let mixed_res: |ll|::LifetimeCsrResult = |ll|::solve_local_lifetime_csr(
+        @mutable accesses[0u64..8u64],
+        3u64,
+        @pred_offsets[0u64..25u64],
+        @pred_blocks[0u64..24u64],
+        @block_offsets[0u64..25u64],
+        24u64,
+        0u64,
+        @mutable boundaries[0u64..16u64],
+        @mutable block_state[0u64..24u64],
+        @mutable pending[0u64..24u64],
+        @mutable block_end[0u64..24u64],
+        @mutable occupied[0u64..16u64],
+        0u64,
+        @mutable merged[0u64..16u64]
+    );
+    require_true(!mixed_res.pinned && mixed_res.occupied_count == 1u64);
+    require_true(occupied[0u64].start_point == 12u64 && occupied[0u64].end_point == 53u64);
+
+    // 3. Unbounded general mixed-geometry multi-range CSR coloring across 24 slots (> MAX_OVERLAY_SLOTS=16).
+    mutable slots: [|ll|::OverlaySlotGeometry; 24];
+    mutable pinned: [bool; 24];
+    mutable occ_offsets: [u64; 25];
+    mutable occ_ranges: [|ll|::OccupiedRange; 25];
+    mutable candidates: [u64; 24];
+    mutable group_homes: [u64; 24];
+    mutable group_tails: [u64; 24];
+    mutable group_next_slot: [u64; 24];
+    mutable backing: [u64; 24];
+
+    // Slot 0: (512, 16), 2 disjoint ranges [0..1] and [40..41]
+    slots[0u64] = |ll|::OverlaySlotGeometry { byte_size: 512u32, alignment: 16u32 };
+    occ_offsets[0u64] = 0u64;
+    occ_ranges[0u64] = |ll|::OccupiedRange { start_point: 0u64, end_point: 1u64 };
+    occ_ranges[1u64] = |ll|::OccupiedRange { start_point: 40u64, end_point: 41u64 };
+    occ_offsets[1u64] = 2u64;
+
+    init_mixed_slots_24(@mutable slots[0u64..24u64], @mutable pinned[0u64..24u64], @mutable occ_offsets[0u64..25u64], @mutable occ_ranges[0u64..25u64], 1u64);
+
+    let col_res: |ll|::IntervalColoringCsrResult = |ll|::color_local_storage_overlays_csr(
+        @slots[0u64..24u64],
+        @pinned[0u64..24u64],
+        @occ_offsets[0u64..25u64],
+        @occ_ranges[0u64..25u64],
+        24u64,
+        @mutable candidates[0u64..24u64],
+        @mutable group_homes[0u64..24u64],
+        @mutable group_tails[0u64..24u64],
+        @mutable group_next_slot[0u64..24u64],
+        @mutable backing[0u64..24u64]
+    );
+    require_true(col_res.ok && col_res.has_any_sharing && col_res.home_count == 2u64);
+    require_true(backing[0u64] == |ll|::NO_OVERLAY_BACKING);
+    require_true(backing[1u64] == 0u64 && backing[11u64] == 0u64);
+    // Slot 12 requires alignment 32 > slot 0's alignment 16 -> own home.
+    require_true(backing[12u64] == |ll|::NO_OVERLAY_BACKING);
+    // Slots 13..22 fit into slot 0 (512 >= 16, 16 >= 16, disjoint from [0..1] & [40..41]).
+    require_true(backing[13u64] == 0u64 && backing[22u64] == 0u64);
+    // Slot 23 is pinned -> never overlaid.
+    require_true(backing[23u64] == |ll|::NO_OVERLAY_BACKING);
+
+    // Negative twin: non-monotonic occ_offsets fails closed.
+    occ_offsets[2u64] = 1u64;
+    let bad_res: |ll|::IntervalColoringCsrResult = |ll|::color_local_storage_overlays_csr(
+        @slots[0u64..24u64],
+        @pinned[0u64..24u64],
+        @occ_offsets[0u64..25u64],
+        @occ_ranges[0u64..25u64],
+        24u64,
+        @mutable candidates[0u64..24u64],
+        @mutable group_homes[0u64..24u64],
+        @mutable group_tails[0u64..24u64],
+        @mutable group_next_slot[0u64..24u64],
+        @mutable backing[0u64..24u64]
+    );
+    require_true(!bad_res.ok);
+
+    machine init_chain_24(
+        pred_offsets: @mutable [u64],
+        pred_blocks: @mutable [u64],
+        block_offsets: @mutable [u64],
+        block_state: @mutable [u8],
+        blk: u64
+    )
+        requires pred_offsets.length == 25u64 && pred_blocks.length == 24u64 && block_offsets.length == 25u64 && block_state.length == 24u64 && blk <= 24u64
+        terminates by 24u64 - blk
+    {
+        transition blk < 24u64 {
+            false -> {
+                pred_offsets[24u64] = 23u64;
+                block_offsets[24u64] = 240u64;
+            },
+            true -> {
+                block_offsets[blk] = blk * 10u64;
+                block_state[blk] = 90u8;
+                match blk == 0u64 {
+                    true -> {
+                        pred_offsets[0u64] = 0u64;
+                    },
+                    false -> {
+                        pred_offsets[blk] = blk - 1u64;
+                        pred_blocks[blk - 1u64] = blk - 1u64;
+                    }
+                };
+                init_chain_24(pred_offsets, pred_blocks, block_offsets, block_state, blk + 1u64)
+            }
+        }
+    }
+
+    machine init_mixed_slots_24(
+        slots: @mutable [|ll|::OverlaySlotGeometry],
+        pinned: @mutable [bool],
+        occ_offsets: @mutable [u64],
+        occ_ranges: @mutable [|ll|::OccupiedRange],
+        idx: u64
+    )
+        requires slots.length == 24u64 && pinned.length == 24u64 && occ_offsets.length == 25u64 && occ_ranges.length == 25u64 && idx >= 1u64 && idx <= 24u64
+        terminates by 24u64 - idx
+    {
+        transition idx < 24u64 {
+            false -> {},
+            true -> {
+                let r_pos: u64 = idx + 1u64;
+                let base_pt: u64 = match idx < 20u64 {
+                    true -> idx * 2u64,
+                    false -> idx * 2u64 + 2u64
+                };
+                occ_ranges[r_pos] = |ll|::OccupiedRange { start_point: base_pt, end_point: base_pt + 1u64 };
+                occ_offsets[idx + 1u64] = r_pos + 1u64;
+                match idx == 12u64 {
+                    true -> {
+                        slots[idx] = |ll|::OverlaySlotGeometry { byte_size: 32u32, alignment: 32u32 };
+                        pinned[idx] = false;
+                    },
+                    false ->
+                        match idx == 23u64 {
+                            true -> {
+                                slots[idx] = |ll|::OverlaySlotGeometry { byte_size: 64u32, alignment: 8u32 };
+                                pinned[idx] = true;
+                            },
+                            false ->
+                                match idx < 12u64 {
+                                    true -> {
+                                        slots[idx] = |ll|::OverlaySlotGeometry { byte_size: 64u32, alignment: 8u32 };
+                                        pinned[idx] = false;
+                                    },
+                                    false -> {
+                                        slots[idx] = |ll|::OverlaySlotGeometry { byte_size: 16u32, alignment: 16u32 };
+                                        pinned[idx] = false;
+                                    }
+                                }
+                        }
+                };
+                init_mixed_slots_24(slots, pinned, occ_offsets, occ_ranges, idx + 1u64)
+            }
+        }
+    }
+}
