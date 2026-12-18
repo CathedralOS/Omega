@@ -393,37 +393,33 @@ machine indexed_member_keys_is_sorted_loop(
 
 machine indexed_member_keys_sift_down(
     indexed_keys: @mutable [IndexedMemberKey],
-    root: u64,
-    heap_len: u64,
-    steps_remaining: u64
+    root_index: u64,
+    heap_len: u64
 )
-    requires heap_len <= indexed_keys.length && root < heap_len
-    terminates by steps_remaining
+    requires heap_len <= indexed_keys.length && root_index < heap_len
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            let right: u64 = left + 1u64;
-            let best_left: u64 = match left < heap_len {
-                true -> match indexed_member_key_less(indexed_keys[root], indexed_keys[left]) {
-                    true -> left,
-                    false -> root
-                },
-                false -> root
-            };
-            let best: u64 = match right < heap_len {
-                true -> match indexed_member_key_less(indexed_keys[best_left], indexed_keys[right]) {
-                    true -> right,
-                    false -> best_left
-                },
-                false -> best_left
-            };
-            match best != root {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let tmp: IndexedMemberKey = indexed_keys[root];
-                    indexed_keys[root] = indexed_keys[best];
-                    indexed_keys[best] = tmp;
-                    indexed_member_keys_sift_down(indexed_keys, best, heap_len, steps_remaining - 1u64)
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match indexed_member_key_less(indexed_keys[left_child], indexed_keys[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_len - largest_child < heap_len - root_index && indexed_member_key_less(indexed_keys[root_index], indexed_keys[largest_child]) {
+                true -> {
+                    let saved_root: IndexedMemberKey = indexed_keys[root_index];
+                    indexed_keys[root_index] = indexed_keys[largest_child];
+                    indexed_keys[largest_child] = saved_root;
+                    indexed_member_keys_sift_down(indexed_keys, largest_child, heap_len)
                 },
                 false -> {}
             }
@@ -443,7 +439,7 @@ machine indexed_member_keys_heapify_loop(
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
-            indexed_member_keys_sift_down(indexed_keys, parent, key_count, 64u64);
+            indexed_member_keys_sift_down(indexed_keys, parent, key_count);
             indexed_member_keys_heapify_loop(indexed_keys, parent, key_count)
         },
         false -> {}
@@ -463,7 +459,7 @@ machine indexed_member_keys_extract_loop(
             let tmp: IndexedMemberKey = indexed_keys[0u64];
             indexed_keys[0u64] = indexed_keys[last];
             indexed_keys[last] = tmp;
-            indexed_member_keys_sift_down(indexed_keys, 0u64, last, 64u64);
+            indexed_member_keys_sift_down(indexed_keys, 0u64, last);
             indexed_member_keys_extract_loop(indexed_keys, last)
         },
         false -> {}

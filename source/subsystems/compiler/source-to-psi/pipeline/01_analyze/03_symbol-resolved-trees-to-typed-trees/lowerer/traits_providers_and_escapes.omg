@@ -325,46 +325,56 @@ public data OpeningRange [copy] {
 machine openings_lower_bound(
     openings: @[StateOpeningRow],
     state_symbol: u32,
-    lo: u64,
-    hi: u64,
-    remaining_steps: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
-    requires lo <= hi && hi <= openings.length
+    requires low_index <= openings.length && remaining_span <= openings.length - low_index
     ensures result <= openings.length
-    terminates by remaining_steps
+    terminates by remaining_span
 {
-    transition lo < hi && remaining_steps > 0u64 {
-        true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match openings[mid].state_symbol < state_symbol {
-                true -> openings_lower_bound(openings, state_symbol, mid + 1u64, hi, remaining_steps - 1u64),
-                _ -> openings_lower_bound(openings, state_symbol, lo, mid, remaining_steps - 1u64)
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= openings.length - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match openings[mid_index].state_symbol < state_symbol {
+                        true -> openings_lower_bound(openings, state_symbol, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                        _ -> openings_lower_bound(openings, state_symbol, low_index, half_span)
+                    }
+                },
+                false -> low_index
             }
-        },
-        _ -> lo
+        }
     }
 }
 
 machine openings_upper_bound(
     openings: @[StateOpeningRow],
     state_symbol: u32,
-    lo: u64,
-    hi: u64,
-    remaining_steps: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
-    requires lo <= hi && hi <= openings.length
-    ensures result >= lo && result <= openings.length
-    terminates by remaining_steps
+    requires low_index <= openings.length && remaining_span <= openings.length - low_index
+    ensures result >= low_index && result <= openings.length
+    terminates by remaining_span
 {
-    transition lo < hi && remaining_steps > 0u64 {
-        true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match openings[mid].state_symbol <= state_symbol {
-                true -> openings_upper_bound(openings, state_symbol, mid + 1u64, hi, remaining_steps - 1u64),
-                _ -> openings_upper_bound(openings, state_symbol, lo, mid, remaining_steps - 1u64)
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= openings.length - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match openings[mid_index].state_symbol <= state_symbol {
+                        true -> openings_upper_bound(openings, state_symbol, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                        _ -> openings_upper_bound(openings, state_symbol, low_index, half_span)
+                    }
+                },
+                false -> low_index
             }
-        },
-        _ -> lo
+        }
     }
 }
 
@@ -377,8 +387,8 @@ public machine find_state_openings_range(
     ensures result.start <= openings.length
     ensures result.count <= openings.length - result.start
 {
-    let start: u64 = openings_lower_bound(openings, state_symbol, 0u64, openings.length, openings.length);
-    let end: u64 = openings_upper_bound(openings, state_symbol, start, openings.length, openings.length);
+    let start: u64 = openings_lower_bound(openings, state_symbol, 0u64, openings.length);
+    let end: u64 = openings_upper_bound(openings, state_symbol, start, openings.length - start);
     OpeningRange { start: start, count: end - start }
 }
 
