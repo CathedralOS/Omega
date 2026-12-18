@@ -251,10 +251,7 @@ impl<'a> super::super::Storage<'a> {
         // address, so the slot read is the use the caller's own loans see:
         // a retained exclusive loan of the holder still excludes it.
         if matches!(touch, Touch::Read | Touch::Change)
-            && matches!(
-                backing,
-                LoanRegion::Provider(_) | LoanRegion::ProviderAndStorage(..)
-            )
+            && backing.has_provider()
             && let Some(referent) = place
                 .segments
                 .iter()
@@ -264,7 +261,7 @@ impl<'a> super::super::Storage<'a> {
                 root: place.root,
                 segments: place.segments[..referent].to_vec(),
             };
-            let slot = LoanRegion::Storage(Backing::direct(carrier.clone()));
+            let slot = LoanRegion::storage_only(Backing::direct(carrier.clone()));
             if let Some(conflict) = self.prepared_conflict(
                 references,
                 loan,
@@ -310,7 +307,8 @@ impl<'a> super::super::Storage<'a> {
         }
         if matches!(touch, Touch::Read | Touch::Change | Touch::Replace)
             && let Some((DescriptorPathSegment::Referent, before)) = place.segments.split_last()
-            && let LoanRegion::Storage(touched) = backing
+            && backing.is_pure_storage()
+            && let Some(touched) = backing.storage()
             && post_loans.formed_at(at).iter().any(|&idx| {
                 let argument = &formed[idx];
                 argument
@@ -319,8 +317,11 @@ impl<'a> super::super::Storage<'a> {
                     .and_then(terminal_semantics::descriptor_results::DescriptorContentsQuery::exact_location)
                     .is_some_and(|slot| slot.root == place.root && slot.path == before)
                     && self.borrows_stored_input_through(references, argument, loan)
-                    && matches!(&argument.lineage, LoanRegion::Storage(target)
-                        if target.same_single_region(touched))
+                    && argument.lineage.is_pure_storage()
+                    && argument
+                        .lineage
+                        .storage()
+                        .is_some_and(|target| target.same_single_region(touched))
             })
         {
             return Ok(None);
@@ -385,12 +386,19 @@ impl<'a> super::super::Storage<'a> {
         let terminal_psi::Terminator::ReturnStructural { source, .. } = terminator else {
             return false;
         };
-        let (Some(carrier), LoanRegion::Storage(lent), LoanRegion::Storage(cleaned)) = (
+        let (Some(carrier), Some(lent), Some(cleaned)) = (
             loan.from.as_ref().and_then(
                 terminal_semantics::descriptor_results::DescriptorContentsQuery::exact_location,
             ),
-            &loan.lineage,
-            &effects.cleaned,
+            loan.lineage
+                .is_pure_storage()
+                .then(|| loan.lineage.storage())
+                .flatten(),
+            effects
+                .cleaned
+                .is_pure_storage()
+                .then(|| effects.cleaned.storage())
+                .flatten(),
         ) else {
             return false;
         };
@@ -629,7 +637,7 @@ impl<'a> super::super::Storage<'a> {
                         root: write.captured.root,
                         segments: write.captured.path.clone(),
                     },
-                    LoanRegion::Storage(Backing::direct(super::super::Lineage {
+                    LoanRegion::storage_only(Backing::direct(super::super::Lineage {
                         root: write.backing.root,
                         segments: write.backing.path.clone(),
                     })),
@@ -698,14 +706,14 @@ impl<'a> super::super::Storage<'a> {
                 )
                 .map_err(|reason| self.loan_source_refusal(concerns, reason))?;
             let backing = match access {
-                Some(access) => LoanRegion::Provider(access),
+                Some(access) => LoanRegion::provider_only(access),
                 None => {
                     let Some(backing) =
                         self.optional_cleanup_backing(references, &raw, edge, ordinal, concerns)?
                     else {
                         continue;
                     };
-                    LoanRegion::Storage(backing)
+                    LoanRegion::storage_only(backing)
                 }
             };
             accesses.push((raw, backing, ReferenceAccess::Shared));
@@ -1115,8 +1123,14 @@ impl<'a> super::super::Storage<'a> {
                     // Every incoming edge checks its arguments together. A
                     // successor may forward two distinct inputs from that
                     // same entry even if iterations permute their addresses.
-                    let input = match (&backing, resource) {
-                        (LoanRegion::Storage(storage), BorrowedResource::Storage) => {
+                    let input = match (
+                        backing
+                            .is_pure_storage()
+                            .then(|| backing.storage())
+                            .flatten(),
+                        resource,
+                    ) {
+                        (Some(storage), BorrowedResource::Storage) => {
                             match storage.inline_borrowed_input(&raw) {
                                 Some(owner)
                                     if self.graph.dominates(
@@ -1193,7 +1207,7 @@ impl<'a> super::super::Storage<'a> {
                 for (ordinal, action) in actions.iter().enumerate() {
                     let ordinal = crate::position(ordinal, self.machine)?;
                     let cleaned = self.stored_at(action.place(), action.path(), concerns)?;
-                    let backing = LoanRegion::Storage(
+                    let backing = LoanRegion::storage_only(
                         self.cleanup_backing(references, &cleaned, edge, ordinal, concerns)?,
                     );
                     if captured.iter().any(|(access, capture, _)| {

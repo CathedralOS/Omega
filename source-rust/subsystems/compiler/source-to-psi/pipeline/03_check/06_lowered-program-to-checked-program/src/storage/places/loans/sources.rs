@@ -50,9 +50,17 @@ impl<'a> super::super::Storage<'a> {
         {
             return false;
         }
-        let (LoanRegion::Storage(parent), LoanRegion::Storage(target)) =
-            (&carrier.lineage, &call.lineage)
-        else {
+        let (Some(parent), Some(target)) = (
+            carrier
+                .lineage
+                .is_pure_storage()
+                .then(|| carrier.lineage.storage())
+                .flatten(),
+            call.lineage
+                .is_pure_storage()
+                .then(|| call.lineage.storage())
+                .flatten(),
+        ) else {
             return false;
         };
         let slot = super::super::Lineage {
@@ -196,10 +204,12 @@ impl<'a> super::super::Storage<'a> {
             && call.access == ReferenceAccess::WriteOnly
             && call.lifetime.is_none()
             && call.obligation != payload.obligation
-            && matches!(&call.lineage, LoanRegion::Storage(region)
-            if region.single_place().is_some_and(|holder| {
-                self.replacing_spares_stored_payload(payload, holder)
-            }))
+            && call.lineage.is_pure_storage()
+            && call.lineage.storage().is_some_and(|region| {
+                region
+                    .single_place()
+                    .is_some_and(|holder| self.replacing_spares_stored_payload(payload, holder))
+            })
     }
 
     /// Whether the operation at `at` releases the descriptor stored at `slot`.
@@ -283,13 +293,14 @@ impl<'a> super::super::Storage<'a> {
                 })?;
                 let captured =
                     self.capture_payload(references, &prefix, prefix_path, at, concerns)?;
-                if !captured.exact || !matches!(captured.region, LoanRegion::Storage(_)) {
+                if !captured.exact || !captured.region.is_pure_storage() {
                     return Ok(captured.region);
                 }
             } else {
                 let region = self.storage_loan_region(references, raw, at, concerns)?;
                 if !path.iter().any(|step| step.runtime_index().is_some())
-                    || !matches!(&region, LoanRegion::Storage(backing) if backing.needs_index_capture())
+                    || !region.is_pure_storage()
+                    || !region.storage().is_some_and(Backing::needs_index_capture)
                 {
                     return Ok(region);
                 }
@@ -305,7 +316,7 @@ impl<'a> super::super::Storage<'a> {
                 .map_err(|detail| self.foreign(concerns, detail))?;
             return self
                 .captured_backing(raw, &[], origins, None, concerns)
-                .map(LoanRegion::Storage);
+                .map(LoanRegion::storage_only);
         }
         self.capture_payload(references, raw, path, at, concerns)
             .map(|capture| capture.region)
@@ -360,7 +371,7 @@ impl<'a> super::super::Storage<'a> {
         if origins.is_empty() {
             return Err(self.foreign(concerns, "view loan has no original payload correspondence"));
         }
-        if let Some(mut literals) = origins
+        if let Some(literals) = origins
             .iter()
             .map(|source| match source {
                 DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal {
@@ -371,10 +382,8 @@ impl<'a> super::super::Storage<'a> {
             })
             .collect::<Option<Vec<_>>>()
         {
-            literals.sort_unstable();
-            literals.dedup();
             return Ok(PayloadCapture {
-                region: LoanRegion::ImmutableImageBytes(literals.into_boxed_slice()),
+                region: LoanRegion::immutable_images(literals),
                 exact: false,
             });
         }
@@ -418,6 +427,7 @@ impl<'a> super::super::Storage<'a> {
         }
         let mut exact = parts.is_empty();
         let mut has_provider = false;
+        let mut literals = Vec::new();
         for origin in remaining {
             if let DescriptorSourceOrigin::Backing(bound) = &origin
                 && parts
@@ -500,12 +510,17 @@ impl<'a> super::super::Storage<'a> {
                         None => backing,
                     }
                 }
-                DescriptorSourceOrigin::Backing(
-                    DescriptorCallOrigin::Literal { .. } | DescriptorCallOrigin::Empty,
-                ) => {
-                    // A literal or empty view contributes no borrowed storage.
-                    // Including the descriptor slot here gives a mixed return
-                    // an unrelated parent alongside its actual payload.
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal {
+                    machine,
+                    place,
+                }) => {
+                    // Retain immutable image provenance in the normalized origin
+                    // set without inventing a borrowed storage region for it.
+                    exact = false;
+                    literals.push((*machine, *place));
+                    continue;
+                }
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty) => {
                     exact = false;
                     continue;
                 }
@@ -538,17 +553,23 @@ impl<'a> super::super::Storage<'a> {
         }
         // Keep the descriptor fallback for an empty payload with no other
         // storage. Pure literal and provider results were handled above.
-        if parts.is_empty() {
+        if parts.is_empty() && !has_provider && literals.is_empty() {
             parts.push(Backing::direct(raw.clone()));
         }
-        let backing =
-            Backing::union(raw, parts).map_err(|detail| self.foreign(concerns, detail))?;
-        let region = if has_provider {
-            LoanRegion::ProviderAndStorage(provider_access(), backing)
+        let storage = if parts.is_empty() {
+            None
         } else {
-            exact &= backing.single_place().is_some();
-            LoanRegion::Storage(backing)
+            Some(Backing::union(raw, parts).map_err(|detail| self.foreign(concerns, detail))?)
         };
+        let provider = has_provider.then(provider_access);
+        if provider.is_none() && literals.is_empty() {
+            exact &= storage
+                .as_ref()
+                .is_some_and(|backing| backing.single_place().is_some());
+        } else {
+            exact = false;
+        }
+        let region = LoanRegion::from_parts(storage, literals, provider);
         Ok(PayloadCapture { region, exact })
     }
 
@@ -561,7 +582,7 @@ impl<'a> super::super::Storage<'a> {
     ) -> Checked<LoanRegion> {
         // Keep the access the provider granted when judging conflicts.
         if let Some((_, access)) = self.provider_referent(references, raw, at, concerns)? {
-            return Ok(LoanRegion::Provider(access));
+            return Ok(LoanRegion::provider_only(access));
         }
         let backing = self.backing(references, raw, at.0, at.1 as usize, concerns)?;
         if let Some(resolved) = backing.single_place() {
@@ -601,7 +622,7 @@ impl<'a> super::super::Storage<'a> {
                 }
             }
         }
-        Ok(LoanRegion::Storage(backing))
+        Ok(LoanRegion::storage_only(backing))
     }
 
     /// Recover the referent's type and access from the admitted provider permission.
@@ -709,7 +730,7 @@ impl<'a> super::super::Storage<'a> {
         ) {
             return Err(self.foreign(concerns, "provider payload has no exact permission"));
         }
-        Ok(LoanRegion::Provider(access))
+        Ok(LoanRegion::provider_only(access))
     }
 
     pub(in crate::storage::places) fn reference_parent(
@@ -1313,14 +1334,13 @@ impl<'a> super::super::Storage<'a> {
         };
         if lifetime.live.contains(&at) && !lifetime.reborrows_previous() {
             if access.is_exclusive()
-                && matches!(
-                    &lineage,
-                    LoanRegion::Storage(backing)
-                        if backing.single_place().is_some()
-                            && !backing.has_runtime_index()
-                            && backing.single_window().is_none()
-                            && backing.native_operand.is_none()
-                )
+                && lineage.is_pure_storage()
+                && lineage.storage().is_some_and(|backing| {
+                    backing.single_place().is_some()
+                        && !backing.has_runtime_index()
+                        && backing.single_window().is_none()
+                        && backing.native_operand.is_none()
+                })
             {
                 return Err(crate::refusal(
                     RefusalReason::ConflictingLoan(LoanConflict::TwiceExclusive),
@@ -1338,7 +1358,8 @@ impl<'a> super::super::Storage<'a> {
         if let terminal_psi::element_view_establish_pair_pattern!(source, region, ..) =
             &operation.kind
             && let Some((start, end, sub_pos)) = self.immediate_subslice(result.place, at, flow)?
-            && let LoanRegion::Storage(backing) = &mut lineage
+            && lineage.is_pure_storage()
+            && let Some(backing) = lineage.storage_mut()
         {
             let collection = (*region == terminal_psi::ElementViewRegion::WholeCollection)
                 .then(|| self.argument(source, concerns))

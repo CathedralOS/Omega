@@ -309,7 +309,8 @@ impl<'a> Storage<'a> {
             ..
         } = &operation.kind
             && view.window_end.is_some()
-            && let LoanRegion::Storage(array) = &lineage
+            && lineage.is_pure_storage()
+            && let Some(array) = lineage.storage()
         {
             // Only a captured result within the original lender can narrow
             // its footprint. A descriptor with no resolved address leaves
@@ -328,7 +329,7 @@ impl<'a> Storage<'a> {
             )? && captured.single_window().is_some()
                 && array.contains_reborrow(&captured)
             {
-                lineage = LoanRegion::Storage(captured);
+                lineage = LoanRegion::storage_only(captured);
             }
         }
         Ok(Formation {
@@ -529,7 +530,7 @@ impl<'a> Storage<'a> {
         Ok(Formation {
             captured,
             access,
-            lineage: LoanRegion::Storage(backing),
+            lineage: LoanRegion::storage_only(backing),
             expected_lender: Some(Lender::NativeAddress),
             parent: None,
             from: None,
@@ -642,17 +643,16 @@ impl<'a> Storage<'a> {
             )
             .is_some_and(|ty| Some(ty.id) == referent);
             let place = self.argument(source, concerns)?;
-            match self.storage_loan_region(references, &place, at, concerns)? {
-                LoanRegion::Storage(backing) | LoanRegion::ProviderAndStorage(_, backing) => {
-                    sources.push(backing)
-                }
-                LoanRegion::Provider(_) => sources.push(Backing::direct(place)),
-                LoanRegion::ImmutableImageBytes(_) => {
-                    return Err(self.foreign(
-                        concerns,
-                        "native address source is an immutable byte payload",
-                    ));
-                }
+            let region = self.storage_loan_region(references, &place, at, concerns)?;
+            if let Some(backing) = region.storage() {
+                sources.push(backing.clone());
+            } else if region.has_provider() {
+                sources.push(Backing::direct(place));
+            } else {
+                return Err(self.foreign(
+                    concerns,
+                    "native address source is an immutable byte payload",
+                ));
             }
         }
         Ok(Backing::native_address(address, descriptor, sources, exact))

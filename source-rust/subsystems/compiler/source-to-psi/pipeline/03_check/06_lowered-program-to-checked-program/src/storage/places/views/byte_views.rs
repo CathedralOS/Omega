@@ -1249,6 +1249,77 @@ impl<'a> Storage<'a> {
             }
             Ok(false)
         };
+        let authenticate_projected_backing =
+            |backing: PlaceId,
+             base_path: &[StructuralPathSegment],
+             projection: &terminal_semantics::borrowed_storage::Projection|
+             -> Checked<bool> {
+                let converted = converted_source(projection);
+                if matches!(
+                    self.root_kind(backing, concerns)?,
+                    StructuralPlaceKind::Parameter { .. }
+                ) {
+                    let captured = projection
+                        .captured_address_path()
+                        .ok()
+                        .or_else(|| {
+                            projection
+                                .captured_indexed_window_backing(|(block, position)| {
+                                    self.block(block).is_ok_and(|body| {
+                                        (position as usize) <= body.operations.len()
+                                    })
+                                })
+                                .and_then(|window_backing| {
+                                    window_backing.captured_address_path().ok()
+                                })
+                        })
+                        .unwrap_or_default();
+                    let candidate_paths: [&[StructuralPathSegment]; 2] =
+                        [&projection.path, captured.as_slice()];
+                    for candidate in candidate_paths {
+                        let mut full_path = Vec::with_capacity(base_path.len() + candidate.len());
+                        full_path.extend_from_slice(base_path);
+                        full_path.extend_from_slice(candidate);
+                        if let Ok(shape) = self.byte_shape(backing, &full_path, concerns) {
+                            let shape_ok = match &shape {
+                                StructuralTypeShape::FixedArray {
+                                    element: backing_element,
+                                    length,
+                                } => array_matches(*backing_element, length, converted)?,
+                                _ => descriptor_matches(&shape, converted)?,
+                            };
+                            if shape_ok
+                                && self.storage_access(backing, &full_path, concerns, access)?
+                            {
+                                return Ok(true);
+                            }
+                        }
+                    }
+                }
+                // A helper can return a slice of an inline field after erasing
+                // the row index. Every step to that field must stay within the
+                // lender's own storage.
+                if base_path.is_empty()
+                    && let Some((backing_element, length)) = projection.indexed_inline_window_array(
+                        self.type_index,
+                        self.root_type(backing, concerns)?,
+                        |(block, position)| {
+                            self.block(block)
+                                .is_ok_and(|body| (position as usize) <= body.operations.len())
+                        },
+                    )
+                {
+                    return Ok(array_matches(backing_element, length, converted)?
+                        && self.storage_access(backing, &[], concerns, access)?);
+                }
+                let mut enclosing_path = Vec::from(base_path);
+                if let Some(enclosing) = projection.enclosing_storage() {
+                    enclosing_path.extend(enclosing.path);
+                } else {
+                    enclosing_path.extend(super::static_storage_prefix(projection));
+                }
+                authenticate_backing_path(backing, &enclosing_path, converted)
+            };
         for location in locations {
             let origins = references
                 .symbolic_source_origins(self.machine, (block, position), &location)
@@ -1274,51 +1345,7 @@ impl<'a> Storage<'a> {
                     DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
                         source: backing,
                         projection,
-                    }) => {
-                        if matches!(
-                            self.root_kind(*backing, concerns)?,
-                            StructuralPlaceKind::Parameter { .. }
-                        ) {
-                            let shape = self.byte_shape(*backing, &projection.path, concerns)?;
-                            if descriptor_matches(&shape, converted_source(projection))?
-                                && self.storage_access(
-                                    *backing,
-                                    &projection.path,
-                                    concerns,
-                                    access,
-                                )?
-                            {
-                                continue;
-                            }
-                        }
-                        // A helper can return a slice of an inline field
-                        // after erasing the row index. Every step to that
-                        // field must stay within the lender's own storage.
-                        if let Some((backing_element, length)) = projection
-                            .indexed_inline_window_array(
-                                self.type_index,
-                                self.root_type(*backing, concerns)?,
-                                |(block, position)| {
-                                    self.block(block).is_ok_and(|body| {
-                                        (position as usize) <= body.operations.len()
-                                    })
-                                },
-                            )
-                        {
-                            array_matches(backing_element, length, converted_source(projection))?
-                                && self.storage_access(*backing, &[], concerns, access)?
-                        } else {
-                            let enclosing_path = projection
-                                .enclosing_storage()
-                                .map(|enclosing| enclosing.path)
-                                .unwrap_or_else(|| super::static_storage_prefix(projection));
-                            authenticate_backing_path(
-                                *backing,
-                                &enclosing_path,
-                                converted_source(projection),
-                            )?
-                        }
-                    }
+                    }) => authenticate_projected_backing(*backing, &[], projection)?,
                     DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal {
                         machine,
                         place,
@@ -1362,16 +1389,11 @@ impl<'a> Storage<'a> {
                         ) {
                             false
                         } else if let Some(slot) = query.exact_location()
-                            && let Some(mut path) = self
+                            && let Some(path) = self
                                 .type_index
                                 .descriptor_path(self.root_type(slot.root, concerns)?, &slot.path)
                         {
-                            path.extend(super::static_storage_prefix(projection));
-                            authenticate_backing_path(
-                                slot.root,
-                                &path,
-                                converted_source(projection),
-                            )?
+                            authenticate_projected_backing(slot.root, &path, projection)?
                         } else if self.incoming_view_backing(&origin, concerns).is_ok() {
                             self.storage_access(query.root, &[], concerns, access)?
                         } else {
