@@ -1329,8 +1329,8 @@ impl<'a> Storage<'a> {
                             )
                         }
                     })?;
-                    for referent in referents.exact {
-                        rows.push((beneath(&lent, &referent)?, Stored::Established));
+                    for referent in referents.exact.iter() {
+                        rows.push((beneath(&lent, referent)?, Stored::Established));
                     }
                 }
             }

@@ -316,9 +316,9 @@ impl<'a> Storage<'a> {
                                 && let Some(base) = place.descriptor_location()
                             {
                                 let root_type = self.root_type(base.root, concerns)?;
-                                for referent in carried.exact {
+                                for referent in carried.exact.iter() {
                                     let mut full = base.path.clone();
-                                    full.extend(referent);
+                                    full.extend_from_slice(referent);
                                     let Some(path) =
                                         self.type_index.descriptor_path(root_type, &full)
                                     else {
@@ -339,9 +339,9 @@ impl<'a> Storage<'a> {
                                         });
                                     }
                                 }
-                                for view in carried.element_views {
+                                for view in carried.element_views.iter() {
                                     let mut full = base.path.clone();
-                                    full.extend(view);
+                                    full.extend_from_slice(view);
                                     let Some(path) =
                                         self.type_index.descriptor_path(root_type, &full)
                                     else {

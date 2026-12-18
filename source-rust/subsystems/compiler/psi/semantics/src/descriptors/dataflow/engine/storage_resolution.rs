@@ -1159,10 +1159,10 @@ impl<'a> DescriptorDataflow<'a> {
                                         continue;
                                     };
                                     paths
-                                        .into_iter()
+                                        .iter()
                                         .map(|path| {
-                                            let address = Projection::new(&path);
-                                            (path, address)
+                                            let address = Projection::new(path);
+                                            (path.to_vec(), address)
                                         })
                                         .collect()
                                 }

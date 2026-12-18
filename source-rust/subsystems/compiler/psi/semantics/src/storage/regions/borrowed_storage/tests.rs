@@ -540,7 +540,7 @@ fn writable_array_elements_are_checked_before_expanding_paths() {
     for (position, path) in nested.exact.iter().enumerate() {
         let position = position as u64;
         assert_eq!(
-            path.as_slice(),
+            path,
             [
                 Segment::FixedIndex(position / 2048),
                 Segment::FixedIndex(position % 2048),
@@ -550,7 +550,8 @@ fn writable_array_elements_are_checked_before_expanding_paths() {
     }
     let view = carried(&declarations, 6).unwrap();
     assert!(view.exact.is_empty());
-    assert_eq!(view.element_views, [Vec::new()]);
+    assert_eq!(view.element_views.len(), 1);
+    assert_eq!(view.element_views.get(0), Some(&[][..]));
 
     declarations[3].shape = array(2, ArrayExtent::Literal(4097));
     assert!(carried(&declarations, 6).is_none());
@@ -624,7 +625,7 @@ fn writable_array_fields_keep_distinct_referents_and_views() {
     for (position, path) in upgraded.exact.iter().enumerate() {
         let position = position as u64;
         assert_eq!(
-            path.as_slice(),
+            path,
             [
                 Segment::FixedIndex(position / 2),
                 Segment::Field(field(1 + position % 2)),
