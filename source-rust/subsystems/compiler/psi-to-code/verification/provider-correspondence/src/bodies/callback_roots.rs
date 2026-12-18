@@ -16,12 +16,83 @@ impl CallbackProviderDeclarations {
         ),
         Result<[semantic_vocabulary::MachineId; 3], String>,
     )> {
-        if module
-            .interfaces
-            .installed_interrupt_registrations
-            .is_empty()
-        {
+        let registrations = &module.interfaces.installed_interrupt_registrations;
+        if registrations.is_empty() {
             return Vec::new();
+        }
+        if let [registration] = registrations.as_slice() {
+            let mut apps: [Option<&terminal_psi::TerminalCallbackApplication>; 3] = [None; 3];
+            let mut app_counts = [0u8; 3];
+            for application in &module.interfaces.callback_applications {
+                if application.registrar_machine == registration.machine
+                    && application.registrar == registration.operation
+                    && (1..=3).contains(&application.static_machine_ordinal)
+                {
+                    let slot = (application.static_machine_ordinal - 1) as usize;
+                    app_counts[slot] = app_counts[slot].saturating_add(1);
+                    if app_counts[slot] == 1 {
+                        apps[slot] = Some(application);
+                    }
+                }
+            }
+            if app_counts[0] != 1 {
+                return vec![(
+                    (registration.machine, registration.operation),
+                    Err(format!(
+                        "interrupt installation {:?} has no unique checked helper at ordinal 1",
+                        registration.operation
+                    )),
+                )];
+            }
+            let mut body_ids: [Option<semantic_vocabulary::MachineId>; 3] = [None; 3];
+            let mut body_counts = [0u8; 3];
+            for machine in &module.machines {
+                let Some(declaration) = machine.declaration.as_ref() else {
+                    continue;
+                };
+                for slot in 0..3 {
+                    if app_counts[slot] == 1
+                        && let Some(selection) = apps[slot]
+                        && declaration.callable == selection.body.callable
+                        && declaration.contract == selection.body.contract
+                        && declaration.same_identity_as(
+                            &module.identities,
+                            &selection.body,
+                            &module.identities,
+                        )
+                    {
+                        body_counts[slot] = body_counts[slot].saturating_add(1);
+                        if body_counts[slot] == 1 {
+                            body_ids[slot] = Some(machine.id);
+                        }
+                    }
+                }
+            }
+            let mut resolved = [registration.machine; 3];
+            for slot in 0..3 {
+                let ordinal = slot + 1;
+                if app_counts[slot] != 1 {
+                    return vec![(
+                        (registration.machine, registration.operation),
+                        Err(format!(
+                            "interrupt installation {:?} has no unique checked helper at ordinal {ordinal}",
+                            registration.operation
+                        )),
+                    )];
+                }
+                let Some(body_id) = (body_counts[slot] == 1).then_some(body_ids[slot]).flatten()
+                else {
+                    return vec![(
+                        (registration.machine, registration.operation),
+                        Err(format!(
+                            "interrupt installation {:?} helper {ordinal} has no unique retained body",
+                            registration.operation
+                        )),
+                    )];
+                };
+                resolved[slot] = body_id;
+            }
+            return vec![((registration.machine, registration.operation), Ok(resolved))];
         }
         let mut bodies = module
             .machines
@@ -61,9 +132,8 @@ impl CallbackProviderDeclarations {
                 )
             });
         }
-        let mut result =
-            Vec::with_capacity(module.interfaces.installed_interrupt_registrations.len());
-        for registration in &module.interfaces.installed_interrupt_registrations {
+        let mut result = Vec::with_capacity(registrations.len());
+        for registration in registrations {
             let roots = (|| {
                 let resolve_ordinal =
                     |ordinal: u32| -> Result<semantic_vocabulary::MachineId, String> {
@@ -124,20 +194,31 @@ impl CallbackProviderDeclarations {
             if !result.is_sorted_by_key(|(operation, _)| *operation) {
                 result.sort_unstable_by_key(|(operation, _)| *operation);
             }
-            let mut first = 0;
-            while first < result.len() {
-                let end = result.partition_point(|(operation, _)| *operation <= result[first].0);
-                if end != first + 1 {
-                    for (operation, roots) in &mut result[first..end] {
-                        *roots = Err(format!(
-                            "interrupt installation {operation:?} has duplicate retained registrations"
-                        ));
-                    }
+            let mut write = 0;
+            let mut read = 0;
+            while read < result.len() {
+                let operation = result[read].0;
+                let mut next = read + 1;
+                while next < result.len() && result[next].0 == operation {
+                    next += 1;
                 }
-                first = end;
+                if next > read + 1 {
+                    result[read].1 = Err(format!(
+                        "interrupt installation {operation:?} has duplicate retained registrations"
+                    ));
+                }
+                if write != read {
+                    result.swap(write, read);
+                }
+                write += 1;
+                read = next;
             }
-            result.dedup_by_key(|(operation, _)| *operation);
+            result.truncate(write);
         }
         result
     }
 }
+
+#[cfg(test)]
+#[path = "callback_roots_tests.rs"]
+mod callback_roots_tests;

@@ -65,47 +65,194 @@ machine lower_bound(
     }
 }
 
-machine index_publishers(
+const HEAPSORT_MAX_ROOT: u64 = 9223372036854775806u64;
+
+machine pub_key_lt(
+    rows: @[InstallationRowSpec],
+    a: u8,
+    b: u8
+) -> bool {
+    let ai: u64 = a as u64;
+    let bi: u64 = b as u64;
+    match ai < rows.length && bi < rows.length {
+        true -> {
+            let ra: InstallationRowSpec = rows[ai];
+            let rb: InstallationRowSpec = rows[bi];
+            ra.requirement_id < rb.requirement_id || (ra.requirement_id == rb.requirement_id && (ra.plan_id < rb.plan_id || (ra.plan_id == rb.plan_id
+                && ai < bi)))
+        },
+        _ -> false
+    }
+}
+
+machine pub_strict_lt(
+    rows: @[InstallationRowSpec],
+    a: u64,
+    b: u64
+) -> bool
+    requires a < rows.length && b < rows.length
+{
+    let ra: InstallationRowSpec = rows[a];
+    let rb: InstallationRowSpec = rows[b];
+    ra.requirement_id < rb.requirement_id || (ra.requirement_id == rb.requirement_id && ra.plan_id < rb.plan_id)
+}
+
+machine pub_same_key(
+    rows: @[InstallationRowSpec],
+    a: u8,
+    b: u8
+) -> bool {
+    let ai: u64 = a as u64;
+    let bi: u64 = b as u64;
+    match ai < rows.length && bi < rows.length {
+        true -> rows[ai].requirement_id == rows[bi].requirement_id && rows[ai].plan_id == rows[bi].plan_id,
+        _ -> false
+    }
+}
+
+machine fill_publishers_and_check_sorted(
     rows: @[InstallationRowSpec],
     publishers: @mutable [u8],
     row_index: u64,
-    used: u64
-) -> u64
-    requires used <= row_index && row_index <= rows.length && rows.length <= publishers.length && rows.length <= 256u64
-    ensures result <= publishers.length
+    strictly_sorted: bool
+) -> bool
+    requires row_index <= rows.length && rows.length <= publishers.length && rows.length <= 256u64
     terminates by rows.length - row_index
 {
     transition row_index < rows.length {
         true -> {
-            let row: InstallationRowSpec = rows[row_index];
-            let slot: u64 = lower_bound(rows, @publishers[0..used], row.requirement_id, row.plan_id, 0, used);
-            let existing: u64 = publisher_position(@publishers[0..used], slot);
-            match existing < rows.length && rows[existing].requirement_id == row.requirement_id && rows[existing].plan_id == row.plan_id {
-                true -> index_publishers(rows, publishers, row_index + 1, used),
+            publishers[row_index] = row_index as u8;
+            let next_sorted: bool = strictly_sorted && (row_index == 0u64 || pub_strict_lt(rows, row_index - 1u64, row_index));
+            fill_publishers_and_check_sorted(rows, publishers, row_index + 1u64, next_sorted)
+        },
+        _ -> strictly_sorted
+    }
+}
+
+machine sift_down_publishers(
+    rows: @[InstallationRowSpec],
+    publishers: @mutable [u8],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= publishers.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        true -> {
+            let dbl: u64 = root + root;
+            let left: u64 = dbl + 1u64;
+            match left < heap_len {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let largest: u64 = match right < heap_len && pub_key_lt(rows, publishers[left], publishers[right]) {
+                        true -> right,
+                        _ -> left
+                    };
+                    match pub_key_lt(rows, publishers[root], publishers[largest]) {
+                        true -> {
+                            let tmp: u8 = publishers[root];
+                            publishers[root] = publishers[largest];
+                            publishers[largest] = tmp;
+                            sift_down_publishers(rows, publishers, largest, heap_len, fuel - 1u64)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine build_publishers_heap(
+    rows: @[InstallationRowSpec],
+    publishers: @mutable [u8],
+    len: u64,
+    idx: u64
+)
+    requires len <= publishers.length && idx <= len
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            sift_down_publishers(rows, publishers, parent, len, 64u64);
+            build_publishers_heap(rows, publishers, len, parent)
+        },
+        _ -> {}
+    }
+}
+
+machine drain_publishers_heap(
+    rows: @[InstallationRowSpec],
+    publishers: @mutable [u8],
+    end: u64
+)
+    requires end <= publishers.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: u8 = publishers[0u64];
+            publishers[0u64] = publishers[last];
+            publishers[last] = tmp;
+            sift_down_publishers(rows, publishers, 0u64, last, 64u64);
+            drain_publishers_heap(rows, publishers, last)
+        },
+        _ -> {}
+    }
+}
+
+machine dedup_publishers(
+    rows: @[InstallationRowSpec],
+    publishers: @mutable [u8],
+    len: u64,
+    read: u64,
+    write: u64
+) -> u64
+    requires len <= publishers.length && read <= len && write <= read && write > 0u64
+    ensures result <= publishers.length
+    terminates by len - read
+{
+    transition read < len {
+        true -> {
+            let cur: u8 = publishers[read];
+            match pub_same_key(rows, publishers[write - 1u64], cur) {
+                true -> dedup_publishers(rows, publishers, len, read + 1u64, write),
                 _ -> {
-                    make_room(publishers, slot, used);
-                    publishers[slot] = row_index as u8;
-                    index_publishers(rows, publishers, row_index + 1, used + 1)
+                    publishers[write] = cur;
+                    dedup_publishers(rows, publishers, len, read + 1u64, write + 1u64)
                 }
             }
         },
-        _ -> used
+        _ -> write
     }
+}
 
-    machine make_room(
-        publishers: @mutable [u8],
-        slot: u64,
-        cursor: u64
-    )
-        requires slot <= cursor && cursor < publishers.length
-        terminates by cursor - slot
-    {
-        transition slot < cursor {
-            true -> {
-                publishers[cursor] = publishers[cursor - 1];
-                make_room(publishers, slot, cursor - 1)
-            },
-            _ -> {}
+machine index_publishers(
+    rows: @[InstallationRowSpec],
+    publishers: @mutable [u8]
+) -> u64
+    requires rows.length <= publishers.length && rows.length <= 256u64
+    ensures result <= publishers.length
+{
+    let n: u64 = rows.length;
+    match n == 0u64 {
+        true -> 0u64,
+        _ -> {
+            let strictly_sorted: bool = fill_publishers_and_check_sorted(rows, publishers, 0u64, true);
+            match strictly_sorted || n <= 1u64 {
+                true -> n,
+                _ -> {
+                    build_publishers_heap(rows, publishers, n, n / 2u64);
+                    drain_publishers_heap(rows, publishers, n);
+                    dedup_publishers(rows, publishers, n, 1u64, 1u64)
+                }
+            }
         }
     }
 }
@@ -177,7 +324,7 @@ public machine resolve_installation_reach(
         _ -> {
             mutable publishers: [u8; 64];
             let used: u64 = match has_dependencies(rows, 0) {
-                true -> index_publishers(rows, @mutable publishers[..], 0, 0),
+                true -> index_publishers(rows, @mutable publishers[..]),
                 _ -> 0
             };
             load_rows(workspace, rows, @publishers[0..used], fixed_pool, requirements, scratch, 0)

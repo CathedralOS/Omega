@@ -83,10 +83,15 @@ pub fn selected_provider_grants<'grant, 'native>(
     if authored_grants.is_empty() {
         return Ok(Vec::new());
     }
-    let boundary_requirement_count = authored_grants
-        .iter()
-        .filter(|grant| matches!(&grant.subject, RootGrantSubject::BoundaryRequirement { .. }))
-        .count();
+    let mut boundary_requirement_count = 0usize;
+    let mut provider_grant_count = 0usize;
+    for grant in authored_grants {
+        match &grant.subject {
+            RootGrantSubject::BoundaryRequirement { .. } => boundary_requirement_count += 1,
+            RootGrantSubject::Provider { .. } => provider_grant_count += 1,
+            RootGrantSubject::AcceptedMachine { .. } => {}
+        }
+    }
     let bindings = if boundary_requirement_count > 0 {
         native_bindings().map_err(|reason| {
             Diagnostic::error(reason)
@@ -114,11 +119,9 @@ pub fn selected_provider_grants<'grant, 'native>(
         }
         index
     });
-    let selected_rows = if authored_grants
-        .iter()
-        .any(|grant| matches!(&grant.subject, RootGrantSubject::Provider { .. }))
-    {
-        let mut rows = selected.plans().iter().enumerate().collect::<Vec<_>>();
+    let plans = selected.plans();
+    let selected_rows = (provider_grant_count > 1 && plans.len() > 8).then(|| {
+        let mut rows = plans.iter().enumerate().collect::<Vec<_>>();
         if rows.len() > 1
             && !rows.is_sorted_by(|(_, left), (_, right)| {
                 application_key(left) <= application_key(right)
@@ -129,9 +132,7 @@ pub fn selected_provider_grants<'grant, 'native>(
             });
         }
         rows
-    } else {
-        Vec::new()
-    };
+    });
     let mut resolved_authored = Vec::with_capacity(authored_grants.len());
     for authored in authored_grants {
         let refusal = |reason: &str| {
@@ -166,19 +167,55 @@ pub fn selected_provider_grants<'grant, 'native>(
                 ));
             }
         };
-        let lookup = |key: (&str, &str)| {
-            let first = selected_rows.partition_point(|(_, plan)| application_key(plan) < key);
-            let width =
-                selected_rows[first..].partition_point(|(_, plan)| application_key(plan) <= key);
-            &selected_rows[first..first + width]
+        let primary_key = (declaration.as_str(), application.as_deref().unwrap_or(""));
+        let fallback_key = application.as_deref().map(|app| (app, app));
+        let (match_count, matched_plan) = if let Some(rows) = selected_rows.as_deref() {
+            let lookup = |key: (&str, &str)| {
+                let first = rows.partition_point(|(_, plan)| application_key(plan) < key);
+                let width = rows[first..].partition_point(|(_, plan)| application_key(plan) <= key);
+                &rows[first..first + width]
+            };
+            let mut matches = lookup(primary_key);
+            if matches.is_empty()
+                && let Some(fallback) = fallback_key
+            {
+                matches = lookup(fallback);
+            }
+            (matches.len(), (matches.len() == 1).then(|| matches[0]))
+        } else {
+            let mut primary_count = 0usize;
+            let mut primary_first = None;
+            let mut fallback_count = 0usize;
+            let mut fallback_first = None;
+            for (index, plan) in plans.iter().enumerate() {
+                let key = application_key(plan);
+                if key == primary_key {
+                    primary_count += 1;
+                    if primary_count == 1 {
+                        primary_first = Some((index, plan));
+                    }
+                } else if fallback_key == Some(key) {
+                    fallback_count += 1;
+                    if fallback_count == 1 {
+                        fallback_first = Some((index, plan));
+                    }
+                }
+            }
+            if primary_count > 0 {
+                (
+                    primary_count,
+                    (primary_count == 1).then_some(primary_first).flatten(),
+                )
+            } else if fallback_key.is_some() {
+                (
+                    fallback_count,
+                    (fallback_count == 1).then_some(fallback_first).flatten(),
+                )
+            } else {
+                (0, None)
+            }
         };
-        let mut matches = lookup((declaration.as_str(), application.as_deref().unwrap_or("")));
-        if matches.is_empty()
-            && let Some(app) = application.as_deref()
-        {
-            matches = lookup((app, app));
-        }
-        if matches.is_empty()
+        if match_count == 0
             && !authored.selected_targets.is_empty()
             && !authored
                 .selected_targets
@@ -187,11 +224,10 @@ pub fn selected_provider_grants<'grant, 'native>(
         {
             continue;
         }
-        let [(index, plan)] = matches else {
+        let Some((index, plan)) = matched_plan else {
             return Err(Diagnostic::error(format!(
-                "root grant `{}` has {} selected plans for its exact provider declaration and application",
+                "root grant `{}` has {match_count} selected plans for its exact provider declaration and application",
                 authored.selector,
-                matches.len(),
             )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid));
         };
         if plan.provider_type_package_identity != authored.subject_package {
@@ -202,7 +238,7 @@ pub fn selected_provider_grants<'grant, 'native>(
             .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid)
             .with_source_span(authored.source_span));
         }
-        resolved_authored.push((*index, application.as_deref()));
+        resolved_authored.push((index, application.as_deref()));
     }
     Ok(resolved_authored)
 }
