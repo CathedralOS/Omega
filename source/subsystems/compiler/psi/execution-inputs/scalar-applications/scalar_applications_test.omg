@@ -780,7 +780,7 @@ public machine test_wired_all_scalar_applications_entrypoints()
     require_true(|sa_ep|::sa_set_invocation_roots_slice(@mutable obs_hdr, @mutable roots_buf[..], @s_ok[..]) == |obs|::OBS_OK);
     require_true(obs_hdr.root_count == 3u64);
     mutable er_pool: [|sa|::EntryResult; 4];
-    require_true(|obs|::configure_uniform_entry_result_spans_slice(@mutable obs_apps[..], 2u64, 2u64, 4u64) == |obs|::OBS_OK);
+    require_true(|sa_ep|::sa_configure_uniform_entry_result_spans_slice(@mutable obs_apps[..], 2u64, 2u64, 4u64) == |obs|::OBS_OK);
     require_true(|sa_ep|::sa_record_entry_result_value_slices(
         @obs_hdr,
         @mutable obs_apps[..],
@@ -1084,7 +1084,7 @@ public machine test_unbounded_abi_storage_completed_conditions_and_observations_
     require_true(|obs|::set_invocation_roots_slice(@mutable obs_hdr, @mutable roots_buf19[..], @roots_in24[..]) == |obs|::OBS_ERR_CAPACITY);
 
     // Layout observation and extent on app 23 (past MAX_APPLICATIONS = 16).
-    require_true(|obs|::observe_layout_measurement_slices(
+    require_true(|sa_ep|::sa_observe_layout_measurement_slices(
         @obs_hdr,
         @mutable apps24[..],
         @inh_has24[..],
@@ -1097,14 +1097,14 @@ public machine test_unbounded_abi_storage_completed_conditions_and_observations_
         true,
         |sa|::SCALAR_TYPE_UNSIGNED_INT
     ) == |obs|::OBS_OK);
-    let ext23: |obs|::ExtentResult = |obs|::extent_u64_slices(@obs_hdr, @apps24[..], 23u64);
+    let ext23: |obs|::ExtentResult = |sa_ep|::sa_extent_u64_slices(@obs_hdr, @apps24[..], 23u64);
     require_true(ext23.status == |obs|::OBS_OK && ext23.has_value && ext23.value == 128u64);
 
     // Flat CSR entry-result span with 12 results on app 23 (past MAX_ENTRY_RESULTS = 8).
     mutable er_pool24: [|sa|::EntryResult; 24];
-    require_true(|obs|::configure_entry_result_span_slice(@mutable apps24[..], 23u64, 12u64, 12u64, 24u64) == |obs|::OBS_OK);
+    require_true(|sa_ep|::sa_configure_entry_result_span_slice(@mutable apps24[..], 23u64, 12u64, 12u64, 24u64) == |obs|::OBS_OK);
     // Negative twin: span out of pool bounds fails closed.
-    require_true(|obs|::configure_entry_result_span_slice(@mutable apps24[..], 22u64, 20u64, 5u64, 24u64) == |obs|::OBS_ERR_CAPACITY);
+    require_true(|sa_ep|::sa_configure_entry_result_span_slice(@mutable apps24[..], 22u64, 20u64, 5u64, 24u64) == |obs|::OBS_ERR_CAPACITY);
     require_true(record_twelve_results(@obs_hdr, @mutable apps24[..], @mutable er_pool24[..], @inh_has24[..], @reexec24[..], 23u64, 0u64) == |obs|::OBS_OK);
     require_true(apps24[23u64].result_count == 12u64);
     let hit11: |sa|::EntryResult = |sa|::find_entry_result_slice(@er_pool24[12u64..24u64], 511u64);
@@ -1127,12 +1127,12 @@ public machine test_unbounded_abi_storage_completed_conditions_and_observations_
     obs_hdr.has_inherited = true;
     inh_has24[23u64] = true;
     inh_val24[23u64] = 128i64;
-    require_true(|obs|::extends_completed_application_slices(@obs_hdr, @inh_has24[..], @reexec24[..], 23u64));
+    require_true(|sa_ep|::sa_extends_completed_application_slices(@obs_hdr, @inh_has24[..], @reexec24[..], 23u64));
     // Already-observed result_value_id 511 cannot request additional re-execution.
-    require_true(|obs|::request_additional_entry_result_slices(@obs_hdr, @mutable apps24[..], @er_pool24[..], @inh_has24[..], @reexec24[..], 23u64, 511u64) == |obs|::OBS_ERR_NO_ADDITIONAL_RESULT);
+    require_true(|sa_ep|::sa_request_additional_entry_result_slices(@obs_hdr, @mutable apps24[..], @er_pool24[..], @inh_has24[..], @reexec24[..], 23u64, 511u64) == |obs|::OBS_ERR_NO_ADDITIONAL_RESULT);
     // Unobserved result_value_id 777 unlocks re-execution; re-recording mismatched value fails closed; matching value succeeds.
-    require_true(|obs|::request_additional_entry_result_slices(@obs_hdr, @mutable apps24[..], @er_pool24[..], @inh_has24[..], @reexec24[..], 23u64, 777u64) == |obs|::OBS_OK);
-    require_true(|obs|::record_application_value_slices(
+    require_true(|sa_ep|::sa_request_additional_entry_result_slices(@obs_hdr, @mutable apps24[..], @er_pool24[..], @inh_has24[..], @reexec24[..], 23u64, 777u64) == |obs|::OBS_OK);
+    require_true(|sa_ep|::sa_record_application_value_slices(
         @obs_hdr,
         @mutable apps24[..],
         @inh_has24[..],
@@ -1145,7 +1145,7 @@ public machine test_unbounded_abi_storage_completed_conditions_and_observations_
         0i64,
         1000i64
     ) == |obs|::OBS_ERR_EXTENSION_CHANGED_VALUE);
-    require_true(|obs|::record_application_value_slices(
+    require_true(|sa_ep|::sa_record_application_value_slices(
         @obs_hdr,
         @mutable apps24[..],
         @inh_has24[..],
@@ -1158,7 +1158,7 @@ public machine test_unbounded_abi_storage_completed_conditions_and_observations_
         0i64,
         1000i64
     ) == |obs|::OBS_OK);
-    require_true(reexec24[23u64] && !|obs|::extends_completed_application_slices(@obs_hdr, @inh_has24[..], @reexec24[..], 23u64));
+    require_true(reexec24[23u64] && !|sa_ep|::sa_extends_completed_application_slices(@obs_hdr, @inh_has24[..], @reexec24[..], 23u64));
 }
 
 machine fill_sequential_u64(
@@ -1551,7 +1551,7 @@ public machine test_unbounded_completion_and_entry_checks_slices()
     require_true(|comp|::can_restore_completed_scope_slices(true, 20u64, 555u64, @obs_hdr, @obs_apps24[0u64..23u64], 555u64, true) == |comp|::COMP_ERR_CAPACITY);
 
     // Complete app 23 (> MAX_APPLICATIONS = 16); restore_scope now fails closed with COMP_ERR_NOT_FRESH.
-    require_true(|obs|::record_application_value_slices(
+    require_true(|sa_ep|::sa_record_application_value_slices(
         @obs_hdr,
         @mutable obs_apps24[..],
         @obs_inh_has24[..],
@@ -1640,12 +1640,18 @@ public machine test_unbounded_completion_and_entry_checks_slices()
     fill_unbounded_entry_specs(@mutable specs41[..], @mutable spec_inputs46[..], @mutable known5[..], @mutable observed20[..]);
 
     mutable dep_apps5: [u64; 5];
-    let dep_res: |ec|::PrepareResult = |ec|::collect_prerequisite_applications_slices(@specs41[..], @spec_inputs46[..], 77u64, 88u64, @mutable dep_apps5[..]);
+    let dep_res: |ec|::PrepareResult = |sa_ep|::sa_collect_prerequisite_applications_slices(
+        @specs41[..],
+        @spec_inputs46[..],
+        77u64,
+        88u64,
+        @mutable dep_apps5[..]
+    );
     require_true(dep_res.status == |ec|::ENTRY_OK && dep_res.row_count == 5u64 && dep_apps5[0u64] == 100u64 && dep_apps5[4u64] == 104u64);
     // Negative twin: 4-slot output slice fails closed when 5 distinct dependency apps exist.
     mutable dep_apps4: [u64; 4];
-    require_true(|ec|::collect_prerequisite_applications_slices(@specs41[..], @spec_inputs46[..], 77u64, 88u64, @mutable dep_apps4[..]).status == |ec|::ENTRY_ERR_CAPACITY);
-    let reason104: |ec|::DependencyReasonResult = |ec|::find_dependency_reason_slices(@specs41[..], @spec_inputs46[..], 77u64, 88u64, 104u64);
+    require_true(|sa_ep|::sa_collect_prerequisite_applications_slices(@specs41[..], @spec_inputs46[..], 77u64, 88u64, @mutable dep_apps4[..]).status == |ec|::ENTRY_ERR_CAPACITY);
+    let reason104: |ec|::DependencyReasonResult = |sa_ep|::sa_find_dependency_reason_slices(@specs41[..], @spec_inputs46[..], 77u64, 88u64, 104u64);
     require_true(reason104.found && reason104.row.kind == |ec|::COND_RANGE && reason104.row.position == 0u64);
 
     let no_model: |ec|::AddressModelSpec = |ec|::AddressModelSpec {
