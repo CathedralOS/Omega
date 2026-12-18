@@ -165,3 +165,79 @@ public machine test_helper_require_kind_and_refusal()
     helpers[0u64].refusal_code = |bi|::REQUIRE_ERR_REFUSED_BY_ADMISSION;
     require_true(|bi|::require_helper(@helpers[..], 1u64, 3u64, |bi|::INTERRUPT_OP_CONTEXT) == |bi|::REQUIRE_ERR_REFUSED_BY_ADMISSION);
 }
+
+machine fill_reversed_paired_48_entries(
+    entries: @mutable [|bi|::BoundInterruptEntry],
+    i: u64
+)
+    requires i <= 48u64 && entries.length >= 48u64
+    terminates by 48u64 - i
+{
+    transition i < 48u64 {
+        true -> {
+            let rev: u64 = 47u64 - i;
+            let app: u32 = (rev / 2u64) as u32;
+            entries[i] = |bi|::BoundInterruptEntry {
+                machine_id: 1u64,
+                operation_id: 10u64,
+                placement_index: i,
+                application: app,
+                callback_function_hash: 100u64 + i,
+                has_table_placements: false
+            };
+            fill_reversed_paired_48_entries(entries, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine check_stable_48_entries(
+    sorted: @[|bi|::BoundInterruptEntry],
+    i: u64
+) -> bool
+    requires i <= 48u64 && sorted.length >= 48u64
+    terminates by 48u64 - i
+{
+    transition i < 48u64 {
+        true -> {
+            let pair_idx: u64 = i / 2u64;
+            let is_second: u64 = i % 2u64;
+            let expected_app: u32 = pair_idx as u32;
+            let expected_placement: u64 = (46u64 - (pair_idx * 2u64)) + is_second;
+            match sorted[i].application == expected_app && sorted[i].placement_index == expected_placement {
+                true -> check_stable_48_entries(sorted, i + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine test_collect_installation_entries_stable_merge_sort_48()
+    satisfies BoundInstallationsTests::run
+    crashes? Trap
+{
+    mutable raw: [|bi|::BoundInterruptEntry; 48];
+    fill_reversed_paired_48_entries(@mutable raw[..], 0u64);
+
+    // Inline 64-entry stable merge sort path without caller scratch.
+    mutable out_inline: [|bi|::BoundInterruptEntry; 48];
+    let n_inline: u64 = |bi|::collect_installation_entries_sorted(@raw[..], 1u64, 10u64, @mutable out_inline[..]);
+    require_true(n_inline == 48u64 && check_stable_48_entries(@out_inline[..], 0u64));
+
+    // Caller-scratch path: undersized 47-slot scratch fails closed; 48-slot scratch preserves tie stability.
+    mutable scratch_47: [|bi|::BoundInterruptEntry; 47];
+    mutable scratch_48: [|bi|::BoundInterruptEntry; 48];
+    mutable out_into: [|bi|::BoundInterruptEntry; 48];
+    let n_short: u64 = |bi|::collect_installation_entries_sorted_into(@raw[..], 1u64, 10u64, @mutable scratch_47[..], @mutable out_into[..]);
+    require_true(n_short == |bi|::COLLECT_ENTRIES_OVERFLOW);
+
+    let n_into: u64 = |bi|::collect_installation_entries_sorted_into(@raw[..], 1u64, 10u64, @mutable scratch_48[..], @mutable out_into[..]);
+    require_true(n_into == 48u64 && check_stable_48_entries(@out_into[..], 0u64));
+
+    // Already-sorted 48 entries succeed with zero scratch via single-pass gather fast path.
+    mutable empty_scratch: [|bi|::BoundInterruptEntry; 0];
+    mutable out_fast: [|bi|::BoundInterruptEntry; 48];
+    let n_fast: u64 = |bi|::collect_installation_entries_sorted_into(@out_into[..], 1u64, 10u64, @mutable empty_scratch[..], @mutable out_fast[..]);
+    require_true(n_fast == 48u64 && check_stable_48_entries(@out_fast[..], 0u64));
+}
