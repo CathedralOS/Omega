@@ -3,6 +3,59 @@
 use build_providers::plans::EvaluatedNativeBinding;
 use native_binding_admission::CheckedNativeBinding;
 
+const LINEAR_LOOKUP_THRESHOLD: usize = 8;
+
+enum UniqueKeyLookup<'a, T, K> {
+    Linear(&'a [T], fn(&T) -> &K),
+    SortedSlice(&'a [T], fn(&T) -> &K),
+    SortedRefs(Vec<&'a T>, fn(&T) -> &K),
+}
+
+impl<'a, T, K: Ord> UniqueKeyLookup<'a, T, K> {
+    fn new(items: &'a [T], multiple_lookups: bool, key: fn(&T) -> &K) -> Self {
+        if !multiple_lookups || items.len() <= LINEAR_LOOKUP_THRESHOLD {
+            Self::Linear(items, key)
+        } else if items.is_sorted_by_key(&key) {
+            Self::SortedSlice(items, key)
+        } else {
+            let mut refs: Vec<&T> = items.iter().collect();
+            refs.sort_unstable_by_key(|item| key(item));
+            Self::SortedRefs(refs, key)
+        }
+    }
+
+    fn find_unique(&self, target: &K) -> Option<&'a T> {
+        match self {
+            Self::Linear(items, key) => {
+                let mut matches = items.iter().filter(|item| key(item) == target);
+                matches.next().filter(|_| matches.next().is_none())
+            }
+            Self::SortedSlice(items, key) => {
+                let start = items.partition_point(|item| key(item) < target);
+                if start < items.len()
+                    && key(&items[start]) == target
+                    && (start + 1 == items.len() || key(&items[start + 1]) != target)
+                {
+                    Some(&items[start])
+                } else {
+                    None
+                }
+            }
+            Self::SortedRefs(refs, key) => {
+                let start = refs.partition_point(|item| key(item) < target);
+                if start < refs.len()
+                    && key(refs[start]) == target
+                    && (start + 1 == refs.len() || key(refs[start + 1]) != target)
+                {
+                    Some(refs[start])
+                } else {
+                    None
+                }
+            }
+        }
+    }
+}
+
 pub(crate) fn settle<'execution>(
     input: &crate::AdmissionSource<'_>,
     request: &crate::ProviderAdmissionRequest<'_, 'execution>,
@@ -31,7 +84,8 @@ pub(crate) fn settle<'execution>(
     };
     let mut settlements = Vec::with_capacity(retained.rows.len());
     let mut mechanisms = Vec::with_capacity(retained.rows.len());
-    if retained.rows.len() > 1 {
+    let multiple_rows = retained.rows.len() > 1;
+    if multiple_rows {
         let mut seen_boundaries = arena::IdSet::default();
         for row in &retained.rows {
             if !seen_boundaries.insert(row.boundary) {
@@ -39,6 +93,20 @@ pub(crate) fn settle<'execution>(
             }
         }
     }
+    let builtin_boundaries = (multiple_rows && compiler_builtins.len() > LINEAR_LOOKUP_THRESHOLD)
+        .then(|| {
+            let mut set = arena::IdSet::default();
+            for builtin in compiler_builtins {
+                set.insert(builtin.boundary());
+            }
+            set
+        });
+    let calling_lookup =
+        UniqueKeyLookup::new(request.installed_calling, multiple_rows, |app| &app.abi);
+    let target_native_policy =
+        calling_conventions::CallingPolicy::native_for_target(request.target());
+    let target_syscall_policy =
+        calling_conventions::CallingPolicy::native_syscall_for_target(request.target());
     let module = input.module();
     for row in &retained.rows {
         let contract =
@@ -47,13 +115,17 @@ pub(crate) fn settle<'execution>(
             .identities
             .text(contract.boundary().identity)
             .ok_or_else(|| refuse("boundary has no terminal identity".into()))?;
+        let competes_with_builtin = match &builtin_boundaries {
+            Some(set) => set.contains(row.boundary),
+            None => compiler_builtins
+                .iter()
+                .any(|builtin| builtin.boundary() == row.boundary),
+        };
         if request
             .selected_provider_plans
             .selected_requirement_row(requirement)
             .is_some()
-            || compiler_builtins
-                .iter()
-                .any(|builtin| builtin.boundary() == row.boundary)
+            || competes_with_builtin
         {
             return Err(refuse(
                 "boundary has competing native and provider executions".into(),
@@ -65,22 +137,15 @@ pub(crate) fn settle<'execution>(
             continue;
         }
         let abi = module.calling_abi_identity(row.boundary).map_err(refuse)?;
-        let mut applications = request
-            .installed_calling
-            .iter()
-            .filter(|application| application.abi == abi);
-        let application = applications
-            .next()
-            .filter(|_| applications.next().is_none())
+        let application = calling_lookup
+            .find_unique(&abi)
             .ok_or_else(|| refuse("binding has no unique exact calling application".into()))?;
         let execution = contract.execution(application).map_err(refuse)?;
         let receipt = row.binding.receipt().identity_digest();
         let entry = application.plan.plan().clone();
         let (mechanism, physical) = match &row.binding {
             EvaluatedNativeBinding::Import(import) => {
-                if entry.call.policy
-                    != calling_conventions::CallingPolicy::native_for_target(request.target())
-                {
+                if entry.call.policy != target_native_policy {
                     return Err(refuse("import has another target calling policy".into()));
                 }
                 let physical = crate::normalized_foreign_terminal_mechanism(
@@ -137,9 +202,8 @@ pub(crate) fn settle<'execution>(
                 )
             }
             EvaluatedNativeBinding::Syscall(syscall) => {
-                let policy =
-                    calling_conventions::CallingPolicy::native_syscall_for_target(request.target())
-                        .ok_or_else(|| refuse("syscall target is unsupported".into()))?;
+                let policy = target_syscall_policy
+                    .ok_or_else(|| refuse("syscall target is unsupported".into()))?;
                 let signature = calling_conventions::CallSignature::of_placements(
                     &entry.call.parameters,
                     entry.call.result.as_ref(),
@@ -193,4 +257,57 @@ pub(crate) fn settle<'execution>(
         });
     }
     Ok((settlements, mechanisms))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct Entry {
+        key: u32,
+        value: u32,
+    }
+
+    #[test]
+    fn unique_key_lookup_matches_across_linear_sorted_and_unsorted_modes() {
+        let sorted: Vec<Entry> = (0u32..16)
+            .map(|i| Entry {
+                key: i * 2,
+                value: i + 100,
+            })
+            .collect();
+        let mut unsorted: Vec<Entry> = sorted
+            .iter()
+            .rev()
+            .map(|e| Entry {
+                key: e.key,
+                value: e.value,
+            })
+            .collect();
+        unsorted.push(Entry { key: 6, value: 999 });
+
+        let linear = UniqueKeyLookup::new(&sorted[..4], true, |e| &e.key);
+        assert!(matches!(linear, UniqueKeyLookup::Linear(..)));
+        assert_eq!(linear.find_unique(&4).map(|e| e.value), Some(102));
+        assert_eq!(linear.find_unique(&5), None);
+
+        let sorted_mode = UniqueKeyLookup::new(&sorted, true, |e| &e.key);
+        assert!(matches!(sorted_mode, UniqueKeyLookup::SortedSlice(..)));
+        for i in 0u32..16 {
+            assert_eq!(
+                sorted_mode.find_unique(&(i * 2)).map(|e| e.value),
+                Some(i + 100)
+            );
+            assert_eq!(sorted_mode.find_unique(&(i * 2 + 1)), None);
+        }
+
+        let unsorted_mode = UniqueKeyLookup::new(&unsorted, true, |e| &e.key);
+        assert!(matches!(unsorted_mode, UniqueKeyLookup::SortedRefs(..)));
+        assert_eq!(unsorted_mode.find_unique(&0).map(|e| e.value), Some(100));
+        assert_eq!(unsorted_mode.find_unique(&30).map(|e| e.value), Some(115));
+        // Duplicate key 6 must fail closed (None).
+        assert_eq!(unsorted_mode.find_unique(&6), None);
+        assert_eq!(unsorted_mode.find_unique(&99), None);
+    }
 }

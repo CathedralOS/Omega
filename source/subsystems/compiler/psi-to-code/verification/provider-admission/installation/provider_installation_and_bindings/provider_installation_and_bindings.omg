@@ -101,18 +101,18 @@ public data InstalledCallingApp [copy] {
 
 public data RetainedNativeBindingRow [copy] {
     boundary_id: u64;
+    requirement_id: u64;
+    abi_id: u64;
+    binding_kind: u64;
+    syscall_number: u64;
+    receipt_digest: u64;
     contract_ok: bool;
     has_identity: bool;
-    requirement_id: u64;
     competes_with_provider: bool;
     competes_with_builtin: bool;
     in_execution_scope: bool;
-    abi_id: u64;
-    binding_kind: u64;
     mech_ok: bool;
     dispatch_ok: bool;
-    syscall_number: u64;
-    receipt_digest: u64;
 }
 
 public data NativeBindingInput [copy] {
@@ -746,6 +746,1032 @@ public machine settle_native_bindings(
                             out
                         }
                     }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Unbounded flat-slice APIs (zero fixed-array ceilings, O(n log n))
+// =========================================================================
+
+public const PI_FLAG_EMPTY_FAST_PATH: u64 = 1;
+public const PI_FLAG_CANDS_DIRECT: u64 = 2;
+public const PI_FLAG_SELECTED_DIRECT: u64 = 4;
+
+public const NB_FLAG_EMPTY_FAST_PATH: u64 = 1;
+public const NB_FLAG_CALLING_DIRECT: u64 = 2;
+
+public data UnboundedInstallSummary [copy] {
+    status: u64;
+    selection_count: u64;
+    error_boundary: u64;
+    flags: u64;
+}
+
+public data UnboundedNativeBindingSummary [copy] {
+    status: u64;
+    settled_count: u64;
+    flags: u64;
+}
+
+// --- Slice copy helpers ---
+
+machine copy_cands_loop(
+    src: @[CandidateRow],
+    dst: @mutable [CandidateRow],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = src[i];
+            copy_cands_loop(src, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine copy_sel_loop(
+    src: @[SelectedAdapterRow],
+    dst: @mutable [SelectedAdapterRow],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = src[i];
+            copy_sel_loop(src, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine copy_calling_loop(
+    src: @[InstalledCallingApp],
+    dst: @mutable [InstalledCallingApp],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = src[i];
+            copy_calling_loop(src, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine copy_row_boundary_ids_loop(
+    rows: @[RetainedNativeBindingRow],
+    dst: @mutable [u64],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= rows.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = rows[i].boundary_id;
+            copy_row_boundary_ids_loop(rows, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+// --- O(n log n) heapsort for CandidateRow (by boundary_id) ---
+
+machine sift_down_cands(
+    arr: @mutable [CandidateRow],
+    root: u64,
+    end: u64
+)
+    requires root <= end && end <= arr.length
+    terminates by end - root
+{
+    transition root < end && root < 4611686018427387903 {
+        true -> {
+            let left: u64 = root * 2 + 1;
+            match left < end {
+                true -> {
+                    let right: u64 = left + 1;
+                    let best_l: u64 = match arr[left].boundary_id > arr[root].boundary_id {
+                        true -> left,
+                        _ -> root
+                    };
+                    let best: u64 = match right < end && best_l < end && arr[right].boundary_id > arr[best_l].boundary_id {
+                        true -> right,
+                        _ -> best_l
+                    };
+                    match best > root && best < end && end - best < end - root {
+                        true -> {
+                            let tmp: CandidateRow = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_cands(arr, best, end)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine heapify_cands_loop(
+    arr: @mutable [CandidateRow],
+    rem: u64,
+    n: u64
+)
+    requires rem <= n && n <= arr.length
+    terminates by rem
+{
+    transition rem > 0 {
+        true -> {
+            let idx: u64 = rem - 1;
+            sift_down_cands(arr, idx, n);
+            heapify_cands_loop(arr, idx, n)
+        },
+        _ -> {}
+    }
+}
+
+machine drain_heap_cands_loop(
+    arr: @mutable [CandidateRow],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1 {
+        true -> {
+            let last: u64 = end - 1;
+            let tmp: CandidateRow = arr[0];
+            arr[0] = arr[last];
+            arr[last] = tmp;
+            sift_down_cands(arr, 0, last);
+            drain_heap_cands_loop(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+machine heapsort_cands(
+    arr: @mutable [CandidateRow],
+    n: u64
+)
+    requires n <= arr.length
+{
+    transition n > 1 {
+        true -> {
+            heapify_cands_loop(arr, n / 2, n);
+            drain_heap_cands_loop(arr, n)
+        },
+        _ -> {}
+    }
+}
+
+// --- O(n log n) heapsort for SelectedAdapterRow (by requirement_id) ---
+
+machine sift_down_sel(
+    arr: @mutable [SelectedAdapterRow],
+    root: u64,
+    end: u64
+)
+    requires root <= end && end <= arr.length
+    terminates by end - root
+{
+    transition root < end && root < 4611686018427387903 {
+        true -> {
+            let left: u64 = root * 2 + 1;
+            match left < end {
+                true -> {
+                    let right: u64 = left + 1;
+                    let best_l: u64 = match arr[left].requirement_id > arr[root].requirement_id {
+                        true -> left,
+                        _ -> root
+                    };
+                    let best: u64 = match right < end && best_l < end && arr[right].requirement_id > arr[best_l].requirement_id {
+                        true -> right,
+                        _ -> best_l
+                    };
+                    match best > root && best < end && end - best < end - root {
+                        true -> {
+                            let tmp: SelectedAdapterRow = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_sel(arr, best, end)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine heapify_sel_loop(
+    arr: @mutable [SelectedAdapterRow],
+    rem: u64,
+    n: u64
+)
+    requires rem <= n && n <= arr.length
+    terminates by rem
+{
+    transition rem > 0 {
+        true -> {
+            let idx: u64 = rem - 1;
+            sift_down_sel(arr, idx, n);
+            heapify_sel_loop(arr, idx, n)
+        },
+        _ -> {}
+    }
+}
+
+machine drain_heap_sel_loop(
+    arr: @mutable [SelectedAdapterRow],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1 {
+        true -> {
+            let last: u64 = end - 1;
+            let tmp: SelectedAdapterRow = arr[0];
+            arr[0] = arr[last];
+            arr[last] = tmp;
+            sift_down_sel(arr, 0, last);
+            drain_heap_sel_loop(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+machine heapsort_sel(
+    arr: @mutable [SelectedAdapterRow],
+    n: u64
+)
+    requires n <= arr.length
+{
+    transition n > 1 {
+        true -> {
+            heapify_sel_loop(arr, n / 2, n);
+            drain_heap_sel_loop(arr, n)
+        },
+        _ -> {}
+    }
+}
+
+// --- O(n log n) heapsort for u64 (boundary ID dedup) ---
+
+machine sift_down_u64(
+    arr: @mutable [u64],
+    root: u64,
+    end: u64
+)
+    requires root <= end && end <= arr.length
+    terminates by end - root
+{
+    transition root < end && root < 4611686018427387903 {
+        true -> {
+            let left: u64 = root * 2 + 1;
+            match left < end {
+                true -> {
+                    let right: u64 = left + 1;
+                    let best_l: u64 = match arr[left] > arr[root] {
+                        true -> left,
+                        _ -> root
+                    };
+                    let best: u64 = match right < end && best_l < end && arr[right] > arr[best_l] {
+                        true -> right,
+                        _ -> best_l
+                    };
+                    match best > root && best < end && end - best < end - root {
+                        true -> {
+                            let tmp: u64 = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_u64(arr, best, end)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine heapify_u64_loop(
+    arr: @mutable [u64],
+    rem: u64,
+    n: u64
+)
+    requires rem <= n && n <= arr.length
+    terminates by rem
+{
+    transition rem > 0 {
+        true -> {
+            let idx: u64 = rem - 1;
+            sift_down_u64(arr, idx, n);
+            heapify_u64_loop(arr, idx, n)
+        },
+        _ -> {}
+    }
+}
+
+machine drain_heap_u64_loop(
+    arr: @mutable [u64],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1 {
+        true -> {
+            let last: u64 = end - 1;
+            let tmp: u64 = arr[0];
+            arr[0] = arr[last];
+            arr[last] = tmp;
+            sift_down_u64(arr, 0, last);
+            drain_heap_u64_loop(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+machine heapsort_u64(
+    arr: @mutable [u64],
+    n: u64
+)
+    requires n <= arr.length
+{
+    transition n > 1 {
+        true -> {
+            heapify_u64_loop(arr, n / 2, n);
+            drain_heap_u64_loop(arr, n)
+        },
+        _ -> {}
+    }
+}
+
+// --- O(n log n) heapsort + binary search for InstalledCallingApp (by abi_id) ---
+
+machine calling_is_sorted(
+    arr: @[InstalledCallingApp],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= arr.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].abi_id < arr[i - 1].abi_id {
+                true -> false,
+                _ -> calling_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine sift_down_calling(
+    arr: @mutable [InstalledCallingApp],
+    root: u64,
+    end: u64
+)
+    requires root <= end && end <= arr.length
+    terminates by end - root
+{
+    transition root < end && root < 4611686018427387903 {
+        true -> {
+            let left: u64 = root * 2 + 1;
+            match left < end {
+                true -> {
+                    let right: u64 = left + 1;
+                    let best_l: u64 = match arr[left].abi_id > arr[root].abi_id {
+                        true -> left,
+                        _ -> root
+                    };
+                    let best: u64 = match right < end && best_l < end && arr[right].abi_id > arr[best_l].abi_id {
+                        true -> right,
+                        _ -> best_l
+                    };
+                    match best > root && best < end && end - best < end - root {
+                        true -> {
+                            let tmp: InstalledCallingApp = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_calling(arr, best, end)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine heapify_calling_loop(
+    arr: @mutable [InstalledCallingApp],
+    rem: u64,
+    n: u64
+)
+    requires rem <= n && n <= arr.length
+    terminates by rem
+{
+    transition rem > 0 {
+        true -> {
+            let idx: u64 = rem - 1;
+            sift_down_calling(arr, idx, n);
+            heapify_calling_loop(arr, idx, n)
+        },
+        _ -> {}
+    }
+}
+
+machine drain_heap_calling_loop(
+    arr: @mutable [InstalledCallingApp],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1 {
+        true -> {
+            let last: u64 = end - 1;
+            let tmp: InstalledCallingApp = arr[0];
+            arr[0] = arr[last];
+            arr[last] = tmp;
+            sift_down_calling(arr, 0, last);
+            drain_heap_calling_loop(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+machine heapsort_calling(
+    arr: @mutable [InstalledCallingApp],
+    n: u64
+)
+    requires n <= arr.length
+{
+    transition n > 1 {
+        true -> {
+            heapify_calling_loop(arr, n / 2, n);
+            drain_heap_calling_loop(arr, n)
+        },
+        _ -> {}
+    }
+}
+
+machine pp_calling_lt(
+    arr: @[InstalledCallingApp],
+    lo: u64,
+    hi: u64,
+    abi_id: u64
+) -> u64
+    requires lo <= hi && hi <= arr.length
+    ensures result <= hi
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].abi_id < abi_id {
+                        true -> pp_calling_lt(arr, mid + 1, hi, abi_id),
+                        _ -> pp_calling_lt(arr, lo, mid, abi_id)
+                    },
+                _ -> lo
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine rows_boundary_strictly_increasing(
+    rows: @[RetainedNativeBindingRow],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= rows.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && rows[i].boundary_id <= rows[i - 1].boundary_id {
+                true -> false,
+                _ -> rows_boundary_strictly_increasing(rows, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine u64_has_adjacent_dup(
+    arr: @[u64],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= arr.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i] == arr[i - 1] {
+                true -> true,
+                _ -> u64_has_adjacent_dup(arr, i + 1, n)
+            },
+        _ -> false
+    }
+}
+
+// --- Unbounded provider installation ---
+
+machine select_chunks_unbounded_loop(
+    cands: @[CandidateRow],
+    i: u64,
+    cands_n: u64,
+    sel: @[SelectedAdapterRow],
+    sel_n: u64,
+    out_selections: @mutable [AdmittedSelection],
+    summary: @mutable UnboundedInstallSummary
+) -> u64
+    requires i <= cands_n && cands_n <= cands.length && sel_n <= sel.length
+    terminates by cands_n - i
+{
+    transition i < cands_n {
+        true -> {
+            let bid: u64 = cands[i].boundary_id;
+            let c_end: u64 = chunk_end_boundary(cands, i + 1, cands_n, bid);
+            let req: u64 = cands[i].requirement_id;
+            match req == 0 || c_end > cands.length || !chunk_req_uniform(cands, i, c_end, req) {
+                true -> PI_ERR_INVALID_CATALOG,
+                _ -> {
+                    let s_start: u64 = pp_sel_lt(sel, 0, sel_n, req);
+                    match s_start >= sel_n || s_start >= sel.length || sel[s_start].requirement_id != req {
+                        true -> {
+                            summary.error_boundary = bid;
+                            PI_ERR_MISSING_SELECTED
+                        },
+                        _ -> {
+                            let s_end: u64 = pp_sel_eq(sel, s_start, sel_n, req);
+                            match s_start <= s_end && s_end <= sel_n && s_end <= sel.length {
+                                true -> {
+                                    let found: ExactMatchAcc = find_exact_candidates_in_chunk(
+                                        cands,
+                                        i,
+                                        c_end,
+                                        sel,
+                                        s_start,
+                                        s_end,
+                                        ExactMatchAcc { count: 0, first_idx: cands.length }
+                                    );
+                                    match found.count == 0 {
+                                        true -> {
+                                            summary.error_boundary = bid;
+                                            PI_ERR_SELECTED_MISMATCH
+                                        },
+                                        _ ->
+                                            match found.count > 1 || found.first_idx >= cands_n || found.first_idx >= cands.length {
+                                                true -> {
+                                                    summary.error_boundary = bid;
+                                                    PI_ERR_AMBIGUOUS_SELECTED
+                                                },
+                                                _ -> {
+                                                    let winner: CandidateRow = cands[found.first_idx];
+                                                    match winner.provider_declaration == 0 {
+                                                        true -> PI_ERR_INVALID_CATALOG,
+                                                        _ ->
+                                                            match summary.selection_count >= out_selections.length {
+                                                                true -> PI_ERR_CAPACITY,
+                                                                _ -> {
+                                                                    let cnt: u64 = summary.selection_count;
+                                                                    out_selections[cnt] = AdmittedSelection {
+                                                                        boundary_id: bid,
+                                                                        provider_identity: winner.provider_identity,
+                                                                        candidate_machine: winner.candidate_machine,
+                                                                        provider_declaration: winner.provider_declaration
+                                                                    };
+                                                                    summary.selection_count = cnt + 1;
+                                                                    match c_end > i && c_end <= cands_n && cands_n - c_end < cands_n - i {
+                                                                        true ->
+                                                                            select_chunks_unbounded_loop(
+                                                                                cands,
+                                                                                c_end,
+                                                                                cands_n,
+                                                                                sel,
+                                                                                sel_n,
+                                                                                out_selections,
+                                                                                summary
+                                                                            ),
+                                                                        _ -> PI_ERR_INVALID_CATALOG
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                },
+                                _ -> PI_ERR_INVALID_CATALOG
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> PI_OK
+    }
+}
+
+machine run_select_unbounded_with_active(
+    active_cands: @[CandidateRow],
+    cands_n: u64,
+    active_sel: @[SelectedAdapterRow],
+    sel_n: u64,
+    flags: u64,
+    out_selections: @mutable [AdmittedSelection]
+) -> UnboundedInstallSummary
+    requires cands_n <= active_cands.length && sel_n <= active_sel.length
+{
+    mutable summary: UnboundedInstallSummary;
+    summary.flags = flags;
+    let st: u64 = select_chunks_unbounded_loop(active_cands, 0, cands_n, active_sel, sel_n, out_selections, @mutable summary);
+    summary.status = st;
+    match st != PI_OK {
+        true -> {
+            summary.selection_count = 0;
+        },
+        _ -> {}
+    };
+    summary
+}
+
+public machine select_provider_candidates_unbounded(
+    plan_psi: u64,
+    artifact_psi: u64,
+    candidates: @[CandidateRow],
+    selected: @[SelectedAdapterRow],
+    sorted_cands_scratch: @mutable [CandidateRow],
+    sorted_sel_scratch: @mutable [SelectedAdapterRow],
+    out_selections: @mutable [AdmittedSelection]
+) -> UnboundedInstallSummary {
+    mutable out: UnboundedInstallSummary;
+    transition artifact_psi != plan_psi {
+        true -> {
+            out.status = PI_ERR_PSI_MISMATCH;
+            out
+        },
+        _ -> {
+            let cands_n: u64 = candidates.length;
+            let sel_n: u64 = selected.length;
+            match cands_n == 0 {
+                true -> {
+                    out.status = PI_OK;
+                    out.flags = PI_FLAG_EMPTY_FAST_PATH;
+                    out
+                },
+                _ -> {
+                    let cands_direct: bool = cands_n <= 1 || cands_is_sorted(candidates, 1, cands_n);
+                    let sel_direct: bool = sel_n <= 1 || sel_is_sorted(selected, 1, sel_n);
+                    match !cands_direct && sorted_cands_scratch.length < cands_n {
+                        true -> {
+                            out.status = PI_ERR_CAPACITY;
+                            out
+                        },
+                        _ ->
+                            match !sel_direct && sorted_sel_scratch.length < sel_n {
+                                true -> {
+                                    out.status = PI_ERR_CAPACITY;
+                                    out
+                                },
+                                _ -> {
+                                    match !cands_direct {
+                                        true -> {
+                                            copy_cands_loop(candidates, sorted_cands_scratch, 0, cands_n);
+                                            heapsort_cands(sorted_cands_scratch, cands_n);
+                                        },
+                                        _ -> {}
+                                    };
+                                    match !sel_direct {
+                                        true -> {
+                                            copy_sel_loop(selected, sorted_sel_scratch, 0, sel_n);
+                                            heapsort_sel(sorted_sel_scratch, sel_n);
+                                        },
+                                        _ -> {}
+                                    };
+                                    let f_cands: u64 = match cands_direct {
+                                        true -> PI_FLAG_CANDS_DIRECT,
+                                        _ -> 0
+                                    };
+                                    let f_sel: u64 = match sel_direct {
+                                        true -> PI_FLAG_SELECTED_DIRECT,
+                                        _ -> 0
+                                    };
+                                    let flags: u64 = f_cands + f_sel;
+                                    match cands_direct {
+                                        true ->
+                                            match sel_direct {
+                                                true -> run_select_unbounded_with_active(candidates, cands_n, selected, sel_n, flags, out_selections),
+                                                _ ->
+                                                    run_select_unbounded_with_active(candidates, cands_n, @sorted_sel_scratch[..], sel_n, flags, out_selections)
+                                            },
+                                        _ ->
+                                            match sel_direct {
+                                                true ->
+                                                    run_select_unbounded_with_active(@sorted_cands_scratch[..], cands_n, selected, sel_n, flags, out_selections),
+                                                _ ->
+                                                    run_select_unbounded_with_active(
+                                                        @sorted_cands_scratch[..],
+                                                        cands_n,
+                                                        @sorted_sel_scratch[..],
+                                                        sel_n,
+                                                        flags,
+                                                        out_selections
+                                                    )
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Unbounded native binding settlements ---
+
+machine settle_nb_rows_unbounded_loop(
+    target_native_policy: u64,
+    syscall_target_supported: bool,
+    rows: @[RetainedNativeBindingRow],
+    i: u64,
+    rows_n: u64,
+    sorted_calling: @[InstalledCallingApp],
+    calling_n: u64,
+    out_settled: @mutable [SettledNativeBinding],
+    summary: @mutable UnboundedNativeBindingSummary
+) -> u64
+    requires i <= rows_n && rows_n <= rows.length && calling_n <= sorted_calling.length
+    terminates by rows_n - i
+{
+    transition i < rows_n {
+        true -> {
+            let row: RetainedNativeBindingRow = rows[i];
+            match !row.contract_ok {
+                true -> NB_ERR_CONTRACT_REFUSED,
+                _ ->
+                    match !row.has_identity {
+                        true -> NB_ERR_NO_IDENTITY,
+                        _ ->
+                            match row.competes_with_provider || row.competes_with_builtin {
+                                true -> NB_ERR_COMPETING_EXECUTION,
+                                _ ->
+                                    match !is_valid_binding_kind(row.binding_kind) {
+                                        true -> NB_ERR_INVALID_KIND,
+                                        _ ->
+                                            match !row.in_execution_scope {
+                                                true ->
+                                                    settle_nb_rows_unbounded_loop(
+                                                        target_native_policy,
+                                                        syscall_target_supported,
+                                                        rows,
+                                                        i + 1,
+                                                        rows_n,
+                                                        sorted_calling,
+                                                        calling_n,
+                                                        out_settled,
+                                                        summary
+                                                    ),
+                                                _ -> {
+                                                    let pos: u64 = pp_calling_lt(sorted_calling, 0, calling_n, row.abi_id);
+                                                    let is_unique: bool = match pos < calling_n && sorted_calling[pos].abi_id == row.abi_id {
+                                                        true ->
+                                                            match pos + 1 < calling_n && sorted_calling[pos + 1].abi_id == row.abi_id {
+                                                                true -> false,
+                                                                _ -> true
+                                                            },
+                                                        _ -> false
+                                                    };
+                                                    match !is_unique || pos >= calling_n {
+                                                        true -> NB_ERR_NO_UNIQUE_CALLING_APP,
+                                                        _ -> {
+                                                            let app: InstalledCallingApp = sorted_calling[pos];
+                                                            let kind_st: u64 = match row.binding_kind == NB_IMPORT {
+                                                                true ->
+                                                                    match app.call_policy != target_native_policy {
+                                                                        true -> NB_ERR_IMPORT_WRONG_POLICY,
+                                                                        _ ->
+                                                                            match !row.mech_ok {
+                                                                                true -> NB_ERR_IMPORT_MECH_REFUSED,
+                                                                                _ -> NB_OK
+                                                                            }
+                                                                    },
+                                                                _ ->
+                                                                    match row.binding_kind == NB_FUNCTION_FIELD {
+                                                                        true ->
+                                                                            match !row.dispatch_ok {
+                                                                                true -> NB_ERR_FIELD_DISPATCH_REFUSED,
+                                                                                _ -> NB_OK
+                                                                            },
+                                                                        _ ->
+                                                                            match !syscall_target_supported {
+                                                                                true -> NB_ERR_SYSCALL_UNSUPPORTED_TARGET,
+                                                                                _ ->
+                                                                                    match !app.syscall_plan_matches {
+                                                                                        true -> NB_ERR_SYSCALL_WRONG_POLICY,
+                                                                                        _ ->
+                                                                                            match !row.mech_ok {
+                                                                                                true -> NB_ERR_SYSCALL_MECH_REFUSED,
+                                                                                                _ -> NB_OK
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            };
+                                                            match kind_st != NB_OK {
+                                                                true -> kind_st,
+                                                                _ ->
+                                                                    match !app.valid_entry_mechanism {
+                                                                        true -> NB_ERR_INVALID_ENTRY_MECHANISM,
+                                                                        _ ->
+                                                                            match summary.settled_count >= out_settled.length {
+                                                                                true -> NB_ERR_CAPACITY,
+                                                                                _ -> {
+                                                                                    let cnt: u64 = summary.settled_count;
+                                                                                    out_settled[cnt] = SettledNativeBinding {
+                                                                                        boundary_id: row.boundary_id,
+                                                                                        binding_kind: row.binding_kind,
+                                                                                        receipt_digest: row.receipt_digest
+                                                                                    };
+                                                                                    summary.settled_count = cnt + 1;
+                                                                                    settle_nb_rows_unbounded_loop(
+                                                                                        target_native_policy,
+                                                                                        syscall_target_supported,
+                                                                                        rows,
+                                                                                        i + 1,
+                                                                                        rows_n,
+                                                                                        sorted_calling,
+                                                                                        calling_n,
+                                                                                        out_settled,
+                                                                                        summary
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        },
+        _ -> NB_OK
+    }
+}
+
+machine run_settle_nb_with_calling(
+    target_native_policy: u64,
+    syscall_target_supported: bool,
+    rows: @[RetainedNativeBindingRow],
+    rows_n: u64,
+    active_calling: @[InstalledCallingApp],
+    calling_n: u64,
+    flags: u64,
+    out_settled: @mutable [SettledNativeBinding]
+) -> UnboundedNativeBindingSummary
+    requires rows_n <= rows.length && calling_n <= active_calling.length
+{
+    mutable summary: UnboundedNativeBindingSummary;
+    summary.flags = flags;
+    let st: u64 = settle_nb_rows_unbounded_loop(
+        target_native_policy,
+        syscall_target_supported,
+        rows,
+        0,
+        rows_n,
+        active_calling,
+        calling_n,
+        out_settled,
+        @mutable summary
+    );
+    summary.status = st;
+    match st != NB_OK {
+        true -> {
+            summary.settled_count = 0;
+        },
+        _ -> {}
+    };
+    summary
+}
+
+public machine settle_native_bindings_unbounded(
+    target_native_policy: u64,
+    syscall_target_supported: bool,
+    rows: @[RetainedNativeBindingRow],
+    calling: @[InstalledCallingApp],
+    boundary_ids_scratch: @mutable [u64],
+    sorted_calling_scratch: @mutable [InstalledCallingApp],
+    out_settled: @mutable [SettledNativeBinding]
+) -> UnboundedNativeBindingSummary {
+    mutable out: UnboundedNativeBindingSummary;
+    let rows_n: u64 = rows.length;
+    transition rows_n == 0 {
+        true -> {
+            out.status = NB_OK;
+            out.flags = NB_FLAG_EMPTY_FAST_PATH;
+            out
+        },
+        _ -> {
+            let strictly_inc: bool = rows_n <= 1 || rows_boundary_strictly_increasing(rows, 1, rows_n);
+            match !strictly_inc && boundary_ids_scratch.length < rows_n {
+                true -> {
+                    out.status = NB_ERR_CAPACITY;
+                    out
+                },
+                _ -> {
+                    let has_dup: bool = match strictly_inc {
+                        true -> false,
+                        _ -> {
+                            copy_row_boundary_ids_loop(rows, boundary_ids_scratch, 0, rows_n);
+                            heapsort_u64(boundary_ids_scratch, rows_n);
+                            u64_has_adjacent_dup(@boundary_ids_scratch[..], 1, rows_n)
+                        }
+                    };
+                    match has_dup {
+                        true -> {
+                            out.status = NB_ERR_DUPLICATE_BOUNDARY;
+                            out
+                        },
+                        _ -> {
+                            let calling_n: u64 = calling.length;
+                            let calling_direct: bool = calling_n <= 1 || calling_is_sorted(calling, 1, calling_n);
+                            match !calling_direct && sorted_calling_scratch.length < calling_n {
+                                true -> {
+                                    out.status = NB_ERR_CAPACITY;
+                                    out
+                                },
+                                _ -> {
+                                    match !calling_direct {
+                                        true -> {
+                                            copy_calling_loop(calling, sorted_calling_scratch, 0, calling_n);
+                                            heapsort_calling(sorted_calling_scratch, calling_n);
+                                        },
+                                        _ -> {}
+                                    };
+                                    match calling_direct {
+                                        true ->
+                                            run_settle_nb_with_calling(
+                                                target_native_policy,
+                                                syscall_target_supported,
+                                                rows,
+                                                rows_n,
+                                                calling,
+                                                calling_n,
+                                                NB_FLAG_CALLING_DIRECT,
+                                                out_settled
+                                            ),
+                                        _ ->
+                                            run_settle_nb_with_calling(
+                                                target_native_policy,
+                                                syscall_target_supported,
+                                                rows,
+                                                rows_n,
+                                                @sorted_calling_scratch[..],
+                                                calling_n,
+                                                0,
+                                                out_settled
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

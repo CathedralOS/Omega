@@ -314,3 +314,453 @@ public machine test_native_binding_settlements()
     empty_over_call.calling_count = 17;
     require_true(|pib|::settle_native_bindings(@empty_over_call).status == |pib|::NB_ERR_CAPACITY);
 }
+
+machine fill_unbounded_install_sorted(
+    cands: @mutable [|pib|::CandidateRow],
+    sel: @mutable [|pib|::SelectedAdapterRow],
+    b: u64,
+    n_boundaries: u64
+)
+    requires b <= n_boundaries && n_boundaries <= 1000 && n_boundaries * 2 <= cands.length && n_boundaries <= sel.length
+    terminates by n_boundaries - b
+{
+    transition b < n_boundaries {
+        true -> {
+            let bid: u64 = (b + 1) * 10;
+            let req: u64 = (b + 1) * 100;
+            let decl: u64 = (b + 1) * 1000 + 1;
+            let prov: u64 = (b + 1) * 1000 + 2;
+            let idx0: u64 = b * 2;
+            let idx1: u64 = idx0 + 1;
+            match idx0 < cands.length && idx1 < cands.length {
+                true -> {
+                    cands[idx0] = |pib|::CandidateRow {
+                        boundary_id: bid,
+                        requirement_id: req,
+                        provider_declaration: decl,
+                        provider_identity: prov,
+                        candidate_identity: b * 2 + 1,
+                        candidate_machine: b * 2 + 1001
+                    };
+                    cands[idx1] = |pib|::CandidateRow {
+                        boundary_id: bid,
+                        requirement_id: req,
+                        provider_declaration: decl,
+                        provider_identity: prov,
+                        candidate_identity: b * 2 + 2,
+                        candidate_machine: b * 2 + 2002
+                    };
+                },
+                _ -> {}
+            };
+            sel[b] = |pib|::SelectedAdapterRow {
+                requirement_id: req,
+                provider_declaration: decl,
+                provider_identity: prov,
+                machine_identity: b * 2 + 2
+            };
+            fill_unbounded_install_sorted(cands, sel, b + 1, n_boundaries)
+        },
+        _ -> {}
+    }
+}
+
+machine reverse_cands_loop(
+    src: @[|pib|::CandidateRow],
+    dst: @mutable [|pib|::CandidateRow],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let rev: u64 = n - 1 - i;
+            dst[i] = src[rev];
+            reverse_cands_loop(src, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine reverse_sel_loop(
+    src: @[|pib|::SelectedAdapterRow],
+    dst: @mutable [|pib|::SelectedAdapterRow],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let rev: u64 = n - 1 - i;
+            dst[i] = src[rev];
+            reverse_sel_loop(src, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine verify_unbounded_selections(
+    out: @[|pib|::AdmittedSelection],
+    b: u64,
+    n_boundaries: u64
+)
+    requires b <= n_boundaries && n_boundaries <= 1000 && n_boundaries <= out.length
+    crashes? Trap
+    reaches none
+    terminates by n_boundaries - b
+{
+    transition b < n_boundaries {
+        true -> {
+            let bid: u64 = (b + 1) * 10;
+            let expected_machine: u64 = b * 2 + 2002;
+            require_true(out[b].boundary_id == bid && out[b].candidate_machine == expected_machine);
+            verify_unbounded_selections(out, b + 1, n_boundaries)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_provider_installation_unbounded()
+    satisfies ProviderInstallationAndBindingsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Empty fast path with empty scratch slices
+    mutable empty_cands: [|pib|::CandidateRow; 0];
+    mutable empty_cands_scratch: [|pib|::CandidateRow; 0];
+    mutable empty_sel: [|pib|::SelectedAdapterRow; 0];
+    mutable empty_sel_scratch: [|pib|::SelectedAdapterRow; 0];
+    mutable empty_out: [|pib|::AdmittedSelection; 0];
+    let r_empty: |pib|::UnboundedInstallSummary = |pib|::select_provider_candidates_unbounded(
+        77,
+        77,
+        @empty_cands[..],
+        @empty_sel[..],
+        @mutable empty_cands_scratch[..],
+        @mutable empty_sel_scratch[..],
+        @mutable empty_out[..]
+    );
+    require_true(r_empty.status == |pib|::PI_OK && r_empty.selection_count == 0 && r_empty.flags == |pib|::PI_FLAG_EMPTY_FAST_PATH);
+
+    // 2. 48 boundaries x 2 candidates = 96 candidates, 48 selected (exceeds MAX_CANDIDATES=16 / MAX_SELECTED=16)
+    mutable sorted_cands: [|pib|::CandidateRow; 96];
+    mutable sorted_sel: [|pib|::SelectedAdapterRow; 48];
+    fill_unbounded_install_sorted(@mutable sorted_cands[..], @mutable sorted_sel[..], 0, 48);
+
+    // 2a. Already-sorted fast path uses zero scratch!
+    mutable out_direct: [|pib|::AdmittedSelection; 48];
+    let r_direct: |pib|::UnboundedInstallSummary = |pib|::select_provider_candidates_unbounded(
+        900,
+        900,
+        @sorted_cands[..],
+        @sorted_sel[..],
+        @mutable empty_cands_scratch[..],
+        @mutable empty_sel_scratch[..],
+        @mutable out_direct[..]
+    );
+    require_true(r_direct.status == |pib|::PI_OK && r_direct.selection_count == 48 && r_direct.flags == |pib|::PI_FLAG_CANDS_DIRECT + |pib|::PI_FLAG_SELECTED_DIRECT);
+    verify_unbounded_selections(@out_direct[..], 0, 48);
+
+    // 2b. Reverse-permuted path exercises O(n log n) heapsort on both inputs
+    mutable rev_cands: [|pib|::CandidateRow; 96];
+    mutable rev_sel: [|pib|::SelectedAdapterRow; 48];
+    reverse_cands_loop(@sorted_cands[..], @mutable rev_cands[..], 0, 96);
+    reverse_sel_loop(@sorted_sel[..], @mutable rev_sel[..], 0, 48);
+
+    mutable scratch_cands: [|pib|::CandidateRow; 96];
+    mutable scratch_sel: [|pib|::SelectedAdapterRow; 48];
+    mutable out_sorted: [|pib|::AdmittedSelection; 48];
+    let r_perm: |pib|::UnboundedInstallSummary = |pib|::select_provider_candidates_unbounded(
+        900,
+        900,
+        @rev_cands[..],
+        @rev_sel[..],
+        @mutable scratch_cands[..],
+        @mutable scratch_sel[..],
+        @mutable out_sorted[..]
+    );
+    require_true(r_perm.status == |pib|::PI_OK && r_perm.selection_count == 48 && r_perm.flags == 0);
+    verify_unbounded_selections(@out_sorted[..], 0, 48);
+
+    // 3. Fail-closed twins: insufficient scratch / output capacity, ambiguous selection, PSI mismatch
+    let r_cap_c: |pib|::UnboundedInstallSummary = |pib|::select_provider_candidates_unbounded(
+        900,
+        900,
+        @rev_cands[..],
+        @rev_sel[..],
+        @mutable empty_cands_scratch[..],
+        @mutable scratch_sel[..],
+        @mutable out_sorted[..]
+    );
+    require_true(r_cap_c.status == |pib|::PI_ERR_CAPACITY && r_cap_c.selection_count == 0);
+
+    mutable small_out: [|pib|::AdmittedSelection; 16];
+    let r_cap_o: |pib|::UnboundedInstallSummary = |pib|::select_provider_candidates_unbounded(
+        900,
+        900,
+        @sorted_cands[..],
+        @sorted_sel[..],
+        @mutable empty_cands_scratch[..],
+        @mutable empty_sel_scratch[..],
+        @mutable small_out[..]
+    );
+    require_true(r_cap_o.status == |pib|::PI_ERR_CAPACITY && r_cap_o.selection_count == 0);
+
+    let r_psi: |pib|::UnboundedInstallSummary = |pib|::select_provider_candidates_unbounded(
+        900,
+        901,
+        @sorted_cands[..],
+        @sorted_sel[..],
+        @mutable empty_cands_scratch[..],
+        @mutable empty_sel_scratch[..],
+        @mutable out_sorted[..]
+    );
+    require_true(r_psi.status == |pib|::PI_ERR_PSI_MISMATCH);
+
+    // Ambiguous selection at boundary 300 (index 29)
+    mutable ambig_sel: [|pib|::SelectedAdapterRow; 49];
+    mutable ambig_scratch_sel: [|pib|::SelectedAdapterRow; 49];
+    fill_ambig_sel_copy(@sorted_sel[..], @mutable ambig_sel[..], 0, 48);
+    ambig_sel[48] = |pib|::SelectedAdapterRow {
+        requirement_id: 3000,
+        provider_declaration: 30001,
+        provider_identity: 30002,
+        machine_identity: 59
+    };
+    let r_ambig: |pib|::UnboundedInstallSummary = |pib|::select_provider_candidates_unbounded(
+        900,
+        900,
+        @sorted_cands[..],
+        @ambig_sel[..],
+        @mutable empty_cands_scratch[..],
+        @mutable ambig_scratch_sel[..],
+        @mutable out_sorted[..]
+    );
+    require_true(r_ambig.status == |pib|::PI_ERR_AMBIGUOUS_SELECTED && r_ambig.error_boundary == 300 && r_ambig.selection_count == 0);
+}
+
+machine fill_ambig_sel_copy(
+    src: @[|pib|::SelectedAdapterRow],
+    dst: @mutable [|pib|::SelectedAdapterRow],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = src[i];
+            fill_ambig_sel_copy(src, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_nb_sorted(
+    rows: @mutable [|pib|::RetainedNativeBindingRow],
+    calling: @mutable [|pib|::InstalledCallingApp],
+    i: u64,
+    n_rows: u64
+)
+    requires i <= n_rows && n_rows <= 1000 && n_rows <= rows.length && n_rows <= calling.length
+    terminates by n_rows - i
+{
+    transition i < n_rows {
+        true -> {
+            let phase: u64 = i % 4;
+            let in_scope: bool = phase != 3;
+            let kind: u64 = match phase == 0 {
+                true -> |pib|::NB_IMPORT,
+                _ ->
+                    match phase == 1 {
+                        true -> |pib|::NB_FUNCTION_FIELD,
+                        _ -> |pib|::NB_SYSCALL
+                    }
+            };
+            let abi: u64 = (i + 1) * 10;
+            calling[i] = |pib|::InstalledCallingApp {
+                abi_id: abi,
+                call_policy: 7,
+                syscall_plan_matches: phase == 2,
+                valid_entry_mechanism: true
+            };
+            rows[i] = |pib|::RetainedNativeBindingRow {
+                boundary_id: (i + 1) * 2,
+                contract_ok: true,
+                has_identity: true,
+                requirement_id: (i + 1) * 100,
+                competes_with_provider: false,
+                competes_with_builtin: false,
+                in_execution_scope: in_scope,
+                abi_id: abi,
+                binding_kind: kind,
+                mech_ok: true,
+                dispatch_ok: phase == 1,
+                syscall_number: i + 60,
+                receipt_digest: (i + 1) * 111
+            };
+            fill_unbounded_nb_sorted(rows, calling, i + 1, n_rows)
+        },
+        _ -> {}
+    }
+}
+
+machine reverse_rows_loop(
+    src: @[|pib|::RetainedNativeBindingRow],
+    dst: @mutable [|pib|::RetainedNativeBindingRow],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let rev: u64 = n - 1 - i;
+            dst[i] = src[rev];
+            reverse_rows_loop(src, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine reverse_calling_loop(
+    src: @[|pib|::InstalledCallingApp],
+    dst: @mutable [|pib|::InstalledCallingApp],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let rev: u64 = n - 1 - i;
+            dst[i] = src[rev];
+            reverse_calling_loop(src, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_native_binding_settlements_unbounded()
+    satisfies ProviderInstallationAndBindingsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Empty fast path
+    mutable empty_rows: [|pib|::RetainedNativeBindingRow; 0];
+    mutable empty_calling: [|pib|::InstalledCallingApp; 0];
+    mutable empty_calling_scratch: [|pib|::InstalledCallingApp; 0];
+    mutable empty_bids: [u64; 0];
+    mutable empty_out: [|pib|::SettledNativeBinding; 0];
+    let r_empty: |pib|::UnboundedNativeBindingSummary = |pib|::settle_native_bindings_unbounded(
+        7,
+        true,
+        @empty_rows[..],
+        @empty_calling[..],
+        @mutable empty_bids[..],
+        @mutable empty_calling_scratch[..],
+        @mutable empty_out[..]
+    );
+    require_true(r_empty.status == |pib|::NB_OK && r_empty.settled_count == 0 && r_empty.flags == |pib|::NB_FLAG_EMPTY_FAST_PATH);
+
+    // 2. 64 rows (48 in-scope across Import/FunctionField/Syscall + 16 dormant) and 64 calling apps
+    mutable sorted_rows: [|pib|::RetainedNativeBindingRow; 64];
+    mutable sorted_calling: [|pib|::InstalledCallingApp; 64];
+    fill_unbounded_nb_sorted(@mutable sorted_rows[..], @mutable sorted_calling[..], 0, 64);
+
+    // 2a. Strictly increasing boundaries & sorted calling apps use zero scratch!
+    mutable out_direct: [|pib|::SettledNativeBinding; 48];
+    let r_direct: |pib|::UnboundedNativeBindingSummary = |pib|::settle_native_bindings_unbounded(
+        7,
+        true,
+        @sorted_rows[..],
+        @sorted_calling[..],
+        @mutable empty_bids[..],
+        @mutable empty_calling_scratch[..],
+        @mutable out_direct[..]
+    );
+    require_true(r_direct.status == |pib|::NB_OK && r_direct.settled_count == 48 && r_direct.flags == |pib|::NB_FLAG_CALLING_DIRECT);
+    require_true(out_direct[0].boundary_id == 2 && out_direct[0].binding_kind == |pib|::NB_IMPORT && out_direct[0].receipt_digest == 111);
+    require_true(out_direct[47].boundary_id == 126 && out_direct[47].binding_kind == |pib|::NB_SYSCALL && out_direct[47].receipt_digest == 63 * 111);
+
+    // 2b. Reverse-permuted rows and calling apps exercise heapsort dedup + heapsort calling + binary search
+    mutable rev_rows: [|pib|::RetainedNativeBindingRow; 64];
+    mutable rev_calling: [|pib|::InstalledCallingApp; 64];
+    reverse_rows_loop(@sorted_rows[..], @mutable rev_rows[..], 0, 64);
+    reverse_calling_loop(@sorted_calling[..], @mutable rev_calling[..], 0, 64);
+
+    mutable bids_scratch: [u64; 64];
+    mutable calling_scratch: [|pib|::InstalledCallingApp; 64];
+    mutable out_perm: [|pib|::SettledNativeBinding; 48];
+    let r_perm: |pib|::UnboundedNativeBindingSummary = |pib|::settle_native_bindings_unbounded(
+        7,
+        true,
+        @rev_rows[..],
+        @rev_calling[..],
+        @mutable bids_scratch[..],
+        @mutable calling_scratch[..],
+        @mutable out_perm[..]
+    );
+    require_true(r_perm.status == |pib|::NB_OK && r_perm.settled_count == 48 && r_perm.flags == 0);
+    require_true(out_perm[0].boundary_id == 126 && out_perm[0].binding_kind == |pib|::NB_SYSCALL);
+    require_true(out_perm[47].boundary_id == 2 && out_perm[47].binding_kind == |pib|::NB_IMPORT);
+
+    // 3. Fail-closed twins: duplicate boundary across 64 rows, duplicate ABI in calling, insufficient scratch/output
+    mutable dup_rows: [|pib|::RetainedNativeBindingRow; 64];
+    reverse_rows_loop(@sorted_rows[..], @mutable dup_rows[..], 0, 64);
+    dup_rows[50].boundary_id = dup_rows[5].boundary_id;
+    let r_dup: |pib|::UnboundedNativeBindingSummary = |pib|::settle_native_bindings_unbounded(
+        7,
+        true,
+        @dup_rows[..],
+        @sorted_calling[..],
+        @mutable bids_scratch[..],
+        @mutable empty_calling_scratch[..],
+        @mutable out_perm[..]
+    );
+    require_true(r_dup.status == |pib|::NB_ERR_DUPLICATE_BOUNDARY && r_dup.settled_count == 0);
+
+    mutable dup_calling: [|pib|::InstalledCallingApp; 64];
+    reverse_calling_loop(@sorted_calling[..], @mutable dup_calling[..], 0, 64);
+    dup_calling[63].abi_id = dup_calling[0].abi_id;
+    let r_dup_abi: |pib|::UnboundedNativeBindingSummary = |pib|::settle_native_bindings_unbounded(
+        7,
+        true,
+        @sorted_rows[..],
+        @dup_calling[..],
+        @mutable empty_bids[..],
+        @mutable calling_scratch[..],
+        @mutable out_perm[..]
+    );
+    require_true(r_dup_abi.status == |pib|::NB_ERR_NO_UNIQUE_CALLING_APP && r_dup_abi.settled_count == 0);
+
+    let r_cap_bids: |pib|::UnboundedNativeBindingSummary = |pib|::settle_native_bindings_unbounded(
+        7,
+        true,
+        @rev_rows[..],
+        @sorted_calling[..],
+        @mutable empty_bids[..],
+        @mutable empty_calling_scratch[..],
+        @mutable out_perm[..]
+    );
+    require_true(r_cap_bids.status == |pib|::NB_ERR_CAPACITY && r_cap_bids.settled_count == 0);
+
+    mutable small_out: [|pib|::SettledNativeBinding; 16];
+    let r_cap_out: |pib|::UnboundedNativeBindingSummary = |pib|::settle_native_bindings_unbounded(
+        7,
+        true,
+        @sorted_rows[..],
+        @sorted_calling[..],
+        @mutable empty_bids[..],
+        @mutable empty_calling_scratch[..],
+        @mutable small_out[..]
+    );
+    require_true(r_cap_out.status == |pib|::NB_ERR_CAPACITY && r_cap_out.settled_count == 0);
+}
