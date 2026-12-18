@@ -710,7 +710,7 @@ public machine test_flat_csr_early_clobbers_and_class_cell_lookup(
     mutable early_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable write_cursors: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable flat_early_indices: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let total: u64 = |leg|::build_early_clobbers_csr(
+    let total: u64 = |aep|::adm_build_early_clobbers_csr(
         4u64,
         @early_regs[..],
         4u64,
@@ -736,8 +736,18 @@ public machine test_flat_csr_early_clobbers_and_class_cell_lookup(
     require_true(|leg|::flat_class_cell_index(@boundaries[..], 2u64, 5u64, 3u64, 20u32) == 6u64);
 
     // 3. Checked early-clobber CSR rejects undersized output buffer or OOB register instead of dropping constraints.
+    let csr_ok: |leg|::EarlyClobberCsrResult = |aep|::adm_try_build_early_clobbers_csr(
+        4u64,
+        @early_regs[..],
+        4u64,
+        @mutable early_offsets[..],
+        @mutable write_cursors[..],
+        @mutable flat_early_indices[..]
+    );
+    require_true(csr_ok.ok && csr_ok.total_entries == 4u64);
+
     mutable tiny_indices: [u64; 2] = [0u64, 0u64];
-    let csr_small: |leg|::EarlyClobberCsrResult = |leg|::try_build_early_clobbers_csr(
+    let csr_small: |leg|::EarlyClobberCsrResult = |aep|::adm_try_build_early_clobbers_csr(
         4u64,
         @early_regs[..],
         4u64,
@@ -748,7 +758,7 @@ public machine test_flat_csr_early_clobbers_and_class_cell_lookup(
     require_true(!csr_small.ok && csr_small.total_entries == 0u64);
 
     let oob_regs: [u32; 2] = [1u32, 9u32];
-    let csr_oob: |leg|::EarlyClobberCsrResult = |leg|::try_build_early_clobbers_csr(
+    let csr_oob: |leg|::EarlyClobberCsrResult = |aep|::adm_try_build_early_clobbers_csr(
         4u64,
         @oob_regs[..],
         2u64,
