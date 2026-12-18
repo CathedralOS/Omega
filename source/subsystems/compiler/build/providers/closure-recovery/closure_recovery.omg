@@ -105,38 +105,37 @@ public machine check_external_requirement_application(
     }
 }
 
-machine requirement_seen_before(
-    rows: [ExternalApplicationCheck; 8],
+machine requirement_seen_before_slice(
+    rows: @[ExternalApplicationCheck],
     limit: u64,
     requirement_identity: u64,
     index: u64
 ) -> bool
-    requires limit <= 8u64 && index <= limit
+    requires limit <= rows.length && index <= limit
     terminates by limit - index
 {
     transition index < limit {
         true -> {
             match rows[index].requirement_identity == requirement_identity {
                 true -> true,
-                _ -> requirement_seen_before(rows, limit, requirement_identity, index + 1u64)
+                _ -> requirement_seen_before_slice(rows, limit, requirement_identity, index + 1u64)
             }
         },
         false -> false
     }
 }
 
-machine validate_external_apps_loop(
-    rows: [ExternalApplicationCheck; 8],
-    row_count: u64,
+machine validate_external_apps_slice_loop(
+    rows: @[ExternalApplicationCheck],
     row_index: u64
 ) -> u8
-    requires row_count <= 8u64 && row_index <= row_count
-    terminates by row_count - row_index
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
 {
-    transition row_index < row_count {
+    transition row_index < rows.length {
         true -> {
             let current_row: ExternalApplicationCheck = rows[row_index];
-            let duplicate_previous: bool = requirement_seen_before(rows, row_index, current_row.requirement_identity, 0u64);
+            let duplicate_previous: bool = requirement_seen_before_slice(rows, row_index, current_row.requirement_identity, 0u64);
             transition duplicate_previous {
                 true -> {
                     EXTERNAL_APP_DUPLICATE_REQUIREMENT
@@ -148,7 +147,7 @@ machine validate_external_apps_loop(
                             row_status
                         },
                         false -> {
-                            validate_external_apps_loop(rows, row_count, row_index + 1u64)
+                            validate_external_apps_slice_loop(rows, row_index + 1u64)
                         }
                     }
                 }
@@ -160,6 +159,20 @@ machine validate_external_apps_loop(
     }
 }
 
+// Validates an arbitrarily sized slice of external requirement applications with empty fast path.
+public machine validate_external_requirement_applications_slice(
+    rows: @[ExternalApplicationCheck]
+) -> u8 {
+    transition rows.length == 0u64 {
+        true -> {
+            EXTERNAL_APP_OK
+        },
+        false -> {
+            validate_external_apps_slice_loop(rows, 0u64)
+        }
+    }
+}
+
 // Validates a sorted batch of external requirement applications with empty fast path.
 public machine validate_external_requirement_applications(
     rows: [ExternalApplicationCheck; 8],
@@ -167,39 +180,46 @@ public machine validate_external_requirement_applications(
 ) -> u8
     requires row_count <= 8u64
 {
-    transition row_count == 0u64 {
-        true -> {
-            EXTERNAL_APP_OK
-        },
-        false -> {
-            validate_external_apps_loop(rows, row_count, 0u64)
-        }
-    }
+    validate_external_requirement_applications_slice(@rows[0u64..row_count])
 }
 
 // Mirrors `selections.rs::without_checked_specializations`: counts how many
 // specializations remain after dropping CheckedAdapter-backed rows so callers
 // know whether `refresh_report_fingerprint` is needed.
-machine count_non_adapter_loop(
-    rows: [SpecializationFilterRow; 8],
-    row_count: u64,
+machine count_non_adapter_slice_loop(
+    rows: @[SpecializationFilterRow],
     row_index: u64,
     retained_count: u64
 ) -> u64
-    requires row_count <= 8u64 && row_index <= row_count && retained_count <= row_index
-    ensures result <= row_count
-    terminates by row_count - row_index
+    requires row_index <= rows.length && retained_count <= row_index
+    ensures result <= rows.length
+    terminates by rows.length - row_index
 {
-    transition row_index < row_count {
+    transition row_index < rows.length {
         true -> {
             let next_retained: u64 = match rows[row_index].is_checked_adapter_binding {
                 true -> retained_count,
                 _ -> retained_count + 1u64
             };
-            count_non_adapter_loop(rows, row_count, row_index + 1u64, next_retained)
+            count_non_adapter_slice_loop(rows, row_index + 1u64, next_retained)
         },
         false -> {
             retained_count
+        }
+    }
+}
+
+public machine retained_specializations_without_checked_adapters_slice(
+    rows: @[SpecializationFilterRow]
+) -> u64
+    ensures result <= rows.length
+{
+    transition rows.length == 0u64 {
+        true -> {
+            0u64
+        },
+        false -> {
+            count_non_adapter_slice_loop(rows, 0u64, 0u64)
         }
     }
 }
@@ -211,25 +231,17 @@ public machine retained_specializations_without_checked_adapters(
     requires row_count <= 8u64
     ensures result <= row_count
 {
-    transition row_count == 0u64 {
-        true -> {
-            0u64
-        },
-        false -> {
-            count_non_adapter_loop(rows, row_count, 0u64, 0u64)
-        }
-    }
+    retained_specializations_without_checked_adapters_slice(@rows[0u64..row_count])
 }
 
-machine is_strictly_ascending_nonzero_loop(
-    values: [u64; 8],
-    count: u64,
+machine is_strictly_ascending_nonzero_slice_loop(
+    values: @[u64],
     idx: u64
 ) -> bool
-    requires count <= 8u64 && idx <= count
-    terminates by count - idx
+    requires idx <= values.length
+    terminates by values.length - idx
 {
-    transition idx == count {
+    transition idx == values.length {
         true -> true,
         false -> {
             let cur: u64 = values[idx];
@@ -238,7 +250,7 @@ machine is_strictly_ascending_nonzero_loop(
                 false -> {
                     transition idx > 0u64 && values[idx - 1u64] >= cur {
                         true -> false,
-                        false -> is_strictly_ascending_nonzero_loop(values, count, idx + 1u64)
+                        false -> is_strictly_ascending_nonzero_slice_loop(values, idx + 1u64)
                     }
                 }
             }
@@ -248,23 +260,21 @@ machine is_strictly_ascending_nonzero_loop(
 
 // Checks whether a sorted resolved-service slice is a subset of a sorted
 // declared upper-bound slice (`resolve_root_service_reach` / `with_installation_reach_resolutions`).
-machine sorted_subset_loop(
-    resolved_services: [u64; 8],
-    resolved_count: u64,
-    upper_bound_services: [u64; 8],
-    upper_bound_count: u64,
+machine sorted_subset_slice_loop(
+    resolved_services: @[u64],
+    upper_bound_services: @[u64],
     resolved_index: u64,
     upper_index: u64
 ) -> bool
-    requires resolved_count <= 8u64 && upper_bound_count <= 8u64 && resolved_index <= resolved_count && upper_index <= upper_bound_count
-    terminates by upper_bound_count - upper_index
+    requires resolved_index <= resolved_services.length && upper_index <= upper_bound_services.length
+    terminates by upper_bound_services.length - upper_index
 {
-    transition resolved_index == resolved_count {
+    transition resolved_index == resolved_services.length {
         true -> {
             true
         },
         false -> {
-            transition upper_index == upper_bound_count {
+            transition upper_index == upper_bound_services.length {
                 true -> {
                     false
                 },
@@ -273,26 +283,12 @@ machine sorted_subset_loop(
                     let bound_service: u64 = upper_bound_services[upper_index];
                     transition wanted_service == bound_service {
                         true -> {
-                            sorted_subset_loop(
-                                resolved_services,
-                                resolved_count,
-                                upper_bound_services,
-                                upper_bound_count,
-                                resolved_index + 1u64,
-                                upper_index + 1u64
-                            )
+                            sorted_subset_slice_loop(resolved_services, upper_bound_services, resolved_index + 1u64, upper_index + 1u64)
                         },
                         false -> {
                             transition wanted_service > bound_service {
                                 true -> {
-                                    sorted_subset_loop(
-                                        resolved_services,
-                                        resolved_count,
-                                        upper_bound_services,
-                                        upper_bound_count,
-                                        resolved_index,
-                                        upper_index + 1u64
-                                    )
+                                    sorted_subset_slice_loop(resolved_services, upper_bound_services, resolved_index, upper_index + 1u64)
                                 },
                                 false -> {
                                     false
@@ -306,6 +302,16 @@ machine sorted_subset_loop(
     }
 }
 
+public machine resolved_services_within_upper_bound_slice(
+    resolved_services: @[u64],
+    upper_bound_services: @[u64]
+) -> bool {
+    transition is_strictly_ascending_nonzero_slice_loop(resolved_services, 0u64) && is_strictly_ascending_nonzero_slice_loop(upper_bound_services, 0u64) {
+        false -> false,
+        true -> sorted_subset_slice_loop(resolved_services, upper_bound_services, 0u64, 0u64)
+    }
+}
+
 public machine resolved_services_within_upper_bound(
     resolved_services: [u64; 8],
     resolved_count: u64,
@@ -314,12 +320,5 @@ public machine resolved_services_within_upper_bound(
 ) -> bool
     requires resolved_count <= 8u64 && upper_bound_count <= 8u64
 {
-    transition is_strictly_ascending_nonzero_loop(resolved_services, resolved_count, 0u64) && is_strictly_ascending_nonzero_loop(
-            upper_bound_services,
-            upper_bound_count,
-            0u64
-        ) {
-        false -> false,
-        true -> sorted_subset_loop(resolved_services, resolved_count, upper_bound_services, upper_bound_count, 0u64, 0u64)
-    }
+    resolved_services_within_upper_bound_slice(@resolved_services[0u64..resolved_count], @upper_bound_services[0u64..upper_bound_count])
 }

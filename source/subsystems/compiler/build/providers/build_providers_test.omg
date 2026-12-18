@@ -1983,3 +1983,317 @@ public machine test_unbounded_service_schemas_and_provider_plan_slices(
     require_true(!|pe|::prov_plan_identity_digest_slice_checked(@header, @rows_fwd[..], @mutable scratch24[..], @mutable bufs.enc, @mutable d_mut));
     require_true(!|pe|::prov_plan_report_fingerprint_slice_checked(@header, @rows_fwd[..], @mutable scratch24[..], @mutable fp_mut));
 }
+
+machine fill_unbounded_acceptance_inputs(
+    schema_digest: [u8; 32],
+    perms: @mutable [|acc|::ServiceTerminalAuthorityPermission],
+    src_bytes: @mutable [u8],
+    src_spans: @mutable [|acc|::TextSpan],
+    idx: u64,
+    byte_len: u64,
+    span_count: u64
+) -> |acc|::IdentitySliceInternResult
+    requires perms.length == 48u64 && src_bytes.length == 1152u64 && src_spans.length == 48u64 && idx <= 48u64
+    requires byte_len <= 1152u64 && span_count <= 48u64
+    terminates by 48u64 - idx
+{
+    transition idx < 48u64 {
+        true -> {
+            // 24-byte requirement identity in descending order ("req_id_padding_00000_047" down to "..._000")
+            // so total bytes = 48 * 24 = 1152 > MAX_IDENT_BYTES (1024) and count = 48 > MAX_PERMISSIONS (32).
+            let rev: u64 = 47u64 - idx;
+            let tens: u8 = (48u64 + (rev / 10u64)) as u8;
+            let ones: u8 = (48u64 + (rev % 10u64)) as u8;
+            let name: [u8; 24] = [
+                114u8,
+                101u8,
+                113u8,
+                95u8,
+                105u8,
+                100u8,
+                95u8,
+                112u8,
+                97u8,
+                100u8,
+                100u8,
+                105u8,
+                110u8,
+                103u8,
+                95u8,
+                48u8,
+                48u8,
+                48u8,
+                48u8,
+                48u8,
+                95u8,
+                48u8,
+                tens,
+                ones
+            ];
+            let ins: |acc|::IdentitySliceInternResult = |pe|::prov_id_slice_intern(src_bytes, byte_len, src_spans, span_count, @name[..]);
+            transition ins.ok {
+                false -> ins,
+                true -> {
+                    perms[idx] = |acc|::ServiceTerminalAuthorityPermission {
+                        service_schema: schema_digest,
+                        requirement_identity: ins.id,
+                        permitted_mask: |acc|::AUTH_PROCESS_OUTPUT
+                    };
+                    fill_unbounded_acceptance_inputs(schema_digest, perms, src_bytes, src_spans, idx + 1u64, ins.new_byte_len, ins.new_count)
+                }
+            }
+        },
+        false -> |acc|::IdentitySliceInternResult {
+                ok: true,
+                id: 0u32,
+                new_byte_len: byte_len,
+                new_count: span_count
+            }
+    }
+}
+
+machine verify_sorted_reinterned_perms(
+    out_perms: @[|acc|::ServiceTerminalAuthorityPermission],
+    out_bytes: @[u8],
+    out_spans: @[|acc|::TextSpan],
+    ident_count: u64,
+    idx: u64
+) -> bool
+    requires idx <= out_perms.length
+    terminates by out_perms.length - idx
+{
+    transition idx < out_perms.length {
+        true -> {
+            let id_ok: bool = (out_perms[idx].requirement_identity as u64) == idx;
+            let order_ok: bool = match idx > 0u64 {
+                true ->
+                    |pe|::prov_id_slice_cmp(out_bytes, out_spans, ident_count, out_perms[idx - 1u64].requirement_identity, out_perms[idx].requirement_identity) == -1i8,
+                false -> true
+            };
+            match id_ok && order_ok {
+                true -> verify_sorted_reinterned_perms(out_perms, out_bytes, out_spans, ident_count, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine fill_u64_stride_prov(
+    dst: @mutable [u64],
+    base: u64,
+    step: u64,
+    idx: u64
+)
+    requires idx <= dst.length && dst.length <= 1024u64 && base <= 1000000u64 && step <= 1000u64
+    terminates by dst.length - idx
+{
+    transition idx < dst.length {
+        true -> {
+            dst[idx] = base + idx * step;
+            fill_u64_stride_prov(dst, base, step, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine fill_unbounded_closure_rows(
+    ext_apps: @mutable [|cr|::ExternalApplicationCheck],
+    specs: @mutable [|cr|::SpecializationFilterRow],
+    idx: u64
+)
+    requires ext_apps.length == 24u64 && specs.length == 24u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        true -> {
+            ext_apps[idx] = |cr|::ExternalApplicationCheck {
+                requirement_identity: 100u64 + idx,
+                selected_requirement_identity: 500u64 + idx,
+                provider_plan_fingerprint: 7777u64,
+                expected_plan_digest: 8888u64,
+                actual_plan_digest: 8888u64,
+                plan_is_selected: true,
+                matching_row_count: 1u64,
+                matched_binding_kind: |cr|::BINDING_KIND_IMPORT,
+                conflicts_with_specialization_or_plan_row: false
+            };
+            specs[idx] = |cr|::SpecializationFilterRow {
+                requirement_identity: 1u64 + idx,
+                is_checked_adapter_binding: (idx % 4u64) == 0u64
+            };
+            fill_unbounded_closure_rows(ext_apps, specs, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_unbounded_provider_acceptance_and_closure_recovery_slices(
+    bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+{
+    bufs.binding.permission_count = 0u64;
+
+    // 1. Provider acceptance permissions: 48 perms (> MAX_PERMISSIONS = 32) and 1152 ident bytes (> MAX_IDENT_BYTES = 1024).
+    mutable schema_digest: [u8; 32];
+    schema_digest[0u64] = 91u8;
+    schema_digest[31u64] = 19u8;
+    mutable perms48: [|acc|::ServiceTerminalAuthorityPermission; 48];
+    mutable src_bytes: [u8; 1152];
+    mutable src_spans: [|acc|::TextSpan; 48];
+    let fill_res: |acc|::IdentitySliceInternResult = fill_unbounded_acceptance_inputs(
+        schema_digest,
+        @mutable perms48[..],
+        @mutable src_bytes[..],
+        @mutable src_spans[..],
+        0u64,
+        0u64,
+        0u64
+    );
+    require_true(fill_res.ok && fill_res.new_count == 48u64 && fill_res.new_byte_len == 1152u64);
+
+    mutable scratch48: [|acc|::ServiceTerminalAuthorityPermission; 48];
+    mutable out_perms48: [|acc|::ServiceTerminalAuthorityPermission; 48];
+    mutable out_bytes: [u8; 1152];
+    mutable out_spans: [|acc|::TextSpan; 48];
+    let ok_res: |acc|::AcceptedPermissionsSliceResult = |pe|::prov_accepted_binding_validate_and_reintern_permissions_into(
+        |acc|::ROLE_CONSOLE_IO,
+        @schema_digest,
+        @perms48[..],
+        @src_bytes[..],
+        @src_spans[..],
+        fill_res.new_count,
+        @mutable scratch48[..],
+        @mutable out_perms48[..],
+        @mutable out_bytes[..],
+        @mutable out_spans[..]
+    );
+    require_true(ok_res.status == |acc|::ACC_BIND_OK);
+    require_true(ok_res.permission_count == 48u64 && ok_res.ident_count == 48u64 && ok_res.ident_byte_len == 1152u64);
+    require_true(verify_sorted_reinterned_perms(@out_perms48[..], @out_bytes[..], @out_spans[..], ok_res.ident_count, 0u64));
+
+    // Negative twin 1: undersized out_bytes (1151 < 1152) fails closed with capacity error.
+    let short_bytes_res: |acc|::AcceptedPermissionsSliceResult = |pe|::prov_accepted_binding_validate_and_reintern_permissions_into(
+        |acc|::ROLE_CONSOLE_IO,
+        @schema_digest,
+        @perms48[..],
+        @src_bytes[..],
+        @src_spans[..],
+        fill_res.new_count,
+        @mutable scratch48[..],
+        @mutable out_perms48[..],
+        @mutable out_bytes[0u64..1151u64],
+        @mutable out_spans[..]
+    );
+    require_true(short_bytes_res.status == |acc|::ACC_BIND_ERR_CAPACITY);
+
+    // Negative twin 2: duplicate requirement identity at index 47 (past fixed-32 cap).
+    let saved_req47: u32 = perms48[47u64].requirement_identity;
+    perms48[47u64].requirement_identity = perms48[0u64].requirement_identity;
+    let dup_res: |acc|::AcceptedPermissionsSliceResult = |pe|::prov_accepted_binding_validate_and_reintern_permissions_into(
+        |acc|::ROLE_CONSOLE_IO,
+        @schema_digest,
+        @perms48[..],
+        @src_bytes[..],
+        @src_spans[..],
+        fill_res.new_count,
+        @mutable scratch48[..],
+        @mutable out_perms48[..],
+        @mutable out_bytes[..],
+        @mutable out_spans[..]
+    );
+    require_true(dup_res.status == |acc|::ACC_BIND_ERR_DUPLICATE_REQ);
+    perms48[47u64].requirement_identity = saved_req47;
+
+    // Negative twin 3: disallowed console authority mask at index 47.
+    perms48[47u64].permitted_mask = |acc|::AUTH_FILESYSTEM;
+    let auth_res: |acc|::AcceptedPermissionsSliceResult = |pe|::prov_accepted_binding_validate_and_reintern_permissions_into(
+        |acc|::ROLE_CONSOLE_IO,
+        @schema_digest,
+        @perms48[..],
+        @src_bytes[..],
+        @src_spans[..],
+        fill_res.new_count,
+        @mutable scratch48[..],
+        @mutable out_perms48[..],
+        @mutable out_bytes[..],
+        @mutable out_spans[..]
+    );
+    require_true(auth_res.status == |acc|::ACC_BIND_ERR_CONSOLE_AUTHORITY);
+
+    // 2. Closure recovery verification: 24 external apps, 24 upper-bound services, 16 resolved, 24 specs (> fixed-8 cap).
+    mutable selected24: [u64; 24];
+    mutable settled12: [u64; 12];
+    mutable ext_apps24: [|cr|::ExternalApplicationCheck; 24];
+    mutable upper24: [u64; 24];
+    mutable resolved16: [u64; 16];
+    mutable specs24: [|cr|::SpecializationFilterRow; 24];
+    fill_u64_stride_prov(@mutable selected24[..], 1000u64, 10u64, 0u64);
+    fill_u64_stride_prov(@mutable settled12[..], 1000u64, 20u64, 0u64);
+    fill_u64_stride_prov(@mutable upper24[..], 10u64, 2u64, 0u64);
+    fill_u64_stride_prov(@mutable resolved16[..], 10u64, 2u64, 0u64);
+    fill_unbounded_closure_rows(@mutable ext_apps24[..], @mutable specs24[..], 0u64);
+    let clean_cmp: |cr|::CandidateRecoveryComparison = |cr|::CandidateRecoveryComparison {
+        plans_preserved: true,
+        toolchain_identities_preserved: true,
+        all_recovered_identities_retained: true,
+        report_fingerprint_matches: true,
+        reach_resolutions_match: true,
+        specializations_match: true,
+        external_applications_match: true,
+        identity_table_matches: true
+    };
+    let ok_closure: |prov|::ClosureRecoveryVerificationResult = |pe|::prov_recover_and_verify_provider_closure_slice(
+        clean_cmp,
+        @selected24[..],
+        24u64,
+        @settled12[..],
+        12u64,
+        @settled12[..],
+        12u64,
+        @ext_apps24[..],
+        @resolved16[..],
+        @upper24[..],
+        @specs24[..]
+    );
+    // 6 of 24 specs have idx % 4 == 0 (checked adapters), so 18 non-adapter rows remain and refresh is needed.
+    require_true(ok_closure.status == |prov|::CLOSURE_VERIFY_OK);
+    require_true(ok_closure.retained_non_adapter_specializations == 18u64 && ok_closure.needs_fingerprint_refresh);
+
+    // Negative twin 4: duplicate external application at index 23 fails closed.
+    ext_apps24[23u64].requirement_identity = ext_apps24[0u64].requirement_identity;
+    let bad_ext: |prov|::ClosureRecoveryVerificationResult = |pe|::prov_recover_and_verify_provider_closure_slice(
+        clean_cmp,
+        @selected24[..],
+        24u64,
+        @settled12[..],
+        12u64,
+        @settled12[..],
+        12u64,
+        @ext_apps24[..],
+        @resolved16[..],
+        @upper24[..],
+        @specs24[..]
+    );
+    require_true(bad_ext.status == |prov|::CLOSURE_VERIFY_ERR_EXTERNAL_APPS && bad_ext.detail_code == |cr|::EXTERNAL_APP_DUPLICATE_REQUIREMENT);
+    ext_apps24[23u64].requirement_identity = 123u64;
+
+    // Negative twin 5: resolved service at index 15 exceeding upper bound fails closed.
+    resolved16[15u64] = 999u64;
+    let bad_reach: |prov|::ClosureRecoveryVerificationResult = |pe|::prov_recover_and_verify_provider_closure_slice(
+        clean_cmp,
+        @selected24[..],
+        24u64,
+        @settled12[..],
+        12u64,
+        @settled12[..],
+        12u64,
+        @ext_apps24[..],
+        @resolved16[..],
+        @upper24[..],
+        @specs24[..]
+    );
+    require_true(bad_reach.status == |prov|::CLOSURE_VERIFY_ERR_REACH_UPPER_BOUND);
+}

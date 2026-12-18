@@ -197,11 +197,10 @@ machine all_settled_in_selected(
     }
 }
 
-// Verifies a recovered provider closure across candidate custody comparison,
-// toolchain-settled roster agreement and membership in the selected plan roster,
-// external requirement application rules, service-reach upper bounds, and
-// non-adapter specialization filtering.
-public machine recover_and_verify_provider_closure(
+// Verifies a recovered provider closure across arbitrary-length slices for
+// selected plans, toolchain-settled rosters, external requirement applications,
+// service-reach upper bounds, and non-adapter specialization filtering.
+public machine recover_and_verify_provider_closure_slice(
     candidate_comparison: |recovery|::CandidateRecoveryComparison,
     selected_identities: @[u64],
     selected_count: u64,
@@ -209,22 +208,14 @@ public machine recover_and_verify_provider_closure(
     recovered_settled_count: u64,
     candidate_settled: @[u64],
     candidate_settled_count: u64,
-    external_applications: [|recovery|::ExternalApplicationCheck; 8],
-    external_application_count: u64,
-    resolved_services: [u64; 8],
-    resolved_service_count: u64,
-    upper_bound_services: [u64; 8],
-    upper_bound_service_count: u64,
-    specializations: [|recovery|::SpecializationFilterRow; 8],
-    specialization_count: u64
+    external_applications: @[|recovery|::ExternalApplicationCheck],
+    resolved_services: @[u64],
+    upper_bound_services: @[u64],
+    specializations: @[|recovery|::SpecializationFilterRow]
 ) -> ClosureRecoveryVerificationResult
     requires selected_count <= selected_identities.length
     requires recovered_settled_count <= recovered_settled.length
     requires candidate_settled_count <= candidate_settled.length
-    requires external_application_count <= 8u64
-    requires resolved_service_count <= 8u64
-    requires upper_bound_service_count <= 8u64
-    requires specialization_count <= 8u64
 {
     let candidate_status: u8 = |recovery|::validate_recovered_candidate(candidate_comparison);
     match candidate_status != |recovery|::RECOVERY_OK {
@@ -254,7 +245,7 @@ public machine recover_and_verify_provider_closure(
                                 needs_fingerprint_refresh: false
                             },
                         false -> {
-                            let external_status: u8 = |recovery|::validate_external_requirement_applications(external_applications, external_application_count);
+                            let external_status: u8 = |recovery|::validate_external_requirement_applications_slice(external_applications);
                             match external_status != |recovery|::EXTERNAL_APP_OK {
                                 true ->
                                     ClosureRecoveryVerificationResult {
@@ -264,12 +255,7 @@ public machine recover_and_verify_provider_closure(
                                         needs_fingerprint_refresh: false
                                     },
                                 false ->
-                                    match !|recovery|::resolved_services_within_upper_bound(
-                                            resolved_services,
-                                            resolved_service_count,
-                                            upper_bound_services,
-                                            upper_bound_service_count
-                                        ) {
+                                    match !|recovery|::resolved_services_within_upper_bound_slice(resolved_services, upper_bound_services) {
                                         true ->
                                             ClosureRecoveryVerificationResult {
                                                 status: CLOSURE_VERIFY_ERR_REACH_UPPER_BOUND,
@@ -278,15 +264,12 @@ public machine recover_and_verify_provider_closure(
                                                 needs_fingerprint_refresh: false
                                             },
                                         false -> {
-                                            let retained: u64 = |recovery|::retained_specializations_without_checked_adapters(
-                                                specializations,
-                                                specialization_count
-                                            );
+                                            let retained: u64 = |recovery|::retained_specializations_without_checked_adapters_slice(specializations);
                                             ClosureRecoveryVerificationResult {
                                                 status: CLOSURE_VERIFY_OK,
                                                 detail_code: 0u8,
                                                 retained_non_adapter_specializations: retained,
-                                                needs_fingerprint_refresh: retained != specialization_count
+                                                needs_fingerprint_refresh: retained != specializations.length
                                             }
                                         }
                                     }
@@ -295,4 +278,48 @@ public machine recover_and_verify_provider_closure(
                     }
             }
     }
+}
+
+// Verifies a recovered provider closure across candidate custody comparison,
+// toolchain-settled roster agreement and membership in the selected plan roster,
+// external requirement application rules, service-reach upper bounds, and
+// non-adapter specialization filtering.
+public machine recover_and_verify_provider_closure(
+    candidate_comparison: |recovery|::CandidateRecoveryComparison,
+    selected_identities: @[u64],
+    selected_count: u64,
+    recovered_settled: @[u64],
+    recovered_settled_count: u64,
+    candidate_settled: @[u64],
+    candidate_settled_count: u64,
+    external_applications: [|recovery|::ExternalApplicationCheck; 8],
+    external_application_count: u64,
+    resolved_services: [u64; 8],
+    resolved_service_count: u64,
+    upper_bound_services: [u64; 8],
+    upper_bound_service_count: u64,
+    specializations: [|recovery|::SpecializationFilterRow; 8],
+    specialization_count: u64
+) -> ClosureRecoveryVerificationResult
+    requires selected_count <= selected_identities.length
+    requires recovered_settled_count <= recovered_settled.length
+    requires candidate_settled_count <= candidate_settled.length
+    requires external_application_count <= 8u64
+    requires resolved_service_count <= 8u64
+    requires upper_bound_service_count <= 8u64
+    requires specialization_count <= 8u64
+{
+    recover_and_verify_provider_closure_slice(
+        candidate_comparison,
+        selected_identities,
+        selected_count,
+        recovered_settled,
+        recovered_settled_count,
+        candidate_settled,
+        candidate_settled_count,
+        @external_applications[0u64..external_application_count],
+        @resolved_services[0u64..resolved_service_count],
+        @upper_bound_services[0u64..upper_bound_service_count],
+        @specializations[0u64..specialization_count]
+    )
 }

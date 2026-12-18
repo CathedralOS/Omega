@@ -231,3 +231,98 @@ public machine test_fail_closed_zero_digests_and_unsorted_reach_lists()
     assert_true(!|closure_recovery|::resolved_services_within_upper_bound(dup_list, 2u64, dup_list, 2u64));
     assert_true(!|closure_recovery|::resolved_services_within_upper_bound(zero_id, 2u64, zero_id, 2u64));
 }
+
+machine fill_unbounded_external_apps(
+    rows: @mutable [|closure_recovery|::ExternalApplicationCheck],
+    idx: u64
+)
+    requires idx <= rows.length && rows.length <= 1024u64
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        true -> {
+            rows[idx] = |closure_recovery|::ExternalApplicationCheck {
+                requirement_identity: 100u64 + idx,
+                selected_requirement_identity: 500u64 + idx,
+                provider_plan_fingerprint: 1001u64,
+                expected_plan_digest: 999u64,
+                actual_plan_digest: 999u64,
+                plan_is_selected: true,
+                matching_row_count: 1u64,
+                matched_binding_kind: |closure_recovery|::BINDING_KIND_IMPORT,
+                conflicts_with_specialization_or_plan_row: false
+            };
+            fill_unbounded_external_apps(rows, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine fill_unbounded_specs(
+    rows: @mutable [|closure_recovery|::SpecializationFilterRow],
+    idx: u64
+)
+    requires idx <= rows.length && rows.length <= 1024u64
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        true -> {
+            rows[idx] = |closure_recovery|::SpecializationFilterRow {
+                requirement_identity: 1u64 + idx,
+                is_checked_adapter_binding: (idx % 3u64) == 0u64
+            };
+            fill_unbounded_specs(rows, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine fill_u64_stride(
+    dst: @mutable [u64],
+    base: u64,
+    step: u64,
+    idx: u64
+)
+    requires idx <= dst.length && dst.length <= 1024u64 && base <= 1000000u64 && step <= 1000u64
+    terminates by dst.length - idx
+{
+    transition idx < dst.length {
+        true -> {
+            dst[idx] = base + idx * step;
+            fill_u64_stride(dst, base, step, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_unbounded_closure_recovery_slices()
+    satisfies BuildProviderClosureRecoveryTests::run
+    crashes? Trap
+{
+    mutable apps24: [|closure_recovery|::ExternalApplicationCheck; 24];
+    fill_unbounded_external_apps(@mutable apps24[..], 0u64);
+    assert_true(|closure_recovery|::validate_external_requirement_applications_slice(@apps24[..]) == |closure_recovery|::EXTERNAL_APP_OK);
+
+    // Negative twin 1: duplicate requirement at index 23 (past fixed-8 cap).
+    apps24[23u64].requirement_identity = apps24[0u64].requirement_identity;
+    assert_true(|closure_recovery|::validate_external_requirement_applications_slice(@apps24[..]) == |closure_recovery|::EXTERNAL_APP_DUPLICATE_REQUIREMENT);
+    apps24[23u64].requirement_identity = 123u64;
+    // Negative twin 2: non-import binding at index 23.
+    apps24[23u64].matched_binding_kind = |closure_recovery|::BINDING_KIND_SYSCALL;
+    assert_true(|closure_recovery|::validate_external_requirement_applications_slice(@apps24[..]) == |closure_recovery|::EXTERNAL_APP_REQUIRES_UNIQUE_IMPORT);
+
+    mutable specs24: [|closure_recovery|::SpecializationFilterRow; 24];
+    fill_unbounded_specs(@mutable specs24[..], 0u64);
+    // 8 of 24 have idx % 3 == 0 (checked adapters), so 16 non-adapter rows remain.
+    assert_true(|closure_recovery|::retained_specializations_without_checked_adapters_slice(@specs24[..]) == 16u64);
+
+    mutable upper24: [u64; 24];
+    mutable resolved16: [u64; 16];
+    fill_u64_stride(@mutable upper24[..], 10u64, 2u64, 0u64);
+    fill_u64_stride(@mutable resolved16[..], 10u64, 2u64, 0u64);
+    assert_true(|closure_recovery|::resolved_services_within_upper_bound_slice(@resolved16[..], @upper24[..]));
+
+    // Negative twin 3: resolved service at index 15 not in upper_bound.
+    resolved16[15u64] = 41u64;
+    assert_true(!|closure_recovery|::resolved_services_within_upper_bound_slice(@resolved16[..], @upper24[..]));
+}
