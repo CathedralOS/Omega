@@ -734,7 +734,7 @@ machine arm_bound_dir_loop(
 ) -> DirectBound
     requires stack.length <= 1048576u64
     requires sp <= stack.length
-    requires rem_unvisited <= 128u64
+    requires rem_unvisited <= 1048576u64
     terminates by 1048577u64 * rem_unvisited + sp
 {
     match sp == 0u64 {
@@ -816,12 +816,48 @@ machine arm_bound_dir_loop(
     }
 }
 
-public machine arm_direct_bound_directions(
+machine clear_bool_slice(
+    buf: @mutable [bool],
+    pos: u64,
+    len: u64
+)
+    requires len <= buf.length
+    requires pos <= len
+    terminates by len - pos
+{
+    match pos < len {
+        false -> {},
+        true -> {
+            buf[pos] = false;
+            clear_bool_slice(buf, pos + 1u64, len)
+        }
+    }
+}
+
+machine min_visit_cap(
+    node_len: u64,
+    visited_len: u64
+) -> u64
+    ensures result <= visited_len
+    ensures result <= 1048576u64
+{
+    let bounded_nodes: u64 = match node_len <= visited_len {
+        true -> node_len,
+        false -> visited_len
+    };
+    match bounded_nodes <= 1048576u64 {
+        true -> bounded_nodes,
+        false -> 1048576u64
+    }
+}
+
+public machine arm_direct_bound_directions_with_scratch(
     nodes: @[PropNode],
     children: @[u64],
     arm_id: u64,
     target: u64,
-    stack: @mutable [u64]
+    stack: @mutable [u64],
+    visited: @mutable [bool]
 ) -> DirectBound
     requires stack.length >= 1u64
 {
@@ -833,15 +869,25 @@ public machine arm_direct_bound_directions(
                 has_upper: false
             },
         true -> {
-            mutable visited: [bool; 128];
-            let init_rem: u64 = match nodes.length <= 128u64 {
-                true -> nodes.length,
-                false -> 128u64
-            };
+            let init_rem: u64 = min_visit_cap(nodes.length, visited.length);
+            clear_bool_slice(visited, 0u64, init_rem);
             stack[0u64] = arm_id;
-            arm_bound_dir_loop(nodes, children, target, stack, 1u64, false, false, @mutable visited[..], init_rem)
+            arm_bound_dir_loop(nodes, children, target, stack, 1u64, false, false, visited, init_rem)
         }
     }
+}
+
+public machine arm_direct_bound_directions(
+    nodes: @[PropNode],
+    children: @[u64],
+    arm_id: u64,
+    target: u64,
+    stack: @mutable [u64]
+) -> DirectBound
+    requires stack.length >= 1u64
+{
+    mutable visited: [bool; 128];
+    arm_direct_bound_directions_with_scratch(nodes, children, arm_id, target, stack, @mutable visited[..])
 }
 
 machine find_candidate_slot_u64(
@@ -882,7 +928,7 @@ machine collect_arm0_candidates(
     requires cand_len <= cands.length
     requires cand_len <= cand_lower.length
     requires cand_len <= cand_upper.length
-    requires rem_unvisited <= 128u64
+    requires rem_unvisited <= 1048576u64
     ensures result <= cands.length
     ensures result <= cand_lower.length
     ensures result <= cand_upper.length
@@ -987,7 +1033,7 @@ machine scan_arm_candidates_loop(
     requires cand_len <= cands.length
     requires cand_len <= arm_lower.length
     requires cand_len <= arm_upper.length
-    requires rem_unvisited <= 128u64
+    requires rem_unvisited <= 1048576u64
     terminates by 1048577u64 * rem_unvisited + sp
 {
     match sp == 0u64 {
@@ -1112,6 +1158,9 @@ machine filter_remaining_arms_loop(
     cands: @mutable [u64],
     cand_lower: @mutable [bool],
     cand_upper: @mutable [bool],
+    arm_lower: @mutable [bool],
+    arm_upper: @mutable [bool],
+    arm_visited: @mutable [bool],
     cand_len: u64
 ) -> u64
     requires arm_end <= children.length
@@ -1121,38 +1170,37 @@ machine filter_remaining_arms_loop(
     requires cand_len <= cands.length
     requires cand_len <= cand_lower.length
     requires cand_len <= cand_upper.length
-    requires cand_len <= 64u64
+    requires cand_len <= arm_lower.length
+    requires cand_len <= arm_upper.length
     ensures result <= cands.length
     ensures result <= cand_lower.length
     ensures result <= cand_upper.length
-    ensures result <= 64u64
     terminates by arm_end - arm_pos
 {
     match cand_len == 0u64 || arm_pos >= arm_end {
         true -> cand_len,
         false -> {
-            mutable arm_lower: [bool; 64];
-            mutable arm_upper: [bool; 64];
-            mutable arm_visited: [bool; 128];
-            let init_rem: u64 = match nodes.length <= 128u64 {
-                true -> nodes.length,
-                false -> 128u64
-            };
+            clear_bool_slice(arm_lower, 0u64, cand_len);
+            clear_bool_slice(arm_upper, 0u64, cand_len);
+            let init_rem: u64 = min_visit_cap(nodes.length, arm_visited.length);
+            clear_bool_slice(arm_visited, 0u64, init_rem);
             stack[0u64] = children[arm_pos];
-            scan_arm_candidates_loop(
+            scan_arm_candidates_loop(nodes, children, stack, 1u64, cands, cand_len, arm_lower, arm_upper, arm_visited, init_rem);
+            let surviving: u64 = intersect_and_compact_candidates(cands, cand_lower, cand_upper, arm_lower, arm_upper, 0u64, 0u64, cand_len);
+            filter_remaining_arms_loop(
                 nodes,
                 children,
+                arm_pos + 1u64,
+                arm_end,
                 stack,
-                1u64,
                 cands,
-                cand_len,
-                @mutable arm_lower[..],
-                @mutable arm_upper[..],
-                @mutable arm_visited[..],
-                init_rem
-            );
-            let surviving: u64 = intersect_and_compact_candidates(cands, cand_lower, cand_upper, @arm_lower[..], @arm_upper[..], 0u64, 0u64, cand_len);
-            filter_remaining_arms_loop(nodes, children, arm_pos + 1u64, arm_end, stack, cands, cand_lower, cand_upper, surviving)
+                cand_lower,
+                cand_upper,
+                arm_lower,
+                arm_upper,
+                arm_visited,
+                surviving
+            )
         }
     }
 }
@@ -1178,6 +1226,61 @@ machine copy_surviving_candidates(
 }
 
 // Find all values that have a unanimous lower or upper direct scalar bound across
+// every arm of disjunction `children[arm_start..arm_end]`, using caller-supplied
+// candidate and visited scratch slices so arm count, candidate count, and graph
+// size are not limited to 64/128.
+public machine unanimous_disjunction_bound_values_with_scratch(
+    nodes: @[PropNode],
+    children: @[u64],
+    arm_start: u64,
+    arm_end: u64,
+    stack: @mutable [u64],
+    cands: @mutable [u64],
+    cand_lower: @mutable [bool],
+    cand_upper: @mutable [bool],
+    arm_lower: @mutable [bool],
+    arm_upper: @mutable [bool],
+    visited: @mutable [bool],
+    out: @mutable [u64]
+) -> u64
+    requires arm_end <= children.length
+    requires arm_start <= arm_end
+    requires stack.length >= 1u64
+    ensures result <= out.length
+{
+    let scratch_ok: bool = (arm_start < arm_end) && (stack.length <= 1048576u64) && (cand_lower.length <= arm_lower.length) && (cand_upper.length <= arm_upper.length);
+    match scratch_ok {
+        false -> 0u64,
+        true -> {
+            let init_rem: u64 = min_visit_cap(nodes.length, visited.length);
+            clear_bool_slice(visited, 0u64, init_rem);
+            stack[0u64] = children[arm_start];
+            let initial_count: u64 = collect_arm0_candidates(nodes, children, stack, 1u64, cands, cand_lower, cand_upper, 0u64, visited, init_rem);
+            let surviving_count: u64 = filter_remaining_arms_loop(
+                nodes,
+                children,
+                arm_start + 1u64,
+                arm_end,
+                stack,
+                cands,
+                cand_lower,
+                cand_upper,
+                arm_lower,
+                arm_upper,
+                visited,
+                initial_count
+            );
+            let written: u64 = match surviving_count <= out.length {
+                true -> surviving_count,
+                false -> out.length
+            };
+            copy_surviving_candidates(cands, out, 0u64, written);
+            written
+        }
+    }
+}
+
+// Find all values that have a unanimous lower or upper direct scalar bound across
 // every arm of disjunction `children[arm_start..arm_end]`, walking each arm at most once.
 public machine unanimous_disjunction_bound_values(
     nodes: @[PropNode],
@@ -1193,48 +1296,25 @@ public machine unanimous_disjunction_bound_values(
     requires stack.length >= 1u64
     ensures result <= out.length
 {
-    match arm_start < arm_end && arm_end - arm_start <= 64u64 && stack.length <= 1048576u64 {
-        false -> 0u64,
-        true -> {
-            mutable cand_lower: [bool; 64];
-            mutable cand_upper: [bool; 64];
-            mutable visited: [bool; 128];
-            let init_rem: u64 = match nodes.length <= 128u64 {
-                true -> nodes.length,
-                false -> 128u64
-            };
-            stack[0u64] = children[arm_start];
-            let initial_count: u64 = collect_arm0_candidates(
-                nodes,
-                children,
-                stack,
-                1u64,
-                cands,
-                @mutable cand_lower[..],
-                @mutable cand_upper[..],
-                0u64,
-                @mutable visited[..],
-                init_rem
-            );
-            let surviving_count: u64 = filter_remaining_arms_loop(
-                nodes,
-                children,
-                arm_start + 1u64,
-                arm_end,
-                stack,
-                cands,
-                @mutable cand_lower[..],
-                @mutable cand_upper[..],
-                initial_count
-            );
-            let written: u64 = match surviving_count <= out.length {
-                true -> surviving_count,
-                false -> out.length
-            };
-            copy_surviving_candidates(cands, out, 0u64, written);
-            written
-        }
-    }
+    mutable cand_lower: [bool; 64];
+    mutable cand_upper: [bool; 64];
+    mutable arm_lower: [bool; 64];
+    mutable arm_upper: [bool; 64];
+    mutable visited: [bool; 128];
+    unanimous_disjunction_bound_values_with_scratch(
+        nodes,
+        children,
+        arm_start,
+        arm_end,
+        stack,
+        cands,
+        @mutable cand_lower[..],
+        @mutable cand_upper[..],
+        @mutable arm_lower[..],
+        @mutable arm_upper[..],
+        @mutable visited[..],
+        out
+    )
 }
 
 machine collect_all_disjunction_facts_loop(
