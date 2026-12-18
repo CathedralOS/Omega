@@ -1,5 +1,6 @@
 use driver/psi_to_native.omg as ptn;
 use psi_to_code_envelope.omg as env;
+use psi_to_code_entrypoints.omg as p2c_ep;
 use {selected_instruction_operations}/atomic.omg as sel_atomic;
 use {native_driver_callback_thunks}/callback_thunks.omg as cb_thunks;
 use {native_driver_component_settlement}/component_settlement.omg as comp_settle;
@@ -383,4 +384,20 @@ public machine test_psi_to_code_envelope_all_48_wired()
     bad_alpha.alpha_second_machine_id = 5u64;
     let bad_alpha_res: |env|::PsiToNativeEnvelopeResult = |env|::admit_psi_to_code_closure(bad_alpha);
     require_true(bad_alpha_res.status == |env|::PTN_ENVELOPE_ERR_DRIVERS_AND_TARGETS && bad_alpha_res.checked_subpackages == 19u64);
+}
+
+public machine test_psi_to_code_entrypoints_wiring()
+    satisfies PsiToNativeTests::run
+    crashes? Trap
+{
+    let disabled: |env|::PsiToNativeEnvelopeResult = |p2c_ep|::psi_to_code_validate_envelope(false);
+    require_true(disabled.status == |env|::PTN_ENVELOPE_ERR_DISABLED && disabled.checked_subpackages == 0u64);
+    let enabled: |env|::PsiToNativeEnvelopeResult = |p2c_ep|::psi_to_code_validate_envelope(true);
+    require_true(enabled.status == |env|::PTN_SUB_ENVELOPE_OK && enabled.checked_subpackages > 0u64);
+
+    require_true(|p2c_ep|::psi_to_code_atomic_width_bytes(|sel_atomic|::ATOMIC_WIDTH_BITS64) == 8u8);
+
+    let linux_abi: u8 = |p2c_ep|::psi_to_code_canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_LINUX_X64);
+    let macos_abi: u8 = |p2c_ep|::psi_to_code_canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_MACOS_ARM64);
+    require_true(linux_abi != 0u8 && macos_abi != 0u8);
 }
