@@ -436,6 +436,7 @@ public machine surface_service_name_from_reviewed(
 // Mirrors `package_review.rs::review_package_from_accepted_summary` sorted,
 // deduplicated insertion of `accounted_services` across unsafe, load, foreign,
 // and entry-contract service sets (`#19982`).
+// Uses an O(1) monotonic-tail fast path and O(log N) binary search.
 public machine insert_accounted_service_sorted_unique(
     out_services: @mutable [u64],
     current_count: u64,
@@ -444,36 +445,69 @@ public machine insert_accounted_service_sorted_unique(
     requires current_count <= out_services.length
     ensures result.count <= out_services.length
 {
-    let pos: u64 = find_insert_pos(@out_services[0u64..current_count], service_id, 0u64);
-    match pos < current_count && out_services[pos] == service_id {
-        true -> AccountedServicesMergeResult { ok: true, count: current_count },
-        false ->
-            match current_count >= out_services.length {
-                true -> AccountedServicesMergeResult { ok: false, count: current_count },
-                false -> {
-                    shift_right(out_services, pos, current_count);
-                    out_services[pos] = service_id;
-                    AccountedServicesMergeResult { ok: true, count: current_count + 1u64 }
-                }
+    match current_count == 0u64 {
+        true ->
+            match out_services.length > 0u64 {
+                true -> {
+                    out_services[0u64] = service_id;
+                    AccountedServicesMergeResult { ok: true, count: 1u64 }
+                },
+                false -> AccountedServicesMergeResult { ok: false, count: 0u64 }
+            },
+        false -> {
+            let last_val: u64 = out_services[current_count - 1u64];
+            match service_id > last_val {
+                true ->
+                    match current_count < out_services.length {
+                        true -> {
+                            out_services[current_count] = service_id;
+                            AccountedServicesMergeResult { ok: true, count: current_count + 1u64 }
+                        },
+                        false -> AccountedServicesMergeResult { ok: false, count: current_count }
+                    },
+                false ->
+                    match service_id == last_val {
+                        true -> AccountedServicesMergeResult { ok: true, count: current_count },
+                        false -> {
+                            let pos: u64 = lower_bound_u64(@out_services[0u64..current_count], service_id, 0u64, current_count, 64u64);
+                            match pos < current_count && out_services[pos] == service_id {
+                                true -> AccountedServicesMergeResult { ok: true, count: current_count },
+                                false ->
+                                    match current_count >= out_services.length {
+                                        true -> AccountedServicesMergeResult { ok: false, count: current_count },
+                                        false -> {
+                                            shift_right(out_services, pos, current_count);
+                                            out_services[pos] = service_id;
+                                            AccountedServicesMergeResult { ok: true, count: current_count + 1u64 }
+                                        }
+                                    }
+                            }
+                        }
+                    }
             }
+        }
     }
 
-    machine find_insert_pos(
+    machine lower_bound_u64(
         xs: @[u64],
         target: u64,
-        idx: u64
+        low: u64,
+        high: u64,
+        steps: u64
     ) -> u64
-        requires idx <= xs.length
+        requires low <= high && high <= xs.length
         ensures result <= xs.length
-        terminates by xs.length - idx
+        terminates by steps
     {
-        transition idx < xs.length {
-            false -> xs.length,
-            true ->
-                match xs[idx] >= target {
-                    true -> idx,
-                    false -> find_insert_pos(xs, target, idx + 1u64)
+        transition low < high && steps > 0u64 {
+            false -> low,
+            true -> {
+                let mid: u64 = low + (high - low) / 2u64;
+                match xs[mid] < target {
+                    true -> lower_bound_u64(xs, target, mid + 1u64, high, steps - 1u64),
+                    false -> lower_bound_u64(xs, target, low, mid, steps - 1u64)
                 }
+            }
         }
     }
 
@@ -490,6 +524,230 @@ public machine insert_accounted_service_sorted_unique(
             true -> {
                 xs[cursor] = xs[cursor - 1u64];
                 shift_right(xs, insert_at, cursor - 1u64)
+            }
+        }
+    }
+}
+
+machine pp_compact_sorted_u64(
+    buf: @mutable [u64],
+    count: u64
+) -> u64
+    requires count <= buf.length
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            match is_nondecreasing(@buf[..], count, 1u64) {
+                true -> dedup(buf, count, 1u64, 1u64),
+                false -> {
+                    heapify(buf, count / 2u64, count);
+                    drain(buf, count);
+                    dedup(buf, count, 1u64, 1u64)
+                }
+            }
+        }
+    }
+
+    machine is_nondecreasing(
+        xs: @[u64],
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires n <= xs.length && idx >= 1u64 && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> true,
+            true ->
+                match xs[idx - 1u64] <= xs[idx] {
+                    true -> is_nondecreasing(xs, n, idx + 1u64),
+                    false -> false
+                }
+        }
+    }
+
+    machine sift_down(
+        xs: @mutable [u64],
+        root: u64,
+        end: u64,
+        steps: u64
+    )
+        requires end <= xs.length && root <= end
+        terminates by steps
+    {
+        transition steps > 0u64 && root < end / 2u64 && root < 9223372036854775807u64 {
+            false -> {},
+            true -> {
+                let left: u64 = root * 2u64 + 1u64;
+                match left < end && root < end && left < 18446744073709551615u64 {
+                    false -> {},
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let best_left: u64 = match xs[left] > xs[root] {
+                            true -> left,
+                            false -> root
+                        };
+                        let best: u64 = match right < end {
+                            true ->
+                                match xs[right] > xs[best_left] {
+                                    true -> right,
+                                    false -> best_left
+                                },
+                            false -> best_left
+                        };
+                        match best != root && best < end {
+                            true -> {
+                                let tmp: u64 = xs[root];
+                                xs[root] = xs[best];
+                                xs[best] = tmp;
+                                sift_down(xs, best, end, steps - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine heapify(
+        xs: @mutable [u64],
+        rem: u64,
+        n: u64
+    )
+        requires n <= xs.length && rem <= n
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            false -> {},
+            true -> {
+                let root: u64 = rem - 1u64;
+                sift_down(xs, root, n, 64u64);
+                heapify(xs, root, n)
+            }
+        }
+    }
+
+    machine drain(
+        xs: @mutable [u64],
+        end: u64
+    )
+        requires end <= xs.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            false -> {},
+            true -> {
+                let last: u64 = end - 1u64;
+                let top: u64 = xs[0u64];
+                xs[0u64] = xs[last];
+                xs[last] = top;
+                sift_down(xs, 0u64, last, 64u64);
+                drain(xs, last)
+            }
+        }
+    }
+
+    machine dedup(
+        xs: @mutable [u64],
+        n: u64,
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires n <= xs.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= n
+        ensures result <= n
+        terminates by n - read_idx
+    {
+        transition read_idx < n {
+            false -> write_idx,
+            true -> {
+                let cur: u64 = xs[read_idx];
+                match cur == xs[write_idx - 1u64] {
+                    true -> dedup(xs, n, read_idx + 1u64, write_idx),
+                    false -> {
+                        xs[write_idx] = cur;
+                        dedup(xs, n, read_idx + 1u64, write_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Bulk O((N + M) log(N + M)) sorted, deduplicated merge of `additions` into
+// `out_services[0..current_count]`. Buffers incoming items in the free tail,
+// compacts via in-place heapsort + linear dedup when the tail fills, and fails
+// closed with `ok: false` while leaving `out_services[0..result.count]` sorted
+// and unique when distinct services exceed `out_services.length`.
+public machine merge_accounted_services_sorted_unique(
+    out_services: @mutable [u64],
+    current_count: u64,
+    additions: @[u64]
+) -> AccountedServicesMergeResult
+    requires current_count <= out_services.length
+    ensures result.count <= out_services.length
+{
+    match additions.length == 0u64 {
+        true -> AccountedServicesMergeResult { ok: true, count: current_count },
+        false ->
+            match !u64_slice_strictly_ascending(@out_services[0u64..current_count]) {
+                true -> {
+                    let compacted_init: u64 = pp_compact_sorted_u64(out_services, current_count);
+                    loop_add(out_services, compacted_init, additions, 0u64, false)
+                },
+                false -> loop_add(out_services, current_count, additions, 0u64, false)
+            }
+    }
+
+    machine loop_add(
+        dst: @mutable [u64],
+        len: u64,
+        src: @[u64],
+        idx: u64,
+        dirty: bool
+    ) -> AccountedServicesMergeResult
+        requires len <= dst.length && idx <= src.length
+        ensures result.count <= dst.length
+        terminates by src.length - idx
+    {
+        transition idx < src.length {
+            false ->
+                match dirty {
+                    true -> {
+                        let final_len: u64 = pp_compact_sorted_u64(dst, len);
+                        AccountedServicesMergeResult { ok: true, count: final_len }
+                    },
+                    false -> AccountedServicesMergeResult { ok: true, count: len }
+                },
+            true -> {
+                let item: u64 = src[idx];
+                match len < dst.length {
+                    true -> {
+                        let next_dirty: bool = dirty || (len > 0u64 && item <= dst[len - 1u64]);
+                        dst[len] = item;
+                        loop_add(dst, len + 1u64, src, idx + 1u64, next_dirty)
+                    },
+                    false -> {
+                        let compacted: u64 = match dirty {
+                            true -> pp_compact_sorted_u64(dst, len),
+                            false -> len
+                        };
+                        match compacted < dst.length {
+                            true -> {
+                                let next_dirty: bool = compacted > 0u64 && item <= dst[compacted - 1u64];
+                                dst[compacted] = item;
+                                loop_add(dst, compacted + 1u64, src, idx + 1u64, next_dirty)
+                            },
+                            false ->
+                                match binary_contains_sorted_u64(@dst[0u64..compacted], item) {
+                                    true -> loop_add(dst, compacted, src, idx + 1u64, false),
+                                    false -> AccountedServicesMergeResult { ok: false, count: compacted }
+                                }
+                        }
+                    }
+                }
             }
         }
     }
@@ -525,25 +783,23 @@ machine u64_slice_strictly_ascending(
     }
 }
 
-machine binary_contains_u64(
+machine binary_contains_sorted_u64(
     sorted_values: @[u64],
     target_value: u64
 ) -> bool {
-    match sorted_values.length == 0u64 || !u64_slice_strictly_ascending(sorted_values) {
-        true -> false,
-        false -> search(sorted_values, target_value, 0u64, sorted_values.length)
-    }
+    search(sorted_values, target_value, 0u64, sorted_values.length, 64u64)
 
     machine search(
         rows: @[u64],
         target: u64,
         low: u64,
-        high: u64
+        high: u64,
+        steps: u64
     ) -> bool
         requires low <= high && high <= rows.length
-        terminates by high - low
+        terminates by steps
     {
-        transition low < high {
+        transition low < high && steps > 0u64 {
             false -> false,
             true -> {
                 let mid: u64 = low + (high - low) / 2u64;
@@ -552,18 +808,8 @@ machine binary_contains_u64(
                     true -> true,
                     false ->
                         match value < target {
-                            true -> {
-                                let next_low: u64 = mid + 1u64;
-                                match high - next_low < high - low {
-                                    true -> search(rows, target, next_low, high),
-                                    false -> false
-                                }
-                            },
-                            false ->
-                                match mid - low < high - low {
-                                    true -> search(rows, target, low, mid),
-                                    false -> false
-                                }
+                            true -> search(rows, target, mid + 1u64, high, steps - 1u64),
+                            false -> search(rows, target, low, mid, steps - 1u64)
                         }
                 }
             }
@@ -571,7 +817,17 @@ machine binary_contains_u64(
     }
 }
 
-machine all_services_in_sorted_set(
+machine binary_contains_u64(
+    sorted_values: @[u64],
+    target_value: u64
+) -> bool {
+    match sorted_values.length == 0u64 || !u64_slice_strictly_ascending(sorted_values) {
+        true -> false,
+        false -> binary_contains_sorted_u64(sorted_values, target_value)
+    }
+}
+
+machine all_services_in_verified_sorted_set(
     services: @[u64],
     sorted_reviewed_services: @[u64],
     idx: u64
@@ -582,8 +838,8 @@ machine all_services_in_sorted_set(
     transition idx < services.length {
         false -> true,
         true ->
-            match binary_contains_u64(sorted_reviewed_services, services[idx]) {
-                true -> all_services_in_sorted_set(services, sorted_reviewed_services, idx + 1u64),
+            match binary_contains_sorted_u64(sorted_reviewed_services, services[idx]) {
+                true -> all_services_in_verified_sorted_set(services, sorted_reviewed_services, idx + 1u64),
                 false -> false
             }
     }
@@ -653,16 +909,27 @@ public machine validate_internal_helper_effects(
         && crash_route_count == 0u64 && terminates_proven;
     match !basic_ok {
         true -> false,
-        false ->
-            all_services_in_sorted_set(reach_services, sorted_reviewed_services, 0u64) && all_services_in_sorted_set(
-                entry_services,
-                sorted_reviewed_services,
-                0u64
-            ) && all_services_in_sorted_set(published_ceiling_services, sorted_reviewed_services, 0u64) && all_services_in_sorted_set(
-                published_entry_services,
-                sorted_reviewed_services,
-                0u64
-            )
+        false -> {
+            let any_services: bool = reach_services.length > 0u64 || entry_services.length > 0u64 || published_ceiling_services.length > 0u64
+                || published_entry_services.length > 0u64;
+            match !any_services {
+                true -> true,
+                false ->
+                    match sorted_reviewed_services.length == 0u64 || !u64_slice_strictly_ascending(sorted_reviewed_services) {
+                        true -> false,
+                        false ->
+                            all_services_in_verified_sorted_set(reach_services, sorted_reviewed_services, 0u64) && all_services_in_verified_sorted_set(
+                                entry_services,
+                                sorted_reviewed_services,
+                                0u64
+                            ) && all_services_in_verified_sorted_set(published_ceiling_services, sorted_reviewed_services, 0u64) && all_services_in_verified_sorted_set(
+                                published_entry_services,
+                                sorted_reviewed_services,
+                                0u64
+                            )
+                    }
+            }
+        }
     }
 }
 

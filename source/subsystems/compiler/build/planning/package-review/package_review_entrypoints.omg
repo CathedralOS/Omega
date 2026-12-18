@@ -456,3 +456,14 @@ public machine review_collect_opaque_selected_availability(
 ) -> |rr|::OpaqueSelectionOutcome {
     |rr|::collect_opaque_selected_availability(config_commitments, typed_selections, terminal_relations, reviewed_package, out)
 }
+
+public machine review_merge_accounted_services_sorted_unique(
+    out_services: @mutable [u64],
+    current_count: u64,
+    additions: @[u64]
+) -> |pp|::AccountedServicesMergeResult
+    requires current_count <= out_services.length
+    ensures result.count <= out_services.length
+{
+    |pp|::merge_accounted_services_sorted_unique(out_services, current_count, additions)
+}
