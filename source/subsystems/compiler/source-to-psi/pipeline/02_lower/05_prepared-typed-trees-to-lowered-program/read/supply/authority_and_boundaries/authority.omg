@@ -378,22 +378,23 @@ machine rep_read_loop(
             let top: u64 = cur_sp - 1u64;
             $sp = top;
             let item: ValueDesc = pending[top];
+            let record_id: u64 = item.record_id;
             let ast: u64 = authorized_domains(@item.domains[..], item.domain_count, access_read(), domain_table);
             match ast != auth_ok() {
                 true -> ast,
                 false ->
-                    match !item.is_record || item.record_id >= records.length {
+                    match !item.is_record || record_id >= records.length {
                         true -> rep_read_loop(domain_table, records, pending, sp, top, visited, rem_unvisited),
                         false ->
-                            match visited[item.record_id] {
+                            match visited[record_id] {
                                 true -> rep_read_loop(domain_table, records, pending, sp, top, visited, rem_unvisited),
                                 false ->
                                     match rem_unvisited == 0u64 {
                                         true -> err_capacity(),
                                         false -> {
-                                            visited[item.record_id] = true;
+                                            visited[record_id] = true;
                                             let next_rem: u64 = rem_unvisited - 1u64;
-                                            let st: u64 = expand_rep_read_record(records[item.record_id], domain_table, pending, sp);
+                                            let st: u64 = expand_rep_read_record(records[record_id], domain_table, pending, sp);
                                             match st != auth_ok() {
                                                 true -> st,
                                                 false -> {
@@ -666,6 +667,7 @@ machine missing_zero_loop(
             $sp = top;
             let item: ZeroItem = pending[top];
             let v: ValueDesc = item.value;
+            let record_id: u64 = v.record_id;
             let dst: u64 = check_zero_domains_loop(@v.domains[..], v.domain_count, 0u64, item.contained, is_establishment, domain_table);
             match dst != auth_ok() {
                 true -> dst,
@@ -673,14 +675,14 @@ machine missing_zero_loop(
                     match v.is_callable {
                         true -> err_zero_callable(),
                         false ->
-                            match !v.is_record || v.record_id >= records.length {
+                            match !v.is_record || record_id >= records.length {
                                 true -> missing_zero_loop(is_establishment, domain_table, records, pending, sp, top, visited, rem_unvisited),
                                 false -> {
                                     let cbit: u64 = match item.contained {
                                         true -> 1u64,
                                         false -> 0u64
                                     };
-                                    let slot: u64 = (v.record_id << 1u64) | cbit;
+                                    let slot: u64 = (record_id << 1u64) | cbit;
                                     match slot >= visited.length {
                                         true -> err_capacity(),
                                         false ->
@@ -692,7 +694,7 @@ machine missing_zero_loop(
                                                         false -> {
                                                             visited[slot] = true;
                                                             let next_rem: u64 = rem_unvisited - 1u64;
-                                                            let st: u64 = expand_missing_zero_record(v, records[v.record_id], domain_table, pending, sp);
+                                                            let st: u64 = expand_missing_zero_record(v, records[record_id], domain_table, pending, sp);
                                                             match st != auth_ok() {
                                                                 true -> st,
                                                                 false -> {

@@ -352,7 +352,9 @@ public machine resolve_content_path_loop(
                                                     },
                                                 false -> {
                                                     let lc: PathCarrierRow = carriers[lookup_carrier];
-                                                    match lc.child_start > children.length || lc.child_len > children.length - lc.child_start {
+                                                    let child_start: u64 = lc.child_start;
+                                                    let child_count: u64 = lc.child_len;
+                                                    match child_start > children.length || child_count > children.length - child_start {
                                                         true -> ContentPathResult {
                                                                 status: CC_OK,
                                                                 matched: false,
@@ -360,8 +362,8 @@ public machine resolve_content_path_loop(
                                                                 segment_count: 0u64
                                                             },
                                                         false -> {
-                                                            let end: u64 = lc.child_start + lc.child_len;
-                                                            let found: u64 = find_child_selector_loop(children, lc.child_start, end, st.selector_id);
+                                                            let end: u64 = child_start + child_count;
+                                                            let found: u64 = find_child_selector_loop(children, child_start, end, st.selector_id);
                                                             match found >= end || found >= children.length {
                                                                 true ->
                                                                     ContentPathResult {

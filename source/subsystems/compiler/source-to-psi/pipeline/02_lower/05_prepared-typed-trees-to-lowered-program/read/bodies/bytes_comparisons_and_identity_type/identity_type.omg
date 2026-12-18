@@ -171,6 +171,8 @@ machine check_nested_loop(
                             },
                         false -> {
                             let r: TypeRefRow = refs[cur];
+                            let argument_start: u64 = r.arg_start;
+                            let argument_count: u64 = r.arg_len;
                             match r.kind == TYREF_UNSUPPORTED {
                                 true -> IdentityTypeCheckResult {
                                         status: |bc|::STATUS_UNSERVED,
@@ -196,8 +198,8 @@ machine check_nested_loop(
                                                             },
                                                         false ->
                                                             match r.lifetime_arg_count != r.def_lifetime_count || (r.lifetime_arg_count == 0u64
-                                                                    && r.arg_len == 0u64) || r.def_type_param_count != r.arg_len || r.arg_start > arg_refs.length
-                                                                    || r.arg_len > arg_refs.length - r.arg_start {
+                                                                    && argument_count == 0u64) || r.def_type_param_count != argument_count || argument_start > arg_refs.length
+                                                                    || argument_count > arg_refs.length - argument_start {
                                                                 true ->
                                                                     IdentityTypeCheckResult {
                                                                         status: |bc|::STATUS_FOREIGN,
@@ -234,8 +236,8 @@ machine check_nested_loop(
                                                                                         false -> {
                                                                                             let pushed: PushArgsResult = push_rev_args_loop(
                                                                                                 arg_refs,
-                                                                                                r.arg_start,
-                                                                                                r.arg_len,
+                                                                                                argument_start,
+                                                                                                argument_count,
                                                                                                 stack,
                                                                                                 next_sp
                                                                                             );
