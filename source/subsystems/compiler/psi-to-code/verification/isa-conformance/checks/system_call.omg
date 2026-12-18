@@ -2,7 +2,7 @@
 // and machine-effect catalog conformance across `isa-aarch64` and `isa-x86_64`
 // from `source-rust/subsystems/compiler/psi-to-code/tests/isa-conformance/src/system_call.rs`.
 
-use isa_conformance.omg as harness;
+use harness/conformance_harness.omg as harness;
 
 public const MAX_SYSCALL_ROWS: u64 = 8u64;
 public const MAX_CATALOG_DECLARATIONS: u64 = 16u64;

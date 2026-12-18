@@ -1,8 +1,8 @@
-use isa_conformance.omg as harness;
-use float_result_policy.omg as float_policy;
-use narrow_load.omg as narrow;
-use system_call.omg as syscall;
-use isa_conformance_entrypoints.omg as entry;
+use harness/conformance_harness.omg as harness;
+use checks/float_result_policy.omg as float_policy;
+use checks/narrow_load.omg as narrow;
+use checks/system_call.omg as syscall;
+use isa_conformance.omg as entry;
 
 public trait IsaConformanceTests {
     machine run()

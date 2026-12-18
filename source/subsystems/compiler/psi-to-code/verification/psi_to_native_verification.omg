@@ -17,7 +17,7 @@ use {published_object_verification}/verify_published_objects.omg as published_ob
 use {published_object_verification}/published_objects.omg as published_objects_entry;
 use {published_object_verification}/geometry/backing_geometry.omg;
 use {published_object_verification}/fact_transport/fact_transport.omg;
-use {psi_to_native_isa_conformance}/system_call.omg;
+use {psi_to_native_isa_conformance}/checks/system_call.omg;
 use {runtime_publication}/publication.omg as runtime_pub;
 use {runtime_publication}/runtime_provisions.omg;
 use {installation_admission}/guards/admit_installation_guards.omg as inst_guards;
