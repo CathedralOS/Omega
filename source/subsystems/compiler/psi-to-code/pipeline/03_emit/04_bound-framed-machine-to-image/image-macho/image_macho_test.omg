@@ -257,6 +257,25 @@ public machine test_macho_isa_and_container_plan(
         strtab_size: 0u64
     };
     assert_true(!|mplan|::plan_macho_container(inp_over).ok);
+    mutable oversized: |mplan|::MachOPlanInputs = inp_over;
+    oversized.import_count = 1u64;
+    assert_true(!|mplan|::plan_macho_container(oversized).ok);
+
+    // The loader cannot discover orphan bind bytes or resolve imports without a stream.
+    mutable binds: |mplan|::MachOPlanInputs = inp1;
+    binds.import_count = 0u64;
+    assert_true(!|mplan|::plan_macho_container(binds).ok);
+    binds = inp1;
+    binds.bind_size = 0u64;
+    assert_true(!|mplan|::plan_macho_container(binds).ok);
+    binds = inp1;
+    binds.data_len = 0u64;
+    binds.bss_size = 0u64;
+    assert_true(!|mplan|::plan_macho_container(binds).ok);
+    binds = inp1;
+    binds.dylib_count = 0u64;
+    binds.dylib_commands_size = 0u64;
+    assert_true(!|mplan|::plan_macho_container(binds).ok);
 
     // Negative twin: unknown Mach-O ISA tags must fail closed with ok == false.
     mutable inp_bad_isa: |mplan|::MachOPlanInputs = inp2;
@@ -596,6 +615,18 @@ public machine test_macho_import_bind_and_thunk_pairing(
     assert_true(bind.status == |mimp|::IMPORT_OK && bind.bytes_written == 14u64);
     assert_true(bufs.bind_bytes[0] == 0x11u8 && bufs.bind_bytes[1] == 0x40u8 && bufs.bind_bytes[8] == 0u8 && bufs.bind_bytes[9] == 0x51u8 && bufs.bind_bytes[10] == 0x72u8
         && bufs.bind_bytes[11] == 8u8 && bufs.bind_bytes[12] == 0x90u8 && bufs.bind_bytes[13] == 0u8);
+
+    // Dyld pointer slots must be aligned, strictly ordered and disjoint.
+    bufs.import_thunks[1] = bufs.import_thunks[0];
+    assert_true(|mimp|::encode_macho_bind_info(@bufs.export_pool[..], @bufs.import_thunks[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_ERR_BAD_THUNK);
+    bufs.import_thunks[1].data_offset = 0u64;
+    assert_true(|mimp|::encode_macho_bind_info(@bufs.export_pool[..], @bufs.import_thunks[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_ERR_BAD_THUNK);
+    bufs.import_thunks[1].data_offset = 17u64;
+    assert_true(|mimp|::encode_macho_bind_info(@bufs.export_pool[..], @bufs.import_thunks[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_ERR_BAD_THUNK);
+    bufs.import_thunks[1].data_offset = 0xfffffffffffffff8u64;
+    assert_true(|mimp|::encode_macho_bind_info(@bufs.export_pool[..], @bufs.import_thunks[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_ERR_BAD_THUNK);
+    bufs.import_thunks[1].data_offset = 16u64;
+    assert_true(|mimp|::encode_macho_bind_info(@bufs.export_pool[..], @bufs.import_thunks[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_OK);
 
     // Decode & pair an AArch64 import thunk:
     // ADRP X16, +1 page (imm21=1 -> immlo=1 at bits 30:29 -> 0xb0000010);

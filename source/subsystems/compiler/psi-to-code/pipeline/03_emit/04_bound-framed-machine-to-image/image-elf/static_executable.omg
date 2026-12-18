@@ -4,6 +4,7 @@
 use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
 use {native_image}/region_extent.omg as re;
+use dynamic_relocation.omg as rel;
 
 public const ELF_HEADER_SIZE: u64 = 64u64;
 public const PROGRAM_HEADER_SIZE: u64 = 56u64;
@@ -495,5 +496,63 @@ public machine emit_static_elf_executable(
                             }
                     }
             }
+    }
+}
+
+// Linux enters e_entry without a return address. Keep the framed function at
+// text offset zero and call it from a separate process entry after its padding.
+// Both stubs pass the return value to exit_group and trap if it returns.
+public machine emit_linux_framed_executable(
+    output: @mutable [u8],
+    architecture: u8,
+    text: @mutable [u8],
+    function_size: u64,
+    data: @[u8],
+    bss_size: u64,
+    bss_alignment: u64
+) -> StaticEmitResult {
+    let invalid: StaticEmitResult = StaticEmitResult { status: ELF_ERR_INVALID_ENTRY, .. };
+    transition {
+        architecture != |tp|::ARCH_X86_64 && architecture != |tp|::ARCH_AARCH64 -> StaticEmitResult { status: ELF_ERR_UNSUPPORTED_TARGET, .. },
+        function_size == 0u64 || function_size > text.length -> invalid,
+        // CALL is relative to the next instruction, five bytes after the stub starts.
+        architecture == |tp|::ARCH_X86_64 && function_size > 2147483643u64 -> invalid,
+        text.length - function_size < 16u64 -> StaticEmitResult { status: ELF_ERR_BUFFER_TOO_SMALL, .. },
+        _ -> {
+            let entry: @mutable [u8] = @mutable text[function_size..function_size + 16u64];
+            let linked: bool = match architecture == |tp|::ARCH_X86_64 {
+                true -> {
+                    // call rel32, mov edi,eax, mov eax,231, syscall, ud2
+                    let stub: [u8; 16] = [
+                        0xe8,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0x89,
+                        0xc7,
+                        0xb8,
+                        231,
+                        0,
+                        0,
+                        0,
+                        0x0f,
+                        0x05,
+                        0x0f,
+                        0x0b
+                    ];
+                    |cb|::write_bytes(entry, 0, @stub[..]).ok && |rel|::apply_elf_fixup(entry, 1, |rel|::FIXUP_X86_PC_REL32, function_size + 1u64, 0) == |rel|::RELOC_OK
+                },
+                false -> {
+                    // bl imm26, mov x8,94, svc #0, brk #0 (status already in x0)
+                    |cb|::write_u32(entry, 0, 0x94000000u32).ok && |cb|::write_u32(entry, 4, 0xd2800bc8u32).ok && |cb|::write_u32(entry, 8, 0xd4000001u32).ok
+                        && |cb|::write_u32(entry, 12, 0xd4200000u32).ok && |rel|::apply_elf_fixup(entry, 0, |rel|::FIXUP_AARCH64_BRANCH26, function_size, 0) == |rel|::RELOC_OK
+                }
+            };
+            transition linked {
+                false -> invalid,
+                true -> emit_static_elf_executable(output, architecture, @text[..function_size + 16u64], data, function_size, bss_size, bss_alignment)
+            }
+        }
     }
 }

@@ -189,8 +189,8 @@ public machine test_stage04_emits_elf64_pe32_and_macho_images(
     require_true(elf_outcome.unpadded_text_bytes == 29u64);
     require_true(elf_outcome.padded_text_bytes == 32u64);
     require_true(elf_outcome.applied_epilogue_offset == 19u64);
-    require_true(elf_outcome.image_byte_count == 4128u64);
-    require_true(elf_outcome.entry_virtual_address == |image_elf|::IMAGE_BASE + 4096u64);
+    require_true(elf_outcome.image_byte_count == 4144u64);
+    require_true(elf_outcome.entry_virtual_address == |image_elf|::IMAGE_BASE + 4128u64);
     // Verify ELF64 header magic `0x7F 'E' 'L' 'F'` and `EM_X86_64` (62).
     require_true(test_state.output_image[0u64] == 127u8);
     require_true(test_state.output_image[1u64] == 69u8);
@@ -220,6 +220,13 @@ public machine test_stage04_emits_elf64_pe32_and_macho_images(
     require_true(byte_at(@test_state.output_image[..], elf_text_off, 20u64) == 0x8bu8);
     require_true(byte_at(@test_state.output_image[..], elf_text_off, 21u64) == 0x5cu8);
     require_true(byte_at(@test_state.output_image[..], elf_text_off, 28u64) == 0xc3u8);
+    // e_entry points past the framed function. CALL rel32 returns to exit_group.
+    require_true(test_state.output_image[24] == 0x20u8 && test_state.output_image[25] == 0x10u8);
+    require_true(test_state.output_image[4128] == 0xe8u8 && test_state.output_image[4129] == 0xdbu8 && test_state.output_image[4130] == 0xffu8
+        && test_state.output_image[4131] == 0xffu8 && test_state.output_image[4132] == 0xffu8);
+    require_true(test_state.output_image[4133] == 0x89u8 && test_state.output_image[4134] == 0xc7u8 && test_state.output_image[4135] == 0xb8u8
+        && test_state.output_image[4136] == 231u8);
+    require_true(test_state.output_image[4140] == 0x0fu8 && test_state.output_image[4141] == 5u8 && test_state.output_image[4142] == 0x0fu8 && test_state.output_image[4143] == 11u8);
 
     // 2. Positive twin: x86-64 Windows PE32+ executable with 56-byte frame (32B shadow + saved RBX).
     let pe_request: |emit_stage|::Stage04EmitRequest = |emit_stage|::Stage04EmitRequest {
