@@ -1,0 +1,153 @@
+use transform.omg;
+use lighting.omg;
+use {omega}/language/core/float/float_operations.omg;
+
+public data Triangle [copy] {
+    left: |transform|::Vertex;
+    right: |transform|::Vertex;
+    top: |transform|::Vertex;
+    channel: u32;
+}
+
+machine edge(
+    start_column: f32,
+    start_row: f32,
+    finish_column: f32,
+    finish_row: f32,
+    column: f32,
+    row: f32
+) -> f32 {
+    (finish_column - start_column) * (row - start_row) - (finish_row - start_row) * (column - start_column)
+}
+
+// Counterclockwise triangles with inclusive edges. No edges are shared.
+// Compute coverage, projected depth and perspective-correct attributes
+// together so that the 21 vertex scalars remain live across edge calls.
+machine fragment(
+    triangle: @Triangle,
+    column: f32,
+    row: f32,
+    area: f32,
+    previous: f32
+) -> Fragment {
+    let left_column: f32 = triangle.left.column;
+    let left_row: f32 = triangle.left.row;
+    let right_column: f32 = triangle.right.column;
+    let right_row: f32 = triangle.right.row;
+    let top_column: f32 = triangle.top.column;
+    let top_row: f32 = triangle.top.row;
+    let left_depth: f32 = triangle.left.depth;
+    let left_reciprocal: f32 = triangle.left.reciprocal;
+    let left_normal_right: f32 = triangle.left.normal_right;
+    let left_normal_up: f32 = triangle.left.normal_up;
+    let left_normal_front: f32 = triangle.left.normal_front;
+    let right_depth: f32 = triangle.right.depth;
+    let right_reciprocal: f32 = triangle.right.reciprocal;
+    let right_normal_right: f32 = triangle.right.normal_right;
+    let right_normal_up: f32 = triangle.right.normal_up;
+    let right_normal_front: f32 = triangle.right.normal_front;
+    let top_depth: f32 = triangle.top.depth;
+    let top_reciprocal: f32 = triangle.top.reciprocal;
+    let top_normal_right: f32 = triangle.top.normal_right;
+    let top_normal_up: f32 = triangle.top.normal_up;
+    let top_normal_front: f32 = triangle.top.normal_front;
+    let left: f32 = edge(right_column, right_row, top_column, top_row, column, row) / area;
+    let right: f32 = edge(top_column, top_row, left_column, left_row, column, row) / area;
+    let top: f32 = edge(left_column, left_row, right_column, right_row, column, row) / area;
+    let depth: f32 = left * left_depth + right * right_depth + top * top_depth;
+    // The common perspective denominator cancels during normalization.
+    let left_weight: f32 = left * left_reciprocal;
+    let right_weight: f32 = right * right_reciprocal;
+    let top_weight: f32 = top * top_reciprocal;
+    let horizontal: f32 = left_weight * left_normal_right + right_weight * right_normal_right + top_weight * top_normal_right;
+    let vertical: f32 = left_weight * left_normal_up + right_weight * right_normal_up + top_weight * top_normal_up;
+    let front: f32 = left_weight * left_normal_front + right_weight * right_normal_front + top_weight * top_normal_front;
+    transition left >= 0.0 && right >= 0.0 && top >= 0.0 && depth < previous {
+        true -> illuminate(column, row, depth, horizontal, vertical, front, triangle.channel),
+        _ -> Fragment { depth: previous, color: 0 }
+    }
+    machine illuminate(
+        column: f32,
+        row: f32,
+        depth: f32,
+        horizontal: f32,
+        vertical: f32,
+        front: f32,
+        channel: u32
+    ) -> Fragment {
+        Fragment {
+            depth: depth,
+            color: |lighting|::shade(column, row, horizontal, vertical, front, channel)
+        }
+    }
+}
+
+data Fragment [copy] {
+    depth: f32;
+    color: u32;
+}
+
+public machine draw(
+    triangle: @Triangle,
+    pixels: @mutable [u32],
+    depths: @mutable [f32]
+)
+    requires pixels.length == 64, depths.length == 64
+    terminates?
+{
+    let area: f32 = edge(triangle.left.column, triangle.left.row, triangle.right.column, triangle.right.row, triangle.top.column, triangle.top.row);
+    transition area > 0.0 {
+        true -> scan(triangle, pixels, depths, area, 0),
+        _ -> {}
+    }
+    machine scan(
+        triangle: @Triangle,
+        pixels: @mutable [u32],
+        depths: @mutable [f32],
+        area: f32,
+        index: u64
+    )
+        requires pixels.length == 64, depths.length == 64
+        terminates?
+    {
+        transition index < 64 {
+            true -> test_depth(triangle, pixels, depths, area, index),
+            _ -> {}
+        }
+    }
+    machine test_depth(
+        triangle: @Triangle,
+        pixels: @mutable [u32],
+        depths: @mutable [f32],
+        area: f32,
+        index: u64
+    )
+        requires pixels.length == 64, depths.length == 64, index < 64
+        terminates?
+    {
+        let column: f32 = |float_operations|::F32::from_u64(index % 8) + 0.5;
+        let row: f32 = |float_operations|::F32::from_u64(index / 8) + 0.5;
+        let result: Fragment = fragment(triangle, column, row, area, depths[index]);
+        transition result.depth < depths[index] {
+            true -> store(triangle, pixels, depths, area, index, result),
+            _ -> scan(triangle, pixels, depths, area, index + 1)
+        }
+    }
+    machine store(
+        triangle: @Triangle,
+        pixels: @mutable [u32],
+        depths: @mutable [f32],
+        area: f32,
+        index: u64,
+        pixel: Fragment
+    )
+        requires pixels.length == 64, depths.length == 64, index < 64
+        terminates?
+    {
+        pixels[index] = pixel.color;
+        depths[index] = pixel.depth;
+        transition {
+            _ -> scan(triangle, pixels, depths, area, index + 1)
+        }
+    }
+}

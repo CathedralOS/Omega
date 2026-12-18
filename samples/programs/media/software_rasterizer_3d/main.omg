@@ -1,0 +1,271 @@
+use transform.omg;
+use raster.omg;
+use {omega}/language/core/math/math.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {system}/console.omg;
+
+// Expected exit: 0.
+// Compare the full RGB and projected depth images in either draw order.
+machine verify(
+    pixels: @[u32],
+    depths: @[f32]
+) -> bool
+    requires pixels.length == 64, depths.length == 64
+    terminates?
+{
+    let colors: [u32; 64] = [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        121,
+        132,
+        151,
+        169,
+        158,
+        129,
+        0,
+        0,
+        136,
+        156,
+        193,
+        11534336,
+        9633792,
+        8192000,
+        0,
+        0,
+        0,
+        181,
+        229,
+        14680064,
+        11534336,
+        0,
+        0,
+        0,
+        0,
+        194,
+        230,
+        219,
+        12713984,
+        0,
+        0,
+        0,
+        0,
+        191,
+        206,
+        14155776,
+        12582912,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ];
+    let distances: [f32; 64] = [
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        0.6424,
+        0.6944,
+        0.7465,
+        0.7986,
+        0.8507,
+        0.9028,
+        1.0000,
+        1.0000,
+        0.6250,
+        0.6771,
+        0.7292,
+        0.7500,
+        0.7500,
+        0.7500,
+        1.0000,
+        1.0000,
+        1.0000,
+        0.6597,
+        0.7118,
+        0.7500,
+        0.7500,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        0.6424,
+        0.6944,
+        0.7465,
+        0.7500,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        0.6250,
+        0.6771,
+        0.7500,
+        0.7500,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000,
+        1.0000
+    ];
+    transition {
+        _ -> check(pixels, depths, @colors, @distances, 0)
+    }
+    machine check(
+        pixels: @[u32],
+        depths: @[f32],
+        colors: @[u32; 64],
+        distances: @[f32; 64],
+        index: u64
+    ) -> bool
+        requires pixels.length == 64, depths.length == 64
+        terminates?
+    {
+        transition index < 64 {
+            true -> compare(pixels, depths, colors, distances, index),
+            _ -> true
+        }
+    }
+    machine compare(
+        pixels: @[u32],
+        depths: @[f32],
+        colors: @[u32; 64],
+        distances: @[f32; 64],
+        index: u64
+    ) -> bool
+        requires pixels.length == 64, depths.length == 64, index < 64
+        terminates?
+    {
+        transition pixels[index] == colors[index] && |math|::abs_f32(depths[index] - distances[index]) <= 0.000051 {
+            true -> check(pixels, depths, colors, distances, index + 1),
+            _ -> false
+        }
+    }
+}
+
+machine clear(
+    pixels: @mutable [u32],
+    depths: @mutable [f32]
+)
+    requires pixels.length == 64, depths.length == 64
+    terminates?
+{
+    transition {
+        _ -> next(pixels, depths, 0)
+    }
+    machine next(
+        pixels: @mutable [u32],
+        depths: @mutable [f32],
+        index: u64
+    )
+        requires pixels.length == 64, depths.length == 64
+        terminates?
+    {
+        transition index < 64 {
+            true -> reset(pixels, depths, index),
+            _ -> {}
+        }
+    }
+    machine reset(
+        pixels: @mutable [u32],
+        depths: @mutable [f32],
+        index: u64
+    )
+        requires pixels.length == 64, depths.length == 64, index < 64
+        terminates?
+    {
+        pixels[index] = 0;
+        depths[index] = 1.0;
+        transition {
+            _ -> next(pixels, depths, index + 1)
+        }
+    }
+}
+
+machine render(
+    first: @|raster|::Triangle,
+    second: @|raster|::Triangle
+) -> bool
+    terminates?
+{
+    mutable pixels: [u32; 64];
+    mutable depths: [f32; 64];
+    clear(@mutable pixels[..], @mutable depths[..]);
+    |raster|::draw(first, @mutable pixels[..], @mutable depths[..]);
+    |raster|::draw(second, @mutable pixels[..], @mutable depths[..]);
+    verify(@pixels[..], @depths[..])
+}
+
+machine entry_start()
+    terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    let blue: |raster|::Triangle = |raster|::Triangle {
+        left: |transform|::project(-3.0, -3.0, 4.0, -0.6, 0.0),
+        right: |transform|::project(6.0, -6.0, 0.0, 0.6, 0.0),
+        top: |transform|::project(-1.0, 3.0, 4.0, 0.0, 0.6),
+        channel: 1
+    };
+    let red: |raster|::Triangle = |raster|::Triangle {
+        left: |transform|::project(-3.75, -2.5, 3.0, -0.6, 0.0),
+        right: |transform|::project(3.75, -2.5, 3.0, 0.6, 0.0),
+        top: |transform|::project(1.25, 3.75, 3.0, 0.0, 0.6),
+        channel: 65536
+    };
+    let forward: bool = render(@blue, @red);
+    let reverse: bool = render(@red, @blue);
+    transition forward && reverse {
+        true -> success(),
+        _ -> mismatch()
+    }
+    machine success()
+        terminates?
+    {
+        |console|::Console::write_line("8x8 Blinn-Phong raster: all color and depth samples match in both draw orders");
+        |process_exit|::ProcessExit::exit_process(0);
+    }
+    machine mismatch()
+        terminates?
+    {
+        |console|::Console::write_line("Raster mismatch");
+        |process_exit|::ProcessExit::exit_process(1);
+    }
+}

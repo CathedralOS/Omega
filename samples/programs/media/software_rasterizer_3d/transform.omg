@@ -1,0 +1,114 @@
+// Row-major matrices multiply column vectors. The scene stays inside
+// the frustum, with a 90 degree field of view and near/far distances 1 and 5.
+data Vector [copy] {
+    horizontal: f32;
+    vertical: f32;
+    depth: f32;
+    weight: f32;
+}
+
+public data Vertex [copy] {
+    column: f32;
+    row: f32;
+    depth: f32;
+    reciprocal: f32;
+    normal_right: f32;
+    normal_up: f32;
+    normal_front: f32;
+}
+
+machine transform(
+    matrix: @[f32; 16],
+    point: Vector
+) -> Vector {
+    Vector {
+        horizontal: matrix[0] * point.horizontal + matrix[1] * point.vertical + matrix[2] * point.depth + matrix[3] * point.weight,
+        vertical: matrix[4] * point.horizontal + matrix[5] * point.vertical + matrix[6] * point.depth + matrix[7] * point.weight,
+        depth: matrix[8] * point.horizontal + matrix[9] * point.vertical + matrix[10] * point.depth + matrix[11] * point.weight,
+        weight: matrix[12] * point.horizontal + matrix[13] * point.vertical + matrix[14] * point.depth + matrix[15] * point.weight
+    }
+}
+
+// Uniform model scaling preserves normal directions. The camera looks
+// along negative Z from (0, 0, 4). Framebuffer row zero is the bottom.
+public machine project(
+    horizontal: f32,
+    vertical: f32,
+    depth: f32,
+    normal_right: f32,
+    normal_up: f32
+) -> Vertex {
+    let model: [f32; 16] = [
+        0.5,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.5,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.5,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+    ];
+    let view: [f32; 16] = [
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        -4.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+    ];
+    let projection: [f32; 16] = [
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.25,
+        -1.25,
+        0.0,
+        0.0,
+        -1.0,
+        0.0
+    ];
+    let point: Vector = Vector {
+        horizontal: horizontal,
+        vertical: vertical,
+        depth: depth,
+        weight: 1.0
+    };
+    let world: Vector = transform(@model, point);
+    let eye: Vector = transform(@view, world);
+    let clip: Vector = transform(@projection, eye);
+    let reciprocal: f32 = 1.0f32 / clip.weight;
+    Vertex {
+        column: 4.0f32 + 4.0f32 * clip.horizontal * reciprocal,
+        row: 4.0f32 + 4.0f32 * clip.vertical * reciprocal,
+        depth: clip.depth * reciprocal,
+        reciprocal: reciprocal,
+        normal_right: normal_right,
+        normal_up: normal_up,
+        normal_front: 0.8
+    }
+}
