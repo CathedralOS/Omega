@@ -297,3 +297,151 @@ public machine test_wired_all_membership_presentations_entrypoints()
     expect(hit.unique && hit.domain_index == 1u64);
     expect(!miss.unique);
 }
+
+machine write_parent_req_if_needed(
+    reqs: @mutable [u32],
+    level: u64,
+    level_u32: u32
+)
+    requires level <= reqs.length
+    requires level_u32 <= 80u32
+{
+    transition level > 0u64 && level_u32 > 0u32 {
+        true -> {
+            reqs[level - 1u64] = 1000u32 + (level_u32 - 1u32);
+        },
+        false -> {}
+    }
+}
+
+machine populate_deep_presentation_chain_step(
+    domains: @mutable [|mp|::DomainDeclRow],
+    reqs: @mutable [u32],
+    level: u64,
+    level_u32: u32,
+    chain_depth: u64
+)
+    requires level <= chain_depth
+    requires chain_depth <= 80u64
+    requires level_u32 <= 80u32
+    requires domains.length >= 160u64
+    requires reqs.length >= 80u64
+    terminates by chain_depth - level
+{
+    transition level == chain_depth {
+        true -> {},
+        false -> {
+            let semantic_id: u32 = 1000u32 + level_u32;
+            let has_parent: bool = level > 0u64 && level_u32 > 0u32;
+            let parent_req_len: u64 = match has_parent {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let parent_req_start: u64 = match has_parent {
+                true -> level - 1u64,
+                false -> 0u64
+            };
+            write_parent_req_if_needed(reqs, level, level_u32);
+            // Source carrier (1) occupies [0..80), destination carrier (2) occupies [80..160).
+            domains[level] = |mp|::DomainDeclRow {
+                domain_id: 1u32 + level_u32,
+                semantic_domain_id: semantic_id,
+                carrier_type_id: 1u32,
+                theory_digest: 500u64 + level,
+                has_required_memberships: true,
+                req_start: parent_req_start,
+                req_len: parent_req_len
+            };
+            domains[80u64 + level] = |mp|::DomainDeclRow {
+                domain_id: 1001u32 + level_u32,
+                semantic_domain_id: semantic_id,
+                carrier_type_id: 2u32,
+                theory_digest: 500u64 + level,
+                has_required_memberships: true,
+                req_start: parent_req_start,
+                req_len: parent_req_len
+            };
+            transition level_u32 < 80u32 {
+                true -> populate_deep_presentation_chain_step(domains, reqs, level + 1u64, level_u32 + 1u32, chain_depth),
+                false -> {}
+            }
+        }
+    }
+}
+
+machine dirty_marks_step(
+    marks: @mutable [u8],
+    mark_cursor: u64
+)
+    requires mark_cursor <= marks.length
+    terminates by marks.length - mark_cursor
+{
+    transition mark_cursor == marks.length {
+        true -> {},
+        false -> {
+            marks[mark_cursor] = 2u8;
+            dirty_marks_step(marks, mark_cursor + 1u64)
+        }
+    }
+}
+
+public machine membership_presentation_unbounded_scratch_past_64_test()
+    satisfies PsiSemanticsMembershipPresentationsTests::run
+    crashes? Trap
+{
+    mutable domains: [|mp|::DomainDeclRow; 160];
+    mutable reqs: [u32; 80];
+    populate_deep_presentation_chain_step(@mutable domains[..], @mutable reqs[..], 0u64, 0u32, 80u64);
+
+    // Pre-dirty marks with stale complete/active markers to verify scratch clearing on entry.
+    mutable pending: [|mp|::TheoryFrame; 160];
+    mutable marks: [u8; 160];
+    dirty_marks_step(@mutable marks[..], 0u64);
+
+    // 80-deep parent chain (160 total domains) exceeds the legacy 64-entry fixed arrays.
+    expect(!|ep|::same_presented_theory(@domains[..], 160u64, @reqs[..], 79u64, 159u64));
+    expect(|ep|::same_presented_theory_with_scratch(@domains[..], 160u64, @reqs[..], 79u64, 159u64, @mutable pending[..], @mutable marks[..]));
+
+    // Reuse the same dirty scratch buffers for full carrier presentation past 64 domains.
+    let presented: |mp|::PresentDomainResult = |ep|::present_domain_for_carrier_with_scratch(
+        @domains[..],
+        160u64,
+        @reqs[..],
+        80u32,
+        2u32,
+        true,
+        @mutable pending[..],
+        @mutable marks[..]
+    );
+    expect(presented.status == |mp|::MP_OK && presented.domain_id == 1080u32);
+
+    // Undersized marks or pending scratch fails closed cleanly.
+    mutable small_marks: [u8; 159];
+    mutable empty_pending: [|mp|::TheoryFrame; 0];
+    mutable shallow_pending: [|mp|::TheoryFrame; 40];
+    expect(!|ep|::same_presented_theory_with_scratch(@domains[..], 160u64, @reqs[..], 79u64, 159u64, @mutable pending[..], @mutable small_marks[..]));
+    expect(!|ep|::same_presented_theory_with_scratch(@domains[..], 160u64, @reqs[..], 79u64, 159u64, @mutable empty_pending[..], @mutable marks[..]));
+    expect(!|ep|::same_presented_theory_with_scratch(@domains[..], 160u64, @reqs[..], 79u64, 159u64, @mutable shallow_pending[..], @mutable marks[..]));
+
+    // Introducing a cycle across the full 80-node chain is rejected via O(1) active mark.
+    reqs[79u64] = 1079u32;
+    domains[0u64] = |mp|::DomainDeclRow {
+        domain_id: 1u32,
+        semantic_domain_id: 1000u32,
+        carrier_type_id: 1u32,
+        theory_digest: 500u64,
+        has_required_memberships: true,
+        req_start: 79u64,
+        req_len: 1u64
+    };
+    domains[80u64] = |mp|::DomainDeclRow {
+        domain_id: 1001u32,
+        semantic_domain_id: 1000u32,
+        carrier_type_id: 2u32,
+        theory_digest: 500u64,
+        has_required_memberships: true,
+        req_start: 79u64,
+        req_len: 1u64
+    };
+    expect(!|ep|::same_presented_theory_with_scratch(@domains[..], 160u64, @reqs[..], 79u64, 159u64, @mutable pending[..], @mutable marks[..]));
+}
