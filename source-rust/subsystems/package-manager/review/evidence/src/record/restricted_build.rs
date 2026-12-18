@@ -46,11 +46,51 @@ pub(crate) struct PackagePolicyEvaluationSponsorLimits {
     pub(crate) maximum_result_text_bytes: u64,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PackagePolicyRequiredOutputs {
+    bytes: Vec<u8>,
+    /// Cumulative end offset in `bytes` for each required output path.
+    ends: Vec<usize>,
+}
+
+impl PackagePolicyRequiredOutputs {
+    pub(crate) fn from_slices<Item: AsRef<[u8]>>(paths: impl IntoIterator<Item = Item>) -> Self {
+        let iterator = paths.into_iter();
+        let (lower_bound, _) = iterator.size_hint();
+        let mut pool = Self {
+            bytes: Vec::new(),
+            ends: Vec::with_capacity(lower_bound),
+        };
+        for path in iterator {
+            pool.bytes.extend_from_slice(path.as_ref());
+            pool.ends.push(pool.bytes.len());
+        }
+        pool
+    }
+
+    #[cfg(any(test, feature = "full-policy-recovery"))]
+    pub(crate) const fn from_parts(bytes: Vec<u8>, ends: Vec<usize>) -> Self {
+        Self { bytes, ends }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    pub(crate) fn get(&self, index: usize) -> &[u8] {
+        let end = self.ends[index];
+        let start = index
+            .checked_sub(1)
+            .map_or(0, |previous_index| self.ends[previous_index]);
+        &self.bytes[start..end]
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackagePolicyRestrictedBuildBounds {
     pub(crate) filesystem_sponsor_limits: Option<PackagePolicyFilesystemSponsorLimits>,
     pub(crate) evaluation_sponsor_limits: Option<PackagePolicyEvaluationSponsorLimits>,
-    pub(crate) required_outputs: Vec<Vec<u8>>, // Declared sealed outputs required in staged-output tree.
+    pub(crate) required_outputs: PackagePolicyRequiredOutputs, // Declared sealed outputs required in staged-output tree.
     pub(crate) artifact_only: bool, // True when activation publishes retained outputs only.
 }
 
@@ -121,7 +161,7 @@ impl From<&RestrictedBuildBounds> for PackagePolicyRestrictedBuildBounds {
                     maximum_result_text_bytes: limits.maximum_result_text_bytes(),
                 }
             }),
-            required_outputs: bounds.required_outputs().to_vec(),
+            required_outputs: PackagePolicyRequiredOutputs::from_slices(bounds.required_outputs()),
             artifact_only: bounds.artifact_only(),
         }
     }

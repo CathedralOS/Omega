@@ -340,7 +340,16 @@ pub(in crate::encoding::recovery) fn bounds(
                 maximum_result_text_bytes: reader.u64()?,
             })
         })?,
-        required_outputs: reader.sequence(REQUIRED_OUTPUT_MINIMUM_BYTES, Reader::bytes)?,
+        required_outputs: {
+            let (count, mut ends) =
+                reader.sequence_buffer::<usize>(REQUIRED_OUTPUT_MINIMUM_BYTES)?;
+            let mut bytes = Vec::new();
+            for _ in 0..count {
+                reader.bytes_into(&mut bytes)?;
+                ends.push(bytes.len());
+            }
+            crate::record::PackagePolicyRequiredOutputs::from_parts(bytes, ends)
+        },
         artifact_only: reader.boolean()?,
     })
 }

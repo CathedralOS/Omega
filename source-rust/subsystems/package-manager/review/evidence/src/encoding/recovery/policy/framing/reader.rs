@@ -128,6 +128,22 @@ impl<'a> Reader<'a> {
         Ok(owned)
     }
 
+    pub(in crate::encoding::recovery) fn bytes_into(
+        &mut self,
+        destination: &mut Vec<u8>,
+    ) -> Result<(), Error> {
+        let bytes = self.take_field()?;
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        self.allocate(bytes.len())?;
+        destination
+            .try_reserve(bytes.len())
+            .map_err(|_| Error::AllocationFailed)?;
+        destination.extend_from_slice(bytes);
+        Ok(())
+    }
+
     pub(in crate::encoding::recovery) fn str_slice(&mut self) -> Result<&'a str, Error> {
         let bytes = self.take_field()?;
         std::str::from_utf8(bytes).map_err(|_| Error::InvalidUtf8)

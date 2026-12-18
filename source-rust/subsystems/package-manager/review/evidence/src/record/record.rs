@@ -131,6 +131,8 @@ pub(crate) use representation::{
     PackageReviewBoundaryCallingPolicy, PackageReviewBoundaryShapeClass,
     PackageReviewMachineRegister,
 };
+#[cfg(any(test, feature = "full-policy-recovery"))]
+pub(crate) use restricted_build::PackagePolicyRequiredOutputs;
 pub use restricted_build::PackagePolicyRestrictedBuildRequest;
 pub(crate) use restricted_build::{
     PackagePolicyEvaluationSponsorLimits, PackagePolicyFilesystemSponsorLimits,
