@@ -168,3 +168,93 @@ public machine test_unsafe_service_identities_last_wins_and_lookup()
     let missing: |accepted|::UnsafeServiceLookup = |accepted|::lookup_unsafe_service_atom(@identities[..], unique_count, 250u64);
     assert_true(!missing.found);
 }
+
+public machine test_unsafe_service_identities_with_scratch_and_checked_origins()
+    satisfies Stage07AcceptedProductionTests::run
+    crashes? Trap
+{
+    // Unsorted rows with multiple duplicate digests verify O(N log N) stable index-heapsort last-wins semantics.
+    mutable identities: [|accepted|::UnsafeServiceIdentityRow; 8];
+    identities[0u64] = |accepted|::UnsafeServiceIdentityRow { identity_digest: 500u64, atom_kind: 1u64 };
+    identities[1u64] = |accepted|::UnsafeServiceIdentityRow { identity_digest: 200u64, atom_kind: 2u64 };
+    identities[2u64] = |accepted|::UnsafeServiceIdentityRow { identity_digest: 500u64, atom_kind: 3u64 };
+    identities[3u64] = |accepted|::UnsafeServiceIdentityRow { identity_digest: 100u64, atom_kind: 4u64 };
+    identities[4u64] = |accepted|::UnsafeServiceIdentityRow { identity_digest: 200u64, atom_kind: 7u64 };
+    identities[5u64] = |accepted|::UnsafeServiceIdentityRow { identity_digest: 500u64, atom_kind: 9u64 };
+    identities[6u64] = |accepted|::UnsafeServiceIdentityRow { identity_digest: 400u64, atom_kind: 8u64 };
+    identities[7u64] = |accepted|::UnsafeServiceIdentityRow { identity_digest: 100u64, atom_kind: 6u64 };
+
+    mutable small_order: [u64; 4];
+    mutable copy_scratch: [|accepted|::UnsafeServiceIdentityRow; 8];
+    let fail_order: |accepted|::CanonicalizeUnsafeIdentitiesResult = |accepted|::canonicalize_unsafe_service_identities_with_scratch(
+        @mutable identities[..],
+        8u64,
+        @mutable small_order[..],
+        @mutable copy_scratch[..]
+    );
+    assert_true(!fail_order.ok && fail_order.count == 0u64);
+
+    mutable order_scratch: [u64; 8];
+    mutable small_copy: [|accepted|::UnsafeServiceIdentityRow; 4];
+    let fail_copy: |accepted|::CanonicalizeUnsafeIdentitiesResult = |accepted|::canonicalize_unsafe_service_identities_with_scratch(
+        @mutable identities[..],
+        8u64,
+        @mutable order_scratch[..],
+        @mutable small_copy[..]
+    );
+    assert_true(!fail_copy.ok && fail_copy.count == 0u64);
+
+    let res: |accepted|::CanonicalizeUnsafeIdentitiesResult = |accepted|::canonicalize_unsafe_service_identities_with_scratch(
+        @mutable identities[..],
+        8u64,
+        @mutable order_scratch[..],
+        @mutable copy_scratch[..]
+    );
+    assert_true(res.ok && res.count == 4u64);
+    assert_true(identities[0u64].identity_digest == 100u64 && identities[0u64].atom_kind == 6u64);
+    assert_true(identities[1u64].identity_digest == 200u64 && identities[1u64].atom_kind == 7u64);
+    assert_true(identities[2u64].identity_digest == 400u64 && identities[2u64].atom_kind == 8u64);
+    assert_true(identities[3u64].identity_digest == 500u64 && identities[3u64].atom_kind == 9u64);
+
+    // Already-sorted fast-path still runs last-wins dedup cleanly.
+    let res_sorted: |accepted|::CanonicalizeUnsafeIdentitiesResult = |accepted|::canonicalize_unsafe_service_identities_with_scratch(
+        @mutable identities[..],
+        res.count,
+        @mutable order_scratch[..],
+        @mutable copy_scratch[..]
+    );
+    assert_true(res_sorted.ok && res_sorted.count == 4u64);
+
+    // Fail-closed entry-origin collection rejects undersized output slices instead of silently dropping duplicates.
+    mutable all_origins: [|accepted|::StaticReachOriginRow; 4];
+    all_origins[0u64] = |accepted|::StaticReachOriginRow {
+        owner_machine: 10u64,
+        requirement_machine: 30u64,
+        parameter_index: 2u64
+    };
+    all_origins[1u64] = |accepted|::StaticReachOriginRow {
+        owner_machine: 99u64,
+        requirement_machine: 20u64,
+        parameter_index: 7u64
+    };
+    all_origins[2u64] = |accepted|::StaticReachOriginRow {
+        owner_machine: 10u64,
+        requirement_machine: 20u64,
+        parameter_index: 1u64
+    };
+    all_origins[3u64] = |accepted|::StaticReachOriginRow {
+        owner_machine: 10u64,
+        requirement_machine: 30u64,
+        parameter_index: 3u64
+    };
+
+    mutable tiny_out: [|accepted|::StaticReachOriginRow; 2];
+    let overflowed: |accepted|::CollectEntryOriginsResult = |accepted|::collect_and_sort_entry_origins_checked(@all_origins[..], 4u64, 10u64, @mutable tiny_out[..]);
+    assert_true(!overflowed.ok && overflowed.count == 0u64);
+
+    mutable exact_out: [|accepted|::StaticReachOriginRow; 3];
+    let exact: |accepted|::CollectEntryOriginsResult = |accepted|::collect_and_sort_entry_origins_checked(@all_origins[..], 4u64, 10u64, @mutable exact_out[..]);
+    assert_true(exact.ok && exact.count == 3u64);
+    assert_true(|accepted|::find_unique_entry_origin(@exact_out[..], exact.count, 20u64).status_code == 0u64);
+    assert_true(|accepted|::find_unique_entry_origin(@exact_out[..], exact.count, 30u64).status_code == 2u64);
+}
