@@ -7,7 +7,7 @@ use {callable_solver}/callable_solver.omg;
 use {package_field_paths}/package_field_paths.omg;
 use {package_witnesses}/package_witnesses.omg;
 use {membership_contracts}/membership_contracts.omg;
-use {psi_closed_predicates}/budget.omg as predicate_budget;
+use {psi_closed_predicates}/evaluators/budget.omg as predicate_budget;
 
 public const REFUSAL_NONE: u32 = 0u32;
 

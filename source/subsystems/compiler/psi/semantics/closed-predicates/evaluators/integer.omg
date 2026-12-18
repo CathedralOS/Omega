@@ -4,7 +4,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/closed-predicates/integer.rs` 1:1.
 
 use {omega_bignum}/bignum.omg as bn;
-use budget.omg as bud;
+use evaluators/budget.omg as bud;
 
 public const MAXIMUM_TERM_NODES: u64 = 8192u64;
 public const MAXIMUM_TERM_DEPTH: u64 = 128u64;

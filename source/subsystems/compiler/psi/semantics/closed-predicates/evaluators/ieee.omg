@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/closed-predicates/ieee.rs` 1:1.
 
 use {omega_bignum}/bignum.omg as bn;
-use budget.omg as bud;
+use evaluators/budget.omg as bud;
 
 public const TRI_UNKNOWN: u8 = 0u8;
 public const TRI_FALSE: u8 = 1u8;

@@ -75,7 +75,7 @@ use {private_cells_storage_and_dispatch}/private_cells_storage_and_dispatch.omg 
 use {private_cells_storage_location}/private_cells_storage_location.omg as sem_p1_074;
 use {private_parameters}/private_parameters.omg as sem_p1_075;
 use {program_launcher}/program_launcher.omg as sem_p1_076;
-use {psi_closed_predicates}/budget.omg as sem_p1_077;
+use {psi_closed_predicates}/evaluators/budget.omg as sem_p1_077;
 use {psi_descriptor_dataflow_analysis}/storage_and_results.omg as sem_p1_078;
 use {psi_descriptor_dataflow_case_flow}/flat_result_cases_and_equivalents.omg as sem_p1_079;
 use {psi_descriptor_dataflow_case_flow_core}/case_set_and_survival.omg as sem_p1_080;

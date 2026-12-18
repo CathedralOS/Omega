@@ -1,13 +1,20 @@
-// Evaluate published predicates over concrete operands under the same resource
+// Entry point for closed-predicate evaluation (`psi_closed_predicates`).
+//
+// Evaluates published predicates over concrete operands under the same resource
 // limits during compilation and interpretation. A deciding child ends guard
 // evaluation, even when another operand is unknown.
 // Uses an explicit iterative frame stack (zero host recursion).
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/closed-predicates/closed_predicates.rs` 1:1.
+//
+// Directory map:
+// - `evaluators/`: resource budgets (`budget.omg`), exact integer evaluation (`integer.omg`),
+//   and IEEE float evaluation (`ieee.omg`).
+// - `closed_predicates.omg`: top-level predicate/guard evaluator and unified package entrypoints.
 
 use {omega_bignum}/bignum.omg as bn;
-use budget.omg as bud;
-use integer.omg as int_eval;
-use ieee.omg;
+use evaluators/budget.omg as bud;
+use evaluators/ieee.omg;
+use evaluators/integer.omg as int_eval;
 
 const PFRAME_CONNECTIVE: u8 = 0u8;
 const PFRAME_IMP_PREMISE: u8 = 1u8;
@@ -500,4 +507,27 @@ public machine closed_guard(
         };
         WalkStep { mode: WALK_DELIVER, fp: top_index, next_id: 0u32, res: out }
     }
+}
+
+public machine closed_predicates_admits_literal_bits(
+    bits: u64
+) -> bool {
+    |bud|::admits_literal_bits(bits)
+}
+
+public machine closed_predicates_guard_ok(
+    truth: u8
+) -> GuardResult {
+    guard_ok(truth)
+}
+
+public machine closed_predicates_tri_from_bool(
+    v: bool
+) -> u8 {
+    |ieee|::tri_from_bool(v)
+}
+
+public machine closed_predicates_evaluator_new(
+) -> |int_eval|::ClosedIntegerEvaluator {
+    |int_eval|::evaluator_new()
 }

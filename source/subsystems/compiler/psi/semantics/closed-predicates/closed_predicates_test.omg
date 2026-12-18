@@ -2,11 +2,10 @@
 // `source-rust/subsystems/compiler/psi/semantics/closed-predicates/` tests 1:1.
 
 use {omega_bignum}/bignum.omg as bn;
-use budget.omg as bud;
-use integer.omg as int_eval;
-use ieee.omg;
+use evaluators/budget.omg as bud;
+use evaluators/integer.omg as int_eval;
+use evaluators/ieee.omg;
 use closed_predicates.omg as cp;
-use closed_predicates_entrypoints.omg as ep;
 
 public data ClosedTestBufs {
     val_stack: [|bn|::BigInt; 136];
@@ -841,14 +840,14 @@ public machine test_wired_closed_predicates_entrypoints(
     satisfies ClosedPredicatesTests::run
     crashes? Trap
 {
-    require_true(|ep|::closed_predicates_admits_literal_bits(64u64));
-    require_true(!|ep|::closed_predicates_admits_literal_bits(1000000u64));
+    require_true(|cp|::closed_predicates_admits_literal_bits(64u64));
+    require_true(!|cp|::closed_predicates_admits_literal_bits(1000000u64));
 
-    let g: |cp|::GuardResult = |ep|::closed_predicates_guard_ok(|ep|::closed_predicates_tri_from_bool(true));
-    require_true(g.status == |int_eval|::EVAL_OK && g.truth == |ep|::closed_predicates_tri_from_bool(true));
-    require_true(|ep|::closed_predicates_tri_from_bool(true) != |ep|::closed_predicates_tri_from_bool(false));
+    let g: |cp|::GuardResult = |cp|::closed_predicates_guard_ok(|cp|::closed_predicates_tri_from_bool(true));
+    require_true(g.status == |int_eval|::EVAL_OK && g.truth == |cp|::closed_predicates_tri_from_bool(true));
+    require_true(|cp|::closed_predicates_tri_from_bool(true) != |cp|::closed_predicates_tri_from_bool(false));
 
-    let eval: |int_eval|::ClosedIntegerEvaluator = |ep|::closed_predicates_evaluator_new();
+    let eval: |int_eval|::ClosedIntegerEvaluator = |cp|::closed_predicates_evaluator_new();
     require_true(eval.limb_work == 0u64);
     let _bufs_used: u64 = bufs.val_stack.length;
 }
