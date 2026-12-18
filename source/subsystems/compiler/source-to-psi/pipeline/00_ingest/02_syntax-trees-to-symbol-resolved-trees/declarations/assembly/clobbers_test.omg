@@ -369,3 +369,261 @@ public machine test_wired_all_assembly_entrypoints(
     require_true(mv_bad == mv_bad && mv_zero == mv_zero);
     require_true(|ae|::asm_intersect_target(0u8, 0u8) == 0u8);
 }
+
+machine fill_reg_pool_loop(
+    pool: @mutable [u8],
+    idx: u64,
+    count: u64
+)
+    requires pool.length == 320u64 && count <= 80u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            let base: u64 = idx * 4u64;
+            let tens: u8 = (idx / 10u64) as u8;
+            let ones: u8 = (idx % 10u64) as u8;
+            pool[base] = 114u8;
+            pool[base + 1u64] = 48u8;
+            pool[base + 2u64] = 48u8 + tens;
+            pool[base + 3u64] = 48u8 + ones;
+            fill_reg_pool_loop(pool, idx + 1u64, count)
+        },
+        false -> {}
+    }
+}
+
+machine insert_reverse_regs_loop(
+    regs: @mutable [|cs|::RegSlice],
+    pool: @[u8],
+    len: u64,
+    remaining: u64
+) -> u64
+    requires len <= regs.length && remaining <= 80u64
+    ensures result <= regs.length
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let reg_idx: u64 = remaining - 1u64;
+            let reg: |cs|::RegSlice = |cs|::RegSlice { start: (reg_idx * 4u64) as u32, len: 4u32 };
+            let res: |cs|::ClobberInsertResult = |ae|::asm_clobber_insert_slice(regs, len, pool, reg);
+            match res.inserted && !res.full {
+                true -> insert_reverse_regs_loop(regs, pool, res.new_len, remaining - 1u64),
+                false -> 0u64
+            }
+        },
+        false -> len
+    }
+}
+
+machine insert_ascending_regs_loop(
+    regs: @mutable [|cs|::RegSlice],
+    pool: @[u8],
+    len: u64,
+    reg_idx: u64,
+    end_idx: u64
+) -> u64
+    requires len <= regs.length && reg_idx <= end_idx && end_idx <= 80u64
+    ensures result <= regs.length
+    terminates by end_idx - reg_idx
+{
+    transition reg_idx < end_idx {
+        true -> {
+            let reg: |cs|::RegSlice = |cs|::RegSlice { start: (reg_idx * 4u64) as u32, len: 4u32 };
+            let res: |cs|::ClobberInsertResult = |ae|::asm_clobber_insert_slice(regs, len, pool, reg);
+            match res.inserted && !res.full {
+                true -> insert_ascending_regs_loop(regs, pool, res.new_len, reg_idx + 1u64, end_idx),
+                false -> 0u64
+            }
+        },
+        false -> len
+    }
+}
+
+machine verify_merged_regs_loop(
+    merged: @[|cs|::RegSlice],
+    idx: u64,
+    count: u64
+) -> bool
+    requires count <= merged.length && count <= 80u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            let expected_start: u32 = (idx * 4u64) as u32;
+            match merged[idx].start == expected_start && merged[idx].len == 4u32 {
+                true -> verify_merged_regs_loop(merged, idx + 1u64, count),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine fill_dirty_u64_slots(
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        true -> {
+            slots[idx] = 7777u64 + ((idx % 17u64) * 13u64);
+            fill_dirty_u64_slots(slots, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine build_cfg_blocks_loop(
+    blocks: @mutable [|cf|::AsmBlockSummary],
+    idx: u64
+)
+    requires
+    blocks.length == 120u64 && idx <= 120u64
+    terminates by 120u64 - idx
+{
+    transition idx < 120u64 {
+        true -> {
+            let local_id: u32 = (100u64 + (idx % 60u64)) as u32;
+            let parent: u32 = match idx < 60u64 {
+                true -> |cf|::ASM_PARENT_NONE,
+                false -> 0u32
+            };
+            let exit_kind: u8 = match (idx % 2u64) == 0u64 {
+                true -> |cf|::ASM_EXIT_JUMP,
+                false -> |cf|::ASM_EXIT_ZERO_FLAG
+            };
+            let target_id: u32 = (100u64 + ((idx + 37u64) % 60u64)) as u32;
+            blocks[idx] = |cf|::AsmBlockSummary {
+                label_id: local_id,
+                parent_index: parent,
+                exit_kind: exit_kind,
+                jump_target_label_id: target_id,
+                has_no_local_post_state: false,
+                has_ensures: false
+            };
+            build_cfg_blocks_loop(blocks, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_unbounded_clobber_slices_and_indexed_block_validation(
+    bufs: @mutable Stage02AssemblyBufs
+)
+    satisfies Stage02AssemblyTests::run
+    crashes? Trap
+{
+    |cs|::clobber_reset(@mutable bufs.block_a);
+
+    // 1. Unbounded clobber slices: 80 distinct registers (> ASM_MAX_CLOBBERS = 64).
+    mutable pool: [u8; 320] = zero_value::<[u8; 320]>();
+    fill_reg_pool_loop(@mutable pool[..], 0u64, 80u64);
+
+    mutable lhs: [|cs|::RegSlice; 48] = zero_value::<[|cs|::RegSlice; 48]>();
+    mutable rhs: [|cs|::RegSlice; 48] = zero_value::<[|cs|::RegSlice; 48]>();
+    let lhs_len: u64 = insert_reverse_regs_loop(@mutable lhs[..], @pool[..], 0u64, 48u64);
+    let rhs_len: u64 = insert_ascending_regs_loop(@mutable rhs[..], @pool[..], 0u64, 32u64, 80u64);
+    require_true(lhs_len == 48u64 && rhs_len == 48u64);
+
+    // Duplicate insert into full slice reports !inserted and !full; new distinct insert fails closed with full.
+    let dup_full: |cs|::ClobberInsertResult = |ae|::asm_clobber_insert_slice(@mutable lhs[..], lhs_len, @pool[..], |cs|::RegSlice { start: 0u32, len: 4u32 });
+    let cap_full: |cs|::ClobberInsertResult = |ae|::asm_clobber_insert_slice(@mutable lhs[..], lhs_len, @pool[..], |cs|::RegSlice { start: 316u32, len: 4u32 });
+    require_true(!dup_full.inserted && !dup_full.full && dup_full.new_len == 48u64);
+    require_true(!cap_full.inserted && cap_full.full && cap_full.new_len == 48u64);
+
+    // O(A + B) sorted merge of 48 + 48 registers with 16 overlaps yields 80 sorted unique registers.
+    mutable merged: [|cs|::RegSlice; 80] = zero_value::<[|cs|::RegSlice; 80]>();
+    let merged_res: |cs|::ClobberUnionResult = |ae|::asm_clobber_union_slices(@mutable merged[..], @lhs[..], lhs_len, @rhs[..], rhs_len, @pool[..]);
+    require_true(merged_res.ok && merged_res.len == 80u64 && verify_merged_regs_loop(@merged[..], 0u64, 80u64));
+
+    // Fail-closed negative twins for union slices: undersized output and out-of-bounds length.
+    mutable short_out: [|cs|::RegSlice; 79] = zero_value::<[|cs|::RegSlice; 79]>();
+    let short_res: |cs|::ClobberUnionResult = |ae|::asm_clobber_union_slices(@mutable short_out[..], @lhs[..], lhs_len, @rhs[..], rhs_len, @pool[..]);
+    let bad_len_res: |cs|::ClobberUnionResult = |ae|::asm_clobber_union_slices(@mutable merged[..], @lhs[..], 49u64, @rhs[..], rhs_len, @pool[..]);
+    require_true(!short_res.ok && short_res.len == 79u64 && !bad_len_res.ok && bad_len_res.len == 0u64);
+
+    // 2. O(B) indexed block label/jump validator parity with dirty prime & 100%-load tables.
+    mutable blocks: [|cf|::AsmBlockSummary; 120] = zero_value::<[|cf|::AsmBlockSummary; 120]>();
+    build_cfg_blocks_loop(@mutable blocks[..], 0u64);
+
+    mutable prime_labels: [u64; 127] = zero_value::<[u64; 127]>();
+    mutable prime_pairs: [u64; 127] = zero_value::<[u64; 127]>();
+    mutable exact_labels: [u64; 60] = zero_value::<[u64; 60]>();
+    mutable exact_pairs: [u64; 120] = zero_value::<[u64; 120]>();
+
+    fill_dirty_u64_slots(@mutable prime_labels[..], 0u64);
+    fill_dirty_u64_slots(@mutable prime_pairs[..], 0u64);
+    fill_dirty_u64_slots(@mutable exact_labels[..], 0u64);
+    fill_dirty_u64_slots(@mutable exact_pairs[..], 0u64);
+
+    let ref_ok: u8 = |cf|::validate_asm_block_labels_and_jumps(@blocks[..]);
+    let idx_ok_prime: |cf|::AsmBlockValidationIndexedResult = |ae|::asm_validate_block_labels_and_jumps_indexed(
+        @blocks[..],
+        @mutable prime_labels[..],
+        @mutable prime_pairs[..]
+    );
+    let idx_ok_exact: |cf|::AsmBlockValidationIndexedResult = |ae|::asm_validate_block_labels_and_jumps_indexed(
+        @blocks[..],
+        @mutable exact_labels[..],
+        @mutable exact_pairs[..]
+    );
+    require_true(ref_ok == |cf|::ASM_CFG_OK && idx_ok_prime.served && idx_ok_prime.status == ref_ok && idx_ok_exact.served && idx_ok_exact.status == ref_ok);
+
+    // Undeclared jump target at block 119.
+    blocks[119u64].jump_target_label_id = 999u32;
+    fill_dirty_u64_slots(@mutable exact_labels[..], 0u64);
+    fill_dirty_u64_slots(@mutable exact_pairs[..], 0u64);
+    let ref_jump: u8 = |cf|::validate_asm_block_labels_and_jumps(@blocks[..]);
+    let idx_jump: |cf|::AsmBlockValidationIndexedResult = |ae|::asm_validate_block_labels_and_jumps_indexed(
+        @blocks[..],
+        @mutable exact_labels[..],
+        @mutable exact_pairs[..]
+    );
+    require_true(ref_jump == |cf|::ASM_CFG_ERR_UNDECLARED_JUMP_LABEL && idx_jump.served && idx_jump.status == ref_jump);
+
+    // Duplicate sibling label takes precedence over undeclared jump on block 119.
+    blocks[119u64].label_id = 100u32;
+    fill_dirty_u64_slots(@mutable prime_labels[..], 0u64);
+    fill_dirty_u64_slots(@mutable prime_pairs[..], 0u64);
+    let ref_dup: u8 = |cf|::validate_asm_block_labels_and_jumps(@blocks[..]);
+    let idx_dup: |cf|::AsmBlockValidationIndexedResult = |ae|::asm_validate_block_labels_and_jumps_indexed(
+        @blocks[..],
+        @mutable prime_labels[..],
+        @mutable prime_pairs[..]
+    );
+    require_true(ref_dup == |cf|::ASM_CFG_ERR_DUPLICATE_LABEL && idx_dup.served && idx_dup.status == ref_dup);
+
+    // Ensures-without-local-post-state takes precedence over duplicate label on block 119.
+    blocks[119u64].has_no_local_post_state = true;
+    blocks[119u64].has_ensures = true;
+    let ref_ens: u8 = |cf|::validate_asm_block_labels_and_jumps(@blocks[..]);
+    let idx_ens: |cf|::AsmBlockValidationIndexedResult = |ae|::asm_validate_block_labels_and_jumps_indexed(
+        @blocks[..],
+        @mutable prime_labels[..],
+        @mutable prime_pairs[..]
+    );
+    require_true(ref_ens == |cf|::ASM_CFG_ERR_ENSURES_NO_LOCAL_POST_STATE && idx_ens.served && idx_ens.status == ref_ens);
+
+    // Fail-closed negative twins: undersized label_slots (59 < 60), undersized pair_slots (119 < 120), empty scratch.
+    build_cfg_blocks_loop(@mutable blocks[..], 0u64);
+    let short_label_res: |cf|::AsmBlockValidationIndexedResult = |ae|::asm_validate_block_labels_and_jumps_indexed(
+        @blocks[..],
+        @mutable exact_labels[0u64..59u64],
+        @mutable exact_pairs[..]
+    );
+    let short_pair_res: |cf|::AsmBlockValidationIndexedResult = |ae|::asm_validate_block_labels_and_jumps_indexed(
+        @blocks[..],
+        @mutable exact_labels[..],
+        @mutable exact_pairs[0u64..119u64]
+    );
+    let empty_scratch_res: |cf|::AsmBlockValidationIndexedResult = |ae|::asm_validate_block_labels_and_jumps_indexed(
+        @blocks[..],
+        @mutable exact_labels[0u64..0u64],
+        @mutable exact_pairs[..]
+    );
+    require_true(!short_label_res.served && !short_pair_res.served && !empty_scratch_res.served);
+}
