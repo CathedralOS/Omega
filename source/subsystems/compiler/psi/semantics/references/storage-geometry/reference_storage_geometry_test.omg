@@ -426,3 +426,44 @@ public machine test_sum_init_symbolic_and_geometry()
     );
     require_true(g7.status == |rsg|::GEOM_ERR_RECURSIVE);
 }
+
+machine fill_rev_spans_loop(
+    out: @mutable [|rsg|::ByteSpanRow],
+    base: u64,
+    count: u64,
+    idx: u64
+)
+    requires idx <= count && count <= out.length && base <= 10000u64 && count <= 1000u64
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            let rev: u64 = count - 1u64 - idx;
+            let start: u64 = base + rev * 2u64;
+            out[idx] = |rsg|::ByteSpanRow { start: start, end: start + 2u64 };
+            fill_rev_spans_loop(out, base, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_sum_bytes_reverse_ordered_64_spans_heapsort()
+    satisfies ReferenceStorageGeometryTests::run
+    crashes? Trap
+{
+    // 32 reverse-ordered shared spans covering [0, 64) and 32 reverse-ordered case spans covering [64, 128),
+    // plus an empty span at boundary 64 to exercise (start, end) tie-breaking in heapsort.
+    mutable shared: [|rsg|::ByteSpanRow; 32];
+    fill_rev_spans_loop(@mutable shared[..], 0u64, 32u64, 0u64);
+    mutable payload: [|rsg|::ByteSpanRow; 33];
+    fill_rev_spans_loop(@mutable payload[..], 64u64, 32u64, 0u64);
+    payload[32u64] = |rsg|::ByteSpanRow { start: 64u64, end: 64u64 };
+
+    let cases: [|rsg|::CaseSpanSliceRow; 1] = [|rsg|::CaseSpanSliceRow { span_start: 0u64, span_len: 33u64 }];
+    mutable scratch: [|rsg|::ByteSpanRow; 65];
+    require_true(|rsg|::sum_bytes_are_initialized(128u64, @shared[..], @payload[..], @cases[..], @mutable scratch[..]));
+
+    // Introducing a gap (turning [64, 66) into [65, 66)) must fail closed.
+    payload[31u64] = |rsg|::ByteSpanRow { start: 65u64, end: 66u64 };
+    require_true(!|rsg|::sum_bytes_are_initialized(128u64, @shared[..], @payload[..], @cases[..], @mutable scratch[..]));
+}
