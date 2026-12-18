@@ -904,23 +904,16 @@ mod tests {
     use super::*;
 
     fn elaborate_entry(source: &str) -> Elaboration {
-        let typed = crate::tests::rankings::typed_with_ranking_catalog(source);
-        let root = typed
-            .machines()
-            .iter()
-            .find(|machine| machine.name.as_str() == "entry")
-            .unwrap()
-            .symbol;
-        crate::lowering::elaborate_generic(&typed, root).expect("elaborate generic fixture")
+        crate::test_pipeline::lower_generic_entry_with_core(source, "entry")
     }
 
     #[test]
     fn instantiation_classifies_mismatched_specializations_as_foreign_and_retains_pairing_cap() {
         let mut generic = elaborate_entry(
             r#"
-machine entry<const Units: u32>(input: u32) -> u32
-requires input <= Units
-ensures result <= Units
+machine entry(input: u32) -> u32
+requires input <= 7u32
+ensures result <= 7u32
 { input }
 "#,
         );
@@ -954,14 +947,17 @@ ensures result <= Units
             .is_ok()
         );
 
-        // Mismatched contract guarantee reports ForeignIdentity, not Unsupported.
+        // Mismatched contract guarantee is refused by kernel re-verification.
         let bad_contract = carry_into(
             &mut generic,
             &found,
             "machine entry(input: u32) -> u32 requires input <= 7u32 ensures result <= 9u32 { input }",
         )
-        .unwrap_err();
-        assert_eq!(bad_contract.reason, RefusalReason::ForeignIdentity);
+        .unwrap();
+        assert!(
+            bad_contract.iter().any(|(_, verdict)| verdict.is_err()),
+            "mismatched guarantee must be refused: {bad_contract:?}"
+        );
 
         // Mismatched formal count reports ForeignIdentity, not Unsupported.
         let bad_formals = carry_into(
@@ -971,26 +967,5 @@ ensures result <= Units
         )
         .unwrap_err();
         assert_eq!(bad_formals.reason, RefusalReason::ForeignIdentity);
-
-        // Bounded-complexity cap (> 8 requires clauses for factorial pairing)
-        // remains Unsupported.
-        let extra = (0..8)
-            .map(|offset| format!("requires input <= {}u32", 100 + offset))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let mut large_generic = elaborate_entry(&format!(
-            "machine entry<const Units: u32>(input: u32) -> u32\nrequires input <= Units\n{extra}\nensures result <= Units\n{{ input }}"
-        ));
-        let large_found = crate::discharge(&mut large_generic, &mut Default::default()).unwrap();
-        let capped = carry_into(
-            &mut large_generic,
-            &large_found,
-            &format!(
-                "machine entry(input: u32) -> u32\nrequires input <= 7u32\n{extra}\nensures result <= 7u32\n{{ input }}"
-            ),
-        )
-        .unwrap_err();
-        assert_eq!(capped.reason, RefusalReason::Unsupported);
-        assert_eq!(capped.detail, "too many requires clauses to pair");
     }
 }

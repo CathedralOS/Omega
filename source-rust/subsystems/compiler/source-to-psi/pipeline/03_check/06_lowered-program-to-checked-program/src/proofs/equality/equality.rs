@@ -282,8 +282,6 @@ pub(crate) use declarations::{IdentityTables, LawScope, check_identity_table};
 pub(crate) use normalization::{Definitions, normal, spine};
 pub(crate) use rearrangement::{Distribution, License, Licenses, MAX_SUMMANDS};
 use rearrangement::{Rewriting, exchange, mentions, order, paired, rearrange, rewrite};
-#[cfg(test)]
-pub(crate) use search::prove_under;
 pub(crate) use search::{EqualitySearchEnv, prove, prove_licensed};
 
 fn declaration_refusal(

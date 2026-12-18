@@ -1393,29 +1393,7 @@ mod tests {
     }
 
     fn judge_source(source: &str) -> Vec<crate::RouteVerdict> {
-        let typed =
-            crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(source));
-        let prepared = crate::lowering::prepare_compilation(
-            &typed,
-            crate::lowering::Compilation {
-                calling: None,
-                providers: None,
-                declaration_metadata: &[],
-                entries: &[],
-                subjects: &[None],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                supplies: &[],
-            },
-            terminal_codec::TerminalPublication::Invocation,
-        )
-        .expect("owned cleanup test fixture must lower")
-        .program;
-        crate::judge_compilation(prepared)
-            .into_iter()
-            .map(|result| result.expect("owned cleanup test fixture must reach checker judgment"))
-            .collect()
+        crate::test_pipeline::judge_compilation_source(source, None)
     }
 
     #[test]
@@ -1641,7 +1619,7 @@ mod dirty_reset_tests {
     #[test]
     fn cleanup_site_index_resets_dirty_minted_slots_across_machines() {
         let mut index = MachineCleanupSiteIndex::default();
-        let empty_invocations = arena::IdTable::new();
+        let empty_invocations = arena::IdTable::default();
         let machine_a = semantic_vocabulary::MachineId::new(1).expect("nonzero");
         let machine_b = semantic_vocabulary::MachineId::new(2).expect("nonzero");
 

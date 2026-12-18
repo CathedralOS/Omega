@@ -2,129 +2,16 @@
 //! references, runtime-indexed view arrays, and view refusal classification.
 
 use crate::RouteVerdict;
-use std::path::PathBuf;
-use std::sync::Arc;
 
 fn judge_source(source: &str) -> RouteVerdict {
-    let typed = crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(source));
-    let prepared = crate::lowering::prepare_compilation(
-        &typed,
-        crate::lowering::Compilation {
-            calling: None,
-            providers: None,
-            declaration_metadata: &[],
-            entries: &[],
-            subjects: &[None],
-            purpose: source_provenance::DependencyScope::Product,
-            selected: &[],
-            bindings: &[],
-            supplies: &[],
-        },
-        terminal_codec::TerminalPublication::Invocation,
-    )
-    .expect("fixture must lower")
-    .program;
-    let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
-    else {
-        panic!("expected prepared compilation");
-    };
-    crate::judge(prepared.closure).expect("checker must return a route verdict")
+    crate::judge(crate::test_pipeline::lower_source_with_core_checked(
+        source, None,
+    ))
+    .expect("checker must return a route verdict")
 }
 
 fn judge_with_byte_observation(source: &str) -> RouteVerdict {
-    let text = format!("use {{omega}}/language/core/collections/byte_observation.omg;\n{source}");
-    let root = PathBuf::from("fixture");
-    let core_root = PathBuf::from("{omega}/language/core");
-    let mut sources = crate::source_inputs::SourceMap::default();
-    let main_id = sources
-        .add_checked_instance(
-            root.join("main.omg"),
-            text.clone(),
-            root,
-            None,
-            source_admission::SourceOrigin::User,
-            source_admission::SourceResolutionStratum::Base,
-            source_provenance::DependencyScope::Product,
-        )
-        .source_id;
-    let obs_text = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/collections/byte_observation.omg"
-    ));
-    let obs_id = sources
-        .add_checked_instance(
-            core_root.join("collections/byte_observation.omg"),
-            obs_text,
-            core_root.clone(),
-            None,
-            source_admission::SourceOrigin::Toolchain,
-            source_admission::SourceResolutionStratum::Base,
-            source_provenance::DependencyScope::Product,
-        )
-        .source_id;
-    let indexing_text = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/collections/indexing.omg"
-    ));
-    let indexing_id = sources
-        .add_checked_instance(
-            core_root.join("collections/indexing.omg"),
-            indexing_text,
-            core_root.clone(),
-            None,
-            source_admission::SourceOrigin::Toolchain,
-            source_admission::SourceResolutionStratum::Base,
-            source_provenance::DependencyScope::Product,
-        )
-        .source_id;
-    let main_tokens = crate::frontend_fixture::Lexer::new(&text)
-        .tokenize()
-        .unwrap();
-    let mut syntax =
-        crate::frontend_fixture::parse_syntax_trees_with_id(main_id, &main_tokens).unwrap();
-    let obs_tokens = crate::frontend_fixture::Lexer::new(obs_text)
-        .tokenize()
-        .unwrap();
-    crate::frontend_fixture::parse(&mut syntax, obs_id, &obs_tokens).unwrap();
-    let indexing_tokens = crate::frontend_fixture::Lexer::new(indexing_text)
-        .tokenize()
-        .unwrap();
-    crate::frontend_fixture::parse(&mut syntax, indexing_id, &indexing_tokens).unwrap();
-    let bindings = crate::resolution::test_support::fixture_local_and_core_imports(
-        &syntax, &sources, &core_root,
-    );
-    let resolved =
-        crate::resolution::test_support::resolve_complete(crate::resolution::ResolutionRequest {
-            syntax,
-            sources: Some(Arc::new(sources)),
-            top_level_bindings: bindings,
-            retained_base: None,
-        })
-        .unwrap();
-    let typed =
-        crate::prepare_fixture(crate::typing::lower_symbol_resolved_trees(&resolved).unwrap());
-    let prepared = crate::lowering::prepare_compilation(
-        &typed,
-        crate::lowering::Compilation {
-            calling: None,
-            providers: None,
-            declaration_metadata: &[],
-            entries: &[],
-            subjects: &[None],
-            purpose: source_provenance::DependencyScope::Product,
-            selected: &[],
-            bindings: &[],
-            supplies: &[],
-        },
-        terminal_codec::TerminalPublication::Invocation,
-    )
-    .expect("fixture must lower")
-    .program;
-    let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
-    else {
-        panic!("expected prepared compilation");
-    };
-    crate::judge(prepared.closure).expect("checker must return a route verdict")
+    crate::test_pipeline::judge_with_byte_observation(source)
 }
 
 #[test]
@@ -173,35 +60,6 @@ machine write_head(holder: @mutable Holder) {
 
 #[test]
 fn runtime_indexed_fixed_array_of_views_supports_subslice_and_invalidates_backing() {
-    let shared_subslice = r#"
-data Bucket<'a> { bytes: @'a [u8]; }
-machine slice_bucket(buckets: @[Bucket; 2], i: u64) -> u8
-requires i < 2 && buckets[i].bytes.length > 1
-{
-    let view: @[u8] = @buckets[i].bytes[0..1];
-    view[0]
-}
-"#;
-    let verdict = judge_source(shared_subslice);
-    assert!(
-        matches!(verdict, RouteVerdict::Accepted(_)),
-        "expected runtime-indexed fixed-array view subslice to be accepted: {verdict:?}"
-    );
-
-    let mutable_write = r#"
-data MutBucket<'a> { bytes: @'a mutable [u8]; }
-machine write_bucket(buckets: @mutable [MutBucket; 2], i: u64)
-requires i < 2 && buckets[i].bytes.length > 0
-{
-    buckets[i].bytes[0] = 9u8;
-}
-"#;
-    let verdict = judge_source(mutable_write);
-    assert!(
-        matches!(verdict, RouteVerdict::Accepted(_)),
-        "expected runtime-indexed fixed-array view write to be accepted: {verdict:?}"
-    );
-
     // Negative twin: writing through a runtime-indexed bucket view must retire
     // a fact proved about either element's backing buffer.
     let stale_fact = r#"

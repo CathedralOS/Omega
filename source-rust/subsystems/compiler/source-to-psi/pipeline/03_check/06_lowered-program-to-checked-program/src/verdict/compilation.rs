@@ -327,22 +327,6 @@ pub(crate) fn rejudge_optimized_closure(
     CompilationJudgment::non_witness(verdicts)
 }
 
-#[cfg(test)]
-pub(crate) fn judge_compilation_with_activity(
-    input: terminal_check_tables::compilation::TerminalCompilation,
-    activity: &mut crate::ProofSearchActivity,
-) -> Vec<Result<RouteVerdict, CompilationRefusal>> {
-    judge_compilation_with_activity_and_policy(
-        input,
-        activity,
-        crate::ProofWorkPolicy::default(),
-        CompilationJudgmentOptions::RETAIN_ALL,
-        false,
-    )
-    .0
-    .verdicts
-}
-
 fn judge_compilation_with_activity_and_policy(
     input: terminal_check_tables::compilation::TerminalCompilation,
     activity: &mut crate::ProofSearchActivity,

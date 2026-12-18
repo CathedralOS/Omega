@@ -1676,7 +1676,15 @@ mod tests {
         origins[4].insert(CallableLoanOrigin::IncomingScalar(1));
         let mut edges = vec![(0, 1), (1, 2), (2, 1), (2, 3), (4, 3), (1, 2)];
 
-        propagate_origin_graph_worklist(5, &mut origins, &mut edges);
+        let mut worklist = Vec::new();
+        let mut in_worklist = super::super::super::InlineBitset::new();
+        propagate_origin_graph_worklist(
+            5,
+            &mut origins,
+            &mut edges,
+            &mut worklist,
+            &mut in_worklist,
+        );
 
         assert_eq!(origins[0].0, vec![CallableLoanOrigin::LocalLoan(0)]);
         assert_eq!(origins[1].0, vec![CallableLoanOrigin::LocalLoan(0)]);

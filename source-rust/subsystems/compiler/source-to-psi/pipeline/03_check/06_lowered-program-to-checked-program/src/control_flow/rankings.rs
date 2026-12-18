@@ -1819,39 +1819,7 @@ mod refusal_tests {
     use semantic_vocabulary::IntegerSign;
 
     fn lower_entry(source: &str) -> terminal_check_tables::program::Elaboration {
-        let typed = crate::tests::rankings::typed_with_ranking_catalog(source);
-        let frozen = crate::prepare_fixture(typed);
-        let root = frozen
-            .trees()
-            .machines()
-            .iter()
-            .find(|machine| machine.name.as_str() == "entry")
-            .unwrap()
-            .symbol;
-        let prepared = crate::lowering::prepare_compilation(
-            &frozen,
-            crate::lowering::Compilation {
-                calling: None,
-                providers: None,
-                declaration_metadata: &[],
-                entries: &[root],
-                subjects: &[],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                supplies: &[],
-            },
-            terminal_codec::TerminalPublication::Invocation,
-        )
-        .expect("lower ranking test fixture")
-        .program;
-        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
-        else {
-            panic!("prepare ranking test fixture");
-        };
-        prepared
-            .closure
-            .unwrap_or_else(|refusal| panic!("{}", refusal.detail))
+        crate::test_pipeline::lower_entry_with_core(source)
     }
 
     #[test]

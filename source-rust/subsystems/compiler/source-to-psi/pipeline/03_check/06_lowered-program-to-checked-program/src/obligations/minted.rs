@@ -2220,7 +2220,7 @@ mod dirty_reset_tests {
     #[test]
     fn overflow_visited_ids_resets_only_dirty_slots_without_stale_leakage() {
         let mut visited = OverflowVisitedIds::default();
-        for raw in 1..=60u32 {
+        for raw in 1..=60u64 {
             let id = StructuralTypeId::new(raw).expect("nonzero");
             assert!(visited.insert(id));
         }
@@ -2239,7 +2239,7 @@ mod dirty_reset_tests {
                 .iter()
                 .all(|&slot| slot == EMPTY_OVERFLOW_VISITED_SLOT)
         );
-        for raw in 1..=60u32 {
+        for raw in 1..=60u64 {
             let id = StructuralTypeId::new(raw).expect("nonzero");
             assert!(!visited.contains(id));
         }

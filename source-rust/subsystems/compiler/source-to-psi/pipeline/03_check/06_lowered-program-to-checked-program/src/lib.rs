@@ -34,19 +34,15 @@ Per machine, discharge does five things (`wiki/drafts/designs/check_on_lowered_f
 #[cfg(test)]
 use prepared_typed_trees_to_lowered_program as lowering;
 #[cfg(test)]
-use source_declarations::declaration_selection;
-#[cfg(test)]
 use source_lexer as lexing;
 #[cfg(test)]
 use source_parser as parsing;
 #[cfg(test)]
-use source_symbol_table::{source_inputs, source_symbols};
+use source_symbol_table::source_inputs;
 #[cfg(test)]
 use symbol_resolved_trees_to_typed_trees as typing;
 #[cfg(test)]
 use syntax_trees_to_symbol_resolved_trees as resolution;
-#[cfg(test)]
-use typed_trees::source_state;
 #[cfg(test)]
 use typed_trees_to_prepared_typed_trees as preparation;
 #[cfg(test)]
@@ -54,9 +50,7 @@ use typed_trees_to_prepared_typed_trees as preparation;
 mod frontend_fixture;
 
 #[cfg(test)]
-fn prepare_fixture(typed: source_state::TypedTrees) -> prepared_source::PreparedTypedTrees {
-    preparation::prepare_typed_trees(typed, &[], &[]).expect("prepare checker fixture")
-}
+pub(crate) mod test_pipeline;
 
 /// Source-free `CompilationForPublication` wrapper over a single side-table
 /// `Elaboration` for Stage 06 unit tests.
@@ -242,29 +236,21 @@ use calls::{
     static_contracts,
 };
 use control_flow::{arrivals, graph, rankings};
-#[cfg(test)]
-use effects::operational;
 use effects::{ceilings, static_reach};
 use graph::Graph;
-#[cfg(test)]
-use obligations::machine_inputs;
 use obligations::{formation, minted};
 use proofs::{equality, known, laws, prove, reuse, theorems};
-#[cfg(test)]
-use reports::branch_warnings;
 use reports::describe;
 use semantic_vocabulary::MachineId;
 use storage::{generic_storage, owned_cleanup, places};
-#[cfg(test)]
-use terminal_check_tables::UnprovedCause;
-#[cfg(test)]
-use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::{
     Checked, Construct, MachineTables, ProgramPoint, Refusal, RefusalReason,
 };
 
 // Internal crate-root re-exports for sibling modules inside Stage 06.
+#[cfg(test)]
+pub(crate) use discharge::formed_observation_axioms;
 pub(crate) use discharge::{
     ArrivalDisposition, ArrivalOutcome, Bindings, CaseAnswer, ElaborationView, FormedMachine,
     Hypotheses, InferenceAnalyses, KnowledgeIndex, KnowledgeIndexPool, MachineStructure,
@@ -278,8 +264,6 @@ pub(crate) use discharge::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use discharge::{NarrowedKnowledge, connected, prepare};
-#[cfg(test)]
-pub(crate) use discharge::{formed_observation_axioms, published};
 
 /// Default summand limit per attempted automatic compatibility-proof product
 /// expansion (`wiki/spec/build/configuration.md#proof-work-policy`).
@@ -462,9 +446,6 @@ pub fn warm_integer_proof_prefix() {
         mathematical_kernel::arithmetic::IntegerTheoryTier::Div,
     );
 }
-
-#[cfg(test)]
-pub(crate) use prove::has_rules_for;
 
 #[cfg(test)]
 mod tests;

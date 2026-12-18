@@ -334,11 +334,6 @@ impl<'machine> Analysis<'machine> {
         }
         impossible
     }
-
-    #[cfg(test)]
-    pub(crate) fn query_count(&self) -> usize {
-        self.points.len()
-    }
 }
 
 /// Refutation search at a branch arm entry. Narrowing to the connected

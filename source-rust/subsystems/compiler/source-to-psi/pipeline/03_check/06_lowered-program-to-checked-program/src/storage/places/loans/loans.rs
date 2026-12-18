@@ -774,31 +774,6 @@ pub(crate) trait IndexOracle {
     ) -> Checked<Option<u64>>;
 }
 
-#[cfg(test)]
-struct NoIndexProof;
-
-#[cfg(test)]
-impl IndexOracle for NoIndexProof {
-    fn prove_relation(
-        &mut self,
-        _point: ProgramPoint,
-        _relation: IndexRelation,
-        _left: IndexSelector,
-        _right: IndexSelector,
-    ) -> Checked<bool> {
-        Ok(false)
-    }
-
-    fn prove_fixed_index(
-        &mut self,
-        _point: ProgramPoint,
-        _index: semantic_vocabulary::ValueId,
-        _extent: u64,
-    ) -> Checked<Option<u64>> {
-        Ok(None)
-    }
-}
-
 impl<'a> super::Storage<'a> {
     /// Translate an error from `terminal_semantics` loan-source resolution into
     /// its semantic refusal class: borrow access conflicts, language rule
@@ -899,19 +874,6 @@ impl<'a> super::Storage<'a> {
     /// The verdict on every `Loan` row, and each conflict found. A loan
     /// that may be formed is `Ok`; one that may not is a `Conflict`
     /// refusal, listed once in the conflicts with what it conflicts with.
-    ///
-    /// `analyses` are those of this machine's module.
-    #[cfg(test)]
-    pub(crate) fn loans(
-        &self,
-        references: &mut super::DescriptorAnalysis<'a>,
-        analyses: &terminal_semantics::ModuleAnalyses<'_>,
-        tables: &MachineTables,
-        borrow_ends: Option<&[(EdgeId, PlaceId)]>,
-    ) -> Checked<(Vec<(ObligationId, Checked<()>)>, Vec<ConflictingLoan>)> {
-        self.loans_with_index_proof(references, analyses, tables, borrow_ends, &mut NoIndexProof)
-    }
-
     pub(crate) fn loans_with_index_proof(
         &self,
         references: &mut super::DescriptorAnalysis<'a>,

@@ -1022,8 +1022,11 @@ mod tests {
             .slots
             .iter()
             .enumerate()
-            .filter_map(|(slot, entry)| {
-                let (address, _) = index.entries[(*entry)?];
+            .filter_map(|(slot, &entry)| {
+                if entry == EMPTY_SLOT {
+                    return None;
+                }
+                let (address, _) = index.entries[entry as usize];
                 Some(slot.wrapping_sub(PtrMap::<usize>::hash_key(address)) & mask)
             })
             .sum();

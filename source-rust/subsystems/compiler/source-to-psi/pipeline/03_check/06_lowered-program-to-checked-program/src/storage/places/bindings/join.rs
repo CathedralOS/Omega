@@ -526,41 +526,9 @@ mod tests {
 
     #[test]
     fn join_field_binds_outer_ieee_float_and_refuses_callable_as_foreign() {
-        let typed = crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(
-            "data Sample { x: f64; }
-             machine entry(sample: @Sample) -> f64 { sample.x }",
-        ));
-        let root_symbol = typed
-            .trees()
-            .machines()
-            .iter()
-            .find(|machine| machine.name.as_str() == "entry")
-            .unwrap()
-            .symbol;
-        let prepared = crate::lowering::prepare_compilation(
-            &typed,
-            crate::lowering::Compilation {
-                calling: None,
-                providers: None,
-                declaration_metadata: &[],
-                entries: &[root_symbol],
-                subjects: &[],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                supplies: &[],
-            },
-            terminal_codec::TerminalPublication::Invocation,
-        )
-        .expect("lower float join fixture")
-        .program;
-        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
-        else {
-            panic!("prepare float join fixture");
-        };
-        let input = prepared
-            .closure
-            .unwrap_or_else(|refusal| panic!("{}", refusal.detail));
+        let input = crate::test_pipeline::lower_entry_with_core(
+            "data Sample { x: f64; }\n machine entry(sample: @Sample) -> f64 { sample.x }",
+        );
         let module = &input.module;
         let machine = &module.machines[0];
         let tables = input.tables.machines.get(machine.id).unwrap();

@@ -1299,13 +1299,14 @@ mod cohort_csr_tests {
 
     #[test]
     fn cleanup_cohorts_csr_preserves_loan_order_per_action_and_handles_empty() {
-        let empty = CleanupCohorts::from_action_entries(Vec::new(), Vec::new());
+        let empty = CleanupCohorts::from_action_entries(0, Vec::new(), Vec::new());
         let e2 = EdgeId::new(2).unwrap();
         let e5 = EdgeId::new(5).unwrap();
         let e9 = EdgeId::new(9).unwrap();
         assert!(empty.entries_for_action((e2, 0)).is_empty());
 
         let cohorts = CleanupCohorts::from_action_entries(
+            0,
             Vec::new(),
             vec![
                 ((e5, 1), entry(100)),
