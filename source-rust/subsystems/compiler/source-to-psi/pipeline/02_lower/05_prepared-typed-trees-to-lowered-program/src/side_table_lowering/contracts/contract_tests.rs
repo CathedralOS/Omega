@@ -2969,3 +2969,49 @@ fn inlined_predicate_helper_checks_qualified_formal_domain_twins() {
         err.detail
     );
 }
+
+#[test]
+fn erased_dereference_reads_the_proof_column_without_a_runtime_place() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let operand = make_name_expr(&mut syntax, "witness", 10);
+    let (dense, resolved, typed, prepared) = build_tables(&syntax);
+    let context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let scalar = super::ScalarType::Boolean;
+    let mut scope =
+        super::ClauseScope::for_domain_entry(MachineId::new(1).unwrap(), &[], scalar, Vec::new());
+    let value = super::ValueId::new(3).unwrap();
+    scope.formal_names.push("witness".to_owned());
+    scope.formal_values.push(Some(value));
+    scope.formal_places.push(None);
+    scope.formal_types.push(super::ValueType::plain(scalar));
+    scope.formal_is_borrowed.push(true);
+    assert_eq!(
+        super::lower_dereferenced_scalar_term(&context, &scope, operand).unwrap(),
+        (ScalarTerm::value(value, scalar), scalar)
+    );
+    scope.formal_is_borrowed[0] = false;
+    assert!(super::lower_dereferenced_scalar_term(&context, &scope, operand).is_err());
+}
+
+#[test]
+fn inline_value_arguments_restore_their_callers_constant_bindings() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let operand = make_name_expr(&mut syntax, "Limit", 10);
+    let scalar = super::ScalarType::Boolean;
+    let caller = super::ClauseScope::for_domain_entry(
+        MachineId::new(1).unwrap(),
+        &[],
+        scalar,
+        vec![("Limit".into(), ScalarTerm::boolean(false), scalar)],
+    );
+    let mut nested = caller
+        .push_arg_substitutions(vec![("value".into(), operand)])
+        .unwrap();
+    nested
+        .const_bindings
+        .insert(0, ("Limit".into(), ScalarTerm::boolean(true), scalar));
+    let (actual, restored) = nested.resolve_arg_substitution("value").unwrap();
+    assert_eq!(actual, operand);
+    assert_eq!(restored.const_bindings, caller.const_bindings);
+    assert_ne!(nested.const_bindings, caller.const_bindings);
+}

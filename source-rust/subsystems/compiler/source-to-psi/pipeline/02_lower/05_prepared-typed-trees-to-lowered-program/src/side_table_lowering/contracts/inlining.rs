@@ -810,17 +810,18 @@ pub(super) fn bind_definition_constants(
             caller
                 .const_bindings
                 .iter()
-                .find(|(binding, _, ty)| binding == name.as_str(context.syntax) && *ty == scalar)
+                .find(|(binding, _, _)| binding == name.as_str(context.syntax))
+                .filter(|(_, _, ty)| *ty == scalar)
                 .map(|(_, term, _)| term.clone())
                 .ok_or_else(invalid)?
         } else {
             return Err(invalid());
         };
         let name = parameter.name.as_str(context.syntax);
+        // Keep shadowed constants available when evaluating caller arguments.
         callee
             .const_bindings
-            .retain(|(binding, _, _)| binding != name);
-        callee.const_bindings.push((name.to_owned(), term, scalar));
+            .insert(0, (name.to_owned(), term, scalar));
     }
     Ok(())
 }

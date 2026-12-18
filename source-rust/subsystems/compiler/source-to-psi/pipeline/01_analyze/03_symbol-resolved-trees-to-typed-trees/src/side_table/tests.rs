@@ -4546,3 +4546,24 @@ fn refinement_compares_the_substituted_parent_arguments() {
         wrong.typing_diagnostics()
     );
 }
+
+#[test]
+fn specialized_width_local_compares_with_same_width_literal() {
+    let source = "machine keep<const N: u64>(x: u<N>) -> u<N> requires N > 0 { x }
+        machine main() crashes? Trap {
+            let v: u<13> = keep::<13>(17u13);
+            transition v == 17u13 { true -> done(), false -> bad() }
+            machine done() {}
+            machine bad() crashes Trap { crash Trap; }
+        }";
+    let typed = parse_resolve_and_type(source);
+    assert!(
+        typed.is_ok(),
+        "{:?} {:?}",
+        typed.refusals(),
+        typed.typing_diagnostics()
+    );
+    assert!(parse_resolve_and_type(&source.replace("== 17u13", "== 17u12")).is_ok());
+    let mismatch = parse_resolve_and_type(&source.replace("(17u13)", "(17u12)"));
+    assert!(!mismatch.is_ok());
+}
