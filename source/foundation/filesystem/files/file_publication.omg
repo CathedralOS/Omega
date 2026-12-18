@@ -2,7 +2,7 @@
 // Darwin extended ACL classification.
 // Mirrors `source-rust/foundation/filesystem/{file_publication.rs, filesystem.rs}` 1:1.
 
-use record_file.omg as rf;
+use files/record_file.omg as rf;
 
 public const PUB_OK: u8 = 0u8;
 public const PUB_ERR_INVALID_NAME: u8 = 1u8;

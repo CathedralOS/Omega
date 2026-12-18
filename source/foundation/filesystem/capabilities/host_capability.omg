@@ -8,9 +8,9 @@ use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {system}/filesystem.omg as sys_fs;
 use {system}/filesystem_host.omg as sys_paths;
-use capability_and_custody.omg as cap;
-use file_publication.omg as pub_mod;
-use record_file.omg as rec;
+use capabilities/capability_and_custody.omg as cap;
+use files/file_publication.omg as pub_mod;
+use files/record_file.omg as rec;
 
 public const HOST_CAP_MAX_PATH: u64 = 512u64;
 

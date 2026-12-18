@@ -3,7 +3,7 @@
 // staged entry classification.
 // Mirrors `source-rust/foundation/filesystem/bound_directory.rs` 1:1.
 
-use directory_mappings.omg as dm;
+use directories/directory_mappings.omg as dm;
 
 public const BOUND_OK: u8 = 0u8;
 public const BOUND_ERR_INVALID_INPUT: u8 = 1u8;

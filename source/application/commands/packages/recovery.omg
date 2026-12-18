@@ -12,9 +12,9 @@ use {omega_package_manager}/driver/transactions/publication_recovery.omg as reco
 use {omega_package_manager}/driver/transactions/transaction_driver.omg as tx_driver;
 use {pm_dependency_declarations_edit}/rendering_and_layout.omg as rendering;
 use arguments/build_inputs.omg as capture;
-use {platform_custody}/host_capability.omg as custody;
-use {platform_custody}/capability_and_custody.omg as cap;
-use {platform_custody}/record_file.omg as record;
+use {platform_custody}/capabilities/host_capability.omg as custody;
+use {platform_custody}/capabilities/capability_and_custody.omg as cap;
+use {platform_custody}/files/record_file.omg as record;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/memory/extent.omg;

@@ -5,7 +5,7 @@
 // and rename/link information sizing.
 // Mirrors `source-rust/foundation/filesystem/capability/windows.rs` 1:1.
 
-use capability_and_custody.omg as cap;
+use capabilities/capability_and_custody.omg as cap;
 
 public const FILE_ATTRIBUTE_READONLY: u32 = 1u32;
 public const FILE_ATTRIBUTE_DIRECTORY: u32 = 16u32;
