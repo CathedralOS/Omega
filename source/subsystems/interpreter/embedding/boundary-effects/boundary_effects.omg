@@ -1,10 +1,12 @@
-// Package facade wiring all 6 canonical `interpreter_embedding_boundary_effects` modules:
-// - `boundary_predicates`
-// - `boundary_results`
-// - `byte_buffers`
-// - `crash_and_loans`
-// - `original_storage`
-// - `processor_state_and_supplies`
+// Package entry point for `interpreter_embedding_boundary_effects`.
+//
+// Directory map:
+// - `boundary_predicates.omg`: scalar/structural boundary argument predicates.
+// - `boundary_results.omg`: boundary call result encoding and validation.
+// - `byte_buffers.omg`: host/guest byte buffer transfer rules.
+// - `crash_and_loans.omg`: crash propagation and active loan cleanup.
+// - `original_storage.omg`: original storage residence checks across boundaries.
+// - `processor_state_and_supplies.omg`: processor state and provider supply transitions.
 
 use boundary_predicates.omg as bp;
 use boundary_results.omg as br;

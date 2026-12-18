@@ -1,7 +1,13 @@
-// Canonical entrypoint facade for `interpreter_embedding_instance_and_program`,
-// wiring all 7 direct modules (`call_observations_and_adapters`,
-// `component_binding`, `declarations_and_instance`, `instance_errors`,
-// `program_execution`, `program_facade`, and `storage_observation`).
+// Package entry point for `interpreter_embedding_instance_and_program`.
+//
+// Directory map:
+// - `call_observations_and_adapters.omg`: call observations and parameter ordering.
+// - `component_binding.omg`: embedded component instance binding.
+// - `declarations_and_instance.omg`: declaration lookup and instance construction.
+// - `instance_errors.omg`: instance admission and execution errors.
+// - `program_execution.omg`: embedded program entry execution driver.
+// - `program_facade.omg`: top-level embedded program facade.
+// - `storage_observation.omg`: post-call storage observation summaries.
 
 use call_observations_and_adapters.omg as iap_coa;
 use component_binding.omg as iap_cb;

@@ -1,4 +1,4 @@
-use boundary_values_entrypoints.omg as bvep;
+use boundary_values.omg as bvep;
 use memory_ordering_and_layouts.omg as mol;
 use result_custody_and_entry_results.omg as rcer;
 use adapters_and_observations.omg as aao;

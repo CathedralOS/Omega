@@ -5,7 +5,7 @@ use program_execution.omg as pexec;
 use instance_errors.omg as ierr;
 use program_facade.omg as pfac;
 use component_binding.omg as cbind;
-use instance_and_program_entrypoints.omg as iap_ep;
+use instance_and_program.omg as iap_ep;
 
 public trait InterpreterEmbeddingInstanceAndProgramTests {
     machine run()

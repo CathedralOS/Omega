@@ -1,12 +1,14 @@
-// Package facade wiring all 8 canonical `interpreter_embedding_boundary_inputs` modules:
-// - `access_views_and_initialization`
-// - `byte_arrays_and_storage`
-// - `byte_views_and_structural_buffers`
-// - `case_membership_and_host_atoms`
-// - `original_residence`
-// - `reference_outputs_and_storage_buffers`
-// - `scalar_fields_and_borrowed_completion`
-// - `structural_contents`
+// Package entry point for `interpreter_embedding_boundary_inputs`.
+//
+// Directory map:
+// - `access_views_and_initialization.omg`: access view coverage and initialization.
+// - `byte_arrays_and_storage.omg`: byte array inputs and storage transfer.
+// - `byte_views_and_structural_buffers.omg`: byte views and structural input buffers.
+// - `case_membership_and_host_atoms.omg`: variant case membership and host atom validation.
+// - `original_residence.omg`: original home residence checks on boundary inputs.
+// - `reference_outputs_and_storage_buffers.omg`: reference outputs and storage buffers.
+// - `scalar_fields_and_borrowed_completion.omg`: scalar field inputs and borrowed completion.
+// - `structural_contents.omg`: structural content marshalling across the host boundary.
 
 use access_views_and_initialization.omg as avi;
 use byte_arrays_and_storage.omg as bas;
