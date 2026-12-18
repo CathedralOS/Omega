@@ -3,7 +3,6 @@
 //! lowering copies these rows into the module without rediscovering _declarations.
 
 pub(crate) mod headers;
-pub(crate) mod static_contracts;
 
 use arena::IdTable;
 use semantic_vocabulary::{
@@ -93,6 +92,7 @@ impl CallableNamespace {
         self.descriptor_slots = slots;
     }
 
+    #[cfg(test)]
     pub fn has_descriptor_for_machine(&self, machine: MachineId) -> bool {
         self.descriptor_machines.contains(machine)
     }
@@ -165,9 +165,6 @@ impl CallableNamespace {
             }
         }
     }
-
-    /// A source coordinate is useful only with the exact generation it names.
-    /// Different source rows may share the same normalized contract identity.
 
     /// Copy the reader's contracts into the module using the ordinary
     /// signature lowering. The rows only name obligations here; the checker
@@ -496,7 +493,7 @@ mod tests {
         let outcomes = IdTable::default();
         let boundaries = crate::declare::boundaries::BoundaryNamespace::default();
         let tables = CheckTables::default();
-        let services = crate::publication::reach::ServiceMap::default();
+        let services = crate::publication::reach::ServiceMap;
         let mut qualifications = crate::qualifications::Qualifications::default();
         let mut module = TerminalModule::declarations();
         module.execution.callables.machine_envelopes.push(None);
@@ -522,7 +519,6 @@ mod tests {
         );
     }
 
-    #[test]
     #[test]
     fn record_selection_deduplicates_across_inline_to_open_addressed_promotion() {
         let mut namespace = CallableNamespace::default();

@@ -67,7 +67,7 @@ use crate::body::Qualification;
 use arena::IdTable;
 use semantic_vocabulary::{
     BlockId, DomainSemanticId, IntegerValue, MachineId, OperationId, PlaceId, ScalarType,
-    StructuralCaseId, StructuralDomainId, StructuralPlaceKind, StructuralTypeId, ValueId,
+    StructuralCaseId, StructuralPlaceKind, StructuralTypeId, ValueId,
 };
 use terminal_check_tables::bindings::{Content, PlaceOrigin, PlaceRow, Segment};
 use terminal_check_tables::edges::Destination;
@@ -80,10 +80,10 @@ use terminal_psi::{
     NativeLayoutCatalog, NativeLayoutFieldIdentity, Operation, OperationKind, OperationResult,
     RecordFieldInitializer, RecordFieldValue, StructuralAccess, StructuralArgument,
     StructuralCaseDeclaration, StructuralCaseSuccessorEdge, StructuralDomainDeclaration,
-    StructuralDomainPredicate, StructuralFieldDeclaration, StructuralFieldType,
-    StructuralMultiplicity, StructuralOperationResult, StructuralPathSegment,
-    StructuralRecordStorage, StructuralStoreDisposition, StructuralTypeDeclaration,
-    StructuralTypeShape, TerminalAffineCleanupAction, TerminalIdentityIndex, TerminalIdentityTable,
+    StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+    StructuralOperationResult, StructuralPathSegment, StructuralRecordStorage,
+    StructuralStoreDisposition, StructuralTypeDeclaration, StructuralTypeShape,
+    TerminalAffineCleanupAction, TerminalIdentityIndex, TerminalIdentityTable,
     TerminalIdentityTableBuilder, Terminator,
 };
 use terminal_semantics::CollectionExtent;
@@ -120,11 +120,7 @@ pub(crate) use reads::require_access;
 mod tests;
 mod writes;
 
-#[cfg(test)]
-use declaration::zero_eligibility;
-pub(crate) use declaration::{
-    Records, borrowed_access, byte_domain_identity, declare, natural_record,
-};
+pub(crate) use declaration::{Records, borrowed_access, declare, natural_record};
 use declaration::{ZeroEligibilityError, is_stored_view};
 
 /// What a slot holds: a scalar slot the value bound to it, a record slot the

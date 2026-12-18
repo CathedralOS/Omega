@@ -1,7 +1,7 @@
 //! Collecting body call sites, formal callback selections, and suspension/blocking markers.
 
 use arena::IdTable;
-use semantic_vocabulary::{ContractId, MachineId, ServiceReachId};
+use semantic_vocabulary::{MachineId, ServiceReachId};
 use terminal_check_tables::Checked;
 
 use super::union_services;
@@ -13,80 +13,6 @@ use crate::body::{
 };
 use crate::publication::reach::SourceInvocation as Invocation;
 
-/// A local record can be supplied by any constructor of its type. Read the
-/// contract at the invoked field even when its specific machine is unknown.
-pub(super) fn callable_at(
-    records: &IdTable<semantic_vocabulary::StructuralTypeId, RecordType>,
-    actual: Option<ValueType>,
-    path: &[semantic_vocabulary::InvocationPathSegment],
-) -> Option<semantic_vocabulary::CallableContractId> {
-    use semantic_vocabulary::{InvocationPathSegment as Step, ScalarType};
-
-    let mut ty = actual?;
-    let mut path = path.iter();
-    while let Some(step) = path.next() {
-        let ValueType::Record(id, _, _) = ty else {
-            return None;
-        };
-        let owner = records.get(id)?;
-        ty = match step {
-            Step::Field(name) => {
-                owner
-                    .fields()
-                    .iter()
-                    .find(|field| field.identity == *name)?
-                    .value_type
-            }
-            Step::Case(name) => {
-                let case = owner.cases().iter().find(|case| case.identity == *name)?;
-                let Step::Field(name) = path.next()? else {
-                    return None;
-                };
-                case.fields
-                    .iter()
-                    .find(|field| field.identity == *name)?
-                    .value_type
-            }
-            Step::FixedIndex(index) => {
-                let StorageShape::FixedArray {
-                    element, length, ..
-                } = owner.shape
-                else {
-                    return None;
-                };
-                if *index >= length.literal()? {
-                    return None;
-                }
-                ValueType::record(element)
-            }
-            Step::Referent => {
-                let StorageShape::Reference { referent, .. } = owner.shape else {
-                    return None;
-                };
-                ValueType::record(referent)
-            }
-            Step::Element => match owner.shape {
-                StorageShape::FixedArray { element, .. }
-                | StorageShape::ElementView { element, .. } => ValueType::record(element),
-                _ => return None,
-            },
-        };
-    }
-    let scalar = match ty {
-        ValueType::Scalar(scalar, _) => scalar,
-        ValueType::Record(id, _, _) => {
-            let StorageShape::PrimitiveScalar { scalar_type, .. } = records.get(id)?.shape else {
-                return None;
-            };
-            scalar_type
-        }
-        ValueType::Rigid(_) => return None,
-    };
-    match scalar {
-        ScalarType::Callable(contract) => Some(contract),
-        _ => None,
-    }
-}
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct FormalSelection {
     position: u32,
@@ -121,15 +47,9 @@ impl FormalSelection {
         })
     }
 }
-pub(super) struct Use<'a> {
-    pub(super) static_binding: Option<u32>,
-    pub(super) forwarded_binders: &'a [(u32, u32)],
+pub(super) struct Use {
     /// The caller's callable formals the invoked value may be.
     pub(super) selected_parameters: Vec<FormalSelection>,
-    pub(super) parameter_arguments: Vec<(usize, FormalSelection)>,
-    pub(super) target: &'a CallTarget,
-    pub(super) required_contract: Option<ContractId>,
-    pub(super) arguments: &'a [Expression],
 }
 
 #[derive(Default)]
@@ -164,7 +84,7 @@ impl SlotSelections {
 
 pub(super) struct CallCollector<'a> {
     pub(super) services: Vec<ServiceReachId>,
-    pub(super) sites: Vec<Use<'a>>,
+    pub(super) sites: Vec<Use>,
     // Which caller parameters supplied the value now in each slot: one, or
     // each formal a `match` joined there. Empty when another value may be
     // there.
@@ -499,12 +419,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
             }
         }
         E::Call {
-            callee,
-            static_reach_binding,
-            forwarded_binders,
-            required_contract,
-            arguments,
-            ..
+            callee, arguments, ..
         } => {
             let selected_parameters = if let CallTarget::Selected { callable, .. } = callee {
                 let parameters = calls.parameters(callable);
@@ -513,21 +428,11 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
             } else {
                 Vec::new()
             };
-            let mut parameter_arguments = Vec::new();
-            for (position, argument) in arguments.iter().enumerate() {
-                for parameter in calls.parameters(argument) {
-                    parameter_arguments.push((position, parameter));
-                }
+            for argument in arguments {
                 collect_expression(argument, calls);
             }
             calls.sites.push(Use {
-                static_binding: *static_reach_binding,
-                forwarded_binders: forwarded_binders.as_slice(),
                 selected_parameters,
-                parameter_arguments,
-                target: callee,
-                required_contract: *required_contract,
-                arguments,
             });
         }
         E::NativeBorrow {

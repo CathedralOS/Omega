@@ -42,384 +42,44 @@ A cited law is read before the law that cites it, and a law that reaches
 itself through its citations is refused, so no statement can justify itself.
 */
 
-use arena::IdTable;
-use mathematical_kernel::{
-    Declaration, GenericPlainData, GenericPlainField, IndexedCase, IndexedData, IndexedField,
-    Level, PlainData, PlainField, Sort, Term, TermHandle, instantiate, shift,
-};
-use semantic_vocabulary::{
-    CanonicalStructuralPathSegment, ClauseCarrier, ClauseOperand, ClauseValue, IntegerMathTerm,
-    IntegerValue, MachineId, Proposition, ScalarTerm, ScalarType, StructuralCaseId,
-    StructuralCaseSubject, StructuralFieldId, StructuralTypeId,
-};
-use symbols::SymbolHandle;
-use terminal_check_tables::mathematics::{
-    Citation, DeclaredLaw, Evidence, FamilyLawCase, FunctionCases, IntegerPositions, Law, LawCase,
-    LawProof, LawSplit, MathematicalSignature, OperandLicense, SignatureEntry, SignatureEntryKind,
-    SplitSubject, operand_law,
-};
-use terminal_check_tables::{Checked, Construct, Refusal};
-
-use crate::body::{
-    AppliedHead, ArmGuard, Body, CallTarget, CaseSelector, Expression, ExpressionKind, Statement,
-    Target, ValueType,
-};
-use crate::read::Program;
 use crate::read::families::{
     EvidenceUse, FamilyDomain, FamilyRecord, FamilyTerm, FamilyTheorem, FamilyValue,
 };
-
-/// Trait requirement a mathematical machine satisfies, instantiated at the trait's type arguments.
-pub(crate) struct Satisfaction {
-    machine: MachineId,
-    declaring_trait: SymbolHandle,
-    requirement: SymbolHandle,
-    scope: Vec<ValueType>,
-    /// Optional `as` name. Different names for the same trait and type arguments
-    /// form distinct conformances (`combine as Nand` vs `combine as And`), so
-    /// laws proved for one do not apply to the other.
-    group: Option<String>,
-    ensures: Vec<Proposition>,
-}
-
-#[derive(Clone)]
-enum Read {
-    Unread,
-    /// Currently being read; encountering it again is a cycle.
-    Reading,
-    Function(u32),
-    /// Indices of the laws this machine states.
-    Laws(Vec<u32>),
-    /// Machine with no law; its body is inlined at each call site with arguments substituted.
-    Cites {
-        called: bool,
-    },
-    /// Checked quotient op; applying it adds its definition to `functions` (`lifted_function`).
-    Lifted,
-    Refused,
-}
-
-/// Binding for a local name, plus whether it came from a dispatched case field (for recursion).
-#[derive(Clone, Copy)]
-struct Bound {
-    term: TermHandle,
-    field: Option<u32>,
-    /// With `field`, a function-valued field applied to this argument, giving its induction child.
-    applied: Option<TermHandle>,
-}
-
-struct Scope<'s> {
-    /// Substitution for each formal parameter, by position.
-    slots: &'s [Option<Bound>],
-    /// Maps each body slot to the formal it aliases (dispatches read subjects through locals).
-    aliases: &'s [usize],
-    /// Active dispatch: formal index, case index, and bound case fields.
-    case: Option<(usize, usize, &'s [TermHandle])>,
-    /// Enclosing machine and recursive result for each case field.
-    recursion: Option<Recursion<'s>>,
-    /// Number of fields bound by enclosing cases in a law (bound inside the law's formals).
-    depth: u32,
-    /// True when `case` is the recursion/induction dispatch; nested splits yield no hypotheses.
-    induction: bool,
-    /// Present when reading a body as a value term.
-    value: Option<&'s Valuing<'s>>,
-}
-
-/// Structural recursion info: calls to this machine (or its mutual group) on a case field yield
-/// the recursive result.
-#[derive(Clone, Copy)]
-struct Recursion<'s> {
-    machine: MachineId,
-    /// Index of the dispatched formal.
-    subject: usize,
-    /// Recursive result for each case field holding this data or another mutual block member.
-    results: &'s [Option<TermHandle>],
-    /// Mutual-recursion group: `(machine, block_member, dispatched_formal)`. Empty if non-mutual.
-    group: &'s [(MachineId, u32, usize)],
-    /// Block member index held by each case field.
-    members: &'s [Option<u32>],
-}
-
-impl Recursion<'_> {
-    /// Checks if `callee` is recursive here; returns its mutual member (if any) and formal index.
-    fn calls(&self, callee: MachineId) -> Option<(Option<u32>, usize)> {
-        if self.group.is_empty() {
-            return (callee == self.machine).then_some((None, self.subject));
-        }
-        self.group
-            .iter()
-            .find(|(machine, ..)| *machine == callee)
-            .map(|&(_, member, subject)| (Some(member), subject))
-    }
-}
-
-/// Variable shift for machine parameters in `scope`: enclosing case-field depth in laws,
-/// and 0 in value bodies (where `by_cases` binds them per branch).
-fn callable_shift(scope: &Scope<'_>) -> u32 {
-    if scope.value.is_some() {
-        0
-    } else {
-        scope.depth
-    }
-}
-
-/// Extra context for reading a body as a value term.
-#[derive(Clone, Copy)]
-struct Valuing<'s> {
-    /// Machine being defined.
-    owner: MachineId,
-    /// Closed types of in-scope variables, outermost first (needed when lifting a dispatch).
-    context: &'s [TermHandle],
-    /// Closed return type.
-    result: TermHandle,
-    /// Self-call info for fuel-based recursion.
-    fuel: Option<Fuel>,
-    /// Machine premises in this scope.
-    premises: &'s [TermHandle],
-    /// Enclosing dispatch equations (`subject = case`) in this scope. Computed-value
-    /// dispatches (e.g. `saturating_sub(b, a)`) replace the value with the case, so
-    /// branches track those facts here for callee premises and descent checks.
-    facts: &'s [TermHandle],
-    /// Laws cited by bodies read so far.
-    cited: &'s [Citation],
-}
-
-/// Fuel-based recursive self-call: invokes `step` (one unit less fuel) or returns `default`.
-#[derive(Clone, Copy)]
-struct Fuel {
-    machine: MachineId,
-    step: Option<TermHandle>,
-    default: TermHandle,
-    /// Set on the pass that checks each recursive call's descent (same across fuel cases).
-    descent: Option<Descent>,
-    /// Set when building the recursive equation: applies fuel definition `head` at the call's
-    /// ranked argument (`position`).
-    ranked: Option<(TermHandle, usize)>,
-}
-
-impl Fuel {
-    /// Builds a recursive call term from `actuals` (machine parameters followed by value args).
-    fn call(
-        &self,
-        arena: &mut mathematical_kernel::TermArena,
-        actuals: &[TermHandle],
-    ) -> TermHandle {
-        if let Some((head, position)) = self.ranked {
-            let mut operands = vec![actuals[position]];
-            operands.extend_from_slice(actuals);
-            return arena.apply_arguments(head, &operands);
-        }
-        match self.step {
-            Some(step) => arena.apply_arguments(step, actuals),
-            None => self.default,
-        }
-    }
-}
-
-/// Terms for one fuel step's guard in the body's scope.
-#[derive(Clone, Copy)]
-struct Guard {
-    /// Signature entries for the ranked formal's data type and truncated subtraction.
-    data: u32,
-    order: u32,
-    /// Closed result type.
-    result: TermHandle,
-    /// Caller's ranked formal and remaining fuel.
-    ranked: TermHandle,
-    rest: TermHandle,
-    /// Definition at the remaining fuel, applied to all arguments.
-    step: TermHandle,
-    /// Total argument count: machine parameters plus formals.
-    all: u32,
-}
-
-/// Citation context for a recursive call in a fuel equation (`Converter::equation`)
-/// or a fuel-induction law (`Converter::within`).
-#[derive(Clone, Copy)]
-struct Unfolding {
-    machine: MachineId,
-    /// Position of the ranked formal and total formal count.
-    measure: usize,
-    formals: usize,
-    /// Statement entries for the fuel bound (equations only) and order lemmas:
-    /// `not_succ_le_zero`/`le_of_succ_le_succ` for equations,
-    /// `not_lt_of_le_zero`/`le_of_lt_of_sub_between` for induction.
-    bound: Option<u32>,
-    exhausted: u32,
-    step: u32,
-    /// True in the successor case (`S p` for equations, `S k` with guard `w` for induction);
-    /// false for zero.
-    successor: bool,
-}
-
-/// Fuel-induction data for a law citing itself at a computed natural (`Converter::within`):
-/// ranked data/subtraction entries, formal index, zero/successor scripts, and `sub_self`.
-struct Within {
-    data: u32,
-    order: u32,
-    measure: usize,
-    zero: LawCase,
-    successor: LawCase,
-    sub_self: u32,
-}
-
-/// Order lemma cited by fuel-based laws: its core name and statement under `formals` naturals.
-struct NaturalLemma<'l> {
-    name: &'static str,
-    formals: usize,
-    premises: &'l [TermHandle],
-    goal: TermHandle,
-    /// Error message when the data type's order lacks this lemma.
-    refused: &'static str,
-}
-
-/// Descent check for a computed-natural recursive call:
-/// `saturating_sub(Succ(next), ranked) = Zero`
-/// (`wiki/spec/language/termination.md`, "Computed recursive arguments in proofs").
-#[derive(Clone, Copy)]
-struct Descent {
-    /// Index of the ranked formal.
-    measure: usize,
-    /// Caller's ranked formal in the body's scope.
-    ranked: TermHandle,
-    /// Signature entry of the ranked formal's data type.
-    nat: u32,
-}
-
-/// Maps a quotient operation's formals to its representative operation (`Converter::lift_shape`).
-struct LiftShape {
-    /// Underlying operation on representatives.
-    operation: MachineId,
-    /// Type and signature entry for each quotient-class formal.
-    formals: Vec<(TermHandle, u32)>,
-    /// Type and signature entry for each representative parameter.
-    parameters: Vec<(TermHandle, u32)>,
-    /// Target parameter index for each formal when passed 1-to-1 unchanged.
-    receives: Option<Vec<usize>>,
-    /// Quotient `(base_type, relation)` for each parameter whose formal is a class.
-    classes: Vec<Option<(u32, u32)>>,
-    /// Result type and signature entry of the quotient operation.
-    result: TermHandle,
-    result_entry: u32,
-    /// Quotient `(base_type, relation)` of the result, if it is a class.
-    result_class: Option<(u32, u32)>,
-    /// Signature entry of the representative operation's definition.
-    defined: u32,
-}
-
-/// Context for the machine currently being defined.
-struct Defining<'d> {
-    id: MachineId,
-    symbol: SymbolHandle,
-    name: &'d str,
-    formals: &'d [(TermHandle, u32)],
-    /// Types of generic machine parameters, bound before formals.
-    callables: &'d [TermHandle],
-    result: TermHandle,
-    premises: &'d [TermHandle],
-}
-
-#[derive(Clone, Copy)]
-struct HeldPremise {
-    ty: TermHandle,
-    /// Present in definitions or theorems that can use the proof as a value.
-    proof: Option<TermHandle>,
-}
+use mathematical_kernel::{
+    Declaration, IndexedCase, IndexedData, IndexedField, Level, Term, TermHandle, instantiate,
+    shift,
+};
+use semantic_vocabulary::{
+    CanonicalStructuralPathSegment, IntegerMathTerm, IntegerValue, MachineId, Proposition,
+    ScalarTerm, StructuralCaseId, StructuralCaseSubject, StructuralFieldId, StructuralTypeId,
+};
+use symbols::SymbolHandle;
+#[cfg(test)]
+use terminal_check_tables::mathematics::LawCase;
+use terminal_check_tables::mathematics::{
+    FamilyLawCase, IntegerPositions, Law, LawProof, MathematicalSignature, SignatureEntry,
+    SignatureEntryKind,
+};
+use terminal_check_tables::{Checked, Refusal};
 
 struct SignatureBuilder<'p, Source> {
-    type_parameters: Vec<Option<u32>>,
     program: Source,
-    bodies: &'p IdTable<MachineId, Body>,
-    satisfactions: &'p [Satisfaction],
-    /// Sorted `((arena_index, generation), earliest MachineId)` lookup over `program.symbols`.
-    symbol_to_machine: Vec<((u32, u32), MachineId)>,
-    /// Sorted `((arena_index, generation), earliest MachineId)` lookup over `entered_machine(symbol)`.
-    entered_to_machine: Vec<((u32, u32), MachineId)>,
+    _lifetime: std::marker::PhantomData<&'p ()>,
     signature: MathematicalSignature,
-    named_definitions: Vec<Read>,
-    named_machine_families: Vec<(MachineId, u32)>,
-    /// Declared data records and their signature entries, in declaration order.
-    data: Vec<(StructuralTypeId, u32)>,
-    /// Signature entry of `bool`, added when a machine uses a Boolean formal or result.
-    boolean: Option<u32>,
-    /// Mathematical function fields declared in this signature.
-    function_types: Vec<(semantic_vocabulary::CallableContractId, u32)>,
-    /// Read state of each machine as a law or citation-only helper.
-    machines: IdTable<MachineId, Read>,
-    /// Read state of each value-returning machine (machines with value and law appear in both).
-    functions: IdTable<MachineId, Read>,
-    /// Fuel-recursive machines: `(machine, fuel_def_entry, fuel_data_entry, ranked_formal)`.
-    fueled: Vec<(MachineId, u32, u32, u32)>,
-    /// Fuel-recursive machines and their recursive-equation entries (auto-cited by callers).
-    equations: Vec<(MachineId, u32)>,
-    /// Active unfolding context while reading a machine's recursive-equation script.
-    unfolding: Option<Unfolding>,
-    /// Fuel-induction data set by `script` when a law cites itself at a computed natural.
-    within: Option<Within>,
-    /// Active machine and `result` substitution while reading a law's fuel induction.
-    result_as: Option<(MachineId, TermHandle)>,
-    /// Generic machine parameters in scope as bound variables under the machine's formals.
-    callable_scope: Vec<(SymbolHandle, TermHandle)>,
-    /// Variables bound by universal propositions (`Proposition::Universal`), keyed by place.
-    bound_values: Vec<(semantic_vocabulary::PlaceId, TermHandle)>,
-    /// Premises of each generic machine under its parameters and formals (checked at calls).
-    generic_premises: Vec<(MachineId, Vec<TermHandle>)>,
-    /// Premises read so far for the current machine, available to justify calls in later clauses.
-    held: Vec<HeldPremise>,
-    witness_functions: Vec<MachineId>,
-    /// Theorem laws sealed as pointwise: `(original_entry, pointwise_entry)` for callers to cite.
-    pointwise_laws: Vec<(u32, u32)>,
-    /// True while building a callee's premises at call args (their own calls checked at decl).
-    stating_premises: bool,
     /// Integer theory, declared when the program uses value-indexed data.
     integers: Option<proof_admission::SourceIntegerTheory>,
     /// Value-indexed data declarations, in declaration order.
     families: Vec<FamilyDeclared>,
-    /// Generic data declarations: `(symbol, inductive_entry, fields)`.
-    generic: Vec<(SymbolHandle, u32, GenericPlainData)>,
-    /// Record type formers read from a mathematical definition, with an empty entry during construction.
-    named_records: Vec<(SymbolHandle, Option<u32>)>,
-    /// Data records currently being declared, outermost first.
-    declaring: Vec<StructuralTypeId>,
-    /// Lazy-synced owner-bucket index over `signature.laws` for O(owner_laws) obligation lookup.
-    owner_law_buckets: OwnerLawBucketIndex,
 }
 
 impl<'p, Source> SignatureBuilder<'p, Source> {
-    fn new(program: Source, bodies: &'p IdTable<MachineId, Body>) -> Self {
+    fn new(program: Source) -> Self {
         Self {
             program,
-            bodies,
-            satisfactions: &[],
-            symbol_to_machine: Vec::new(),
-            entered_to_machine: Vec::new(),
-            named_definitions: Vec::new(),
-            named_machine_families: Vec::new(),
+            _lifetime: std::marker::PhantomData,
             signature: MathematicalSignature::default(),
-            type_parameters: Vec::new(),
-            data: Vec::new(),
-            boolean: None,
-            function_types: Default::default(),
-            machines: IdTable::default(),
-            functions: IdTable::default(),
-            fueled: Vec::new(),
-            equations: Vec::new(),
-            unfolding: None,
-            within: None,
-            result_as: None,
-            callable_scope: Vec::new(),
-            bound_values: Vec::new(),
-            generic_premises: Vec::new(),
-            held: Vec::new(),
-            witness_functions: Vec::new(),
-            pointwise_laws: Vec::new(),
-            stating_premises: false,
             integers: None,
             families: Vec::new(),
-            generic: Vec::new(),
-            named_records: Vec::new(),
-            declaring: Vec::new(),
-            owner_law_buckets: OwnerLawBucketIndex::default(),
         }
     }
 
@@ -500,8 +160,7 @@ impl<'p> IndexedSource<'p> for SignatureBuilder<'p, &'p IndexedDeclarations> {
 
 impl IndexedDeclarations {
     pub(crate) fn signature(&self, entry: MachineId) -> Checked<MathematicalSignature> {
-        let bodies = IdTable::default();
-        let mut builder = SignatureBuilder::new(self, &bodies);
+        let mut builder = SignatureBuilder::new(self);
         builder.declare_integers(entry)?;
         for family in &self.records {
             builder.indexed_family(entry, family)?;
@@ -516,15 +175,19 @@ impl IndexedDeclarations {
     }
 }
 
+#[cfg(test)]
 const OWNER_LAW_INLINE_THRESHOLD: usize = 16;
 
+#[cfg(test)]
 fn symbol_pair_hash(key: (u32, u32)) -> usize {
     use std::hash::BuildHasher;
     arena::BuildIndexHasher.hash_one(key) as usize
 }
 
+#[cfg(test)]
 const EMPTY_SLOT: u32 = u32::MAX;
 
+#[cfg(test)]
 #[derive(Default)]
 struct OwnerLawBucketIndex {
     indexed_law_count: usize,
@@ -533,6 +196,7 @@ struct OwnerLawBucketIndex {
     next_in_bucket: Vec<u32>,
 }
 
+#[cfg(test)]
 impl OwnerLawBucketIndex {
     fn sync(&mut self, laws: &[Law]) {
         if laws.len() <= OWNER_LAW_INLINE_THRESHOLD {
@@ -698,37 +362,18 @@ fn foreign_signature(id: MachineId, what: impl Into<String>) -> Refusal {
     }
 }
 
-/// Resolves slot-to-slot aliases in `body` and returns the remaining statements.
-fn spine(body: &Body) -> (Vec<usize>, Vec<&Statement>) {
-    let mut aliases: Vec<usize> = (0..body.slots.len()).collect();
-    let mut statements = Vec::with_capacity(body.statements.len());
-    for statement in &body.statements {
-        match statement {
-            Statement::Bind { slot, value }
-                if matches!(value.kind, ExpressionKind::Slot(source) if source < aliases.len())
-                    && *slot < aliases.len() =>
-            {
-                let ExpressionKind::Slot(source) = value.kind else {
-                    unreachable!("matched above")
-                };
-                aliases[*slot] = aliases[source];
-            }
-            other => statements.push(other),
-        }
-    }
-    (aliases, statements)
-}
-
 fn index(id: MachineId, length: usize) -> Checked<u32> {
     u32::try_from(length)
         .map_err(|_| foreign_signature(id, "mathematical signature index overflow"))
 }
 
+#[cfg(test)]
 #[inline]
 fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
     (symbol.arena_index(), symbol.generation())
 }
 
+#[cfg(test)]
 fn finalize_machine_index(rows: &mut Vec<((u32, u32), MachineId)>) {
     if rows.len() > 1 {
         rows.sort_unstable_by_key(|&(key, machine)| (key, machine));
@@ -736,6 +381,7 @@ fn finalize_machine_index(rows: &mut Vec<((u32, u32), MachineId)>) {
     }
 }
 
+#[cfg(test)]
 #[inline]
 fn lookup_machine_index(rows: &[((u32, u32), MachineId)], key: (u32, u32)) -> Option<MachineId> {
     rows.binary_search_by_key(&key, |&(k, _)| k)

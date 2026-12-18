@@ -25,15 +25,12 @@ pub(crate) struct GeneratedAccessorBoundary {
 pub(crate) struct BoundarySource {
     pub source: SymbolHandle,
     pub kind: semantic_vocabulary::BoundaryRequirementKind,
-    pub owner: SymbolHandle,
     pub signature: Signature,
     pub envelope: crate::publication::reach::SourceEnvelope,
     pub completion: BoundaryCompletion,
     pub owning_service: Option<semantic_vocabulary::ServiceId>,
     pub declaration: crate::declare::BoundaryDeclarationSource,
     pub accessor: Option<GeneratedAccessorBoundary>,
-    /// The requirement's formals and clause texts, for diagnostics only.
-    pub names: crate::MachineNames,
     /// Source formal positions whose declared types carry a lifetime the
     /// result type names (lifetimes.md, "Returned views"). `None` when the
     /// declaration names no result lifetime; `Some(empty)` when the result's
@@ -43,29 +40,8 @@ pub(crate) struct BoundarySource {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BoundaryNamespace {
     pub rows: IdTable<BoundaryMachineId, BoundarySource>,
-    zeroed_run_elements: Vec<Option<semantic_vocabulary::StructuralTypeId>>,
 }
 impl BoundaryNamespace {
-    pub fn set_zeroed_run_element(
-        &mut self,
-        boundary: BoundaryMachineId,
-        element: semantic_vocabulary::StructuralTypeId,
-    ) {
-        let index = boundary.get() as usize;
-        if self.zeroed_run_elements.len() <= index {
-            self.zeroed_run_elements.resize(index + 1, None);
-        }
-        self.zeroed_run_elements[index] = Some(element);
-    }
-    pub fn zeroed_run_element(
-        &self,
-        boundary: BoundaryMachineId,
-    ) -> Option<semantic_vocabulary::StructuralTypeId> {
-        self.zeroed_run_elements
-            .get(boundary.get() as usize)
-            .copied()
-            .flatten()
-    }
     pub fn row(&self, boundary: BoundaryMachineId) -> Option<&BoundarySource> {
         self.rows.get(boundary)
     }
@@ -401,11 +377,7 @@ impl BoundaryNamespace {
                 identity: checked.source.callable,
                 owner: checked.source.machine.clone(),
                 declaration: Some(checked),
-                numeric_intrinsic: if execution == CheckedBoundaryExecution::NumericPrimitive {
-                    None
-                } else {
-                    None
-                },
+                numeric_intrinsic: None,
                 role: BoundaryDeclarationRole::Callable,
                 kind: source.kind,
                 completion: source.completion,

@@ -1,6 +1,5 @@
 use crate::Signature;
 use ::wire::digest_encoder::DomainDigestEncoder;
-use arena::IdTable;
 use std::hash::Hash;
 use std::hash::Hasher;
 use terminal_psi::{
@@ -157,7 +156,7 @@ impl BoundaryDeclarationSource {
 
 pub(crate) fn boundary_declaration(
     _typed: Option<()>,
-    domain_sources: &arena::IdTable<
+    _domain_sources: &arena::IdTable<
         semantic_vocabulary::DomainSemanticId,
         terminal_check_tables::program::DomainSource,
     >,

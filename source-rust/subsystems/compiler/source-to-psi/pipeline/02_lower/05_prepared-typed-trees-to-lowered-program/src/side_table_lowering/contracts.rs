@@ -6241,7 +6241,7 @@ fn static_conformance_method<'syntax>(
         trait_symbol: owner.raw(),
         signature_index: u32::try_from(signature_index).ok()?,
     };
-    return conformance_method(context, item, expected);
+    conformance_method(context, item, expected)
 }
 
 fn conformance_method<'syntax>(

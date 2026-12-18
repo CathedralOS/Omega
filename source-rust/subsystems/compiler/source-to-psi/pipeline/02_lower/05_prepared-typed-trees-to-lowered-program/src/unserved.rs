@@ -2,7 +2,6 @@
 
 use crate::publication::SourceOrigin;
 use semantic_vocabulary::MachineId;
-use symbols::SymbolHandle;
 use terminal_check_tables::{Construct, Refusal, RefusalReason};
 
 /// What the subset does not serve, named for the refusal. Closed: a new

@@ -20,6 +20,7 @@ use crate::body::{
     Statement, Target, ValueIndexExpectation, ValueType,
 };
 
+#[cfg(test)]
 const INLINE_ID_MAP_LIMIT: usize = 16;
 
 #[inline]
@@ -116,6 +117,7 @@ impl<K: FrameKeyHash, V> SmallIdMap<K, V> {
         }
     }
 
+    #[cfg(test)]
     fn insert(&mut self, key: K, value: V) {
         if self.slots.is_empty() {
             for (existing, slot_value) in &mut self.entries {
@@ -155,6 +157,7 @@ impl<K: FrameKeyHash, V> SmallIdMap<K, V> {
         }
     }
 
+    #[cfg(test)]
     fn rehash(&mut self, new_capacity: usize) {
         let mut next_slots = vec![EMPTY_SLOT; new_capacity];
         let mask = new_capacity - 1;
@@ -179,18 +182,22 @@ pub(crate) struct FrameTypeMap {
 }
 
 impl FrameTypeMap {
+    #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.types.is_empty() && self.fields.is_empty() && self.cases.is_empty()
     }
 
+    #[cfg(test)]
     pub(crate) fn insert_type(&mut self, from: StructuralTypeId, to: StructuralTypeId) {
         self.types.insert(from, to);
     }
 
+    #[cfg(test)]
     pub(crate) fn insert_field(&mut self, from: StructuralFieldId, to: StructuralFieldId) {
         self.fields.insert(from, to);
     }
 
+    #[cfg(test)]
     pub(crate) fn insert_case(&mut self, from: StructuralCaseId, to: StructuralCaseId) {
         self.cases.insert(from, to);
     }
@@ -753,6 +760,7 @@ pub(crate) struct FoldedFrameTypes {
 }
 
 impl FoldedFrameTypes {
+    #[cfg(test)]
     pub(crate) fn insert(&mut self, frame: MachineId, member: MachineId, map: FrameTypeMap) {
         if !map.is_empty() {
             self.frames.insert((frame, member), map);
@@ -763,6 +771,7 @@ impl FoldedFrameTypes {
         self.frames.get_ref((frame, member))
     }
 
+    #[cfg(test)]
     pub(crate) fn type_in_frame(
         &self,
         frame: MachineId,

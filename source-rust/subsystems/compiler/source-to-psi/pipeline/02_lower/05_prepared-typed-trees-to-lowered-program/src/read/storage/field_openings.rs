@@ -2,11 +2,8 @@
 //! retains that member and expression in SourceOrigin. The lowering that
 //! materializes the operation supplies its actual structural place.
 use crate::SourceOrigin;
-use crate::body::{Regions, ValueType};
 use crate::source_state::package_openings::PackageOpeningHandle;
 use semantic_vocabulary::{MachineId, StructuralTypeId};
-use symbols::SymbolHandle;
-use terminal_check_tables::Checked;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FieldOpening {

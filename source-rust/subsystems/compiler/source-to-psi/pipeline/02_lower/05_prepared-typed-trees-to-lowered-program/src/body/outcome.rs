@@ -111,44 +111,6 @@ pub(crate) fn outcomes(
     walk.table()
 }
 
-/// `outcomes`, with the number of body walks it took; `by_rounds` instead
-/// walks every body in identity order each round until no row changes, the
-/// whole-program fixed point the callee-first walk must agree with.
-#[cfg(test)]
-pub(crate) fn counted_outcomes(
-    bodies: &IdTable<MachineId, Body>,
-    signatures: Signatures<'_>,
-    requirements: &[MachineId],
-    local_bodies: Option<&[MachineId]>,
-    inhabitation: &terminal_semantics::inhabitation::Inhabitation,
-    by_rounds: bool,
-) -> Checked<(IdTable<MachineId, Outcome>, usize)> {
-    let callables = crate::callables::CallableNamespace::default();
-    let mut walk = Walk::new(
-        bodies,
-        signatures,
-        requirements,
-        &[],
-        &callables,
-        local_bodies,
-        inhabitation,
-    )?;
-    if by_rounds {
-        loop {
-            let mut changed = false;
-            for (machine, body) in bodies.iter() {
-                changed |= walk.visit(machine, body)?;
-            }
-            if !changed {
-                break;
-            }
-        }
-    } else {
-        walk.settle(bodies, &crate::components::discover(bodies)?)?;
-    }
-    Ok((walk.table()?, walk.visits))
-}
-
 /// Compact 2-bit set of `CrashCause` values (Trap / Abort), avoiding heap
 /// allocations on every machine's reachability row.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

@@ -100,16 +100,12 @@ pub(crate) struct Lowered {
     pub machine: TerminalMachine,
     pub packages: terminal_psi::TerminalPackageCatalog,
     pub tables: MachineTables,
-    /// Write log captured during lowering (kept only in tests).
-    #[cfg(test)]
-    pub writes: Vec<places::WriteRow>,
     pub sources: MachineSources,
     pub designated: Vec<(OperationId, crate::DesignatedOperands)>,
     pub installed_interrupts: Vec<(OperationId, usize)>,
     pub theorem_applications: Vec<terminal_psi::TheoremApplication>,
     pub theorem_citations: Vec<terminal_psi::TheoremCitation>,
     pub static_reach_applications: Vec<terminal_psi::static_reach::StaticReachApplication>,
-    pub forwarded_calls: Vec<terminal_psi::ClosedForwardedCall>,
     /// Block invariants for loop heads with `requires` clauses, in head order.
     pub invariants: Vec<ScalarBlockInvariant>,
     pub value_qualifications: Vec<Option<crate::body::Qualification>>,
@@ -127,47 +123,6 @@ struct Head {
     structural_parameters: Vec<StructuralParameterDeclaration>,
     /// Slot bindings for each authored parameter across all lanes.
     bindings: Vec<Option<Bound>>,
-}
-
-/// Lowers machine `id`; `component` lists its call-cycle members (empty if acyclic).
-#[cfg(test)]
-pub(crate) fn machine(
-    id: MachineId,
-    contract: ContractId,
-    bodies: &IdTable<MachineId, Body>,
-    component: &[MachineId],
-    separate_entry: bool,
-    signatures: Signatures<'_>,
-    outcomes: &IdTable<MachineId, Outcome>,
-    records: &Records<'_>,
-    structural_types: &[terminal_psi::StructuralTypeDeclaration],
-    callables: &crate::callables::CallableNamespace,
-    boundaries: &crate::declare::boundaries::BoundaryNamespace,
-    requirement: bool,
-    qualifications: &mut crate::qualifications::Qualifications,
-) -> Checked<Lowered> {
-    let mut lowered = machine_with_read_only_qualifications(
-        id,
-        contract,
-        bodies,
-        component,
-        &[],
-        separate_entry,
-        &Default::default(),
-        &Default::default(),
-        signatures,
-        outcomes,
-        records,
-        structural_types,
-        None,
-        callables,
-        boundaries,
-        requirement,
-        &[],
-        qualifications,
-    )?;
-    apply_machine_qualifications(&mut lowered, qualifications)?;
-    Ok(lowered)
 }
 
 pub(crate) fn machine_with_read_only_qualifications(
@@ -282,36 +237,6 @@ pub(crate) fn signature_header(
     )
 }
 
-pub(crate) fn static_signature_header(
-    context: MachineId,
-    contract: ContractId,
-    signature: &Signature,
-    signatures: &IdTable<MachineId, Signature>,
-    outcomes: &IdTable<MachineId, Outcome>,
-    records: &Records<'_>,
-    callables: &crate::callables::CallableNamespace,
-    boundaries: &crate::declare::boundaries::BoundaryNamespace,
-    qualifications: &mut crate::qualifications::Qualifications,
-) -> Checked<SignatureHeader> {
-    let policy = if matches!(signature.crashes, crate::body::CrashCeiling::Inferred) {
-        crate::callables::headers::CallableCrashPolicy::Open
-    } else {
-        crate::callables::headers::CallableCrashPolicy::Closed
-    };
-    callable_header(
-        context,
-        contract,
-        signature,
-        signatures,
-        outcomes,
-        records,
-        callables,
-        boundaries,
-        policy,
-        qualifications,
-    )
-}
-
 fn callable_header(
     context: MachineId,
     contract: ContractId,
@@ -374,39 +299,6 @@ fn callable_header(
 }
 
 /// Resolves formal value and place IDs for contract clause calls without a body.
-pub(crate) fn clause_applications(
-    id: MachineId,
-    signature: &Signature,
-    calls: &[terminal_check_tables::program::ClauseCall],
-    signatures: Signatures<'_>,
-    outcomes: &IdTable<MachineId, Outcome>,
-    records: &Records<'_>,
-    callables: &crate::callables::CallableNamespace,
-    boundaries: &crate::declare::boundaries::BoundaryNamespace,
-    qualifications: &crate::qualifications::Qualifications,
-) -> Checked<terminal_check_tables::program::ClauseApplications> {
-    let mut lowering = Lowering::new(
-        id,
-        signature,
-        signatures,
-        outcomes,
-        records,
-        callables,
-        boundaries,
-        &signature.parameters,
-        qualifications,
-    );
-    let (mut formals, result) = lowering.formals()?;
-    formals.scalars.append(&mut formals.erased);
-    Ok(terminal_check_tables::program::ClauseApplications {
-        diagnostic: id,
-        inputs: formals.scalars,
-        places: formals.records,
-        result,
-        calls: calls.to_vec(),
-    })
-}
-
 fn begin<'a>(
     id: MachineId,
     signature: &'a Signature,
@@ -516,98 +408,6 @@ fn contract_header(
 
 /// Builds a requirement's `MachineContract` using the normal formal setup
 /// without a body; omitted effect clauses stay open rather than empty.
-pub(crate) fn declaration_contract(
-    caller: MachineId,
-    id: ContractId,
-    signature: &Signature,
-    selected_body: Option<MachineId>,
-    signatures: Signatures<'_>,
-    outcomes: &IdTable<MachineId, Outcome>,
-    records: &Records<'_>,
-    callables: &crate::callables::CallableNamespace,
-    qualifications: &mut crate::qualifications::Qualifications,
-) -> Checked<MachineContract> {
-    let selected = selected_body
-        .map(|body| terminal_check_tables::row(outcomes, body, caller, Construct::Machine))
-        .transpose()?;
-    let outcome = Outcome {
-        operational: signature
-            .operational
-            .published(selected.map_or([false; 2], |outcome| outcome.operational)),
-        completes_normally: selected.is_none_or(|outcome| outcome.completes_normally),
-        crash_routes: signature
-            .declared_crash_routes()
-            .or_else(|| selected.map(|outcome| outcome.crash_routes.as_slice()))
-            .unwrap_or_default()
-            .to_vec(),
-        service_reach: match selected {
-            Some(outcome) => outcome.service_reach.clone(),
-            None => match &signature.reaches {
-                crate::Ceiling::Authored(row) => row.clone(),
-                crate::Ceiling::Inferred => Vec::new(),
-            },
-        },
-        synchronous_entries: match &signature.invokes {
-            crate::Ceiling::Authored(row) => row.clone(),
-            crate::Ceiling::Inferred => selected
-                .map(|outcome| outcome.synchronous_entries.clone())
-                .unwrap_or_default(),
-        },
-    };
-    let mut lowering = Lowering::new(
-        caller,
-        signature,
-        signatures,
-        outcomes,
-        records,
-        callables,
-        signatures.boundaries,
-        &signature.parameters,
-        qualifications,
-    );
-    let (formals, result) = lowering.formals()?;
-    let ensures = signature
-        .ensures
-        .iter()
-        .enumerate()
-        // A trait law states an Identity over the trait's own operations,
-        // such as `multiply(a, add(b, c)) == add(multiply(a, b), multiply(a,
-        // c))`, before any implementation selects them. Psi names only
-        // selected operations, so the published requirement keeps no such
-        // law. Each implementation's member proves it over its own selected
-        // operations, and a generic body reads it from its check form's
-        // Identity table. Dropping a guarantee only publishes less.
-        .filter(|(_, proposition)| {
-            !matches!(
-                proposition,
-                Proposition::DeclarationIdentity(identity)
-                    if identity.has_abstract_operation()
-            )
-        })
-        .map(|(position, proposition)| {
-            let obligation = u64::try_from(position)
-                .ok()
-                .and_then(|position| position.checked_add(1))
-                .and_then(ObligationId::new)
-                .ok_or_else(|| lowering.internal("public guarantee coordinate overflow"))?;
-            Ok(ContractClause {
-                obligation,
-                proposition: proposition.clone(),
-            })
-        })
-        .collect::<Checked<Vec<_>>>()?;
-    let mut contract = contract_header(id, signature, formals, result, ensures, &outcome);
-    if selected.is_some() {
-        contract.declared_service_reach = Some(outcome.service_reach.clone());
-    }
-    // Publish normal-result memberships and content equations so conservation
-    // checks over `result in D` see the declared domain.
-    lowering.qualify_contract(&mut contract)?;
-    let value_qualifications = lowering.value_qualifications;
-    qualify_contract_declarations(qualifications, caller, &value_qualifications, &mut contract)?;
-    Ok(contract)
-}
-
 impl<'a> Lowering<'a> {
     fn new(
         id: MachineId,
@@ -1977,15 +1777,12 @@ impl<'a> Lowering<'a> {
         Ok(Lowered {
             machine,
             tables: self.tables,
-            #[cfg(test)]
-            writes: self.writes,
             sources: self.sources,
             designated: self.designated,
             installed_interrupts: self.installed_interrupts,
             theorem_applications: self.theorem_applications,
             theorem_citations: self.theorem_citations,
             static_reach_applications: self.static_reach_applications,
-            forwarded_calls: self.forwarded_calls,
             packages: self.packages,
             invariants: self.invariants,
             value_qualifications: self.value_qualifications,

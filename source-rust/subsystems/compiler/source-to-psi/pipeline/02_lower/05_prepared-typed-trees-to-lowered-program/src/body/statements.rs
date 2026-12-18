@@ -14,6 +14,7 @@ pub struct Body {
     pub statements: Vec<Statement>,
 }
 
+#[allow(dead_code)] // Some IR variants are lowered by `lower/` and awaiting `side_table_lowering` wiring.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
     /// Reserve this region's private register slot. Its first write supplies its value.
@@ -194,18 +195,6 @@ pub enum Statement {
     },
 }
 
-impl Statement {
-    /// An intentional discard in a synthesized body, with the same custody
-    /// obligations as the source `_ =` marker.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn discard(expression: Expression) -> Self {
-        Self::Evaluate {
-            expression,
-            discards_result: true,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct AssemblyGraphBlock {
     pub label: String,
@@ -257,6 +246,7 @@ impl ArmGuard {
 pub enum Target {
     /// Return the value established in an assembly register. Target admission
     /// checks that the selected calling plan returns its scalar in this view.
+    #[allow(dead_code)] // Lowered by `lower/`; awaiting `side_table_lowering` wiring.
     AssemblyReturn(language_core::inline_assembly::AsmRegisterView, Expression),
     /// A value, or a terminal call whose result completes the machine.
     Value(Expression),

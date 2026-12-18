@@ -5,7 +5,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CompletedValueCapture;
 
-use super::{ArmGuard, DomainInstance, Policy, Statement, Strict, ValueType};
+use super::{DomainInstance, Policy, Statement, Strict, ValueType};
 use crate::SourceOrigin;
 use semantic_vocabulary::{
     IntegerValue, MachineId, Proposition, StructuralFieldId, StructuralTypeId, ValueId,
@@ -51,92 +51,6 @@ impl Expression {
             _ => false,
         }
     }
-
-    pub(crate) fn with_membership_tests(
-        mut self,
-        tests: impl DoubleEndedIterator<Item = (Expression, DomainInstance)>,
-    ) -> Self {
-        for (subject, domain) in tests.rev() {
-            self = Self {
-                call_context: None,
-                result: self.result,
-                source: self.source,
-                kind: ExpressionKind::TestMembership {
-                    subject: Box::new(subject),
-                    domain,
-                    predicate: Box::new(self),
-                },
-            };
-        }
-        self
-    }
-
-    /// Returns true if every path exits via `crash` or `transition` without yielding a value.
-    pub(crate) fn diverges(&self) -> bool {
-        match &self.kind {
-            ExpressionKind::Block { statements, value } => {
-                value.as_deref().is_some_and(Self::diverges)
-                    || (value.is_none()
-                        && statements.last().is_some_and(|statement| {
-                            matches!(
-                                statement,
-                                Statement::Dispatch { .. }
-                                    | Statement::Arm {
-                                        guard: ArmGuard::Always | ArmGuard::Final(_),
-                                        ..
-                                    }
-                            )
-                        }))
-            }
-            ExpressionKind::Match { arms, default, .. } => {
-                (!arms.is_empty() || default.is_some())
-                    && arms.iter().all(|(_, arm)| arm.diverges())
-                    && default.as_deref().is_none_or(Self::diverges)
-            }
-            _ => false,
-        }
-    }
-}
-
-/// Converts a checked `ClauseValue` list into a scalar term.
-pub(crate) fn scalar_clause_value(
-    values: Vec<semantic_vocabulary::ClauseValue>,
-) -> Option<semantic_vocabulary::ScalarTerm> {
-    use semantic_vocabulary::{ClauseCarrier, ClauseOperand, ScalarTerm};
-    let mut terms = Vec::<ScalarTerm>::with_capacity(values.len());
-    for value in values {
-        let ClauseCarrier::Scalar(scalar_type) = value.carrier else {
-            return None;
-        };
-        let term = match value.operand {
-            ClauseOperand::Scalar(term) => term,
-            ClauseOperand::Application {
-                declaration,
-                arguments,
-            } => {
-                let arguments = arguments
-                    .into_iter()
-                    .map(|position| terms.get(position as usize).cloned())
-                    .collect::<Option<Vec<_>>>()?;
-                ScalarTerm::DeclarationApplication {
-                    declaration,
-                    arguments,
-                    scalar_type,
-                }
-            }
-            ClauseOperand::Input(_)
-            | ClauseOperand::ProjectedInput(_)
-            | ClauseOperand::Formal(_)
-            | ClauseOperand::MathematicalApplication { .. }
-            | ClauseOperand::Construction { .. }
-            | ClauseOperand::CaseTest { .. }
-            | ClauseOperand::FloatMeaning(_) => {
-                return None;
-            }
-        };
-        terms.push(term);
-    }
-    terms.pop()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -192,6 +106,7 @@ pub enum ValueIndexExpectation {
     SameAsSlot(usize),
 }
 
+#[allow(dead_code)] // Lowered by `lower/`; awaiting `side_table_lowering` wiring.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DescriptorControlOperation {
     ReadTaskRegister {
@@ -290,6 +205,7 @@ pub struct ReadResidentReference {
     pub resident: DomainInstance,
 }
 
+#[allow(dead_code)] // Lowered by `lower/`; awaiting `side_table_lowering` wiring.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BorrowWindow {
     Fixed {
@@ -302,6 +218,7 @@ pub enum BorrowWindow {
     },
 }
 
+#[allow(dead_code)] // Some IR variants are lowered by `lower/` and awaiting `side_table_lowering` wiring.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExpressionKind {
     CpuSupports(language_core::cpu_features::CpuFeature),
@@ -624,16 +541,8 @@ pub struct ProofSupply {
     pub instantiation: Vec<terminal_psi::TheoremSource>,
 }
 
-impl ProofSupply {
-    pub fn plain(source: terminal_psi::TheoremSource) -> Self {
-        Self {
-            source,
-            instantiation: Vec::new(),
-        }
-    }
-}
-
 /// Target of a mathematical application (`ExpressionKind::Applied`).
+#[allow(dead_code)] // Lowered by `lower/`; awaiting `side_table_lowering` wiring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppliedHead {
     /// A transparent mathematical definition applied to a prefix of its inputs.
@@ -650,6 +559,7 @@ pub enum AppliedHead {
 
 /// A machine passed for a machine parameter of a generic mathematical
 /// machine.
+#[allow(dead_code)] // Lowered by `lower/`; awaiting `side_table_lowering` wiring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PassedMachine {
     /// A machine parameter of the machine whose body this is.

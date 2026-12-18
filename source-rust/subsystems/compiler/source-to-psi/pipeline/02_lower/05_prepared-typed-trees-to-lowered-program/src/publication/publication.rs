@@ -3,7 +3,6 @@
 pub(crate) mod claims;
 pub(crate) mod reach;
 
-use crate::Elaboration;
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::{Construct, Refusal, RefusalReason, RefusalSite};
 

@@ -368,19 +368,6 @@ fn storage_plan(
     Ok(Ok(plan))
 }
 
-/// Install the store dispositions and cleanup `plan` reconstructed.
-/// Returns `Ok(true)` iff any edge cleanup roster was mutated; store
-/// dispositions (`StoreStructuralField::disposition`) are never read by
-/// descriptor replay and cannot change another machine's plan.
-#[cfg(test)]
-pub(crate) fn install_storage_plan(
-    machine: &mut terminal_psi::TerminalMachine,
-    plan: &terminal_semantics::plain_affine::Plan,
-) -> Checked<bool> {
-    let (_, rosters_changed, _) = install_storage_plan_detail(machine, plan)?;
-    Ok(rosters_changed)
-}
-
 fn install_storage_plan_outcome(
     machine: &mut terminal_psi::TerminalMachine,
     plan: &terminal_semantics::plain_affine::Plan,

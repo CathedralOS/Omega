@@ -372,6 +372,7 @@ impl Signature {
         Some(source - erased_before)
     }
 
+    #[cfg(test)]
     pub(crate) fn source_parameter_position(&self, runtime: usize) -> Option<usize> {
         if runtime >= self.parameters.len() - self.erased.len() {
             return None;
@@ -527,41 +528,6 @@ pub(crate) fn formal_reference_values(
     )
 }
 
-/// Shared numbering for formal value IDs used by the reader and lowering: the `k`-th
-/// runtime value formal (scalar or rigid) gets `k + 1`, followed by a scalar result
-/// pseudo-value, then erased scalar formals in position order. Matches Terminal Psi's
-/// split between `TerminalMachine::parameters` and `MachineContract::erased_scalar_formals`.
-/// Borrowed formals (third flag) are always places and receive `None`.
-pub fn formal_values(
-    formals: impl Iterator<Item = (ValueType, bool, bool)> + Clone,
-    result: Option<ValueType>,
-) -> Vec<Option<ValueId>> {
-    terminal_check_tables::contracts::formal_value_ids(
-        formals.map(|(value_type, erased, borrowed)| {
-            (value_type.declared().is_some(), erased, borrowed)
-        }),
-        result.and_then(ValueType::declared).is_some(),
-    )
-}
-
-/// Shape summary used to number inputs before reading dependent types; must match full signatures.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FormalValueShape {
-    pub declared: bool,
-    pub erased: bool,
-    pub borrowed: bool,
-}
-
-pub(crate) fn formal_value_ids(
-    formals: impl Iterator<Item = FormalValueShape> + Clone,
-    result: bool,
-) -> Vec<Option<ValueId>> {
-    terminal_check_tables::contracts::formal_value_ids(
-        formals.map(|shape| (shape.declared, shape.erased, shape.borrowed)),
-        result,
-    )
-}
-
 /// Effect ceiling axes a machine header can bound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Axis {
@@ -577,54 +543,6 @@ impl Axis {
 }
 
 impl Signature {
-    pub(crate) fn static_signature(&self) -> terminal_check_tables::contracts::StaticSignature {
-        use terminal_check_tables::contracts::{StaticBorrowed, StaticSignature, StaticValueType};
-        let carrier = |value| match value {
-            ValueType::Scalar(scalar, _) => StaticValueType::Scalar(scalar),
-            ValueType::Record(record, _, _) => StaticValueType::Record(record),
-            ValueType::Rigid(rigid) => StaticValueType::Rigid(rigid),
-        };
-        let ensures = if self.ensures.is_empty() {
-            Vec::new()
-        } else {
-            terminal_codec::contract_forms::clauses(
-                self.ensures
-                    .iter()
-                    .filter(|clause| {
-                        !matches!(
-                            clause,
-                            semantic_vocabulary::Proposition::ContentConservation(_)
-                        )
-                    })
-                    .cloned()
-                    .collect(),
-                terminal_codec::contract_forms::RepeatedClauses::Merge,
-            )
-            .unwrap_or_else(|_| self.ensures.clone())
-        };
-        StaticSignature {
-            parameters: self.parameters.iter().copied().map(carrier).collect(),
-            erased: self.erased.clone(),
-            borrowed: self
-                .borrowed
-                .iter()
-                .map(|borrowed| StaticBorrowed {
-                    proof_scalars: borrowed
-                        .proof_fields
-                        .iter()
-                        .map(|&(_, scalar)| scalar)
-                        .collect(),
-                    position: borrowed.position,
-                    access: borrowed.access,
-                })
-                .collect(),
-            result: self.result.map(carrier),
-            requires: self.requires.clone(),
-            ensures,
-            crashes: self.crashes.clone(),
-        }
-    }
-
     pub fn ceiling(&self, axis: Axis) -> &Ceiling {
         match axis {
             Axis::Reach => &self.reaches,

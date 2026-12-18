@@ -3,7 +3,7 @@ use super::{CallGraph, Components, index};
 use crate::body::{ExpressionKind, Signature};
 use crate::read::ConstBinding;
 use arena::IdTable;
-use semantic_vocabulary::{MachineId, ScalarTerm};
+use semantic_vocabulary::MachineId;
 use terminal_check_tables::{Checked, Construct};
 
 /// Each member's slots, in the same order as the corresponding inputs of
@@ -14,37 +14,6 @@ pub(crate) struct ForwardedConsts(IdTable<MachineId, Vec<usize>>);
 impl ForwardedConsts {
     pub(crate) fn slots(&self, member: MachineId) -> &[usize] {
         self.0.get(member).map_or(&[], Vec::as_slice)
-    }
-
-    /// Translate a const term from the machine where it was written to the
-    /// machine whose frame executes the call. Literals have no frame.
-    pub(crate) fn term_in_frame(
-        &self,
-        term: &ScalarTerm,
-        member: MachineId,
-        frame: MachineId,
-        signatures: &IdTable<MachineId, Signature>,
-    ) -> Option<ScalarTerm> {
-        if member == frame {
-            return Some(term.clone());
-        }
-        match term {
-            ScalarTerm::Integer { .. } | ScalarTerm::Boolean(_) => Some(term.clone()),
-            ScalarTerm::Value { id, scalar_type } => {
-                let formals = signatures.get(member)?.formal_values();
-                let slot = formals.iter().position(|value| *value == Some(*id))?;
-                let group = self.slots(member).iter().position(|value| *value == slot)?;
-                let frame_slot = *self.slots(frame).get(group)?;
-                let target = signatures
-                    .get(frame)?
-                    .formal_values()
-                    .get(frame_slot)
-                    .copied()
-                    .flatten()?;
-                Some(ScalarTerm::value(target, *scalar_type))
-            }
-            _ => None,
-        }
     }
 
     pub(super) fn discover<'a>(
