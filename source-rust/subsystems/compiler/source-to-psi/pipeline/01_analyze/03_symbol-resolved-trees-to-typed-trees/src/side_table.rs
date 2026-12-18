@@ -9623,30 +9623,32 @@ impl<'input> SideTableTyper<'input> {
                     _ => None,
                 };
                 if atomic_domain.is_some() {
+                    let check_atomic_operand_domain =
+                        |this: &mut Self, operand: ExpressionHandle| {
+                            if matches!(
+                                this.typed.type_pool.kind(element_ty),
+                                Some(TypeKind::Int | TypeKind::Bool | TypeKind::Float)
+                            ) && let Some(supplied) = this.known_supplied_domain(operand)
+                                && supplied != atomic_domain
+                            {
+                                this.record_diagnostic(
+                                    TypeRefusalKind::DomainConstraint,
+                                    this.ast.expressions.source_span(operand),
+                                    Some(element_ty),
+                                    Some(element_ty),
+                                    "atomic operand must have the cell's exact resident type, including its domains".to_owned(),
+                                );
+                            }
+                        };
                     match method_name {
                         "store" | "swap" if !argument_handles.is_empty() => {
-                            self.check_binding_domain(
-                                element_ty,
-                                atomic_domain,
-                                argument_handles[0],
-                                Destination::Argument,
-                            );
+                            check_atomic_operand_domain(self, argument_handles[0]);
                         }
                         "compare_exchange" | "compare_exchange_weak" | "compare_exchange_once"
                             if argument_handles.len() >= 2 =>
                         {
-                            self.check_binding_domain(
-                                element_ty,
-                                atomic_domain,
-                                argument_handles[0],
-                                Destination::Argument,
-                            );
-                            self.check_binding_domain(
-                                element_ty,
-                                atomic_domain,
-                                argument_handles[1],
-                                Destination::Argument,
-                            );
+                            check_atomic_operand_domain(self, argument_handles[0]);
+                            check_atomic_operand_domain(self, argument_handles[1]);
                         }
                         _ => {}
                     }
