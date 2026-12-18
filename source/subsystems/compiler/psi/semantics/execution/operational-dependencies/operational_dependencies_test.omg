@@ -580,3 +580,225 @@ public machine test_aggregate_proof_matching()
         32u64
     ));
 }
+
+data DeepAggregateScratch {
+    types: [|od|::AggregateTypeRow; 81];
+    fields: [|od|::AggregateFieldRow; 80];
+    terms: [|od|::ProofTermNode; 81];
+    field_terms: [|od|::ProofFieldTerm; 80];
+    stack: [|od|::AggregateWorkItem; 96];
+    finish_flags: [u8; 96];
+    active_pairs: [|od|::AggregateWorkItem; 96];
+    done_pairs: [|od|::AggregateWorkItem; 96];
+}
+
+machine fill_dirty_finish_flags(
+    flags: @mutable [u8],
+    flag_cursor: u64,
+    dirty_value: u8
+)
+    requires flag_cursor <= flags.length
+    terminates by flags.length - flag_cursor
+{
+    transition flag_cursor == flags.length {
+        true -> {},
+        false -> {
+            flags[flag_cursor] = dirty_value;
+            fill_dirty_finish_flags(flags, flag_cursor + 1u64, dirty_value)
+        }
+    }
+}
+
+machine build_deep_aggregate_chain(
+    types: @mutable [|od|::AggregateTypeRow],
+    fields: @mutable [|od|::AggregateFieldRow],
+    terms: @mutable [|od|::ProofTermNode],
+    field_terms: @mutable [|od|::ProofFieldTerm],
+    node_cursor: u64,
+    chain_len: u64
+)
+    requires node_cursor <= chain_len
+    requires chain_len <= types.length
+    requires chain_len <= fields.length
+    requires chain_len <= terms.length
+    requires chain_len <= field_terms.length
+    requires chain_len <= 1000u64
+    terminates by chain_len - node_cursor
+{
+    transition node_cursor == chain_len {
+        true -> {},
+        false -> {
+            let current_id: u64 = node_cursor + 1u64;
+            let next_id: u64 = current_id + 1u64;
+            let current_identity: u64 = 1000u64 + current_id;
+            let field_identity: u64 = 2000u64 + current_id;
+            types[node_cursor] = |od|::AggregateTypeRow {
+                id: current_id,
+                identity: current_identity,
+                has_requires: false,
+                has_scalar_restriction: false,
+                owns_linear_claim: false,
+                has_nominal_cleanup: false,
+                has_quotient_carrier: false,
+                primitive_quals: 0u64,
+                shape: |od|::SHAPE_RECORD,
+                scalar_type: 0u64,
+                element_type: 0u64,
+                has_literal_length: false,
+                array_length: 0u64,
+                field_start: node_cursor,
+                field_len: 1u64
+            };
+            fields[node_cursor] = |od|::AggregateFieldRow {
+                field_quals: 0u64,
+                identity: field_identity,
+                field_kind: |od|::FIELD_STRUCTURAL,
+                type_or_scalar: next_id
+            };
+            terms[node_cursor] = |od|::ProofTermNode {
+                kind: |od|::TERM_CONSTRUCTION,
+                formal_position: 0u64,
+                type_identity: current_identity,
+                has_case_identity: false,
+                child_start: node_cursor,
+                child_len: 1u64,
+                scalar_type: 0u64,
+                scalar_valid: false
+            };
+            field_terms[node_cursor] = |od|::ProofFieldTerm {
+                field_identity: field_identity,
+                term_index: node_cursor + 1u64
+            };
+            build_deep_aggregate_chain(types, fields, terms, field_terms, node_cursor + 1u64, chain_len)
+        }
+    }
+}
+
+public machine test_aggregate_proof_matches_unbounded_scratch_past_64_cap()
+    satisfies OperationalDependenciesTests::run
+    crashes? Trap
+{
+    mutable scratch: DeepAggregateScratch = DeepAggregateScratch { .. };
+    let empty_formals: [|od|::ProofFormalRow; 0] = [];
+    let empty_array_elems: [u64; 0] = [];
+
+    // Build an 80-deep nested record proof (exceeding the legacy 64-slot stack / finish_mask / active / done cap).
+    build_deep_aggregate_chain(
+        @mutable scratch.types[..],
+        @mutable scratch.fields[..],
+        @mutable scratch.terms[..],
+        @mutable scratch.field_terms[..],
+        0u64,
+        80u64
+    );
+    scratch.types[80u64] = |od|::AggregateTypeRow {
+        id: 81u64,
+        identity: 1081u64,
+        has_requires: false,
+        has_scalar_restriction: false,
+        owns_linear_claim: false,
+        has_nominal_cleanup: false,
+        has_quotient_carrier: false,
+        primitive_quals: 0u64,
+        shape: |od|::SHAPE_PRIMITIVE_SCALAR,
+        scalar_type: 7u64,
+        element_type: 0u64,
+        has_literal_length: false,
+        array_length: 0u64,
+        field_start: 0u64,
+        field_len: 0u64
+    };
+    scratch.terms[80u64] = |od|::ProofTermNode {
+        kind: |od|::TERM_SCALAR_LITERAL,
+        formal_position: 0u64,
+        type_identity: 0u64,
+        has_case_identity: false,
+        child_start: 0u64,
+        child_len: 0u64,
+        scalar_type: 7u64,
+        scalar_valid: true
+    };
+
+    // Legacy 64-slot wrapper rejects 80-deep chain.
+    require_true(!|od|::aggregate_proof_matches(
+        @scratch.types[..],
+        @scratch.fields[..],
+        @empty_formals[..],
+        1001u64,
+        @scratch.terms[..],
+        @empty_array_elems[..],
+        @scratch.field_terms[..],
+        0u64,
+        @mutable scratch.stack[..64u64],
+        512u64
+    ));
+
+    // Unbounded scratch succeeds even when finish_flags starts dirty.
+    fill_dirty_finish_flags(@mutable scratch.finish_flags[..], 0u64, 1u8);
+    require_true(|od|::aggregate_proof_matches_with_scratch(
+        @scratch.types[..],
+        @scratch.fields[..],
+        @empty_formals[..],
+        1001u64,
+        @scratch.terms[..],
+        @empty_array_elems[..],
+        @scratch.field_terms[..],
+        0u64,
+        @mutable scratch.stack[..],
+        @mutable scratch.finish_flags[..],
+        @mutable scratch.active_pairs[..],
+        @mutable scratch.done_pairs[..],
+        512u64
+    ));
+
+    // Undersized finish_flags or done_pairs fails closed.
+    require_true(!|od|::aggregate_proof_matches_with_scratch(
+        @scratch.types[..],
+        @scratch.fields[..],
+        @empty_formals[..],
+        1001u64,
+        @scratch.terms[..],
+        @empty_array_elems[..],
+        @scratch.field_terms[..],
+        0u64,
+        @mutable scratch.stack[..],
+        @mutable scratch.finish_flags[..32u64],
+        @mutable scratch.active_pairs[..],
+        @mutable scratch.done_pairs[..],
+        512u64
+    ));
+    require_true(!|od|::aggregate_proof_matches_with_scratch(
+        @scratch.types[..],
+        @scratch.fields[..],
+        @empty_formals[..],
+        1001u64,
+        @scratch.terms[..],
+        @empty_array_elems[..],
+        @scratch.field_terms[..],
+        0u64,
+        @mutable scratch.stack[..],
+        @mutable scratch.finish_flags[..],
+        @mutable scratch.active_pairs[..],
+        @mutable scratch.done_pairs[..64u64],
+        512u64
+    ));
+
+    // Cycle at depth 80 (field 79 loops back to root type 1 / term 0) fails closed.
+    scratch.fields[79u64].type_or_scalar = 1u64;
+    scratch.field_terms[79u64].term_index = 0u64;
+    require_true(!|od|::aggregate_proof_matches_with_scratch(
+        @scratch.types[..],
+        @scratch.fields[..],
+        @empty_formals[..],
+        1001u64,
+        @scratch.terms[..],
+        @empty_array_elems[..],
+        @scratch.field_terms[..],
+        0u64,
+        @mutable scratch.stack[..],
+        @mutable scratch.finish_flags[..],
+        @mutable scratch.active_pairs[..],
+        @mutable scratch.done_pairs[..],
+        512u64
+    ));
+}
