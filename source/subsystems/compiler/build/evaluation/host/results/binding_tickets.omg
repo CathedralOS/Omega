@@ -54,9 +54,18 @@ public data ProviderForm [copy] {
     case Target;
     case Mode;
     case TargetedMode;
+    case TargetedGroup;
+}
+
+// A group is identified by its execution in this activation. Repeated
+// calls to the same registration site issue distinct settings.
+public data ProviderScope [copy] {
+    case Product;
+    case Group(registration: u64);
 }
 
 public data Provider [copy] {
+    scope: ProviderScope;
     index: u64;
     target: u8;
     mode: u8;
@@ -80,6 +89,7 @@ public data GroupLayout [copy] {
 }
 
 public data Group [copy] {
+    settings_root: u64;
     index: u64;
     disabled: bool;
     private_filesystem: bool;
@@ -152,11 +162,12 @@ public data Arguments [copy] {
     case Original(receiver: Receiver);
     // A shared projection of exactly one field from the original root.
     case Tests(root: u64, field: u32, structural_type: u64);
-    case RegisterGroup(ticket: u64, settings_reference: u64);
+    case RegisterGroup(ticket: u64, settings_reference: u64, settings_root: u64);
     case Unsigned(ticket: u64);
     case Target(ticket: u64, code: u64);
     case Mode(ticket: u64, mode: u8);
     case TargetedMode(ticket: u64, code: u64, mode: u8);
+    case TargetedGroup(ticket: u64, code: u64, settings_root: u64);
     case Native(ticket: u64, code: u64, kind: u8, locator_id: u64);
     case Describe(ticket: u64, structural_type: u64);
     case Invalid;
@@ -555,6 +566,7 @@ public machine dispatch(
                     Arguments::Target { ticket,.. } -> ticket,
                     Arguments::Mode { ticket,.. } -> ticket,
                     Arguments::TargetedMode { ticket,.. } -> ticket,
+                    Arguments::TargetedGroup { ticket,.. } -> ticket,
                     Arguments::Native { ticket,.. } -> ticket,
                     _ -> host.issued
                 };
@@ -608,17 +620,26 @@ machine commit(
             },
         Selection::Group { index } -> {
             let at: u64 = host.group_count;
-            let reference: u64 = match arguments {
-                Arguments::RegisterGroup { settings_reference,.. } -> settings_reference,
+            let root: u64 = match arguments {
+                Arguments::RegisterGroup { settings_reference, settings_root,.. } ->
+                    match settings_reference == host.group_layout.settings_reference && settings_reference != 0 {
+                        true -> settings_root,
+                        false -> 0
+                    },
                 _ -> 0
             };
             transition pending {
                 Selection::Group { index as prepared } -> {
                     transition {
                         index != prepared || index >= host.group_sites || at >= host.groups.length -> Result::Refused,
-                        reference == 0 || reference != host.group_layout.settings_reference -> Result::Refused,
+                        root <= host.original.root || (at != 0 && root <= host.groups[at - 1].settings_root) -> Result::Refused,
                         _ -> {
-                            host.groups[at] = Group { index: index, disabled: false, private_filesystem: false };
+                            host.groups[at] = Group {
+                                index: index,
+                                settings_root: root,
+                                disabled: false,
+                                private_filesystem: false
+                            };
                             host.group_count = at + 1;
                             Result::Group { registration: at }
                         }
@@ -760,6 +781,22 @@ machine record_native(
     }
 }
 
+// A group argument must resolve to an execution. A failed lookup cannot
+// satisfy any provider form, including an ordinary Product selection.
+machine issued_group(
+    host: @Activation,
+    root: u64,
+    end: u64
+) -> ProviderScope
+    terminates by end
+{
+    transition {
+        root == 0 || end == 0 || end > host.groups.length -> ProviderScope::Product,
+        host.groups[end - 1].settings_root == root -> ProviderScope::Group { registration: end - 1 },
+        _ -> issued_group(host, root, end - 1)
+    }
+}
+
 // The caller has decoded the option from its own checked declaration.
 // Never truncate a target code to a byte before consulting the catalog.
 machine select_provider(
@@ -771,6 +808,7 @@ machine select_provider(
     let target: u8 = match arguments {
         Arguments::Target { code,.. } -> |catalog|::product_target_from_code(code),
         Arguments::TargetedMode { code,.. } -> |catalog|::product_target_from_code(code),
+        Arguments::TargetedGroup { code,.. } -> |catalog|::product_target_from_code(code),
         _ -> |catalog|::TARGET_NONE
     };
     let mode: u8 = match arguments {
@@ -778,18 +816,23 @@ machine select_provider(
         Arguments::TargetedMode { mode as value,.. } -> value,
         _ -> |catalog|::COMP_MODE_FUSED
     };
+    let scope: ProviderScope = match arguments {
+        Arguments::TargetedGroup { settings_root,.. } -> issued_group(host, settings_root, host.group_count),
+        _ -> ProviderScope::Product
+    };
     let accepted: bool = match form {
         ProviderForm::Plain -> arguments in Arguments::Unsigned,
         ProviderForm::Target -> (arguments in Arguments::Target) && target != |catalog|::TARGET_NONE,
         ProviderForm::Mode -> arguments in Arguments::Mode,
-        ProviderForm::TargetedMode -> (arguments in Arguments::TargetedMode) && target != |catalog|::TARGET_NONE
+        ProviderForm::TargetedMode -> (arguments in Arguments::TargetedMode) && target != |catalog|::TARGET_NONE,
+        ProviderForm::TargetedGroup -> (scope in ProviderScope::Group) && target != |catalog|::TARGET_NONE
     };
     let at: u64 = host.provider_count;
     transition {
         !accepted || at >= host.providers.length -> Result::Refused,
         mode != |catalog|::COMP_MODE_FUSED && mode != |catalog|::COMP_MODE_INDEPENDENT -> Result::Refused,
         _ -> {
-            host.providers[at] = Provider { index: index, target: target, mode: mode };
+            host.providers[at] = Provider { index: index, target: target, mode: mode, scope: scope };
             host.provider_count = at + 1;
             Result::Unit
         }

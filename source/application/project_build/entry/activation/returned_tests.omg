@@ -14,6 +14,26 @@ public data Selection [copy] {
     case Declared(path: |storage|::PathKey);
 }
 
+public machine flag(
+    field: |records|::NamedField,
+    parent: |storage|::PathKey
+) -> Selection {
+    match field {
+        |records|::NamedField::Found { value } ->
+            match value.field_type {
+                |fields|::FieldType::Scalar { value as scalar } ->
+                    match scalar.tag == |places|::SCALAR_BOOLEAN && value.header.identity != 0 {
+                        true -> Selection::Declared {
+                                path: |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, value.header.identity as u64)
+                            },
+                        false -> Selection::Invalid
+                    },
+                _ -> Selection::Invalid
+            },
+        _ -> Selection::Invalid
+    }
+}
+
 public machine select(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
@@ -24,29 +44,14 @@ public machine select(
         |records|::NamedField::Absent -> Selection::Absent,
         |records|::NamedField::Found { value as tests } ->
             match tests.field_type {
-                |fields|::FieldType::Structural { type_id } ->
-                    match |records|::find_field(semantic, identities, types, type_id, "disabled") {
-                        |records|::NamedField::Absent -> Selection::Absent,
-                        |records|::NamedField::Found { value as disabled } ->
-                            match disabled.field_type {
-                                |fields|::FieldType::Scalar { value } -> {
-                                    let parent: |storage|::PathKey = |storage|::path_append(
-                                        |storage|::empty_path(),
-                                        |storage|::SEG_KIND_FIELD,
-                                        tests.header.identity as u64
-                                    );
-                                    transition value.tag == |places|::SCALAR_BOOLEAN && tests.header.identity != 0 && disabled.header.identity != 0 {
-                                        true ->
-                                            Selection::Declared {
-                                                path: |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, disabled.header.identity as u64)
-                                            },
-                                        false -> Selection::Invalid
-                                    }
-                                },
-                                _ -> Selection::Invalid
-                            },
-                        _ -> Selection::Invalid
-                    },
+                |fields|::FieldType::Structural { type_id } -> {
+                    let disabled: |records|::NamedField = |records|::find_field(semantic, identities, types, type_id, "disabled");
+                    transition {
+                        disabled in |records|::NamedField::Absent -> Selection::Absent,
+                        tests.header.identity == 0 -> Selection::Invalid,
+                        _ -> flag(disabled, |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, tests.header.identity as u64))
+                    }
+                },
                 _ -> Selection::Invalid
             },
         _ -> Selection::Invalid
@@ -55,8 +60,8 @@ public machine select(
 
 public data Setting [copy] {
     case Invalid;
-    case Enabled;
-    case Disabled;
+    case Clear;
+    case Set;
 }
 
 public machine read(
@@ -66,13 +71,13 @@ public machine read(
 ) -> Setting {
     transition selected {
         Selection::Invalid -> Setting::Invalid,
-        Selection::Absent -> Setting::Enabled,
+        Selection::Absent -> Setting::Clear,
         Selection::Declared { path } -> {
             let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, root, path);
             transition {
                 !cell.found || cell.val.tag != |values|::VAL_BOOL || cell.val.width_bits != 1 || cell.val.sign != 0 || cell.val.hi != 0 -> Setting::Invalid,
-                cell.val.lo == 0 -> Setting::Enabled,
-                cell.val.lo == 1 -> Setting::Disabled,
+                cell.val.lo == 0 -> Setting::Clear,
+                cell.val.lo == 1 -> Setting::Set,
                 _ -> Setting::Invalid
             }
         }

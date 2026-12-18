@@ -188,6 +188,9 @@ public machine append_path(
 // Its storage is the referent's declaration, not the enclosing record's.
 public data Place [copy] {
     id: u64;
+    // One-based instruction that issued this block-local host loan.
+    // Local aliases carry the origin but never own its release.
+    resident_source: u32;
     // An immutable scalar is retained by its lowered value until read.
     // It has no addressable place to pass, write through or return.
     scalar_source: u32;
@@ -206,6 +209,28 @@ public machine whole(
     match value.seg_count == 0 {
         true -> value.id,
         false -> 0
+    }
+}
+
+// A scoped result is a reference carrier, even after a local load.
+// Trace records the path from leaf to root. Append the referent last
+// so it precedes the field and index segments on the wire.
+public machine projected_root(
+    input: @|codec|::CanonicalPublishInput,
+    value: Place,
+    path: @mutable Projection
+) -> u64 {
+    let at: u64 = value.first_seg as u64;
+    let depth: u64 = path.count;
+    transition {
+        value.seg_count == 0 -> value.id,
+        value.id == 0 || value.resident_source == 0 || value.seg_count != 1 || depth >= path.segments.length -> 0,
+        at >= input.path_seg_count || at >= input.path_segs.length || input.path_segs[at].tag != |tags|::SEG_REFERENT -> 0,
+        _ -> {
+            path.segments[depth] = input.path_segs[at];
+            path.count = depth + 1;
+            value.id
+        }
     }
 }
 
@@ -322,6 +347,10 @@ public machine lend(
             let target: u64 = source - 1;
             let valid: bool = trace(typed, program, map, input, values, target, @mutable path);
             let root: u64 = path.root;
+            let place: u64 = match valid && root < slot && root < values.length {
+                true -> projected_root(input, values[root], @mutable path),
+                false -> 0
+            };
             let count: u64 = path.count;
             let first: u64 = input.path_seg_count;
             transition {
@@ -330,7 +359,6 @@ public machine lend(
                 _ -> {
                     let base: |ir|::LoweredInst = program.insts[root];
                     let local: u64 = base.arg_a as u64;
-                    let place: u64 = whole(values[root]);
                     transition {
                         place == 0 -> invalid,
                         // An immediately borrowed constructor already owns a
@@ -350,10 +378,12 @@ public machine lend(
                         program.locals[local - 1].type_id != base.type_id -> invalid,
                         !permits_loan(typed, program.locals[local - 1], access) -> invalid,
                         !append_path(@path, input, count, false) -> invalid,
-                        _ -> Place {
+                        _ ->
+                            Place {
                                 id: place,
                                 storage: map.ids[key],
                                 access: access,
+                                resident_source: values[root].resident_source,
                                 first_seg: first as u32,
                                 seg_count: count as u32,
                                 ..

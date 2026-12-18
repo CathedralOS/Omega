@@ -405,12 +405,13 @@ public data Declaration [copy] {
     case Full;
 }
 
-// Link the closed source argument to the actual owned wire parameter.
-public machine owned_boundary_parameter(
+// Bind a closed source type and its access to the actual wire parameter.
+public machine boundary_parameter(
     input: @|canonical_publish|::CanonicalPublishInput,
     boundary: u64,
     map: @TypeMap,
-    ty: u32
+    ty: u32,
+    access: u8
 ) -> u64 {
     let source: u64 = ty as u64;
     transition {
@@ -422,7 +423,7 @@ public machine owned_boundary_parameter(
             transition {
                 member.id != boundary || member.struct_param_count != 1 || at >= input.boundary_struct_param_count || at >= input.boundary_struct_params.length ->
                     0,
-                input.boundary_struct_params[at].access != |declaration|::ACCESS_OWNED || input.boundary_struct_params[at].structural_type != id -> 0,
+                input.boundary_struct_params[at].access != access || input.boundary_struct_params[at].structural_type != id -> 0,
                 id == 0 || id > input.structural_type_count || id > input.structural_types.length || input.structural_types[id - 1].id != id -> 0,
                 _ -> id
             }

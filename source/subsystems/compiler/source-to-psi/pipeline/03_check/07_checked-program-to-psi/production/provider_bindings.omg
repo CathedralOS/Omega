@@ -6,6 +6,7 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use production/root_bindings.omg as roots;
 use production/provider_options.omg as options;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use production/storage_types.omg as storage;
 
 public data Action [copy] {
@@ -21,6 +22,9 @@ public data Binding [copy] {
     request: |types|::ProductOperands;
     targeted: bool;
     option: |options|::Shape;
+    // For a targeted settings loan, this is the declared referent instead
+    // of an owned option. The issuing registration is known only at runtime.
+    group_referent: u64;
 }
 
 public data Bindings {
@@ -64,16 +68,38 @@ public machine retain(
                                 index == 0 || index > bindings.count || index > bindings.rows.length -> false,
                                 bindings.rows[index - 1].prepare.machine_id != site.machine_id -> false,
                                 _ -> {
+                                    let ty: u32 = match action {
+                                        Action::Option { ty as operand,.. } -> operand,
+                                        _ -> 0
+                                    };
+                                    let loan: bool = |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE;
+                                    let referent: u64 = match loan {
+                                        true ->
+                                            |storage|::boundary_parameter(
+                                                input,
+                                                site.boundary_id,
+                                                map,
+                                                |types|::type_data_a(@typed.pool, ty),
+                                                |tags|::ACCESS_MUTABLE_BORROW
+                                            ),
+                                        false -> 0
+                                    };
                                     let option: |options|::Shape = match action {
-                                        Action::Option { ty, target,.. } -> declared_option(input, site.boundary_id, map, ty, target),
+                                        Action::Option { target,.. } ->
+                                            match loan {
+                                                true -> |options|::Shape { .. },
+                                                false -> declared_option(input, site.boundary_id, map, ty, target)
+                                            },
                                         _ -> |options|::Shape { .. }
                                     };
                                     transition {
-                                        (action in Action::Option) && option.storage == 0 -> false,
+                                        loan && (referent == 0 || |types|::type_data_b(@typed.pool, ty) != |types|::REF_ACCESS_MUTABLE) -> false,
+                                        (action in Action::Option) && !loan && option.storage == 0 -> false,
                                         !|roots|::consume(value, pending) -> false,
                                         _ -> {
                                             bindings.rows[index - 1].select = site;
                                             bindings.rows[index - 1].option = option;
+                                            bindings.rows[index - 1].group_referent = referent;
                                             bindings.rows[index - 1].targeted = match action {
                                                 Action::Option { targeted,.. } -> targeted,
                                                 _ -> false
@@ -127,6 +153,6 @@ machine declared_option(
     ty: u32,
     target: bool
 ) -> |options|::Shape {
-    let id: u64 = |storage|::owned_boundary_parameter(input, boundary, map, ty);
+    let id: u64 = |storage|::boundary_parameter(input, boundary, map, ty, |tags|::ACCESS_OWNED);
     |options|::shape(input, id, target)
 }

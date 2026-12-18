@@ -1,6 +1,7 @@
 // Host checks for BuildBindingOperations.prepare_tests and register_test_group.
 // The publication supplies the sites. The inspected artifact supplies
 // the tests facet and the settings layout for this invocation.
+use activation/returned_tests.omg as tests;
 use host/binding_requests.omg as bindings;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/group_bindings.omg as groups;
@@ -49,51 +50,98 @@ machine child(
     }
 }
 
-// Return the end of the boolean declaration to also check field order.
-machine flag(
-    field: |records|::NamedField
-) -> u64 {
-    match field {
-        |records|::NamedField::Found { value } ->
-            match value.field_type {
-                |fields|::FieldType::Scalar { value as scalar } ->
-                    match scalar.tag == |places|::SCALAR_BOOLEAN && value.header.identity != 0 {
-                        true -> value.end,
-                        false -> 0
-                    },
-                _ -> 0
-            },
-        _ -> 0
-    }
+data Settings [copy] {
+    case Invalid;
+    case Fields(disabled: |tests|::Selection, private_filesystem: |tests|::Selection);
 }
 
-// Mirror GroupShape::from_boundary. The registration must lend a fresh
-// mutable record with exactly disabled, inputs.private_filesystem.
+// GroupShape::from_boundary. Use the same inspected field identities for
+// accepting the declaration and reading back each executed registration.
 machine settings(
     semantic: @[u8],
     names: @[|prefix|::IdentitySlot],
     rows: @[|records|::StructuralRow],
     result: u64
-) -> bool {
+) -> Settings {
     let reference: |records|::StructuralRow = lookup(rows, result, rows.length);
     let group: u64 = reference.target_type;
     transition {
-        reference.header.shape.shape_tag != |types|::TAG_REFERENCE || reference.target_access != |tags|::ACCESS_MUTABLE_BORROW -> false,
-        lookup(rows, group, rows.length).field_count != 2 -> false,
+        reference.header.shape.shape_tag != |types|::TAG_REFERENCE || reference.target_access != |tags|::ACCESS_MUTABLE_BORROW -> Settings::Invalid,
+        lookup(rows, group, rows.length).field_count != 2 -> Settings::Invalid,
         _ -> {
-            let disabled: u64 = flag(|records|::find_field(semantic, names, rows, group, "disabled"));
+            let disabled: |records|::NamedField = |records|::find_field(semantic, names, rows, group, "disabled");
+            let end: u64 = match disabled {
+                |records|::NamedField::Found { value } -> value.end,
+                _ -> 0
+            };
             let inputs: |records|::NamedField = |records|::find_field(semantic, names, rows, group, "inputs");
             let nested: u64 = child(inputs);
             transition inputs {
                 |records|::NamedField::Found { value } ->
-                    disabled != 0 && disabled < value.end && nested != 0 && lookup(rows, nested, rows.length).field_count == 1 && flag(|records|::find_field(
-                        semantic,
-                        names,
-                        rows,
-                        nested,
-                        "private_filesystem"
-                    )) != 0,
+                    match {
+                        value.header.identity == 0 || end == 0 || end >= value.end || nested == 0 || lookup(rows, nested, rows.length).field_count != 1 ->
+                            Settings::Invalid,
+                        _ -> {
+                            let root: |storage|::PathKey = |storage|::empty_path();
+                            let parent: |storage|::PathKey = |storage|::path_append(root, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
+                            let first: |tests|::Selection = |tests|::flag(disabled, root);
+                            let second: |tests|::Selection = |tests|::flag(|records|::find_field(semantic, names, rows, nested, "private_filesystem"), parent);
+                            match (first in |tests|::Selection::Declared) && (second in |tests|::Selection::Declared) {
+                                true -> Settings::Fields { disabled: first, private_filesystem: second },
+                                false -> Settings::Invalid
+                            }
+                        }
+                    },
+                _ -> Settings::Invalid
+            }
+        }
+    }
+}
+
+// Releasing the loan retires the carrier. The settings cells live until
+// this activation returns, including writes through a local alias.
+machine capture(
+    host: @mutable |tickets|::Activation,
+    semantic: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    rows: @[|records|::StructuralRow],
+    vm: @|storage|::InterpreterState
+) -> bool {
+    let count: u64 = host.group_count;
+    transition {
+        count == 0 -> true,
+        !host.active || count > host.groups.length -> false,
+        _ ->
+            match settings(semantic, names, rows, host.group_layout.settings_reference) {
+                Settings::Fields { disabled, private_filesystem } -> read(@mutable host.groups[..count], vm, disabled, private_filesystem, 0),
                 _ -> false
+            }
+    }
+
+    machine read(
+        groups: @mutable [|tickets|::Group],
+        vm: @|storage|::InterpreterState,
+        disabled: |tests|::Selection,
+        private_filesystem: |tests|::Selection,
+        index: u64
+    ) -> bool
+        requires index <= groups.length
+        terminates by groups.length - index
+    {
+        transition {
+            index == groups.length -> true,
+            _ -> {
+                let root: u64 = groups[index].settings_root;
+                let off: |tests|::Setting = |tests|::read(vm, root, disabled);
+                let private_input: |tests|::Setting = |tests|::read(vm, root, private_filesystem);
+                transition {
+                    root == 0 || (off in |tests|::Setting::Invalid) || (private_input in |tests|::Setting::Invalid) -> false,
+                    _ -> {
+                        groups[index].disabled = off in |tests|::Setting::Set;
+                        groups[index].private_filesystem = private_input in |tests|::Setting::Set;
+                        read(groups, vm, disabled, private_filesystem, index + 1)
+                    }
+                }
             }
         }
     }
@@ -236,7 +284,7 @@ machine install_pair(
         |records|::NamedField::Found { value } -> {
             transition {
                 settings_reference == 0 || ty == 0 || !|types|::is_ordinary_record_storage_tag(lookup(rows, ty, rows.length).header.shape.shape_tag) -> false,
-                !settings(semantic, names, rows, settings_reference) -> false,
+                settings(semantic, names, rows, settings_reference) in Settings::Invalid -> false,
                 _ ->
                     |tickets|::install_group(
                         host,
@@ -304,7 +352,12 @@ public machine arguments(
             let value: |values|::ScalarVal = vm.tmp_scalars[0];
             transition {
                 value.tag != |values|::VAL_INT || value.sign != |places|::INT_WIRE_UNSIGNED || value.width_bits != 64 || value.hi != 0 -> invalid,
-                _ -> |tickets|::Arguments::RegisterGroup { ticket: value.lo, settings_reference: call.result_type }
+                _ ->
+                    |tickets|::Arguments::RegisterGroup {
+                        ticket: value.lo,
+                        settings_reference: call.result_type,
+                        settings_root: |storage|::scoped_result_root(vm)
+                    }
             }
         },
         _ -> invalid
@@ -330,8 +383,7 @@ public machine dispatch(
     |tickets|::dispatch(host, owner, site, evaluated)
 }
 
-// Keep the indexed registration in the activation. Only a validated call
-// with the immediately released carrier may resume with a fresh loan.
+// A validated registration owns the backing root of its scoped reply.
 public machine respond(
     host: @mutable |tickets|::Activation,
     invocation: u64,

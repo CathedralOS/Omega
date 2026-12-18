@@ -141,6 +141,39 @@ public machine test_provider_target_and_mode_use_distinct_argument_shapes(
     check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Unsigned);
 }
 
+public machine test_group_option_requires_a_whole_mutable_settings_loan(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ProviderRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable row: |providers|::Binding = stage(@mutable buffers.vm);
+    row.option.target = false;
+    row.option.storage = 0;
+    row.group_referent = 8;
+    row.targeted = true;
+    buffers.vm.waiting.call.result_tag = |tags|::CALL_RESULT_UNIT;
+    buffers.vm.waiting.call.scalar_count = 2;
+    buffers.vm.tmp_scalars[1] = |values|::u64_val(1);
+    check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
+    buffers.vm.tmp_places[0].access = |tags|::ACCESS_SHARED_BORROW;
+    check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
+    buffers.vm.tmp_places[0].access = |tags|::ACCESS_MUTABLE_BORROW;
+    buffers.vm.tmp_places[0].type_id = 9;
+    check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
+    buffers.vm.tmp_places[0].type_id = 8;
+    buffers.vm.tmp_places[0].path = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 1);
+    check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
+    buffers.vm.tmp_places[0].path = |storage|::empty_path();
+    match |adapter|::arguments(@row, @buffers.vm) {
+        |tickets|::Arguments::TargetedGroup { ticket, code, settings_root } -> check(ticket == 0 && code == 1 && settings_root == 5),
+        _ -> check(false)
+    };
+    row.targeted = false;
+    check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
+}
+
 public machine test_returned_providers_keep_paths_and_repeated_targets_until_reset(
     buffers: @mutable |fixtures|::Buffers
 )
@@ -290,14 +323,36 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     row.request.subject.name = |symbols|::intern_name(@mutable buffers.companion.providers.names, "|io|::Console");
     row.request.provider.name = |symbols|::intern_name(@mutable buffers.companion.providers.names, "|common|::Console");
     buffers.companion.providers.rows[2] = row;
-    buffers.companion.providers.count = 3;
+    buffers.companion.providers.count = 4;
     check(|adapter|::install(@mutable buffers.session.host.roots, 2, @row));
+
+    let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 14, boundary_id: 5 };
+    let register: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 15, boundary_id: 6 };
+    let layout: |tickets|::GroupLayout = |tickets|::GroupLayout { tests_field: 1, tests_type: 3, settings_reference: 9 };
+    check(|tickets|::install_group(@mutable buffers.session.host.roots, prepare, register, 0, layout));
+    row.prepare.operation_id = 16;
+    row.select.operation_id = 17;
+    row.targeted = true;
+    row.option.storage = 0;
+    row.group_referent = 8;
+    buffers.companion.providers.rows[3] = row;
+    check(|adapter|::install(@mutable buffers.session.host.roots, 3, @row));
 
     choose(@mutable buffers.session.host.roots, owner, original, 12, |tickets|::Arguments::Mode { ticket: 0, mode: |catalog|::COMP_MODE_INDEPENDENT });
     choose(@mutable buffers.session.host.roots, owner, original, 10, |tickets|::Arguments::Target { ticket: 1, code: 4 });
     choose(@mutable buffers.session.host.roots, owner, original, 8, |tickets|::Arguments::Target { ticket: 2, code: 1 });
+    let facet: |tickets|::Arguments = |tickets|::Arguments::Tests { root: 2, field: 1, structural_type: 3 };
+    check(|tickets|::dispatch(@mutable buffers.session.host.roots, owner, prepare, facet) in |tickets|::Result::Ticket);
+    let group: |tickets|::Arguments = |tickets|::Arguments::RegisterGroup { ticket: 3, settings_reference: 9, settings_root: 5 };
+    check(|tickets|::dispatch(@mutable buffers.session.host.roots, owner, register, group) in |tickets|::Result::Group);
+    choose(@mutable buffers.session.host.roots, owner, original, 16, |tickets|::Arguments::TargetedGroup { ticket: 4, code: 1, settings_root: 5 });
     check(|tickets|::finish(@mutable buffers.session.host.roots, owner, true) in |tickets|::Completion::Returned);
     check(|returned|::retain(@buffers.companion, @buffers.session.host.roots, 9, 2, 7, @mutable buffers.session.providers));
+    check(buffers.session.providers.count == 4);
+    match buffers.session.providers.rows[3].scope {
+        |tickets|::ProviderScope::Group { registration } -> check(registration == 0),
+        _ -> check(false)
+    };
     mutable output: |returned|::Targeted;
     check(linux(buffers, original, @mutable output));
     check(output.target == |catalog|::TARGET_LINUX_X86_64 && output.selections.count == 2 && output.selections.owner.invocation == 9);
@@ -308,6 +363,10 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     check(selected.request.source_span.source_id == 3 && selected.request.provider.written.start == 48);
     check(|symbols|::name_equals(@output.selections.names, selected.request.subject.name, "|time_host|::TimeHost"));
     check(|symbols|::name_equals(@output.selections.names, selected.request.provider.name, "|linux_x86_64_time_host|::LinuxX8664TimeHost"));
+
+    buffers.session.providers.rows[3].scope = |tickets|::ProviderScope::Product;
+    check(!linux(buffers, original, @mutable output));
+    buffers.session.providers.rows[3].scope = |tickets|::ProviderScope::Group { registration: 0 };
 
     // Even the discarded Windows execution must still match the publication.
     let skipped: |returned|::Selection = buffers.session.providers.rows[1];

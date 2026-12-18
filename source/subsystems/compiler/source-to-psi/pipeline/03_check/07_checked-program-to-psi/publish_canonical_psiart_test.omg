@@ -7007,6 +7007,121 @@ public machine test_publish_registered_group_and_release_its_settings(
     require_ok(bufs.workspace.input.struct_op_count == 3 && bufs.workspace.input.struct_ops[2].op_tag == |structural|::OP_RELEASE_REFERENCE);
     require_ok(bufs.workspace.input.struct_ops[2].id_a == bufs.workspace.input.struct_op_results[0].place_id && bufs.workspace.value_places[4].id == 0);
 
+    // Binding the reply does not create another loan. The reloaded
+    // place still names the single settings root released at block exit.
+    let settings_local: u32 = |lowered_ir|::append_local(@mutable program, 0, result, false, false);
+    require_ok(settings_local == 2);
+    program.machines[0].local_count = 2;
+    require_ok(|lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_STORE_LOCAL, result, settings_local, registration, 0) == 6);
+    require_ok(|lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_LOAD_LOCAL, result, settings_local, 0, 0) == 7);
+    let bound: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_build_entry(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        1,
+        selected,
+        resolved.build_plan,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(bound.result.ok && bound.result.written == size && bufs.workspace.input.struct_op_count == 3);
+    let loaded: u64 = bufs.workspace.value_places[6].id;
+    require_ok(loaded != 0 && bufs.workspace.input.struct_ops[2].op_tag == |structural|::OP_RELEASE_REFERENCE);
+    require_ok(loaded == bufs.workspace.input.struct_ops[2].id_a && loaded == bufs.workspace.input.struct_op_results[0].place_id);
+
+    // The write in foundation/filesystem follows the loan through
+    // settings.inputs. The release still belongs to the registration.
+    let nested: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_FIELD_READ, inputs, 7, 1, 0);
+    let enabled: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_CONST_BOOL, |typed_table|::TYPE_BOOL, 0, 0, 1);
+    require_ok(|lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_FIELD_WRITE, |typed_table|::TYPE_BOOL, nested, enabled, 0) == 10);
+    let written: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_build_entry(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        1,
+        selected,
+        resolved.build_plan,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(written.result.ok && bufs.workspace.input.struct_op_count == 4);
+    let store: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[2];
+    let at: u64 = store.first_a as u64;
+    require_ok(store.op_tag == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && store.id_a == loaded && store.count_a == 2);
+    require_ok(at + 1 < bufs.workspace.input.path_segs.length && bufs.workspace.input.path_segs[at].tag == |declaration|::SEG_REFERENT);
+    require_ok(bufs.workspace.input.path_segs[at + 1].tag == |declaration|::SEG_FIELD);
+    require_ok(bufs.workspace.input.struct_ops[3].op_tag == |structural|::OP_RELEASE_REFERENCE && bufs.workspace.input.struct_ops[3].id_a == loaded);
+
+    // The targeted provider accepts the same mutable settings loan
+    // as its third operand. It does not consume the registration.
+    let helper: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "build_selection_receiver");
+    resolved.selection_receiver = helper;
+    resolved.selection_target = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "build_selection_target");
+    let plan_view: u32 = shared(@mutable typed, plan);
+    let begin: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, plan_view));
+    let issue: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "prepare", begin, |typed_table|::TYPE_U64);
+    let formals: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
+    let option: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, result));
+    let apply: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "select_provider", formals, |typed_table|::TYPE_UNIT);
+    require_ok(issue == 3 && apply == 4);
+    let member: u32 = typed.boundary_applications[3].symbol;
+    require_ok(member != 0 && member as u64 <= resolved.type_parameters.length);
+    resolved.type_parameters[(member - 1) as u64].count = 1;
+    typed.boundary_applications[3].member_arguments = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_GENERIC_INSTANCE,
+        member,
+        option,
+        1
+    );
+    row.prepare = issue;
+    row.commit = apply;
+    row.protocol = |build_ops|::SEL_PROTO_SELECT_PROVIDER;
+    row.receiver = |typed_table|::SelectionReceiver::Helper { symbol: helper };
+    row.route.operation = |build_ops|::BUILD_OP_PROVIDER_SELECTION;
+    row.target = resolved.selection_target;
+    row.values.count = 2;
+    row.operands.subject.name = |resolved_table|::intern_name(@mutable typed.selection_names, "|system|::TimeHost");
+    row.operands.provider.name = |resolved_table|::intern_name(@mutable typed.selection_names, "|suite|::TestTimeHost");
+    typed.selection_count = 3;
+    typed.selections[2] = row;
+    require_ok(|requests|::provider_action(@resolved, @typed, 3, apply) in |providers|::Action::Option);
+    let target: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0, 0, 1);
+    require_ok(|lowered_ir|::append_arg(@mutable program, base));
+    let ticket: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_BOUNDARY_CALL, |typed_table|::TYPE_U64, issue, 2, 1);
+    require_ok(|lowered_ir|::append_arg(@mutable program, ticket) && |lowered_ir|::append_arg(@mutable program, target) && |lowered_ir|::append_arg(
+        @mutable program,
+        7
+    ));
+    require_ok(|lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_BOUNDARY_CALL, |typed_table|::TYPE_UNIT, apply, 3, 3) == 13);
+    program.insts[11].selection = 3;
+    program.insts[12].selection = 3;
+    let targeted: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_build_entry(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        1,
+        selected,
+        resolved.build_plan,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(targeted.result.ok && bufs.workspace.boundaries.requests.providers.count == 1);
+    let binding: |providers|::Binding = bufs.workspace.boundaries.requests.providers.rows[0];
+    require_ok(binding.targeted && binding.group_referent == bufs.workspace.value_places[6].storage && binding.group_referent != 0);
+    require_ok(bufs.workspace.input.struct_op_count == 6 && bufs.workspace.input.struct_ops[5].op_tag == |structural|::OP_RELEASE_REFERENCE);
+    require_ok(bufs.workspace.input.struct_ops[5].id_a == loaded);
+
     // The same machine and operation ordinals on another page cannot
     // authorize a registration. Missing source evidence fails closed.
     resolved.machine_name_spans[caller].source_id = 8;

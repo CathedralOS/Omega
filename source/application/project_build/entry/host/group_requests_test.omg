@@ -366,8 +366,22 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             check(|storage|::register_field_map(@mutable b.vm, 2, 71, b.scratch.structural_field_id_idx[1], 1, |storage|::plain_layout()));
             b.vm.waiting.summary = summary;
             exercise(@mutable b.vm, @mutable host, owner);
+            let root: u64 = host.groups[0].settings_root;
+            let empty: |storage|::PathKey = |storage|::empty_path();
+            let disabled: |storage|::PathKey = |storage|::path_append(empty, |storage|::SEG_KIND_FIELD, b.scratch.structural_field_id_idx[3] as u64);
+            let inputs: |storage|::PathKey = |storage|::path_append(empty, |storage|::SEG_KIND_FIELD, b.scratch.structural_field_id_idx[4] as u64);
+            let filesystem: |storage|::PathKey = |storage|::path_append(inputs, |storage|::SEG_KIND_FIELD, b.scratch.structural_field_id_idx[2] as u64);
+            b.vm.cell_count = 0;
+            check(|storage|::cell_set(@mutable b.vm, root, disabled, |values|::bool_val(false)));
+            check(!|adapter|::capture(@mutable host, semantic, names, @b.tables.structural_types[..5], @b.vm));
+            check(|storage|::cell_set(@mutable b.vm, root, filesystem, |values|::u64_val(1)));
+            check(!|adapter|::capture(@mutable host, semantic, names, @b.tables.structural_types[..5], @b.vm));
+            check(|storage|::cell_set(@mutable b.vm, root, filesystem, |values|::bool_val(true)));
+            check(|adapter|::capture(@mutable host, semantic, names, @b.tables.structural_types[..5], @b.vm));
+            check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
             check(|returned|::retain(@b.companion, @host, owner.invocation, 41, 2, @mutable b.session.groups));
             check(b.session.groups.count == 1 && b.session.groups.rows[0].request.provider.name == 0);
+            check(!b.session.groups.rows[0].disabled && b.session.groups.rows[0].private_filesystem);
             check(!|returned|::retain(@b.companion, @host, 10, 41, 2, @mutable b.session.groups));
             check(b.session.groups.count == 0 && b.session.groups.names.count == 0);
             host.groups[0].index = 2;
@@ -454,7 +468,7 @@ machine exercise(
         }
     };
     check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Refused);
-    check(|tickets|::finish(host, owner, true) in |tickets|::Completion::Returned);
+
     check(host.group_count == 1 && host.groups[0].index == 0);
 }
 
