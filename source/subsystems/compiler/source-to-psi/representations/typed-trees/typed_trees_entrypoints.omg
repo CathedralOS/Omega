@@ -220,6 +220,58 @@ public machine tte_canonical_service_table_empty(
     |sr|::canonical_service_table_empty()
 }
 
+public machine tte_sr_push_row_slice(
+    rows: @mutable [|sr|::ServiceReachRow],
+    rows_len: @mutable u64,
+    has_application: bool,
+    symbol_index: u32,
+    symbol_gen: u32,
+    identity_id: u32
+) -> u32 {
+    |sr|::sr_push_row_slice(rows, rows_len, has_application, symbol_index, symbol_gen, identity_id)
+}
+
+public machine tte_sr_intern_environment_slice(
+    rows: @mutable [|sr|::ServiceReachRow],
+    rows_len: @mutable u64,
+    sym: u32,
+    generation: u32,
+    identity_id: u32
+) -> |sr|::InternResult {
+    |sr|::sr_intern_environment_slice(rows, rows_len, sym, generation, identity_id)
+}
+
+public machine tte_sr_settle_applied_lineage_slices(
+    rows: @mutable [|sr|::ServiceReachRow],
+    rows_len: u64,
+    parents: @mutable [u32],
+    known: @mutable [|sr|::ServiceCanonicalEntry],
+    completed: @mutable [bool],
+    pending: @mutable [u32],
+    parent_specs: @[|sr|::ServiceParentSpec]
+) -> |sr|::ServiceReachSettleOutcome
+    ensures result.rows_len <= rows.length
+    ensures result.parents_len <= parents.length
+    ensures result.known_len <= known.length
+{
+    |sr|::sr_settle_applied_lineage_slices(rows, rows_len, parents, known, completed, pending, parent_specs)
+}
+
+public machine tte_canonical_service_get_or_insert_slices(
+    entries: @mutable [|sr|::CanonicalServiceEntry],
+    entry_count: u64,
+    use_slots: bool,
+    slots: @mutable [u32],
+    symbol_index: u32,
+    symbol_generation: u32,
+    identity_id: u32,
+    service_id: u32
+) -> |sr|::CanonicalServiceInsertOutcome
+    ensures result.entry_count <= entries.length
+{
+    |sr|::canonical_service_get_or_insert_slices(entries, entry_count, use_slots, slots, symbol_index, symbol_generation, identity_id, service_id)
+}
+
 // 11. storage/symbol_rebinding.omg
 public machine tte_rebinding_init(
     rb: @mutable |srb|::PreparedSymbolRebinding

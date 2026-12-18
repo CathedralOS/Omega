@@ -346,3 +346,202 @@ public machine test_canonical_service_table_rehash(
     verify_canonical_services_loop(@mutable table, 0u64, 30u64);
     assert_ok(bufs.visited.len == 0u64);
 }
+
+machine seed_unbounded_sr_rows(
+    rows: @mutable [|sr|::ServiceReachRow],
+    rows_len: @mutable u64,
+    specs: @mutable [|sr|::ServiceParentSpec],
+    i: u64,
+    n: u64
+)
+    requires n <= 72u64 && i <= n && specs.length >= 72u64
+    crashes? Trap
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let sym: u32 = (i + 1u64) as u32;
+            let ident: u32 = (i + 100u64) as u32;
+            let rid: u32 = |sr|::sr_push_row_slice(rows, rows_len, true, sym, 1u32, ident);
+            assert_ok(rid == (i as u32));
+            let next_i: u64 = match i + 1u64 < n {
+                true -> i + 1u64,
+                false -> 0u64
+            };
+            specs[i] = |sr|::ServiceParentSpec {
+                child_symbol_index: sym,
+                child_identity_id: ident,
+                parent_symbol_index: (next_i + 1u64) as u32,
+                parent_symbol_gen: 1u32,
+                parent_identity_id: (next_i + 100u64) as u32,
+                is_boundary: true
+            };
+            seed_unbounded_sr_rows(rows, rows_len, specs, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+machine verify_unbounded_sr_rows(
+    rows: @[|sr|::ServiceReachRow],
+    parents: @[u32],
+    i: u64,
+    n: u64
+)
+    requires n <= rows.length && n <= 72u64 && i <= n
+    crashes? Trap
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            assert_ok(rows[i].canonical_id == (i as u32));
+            assert_ok(rows[i].parents_len == 1u32);
+            let pstart: u64 = rows[i].parents_start as u64;
+            let expected_parent: u32 = (i + 1u64) as u32;
+            assert_ok(pstart < parents.length && parents[pstart] == expected_parent);
+            verify_unbounded_sr_rows(rows, parents, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_canonical_slices(
+    entries: @mutable [|sr|::CanonicalServiceEntry],
+    entry_count: @mutable u64,
+    use_slots: @mutable bool,
+    slots: @mutable [u32],
+    i: u64,
+    n: u64
+)
+    requires n <= 80u64 && i <= n
+    crashes? Trap
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let sym: u32 = (100u64 - i) as u32;
+            let ident: u32 = (i + 50u64) as u32;
+            let svc: u32 = (i + 1u64) as u32;
+            let r1: |sr|::CanonicalServiceInsertOutcome = |sr|::canonical_service_get_or_insert_slices(
+                entries,
+                $entry_count,
+                $use_slots,
+                slots,
+                sym,
+                1u32,
+                ident,
+                svc
+            );
+            assert_ok(r1.status == |sr|::SR_OK && r1.service_id == svc && r1.entry_count == i + 1u64);
+            $entry_count = r1.entry_count;
+            $use_slots = r1.use_slots;
+            let r2: |sr|::CanonicalServiceInsertOutcome = |sr|::canonical_service_get_or_insert_slices(
+                entries,
+                $entry_count,
+                $use_slots,
+                slots,
+                sym,
+                1u32,
+                ident,
+                svc + 500u32
+            );
+            assert_ok(r2.status == |sr|::SR_OK && r2.service_id == svc && r2.entry_count == i + 1u64);
+            fill_unbounded_canonical_slices(entries, entry_count, use_slots, slots, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_service_reach_and_canonical_unbounded_slices_above_64(
+    bufs: @mutable PatternServiceTestBufs
+)
+    satisfies PatternServiceTests::run
+    crashes? Trap
+{
+    // 1. Applied service reach lineage above legacy 64-row / 128-pending cap (72-node cycle + 1 duplicate + 1 derived parent = 74 rows).
+    mutable rows: [|sr|::ServiceReachRow; 80] = zero_value::<[|sr|::ServiceReachRow; 80]>();
+    mutable parents: [u32; 96] = zero_value::<[u32; 96]>();
+    mutable known: [|sr|::ServiceCanonicalEntry; 80] = zero_value::<[|sr|::ServiceCanonicalEntry; 80]>();
+    mutable completed: [bool; 80] = zero_value::<[bool; 80]>();
+    mutable pending: [u32; 192] = zero_value::<[u32; 192]>();
+    mutable specs: [|sr|::ServiceParentSpec; 80] = zero_value::<[|sr|::ServiceParentSpec; 80]>();
+    mutable rows_len: u64 = 0u64;
+
+    seed_unbounded_sr_rows(@mutable rows[..], @mutable rows_len, @mutable specs[..], 0u64, 72u64);
+    // Duplicate of row 0 at row 72 -> canonicalizes to 0.
+    let dup_id: u32 = |sr|::sr_push_row_slice(@mutable rows[..], @mutable rows_len, true, 1u32, 1u32, 100u32);
+    assert_ok(dup_id == 72u32 && rows_len == 73u64);
+    // Extra parent spec from node 71 to a fresh derived parent (sym=900, ident=9000) -> interned as row 73.
+    specs[72u64] = |sr|::ServiceParentSpec {
+        child_symbol_index: 72u32,
+        child_identity_id: 171u32,
+        parent_symbol_index: 900u32,
+        parent_symbol_gen: 1u32,
+        parent_identity_id: 9000u32,
+        is_boundary: true
+    };
+
+    let settled: |sr|::ServiceReachSettleOutcome = |sr|::sr_settle_applied_lineage_slices(
+        @mutable rows[..],
+        rows_len,
+        @mutable parents[..],
+        @mutable known[..],
+        @mutable completed[..],
+        @mutable pending[..],
+        @specs[0u64..73u64]
+    );
+    assert_ok(settled.status == |sr|::SR_OK);
+    assert_ok(settled.rows_len == 74u64 && settled.known_len == 73u64 && settled.parents_len == 74u64);
+    verify_unbounded_sr_rows(@rows[..], @parents[..], 0u64, 71u64);
+    assert_ok(rows[71u64].canonical_id == 71u32 && rows[71u64].parents_len == 2u32);
+    assert_ok(rows[72u64].canonical_id == 0u32);
+    assert_ok(rows[73u64].canonical_id == 73u32 && rows[73u64].symbol_index == 900u32);
+
+    // Fail closed when caller pending buffer is too small.
+    mutable short_pending: [u32; 4] = zero_value::<[u32; 4]>();
+    let short_out: |sr|::ServiceReachSettleOutcome = |sr|::sr_settle_applied_lineage_slices(
+        @mutable rows[..],
+        73u64,
+        @mutable parents[..],
+        @mutable known[..],
+        @mutable completed[..],
+        @mutable short_pending[..],
+        @specs[0u64..73u64]
+    );
+    assert_ok(short_out.status == |sr|::SR_ERR_OVERFLOW);
+
+    // 2. Open-addressed canonical service table above legacy 64-entry cap (80 entries + fail-closed overflow).
+    mutable entries: [|sr|::CanonicalServiceEntry; 80] = zero_value::<[|sr|::CanonicalServiceEntry; 80]>();
+    mutable slots: [u32; 192] = zero_value::<[u32; 192]>();
+    mutable entry_count: u64 = 0u64;
+    mutable use_slots: bool = false;
+    fill_unbounded_canonical_slices(@mutable entries[..], @mutable entry_count, @mutable use_slots, @mutable slots[..], 0u64, 80u64);
+    assert_ok(use_slots && entry_count == 80u64);
+
+    // Lookup existing entry still succeeds even when entry buffer is at capacity.
+    let hit: |sr|::CanonicalServiceInsertOutcome = |sr|::canonical_service_get_or_insert_slices(
+        @mutable entries[..],
+        entry_count,
+        use_slots,
+        @mutable slots[..],
+        100u32,
+        1u32,
+        50u32,
+        9999u32
+    );
+    assert_ok(hit.status == |sr|::SR_OK && hit.service_id == 1u32 && hit.entry_count == 80u64);
+
+    // Inserting an 81st distinct entry fails closed with SR_ERR_OVERFLOW.
+    let full: |sr|::CanonicalServiceInsertOutcome = |sr|::canonical_service_get_or_insert_slices(
+        @mutable entries[..],
+        entry_count,
+        use_slots,
+        @mutable slots[..],
+        777u32,
+        1u32,
+        777u32,
+        777u32
+    );
+    assert_ok(full.status == |sr|::SR_ERR_OVERFLOW && full.entry_count == 80u64);
+    assert_ok(bufs.visited.len == 0u64);
+}
