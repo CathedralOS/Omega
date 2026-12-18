@@ -212,32 +212,12 @@ public machine test_host_cpu_observations_require_an_exact_uncontained_target()
     assert_true(!|host_cpu|::admits_host_observations(|targets|::PROFILE_NONE, |targets|::PROFILE_NONE, false));
 }
 
-// Cross-target Psi has no physical CPU observations. Supply both hosted
-// baselines through the same capture paths as the two hardware providers.
-X86BaselineProbe satisfies |probes|::HostCpu {
-    machine capture(
-    ) -> |cpu|::CpuFeatureSet
-        reaches none
-    {
-        |probes|::capture_x86(true, 0u32)
-    }
-}
-
-Aarch64BaselineProbe satisfies |probes|::HostCpu {
-    machine capture(
-    ) -> |cpu|::CpuFeatureSet
-        reaches none
-    {
-        |probes|::capture_aarch64(true, 0u32)
-    }
-}
-
 public machine test_host_cpu_capture_includes_the_architecture_baseline()
     satisfies RunAndSavedProgramTests::run
     crashes? Trap
 {
-    let x86: |cpu|::CpuFeatureSet = X86BaselineProbe::capture();
-    let arm: |cpu|::CpuFeatureSet = Aarch64BaselineProbe::capture();
+    let x86: |cpu|::CpuFeatureSet = |probes|::capture_x86(true, 0u32);
+    let arm: |cpu|::CpuFeatureSet = |probes|::capture_aarch64(true, 0u32);
     assert_true(x86.architecture == |cpu|::CPU_ARCH_X86_64);
     assert_true(x86.bits == |cpu|::x86_feature_set_baseline_x86_64().bits);
     assert_true(arm.architecture == |cpu|::CPU_ARCH_AARCH64);
