@@ -56,22 +56,34 @@ public data ExtractedPathResult [copy] {
     status: u8;
 }
 
-machine init_parents(
-    parents: @mutable [ParentLink; 32],
+public data ExtractedPathSliceResult [copy] {
+    root_idx: u32;
+    steps_len: u64;
+    status: u8;
+}
+
+data ExpandResult [copy] {
+    status: u8;
+    queue_len: u64;
+}
+
+const MAX_U32_SLOTS: u64 = 4294967295u64;
+
+machine init_parents_slice(
+    parents: @mutable [ParentLink],
     i: u64,
     n: u64
 )
-    requires n <= MAX_PATH_PACKAGES && i <= n
+    requires n <= parents.length && i <= n
     reaches none
     terminates by n - i
 {
     transition i < n {
         true -> {
             parents[i] = ParentLink { requester: PARENT_NONE, edge: PARENT_NONE };
-            init_parents(parents, i + 1u64, n)
+            init_parents_slice(parents, i + 1u64, n)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -110,11 +122,6 @@ machine edge_partition_point(
     }
 }
 
-data BfsQueue [copy] {
-    items: [u32; 32];
-    len: u64;
-}
-
 machine first_requester_edge(
     edges: @[DependencyEdge],
     requester: u32
@@ -141,44 +148,43 @@ machine first_requester_edge(
     }
 }
 
-machine expand_requester_edges(
+machine expand_requester_edges_slice(
     edges: @[DependencyEdge],
     ei: u64,
     requester: u32,
     root_idx: u32,
     pkg_count: u64,
-    parents: @mutable [ParentLink; 32],
-    queue: @mutable BfsQueue
-) -> u8
-    requires edges.length <= MAX_PATH_EDGES && ei <= edges.length && pkg_count <= MAX_PATH_PACKAGES
+    parents: @mutable [ParentLink],
+    queue_items: @mutable [u32],
+    qlen: u64
+) -> ExpandResult
+    requires edges.length < MAX_U32_SLOTS && ei <= edges.length && pkg_count <= parents.length && pkg_count <= queue_items.length && qlen <= pkg_count
     reaches none
     terminates by edges.length - ei
 {
     transition ei < edges.length {
-        false -> PATH_OK,
+        false -> ExpandResult { status: PATH_OK, queue_len: qlen },
         true -> {
             let e: DependencyEdge = edges[ei];
             transition e.requester_idx != requester {
-                true -> PATH_OK,
+                true -> ExpandResult { status: PATH_OK, queue_len: qlen },
                 _ -> {
                     let sel: u64 = e.selected_idx as u64;
                     transition sel < pkg_count {
-                        false -> PATH_ERR_INVALID_SOURCE_PATH,
+                        false -> ExpandResult { status: PATH_ERR_INVALID_SOURCE_PATH, queue_len: qlen },
                         true -> {
-                            transition e.selected_idx != root_idx && parents[sel].edge == PARENT_NONE {
+                            transition e.selected_idx != root_idx && e.selected_idx != requester && parents[sel].edge == PARENT_NONE {
                                 true -> {
-                                    let qlen: u64 = queue.len;
-                                    transition qlen < MAX_PATH_PACKAGES {
-                                        false -> PATH_ERR_ALLOCATION_FAILED,
+                                    transition qlen < pkg_count {
+                                        false -> ExpandResult { status: PATH_ERR_ALLOCATION_FAILED, queue_len: qlen },
                                         true -> {
                                             parents[sel] = ParentLink { requester: requester, edge: ei as u32 };
-                                            queue.items[qlen] = e.selected_idx;
-                                            queue.len = qlen + 1u64;
-                                            expand_requester_edges(edges, ei + 1u64, requester, root_idx, pkg_count, parents, queue)
+                                            queue_items[qlen] = e.selected_idx;
+                                            expand_requester_edges_slice(edges, ei + 1u64, requester, root_idx, pkg_count, parents, queue_items, qlen + 1u64)
                                         }
                                     }
                                 },
-                                _ -> expand_requester_edges(edges, ei + 1u64, requester, root_idx, pkg_count, parents, queue)
+                                _ -> expand_requester_edges_slice(edges, ei + 1u64, requester, root_idx, pkg_count, parents, queue_items, qlen)
                             }
                         }
                     }
@@ -188,31 +194,35 @@ machine expand_requester_edges(
     }
 }
 
-machine bfs_walk(
+machine bfs_walk_slice(
     edges: @[DependencyEdge],
     root_idx: u32,
     pkg_count: u64,
-    parents: @mutable [ParentLink; 32],
-    queue: @mutable BfsQueue,
+    parents: @mutable [ParentLink],
+    queue_items: @mutable [u32],
+    qlen: u64,
     pos: u64
 ) -> u8
-    requires edges.length <= MAX_PATH_EDGES && pkg_count <= MAX_PATH_PACKAGES && pos <= MAX_PATH_PACKAGES
+    requires edges.length < MAX_U32_SLOTS && pkg_count <= parents.length && pkg_count <= queue_items.length && qlen <= pkg_count && pos <= pkg_count
     reaches none
-    terminates by MAX_PATH_PACKAGES - pos
+    terminates by pkg_count - pos
 {
-    let qlen: u64 = queue.len;
-    transition pos < qlen && pos < MAX_PATH_PACKAGES {
+    transition pos < qlen && pos < pkg_count {
         false -> PATH_OK,
         true -> {
-            let req: u32 = queue.items[pos];
+            let req: u32 = queue_items[pos];
             let first: u64 = first_requester_edge(edges, req);
             transition first <= edges.length {
                 false -> PATH_ERR_ALLOCATION_FAILED,
                 true -> {
-                    let st: u8 = expand_requester_edges(edges, first, req, root_idx, pkg_count, parents, queue);
-                    transition st != PATH_OK {
-                        true -> st,
-                        _ -> bfs_walk(edges, root_idx, pkg_count, parents, queue, pos + 1u64)
+                    let exp: ExpandResult = expand_requester_edges_slice(edges, first, req, root_idx, pkg_count, parents, queue_items, qlen);
+                    transition exp.status != PATH_OK || exp.queue_len > pkg_count {
+                        true ->
+                            match exp.status != PATH_OK {
+                                true -> exp.status,
+                                false -> PATH_ERR_ALLOCATION_FAILED
+                            },
+                        _ -> bfs_walk_slice(edges, root_idx, pkg_count, parents, queue_items, exp.queue_len, pos + 1u64)
                     }
                 }
             }
@@ -220,8 +230,46 @@ machine bfs_walk(
     }
 }
 
-// Mirrors `paths.rs::Paths::new`: builds canonical shortest-path parent links
-// from `root_idx` across requester-sorted `edges`.
+// Unbounded slice-backed port of `paths.rs::Paths::new`: builds canonical
+// shortest-path parent links from `root_idx` into caller-owned `parents` and
+// `queue_items` slices without any fixed package or edge count cap.
+public machine build_shortest_path_tree_into(
+    pkg_count: u64,
+    root_idx: u32,
+    edges: @[DependencyEdge],
+    budget: @mutable |cmp|::ChangeBudget,
+    parents: @mutable [ParentLink],
+    queue_items: @mutable [u32]
+) -> u8
+    reaches none
+{
+    let root_u64: u64 = root_idx as u64;
+    transition {
+        pkg_count >= MAX_U32_SLOTS || edges.length >= MAX_U32_SLOTS -> PATH_ERR_ALLOCATION_FAILED,
+        pkg_count > parents.length || pkg_count > queue_items.length -> PATH_ERR_ALLOCATION_FAILED,
+        root_u64 >= pkg_count -> PATH_ERR_INVALID_SOURCE_PATH,
+        _ -> {
+            // Charge ParentLink + queue slot storage matching `Paths::new`.
+            let slot_bytes: u64 = pkg_count * 16u64;
+            let b_st: u8 = |cmp|::budget_charge_context(budget, slot_bytes);
+            transition b_st != |cmp|::COMPARE_OK {
+                true -> PATH_ERR_LIMIT_CONTEXT,
+                _ -> {
+                    init_parents_slice(parents, 0u64, pkg_count);
+                    transition edges.length == 0u64 {
+                        true -> PATH_OK,
+                        false -> {
+                            queue_items[0u64] = root_idx;
+                            bfs_walk_slice(edges, root_idx, pkg_count, parents, queue_items, 1u64, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Fixed-32 compatibility wrapper over `build_shortest_path_tree_into`.
 public machine build_shortest_path_tree(
     pkg_count: u64,
     root_idx: u32,
@@ -240,93 +288,112 @@ public machine build_shortest_path_tree(
                 status: PATH_ERR_INVALID_SOURCE_PATH
             },
         _ -> {
-            // Charge ParentLink + queue slot storage matching `Paths::new`.
-            let slot_bytes: u64 = pkg_count * 16u64;
-            let b_st: u8 = |cmp|::budget_charge_context(budget, slot_bytes);
-            transition b_st != |cmp|::COMPARE_OK {
-                true -> ShortestPathTree {
-                        root_idx: root_idx,
-                        pkg_count: pkg_count,
-                        parents: parents,
-                        status: PATH_ERR_LIMIT_CONTEXT
-                    },
-                _ -> {
-                    init_parents(@mutable parents, 0u64, pkg_count);
-                    mutable queue: BfsQueue;
-                    queue.items[0u64] = root_idx;
-                    queue.len = 1u64;
-                    let walk_st: u8 = bfs_walk(edges, root_idx, pkg_count, @mutable parents, @mutable queue, 0u64);
-                    ShortestPathTree {
-                        root_idx: root_idx,
-                        pkg_count: pkg_count,
-                        parents: parents,
-                        status: walk_st
-                    }
-                }
+            mutable queue_items: [u32; 32];
+            let walk_st: u8 = build_shortest_path_tree_into(pkg_count, root_idx, edges, budget, @mutable parents[..], @mutable queue_items[..]);
+            ShortestPathTree {
+                root_idx: root_idx,
+                pkg_count: pkg_count,
+                parents: parents,
+                status: walk_st
             }
         }
     }
 }
 
-machine collect_reversed_steps(
-    tree: @ShortestPathTree,
+machine collect_reversed_steps_slice(
+    root_idx: u32,
+    pkg_count: u64,
+    parents: @[ParentLink],
     edges: @[DependencyEdge],
     current: u32,
     steps_limit: u64,
     budget: @mutable |cmp|::ChangeBudget,
-    rev_out: @mutable [DependencyPathStep; 32],
+    steps_out: @mutable [DependencyPathStep],
     count: u64
-) -> u64
-    requires count <= MAX_PATH_PACKAGES
+) -> ExtractedPathSliceResult
+    requires pkg_count <= parents.length && count <= pkg_count
     reaches none
-    terminates by MAX_PATH_PACKAGES - count
+    terminates by pkg_count - count
 {
-    transition current == tree.root_idx {
-        true -> count,
+    transition current == root_idx {
+        true -> ExtractedPathSliceResult { root_idx: root_idx, steps_len: count, status: PATH_OK },
         _ -> {
             transition count >= steps_limit {
-                true -> {
-                    MAX_PATH_PACKAGES + 2u64
-                },
+                true -> ExtractedPathSliceResult {
+                        root_idx: root_idx,
+                        steps_len: 0u64,
+                        status: PATH_ERR_LIMIT_STEPS
+                    },
                 _ -> {
-                    transition count >= tree.pkg_count || count >= MAX_PATH_PACKAGES {
-                        true -> {
-                            MAX_PATH_PACKAGES + 1u64
-                        },
+                    transition count >= pkg_count {
+                        true -> ExtractedPathSliceResult {
+                                root_idx: root_idx,
+                                steps_len: 0u64,
+                                status: PATH_ERR_INVALID_SOURCE_PATH
+                            },
                         _ -> {
-                            let cur_u64: u64 = current as u64;
-                            transition cur_u64 >= tree.pkg_count || cur_u64 >= MAX_PATH_PACKAGES {
-                                true -> {
-                                    MAX_PATH_PACKAGES + 1u64
-                                },
+                            transition count >= steps_out.length {
+                                true -> ExtractedPathSliceResult {
+                                        root_idx: root_idx,
+                                        steps_len: 0u64,
+                                        status: PATH_ERR_ALLOCATION_FAILED
+                                    },
                                 _ -> {
-                                    let link: ParentLink = tree.parents[cur_u64];
-                                    transition link.edge == PARENT_NONE {
-                                        true -> {
-                                            MAX_PATH_PACKAGES + 1u64
-                                        },
+                                    let cur_u64: u64 = current as u64;
+                                    transition cur_u64 >= pkg_count {
+                                        true -> ExtractedPathSliceResult {
+                                                root_idx: root_idx,
+                                                steps_len: 0u64,
+                                                status: PATH_ERR_INVALID_SOURCE_PATH
+                                            },
                                         _ -> {
-                                            let eidx: u64 = link.edge as u64;
-                                            transition eidx >= edges.length {
-                                                true -> {
-                                                    MAX_PATH_PACKAGES + 1u64
-                                                },
+                                            let link: ParentLink = parents[cur_u64];
+                                            transition link.edge == PARENT_NONE {
+                                                true -> ExtractedPathSliceResult {
+                                                        root_idx: root_idx,
+                                                        steps_len: 0u64,
+                                                        status: PATH_ERR_INVALID_SOURCE_PATH
+                                                    },
                                                 _ -> {
-                                                    let e: DependencyEdge = edges[eidx];
-                                                    let b_st: u8 = |cmp|::budget_charge_context(budget, e.alias_bytes);
-                                                    transition b_st != |cmp|::COMPARE_OK {
-                                                        true -> {
-                                                            MAX_PATH_PACKAGES + 3u64
-                                                        },
+                                                    let eidx: u64 = link.edge as u64;
+                                                    transition eidx >= edges.length {
+                                                        true ->
+                                                            ExtractedPathSliceResult {
+                                                                root_idx: root_idx,
+                                                                steps_len: 0u64,
+                                                                status: PATH_ERR_INVALID_SOURCE_PATH
+                                                            },
                                                         _ -> {
-                                                            rev_out[count] = DependencyPathStep {
-                                                                requester_idx: e.requester_idx,
-                                                                purpose: e.purpose,
-                                                                dependency_index: e.dependency_index,
-                                                                alias_id: e.alias_id,
-                                                                target_idx: e.selected_idx
-                                                            };
-                                                            collect_reversed_steps(tree, edges, link.requester, steps_limit, budget, rev_out, count + 1u64)
+                                                            let e: DependencyEdge = edges[eidx];
+                                                            let b_st: u8 = |cmp|::budget_charge_context(budget, e.alias_bytes);
+                                                            transition b_st != |cmp|::COMPARE_OK {
+                                                                true ->
+                                                                    ExtractedPathSliceResult {
+                                                                        root_idx: root_idx,
+                                                                        steps_len: 0u64,
+                                                                        status: PATH_ERR_LIMIT_CONTEXT
+                                                                    },
+                                                                _ -> {
+                                                                    steps_out[count] = DependencyPathStep {
+                                                                        requester_idx: e.requester_idx,
+                                                                        purpose: e.purpose,
+                                                                        dependency_index: e.dependency_index,
+                                                                        alias_id: e.alias_id,
+                                                                        target_idx: e.selected_idx
+                                                                    };
+                                                                    collect_reversed_steps_slice(
+                                                                        root_idx,
+                                                                        pkg_count,
+                                                                        parents,
+                                                                        edges,
+                                                                        link.requester,
+                                                                        steps_limit,
+                                                                        budget,
+                                                                        steps_out,
+                                                                        count + 1u64
+                                                                    )
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -343,28 +410,81 @@ machine collect_reversed_steps(
     }
 }
 
-machine reverse_steps(
-    src: @[DependencyPathStep; 32],
-    dst: @mutable [DependencyPathStep; 32],
-    i: u64,
-    n: u64
+machine reverse_steps_in_place(
+    steps: @mutable [DependencyPathStep],
+    lo: u64,
+    hi: u64
 )
-    requires n <= MAX_PATH_PACKAGES && i <= n
+    requires lo <= hi && hi <= steps.length
     reaches none
-    terminates by n - i
+    terminates by hi - lo
 {
-    transition i < n {
+    transition hi > 0u64 && lo < hi - 1u64 {
         true -> {
-            dst[i] = src[n - 1u64 - i];
-            reverse_steps(src, dst, i + 1u64, n)
+            let right: u64 = hi - 1u64;
+            let tmp: DependencyPathStep = steps[lo];
+            steps[lo] = steps[right];
+            steps[right] = tmp;
+            reverse_steps_in_place(steps, lo + 1u64, right)
         },
+        _ -> {}
+    }
+}
+
+// Unbounded slice-backed port of `paths.rs::Paths::path`: reconstructs the
+// root-to-target canonical dependency path in place inside `steps_out` without
+// a second scratch buffer or fixed 32-package limit.
+public machine extract_dependency_path_into(
+    root_idx: u32,
+    pkg_count: u64,
+    parents: @[ParentLink],
+    edges: @[DependencyEdge],
+    target_idx: u32,
+    budget: @mutable |cmp|::ChangeBudget,
+    steps_out: @mutable [DependencyPathStep]
+) -> ExtractedPathSliceResult
+    reaches none
+{
+    let target_u64: u64 = target_idx as u64;
+    transition pkg_count > parents.length || target_u64 >= pkg_count {
+        true -> ExtractedPathSliceResult {
+                root_idx: root_idx,
+                steps_len: 0u64,
+                status: PATH_ERR_INVALID_SOURCE_PATH
+            },
         _ -> {
+            let max_steps: u64 = budget.limits.maximum_dependency_path_steps;
+            let collected: ExtractedPathSliceResult = collect_reversed_steps_slice(
+                root_idx,
+                pkg_count,
+                parents,
+                edges,
+                target_idx,
+                max_steps,
+                budget,
+                steps_out,
+                0u64
+            );
+            transition collected.status == PATH_OK && collected.steps_len <= steps_out.length {
+                true -> {
+                    reverse_steps_in_place(steps_out, 0u64, collected.steps_len);
+                    collected
+                },
+                false ->
+                    ExtractedPathSliceResult {
+                        root_idx: root_idx,
+                        steps_len: 0u64,
+                        status: match collected.status != PATH_OK {
+                            true -> collected.status,
+                            false -> PATH_ERR_ALLOCATION_FAILED
+                        }
+                    }
+            }
         }
     }
 }
 
-// Mirrors `paths.rs::Paths::path`: reconstructs root-to-target canonical path
-// enforcing `maximum_dependency_path_steps` and context byte limits.
+// Fixed-32 compatibility wrapper over `extract_dependency_path_into`.
 public machine extract_dependency_path(
     tree: @ShortestPathTree,
     edges: @[DependencyEdge],
@@ -383,35 +503,20 @@ public machine extract_dependency_path(
                 status: PATH_ERR_INVALID_SOURCE_PATH
             },
         _ -> {
-            mutable rev: [DependencyPathStep; 32];
-            let max_steps: u64 = budget.limits.maximum_dependency_path_steps;
-            let count: u64 = collect_reversed_steps(tree, edges, target_idx, max_steps, budget, @mutable rev, 0u64);
-            transition count > MAX_PATH_PACKAGES {
-                true -> {
-                    let err: u8 = match count == MAX_PATH_PACKAGES + 2u64 {
-                        true -> PATH_ERR_LIMIT_STEPS,
-                        _ ->
-                            match count == MAX_PATH_PACKAGES + 3u64 {
-                                true -> PATH_ERR_LIMIT_CONTEXT,
-                                _ -> PATH_ERR_INVALID_SOURCE_PATH
-                            }
-                    };
-                    ExtractedPathResult {
-                        root_idx: tree.root_idx,
-                        steps: steps,
-                        steps_len: 0u64,
-                        status: err
-                    }
-                },
-                _ -> {
-                    reverse_steps(@rev, @mutable steps, 0u64, count);
-                    ExtractedPathResult {
-                        root_idx: tree.root_idx,
-                        steps: steps,
-                        steps_len: count,
-                        status: PATH_OK
-                    }
-                }
+            let res: ExtractedPathSliceResult = extract_dependency_path_into(
+                tree.root_idx,
+                tree.pkg_count,
+                @tree.parents[..],
+                edges,
+                target_idx,
+                budget,
+                @mutable steps[..]
+            );
+            ExtractedPathResult {
+                root_idx: res.root_idx,
+                steps: steps,
+                steps_len: res.steps_len,
+                status: res.status
             }
         }
     }
