@@ -417,32 +417,56 @@ machine build_left_case_two_chain(
 }
 
 machine build_left_sigma_chain(
-    h: @mutable |et|::TransportArenaHeader,
+    header: @mutable |et|::TransportArenaHeader,
     terms: @mutable [|et|::TermRow],
-    base_ty: u32,
+    base_type: u32,
     tag_base: u32,
-    rem: u32
+    depth: u32
 ) -> u32
-    requires tag_base <= 1000000u32 && rem <= 1000000u32
-    terminates by rem
+    requires tag_base <= 1000000u32 && depth <= 1000000u32
 {
-    match rem == 0u32 {
-        true -> base_ty,
-        false -> {
-            let leaf: u32 = |et|::arena_intern_slice(
-                h,
-                terms,
-                |et|::TermRow {
-                    kind: |et|::TK_ATOM,
-                    carrier: |et|::CARRIER_TWO,
-                    a: tag_base + rem,
-                    b: 0u32,
-                    c: 0u32,
-                    int_val: 0i64
-                }
-            );
-            let inner: u32 = build_left_sigma_chain(h, terms, base_ty, tag_base, rem - 1u32);
-            |et|::arena_intern_slice(h, terms, |et|::TermRow { kind: |et|::TK_SIGMA, carrier: |et|::CARRIER_TWO, a: inner, b: leaf, c: 0u32, int_val: 0i64 })
+    build_step(header, terms, base_type, tag_base, depth, 1u32)
+
+    machine build_step(
+        header: @mutable |et|::TransportArenaHeader,
+        terms: @mutable [|et|::TermRow],
+        current_type: u32,
+        tag_base: u32,
+        depth: u32,
+        step_index: u32
+    ) -> u32
+        requires tag_base <= 1000000u32 && depth <= 1000000u32 && step_index >= 1u32 && step_index <= depth + 1u32
+        terminates by depth + 1u32 - step_index
+    {
+        match step_index > depth {
+            true -> current_type,
+            false -> {
+                let leaf: u32 = |et|::arena_intern_slice(
+                    header,
+                    terms,
+                    |et|::TermRow {
+                        kind: |et|::TK_ATOM,
+                        carrier: |et|::CARRIER_TWO,
+                        a: tag_base + step_index,
+                        b: 0u32,
+                        c: 0u32,
+                        int_val: 0i64
+                    }
+                );
+                let next_type: u32 = |et|::arena_intern_slice(
+                    header,
+                    terms,
+                    |et|::TermRow {
+                        kind: |et|::TK_SIGMA,
+                        carrier: |et|::CARRIER_TWO,
+                        a: current_type,
+                        b: leaf,
+                        c: 0u32,
+                        int_val: 0i64
+                    }
+                );
+                build_step(header, terms, next_type, tag_base, depth, step_index + 1u32)
+            }
         }
     }
 }
