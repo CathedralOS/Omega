@@ -318,7 +318,7 @@ public machine test_pointer_origins_escapes_and_loop_write_summary()
     wide_insts[17u64].has_operand_0 = true;
     wide_insts[17u64].operand_0 = 40u32;
     let empty_init: [|wpa|::PtrOrigin; 0] = [];
-    let wide_escapes: |wpa|::PtrEscapeMasks = |wpa|::build_pointer_origins_into(@empty_init[..], @wide_insts[..], 0u64, @mutable wide_origins[..]);
+    let wide_escapes: |wpa|::PtrEscapeMasks = |ep|::licm_build_pointer_origins_into(@empty_init[..], @wide_insts[..], 0u64, @mutable wide_origins[..]);
     require_true(wide_origins[40u64].root_kind == |wpa|::PTR_LOCAL && wide_origins[40u64].root_id == 70u32);
     require_true(wide_origins[64u64].root_kind == |wpa|::PTR_NONE);
     require_true(wide_escapes.has_untrackable_escape);
@@ -369,7 +369,7 @@ public machine test_loop_pressure_liveness_worklist_backedges_and_params()
     mutable pred_masks: [u64; 3] = [0xFFFFu64, 0xFFFFu64, 0xFFFFu64];
     mutable worklist: [u64; 3] = [2u64, 2u64, 2u64];
     mutable in_worklist: [bool; 3] = [true, true, true];
-    let peak_scratch: u64 = |licm|::compute_loop_peak_live_bits_with_scratch(
+    let peak_scratch: u64 = |ep|::licm_compute_loop_peak_live_bits_with_scratch(
         @blocks[..],
         3u64,
         @mutable live_in[..],
@@ -555,7 +555,7 @@ public machine test_licm_untracked_origins_and_convergence()
     untracked_insts[1u64].dst_vreg = 4u32;
 
     let empty_init: [|wpa|::PtrOrigin; 0] = [];
-    let untracked_esc: |wpa|::PtrEscapeMasks = |wpa|::build_pointer_origins_into(@empty_init[..], @untracked_insts[..], 0u64, @mutable small_origins[..]);
+    let untracked_esc: |wpa|::PtrEscapeMasks = |ep|::licm_build_pointer_origins_into(@empty_init[..], @untracked_insts[..], 0u64, @mutable small_origins[..]);
     require_true((untracked_esc.escaped_locals_mask & (1u64 << 5u64)) != 0u64);
     require_true((untracked_esc.escaped_incoming_mask & (1u64 << 2u64)) != 0u64);
 
@@ -572,7 +572,7 @@ public machine test_licm_untracked_origins_and_convergence()
         byte_offset: 0u32
     };
     let no_insts: [|wpa|::PtrAnalysisInst; 0] = [];
-    let trunc_esc: |wpa|::PtrEscapeMasks = |wpa|::build_pointer_origins_into(@wide_init[..], @no_insts[..], 1u64 << 1u64, @mutable small_origins[..]);
+    let trunc_esc: |wpa|::PtrEscapeMasks = |ep|::licm_build_pointer_origins_into(@wide_init[..], @no_insts[..], 1u64 << 1u64, @mutable small_origins[..]);
     require_true(small_origins[1u64].root_kind == |wpa|::PTR_NONE);
     require_true((trunc_esc.escaped_locals_mask & (1u64 << 7u64)) != 0u64);
     require_true((trunc_esc.escaped_owned_places_mask & (1u64 << 3u64)) != 0u64);
@@ -790,7 +790,7 @@ public machine test_licm_settlement_guards_cse_protection_and_memory_access_prun
     ];
     let deleted: [u32; 2] = [11u32, 13u32];
     mutable pruned: [|wpa|::MemoryAccessEntry; 4];
-    let kept: u64 = |wpa|::prune_cse_deleted_memory_accesses_into(@accesses[..], @deleted[..], @mutable pruned[..]);
+    let kept: u64 = |ep|::licm_prune_cse_deleted_memory_accesses_into(@accesses[..], @deleted[..], @mutable pruned[..]);
     require_true(kept == 2u64);
     require_true(pruned[0u64].instruction_id == 10u32 && pruned[0u64].role == |wpa|::MEM_ROLE_READ);
     require_true(pruned[1u64].instruction_id == 12u32 && pruned[1u64].role == |wpa|::MEM_ROLE_WRITE_BACKING);
@@ -886,6 +886,33 @@ public machine test_licm_entrypoints_wiring()
     require_true(|ep|::licm_loop_has_call_in_body_or_terminators(@no_insts[..], @term_call[..]));
     term_call[0u64].in_loop = false;
     require_true(!|ep|::licm_loop_has_call_in_body_or_terminators(@no_insts[..], @term_call[..]));
+
+    // Direct facade check of RPO backedge detection with caller scratch (cycle vs DAG).
+    let cycle_succ: [u64; 3] = [1u64 << 1u64, 1u64 << 2u64, 1u64 << 1u64];
+    let dag_succ: [u64; 3] = [1u64 << 1u64, 1u64 << 2u64, 0u64];
+    mutable rpo_visited: [bool; 3];
+    mutable rpo_stack_nodes: [u64; 3];
+    mutable rpo_stack_cursor: [u64; 3];
+    mutable rpo_postorder: [u64; 3];
+    mutable rpo_pos: [u64; 3];
+    require_true(|ep|::licm_has_rpo_backedge_in_cfg_with_scratch(
+        @cycle_succ[..],
+        0u64,
+        @mutable rpo_visited[..],
+        @mutable rpo_stack_nodes[..],
+        @mutable rpo_stack_cursor[..],
+        @mutable rpo_postorder[..],
+        @mutable rpo_pos[..]
+    ));
+    require_true(!|ep|::licm_has_rpo_backedge_in_cfg_with_scratch(
+        @dag_succ[..],
+        0u64,
+        @mutable rpo_visited[..],
+        @mutable rpo_stack_nodes[..],
+        @mutable rpo_stack_cursor[..],
+        @mutable rpo_postorder[..],
+        @mutable rpo_pos[..]
+    ));
 }
 
 public machine test_unbounded_loop_defs_and_sorted_access_pruning()
@@ -910,12 +937,12 @@ public machine test_unbounded_loop_defs_and_sorted_access_pruning()
     term_insts[0u64].dst_vreg = 120u32;
 
     mutable is_loop_def: [bool; 128];
-    let defs_ok: bool = |wpa|::collect_loop_defs_slice_with_terminators(@body_insts[..], @term_insts[..], @mutable is_loop_def[..]);
+    let defs_ok: bool = |ep|::licm_collect_loop_defs_slice_with_terminators(@body_insts[..], @term_insts[..], @mutable is_loop_def[..]);
     require_true(defs_ok);
     require_true(is_loop_def[80u64] && is_loop_def[120u64] && !is_loop_def[90u64] && !is_loop_def[0u64]);
 
     // Fail-closed twin: undersized buffer (< 121) returns false.
-    let defs_small: bool = |wpa|::collect_loop_defs_slice_with_terminators(@body_insts[..], @term_insts[..], @mutable is_loop_def[0..100]);
+    let defs_small: bool = |ep|::licm_collect_loop_defs_slice_with_terminators(@body_insts[..], @term_insts[..], @mutable is_loop_def[0..100]);
     require_true(!defs_small);
 
     // 2. O(N log M) sorted memory-access pruning over 24 accesses (> MAX_MEM_ACCESSES = 16).
@@ -925,20 +952,28 @@ public machine test_unbounded_loop_defs_and_sorted_access_pruning()
 
     // 2a. Empty deleted_inst_ids fast path copies all 24 accesses unchanged.
     let no_del: [u32; 0] = [];
-    let res_empty: |wpa|::PruneAccessesResult = |wpa|::prune_cse_deleted_memory_accesses_sorted_into(@accesses[..], @no_del[..], @mutable out_accesses[..]);
+    let res_empty: |wpa|::PruneAccessesResult = |ep|::licm_prune_cse_deleted_memory_accesses_sorted_into(@accesses[..], @no_del[..], @mutable out_accesses[..]);
     require_true(res_empty.sorted_ok == 1u64 && res_empty.kept_count == 24u64);
     require_true(out_accesses[0u64].instruction_id == 0u32 && out_accesses[23u64].instruction_id == 23u32);
 
     // 2b. Sorted deleted_inst_ids = [2, 10, 18, 22] prunes 4 entries and preserves order.
     let del_sorted: [u32; 4] = [2u32, 10u32, 18u32, 22u32];
-    let res_pruned: |wpa|::PruneAccessesResult = |wpa|::prune_cse_deleted_memory_accesses_sorted_into(@accesses[..], @del_sorted[..], @mutable out_accesses[..]);
+    let res_pruned: |wpa|::PruneAccessesResult = |ep|::licm_prune_cse_deleted_memory_accesses_sorted_into(
+        @accesses[..],
+        @del_sorted[..],
+        @mutable out_accesses[..]
+    );
     require_true(res_pruned.sorted_ok == 1u64 && res_pruned.kept_count == 20u64);
     require_true(out_accesses[0u64].instruction_id == 0u32 && out_accesses[1u64].instruction_id == 1u32 && out_accesses[2u64].instruction_id == 3u32);
     require_true(out_accesses[19u64].instruction_id == 23u32);
 
     // 2c. Fail-closed twin: unsorted deleted_inst_ids fails closed with sorted_ok == 0u64.
     let del_unsorted: [u32; 2] = [10u32, 2u32];
-    let res_bad: |wpa|::PruneAccessesResult = |wpa|::prune_cse_deleted_memory_accesses_sorted_into(@accesses[..], @del_unsorted[..], @mutable out_accesses[..]);
+    let res_bad: |wpa|::PruneAccessesResult = |ep|::licm_prune_cse_deleted_memory_accesses_sorted_into(
+        @accesses[..],
+        @del_unsorted[..],
+        @mutable out_accesses[..]
+    );
     require_true(res_bad.sorted_ok == 0u64 && res_bad.kept_count == 0u64);
 
     machine fill_accesses(
