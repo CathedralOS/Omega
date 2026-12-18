@@ -777,7 +777,17 @@ fn build_native_service_method_and_calling(
             requirement_identity,
             &parameters,
             &parameter_type_identities,
+            result_type_identity.as_deref(),
         )?;
+    } else if let Some(prefix) = abi.requirement_identity.strip_suffix(",result-dispatch())") {
+        let dispatch = result_dispatch_from_type_identity(result_type_identity.as_deref());
+        if !dispatch.is_empty() {
+            use application_identity::type_identity::encoding::{CoordinateTag, atom};
+            abi.requirement_identity = format!(
+                "{prefix},{})",
+                atom(CoordinateTag::ResultDispatch, &dispatch),
+            );
+        }
     }
     abi.declaring_application = canonical_unapplied_trait_key(schema_declaration)?;
 
@@ -1103,10 +1113,95 @@ fn canonical_unapplied_trait_key(
     ))
 }
 
+fn result_dispatch_from_type_identity(result_type: Option<&str>) -> String {
+    fn strip_compound<'a>(input: &'a str, tag: &str) -> Option<&'a str> {
+        input
+            .strip_prefix(tag)?
+            .strip_prefix('(')?
+            .strip_suffix(')')
+    }
+    fn top_level_args(input: &str) -> Vec<&str> {
+        let mut args = Vec::new();
+        let bytes = input.as_bytes();
+        let mut depth = 0usize;
+        let mut start = 0usize;
+        let mut index = 0usize;
+        while index < bytes.len() {
+            match bytes[index] {
+                b'\\' => index += 2,
+                b'(' => {
+                    depth += 1;
+                    index += 1;
+                }
+                b')' => {
+                    depth = depth.saturating_sub(1);
+                    index += 1;
+                }
+                b',' if depth == 0 => {
+                    args.push(&input[start..index]);
+                    index += 1;
+                    start = index;
+                }
+                _ => index += 1,
+            }
+        }
+        if start < bytes.len() {
+            args.push(&input[start..]);
+        }
+        args
+    }
+    let Some(mut current) = result_type else {
+        return String::new();
+    };
+    let mut terms: Vec<(u8, String)> = Vec::new();
+    loop {
+        if let Some(inner) = strip_compound(current, "ref")
+            .or_else(|| strip_compound(current, "mut-ref"))
+            .or_else(|| strip_compound(current, "write-ref"))
+        {
+            let args = top_level_args(inner);
+            let Some(referee) = args.first() else {
+                break;
+            };
+            current = referee;
+            continue;
+        }
+        if let Some(inner) = strip_compound(current, "constrained") {
+            let args = top_level_args(inner);
+            let Some(&base) = args.first() else {
+                break;
+            };
+            for &constraint in &args[1..] {
+                if let Some(body) = strip_compound(constraint, "arithmetic-domain")
+                    && let Some(name) = strip_compound(body, "name")
+                {
+                    terms.push((0, format!("arithmetic:{name}")));
+                } else if strip_compound(constraint, "compiler-domain").is_some() {
+                    terms.push((1, format!("compiler:{constraint}")));
+                } else if let Some(body) = strip_compound(constraint, "declared-domain") {
+                    let name = strip_compound(body, "name").unwrap_or(body);
+                    terms.push((2, format!("declared:{name}")));
+                }
+            }
+            current = base;
+            continue;
+        }
+        break;
+    }
+    terms.sort();
+    terms.dedup();
+    terms
+        .into_iter()
+        .map(|(_, term)| term)
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
 fn canonical_named_callable_key(
     requirement: &PackageReviewNominalIdentity,
     parameters: &[PackageReviewSignatureParameter],
     parameter_type_identities: &[String],
+    result_type_identity: Option<&str>,
 ) -> Result<String, Vec<Diagnostic>> {
     use application_identity::type_identity::{
         encoding::{CoordinateTag, atom},
@@ -1136,9 +1231,11 @@ fn canonical_named_callable_key(
         encoded_params.push_str(type_identity);
         encoded_params.push(')');
     }
+    let result_dispatch = result_dispatch_from_type_identity(result_type_identity);
     Ok(format!(
-        "named-callable({},{},result-dispatch())",
+        "named-callable({},{},{})",
         atom(CoordinateTag::Path, &nominal),
         atom(CoordinateTag::Parameters, &encoded_params),
+        atom(CoordinateTag::ResultDispatch, &result_dispatch),
     ))
 }

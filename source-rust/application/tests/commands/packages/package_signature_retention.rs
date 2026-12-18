@@ -699,3 +699,119 @@ ensures |proof|::Identity::<SecretRep>(value, value)
         "{diagnostic}"
     );
 }
+
+#[test]
+fn retains_trait_const_params_closed_indirect_calls_evaluated_consts_and_qualified_native_results_while_refusing_unbound_public_callables()
+ {
+    let positive = project::stage(
+        "pkgrev-prov-traits-indirect-consts-pos",
+        &[
+            (
+                "build.omg",
+                r#"use main.omg as app;
+use {omega}/language/core/process/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "pkgrev_prov_pos" };
+    Build::select_provider::<|app|::Runner, |app|::CallingRunner>(builder, linux_x86_64);
+    Build::bind_native::<|app|::TaggedFactory::make>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "inet_makeaddr",
+                version: "GLIBC_2.2.5",
+            },
+        },
+    );
+}
+"#,
+            ),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
+
+public const BASE_WIDTH: u16 = 16;
+public const SCALED_WIDTH: i32 = (BASE_WIDTH as i32) * 4;
+public const MIN_OFFSET: i32 = - SCALED_WIDTH;
+
+public const ZERO: i32 = 0;
+public trait Reader<const Limit: i32> {
+    machine read(value: i32) -> i32 crashes? Trap value < Limit;
+}
+Provider<const Bound: i32> satisfies Reader<Bound> {
+    machine read(value: i32) -> i32 { value }
+}
+public machine safe_read<const Implementation: Reader<ZERO>>(value: i32) -> i32
+requires value >= 0
+{
+    Implementation::read(value)
+}
+
+data Handler = machine(x: u32) -> u32 requires x < 100 reaches none;
+boundary trait Runner {
+    machine run(f: Handler, x: u32) -> u32 requires x < 100 reaches none invokes f;
+}
+CallingRunner satisfies Runner {
+    machine run(f: Handler, x: u32) -> u32 requires x < 100 invokes f { f(x) }
+}
+machine bump(x: u32) -> u32 requires x < 100 { x + 1 }
+machine invoke_local(step: Handler, x: u32) -> u32 requires x < 100 { step(x) }
+machine driver() -> u32 reaches Runner invokes Runner {
+    let first: u32 = Runner::run(bump, 41);
+    let _second: u32 = invoke_local(bump, 10);
+    first
+}
+
+public data TagWord [copy] { raw: u32; }
+public domain TagWord::Tagged access |layout|::IssuedBy<|reflect|::callable(tag_word)>;
+public machine tag_word(word: TagWord) -> TagWord in Tagged { word as +TagWord::Tagged }
+public boundary trait TaggedFactory {
+    machine make(network: u32, host: u32) -> TagWord in Tagged reaches none;
+}
+"#,
+            ),
+        ],
+    );
+    let update = [
+        "packages",
+        "update",
+        "--offline",
+        "--target",
+        "linux_x86_64",
+    ];
+    let output = project::omega(positive.path(), &update);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stdout.contains("checked 1 source packages"),
+        "expected package review to succeed\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+
+    // Negative twin: a public machine invoking an unbound runtime callable parameter must fail closed.
+    let negative = project::stage(
+        "pkgrev-prov-unbound-public-callable-neg",
+        &[
+            ("build.omg", PACKAGE_BUILD),
+            (
+                "main.omg",
+                r#"data OpenStep = machine(x: u32) -> u32 reaches none;
+public machine open_invoke(step: OpenStep, x: u32) -> u32 {
+    step(x)
+}
+"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
+    assert!(
+        !accepted,
+        "public machine invoking an unbound callable parameter must fail closed"
+    );
+    assert!(
+        diagnostic.contains("boundary and indirect calls") || diagnostic.contains("package review"),
+        "{diagnostic}"
+    );
+}

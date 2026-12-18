@@ -531,8 +531,10 @@ pub(super) fn project(
         entry,
     )?);
     let reachable = reachable_from_retained(module, &retained);
+    let mut checked_helpers = Vec::with_capacity(deferred_helpers.len());
     for instance in deferred_helpers {
         check_internal_helper(module, instance, &reviewed_services, &reachable)?;
+        checked_helpers.push(instance);
     }
     callables::validate_body_effect_inventory(module, |id| retained.contains(&id))?;
     let inventory = callables::Inventory {
@@ -541,8 +543,10 @@ pub(super) fn project(
         declarations,
         files,
     };
+    let mut public_retained_ids: Vec<semantic_vocabulary::MachineId> = Vec::new();
     for (machine, identity, body) in entries {
         let role = if machine.is_public {
+            public_retained_ids.push(body);
             PackagePolicyCallableRole::Public
         } else {
             PackagePolicyCallableRole::PrivateChecked
@@ -637,11 +641,61 @@ pub(super) fn project(
         .prepared
         .native_supplies
         .iter()
-        .filter(|row| target_product.is_some_and(|selected| row.selection.target == selected))
+        .filter(|row| {
+            target_product.is_some_and(|selected| row.selection.target == selected)
+                && row
+                    .selection
+                    .supplier_package
+                    .is_none_or(|supplier| supplier == package)
+        })
         .count();
     let all_native_bindings_covered = projected_native.covered_boundaries.len()
         >= target_policy_native_count
         && projected_native.covered_boundaries.len() >= target_native_supply_count;
+    let mut reached_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = Vec::new();
+    for body in &module.execution.unoptimized_behavior {
+        for operation in &body.operations {
+            if let terminal_psi::UnoptimizedBehaviorOperation::BoundaryInvocation {
+                boundary, ..
+            } = operation
+            {
+                reached_boundaries.push(*boundary);
+            }
+        }
+    }
+    for body in &module.machines {
+        for block in &body.blocks {
+            for operation in &block.operations {
+                if let Some(terminal_psi::ExternalReach::Boundary(boundary)) =
+                    operation.kind.external_reach()
+                {
+                    reached_boundaries.push(boundary);
+                }
+            }
+            if let Some((_, terminal_psi::ExternalReach::Boundary(boundary))) =
+                block.terminator.external_reach()
+            {
+                reached_boundaries.push(boundary);
+            }
+        }
+    }
+    reached_boundaries.sort_unstable();
+    reached_boundaries.dedup();
+    let has_unprojected_provider_candidates = selected_plans.is_empty()
+        && module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .any(|candidate| {
+                let owned_locally = candidate
+                    .source_candidate_package_identity
+                    .is_none_or(|owner| owner == package);
+                owned_locally
+                    && reached_boundaries
+                        .binary_search(&candidate.boundary)
+                        .is_ok()
+                    && !provided_boundaries.contains(&candidate.boundary)
+            });
     let has_unprojected_active_providers = selected_plans.is_empty()
         && checked
             .prepared
@@ -649,27 +703,113 @@ pub(super) fn project(
             .iter()
             .chain(checked.prepared.default_providers.iter())
             .any(|selection| {
-            let active_for_target = selection.target.is_none()
-                || target_product.is_some_and(|selected| selection.target == Some(selected));
-            if !active_for_target {
-                return false;
-            }
-            // A generic boundary trait with no local invocations produces no target
-            // provider plans in this package's own TerminalModule; monomorphic
-            // selections must still produce a reviewed plan.
-            let is_generic_boundary_trait = ast.root_item_handles().iter().copied().any(|handle| {
-                syntax.resolved.item_symbol(&syntax.dense_index, handle)
-                    == Some(selection.subject.symbol)
-                    && matches!(
-                        ast.root_item(handle),
-                        Item::Trait(definition)
-                            if definition.is_boundary && !definition.type_parameters.is_empty()
-                    )
+                let active_for_target = selection.target.is_none()
+                    || target_product.is_some_and(|selected| selection.target == Some(selected));
+                if !active_for_target {
+                    return false;
+                }
+                let is_local_selection = ast.root_item_handles().iter().copied().any(|handle| {
+                    syntax.resolved.item_symbol(&syntax.dense_index, handle)
+                        == Some(selection.provider.symbol)
+                        && matches!(ast.root_item(handle), Item::Conformance(item)
+                            if item.alias.as_ref().and_then(|alias| files.file_at(alias.source_span()))
+                                .is_some_and(|file| file.package_identity == Some(package)))
+                });
+                if !is_local_selection {
+                    return false;
+                }
+                let boundary_reached = module
+                    .interfaces
+                    .services
+                    .iter()
+                    .zip(declarations.service_owners.iter())
+                    .any(|(service, owner)| {
+                        *owner == Some(selection.subject.symbol.raw())
+                            && reached_boundaries.iter().any(|&boundary| {
+                                module.boundary_machine(boundary).is_some_and(|decl| {
+                                    decl.published_service_ceiling.contains(&service.id)
+                                })
+                            })
+                    });
+                if !boundary_reached {
+                    return false;
+                }
+                // A generic boundary trait with no local invocations produces no target
+                // provider plans in this package's own TerminalModule; monomorphic
+                // selections must still produce a reviewed plan.
+                let is_generic_boundary_trait =
+                    ast.root_item_handles().iter().copied().any(|handle| {
+                        syntax.resolved.item_symbol(&syntax.dense_index, handle)
+                            == Some(selection.subject.symbol)
+                            && matches!(
+                                ast.root_item(handle),
+                                Item::Trait(definition)
+                                    if definition.is_boundary
+                                        && !definition.type_parameters.is_empty()
+                            )
+                    });
+                !is_generic_boundary_trait
             });
-            !is_generic_boundary_trait
-        });
+    let boundary_implementations: Vec<
+        terminal_semantics::callable_values::CallableBoundaryImplementation,
+    > = candidates
+        .iter()
+        .filter(|row| selected_plans.iter().any(|plan| plan.plan_name == row.plan))
+        .flat_map(|row| {
+            row.candidates.iter().map(|&(boundary, machine)| {
+                terminal_semantics::callable_values::CallableBoundaryImplementation {
+                    boundary,
+                    machine,
+                }
+            })
+        })
+        .collect();
+    let is_reviewed_machine = |id: semantic_vocabulary::MachineId| -> bool {
+        retained.contains(&id) || checked_helpers.contains(&id)
+    };
+
     let origins = std::cell::LazyCell::new(|| {
-        terminal_semantics::callable_values::terminal_callable_values(module)
+        let program = terminal_semantics::callable_values::terminal_callable_values(module)?
+            .with_boundary_implementations(&boundary_implementations)?;
+        let mut called_internally: Vec<semantic_vocabulary::MachineId> = Vec::new();
+        for body in &module.machines {
+            for block in &body.blocks {
+                for operation in &block.operations {
+                    match operation.kind.external_reach() {
+                        Some(terminal_psi::ExternalReach::Machine(callee)) => {
+                            called_internally.push(callee);
+                        }
+                        Some(terminal_psi::ExternalReach::Boundary(boundary)) => {
+                            for binding in &boundary_implementations {
+                                if binding.boundary == boundary {
+                                    called_internally.push(binding.machine);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some((_, terminal_psi::ExternalReach::Machine(callee))) =
+                    block.terminator.external_reach()
+                {
+                    called_internally.push(callee);
+                }
+            }
+        }
+        called_internally.sort_unstable();
+        called_internally.dedup();
+        let roots: Vec<semantic_vocabulary::MachineId> = retained
+            .iter()
+            .copied()
+            .filter(|id| {
+                public_retained_ids.contains(id) || called_internally.binary_search(id).is_err()
+            })
+            .collect();
+        let reachable = terminal_semantics::callable_values::reachable_callable_invocations(
+            &program,
+            roots.iter().copied(),
+        )?;
+        Ok::<_, String>((program, reachable))
     });
     // Fail closed on any inventory category that this side-table policy projection
     // does not yet emit into `PackagePolicyBaseline`, so nothing silently drops out.
@@ -686,7 +826,7 @@ pub(super) fn project(
             "published provider exports",
         ),
         (
-            !module.interfaces.provider_candidates.is_empty() && selected_plans.is_empty(),
+            has_unprojected_provider_candidates,
             "published provider candidates",
         ),
         (!policy.grants.is_empty(), "grants"),
@@ -769,12 +909,37 @@ pub(super) fn project(
                 body.blocks.iter().any(|block| {
                     block.operations.iter().any(|operation| {
                         if let Some(call) = operation.kind.callable_invocation() {
-                            // Both ends need complete policy rows. Unknown selections and
-                            // indirect terminators still require separate evidence.
-                            return !retained.contains(&body.id) || origins.as_ref().ok()
-                                .and_then(|values| values.closed_descriptors(body.id, call.callee, call.contract))
-                                .is_none_or(|targets| targets.iter().any(|id| module.execution.callables.descriptor(*id)
-                                    .is_none_or(|target| !retained.contains(&target.machine))));
+                            // Both ends need complete policy rows (or checked private helper
+                            // coverage). Unknown selections and unbound public callable inputs
+                            // remain fail-closed.
+                            if !is_reviewed_machine(body.id) {
+                                return true;
+                            }
+                            let Ok((program, reachable)) = origins.as_ref() else {
+                                return true;
+                            };
+                            match reachable.operation(body.id, operation.id) {
+                                Ok(Some(reached)) => {
+                                    return !reached.targets_are_resolved()
+                                        || reached
+                                            .selected_machines
+                                            .iter()
+                                            .any(|&target| !is_reviewed_machine(target));
+                                }
+                                Err(_) => return true,
+                                Ok(None) => {}
+                            }
+                            return program
+                                .closed_descriptors(body.id, call.callee, call.contract)
+                                .is_none_or(|targets| {
+                                    targets.iter().any(|id| {
+                                        module
+                                            .execution
+                                            .callables
+                                            .descriptor(*id)
+                                            .is_none_or(|target| !is_reviewed_machine(target.machine))
+                                    })
+                                });
                         }
                         unreviewed_reach(module, operation.kind.external_reach(), &provided_boundaries, &reviewed_services)
                     }) || unreviewed_reach(

@@ -414,6 +414,131 @@ fn target_dependent_const_expression(
     }
 }
 
+fn fixed_integer_admits_i128(canonical: &str, value: i128) -> bool {
+    if canonical == compiler_type_identity("i8") {
+        i8::try_from(value).is_ok()
+    } else if canonical == compiler_type_identity("i16") {
+        i16::try_from(value).is_ok()
+    } else if canonical == compiler_type_identity("i32") {
+        i32::try_from(value).is_ok()
+    } else if canonical == compiler_type_identity("i64") {
+        i64::try_from(value).is_ok()
+    } else if canonical == compiler_type_identity("i128") {
+        true
+    } else if canonical == compiler_type_identity("u8") {
+        u8::try_from(value).is_ok()
+    } else if canonical == compiler_type_identity("u16") {
+        u16::try_from(value).is_ok()
+    } else if canonical == compiler_type_identity("u32") {
+        u32::try_from(value).is_ok()
+    } else if canonical == compiler_type_identity("u64") {
+        u64::try_from(value).is_ok()
+    } else if canonical == compiler_type_identity("u128") {
+        value >= 0
+    } else {
+        false
+    }
+}
+
+fn evaluate_exact_integer_constant(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    owner_path: &str,
+    handle: ExpressionHandle,
+    depth: usize,
+) -> Option<i128> {
+    if depth > 32 {
+        return None;
+    }
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    match ast.expressions.expression(handle) {
+        ExpressionNode::Integer(literal) => {
+            literal.value_bignum()?.to_string().parse::<i128>().ok()
+        }
+        ExpressionNode::Cast(cast)
+            if cast.domain == numerics::arithmetic::ArithmeticDomain::Exact
+                && cast.semantic_domain.is_empty()
+                && cast.target_type.is_valid() =>
+        {
+            let target_canonical =
+                declared_type(declarations, files, cast.target_type, Some(owner_path)).ok()?;
+            let _target_integer = fixed_integer_type(&target_canonical)?;
+            let inner = evaluate_exact_integer_constant(
+                declarations,
+                files,
+                owner_path,
+                cast.value,
+                depth + 1,
+            )?;
+            fixed_integer_admits_i128(&target_canonical, inner).then_some(inner)
+        }
+        ExpressionNode::Binary(binary)
+            if binary.policy == numerics::arithmetic::ArithmeticDomain::Exact
+                && syntax
+                    .resolved
+                    .call_route_for_expression(&syntax.dense_index, handle)
+                    .is_none() =>
+        {
+            let left = evaluate_exact_integer_constant(
+                declarations,
+                files,
+                owner_path,
+                binary.left,
+                depth + 1,
+            )?;
+            let right = evaluate_exact_integer_constant(
+                declarations,
+                files,
+                owner_path,
+                binary.right,
+                depth + 1,
+            )?;
+            match binary.operator {
+                BinaryOperator::Add => left.checked_add(right),
+                BinaryOperator::Subtract => left.checked_sub(right),
+                BinaryOperator::Multiply => left.checked_mul(right),
+                BinaryOperator::Divide => left.checked_div(right),
+                BinaryOperator::Modulo => left.checked_rem(right),
+                _ => None,
+            }
+        }
+        ExpressionNode::Name {
+            application: None, ..
+        } => {
+            let symbol = syntax
+                .resolved
+                .expression_symbol(&syntax.dense_index, handle)?;
+            let mut owners = ast.root_item_handles().iter().copied().filter(|&owner| {
+                syntax.resolved.item_symbol(&syntax.dense_index, owner) == Some(symbol)
+            });
+            let (Some(owner), None) = (owners.next(), owners.next()) else {
+                return None;
+            };
+            let Item::Const(referenced) = ast.root_item(owner) else {
+                return None;
+            };
+            let referenced_canonical = declared_type(
+                declarations,
+                files,
+                referenced.type_reference,
+                Some(owner_path),
+            )
+            .ok()?;
+            let _referenced_integer = fixed_integer_type(&referenced_canonical)?;
+            let value = evaluate_exact_integer_constant(
+                declarations,
+                files,
+                owner_path,
+                referenced.value(),
+                depth + 1,
+            )?;
+            fixed_integer_admits_i128(&referenced_canonical, value).then_some(value)
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn constant(
     declarations: &PackageDeclarations,
     files: &SourceMap,
@@ -473,14 +598,30 @@ pub(super) fn constant(
         ExpressionNode::Call(_)
         | ExpressionNode::Binary(_)
         | ExpressionNode::Name { .. }
-        | ExpressionNode::StructLiteral(_) => {
-            PackageReviewConstMeaning::TargetDependent(target_dependent_const_expression(
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::Cast(_) => {
+            if let Ok(target_expression) = target_dependent_const_expression(
                 declarations,
                 files,
                 &identity.path,
                 constant.value(),
                 0,
-            )?)
+            ) {
+                PackageReviewConstMeaning::TargetDependent(target_expression)
+            } else if fixed_integer_type(&canonical).is_some()
+                && let Some(number) = evaluate_exact_integer_constant(
+                    declarations,
+                    files,
+                    &identity.path,
+                    constant.value(),
+                    0,
+                )
+                && fixed_integer_admits_i128(&canonical, number)
+            {
+                PackageReviewConstMeaning::Evaluated(number.to_string())
+            } else {
+                return Err(unavailable("the evaluated constant"));
+            }
         }
         _ => return Err(unavailable("the evaluated constant")),
     };
