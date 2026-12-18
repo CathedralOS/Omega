@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "image_emission_stack_demand" };
-    _ = builder.tests.group::<|sdtest|::StackDemandTests::run>();
+    _ = builder.tests.group::<|sdtest|::StackDemandTests::run, |sdtest|::run_stack_demand_test>();
 }

@@ -137,17 +137,111 @@ pub(crate) fn validate_carried_stack_facts(artifact: &ObjectArtifact) -> bool {
     }
 }
 
+const SMALL_LINEAR_SCAN_LIMIT: usize = 8;
+
+enum MachineGroupLookup<'a, T> {
+    Empty,
+    SmallLinear(&'a [T]),
+    DirectSorted(&'a [T]),
+    SortedIndex { rows: &'a [T], order: Vec<usize> },
+}
+
+impl<'a, T> MachineGroupLookup<'a, T> {
+    fn new(rows: &'a [T], query_count: usize, key: fn(&T) -> MachineId) -> Self {
+        if rows.is_empty() {
+            Self::Empty
+        } else if rows.len() <= SMALL_LINEAR_SCAN_LIMIT || query_count <= 1 {
+            Self::SmallLinear(rows)
+        } else if rows.is_sorted_by_key(key) {
+            Self::DirectSorted(rows)
+        } else {
+            let mut order: Vec<usize> = (0..rows.len()).collect();
+            order.sort_unstable_by_key(|&index| key(&rows[index]));
+            Self::SortedIndex { rows, order }
+        }
+    }
+
+    fn collect_mapped<U>(
+        &self,
+        machine: MachineId,
+        key: fn(&T) -> MachineId,
+        mut map: impl FnMut(&'a T) -> U,
+    ) -> Vec<U> {
+        match self {
+            Self::Empty => Vec::new(),
+            Self::SmallLinear(rows) => rows
+                .iter()
+                .filter(|row| key(row) == machine)
+                .map(map)
+                .collect(),
+            Self::DirectSorted(rows) => {
+                let start = rows.partition_point(|row| key(row) < machine);
+                rows[start..]
+                    .iter()
+                    .take_while(|row| key(row) == machine)
+                    .map(map)
+                    .collect()
+            }
+            Self::SortedIndex { rows, order } => {
+                let start = order.partition_point(|&index| key(&rows[index]) < machine);
+                order[start..]
+                    .iter()
+                    .take_while(|&&index| key(&rows[index]) == machine)
+                    .map(|&index| map(&rows[index]))
+                    .collect()
+            }
+        }
+    }
+
+    fn unique(&self, machine: MachineId, key: fn(&T) -> MachineId) -> Option<&'a T> {
+        match self {
+            Self::Empty => None,
+            Self::SmallLinear(rows) => {
+                let mut matching = rows.iter().filter(|row| key(row) == machine);
+                let first = matching.next()?;
+                matching.next().is_none().then_some(first)
+            }
+            Self::DirectSorted(rows) => {
+                let start = rows.partition_point(|row| key(row) < machine);
+                let first = rows.get(start)?;
+                if key(first) != machine {
+                    return None;
+                }
+                let unique = rows.get(start + 1).is_none_or(|next| key(next) != machine);
+                unique.then_some(first)
+            }
+            Self::SortedIndex { rows, order } => {
+                let start = order.partition_point(|&index| key(&rows[index]) < machine);
+                let first = &rows[*order.get(start)?];
+                if key(first) != machine {
+                    return None;
+                }
+                let unique = order
+                    .get(start + 1)
+                    .is_none_or(|&next| key(&rows[next]) != machine);
+                unique.then_some(first)
+            }
+        }
+    }
+}
+
+fn foreign_call_machine(call: &crate::ObjectForeignCall) -> MachineId {
+    call.machine
+}
+
+fn boundary_settlement_machine(row: &crate::ObjectBoundarySettlement) -> MachineId {
+    row.machine
+}
+
 fn physical_stack_facts(artifact: &ObjectArtifact) -> PhysicalStackProgram {
-    let foreign_calls = artifact.foreign_calls.as_slice();
-    let foreign_sorted =
-        foreign_calls.len() <= 1 || foreign_calls.is_sorted_by_key(|call| call.machine);
-    let foreign_order: Vec<usize> = if !foreign_sorted && artifact.functions.len() > 1 {
-        let mut order: Vec<usize> = (0..foreign_calls.len()).collect();
-        order.sort_unstable_by_key(|&index| foreign_calls[index].machine);
-        order
-    } else {
-        Vec::new()
-    };
+    let function_count = artifact.functions.len();
+    let foreign_lookup = MachineGroupLookup::new(
+        artifact.foreign_calls.as_slice(),
+        function_count,
+        foreign_call_machine,
+    );
+    let mut settlement_lookup: Option<MachineGroupLookup<'_, crate::ObjectBoundarySettlement>> =
+        None;
     let build_foreign_call = |call: &crate::ObjectForeignCall| PhysicalForeignStackCall {
         owner: call.owner,
         caller_live_bytes: call.caller_live_bytes,
@@ -171,7 +265,9 @@ fn physical_stack_facts(artifact: &ObjectArtifact) -> PhysicalStackProgram {
                 hosted_probes.push(placed.machine);
             }
         }
-        hosted_probes.sort_unstable();
+        if !hosted_probes.is_sorted() {
+            hosted_probes.sort_unstable();
+        }
     }
     PhysicalStackProgram {
         psi: artifact.psi,
@@ -193,19 +289,22 @@ fn physical_stack_facts(artifact: &ObjectArtifact) -> PhysicalStackProgram {
                         if artifact.boundary_settlements.is_empty() {
                             LocalStackExtent::Unaccounted
                         } else {
-                            let mut matching = artifact
-                                .boundary_settlements
-                                .iter()
-                                .filter(|row| row.machine == function.machine);
-                            let stackless = matching.next().is_some_and(|row| {
-                                matching.next().is_none()
-                                    && matches!(
+                            let lookup = settlement_lookup.get_or_insert_with(|| {
+                                MachineGroupLookup::new(
+                                    artifact.boundary_settlements.as_slice(),
+                                    function_count,
+                                    boundary_settlement_machine,
+                                )
+                            });
+                            let stackless = lookup
+                                .unique(function.machine, boundary_settlement_machine)
+                                .is_some_and(|row| {
+                                    matches!(
                                         row.settlement.realization,
                                         target_vocabulary::BoundaryRealization::HostedExitProcessI32(_)
-                                    )
-                                    && row.settlement.code_offset == 0
-                                    && row.settlement.byte_count == function.byte_count
-                            });
+                                    ) && row.settlement.code_offset == 0
+                                        && row.settlement.byte_count == function.byte_count
+                                });
                             if stackless {
                                 LocalStackExtent::Finite(0)
                             } else {
@@ -245,31 +344,11 @@ fn physical_stack_facts(artifact: &ObjectArtifact) -> PhysicalStackProgram {
                             caller_live_bytes: call.caller_live_bytes,
                         }),
                 );
-                let function_foreign_calls = if foreign_calls.is_empty() {
-                    Vec::new()
-                } else if foreign_sorted {
-                    let start =
-                        foreign_calls.partition_point(|call| call.machine < function.machine);
-                    foreign_calls[start..]
-                        .iter()
-                        .take_while(|call| call.machine == function.machine)
-                        .map(build_foreign_call)
-                        .collect()
-                } else if !foreign_order.is_empty() {
-                    let start = foreign_order
-                        .partition_point(|&index| foreign_calls[index].machine < function.machine);
-                    foreign_order[start..]
-                        .iter()
-                        .take_while(|&&index| foreign_calls[index].machine == function.machine)
-                        .map(|&index| build_foreign_call(&foreign_calls[index]))
-                        .collect()
-                } else {
-                    foreign_calls
-                        .iter()
-                        .filter(|call| call.machine == function.machine)
-                        .map(build_foreign_call)
-                        .collect()
-                };
+                let function_foreign_calls = foreign_lookup.collect_mapped(
+                    function.machine,
+                    foreign_call_machine,
+                    build_foreign_call,
+                );
                 PhysicalStackFunction {
                     machine: function.machine,
                     local,
@@ -278,5 +357,69 @@ fn physical_stack_facts(artifact: &ObjectArtifact) -> PhysicalStackProgram {
                 }
             })
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod machine_group_lookup_tests {
+    use super::*;
+
+    fn m(id: u32) -> MachineId {
+        MachineId::new(u64::from(id)).expect("nonzero machine id")
+    }
+
+    fn row_machine(row: &(MachineId, u32)) -> MachineId {
+        row.0
+    }
+
+    #[test]
+    fn lookup_modes_agree_on_unique_and_grouped_queries() {
+        let small: Vec<(MachineId, u32)> = vec![(m(3), 30), (m(1), 10), (m(3), 31)];
+        let small_lookup = MachineGroupLookup::new(&small, 4, row_machine);
+        assert!(matches!(small_lookup, MachineGroupLookup::SmallLinear(_)));
+        assert_eq!(small_lookup.unique(m(1), row_machine), Some(&(m(1), 10)));
+        assert_eq!(small_lookup.unique(m(3), row_machine), None);
+        assert_eq!(small_lookup.unique(m(9), row_machine), None);
+        assert_eq!(
+            small_lookup.collect_mapped(m(3), row_machine, |r| r.1),
+            vec![30, 31]
+        );
+
+        let mut sorted: Vec<(MachineId, u32)> =
+            (1u32..=12).map(|id| (m(id * 2), id * 100)).collect();
+        sorted.insert(4, (m(8), 401));
+        let sorted_lookup = MachineGroupLookup::new(&sorted, 10, row_machine);
+        assert!(matches!(sorted_lookup, MachineGroupLookup::DirectSorted(_)));
+        assert_eq!(sorted_lookup.unique(m(2), row_machine), Some(&(m(2), 100)));
+        assert_eq!(
+            sorted_lookup.unique(m(24), row_machine),
+            Some(&(m(24), 1200))
+        );
+        assert_eq!(sorted_lookup.unique(m(8), row_machine), None);
+        assert_eq!(sorted_lookup.unique(m(7), row_machine), None);
+        let mut group = sorted_lookup.collect_mapped(m(8), row_machine, |r| r.1);
+        group.sort_unstable();
+        assert_eq!(group, vec![400, 401]);
+
+        let mut unsorted = sorted.clone();
+        unsorted.reverse();
+        let unsorted_lookup = MachineGroupLookup::new(&unsorted, 10, row_machine);
+        assert!(matches!(
+            unsorted_lookup,
+            MachineGroupLookup::SortedIndex { .. }
+        ));
+        assert_eq!(
+            unsorted_lookup.unique(m(2), row_machine),
+            Some(&(m(2), 100))
+        );
+        assert_eq!(
+            unsorted_lookup.unique(m(24), row_machine),
+            Some(&(m(24), 1200))
+        );
+        assert_eq!(unsorted_lookup.unique(m(8), row_machine), None);
+        assert_eq!(unsorted_lookup.unique(m(7), row_machine), None);
+        let mut ugroup = unsorted_lookup.collect_mapped(m(8), row_machine, |r| r.1);
+        ugroup.sort_unstable();
+        assert_eq!(ugroup, vec![400, 401]);
     }
 }
