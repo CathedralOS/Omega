@@ -3795,3 +3795,157 @@ public machine test_unbounded_runtime_layout_and_sealed_provider_slices(
     require_ok(!|naep|::lookup_sealed_provider_slice(@seal_dst[..], built.count, 4100u64).found);
     require_ok(!|naep|::lookup_sealed_provider_slice(@seal_dst[..], 49u64, 4000u64).found);
 }
+
+machine fill_reverse_called_reqs(
+    called: @mutable [u64],
+    slot_index: u64
+)
+    requires called.length <= 1000u64 && slot_index <= called.length
+    terminates by called.length - slot_index
+{
+    transition slot_index < called.length {
+        false -> {},
+        true -> {
+            called[slot_index] = (called.length - slot_index) * 10u64;
+            fill_reverse_called_reqs(called, slot_index + 1u64)
+        }
+    }
+}
+
+machine fill_reverse_plan_reqs(
+    plan_reqs: @mutable [u64],
+    slot_index: u64
+)
+    requires plan_reqs.length <= 1000u64 && slot_index <= plan_reqs.length
+    terminates by plan_reqs.length - slot_index
+{
+    transition slot_index < plan_reqs.length {
+        false -> {},
+        true -> {
+            let reverse_index: u64 = plan_reqs.length - 1u64 - slot_index;
+            plan_reqs[slot_index] = ((reverse_index % 16u64) + 1u64) * 10u64;
+            fill_reverse_plan_reqs(plan_reqs, slot_index + 1u64)
+        }
+    }
+}
+
+machine fill_reverse_reg_accesses(
+    accesses: @mutable [|cd|::RegisterAccessInventoryRow],
+    slot_index: u64
+)
+    requires accesses.length <= 1000u64 && slot_index <= accesses.length
+    terminates by accesses.length - slot_index
+{
+    transition slot_index < accesses.length {
+        false -> {},
+        true -> {
+            let reverse_index: u64 = accesses.length - 1u64 - slot_index;
+            accesses[slot_index] = |cd|::RegisterAccessInventoryRow {
+                service_id: reverse_index + 100u64,
+                operation_tag: (reverse_index % 4u64) + 1u64,
+                assumption_id: ((reverse_index % 20u64) + 1u64) * 5u64
+            };
+            fill_reverse_reg_accesses(accesses, slot_index + 1u64)
+        }
+    }
+}
+
+machine fill_reverse_custody_rows(
+    custody: @mutable [|cd|::CustodyInventoryRow],
+    slot_index: u64
+)
+    requires custody.length <= 1000u64 && slot_index <= custody.length
+    terminates by custody.length - slot_index
+{
+    transition slot_index < custody.length {
+        false -> {},
+        true -> {
+            let reverse_index: u64 = custody.length - 1u64 - slot_index;
+            custody[slot_index] = |cd|::CustodyInventoryRow {
+                kind: |cd|::CUSTODY_PROGRAM_LOCAL_ROOT_INTRODUCTION,
+                identity_id: ((reverse_index % 16u64) + 1u64) * 3u64
+            };
+            fill_reverse_custody_rows(custody, slot_index + 1u64)
+        }
+    }
+}
+
+public machine test_component_description_heapsort_large_tables(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    // 48 called requirements in reverse order (480, 470, ..., 10):
+    // 16 sealed by Plan 0 (10..160 via 32 duplicate reverse entries) + 32 unsealed imports (170..480).
+    mutable called: [u64; 48];
+    mutable plan_reqs: [u64; 32];
+    mutable reg_accesses: [|cd|::RegisterAccessInventoryRow; 40];
+    mutable custody: [|cd|::CustodyInventoryRow; 32];
+    fill_reverse_called_reqs(@mutable called[..], 0u64);
+    fill_reverse_plan_reqs(@mutable plan_reqs[..], 0u64);
+    fill_reverse_reg_accesses(@mutable reg_accesses[..], 0u64);
+    fill_reverse_custody_rows(@mutable custody[..], 0u64);
+
+    let candidates: [|cd|::ProviderCandidateRow; 0] = [];
+    let plans: [|cd|::SelectedPlanInput; 1] = [|cd|::SelectedPlanInput { report_identity: 10u64, provider_type_id: 77u64, plan_digest: pe_digest(0x55u8), req_start: 0u64, req_count: 32u64 }];
+    let port_writes: [|cd|::PortWriteInventoryRow; 0] = [];
+    let service_reach: [u64; 0] = [];
+    let stack: |cd|::StackDemandFacts = |cd|::StackDemandFacts {
+        entry_machine_id: 7u64,
+        ceiling_bytes: 4096u64,
+        stack_alignment: 16u32,
+        hosted_foreign_frames: 1u64
+    };
+
+    mutable seal_scratch: [|pi|::SealedProviderEntry; 32];
+    mutable out_provs: [|cd|::RetainedProviderSummary; 2];
+    mutable out_reqs: [u64; 32];
+    mutable out_imps: [|cd|::ImportSlotRow; 48];
+    mutable out_outgoing: [|cd|::OutgoingAuthorityRow; 128];
+    mutable out_obs: [|cd|::InstallationObligationRow; 128];
+    mutable out_assumps: [u64; 48];
+
+    let res: |cd|::ComponentDescriptionResult = |cd|::describe_component_facts(
+        true,
+        true,
+        stack,
+        true,
+        pe_digest(0x77u8),
+        @called[..],
+        @candidates[..],
+        @plans[..],
+        @plan_reqs[..],
+        @port_writes[..],
+        @reg_accesses[..],
+        @service_reach[..],
+        @custody[..],
+        @mutable bufs.seals,
+        @mutable seal_scratch[..],
+        @mutable out_provs[..],
+        @mutable out_reqs[..],
+        @mutable out_imps[..],
+        @mutable out_outgoing[..],
+        @mutable out_obs[..],
+        @mutable out_assumps[..],
+        @mutable bufs.id_buf[..]
+    );
+
+    require_ok(res.status == |cd|::CD_OK);
+    // 16 deduped sorted provider requirements [10, 20, ..., 160].
+    require_ok(res.provider_count == 1u64 && res.retained_req_count == 16u64);
+    require_ok(out_reqs[0u64] == 10u64 && out_reqs[15u64] == 160u64);
+    // 32 sorted unsealed imports (slots 0..31).
+    require_ok(res.import_count == 32u64);
+    require_ok(out_imps[0u64].slot == 0u32 && out_imps[31u64].slot == 31u32);
+    // 48 boundary requirements + 40 register accesses = 88 sorted outgoing authority rows.
+    require_ok(res.outgoing_count == 88u64);
+    require_ok(out_outgoing[0u64].class_kind == |cd|::OUTGOING_BOUNDARY_REQUIREMENT && out_outgoing[0u64].identity_id == 10u64);
+    require_ok(out_outgoing[47u64].class_kind == |cd|::OUTGOING_BOUNDARY_REQUIREMENT && out_outgoing[47u64].identity_id == 480u64);
+    // 1 stack + 32 imports + 1 provider + 16 deduped custody roots = 50 sorted obligations.
+    require_ok(res.obligation_count == 50u64);
+    require_ok(out_obs[0u64].kind == |cd|::OBLIGATION_STACK_PROVISION);
+    // 20 deduped sorted assumptions [5, 10, ..., 100].
+    require_ok(res.assumption_count == 20u64);
+    require_ok(out_assumps[0u64] == 5u64 && out_assumps[19u64] == 100u64);
+}
