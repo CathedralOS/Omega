@@ -373,3 +373,153 @@ public machine test_wired_top_level_declarations_entrypoints()
     assert_equal_bool(|ep|::top_level_should_merge_owner_type_parameters(false, 2u64), false);
     assert_equal_bool(|ep|::top_level_should_merge_owner_type_parameters(true, 0u64), false);
 }
+
+machine dirty_template_slots_loop(
+    slots: @mutable [u64],
+    i: u64
+)
+    requires i <= slots.length
+    terminates by slots.length - i
+{
+    transition i == slots.length {
+        true -> {},
+        false -> {
+            slots[i] = 999999u64;
+            dirty_template_slots_loop(slots, i + 1u64)
+        }
+    }
+}
+
+machine insert_template_subjects_slices_loop(
+    state: |declaration_child_matching|::TemplateSubjectsSliceState,
+    rows: @mutable [|declaration_child_matching|::TemplateSubjectRow],
+    slots: @mutable [u64],
+    i: u64,
+    total: u64
+) -> |declaration_child_matching|::TemplateSubjectsSliceState
+    requires i <= total && total <= 1000u64
+    terminates by total - i
+    crashes? Trap
+{
+    transition i == total {
+        true -> state,
+        false -> {
+            let key: u64 = total - 1u64 - i;
+            let res: |declaration_child_matching|::TemplateSubjectsInsertResult = |ep|::top_level_template_subjects_insert_slices(
+                state,
+                rows,
+                slots,
+                key,
+                (key + 1000u64) as u32
+            );
+            assert_equal_bool(res.ok, true);
+            insert_template_subjects_slices_loop(res.state, rows, slots, i + 1u64, total)
+        }
+    }
+}
+
+machine verify_template_subjects_slices_loop(
+    state: |declaration_child_matching|::TemplateSubjectsSliceState,
+    rows: @[|declaration_child_matching|::TemplateSubjectRow],
+    slots: @[u64],
+    i: u64,
+    total: u64
+)
+    requires i <= total && total <= 1000u64
+    terminates by total - i
+    crashes? Trap
+{
+    transition i == total {
+        true -> {},
+        false -> {
+            let expected: u32 = match i == 77u64 {
+                true -> 7777u32,
+                false -> (i + 1000u64) as u32
+            };
+            assert_equal_u32(|ep|::top_level_template_subjects_get_slices(state, rows, slots, i), expected);
+            verify_template_subjects_slices_loop(state, rows, slots, i + 1u64, total)
+        }
+    }
+}
+
+// 8. Unbounded slice-backed TemplateSubjects (> 64 cap) with prime 197-slot dirty scratch,
+// 100%-load 64-in-64 table, and fail-closed capacity negative twins.
+public machine test_template_subjects_unbounded_prime_and_full_load_slices()
+    satisfies Stage02TopLevelDeclarationsTests::run
+    crashes? Trap
+{
+    // A. 160 entries (> 64 legacy cap) in a prime 197-slot table initialized with dirty garbage.
+    mutable rows_160: [|declaration_child_matching|::TemplateSubjectRow; 160];
+    mutable slots_197: [u64; 197];
+    dirty_template_slots_loop(@mutable slots_197[..], 0u64);
+    let init_st: |declaration_child_matching|::TemplateSubjectsSliceState = |ep|::top_level_template_subjects_slice_init();
+    let st_160: |declaration_child_matching|::TemplateSubjectsSliceState = insert_template_subjects_slices_loop(
+        init_st,
+        @mutable rows_160[..],
+        @mutable slots_197[..],
+        0u64,
+        160u64
+    );
+    assert_equal_bool(st_160.using_open_slots && st_160.row_count == 160u64, true);
+
+    // Overwrite key 77 at full row capacity succeeds without growing.
+    let ov_res: |declaration_child_matching|::TemplateSubjectsInsertResult = |ep|::top_level_template_subjects_insert_slices(
+        st_160,
+        @mutable rows_160[..],
+        @mutable slots_197[..],
+        77u64,
+        7777u32
+    );
+    assert_equal_bool(ov_res.ok && ov_res.state.row_count == 160u64, true);
+    verify_template_subjects_slices_loop(ov_res.state, @rows_160[..], @slots_197[..], 0u64, 160u64);
+    assert_equal_u32(
+        |ep|::top_level_template_subjects_get_slices(ov_res.state, @rows_160[..], @slots_197[..], 9999u64),
+        |declaration_child_matching|::DECLARATION_ABSENT
+    );
+
+    // Negative twin A: new key at full 160-row capacity fails closed.
+    let full_res: |declaration_child_matching|::TemplateSubjectsInsertResult = |ep|::top_level_template_subjects_insert_slices(
+        ov_res.state,
+        @mutable rows_160[..],
+        @mutable slots_197[..],
+        9999u64,
+        1u32
+    );
+    assert_equal_bool(!full_res.ok && full_res.state.row_count == 160u64, true);
+
+    // B. 100% load (64 keys in 64 slots) with dirty scratch: every key & absent lookup resolves soundly.
+    mutable rows_64: [|declaration_child_matching|::TemplateSubjectRow; 64];
+    mutable slots_64: [u64; 64];
+    dirty_template_slots_loop(@mutable slots_64[..], 0u64);
+    let st_64: |declaration_child_matching|::TemplateSubjectsSliceState = insert_template_subjects_slices_loop(
+        init_st,
+        @mutable rows_64[..],
+        @mutable slots_64[..],
+        0u64,
+        64u64
+    );
+    assert_equal_bool(st_64.using_open_slots && st_64.row_count == 64u64, true);
+    assert_equal_u32(|ep|::top_level_template_subjects_get_slices(st_64, @rows_64[..], @slots_64[..], 0u64), 1000u32);
+    assert_equal_u32(|ep|::top_level_template_subjects_get_slices(st_64, @rows_64[..], @slots_64[..], 63u64), 1063u32);
+    assert_equal_u32(|ep|::top_level_template_subjects_get_slices(st_64, @rows_64[..], @slots_64[..], 777u64), |declaration_child_matching|::DECLARATION_ABSENT);
+
+    // Negative twin B: promotion past inline 16 with undersized 16-slot buffer fails closed without losing state.
+    mutable rows_20: [|declaration_child_matching|::TemplateSubjectRow; 20];
+    mutable slots_16: [u64; 16];
+    let st_16: |declaration_child_matching|::TemplateSubjectsSliceState = insert_template_subjects_slices_loop(
+        init_st,
+        @mutable rows_20[..],
+        @mutable slots_16[..],
+        0u64,
+        16u64
+    );
+    assert_equal_bool(!st_16.using_open_slots && st_16.row_count == 16u64, true);
+    let promo_fail: |declaration_child_matching|::TemplateSubjectsInsertResult = |ep|::top_level_template_subjects_insert_slices(
+        st_16,
+        @mutable rows_20[..],
+        @mutable slots_16[..],
+        500u64,
+        9u32
+    );
+    assert_equal_bool(!promo_fail.ok && !promo_fail.state.using_open_slots && promo_fail.state.row_count == 16u64, true);
+}
