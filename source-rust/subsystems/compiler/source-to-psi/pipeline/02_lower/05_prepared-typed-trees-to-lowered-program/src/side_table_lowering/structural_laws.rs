@@ -621,6 +621,18 @@ pub(super) fn lower<'syntax>(
         return Ok(false);
     }
     let Some(symbol) = law_carrier(context, machine) else {
+        // A pure helper on an inductive carrier has a mathematical body and no runtime ABI.
+        if has_proof_signature(machine)
+            && !machine.is_public
+            && !machine.boundary
+            && machine.nested_machines.is_empty()
+            && let Some(symbol) = recursive_result(context, machine)
+            && let Some(state) = entry(context.syntax, machine)
+            && proof_facts(context.syntax, machine, state).is_some_and(|facts| facts.is_empty())
+        {
+            context.structural_laws.push((machine, owner, id, symbol));
+            return Ok(true);
+        }
         return Ok(false);
     };
     context.structural_laws.push((machine, owner, id, symbol));
@@ -969,6 +981,18 @@ fn append_law(
     };
 
     let carrier = Inductive::declare(context, symbol, signature).ok_or_else(invalid)?;
+    if facts.is_empty() && !machine.boundary {
+        declare_carrier_function(
+            context,
+            &carrier,
+            signature,
+            owner,
+            machine,
+            &mut Vec::new(),
+        )
+        .ok_or_else(invalid)?;
+        return Ok(());
+    }
     let mut reader = Reader {
         context,
         carrier: &carrier,
@@ -1292,12 +1316,21 @@ impl<'syntax> Reader<'_, 'syntax> {
             return None;
         };
         let target_state = entry(syntax, target)?;
-        if !target.boundary || proof_facts(syntax, target, target_state)?.is_empty() {
+        if proof_facts(syntax, target, target_state)?.is_empty() {
             if !discards_result {
                 return None;
             }
             self.proof_value(expression, bindings, 0)?;
             return Some(());
+        }
+        // Internal citations must refer to an already lowered law. The kernel
+        // checks its instantiated premises at the citation site.
+        if !target.boundary
+            && (!discards_result
+                || law_carrier(context, target) != Some(self.carrier.symbol)
+                || find_existing_law_statement(self.signature, owner).is_none())
+        {
+            return None;
         }
         // Only a resolved call can introduce a boundary statement. Retain the
         // operands until all formal slots (including opaque terms) are known.

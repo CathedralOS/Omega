@@ -545,3 +545,127 @@ fn conditional_boundary_is_not_an_unconditional_inductive_axiom() {
             .any(|diagnostic| diagnostic.stage == Some(DiagnosticStage::Lowering))
     );
 }
+
+#[test]
+fn internal_inductive_citation_requires_the_instantiated_premise() {
+    for premise in ["left == right", "left == left"] {
+        let source = format!(
+            "data Count {{ case Zero; case Next(previous: Count); }}
+             machine first(left: Count, right: Count) -> Count {{
+                 transition {{ _ -> left }}
+             }}
+             machine equal(left: Count, right: Count) -> Count
+             requires left == right ensures left == right {{
+                 transition {{ _ -> first(left, right) }}
+             }}
+             machine cite(left: Count, right: Count) -> Count
+             requires {premise} ensures first(left, left) == first(left, right) {{
+                 _ = equal(left, right);
+                 transition {{ _ -> first(left, right) }}
+             }}
+             machine main() {{}}"
+        );
+        let verdict = SourcePublication::judge_prepared_side_table_with_timings(
+            prepare_test_source(&source),
+            None,
+            ProofWorkPolicy::default(),
+            &mut CompileTimings::default(),
+        );
+        if premise == "left == right" {
+            verdict.expect("the caller establishes the premise");
+        } else {
+            let failure = verdict.expect_err("reflexivity cannot discharge the citation");
+            assert!(
+                failure
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.message.contains("premise")),
+                "{:?}",
+                failure.diagnostics
+            );
+        }
+    }
+}
+
+#[test]
+fn borrowed_array_predicate_checks_the_referent() {
+    for last in [0, 1] {
+        let source = format!(
+            "domain [u16; 2]::Terminated requires self[1] == 0;
+             data Name<'scope> {{ words: @'scope [u16; 2] in Terminated; }}
+             machine main() {{
+                 mutable words: [u16; 2];
+                 words[0] = 5;
+                 words[1] = {last};
+                 let name: Name = Name {{ words: (@words) as +Terminated }};
+             }}"
+        );
+        let verdict = SourcePublication::judge_prepared_side_table_with_timings(
+            prepare_test_source(&source),
+            None,
+            ProofWorkPolicy::default(),
+            &mut CompileTimings::default(),
+        );
+        if last == 0 {
+            verdict.expect("the final word establishes the predicate");
+        } else {
+            let failure = verdict.expect_err("the last element is nonzero");
+            assert!(
+                failure
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.message.contains("Terminated")),
+                "{:?}",
+                failure.diagnostics
+            );
+        }
+    }
+}
+
+#[test]
+fn selected_decoder_preserves_the_proved_payload_field() {
+    let source = "data Pair [copy] { first: u8; last: u8; }
+        data Result [copy] { case Ok(value: Pair); case Invalid; }
+        trait Decoder {
+            machine valid(input: Pair) -> bool reaches none;
+            machine decode(input: Pair) -> Result reaches none;
+        }
+        Local satisfies Decoder {
+            machine valid(input: Pair) -> bool reaches none { input.first == 1u8 }
+            machine decode(input: Pair) -> Result reaches none {
+                transition input.first == 1u8 {
+                    true -> Result::Ok { value: Pair { first: input.first, last: input.FIELD } },
+                    false -> Result::Invalid
+                }
+            }
+        }
+        machine read(input: Pair) -> Result
+        requires input.first == 1u8
+        ensures result in Result::Ok
+        ensures result.value.last == input.last { Local::decode(input) }
+        machine inspect(input: Pair) -> Result {
+            transition Local::valid(input) { true -> read(input), false -> Result::Invalid }
+        }
+        machine main() {}";
+    for field in ["last", "first"] {
+        let verdict = SourcePublication::judge_prepared_side_table_with_timings(
+            prepare_test_source(&source.replace("FIELD", field)),
+            None,
+            ProofWorkPolicy::default(),
+            &mut CompileTimings::default(),
+        );
+        if field == "last" {
+            verdict.expect("validity implies the decoder returns both fields");
+        } else {
+            let failure = verdict.expect_err("the first field cannot stand in for the last");
+            assert!(
+                failure
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.message.contains("ensures")),
+                "{:?}",
+                failure.diagnostics
+            );
+        }
+    }
+}

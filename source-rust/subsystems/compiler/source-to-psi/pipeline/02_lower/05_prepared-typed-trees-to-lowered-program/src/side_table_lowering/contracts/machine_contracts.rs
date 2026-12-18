@@ -464,6 +464,17 @@ pub(crate) fn lower_machine_contracts(
         }
     }
     let mut aligned_ensures_texts = Vec::new();
+    if ensures_clauses.is_empty()
+        && conformance.is_some()
+        && !machine_decl.boundary
+        && !machine_decl.is_public
+        && machine_decl.service_reaches.is_empty()
+        && machine_decl.invokes.is_empty()
+        && let Some(state) = state
+        && let Some(summary) = constructor_result::result_summary(context, &ensures_scope, state)?
+    {
+        ensures_clauses.push(summary);
+    }
     if !ensures_clauses.is_empty() {
         let authored_ensures = ensures_clauses.clone();
         signature.ensures = crate::canonical::clauses(

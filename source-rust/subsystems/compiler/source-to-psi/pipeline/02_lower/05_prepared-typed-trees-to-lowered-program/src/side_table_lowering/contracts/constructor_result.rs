@@ -266,11 +266,32 @@ pub(super) fn place_identity(
     expected: (SymbolId, u32),
     literal: ExpressionHandle,
 ) -> Checked<Option<Proposition>> {
-    let Some((version, root, mut path, record_id)) =
+    let Some((version, root, path, record_id)) =
         resolve_structural_place_with_version(context, scope, subject)
     else {
         return Ok(None);
     };
+    projected_identity(
+        context,
+        scope,
+        (version, root, path, record_id),
+        expected,
+        literal,
+    )
+}
+
+fn projected_identity(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    (version, root, mut path, record_id): (
+        ContentPlaceVersion,
+        PlaceId,
+        Vec<CanonicalStructuralPathSegment>,
+        StructuralTypeId,
+    ),
+    expected: (SymbolId, u32),
+    literal: ExpressionHandle,
+) -> Checked<Option<Proposition>> {
     let Some(metadata) = context.record_metadata_for(record_id) else {
         return Ok(None);
     };
@@ -321,4 +342,92 @@ pub(super) fn place_identity(
         return Ok(None);
     };
     crate::canonical::conjunction(vec![member, identity], scope.machine_id).map(Some)
+}
+
+// A closed implementation returning a sum needs a checked relation between
+// the selected case and the returned payload. Every synthesized fact becomes
+// an exit obligation on the implementation before it can be used by a caller.
+pub(super) fn result_summary(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    state: &State,
+) -> Checked<Option<Proposition>> {
+    if let Some((result, ScalarType::Boolean)) = scope.result_value
+        && let Some(expression) = inline_state_expression(context, state, None)
+        && let ExpressionNode::Binary(binary) = context.syntax.expressions.expression(expression)
+        && matches!(
+            binary.operator,
+            BinaryOperator::Equal | BinaryOperator::NotEqual
+        )
+        && [binary.left, binary.right].iter().all(|&operand| {
+            matches!(
+                context.syntax.expressions.expression(operand),
+                ExpressionNode::Integer(_)
+                    | ExpressionNode::Member(_)
+                    | ExpressionNode::Name { .. }
+            )
+        })
+    {
+        let condition = lower_proposition(context, scope, expression)?;
+        let mut clauses = Vec::new();
+        for (outcome, conclusion) in [
+            (true, condition.clone()),
+            (false, negate_proposition(condition)),
+        ] {
+            let premise = crate::canonical::equal(
+                ScalarTerm::value(result, ScalarType::Boolean),
+                ScalarTerm::Boolean(outcome),
+                scope.machine_id,
+            )?;
+            clauses.push(Proposition::Implication {
+                premise: Box::new(premise),
+                conclusion: Box::new(conclusion),
+            });
+        }
+        return crate::canonical::conjunction(clauses, scope.machine_id).map(Some);
+    }
+    let Some((root, record)) = scope.result_place else {
+        return Ok(None);
+    };
+    if !matches!(
+        context.records.get(record).map(|row| &row.shape),
+        Some(StorageShape::Sum(_))
+    ) || state.statements.len() != 1
+    {
+        return Ok(None);
+    }
+    project_state_result(context, scope.clone(), state, |inner, expression| {
+        let Some(expected) = context
+            .effective_expression_symbol(None, expression)
+            .and_then(|symbol| context.resolved.variant_owner(symbol))
+        else {
+            return Ok(None);
+        };
+        if let Some(identity) = projected_identity(
+            context,
+            inner,
+            (inner.place_version, root, Vec::new(), record),
+            expected,
+            expression,
+        )? {
+            return Ok(Some(identity));
+        }
+        if context
+            .record_metadata_for(record)
+            .and_then(|metadata| metadata.owner)
+            != Some(expected.0)
+        {
+            return Ok(None);
+        }
+        let Some(StorageShape::Sum(cases)) = context.records.get(record).map(|row| &row.shape)
+        else {
+            return Ok(None);
+        };
+        Ok(cases
+            .get(expected.1 as usize)
+            .map(|case| Proposition::StructuralCaseMembership {
+                subject: semantic_vocabulary::StructuralCaseSubject::new(root, Vec::new()),
+                case: case.id,
+            }))
+    })
 }
