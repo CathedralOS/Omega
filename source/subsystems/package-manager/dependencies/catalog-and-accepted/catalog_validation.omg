@@ -637,30 +637,36 @@ machine compare_projected_coordinate(
 machine binary_search_projected_coordinate_slice_loop(
     projected: @[ProjectedCatalogDependency],
     target: ProjectedCatalogDependency,
-    lo: u64,
-    hi: u64,
-    remaining: u64
+    low_index: u64,
+    upper_bound: u64,
+    remaining_span: u64
 ) -> CoordinateSearchResult
-    requires lo <= hi && hi <= projected.length
-    ensures result.slot_index <= hi
-    terminates by remaining
+    requires low_index <= upper_bound && upper_bound <= projected.length && remaining_span <= upper_bound - low_index
+    ensures result.slot_index <= upper_bound
+    terminates by remaining_span
 {
-    transition remaining > 0u64 && lo < hi {
-        false -> CoordinateSearchResult { found: false, slot_index: lo },
+    transition remaining_span > 0u64 {
+        false -> CoordinateSearchResult { found: false, slot_index: low_index },
         true -> {
-            let span: u64 = hi - lo;
-            let half: u64 = span / 2u64;
-            transition half < span {
-                false -> CoordinateSearchResult { found: false, slot_index: lo },
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < upper_bound - low_index {
+                false -> CoordinateSearchResult { found: false, slot_index: low_index },
                 true -> {
-                    let mid: u64 = lo + half;
+                    let mid: u64 = low_index + half_span;
                     let ordering: u64 = compare_projected_coordinate(projected[mid], target);
                     transition ordering == COMPARE_EQUAL {
                         true -> CoordinateSearchResult { found: true, slot_index: mid },
                         false -> {
                             transition ordering == COMPARE_LESS {
-                                true -> binary_search_projected_coordinate_slice_loop(projected, target, mid + 1u64, hi, remaining - 1u64),
-                                false -> binary_search_projected_coordinate_slice_loop(projected, target, lo, mid, remaining - 1u64)
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                        true -> binary_search_projected_coordinate_slice_loop(projected, target, next_low, upper_bound, next_span),
+                                        false -> CoordinateSearchResult { found: false, slot_index: low_index }
+                                    }
+                                },
+                                false -> binary_search_projected_coordinate_slice_loop(projected, target, low_index, upper_bound, half_span)
                             }
                         }
                     }
@@ -701,7 +707,14 @@ machine binary_search_projected_coordinate_slice(
                                                 false -> {
                                                     match last_index == 1u64 {
                                                         true -> CoordinateSearchResult { found: false, slot_index: 1u64 },
-                                                        false -> binary_search_projected_coordinate_slice_loop(projected, target, 1u64, last_index, last_index)
+                                                        false ->
+                                                            binary_search_projected_coordinate_slice_loop(
+                                                                projected,
+                                                                target,
+                                                                1u64,
+                                                                last_index,
+                                                                last_index - 1u64
+                                                            )
                                                     }
                                                 }
                                             }
