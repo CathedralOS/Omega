@@ -55,7 +55,7 @@ impl<'a> VerifiedDirectProviderSelection<'a> {
             nominees,
             leaves
                 .iter()
-                .map(|leaf| !unbound.is_empty() && leaf.matches_any_requirement(&unbound)),
+                .map(|leaf| !unbound.is_empty() && leaf.matches_any_sorted_requirement(&unbound)),
         )
         .map_err(|reason| {
             vec![

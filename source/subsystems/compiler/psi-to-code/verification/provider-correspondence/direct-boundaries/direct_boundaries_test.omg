@@ -780,3 +780,149 @@ public machine test_wired_all_direct_boundaries_entrypoints(
     require_true(|dbe|::db_check_nominees(@one_nom[..], @one_nom_miss[..]) != |sc|::SCOPED_OK);
     bufs.out_schemas[0u64] = empty_sch;
 }
+
+machine fill_even_odd_ordinals_48(
+    operands: @mutable [u64],
+    cb_formals: @mutable [u64],
+    i: u64
+)
+    requires operands.length == 24u64 && cb_formals.length == 24u64 && i <= 24u64
+    terminates by 24u64 - i
+{
+    transition i < 24u64 {
+        true -> {
+            // Reversed order to ensure order independence of bitmask coverage.
+            let rev: u64 = 23u64 - i;
+            operands[i] = rev + rev;
+            cb_formals[i] = rev + rev + 1u64;
+            fill_even_odd_ordinals_48(operands, cb_formals, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_services_32_and_ceilings_64(
+    services: @mutable [|sch|::ServiceDeclInput],
+    ceilings: @mutable [u64],
+    i: u64
+)
+    requires services.length == 32u64 && ceilings.length == 64u64 && i <= 32u64
+    terminates by 32u64 - i
+{
+    transition i < 32u64 {
+        true -> {
+            let sid: u64 = i + 1u64;
+            let rev_ident: u64 = 1000u64 + (32u64 - i);
+            services[i] = |sch|::ServiceDeclInput { id: sid, identity_id: rev_ident, parents_len: 0u64 };
+            // 64 raw reversed+duplicated entries into 32-entry scratch exercises full-buffer compaction.
+            ceilings[i] = sid;
+            ceilings[i + 32u64] = sid;
+            fill_services_32_and_ceilings_64(services, ceilings, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine verify_sorted_reach_32(
+    arr: @[u64],
+    i: u64
+)
+    requires arr.length >= 32u64 && i <= 32u64
+    terminates by 32u64 - i
+    crashes? Trap
+{
+    transition i < 32u64 {
+        true -> {
+            require_true(arr[i] == 1001u64 + i);
+            verify_sorted_reach_32(arr, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_rev_dup_u64_48(
+    arr: @mutable [u64],
+    i: u64
+)
+    requires arr.length == 48u64 && i <= 48u64
+    terminates by 48u64 - i
+{
+    transition i < 48u64 {
+        true -> {
+            arr[i] = 24u64 - (i % 24u64);
+            fill_rev_dup_u64_48(arr, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine verify_sorted_u64_24(
+    arr: @[u64],
+    i: u64
+)
+    requires arr.length >= 24u64 && i <= 24u64
+    terminates by 24u64 - i
+    crashes? Trap
+{
+    transition i < 24u64 {
+        true -> {
+            require_true(arr[i] == i + 1u64);
+            verify_sorted_u64_24(arr, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_heapsort_bitmask_abi_and_sorted_scoped_selection_48(
+    bufs: @mutable DirectBoundariesTestBufs
+)
+    satisfies DirectBoundariesTests::run
+    crashes? Trap
+{
+    // 1. Single-pass u64 bitmask operand coverage for 48 method args (24 operands + 24 callbacks).
+    mutable ops_24: [u64; 24];
+    mutable cbs_24: [u64; 24];
+    fill_even_odd_ordinals_48(@mutable ops_24[..], @mutable cbs_24[..], 0u64);
+    let b48: [|sch|::BoundaryDeclInput; 1] = [|sch|::BoundaryDeclInput { id: 1u64, kind: |sch|::BKIND_TRAIT, role: |sch|::BROLE_CALLABLE, identity_id: 3001u64, owner_id: 500u64, has_declaration: true, execution_kind: |sch|::EXEC_PROVIDER, hosted_op: 0u8, hosted_requirement_id: 0u64, has_numeric_intrinsic: false, numeric_intrinsic_id: 0u64, numeric_owner_id: 0u64, numeric_method_id: 0u64, numeric_valid: false, source_semantic_decl_id: 4001u64, source_machine_id: 4002u64, source_callable_id: 4003u64, has_owning_service: true, owning_service_id: 1u64, has_contract_obligations: false, unconditional_termination: true, has_method_arguments: true, method_argument_count: 48u64, has_specialization: false, parameter_order_len: 0u64, param_types_start: 0u64, param_types_len: 0u64, result_type_id: 601u64, result_is_unit: true, completion_tag: 0u8, may_suspend: false, may_block: false, service_ceiling_start: 0u64, service_ceiling_len: 0u64, has_envelope: true, sync_inv_start: 0u64, sync_inv_len: 0u64, memberships_valid: true }];
+    let abi48: [|bnd|::CallingAbiSpec; 1] = [|bnd|::CallingAbiSpec { boundary_id: 1u64, abi_id: 88u64, requirement_identity: 3001u64, matches_declaration: true, operands_start: 0u64, operands_len: 24u64, callback_formals_start: 0u64, callback_formals_len: 24u64 }];
+    require_true(|bnd|::declared_calling_abi(@b48[..], @abi48[..], @ops_24[..], @cbs_24[..], 1u64).status == |bnd|::DB_OK);
+    // Omitting one middle ordinal (overwrite cbs_24[5] with duplicate 0) must fail closed.
+    cbs_24[5u64] = 0u64;
+    require_true(|bnd|::declared_calling_abi(@b48[..], @abi48[..], @ops_24[..], @cbs_24[..], 1u64).status == |bnd|::DB_ERR_OMITTED_STATIC_OPERAND);
+
+    // 2. Hosted schema with 32 sorted services and 64 raw reversed+duplicated service ceilings & sync invs.
+    mutable services_32: [|sch|::ServiceDeclInput; 32];
+    mutable ceilings_64: [u64; 64];
+    fill_services_32_and_ceilings_64(@mutable services_32[..], @mutable ceilings_64[..], 0u64);
+    let empty_u64: [u64; 0] = [];
+    let hosted_b: [|sch|::BoundaryDeclInput; 1] = [|sch|::BoundaryDeclInput { id: 10u64, kind: |sch|::BKIND_TRAIT, role: |sch|::BROLE_CALLABLE, identity_id: 700u64, owner_id: 1032u64, has_declaration: true, execution_kind: |sch|::EXEC_HOSTED_PRIMITIVE, hosted_op: |sch|::HOSTED_OP_PROCESS_EXIT, hosted_requirement_id: 10u64, has_numeric_intrinsic: false, numeric_intrinsic_id: 0u64, numeric_owner_id: 0u64, numeric_method_id: 0u64, numeric_valid: false, source_semantic_decl_id: 800u64, source_machine_id: 801u64, source_callable_id: 802u64, has_owning_service: true, owning_service_id: 1u64, has_contract_obligations: false, unconditional_termination: true, has_method_arguments: false, method_argument_count: 0u64, has_specialization: false, parameter_order_len: 0u64, param_types_start: 0u64, param_types_len: 0u64, result_type_id: 602u64, result_is_unit: true, completion_tag: 1u8, may_suspend: false, may_block: false, service_ceiling_start: 0u64, service_ceiling_len: 64u64, has_envelope: true, sync_inv_start: 0u64, sync_inv_len: 64u64, memberships_valid: true }];
+    let hres: |sch|::SchemaProjectResult = |sch|::hosted_requirement_schema(
+        @hosted_b[..],
+        @services_32[..],
+        @empty_u64[..],
+        @ceilings_64[..],
+        @ceilings_64[..],
+        |sch|::HOSTED_OP_PROCESS_EXIT,
+        10u64,
+        @mutable bufs.scoped_scratch.sch_scratch
+    );
+    require_true(hres.status == |sch|::SCH_OK);
+    require_true(hres.schema.service_reach_count == 32u64 && hres.schema.sync_inv_count == 32u64);
+    verify_sorted_reach_32(@bufs.scoped_scratch.sch_scratch.reach_names[..], 0u64);
+    verify_sorted_reach_32(@bufs.scoped_scratch.sch_scratch.sync_names[..], 0u64);
+
+    // 3. Direct u64 heapsort + dedup on 48 reversed/duplicated values -> 24 sorted unique + binary search leaf matching.
+    mutable vals_48: [u64; 48];
+    fill_rev_dup_u64_48(@mutable vals_48[..], 0u64);
+    mutable vals_count: u64 = 48u64;
+    |sch|::sort_and_dedup_u64(@mutable vals_48[..], @mutable vals_count);
+    require_true(vals_count == 24u64);
+    verify_sorted_u64_24(@vals_48[..], 0u64);
+
+    mutable probe_leaf: |bnd|::DirectBoundaryLeafSpec;
+    probe_leaf.row_count = 1u64;
+    probe_leaf.row_requirement_identity = 17u64;
+    require_true(|bnd|::leaf_matches_any_sorted_requirement(probe_leaf, @vals_48[..], 24u64));
+    probe_leaf.row_requirement_identity = 25u64;
+    require_true(!|bnd|::leaf_matches_any_sorted_requirement(probe_leaf, @vals_48[..], 24u64));
+}

@@ -60,12 +60,16 @@ pub fn hosted_requirement_schema(
     let owner_service = boundary
         .owning_service
         .ok_or("hosted schema lost its declaring service")?;
-    let owner_declaration = module
-        .interfaces
-        .services
-        .iter()
-        .find(|service| service.id == owner_service)
-        .ok_or("hosted schema lost its declaring service")?;
+    let owner_declaration = find_service_declaration(
+        &module.interfaces.services,
+        owner_service,
+        module.interfaces.services.len() > 8
+            && module
+                .interfaces
+                .services
+                .is_sorted_by_key(|service| service.id),
+    )
+    .ok_or("hosted schema lost its declaring service")?;
     if !owner_declaration.parents.is_empty() {
         return Err("hosted schema needs its complete inherited service projection".into());
     }
@@ -76,6 +80,19 @@ pub fn hosted_requirement_schema(
         text(module, owner_declaration.identity)?,
         method_name,
     )
+}
+
+fn find_service_declaration(
+    services: &[terminal_psi::ServiceDeclaration],
+    id: semantic_vocabulary::ServiceId,
+    services_sorted: bool,
+) -> Option<&terminal_psi::ServiceDeclaration> {
+    if services_sorted {
+        let start = services.partition_point(|service| service.id < id);
+        services.get(start).filter(|service| service.id == id)
+    } else {
+        services.iter().find(|service| service.id == id)
+    }
 }
 
 fn text(
@@ -108,24 +125,8 @@ fn requirement_schema(
             .services
             .is_sorted_by_key(|service| service.id);
     let service_name = |id| {
-        let service = if services_sorted {
-            let start = module
-                .interfaces
-                .services
-                .partition_point(|service| service.id < id);
-            module
-                .interfaces
-                .services
-                .get(start)
-                .filter(|service| service.id == id)
-        } else {
-            module
-                .interfaces
-                .services
-                .iter()
-                .find(|service| service.id == id)
-        }
-        .ok_or_else(|| "primitive schema lost a declared service".to_owned())?;
+        let service = find_service_declaration(&module.interfaces.services, id, services_sorted)
+            .ok_or_else(|| "primitive schema lost a declared service".to_owned())?;
         text(service.identity)
     };
     let mut surface = ServiceSurface::default();
@@ -210,9 +211,99 @@ fn requirement_schema(
     )))
 }
 
+const SEEN_SLOT_EMPTY: u32 = u32::MAX;
+
+struct SeenBoundaryIds {
+    entries: Vec<BoundaryMachineId>,
+    slots: Option<Box<[u32]>>,
+}
+
+impl SeenBoundaryIds {
+    const INLINE_LIMIT: usize = 16;
+
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: None,
+        }
+    }
+
+    fn mix(id: BoundaryMachineId) -> usize {
+        let mut x = id.get();
+        x ^= x >> 33;
+        x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        x ^= x >> 33;
+        x as usize
+    }
+
+    fn contains(&self, id: BoundaryMachineId) -> bool {
+        let Some(slots) = &self.slots else {
+            return self.entries.contains(&id);
+        };
+        let mask = slots.len() - 1;
+        let mut pos = Self::mix(id) & mask;
+        loop {
+            let slot = slots[pos];
+            if slot == SEEN_SLOT_EMPTY {
+                return false;
+            }
+            if self.entries[slot as usize] == id {
+                return true;
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, id: BoundaryMachineId) {
+        if self.slots.is_none() {
+            self.entries.push(id);
+            if self.entries.len() > Self::INLINE_LIMIT {
+                self.rebuild_slots((Self::INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut pos = Self::mix(id) & mask;
+        loop {
+            let slot = slots[pos];
+            if slot == SEEN_SLOT_EMPTY {
+                let compact =
+                    u32::try_from(self.entries.len()).expect("boundary count fits in u32");
+                self.entries.push(id);
+                slots[pos] = compact;
+                return;
+            }
+            if self.entries[slot as usize] == id {
+                return;
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![SEEN_SLOT_EMPTY; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, &id) in self.entries.iter().enumerate() {
+            let compact = u32::try_from(entry_index).expect("boundary count fits in u32");
+            let mut pos = Self::mix(id) & mask;
+            while slots[pos] != SEEN_SLOT_EMPTY {
+                pos = (pos + 1) & mask;
+            }
+            slots[pos] = compact;
+        }
+        self.slots = Some(slots);
+    }
+}
+
 pub fn compiler_primitive_schemas(module: &TerminalModule) -> Result<Vec<ServiceSchema>, String> {
     let mut projected = Vec::new();
-    let mut requirements = Vec::new();
+    let mut requirements = SeenBoundaryIds::new();
     for boundary in &module.interfaces.boundary_machines {
         let Some(declaration) = &boundary.declaration else {
             continue;
@@ -222,7 +313,7 @@ pub fn compiler_primitive_schemas(module: &TerminalModule) -> Result<Vec<Service
             CheckedBoundaryExecution::NumericPrimitive => boundary.id,
             _ => continue,
         };
-        if requirements.contains(&requirement) {
+        if requirements.contains(requirement) {
             continue;
         }
         projected.push(match declaration.execution {
@@ -234,7 +325,7 @@ pub fn compiler_primitive_schemas(module: &TerminalModule) -> Result<Vec<Service
             }
             _ => unreachable!("only direct primitives reach schema projection"),
         });
-        requirements.push(requirement);
+        requirements.insert(requirement);
     }
     Ok(projected)
 }
@@ -264,4 +355,26 @@ pub(crate) fn numeric_requirement_schema(
         owner,
         method,
     )
+}
+
+#[cfg(test)]
+mod seen_boundary_tests {
+    use super::SeenBoundaryIds;
+    use semantic_vocabulary::BoundaryMachineId;
+
+    #[test]
+    fn seen_boundary_ids_promotes_past_inline_limit_and_dedups() {
+        let mut seen = SeenBoundaryIds::new();
+        for raw in (1u64..=48).rev() {
+            let id = BoundaryMachineId::new(raw).unwrap();
+            assert!(!seen.contains(id));
+            seen.insert(id);
+            assert!(seen.contains(id));
+        }
+        assert!(seen.slots.is_some());
+        assert_eq!(seen.entries.len(), 48);
+        assert!(!seen.contains(BoundaryMachineId::new(99).unwrap()));
+        seen.insert(BoundaryMachineId::new(1).unwrap());
+        assert_eq!(seen.entries.len(), 48);
+    }
 }

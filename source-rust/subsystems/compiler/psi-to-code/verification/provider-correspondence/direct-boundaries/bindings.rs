@@ -65,6 +65,14 @@ impl TryFrom<terminal_psi::CheckedBoundaryExecution> for DirectBindingSource {
 impl DirectBoundaryLeaf {
     pub fn matches_any_requirement(&self, requirements: &[&str]) -> bool {
         let sorted = requirements.len() > 8 && requirements.is_sorted();
+        self.matches_any_requirement_with_sorted(requirements, sorted)
+    }
+
+    pub(crate) fn matches_any_sorted_requirement(&self, sorted_requirements: &[&str]) -> bool {
+        self.matches_any_requirement_with_sorted(sorted_requirements, sorted_requirements.len() > 8)
+    }
+
+    fn matches_any_requirement_with_sorted(&self, requirements: &[&str], sorted: bool) -> bool {
         self.plan.rows.iter().any(|row| {
             let requirement = self.plan.identities.text(row.requirement_identity);
             if sorted {
@@ -91,22 +99,23 @@ impl DirectBoundaryLeaf {
             return Err("direct binding has another declaration's calling ABI".into());
         }
         // Only declared native callback binders may be omitted from `abi.operands`.
-        for ordinal in 0..declaration.method_arguments.len() {
-            let in_operands = abi
-                .operands
+        let method_arg_count = declaration.method_arguments.len();
+        if !all_static_operands_covered(
+            method_arg_count,
+            abi.operands
                 .iter()
-                .any(|operand| usize::try_from(operand.ordinal).ok() == Some(ordinal));
-            if !in_operands
-                && !abi.formals.iter().any(|formal| {
-                    usize::try_from(formal.ordinal).ok() == Some(ordinal)
-                        && formal.callback.is_some()
-                })
-            {
-                return Err(
-                    "direct binding omitted a non-callback static operand from its calling ABI"
-                        .into(),
-                );
-            }
+                .filter_map(|operand| usize::try_from(operand.ordinal).ok()),
+            abi.formals.iter().filter_map(|formal| {
+                formal
+                    .callback
+                    .is_some()
+                    .then(|| usize::try_from(formal.ordinal).ok())
+                    .flatten()
+            }),
+        ) {
+            return Err(
+                "direct binding omitted a non-callback static operand from its calling ABI".into(),
+            );
         }
         Ok(abi)
     }
@@ -636,9 +645,50 @@ impl DirectBoundaryLeaf {
     }
 }
 
+fn all_static_operands_covered(
+    method_arg_count: usize,
+    operand_ordinals: impl IntoIterator<Item = usize>,
+    callback_ordinals: impl IntoIterator<Item = usize>,
+) -> bool {
+    if method_arg_count == 0 {
+        return true;
+    }
+    if method_arg_count <= 64 {
+        let mut covered = 0u64;
+        for ordinal in operand_ordinals {
+            if ordinal < method_arg_count {
+                covered |= 1u64 << ordinal;
+            }
+        }
+        for ordinal in callback_ordinals {
+            if ordinal < method_arg_count {
+                covered |= 1u64 << ordinal;
+            }
+        }
+        let expected = if method_arg_count == 64 {
+            u64::MAX
+        } else {
+            (1u64 << method_arg_count) - 1
+        };
+        return covered == expected;
+    }
+    let mut covered = vec![false; method_arg_count];
+    for ordinal in operand_ordinals {
+        if ordinal < method_arg_count {
+            covered[ordinal] = true;
+        }
+    }
+    for ordinal in callback_ordinals {
+        if ordinal < method_arg_count {
+            covered[ordinal] = true;
+        }
+    }
+    covered.into_iter().all(|seen| seen)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::DirectBindingSource;
+    use super::{DirectBindingSource, all_static_operands_covered};
     use terminal_psi::CheckedBoundaryExecution;
 
     #[test]
@@ -655,5 +705,22 @@ mod tests {
             DirectBindingSource::try_from(CheckedBoundaryExecution::AccessMoveOut),
             Err("a direct native binding cannot supply this compiler-owned operation")
         );
+    }
+
+    #[test]
+    fn static_operand_coverage_handles_inline_64_and_overflow() {
+        assert!(all_static_operands_covered(0, [], []));
+        assert!(all_static_operands_covered(
+            64,
+            (0..64).step_by(2),
+            (1..64).step_by(2)
+        ));
+        assert!(!all_static_operands_covered(
+            64,
+            (0..64).filter(|&i| i != 41 && i % 2 == 0),
+            (1..64).filter(|&i| i != 41 && i % 2 == 1),
+        ));
+        assert!(all_static_operands_covered(72, 0..36, 36..72));
+        assert!(!all_static_operands_covered(72, 0..35, 36..72));
     }
 }
