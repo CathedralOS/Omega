@@ -7,6 +7,14 @@ public trait SharedParametersTests {
         crashes? Trap;
 }
 
+public data SharedParametersTestFn = machine() crashes? Trap;
+
+public machine run_shared_parameters_test<const Test: SharedParametersTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

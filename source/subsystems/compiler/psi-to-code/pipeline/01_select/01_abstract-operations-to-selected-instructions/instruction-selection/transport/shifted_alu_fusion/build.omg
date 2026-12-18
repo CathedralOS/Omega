@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "shifted_alu_fusion" };
-    _ = builder.tests.group::<|tests|::ShiftedAluFusionTests::run>();
+    _ = builder.tests.group::<|tests|::ShiftedAluFusionTests::run, |tests|::run_shifted_alu_fusion_test>();
 }

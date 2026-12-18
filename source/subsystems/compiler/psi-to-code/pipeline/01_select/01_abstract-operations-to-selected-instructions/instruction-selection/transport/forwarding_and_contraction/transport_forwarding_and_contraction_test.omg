@@ -5,6 +5,14 @@ public trait TransportForwardingAndContractionTests {
         crashes? Trap;
 }
 
+public data TransportForwardingAndContractionTestFn = machine() crashes? Trap;
+
+public machine run_transport_forwarding_and_contraction_test<const Test: TransportForwardingAndContractionTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

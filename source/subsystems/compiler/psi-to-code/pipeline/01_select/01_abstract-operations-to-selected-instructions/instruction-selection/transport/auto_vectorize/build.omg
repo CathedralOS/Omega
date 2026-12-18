@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "auto_vectorize" };
-    _ = builder.tests.group::<|tests|::AutoVectorizeTests::run>();
+    _ = builder.tests.group::<|tests|::AutoVectorizeTests::run, |tests|::run_auto_vectorize_test>();
 }

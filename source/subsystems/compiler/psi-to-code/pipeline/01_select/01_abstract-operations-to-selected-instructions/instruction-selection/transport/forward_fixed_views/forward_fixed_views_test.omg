@@ -5,6 +5,14 @@ public trait ForwardFixedViewsTests {
         crashes? Trap;
 }
 
+public data ForwardFixedViewsTestFn = machine() crashes? Trap;
+
+public machine run_forward_fixed_views_test<const Test: ForwardFixedViewsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

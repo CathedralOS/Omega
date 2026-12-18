@@ -5,6 +5,14 @@ public trait FloatConstantHoistTests {
         crashes? Trap;
 }
 
+public data FloatConstantHoistTestFn = machine() crashes? Trap;
+
+public machine run_float_constant_hoist_test<const Test: FloatConstantHoistTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     condition: bool
 )

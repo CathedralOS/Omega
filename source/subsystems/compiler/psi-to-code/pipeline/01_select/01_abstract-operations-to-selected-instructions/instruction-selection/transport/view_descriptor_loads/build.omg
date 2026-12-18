@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "view_descriptor_loads" };
-    _ = builder.tests.group::<|tests|::ViewDescriptorLoadsTests::run>();
+    _ = builder.tests.group::<|tests|::ViewDescriptorLoadsTests::run, |tests|::run_view_descriptor_loads_test>();
 }

@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "float_constant_hoist" };
-    _ = builder.tests.group::<|tests|::FloatConstantHoistTests::run>();
+    _ = builder.tests.group::<|tests|::FloatConstantHoistTests::run, |tests|::run_float_constant_hoist_test>();
 }

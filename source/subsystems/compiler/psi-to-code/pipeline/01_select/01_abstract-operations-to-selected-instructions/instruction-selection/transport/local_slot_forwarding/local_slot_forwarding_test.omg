@@ -7,6 +7,14 @@ public trait LocalSlotForwardingTests {
         crashes? Trap;
 }
 
+public data LocalSlotForwardingTestFn = machine() crashes? Trap;
+
+public machine run_local_slot_forwarding_test<const Test: LocalSlotForwardingTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

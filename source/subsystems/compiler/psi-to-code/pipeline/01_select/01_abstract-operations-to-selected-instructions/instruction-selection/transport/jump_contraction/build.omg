@@ -6,5 +6,5 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "jump_contraction" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/selected-instructions/analyses" }));
-    _ = builder.tests.group::<|tests|::JumpContractionTests::run>();
+    _ = builder.tests.group::<|tests|::JumpContractionTests::run, |tests|::run_jump_contraction_test>();
 }

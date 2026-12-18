@@ -9,6 +9,14 @@ public trait JumpContractionTests {
         crashes? Trap;
 }
 
+public data JumpContractionTestFn = machine() crashes? Trap;
+
+public machine run_jump_contraction_test<const Test: JumpContractionTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

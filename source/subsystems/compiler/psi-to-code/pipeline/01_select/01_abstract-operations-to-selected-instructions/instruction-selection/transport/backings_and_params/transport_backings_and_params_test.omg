@@ -5,6 +5,14 @@ public trait TransportBackingsAndParamsTests {
         crashes? Trap;
 }
 
+public data TransportBackingsAndParamsTestFn = machine() crashes? Trap;
+
+public machine run_transport_backings_and_params_test<const Test: TransportBackingsAndParamsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
