@@ -700,3 +700,261 @@ public machine test_theorem_value_param_proof_supply_and_formal_call_twins()
     });
     assert_true(call_bad.status == |thm|::THM_REJECT && !call_bad.emits_theorem_application);
 }
+
+machine init_140_stored_exprs_loop(
+    exprs: @mutable [|thm|::StoredExpr],
+    idx: u64
+)
+    requires exprs.length == 140u64 && idx <= 140u64
+    terminates by 140u64 - idx
+{
+    transition idx < 140u64 {
+        false -> {},
+        true -> {
+            exprs[idx] = |thm|::StoredExpr {
+                kind: |thm|::EXPR_OTHER,
+                is_case_literal: false,
+                target_symbol: 0u64,
+                receiver_expr: 0u64,
+                member_atom: 0u64,
+                fields_start: 0u64,
+                fields_len: 0u64,
+                machine_val_plain: false,
+                target_has_params: false
+            };
+            init_140_stored_exprs_loop(exprs, idx + 1u64)
+        }
+    }
+}
+
+machine init_80_record_chain_loop(
+    records: @mutable [|thm|::FlatRecordDesc],
+    fields: @mutable [|thm|::FlatFieldDesc],
+    idx: u64
+)
+    requires records.length == 80u64 && fields.length == 80u64 && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> {},
+        true -> {
+            records[idx] = |thm|::FlatRecordDesc {
+                type_id: idx,
+                shape: |thm|::SHAPE_RECORD,
+                fields_start: idx,
+                fields_len: 1u64,
+                invariants_start: 0u64,
+                invariants_len: 0u64,
+                has_erased_payload: false
+            };
+            fields[idx] = match idx < 79u64 {
+                true -> |thm|::FlatFieldDesc {
+                        field_id: idx,
+                        kind: |thm|::SHAPE_RECORD,
+                        scalar_or_type_id: idx + 1u64
+                    },
+                false -> |thm|::FlatFieldDesc {
+                        field_id: idx,
+                        kind: |thm|::SHAPE_SCALAR,
+                        scalar_or_type_id: 42u64
+                    }
+            };
+            init_80_record_chain_loop(records, fields, idx + 1u64)
+        }
+    }
+}
+
+machine init_70_arrow_chain_loop(
+    nodes: @mutable [|thm|::MathTypeNode],
+    idx: u64
+)
+    requires nodes.length == 72u64 && idx <= 70u64
+    terminates by 70u64 - idx
+{
+    transition idx < 70u64 {
+        false -> {
+            nodes[70u64] = |thm|::MathTypeNode {
+                kind: |thm|::MATH_ORDINARY,
+                binder_valid: false,
+                domain_node: 0u64,
+                codomain_node: 0u64,
+                ordinary_shape: |thm|::SHAPE_SCALAR,
+                ordinary_type_id: 1u64
+            };
+            nodes[71u64] = |thm|::MathTypeNode {
+                kind: |thm|::MATH_APPLICATION,
+                binder_valid: false,
+                domain_node: 0u64,
+                codomain_node: 0u64,
+                ordinary_shape: |thm|::SHAPE_OTHER,
+                ordinary_type_id: 0u64
+            };
+        },
+        true -> {
+            nodes[idx] = |thm|::MathTypeNode {
+                kind: |thm|::MATH_ARROW,
+                binder_valid: false,
+                domain_node: 71u64,
+                codomain_node: idx + 1u64,
+                ordinary_shape: |thm|::SHAPE_OTHER,
+                ordinary_type_id: 0u64
+            };
+            init_70_arrow_chain_loop(nodes, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
+    satisfies Stage05RankingsAndTheoremsTests::run
+    crashes? Trap
+{
+    // 1. resolve_stored_theorem_into across 140 expressions (> legacy 128 cap).
+    let bindings: [|thm|::StoredBinding; 1] = [|thm|::StoredBinding { symbol: 10u64, is_const_with_value: true, is_immutable_local: false, init_expr: 138u64 }];
+    let stored_fields: [|thm|::StoredField; 1] = [|thm|::StoredField { name_atom: 7u64, value_expr: 139u64 }];
+    mutable exprs: [|thm|::StoredExpr; 140];
+    init_140_stored_exprs_loop(@mutable exprs[..], 0u64);
+    exprs[138u64] = |thm|::StoredExpr {
+        kind: |thm|::EXPR_STRUCT_LIT,
+        is_case_literal: false,
+        target_symbol: 0u64,
+        receiver_expr: 0u64,
+        member_atom: 0u64,
+        fields_start: 0u64,
+        fields_len: 1u64,
+        machine_val_plain: false,
+        target_has_params: false
+    };
+    exprs[139u64] = |thm|::StoredExpr {
+        kind: |thm|::EXPR_MACHINE_VAL,
+        is_case_literal: false,
+        target_symbol: 999u64,
+        receiver_expr: 0u64,
+        member_atom: 0u64,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        machine_val_plain: true,
+        target_has_params: false
+    };
+    mutable visited: [u64; 8];
+    mutable member_stack: [u64; 8];
+    mutable seen_exprs: [bool; 140];
+
+    let res_ok: |thm|::TheoremSourceResult = |ep|::resolve_stored_theorem_into(
+        @bindings[..],
+        @exprs[..],
+        @stored_fields[..],
+        10u64,
+        7u64,
+        @mutable visited[..],
+        @mutable member_stack[..],
+        @mutable seen_exprs[..]
+    );
+    assert_true(res_ok.status == |thm|::THM_OK && res_ok.source_kind == |thm|::SRC_NAMED && res_ok.id_or_position == 999u64);
+
+    // Negative twins: undersized seen_exprs slice and legacy 128-slot wrapper fail closed.
+    let res_short: |thm|::TheoremSourceResult = |ep|::resolve_stored_theorem_into(
+        @bindings[..],
+        @exprs[..],
+        @stored_fields[..],
+        10u64,
+        7u64,
+        @mutable visited[..],
+        @mutable member_stack[..],
+        @mutable seen_exprs[0u64..128u64]
+    );
+    assert_true(res_short.status == |thm|::THM_FOREIGN);
+    let res_legacy: |thm|::TheoremSourceResult = |ep|::resolve_stored_theorem(
+        @bindings[..],
+        @exprs[..],
+        @stored_fields[..],
+        10u64,
+        7u64,
+        @mutable visited[..],
+        @mutable member_stack[..]
+    );
+    assert_true(res_legacy.status == |thm|::THM_FOREIGN);
+
+    // 2. flatten_record_subject_into across an 80-deep nested record chain (> legacy 64 cap).
+    mutable records: [|thm|::FlatRecordDesc; 80];
+    mutable rec_fields: [|thm|::FlatFieldDesc; 80];
+    init_80_record_chain_loop(@mutable records[..], @mutable rec_fields[..], 0u64);
+    let empty_invs: [u64; 0] = [];
+    mutable frame_rec: [u64; 80];
+    mutable frame_next_field: [u64; 80];
+    mutable frame_inv_done: [bool; 80];
+    mutable prefix: [u64; 80];
+    mutable path_arena: [u64; 80];
+    mutable out_leaves: [|thm|::FlattenedLeaf; 4];
+    mutable out_invs: [|thm|::FlattenedInvariant; 4];
+    mutable w_rec: [u64; 80];
+    mutable w_off: [u64; 80];
+    mutable w_acc: [u64; 80];
+    mutable work: [u64; 80];
+    mutable state: [u64; 80];
+
+    let flat_ok: |thm|::FlattenRecordResult = |ep|::flatten_record_subject_into(
+        @records[..],
+        @rec_fields[..],
+        @empty_invs[..],
+        0u64,
+        @mutable frame_rec[..],
+        @mutable frame_next_field[..],
+        @mutable frame_inv_done[..],
+        @mutable prefix[..],
+        @mutable path_arena[..],
+        @mutable out_leaves[..],
+        @mutable out_invs[..],
+        @mutable w_rec[..],
+        @mutable w_off[..],
+        @mutable w_acc[..],
+        @mutable work[..],
+        @mutable state [..]
+    );
+    assert_true(flat_ok.status == |thm|::THM_OK && flat_ok.leaf_count == 1u64 && flat_ok.path_arena_len == 80u64 && out_leaves[0u64].scalar_type == 42u64);
+
+    // Negative twins: undersized work scratch and legacy 64-record wrapper fail closed.
+    let flat_short: |thm|::FlattenRecordResult = |ep|::flatten_record_subject_into(
+        @records[..],
+        @rec_fields[..],
+        @empty_invs[..],
+        0u64,
+        @mutable frame_rec[..],
+        @mutable frame_next_field[..],
+        @mutable frame_inv_done[..],
+        @mutable prefix[..],
+        @mutable path_arena[..],
+        @mutable out_leaves[..],
+        @mutable out_invs[..],
+        @mutable w_rec[..],
+        @mutable w_off[..],
+        @mutable w_acc[..],
+        @mutable work[0u64..64u64],
+        @mutable state [..]
+    );
+    assert_true(flat_short.status == |thm|::THM_FOREIGN);
+    let flat_legacy: |thm|::FlattenRecordResult = |ep|::flatten_record_subject(
+        @records[..],
+        @rec_fields[..],
+        @empty_invs[..],
+        0u64,
+        @mutable frame_rec[..],
+        @mutable frame_next_field[..],
+        @mutable frame_inv_done[..],
+        @mutable prefix[..],
+        @mutable path_arena[..],
+        @mutable out_leaves[..],
+        @mutable out_invs[..]
+    );
+    assert_true(flat_legacy.status == |thm|::THM_FOREIGN);
+
+    // 3. peel_evidence_field_arrows across 70 chained dependent arrows (> legacy 64 step cap).
+    mutable nodes: [|thm|::MathTypeNode; 72];
+    init_70_arrow_chain_loop(@mutable nodes[..], 0u64);
+    mutable out_premises: [u64; 70];
+    let peel_ok: |thm|::EvidencePeelResult = |ep|::peel_evidence_field_arrows(@nodes[..], 0u64, @mutable out_premises[..]);
+    assert_true(peel_ok.status == |thm|::THM_OK && peel_ok.premise_count == 70u64 && peel_ok.codomain_node == 70u64);
+
+    // Negative twin: undersized out_premises (64 < 70) fails closed with THM_FOREIGN.
+    let peel_short: |thm|::EvidencePeelResult = |ep|::peel_evidence_field_arrows(@nodes[..], 0u64, @mutable out_premises[0u64..64u64]);
+    assert_true(peel_short.status == |thm|::THM_FOREIGN);
+}
