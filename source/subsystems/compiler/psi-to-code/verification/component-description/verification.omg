@@ -1640,31 +1640,33 @@ machine ver_copy_row_reqs(
 
 machine ver_u64_sift_down(
     arr: @mutable [u64],
-    root: u64,
-    end: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires root <= end && end <= arr.length
-    terminates by end - root
+    requires root_index < heap_size && heap_size <= arr.length
+    terminates by heap_size - root_index
 {
-    transition root < end && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < end {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let largest: u64 = match right < end && arr[left] < arr[right] {
-                        true -> right,
-                        false -> left
-                    };
-                    match largest > root && largest < end && end - largest < end - root && arr[root] < arr[largest] {
-                        true -> {
-                            let tmp: u64 = arr[root];
-                            arr[root] = arr[largest];
-                            arr[largest] = tmp;
-                            ver_u64_sift_down(arr, largest, end)
-                        },
-                        false -> {}
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match arr[left_child] < arr[right_child] {
+                        true -> right_child,
+                        false -> left_child
                     }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && arr[root_index] < arr[largest_child] {
+                true -> {
+                    let saved_root: u64 = arr[root_index];
+                    arr[root_index] = arr[largest_child];
+                    arr[largest_child] = saved_root;
+                    ver_u64_sift_down(arr, largest_child, heap_size)
                 },
                 false -> {}
             }
