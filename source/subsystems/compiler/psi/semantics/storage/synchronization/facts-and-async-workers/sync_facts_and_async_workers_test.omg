@@ -400,3 +400,161 @@ public machine test_unbounded_block_reach_table_beyond_32_blocks_and_fail_closed
         }
     }
 }
+
+public machine test_unbounded_sorted_facts_slices_beyond_64_rows()
+    satisfies SyncFactsAndAsyncWorkersTests::run
+    crashes? Trap
+{
+    // Build 72 sorted keys (> legacy PAGE_CAP = 16 and > 64!) using out-of-order inserts:
+    // even keys 2..=142 via tail append, then key 0 at head, then interior odd keys 1..=71!
+    mutable lk: [u64; 72];
+    mutable lv: [u64; 72];
+    mutable l_len: u64 = insert_evens(@mutable lk[..], @mutable lv[..], 0u64, 0u64);
+    assert_true(l_len == 36u64);
+
+    // Insert 0 at head (prepending before first key 2).
+    let r_head: |sbf|::FactSliceResult = |entrypoints|::sync_facts_insert_into(@mutable lk[..], @mutable lv[..], l_len, 0u64, 0x03u64);
+    assert_true(r_head.ok && r_head.len == 37u64);
+    l_len = r_head.len;
+
+    // Insert 35 interior odd keys 1, 3, ..., 69 -> total 72 keys!
+    l_len = insert_odds(@mutable lk[..], @mutable lv[..], l_len, 0u64);
+    assert_true(l_len == 72u64);
+
+    // Inserting a 73rd distinct key fails closed (buffer full).
+    let r_full: |sbf|::FactSliceResult = |entrypoints|::sync_facts_insert_into(@mutable lk[..], @mutable lv[..], l_len, 999u64, 0xFFu64);
+    assert_true(!r_full.ok && r_full.len == 72u64);
+
+    // Overwriting an existing key in a full buffer succeeds in place.
+    let r_upd: |sbf|::FactSliceResult = |entrypoints|::sync_facts_insert_into(@mutable lk[..], @mutable lv[..], l_len, 35u64, 0x0Fu64);
+    assert_true(r_upd.ok && r_upd.len == 72u64);
+    let hit35: |sbf|::FactLookup = |entrypoints|::sync_facts_get_slice(@lk[..], @lv[..], l_len, 35u64);
+    assert_true(hit35.found && hit35.value == 0x0Fu64);
+    let miss73: |sbf|::FactLookup = |entrypoints|::sync_facts_get_slice(@lk[..], @lv[..], l_len, 73u64);
+    assert_true(!miss73.found);
+
+    // Remove head (0), interior (35), and tail (72) cleanly.
+    let rm0: |sbf|::FactSliceResult = |entrypoints|::sync_facts_remove_into(@mutable lk[..], @mutable lv[..], l_len, 0u64);
+    assert_true(rm0.ok && rm0.len == 71u64);
+    let rm35: |sbf|::FactSliceResult = |entrypoints|::sync_facts_remove_into(@mutable lk[..], @mutable lv[..], rm0.len, 35u64);
+    assert_true(rm35.ok && rm35.len == 70u64);
+    assert_true(!|entrypoints|::sync_facts_get_slice(@lk[..], @lv[..], rm35.len, 35u64).found);
+    l_len = rm35.len;
+
+    // Build right slice of 72 keys: 0..71 with value 0x06 (so even keys & 0x03 => 0x02, odd keys & 0x05 => 0x04).
+    mutable rk: [u64; 72];
+    mutable rv: [u64; 72];
+    init_right(@mutable rk[..], @mutable rv[..], 0u64);
+
+    // Intersect 70-key left and 72-key right: keys in both are 1..=70 minus {35} = 69 keys (all non-zero AND).
+    mutable out_k: [u64; 144];
+    mutable out_v: [u64; 144];
+    let bad_inter: |sbf|::FactSliceResult = |entrypoints|::sync_facts_merge_intersect_into(
+        @lk[..],
+        @lv[..],
+        l_len,
+        @rk[..],
+        @rv[..],
+        72u64,
+        @mutable out_k[0u64..60u64],
+        @mutable out_v[0u64..60u64]
+    );
+    assert_true(!bad_inter.ok);
+
+    let ok_inter: |sbf|::FactSliceResult = |entrypoints|::sync_facts_merge_intersect_into(
+        @lk[..],
+        @lv[..],
+        l_len,
+        @rk[..],
+        @rv[..],
+        72u64,
+        @mutable out_k[..],
+        @mutable out_v[..]
+    );
+    assert_true(ok_inter.ok && ok_inter.len == 69u64);
+    let hi_inter: |sbf|::FactLookup = |entrypoints|::sync_facts_get_slice(@out_k[..], @out_v[..], ok_inter.len, 70u64);
+    assert_true(hi_inter.found && hi_inter.value == 0x02u64);
+
+    // Union 70-key left (1..=70 minus 35, plus 72) and 72-key right (0..=71) => 73 unique keys (0..=72).
+    let bad_union: |sbf|::FactSliceResult = |entrypoints|::sync_facts_merge_union_into(
+        @lk[..],
+        @lv[..],
+        l_len,
+        @rk[..],
+        @rv[..],
+        72u64,
+        @mutable out_k[0u64..72u64],
+        @mutable out_v[0u64..72u64]
+    );
+    assert_true(!bad_union.ok);
+
+    let ok_union: |sbf|::FactSliceResult = |entrypoints|::sync_facts_merge_union_into(
+        @lk[..],
+        @lv[..],
+        l_len,
+        @rk[..],
+        @rv[..],
+        72u64,
+        @mutable out_k[..],
+        @mutable out_v[..]
+    );
+    assert_true(ok_union.ok && ok_union.len == 73u64);
+    let u72: |sbf|::FactLookup = |entrypoints|::sync_facts_get_slice(@out_k[..], @out_v[..], ok_union.len, 72u64);
+    assert_true(u72.found && u72.value == 0x03u64);
+    let u70: |sbf|::FactLookup = |entrypoints|::sync_facts_get_slice(@out_k[..], @out_v[..], ok_union.len, 70u64);
+    assert_true(u70.found && u70.value == 0x07u64);
+
+    machine insert_evens(
+        keys: @mutable [u64],
+        vals: @mutable [u64],
+        len: u64,
+        i: u64
+    ) -> u64
+        requires i <= 36u64
+        terminates by 36u64 - i
+    {
+        transition i < 36u64 {
+            false -> len,
+            true -> {
+                let res: |sbf|::FactSliceResult = |entrypoints|::sync_facts_insert_into(keys, vals, len, (i + 1u64) * 2u64, 0x03u64);
+                insert_evens(keys, vals, res.len, i + 1u64)
+            }
+        }
+    }
+
+    machine insert_odds(
+        keys: @mutable [u64],
+        vals: @mutable [u64],
+        len: u64,
+        i: u64
+    ) -> u64
+        requires i <= 35u64
+        terminates by 35u64 - i
+    {
+        transition i < 35u64 {
+            false -> len,
+            true -> {
+                let res: |sbf|::FactSliceResult = |entrypoints|::sync_facts_insert_into(keys, vals, len, i * 2u64 + 1u64, 0x05u64);
+                insert_odds(keys, vals, res.len, i + 1u64)
+            }
+        }
+    }
+
+    machine init_right(
+        keys: @mutable [u64],
+        vals: @mutable [u64],
+        i: u64
+    )
+        requires keys.length == 72u64 && vals.length == 72u64 && i <= 72u64
+        terminates by 72u64 - i
+    {
+        transition i < 72u64 {
+            false -> {},
+            true -> {
+                keys[i] = i;
+                vals[i] = 0x06u64;
+                init_right(keys, vals, i + 1u64)
+            }
+        }
+    }
+}

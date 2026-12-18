@@ -533,3 +533,482 @@ machine merge_page_by_mode(
         false -> facts_merge_intersect(left, right)
     }
 }
+
+public data FactSliceResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+machine binary_search_slice(
+    keys: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires lo <= hi && hi <= keys.length
+    ensures result <= hi
+    terminates by hi - lo
+{
+    transition lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match lo <= mid && mid < hi {
+                false -> lo,
+                true ->
+                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                        false -> lo,
+                        true ->
+                            match keys[mid] < target {
+                                true -> binary_search_slice(keys, mid + 1u64, hi, target),
+                                false -> binary_search_slice(keys, lo, mid, target)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+/// Unbounded 1:1 port of `Facts::get` over caller-owned sorted slices with
+/// O(1) endpoint/range fast paths and O(log N) interior binary search.
+public machine facts_get_slice(
+    keys: @[u64],
+    vals: @[u64],
+    len: u64,
+    key: u64
+) -> FactLookup {
+    match len == 0u64 || len > keys.length || len > vals.length {
+        true -> FactLookup { found: false, value: 0u64 },
+        false -> {
+            let last_idx: u64 = len - 1u64;
+            let last_key: u64 = keys[last_idx];
+            match key >= last_key {
+                true ->
+                    match key == last_key {
+                        true -> FactLookup { found: true, value: vals[last_idx] },
+                        false -> FactLookup { found: false, value: 0u64 }
+                    },
+                false -> {
+                    let first_key: u64 = keys[0u64];
+                    match key <= first_key {
+                        true ->
+                            match key == first_key {
+                                true -> FactLookup { found: true, value: vals[0u64] },
+                                false -> FactLookup { found: false, value: 0u64 }
+                            },
+                        false ->
+                            match last_idx <= 1u64 {
+                                true -> FactLookup { found: false, value: 0u64 },
+                                false -> {
+                                    let pos: u64 = binary_search_slice(keys, 1u64, last_idx, key);
+                                    match pos < last_idx && keys[pos] == key {
+                                        true -> FactLookup { found: true, value: vals[pos] },
+                                        false -> FactLookup { found: false, value: 0u64 }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_right_in_place(
+    keys: @mutable [u64],
+    vals: @mutable [u64],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < keys.length && cur < vals.length
+    terminates by cur - pos
+{
+    transition cur > pos {
+        false -> {},
+        true -> {
+            let prev: u64 = cur - 1u64;
+            keys[cur] = keys[prev];
+            vals[cur] = vals[prev];
+            shift_right_in_place(keys, vals, pos, prev)
+        }
+    }
+}
+
+machine shift_left_in_place(
+    keys: @mutable [u64],
+    vals: @mutable [u64],
+    idx: u64,
+    new_len: u64
+)
+    requires idx <= new_len && new_len < keys.length && new_len < vals.length
+    terminates by new_len - idx
+{
+    transition idx < new_len {
+        false -> {},
+        true -> {
+            keys[idx] = keys[idx + 1u64];
+            vals[idx] = vals[idx + 1u64];
+            shift_left_in_place(keys, vals, idx + 1u64, new_len)
+        }
+    }
+}
+
+/// Unbounded in-place 1:1 port of `Facts::insert` over caller-owned sorted
+/// slices with O(1) append/head/endpoint fast paths and fail-closed overflow.
+public machine facts_insert_into(
+    keys: @mutable [u64],
+    vals: @mutable [u64],
+    len: u64,
+    key: u64,
+    value: u64
+) -> FactSliceResult {
+    match len > keys.length || len > vals.length {
+        true -> FactSliceResult { ok: false, len: len },
+        false ->
+            match len == 0u64 {
+                true ->
+                    match keys.length == 0u64 || vals.length == 0u64 {
+                        true -> FactSliceResult { ok: false, len: 0u64 },
+                        false -> {
+                            keys[0u64] = key;
+                            vals[0u64] = value;
+                            FactSliceResult { ok: true, len: 1u64 }
+                        }
+                    },
+                false -> {
+                    let last_idx: u64 = len - 1u64;
+                    let last_key: u64 = keys[last_idx];
+                    match last_key < key {
+                        true ->
+                            match len < keys.length && len < vals.length {
+                                false -> FactSliceResult { ok: false, len: len },
+                                true -> {
+                                    keys[len] = key;
+                                    vals[len] = value;
+                                    FactSliceResult { ok: true, len: len + 1u64 }
+                                }
+                            },
+                        false ->
+                            match last_key == key {
+                                true -> {
+                                    vals[last_idx] = value;
+                                    FactSliceResult { ok: true, len: len }
+                                },
+                                false -> {
+                                    let first_key: u64 = keys[0u64];
+                                    match key == first_key {
+                                        true -> {
+                                            vals[0u64] = value;
+                                            FactSliceResult { ok: true, len: len }
+                                        },
+                                        false ->
+                                            match key < first_key {
+                                                true ->
+                                                    match len < keys.length && len < vals.length {
+                                                        false -> FactSliceResult { ok: false, len: len },
+                                                        true -> {
+                                                            shift_right_in_place(keys, vals, 0u64, len);
+                                                            keys[0u64] = key;
+                                                            vals[0u64] = value;
+                                                            FactSliceResult { ok: true, len: len + 1u64 }
+                                                        }
+                                                    },
+                                                false ->
+                                                    match last_idx <= 1u64 {
+                                                        true ->
+                                                            match len < keys.length && len < vals.length {
+                                                                false -> FactSliceResult { ok: false, len: len },
+                                                                true -> {
+                                                                    shift_right_in_place(keys, vals, 1u64, len);
+                                                                    keys[1u64] = key;
+                                                                    vals[1u64] = value;
+                                                                    FactSliceResult { ok: true, len: len + 1u64 }
+                                                                }
+                                                            },
+                                                        false -> {
+                                                            let pos: u64 = binary_search_slice(keys, 1u64, last_idx, key);
+                                                            match pos < last_idx && keys[pos] == key {
+                                                                true -> {
+                                                                    vals[pos] = value;
+                                                                    FactSliceResult { ok: true, len: len }
+                                                                },
+                                                                false ->
+                                                                    match len < keys.length && len < vals.length && pos <= len {
+                                                                        false -> FactSliceResult { ok: false, len: len },
+                                                                        true -> {
+                                                                            shift_right_in_place(keys, vals, pos, len);
+                                                                            keys[pos] = key;
+                                                                            vals[pos] = value;
+                                                                            FactSliceResult { ok: true, len: len + 1u64 }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+/// Unbounded in-place 1:1 port of `Facts::remove` over caller-owned sorted slices.
+public machine facts_remove_into(
+    keys: @mutable [u64],
+    vals: @mutable [u64],
+    len: u64,
+    key: u64
+) -> FactSliceResult {
+    match len > keys.length || len > vals.length {
+        true -> FactSliceResult { ok: false, len: len },
+        false ->
+            match len == 0u64 {
+                true -> FactSliceResult { ok: true, len: 0u64 },
+                false -> {
+                    let last_idx: u64 = len - 1u64;
+                    let last_key: u64 = keys[last_idx];
+                    match key >= last_key {
+                        true ->
+                            match key == last_key {
+                                true -> FactSliceResult { ok: true, len: last_idx },
+                                false -> FactSliceResult { ok: true, len: len }
+                            },
+                        false -> {
+                            let first_key: u64 = keys[0u64];
+                            match key <= first_key {
+                                true ->
+                                    match key == first_key {
+                                        true -> {
+                                            shift_left_in_place(keys, vals, 0u64, last_idx);
+                                            FactSliceResult { ok: true, len: last_idx }
+                                        },
+                                        false -> FactSliceResult { ok: true, len: len }
+                                    },
+                                false ->
+                                    match last_idx <= 1u64 {
+                                        true -> FactSliceResult { ok: true, len: len },
+                                        false -> {
+                                            let pos: u64 = binary_search_slice(keys, 1u64, last_idx, key);
+                                            match pos < last_idx && keys[pos] == key {
+                                                false -> FactSliceResult { ok: true, len: len },
+                                                true -> {
+                                                    shift_left_in_place(keys, vals, pos, last_idx);
+                                                    FactSliceResult { ok: true, len: last_idx }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+/// Unbounded O(L + R) two-pointer intersection (`combine_rows(..., Membership::Both)`)
+/// writing into caller-owned `out_keys`/`out_vals` slices and failing closed on overflow.
+public machine facts_merge_intersect_into(
+    l_keys: @[u64],
+    l_vals: @[u64],
+    l_len: u64,
+    r_keys: @[u64],
+    r_vals: @[u64],
+    r_len: u64,
+    out_keys: @mutable [u64],
+    out_vals: @mutable [u64]
+) -> FactSliceResult {
+    match l_len > l_keys.length || l_len > l_vals.length || r_len > r_keys.length || r_len > r_vals.length || l_len > 4294967295u64 || r_len > 4294967295u64 {
+        true -> FactSliceResult { ok: false, len: 0u64 },
+        false -> step(l_keys, l_vals, l_len, r_keys, r_vals, r_len, out_keys, out_vals, 0u64, 0u64, 0u64, l_len + r_len)
+    }
+
+    machine step(
+        l_keys: @[u64],
+        l_vals: @[u64],
+        l_len: u64,
+        r_keys: @[u64],
+        r_vals: @[u64],
+        r_len: u64,
+        out_keys: @mutable [u64],
+        out_vals: @mutable [u64],
+        li: u64,
+        ri: u64,
+        out_len: u64,
+        rem: u64
+    ) -> FactSliceResult
+        requires l_len <= l_keys.length && l_len <= l_vals.length && r_len <= r_keys.length && r_len <= r_vals.length
+        requires li <= l_len && ri <= r_len && out_len <= out_keys.length && out_len <= out_vals.length
+        terminates by rem
+    {
+        transition li < l_len && ri < r_len && rem > 0u64 {
+            false -> FactSliceResult { ok: true, len: out_len },
+            true -> {
+                let lk: u64 = l_keys[li];
+                let rk: u64 = r_keys[ri];
+                match lk < rk {
+                    true -> step(l_keys, l_vals, l_len, r_keys, r_vals, r_len, out_keys, out_vals, li + 1u64, ri, out_len, rem - 1u64),
+                    false ->
+                        match rk < lk {
+                            true -> step(l_keys, l_vals, l_len, r_keys, r_vals, r_len, out_keys, out_vals, li, ri + 1u64, out_len, rem - 1u64),
+                            false -> {
+                                let merged: u64 = l_vals[li] & r_vals[ri];
+                                match merged == 0u64 {
+                                    true -> step(l_keys, l_vals, l_len, r_keys, r_vals, r_len, out_keys, out_vals, li + 1u64, ri + 1u64, out_len, rem - 1u64),
+                                    false ->
+                                        match out_len < out_keys.length && out_len < out_vals.length {
+                                            false -> FactSliceResult { ok: false, len: out_len },
+                                            true -> {
+                                                out_keys[out_len] = lk;
+                                                out_vals[out_len] = merged;
+                                                step(
+                                                    l_keys,
+                                                    l_vals,
+                                                    l_len,
+                                                    r_keys,
+                                                    r_vals,
+                                                    r_len,
+                                                    out_keys,
+                                                    out_vals,
+                                                    li + 1u64,
+                                                    ri + 1u64,
+                                                    out_len + 1u64,
+                                                    rem - 1u64
+                                                )
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+/// Unbounded O(L + R) two-pointer union (`combine_rows(..., Membership::Either)`)
+/// writing into caller-owned `out_keys`/`out_vals` slices and failing closed on overflow.
+public machine facts_merge_union_into(
+    l_keys: @[u64],
+    l_vals: @[u64],
+    l_len: u64,
+    r_keys: @[u64],
+    r_vals: @[u64],
+    r_len: u64,
+    out_keys: @mutable [u64],
+    out_vals: @mutable [u64]
+) -> FactSliceResult {
+    match l_len > l_keys.length || l_len > l_vals.length || r_len > r_keys.length || r_len > r_vals.length || l_len > 4294967295u64 || r_len > 4294967295u64 {
+        true -> FactSliceResult { ok: false, len: 0u64 },
+        false -> step(l_keys, l_vals, l_len, r_keys, r_vals, r_len, out_keys, out_vals, 0u64, 0u64, 0u64, l_len + r_len)
+    }
+
+    machine step(
+        l_keys: @[u64],
+        l_vals: @[u64],
+        l_len: u64,
+        r_keys: @[u64],
+        r_vals: @[u64],
+        r_len: u64,
+        out_keys: @mutable [u64],
+        out_vals: @mutable [u64],
+        li: u64,
+        ri: u64,
+        out_len: u64,
+        rem: u64
+    ) -> FactSliceResult
+        requires l_len <= l_keys.length && l_len <= l_vals.length && r_len <= r_keys.length && r_len <= r_vals.length
+        requires li <= l_len && ri <= r_len && out_len <= out_keys.length && out_len <= out_vals.length
+        terminates by rem
+    {
+        transition (li < l_len || ri < r_len) && rem > 0u64 {
+            false -> FactSliceResult { ok: true, len: out_len },
+            true ->
+                match out_len < out_keys.length && out_len < out_vals.length {
+                    false -> FactSliceResult { ok: false, len: out_len },
+                    true ->
+                        match li < l_len {
+                            false -> {
+                                out_keys[out_len] = r_keys[ri];
+                                out_vals[out_len] = r_vals[ri];
+                                step(l_keys, l_vals, l_len, r_keys, r_vals, r_len, out_keys, out_vals, li, ri + 1u64, out_len + 1u64, rem - 1u64)
+                            },
+                            true ->
+                                match ri < r_len {
+                                    false -> {
+                                        out_keys[out_len] = l_keys[li];
+                                        out_vals[out_len] = l_vals[li];
+                                        step(l_keys, l_vals, l_len, r_keys, r_vals, r_len, out_keys, out_vals, li + 1u64, ri, out_len + 1u64, rem - 1u64)
+                                    },
+                                    true -> {
+                                        let lk: u64 = l_keys[li];
+                                        let rk: u64 = r_keys[ri];
+                                        match lk < rk {
+                                            true -> {
+                                                out_keys[out_len] = lk;
+                                                out_vals[out_len] = l_vals[li];
+                                                step(
+                                                    l_keys,
+                                                    l_vals,
+                                                    l_len,
+                                                    r_keys,
+                                                    r_vals,
+                                                    r_len,
+                                                    out_keys,
+                                                    out_vals,
+                                                    li + 1u64,
+                                                    ri,
+                                                    out_len + 1u64,
+                                                    rem - 1u64
+                                                )
+                                            },
+                                            false ->
+                                                match rk < lk {
+                                                    true -> {
+                                                        out_keys[out_len] = rk;
+                                                        out_vals[out_len] = r_vals[ri];
+                                                        step(
+                                                            l_keys,
+                                                            l_vals,
+                                                            l_len,
+                                                            r_keys,
+                                                            r_vals,
+                                                            r_len,
+                                                            out_keys,
+                                                            out_vals,
+                                                            li,
+                                                            ri + 1u64,
+                                                            out_len + 1u64,
+                                                            rem - 1u64
+                                                        )
+                                                    },
+                                                    false -> {
+                                                        out_keys[out_len] = lk;
+                                                        out_vals[out_len] = l_vals[li] | r_vals[ri];
+                                                        step(
+                                                            l_keys,
+                                                            l_vals,
+                                                            l_len,
+                                                            r_keys,
+                                                            r_vals,
+                                                            r_len,
+                                                            out_keys,
+                                                            out_vals,
+                                                            li + 1u64,
+                                                            ri + 1u64,
+                                                            out_len + 1u64,
+                                                            rem - 1u64
+                                                        )
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+}
