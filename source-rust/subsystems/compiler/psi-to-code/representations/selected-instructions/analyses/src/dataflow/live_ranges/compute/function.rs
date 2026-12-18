@@ -70,38 +70,38 @@ pub(crate) fn compute_function(
             *slot = idx as u32;
         }
     }
-    let mut fragment_rows =
+    let fragment_rows =
         register_fragments(function_index, liveness, register_count, &register_index)?;
     let operand_slice = liveness.operand_positions.storage_slice();
-    let mut operand_counts = vec![0u32; register_count];
+    let mut operand_offsets = vec![0u32; register_count + 1];
     for row in operand_slice {
         if let Some(&idx) = register_index.get(row.virtual_register.0 as usize)
             && idx != u32::MAX
         {
-            operand_counts[idx as usize] += 1;
+            operand_offsets[idx as usize + 1] += 1;
         }
     }
-    let mut operand_offsets = vec![0u32; register_count + 1];
     for i in 0..register_count {
-        operand_offsets[i + 1] = operand_offsets[i] + operand_counts[i];
+        operand_offsets[i + 1] += operand_offsets[i];
     }
-    let mut operand_cursors = operand_offsets.clone();
     let mut operand_indices = vec![0u32; operand_offsets[register_count] as usize];
     for (row_idx, row) in operand_slice.iter().enumerate() {
         if let Some(&idx) = register_index.get(row.virtual_register.0 as usize)
             && idx != u32::MAX
         {
-            let cursor = &mut operand_cursors[idx as usize];
-            operand_indices[*cursor as usize] = row_idx as u32;
-            *cursor += 1;
+            let pos = operand_offsets[idx as usize] as usize;
+            operand_indices[pos] = row_idx as u32;
+            operand_offsets[idx as usize] = (pos + 1) as u32;
         }
     }
+    operand_offsets.copy_within(0..register_count, 1);
+    operand_offsets[0] = 0;
     let total_cfg_edges: usize = liveness.blocks.iter().map(|b| b.successors.len()).sum();
     let mut edge_connectors_catalog = Vec::with_capacity(total_cfg_edges);
     let mut edge_offsets = Vec::new();
     let mut edge_connector_indices = Vec::new();
     if total_cfg_edges > 0 {
-        let mut edge_counts = vec![0u32; register_count];
+        edge_offsets = vec![0u32; register_count + 1];
         for block in &liveness.blocks {
             for edge in &block.successors {
                 edge_connectors_catalog.push(connector(block.block, edge));
@@ -114,18 +114,16 @@ pub(crate) fn compute_function(
                     if let Some(&idx) = register_index.get(register.0 as usize)
                         && idx != u32::MAX
                     {
-                        edge_counts[idx as usize] += 1;
+                        edge_offsets[idx as usize + 1] += 1;
                     }
                 }
             }
         }
-        edge_offsets = vec![0u32; register_count + 1];
         for i in 0..register_count {
-            edge_offsets[i + 1] = edge_offsets[i] + edge_counts[i];
+            edge_offsets[i + 1] += edge_offsets[i];
         }
         let total_edge_entries = edge_offsets[register_count] as usize;
         if total_edge_entries > 0 {
-            let mut edge_cursors = edge_offsets[..register_count].to_vec();
             edge_connector_indices = vec![0u32; total_edge_entries];
             let mut edge_catalog_idx = 0u32;
             for block in &liveness.blocks {
@@ -139,14 +137,16 @@ pub(crate) fn compute_function(
                         if let Some(&idx) = register_index.get(register.0 as usize)
                             && idx != u32::MAX
                         {
-                            let cursor = &mut edge_cursors[idx as usize];
-                            edge_connector_indices[*cursor as usize] = edge_catalog_idx;
-                            *cursor += 1;
+                            let pos = edge_offsets[idx as usize] as usize;
+                            edge_connector_indices[pos] = edge_catalog_idx;
+                            edge_offsets[idx as usize] = (pos + 1) as u32;
                         }
                     }
                     edge_catalog_idx += 1;
                 }
             }
+            edge_offsets.copy_within(0..register_count, 1);
+            edge_offsets[0] = 0;
         }
     }
 
@@ -226,7 +226,7 @@ pub(crate) fn compute_function(
             }
         }
         let fragments = if pos == canonical_idx {
-            std::mem::take(&mut fragment_rows[canonical_idx])
+            fragment_rows.slice(canonical_idx).to_vec()
         } else {
             Vec::new()
         };

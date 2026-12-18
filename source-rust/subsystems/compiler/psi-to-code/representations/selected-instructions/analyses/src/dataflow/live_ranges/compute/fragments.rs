@@ -31,15 +31,73 @@ pub(super) fn block_domain(
     })
 }
 
+/// Flat 2-allocation CSR of per-register `LiveRangeFragment` slices, replacing
+/// `vec![Vec::<LiveRangeFragment>::new(); register_count]`.
+pub(super) struct RegisterFragmentTable {
+    offsets: Vec<u32>,
+    items: Vec<LiveRangeFragment>,
+}
+
+impl RegisterFragmentTable {
+    fn from_pairs(register_count: usize, pairs: &[(u32, LiveRangeFragment)]) -> Self {
+        if register_count == 0 || pairs.is_empty() {
+            return Self {
+                offsets: Vec::new(),
+                items: Vec::new(),
+            };
+        }
+        let mut offsets = vec![0u32; register_count + 1];
+        for &(reg_idx, _) in pairs {
+            let slot = reg_idx as usize;
+            if slot < register_count {
+                offsets[slot + 1] += 1;
+            }
+        }
+        let mut total = 0u32;
+        for count in &mut offsets[1..] {
+            total += *count;
+            *count = total;
+        }
+        if total == 0 {
+            return Self {
+                offsets: Vec::new(),
+                items: Vec::new(),
+            };
+        }
+        let mut items = vec![pairs[0].1; total as usize];
+        for &(reg_idx, frag) in pairs {
+            let slot = reg_idx as usize;
+            if slot < register_count {
+                let pos = offsets[slot] as usize;
+                items[pos] = frag;
+                offsets[slot] = (pos + 1) as u32;
+            }
+        }
+        offsets.copy_within(0..register_count, 1);
+        offsets[0] = 0;
+        Self { offsets, items }
+    }
+
+    pub(super) fn slice(&self, register_idx: usize) -> &[LiveRangeFragment] {
+        let Some(&start) = self.offsets.get(register_idx) else {
+            return &[];
+        };
+        let Some(&end) = self.offsets.get(register_idx + 1) else {
+            return &[];
+        };
+        &self.items[start as usize..end as usize]
+    }
+}
+
 pub(super) fn register_fragments(
     function: usize,
     liveness: &selected_instructions::FunctionLiveness,
     register_count: usize,
     register_index: &[u32],
-) -> Result<Vec<Vec<LiveRangeFragment>>, LiveRangeError> {
-    let mut fragments = vec![Vec::<LiveRangeFragment>::new(); register_count];
+) -> Result<RegisterFragmentTable, LiveRangeError> {
     let mut open_end = vec![u32::MAX; register_count];
-    let mut touched_in_block = Vec::<(u32, u32)>::new();
+    let mut block_frags = Vec::<(u32, LiveRangeFragment)>::new();
+    let mut all_frags = Vec::<(u32, LiveRangeFragment)>::new();
     for block in &liveness.blocks {
         let Some(first) = block.instructions.first() else {
             continue;
@@ -98,15 +156,14 @@ pub(super) fn register_fragments(
                                 )
                         });
                     if !also_used {
-                        let slot = &mut fragments[idx as usize];
-                        if slot.last().map(|f| f.block) != Some(block.block) {
-                            touched_in_block.push((idx, slot.len() as u32));
-                        }
-                        slot.push(LiveRangeFragment {
-                            block: block.block,
-                            start: LiveRangePoint(after),
-                            end: LiveRangePoint(open_end[idx as usize]),
-                        });
+                        block_frags.push((
+                            idx,
+                            LiveRangeFragment {
+                                block: block.block,
+                                start: LiveRangePoint(after),
+                                end: LiveRangePoint(open_end[idx as usize]),
+                            },
+                        ));
                         open_end[idx as usize] = u32::MAX;
                     }
                 }
@@ -128,23 +185,23 @@ pub(super) fn register_fragments(
                 && idx != u32::MAX
                 && open_end[idx as usize] != u32::MAX
             {
-                let slot = &mut fragments[idx as usize];
-                if slot.last().map(|f| f.block) != Some(block.block) {
-                    touched_in_block.push((idx, slot.len() as u32));
-                }
-                slot.push(LiveRangeFragment {
-                    block: block.block,
-                    start: LiveRangePoint(block_start),
-                    end: LiveRangePoint(open_end[idx as usize]),
-                });
+                block_frags.push((
+                    idx,
+                    LiveRangeFragment {
+                        block: block.block,
+                        start: LiveRangePoint(block_start),
+                        end: LiveRangePoint(open_end[idx as usize]),
+                    },
+                ));
                 open_end[idx as usize] = u32::MAX;
             }
         }
-        for (idx, first_frag) in touched_in_block.drain(..) {
-            fragments[idx as usize][first_frag as usize..].reverse();
-        }
+        all_frags.extend(block_frags.drain(..).rev());
     }
-    Ok(fragments)
+    Ok(RegisterFragmentTable::from_pairs(
+        register_count,
+        &all_frags,
+    ))
 }
 
 #[cfg(test)]
@@ -261,3 +318,36 @@ pub(super) fn after_point(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod csr_table_tests {
+    use super::*;
+
+    #[test]
+    fn register_fragment_table_partitions_and_preserves_order() {
+        let f0a = LiveRangeFragment {
+            block: SelectedBlockId(0),
+            start: LiveRangePoint(1),
+            end: LiveRangePoint(4),
+        };
+        let f0b = LiveRangeFragment {
+            block: SelectedBlockId(1),
+            start: LiveRangePoint(6),
+            end: LiveRangePoint(9),
+        };
+        let f2a = LiveRangeFragment {
+            block: SelectedBlockId(0),
+            start: LiveRangePoint(2),
+            end: LiveRangePoint(5),
+        };
+        let table = RegisterFragmentTable::from_pairs(4, &[(0, f0a), (2, f2a), (0, f0b)]);
+        assert_eq!(table.slice(0), &[f0a, f0b]);
+        assert_eq!(table.slice(1), &[]);
+        assert_eq!(table.slice(2), &[f2a]);
+        assert_eq!(table.slice(3), &[]);
+        assert_eq!(table.slice(9), &[]);
+
+        let empty = RegisterFragmentTable::from_pairs(3, &[]);
+        assert_eq!(empty.slice(0), &[]);
+    }
+}

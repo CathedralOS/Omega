@@ -198,3 +198,205 @@ public machine reverse_fragments_range(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Flat 2-pass register fragment CSR (`fragments.rs::RegisterFragmentTable`)
+// ---------------------------------------------------------------------------
+
+public data RegisterFragmentPair [copy] {
+    reg_idx: u32;
+    fragment: LiveRangeFragment;
+}
+
+public data RegisterFragmentCsrOutcome [copy] {
+    ok: bool;
+    total_fragments: u64;
+}
+
+public machine flush_reversed_block_fragments(
+    block_pairs: @[RegisterFragmentPair],
+    block_count: u64,
+    all_pairs: @mutable [RegisterFragmentPair],
+    all_len: u64
+) -> RegisterFragmentCsrOutcome
+    requires block_count <= block_pairs.length && all_len <= all_pairs.length
+    ensures result.total_fragments <= all_pairs.length
+{
+    transition block_count <= all_pairs.length - all_len {
+        false -> RegisterFragmentCsrOutcome { ok: false, total_fragments: all_len },
+        true -> {
+            copy_rev(block_pairs, block_count, all_pairs, all_len, 0u64);
+            RegisterFragmentCsrOutcome { ok: true, total_fragments: all_len + block_count }
+        }
+    }
+
+    machine copy_rev(
+        src: @[RegisterFragmentPair],
+        count: u64,
+        dst: @mutable [RegisterFragmentPair],
+        dst_base: u64,
+        i: u64
+    )
+        requires count <= src.length && dst_base <= dst.length && count <= dst.length - dst_base && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                dst[dst_base + i] = src[count - 1u64 - i];
+                copy_rev(src, count, dst, dst_base, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine build_register_fragment_csr(
+    register_count: u64,
+    pairs: @[RegisterFragmentPair],
+    pair_count: u64,
+    offsets_out: @mutable [u32],
+    write_scratch: @mutable [u32],
+    items_out: @mutable [LiveRangeFragment]
+) -> RegisterFragmentCsrOutcome
+    requires pair_count <= pairs.length
+    requires register_count < offsets_out.length && write_scratch.length >= register_count
+    ensures result.total_fragments <= items_out.length
+{
+    transition pair_count > items_out.length || pair_count > 4294967295u64 || register_count > 4294967295u64 {
+        true -> RegisterFragmentCsrOutcome { ok: false, total_fragments: 0u64 },
+        false -> {
+            zero_u32(offsets_out, 0u64, register_count + 1u64);
+            let ok_counts: bool = count_pass(register_count, pairs, pair_count, offsets_out, 0u64);
+            transition !ok_counts {
+                true -> RegisterFragmentCsrOutcome { ok: false, total_fragments: 0u64 },
+                false -> {
+                    prefix_sum(register_count, offsets_out, write_scratch, 0u64);
+                    scatter_pass(register_count, pairs, pair_count, write_scratch, items_out, 0u64);
+                    let total: u64 = offsets_out[register_count] as u64;
+                    transition total <= items_out.length {
+                        false -> RegisterFragmentCsrOutcome { ok: false, total_fragments: 0u64 },
+                        true -> RegisterFragmentCsrOutcome { ok: true, total_fragments: total }
+                    }
+                }
+            }
+        }
+    }
+
+    machine zero_u32(
+        buf: @mutable [u32],
+        i: u64,
+        n: u64
+    )
+        requires n <= buf.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                buf[i] = 0u32;
+                zero_u32(buf, i + 1u64, n)
+            },
+            false -> {}
+        }
+    }
+
+    machine count_pass(
+        register_count: u64,
+        pairs: @[RegisterFragmentPair],
+        pair_count: u64,
+        offsets: @mutable [u32],
+        i: u64
+    ) -> bool
+        requires pair_count <= pairs.length && pair_count <= 4294967295u64
+        requires register_count <= 4294967295u64 && register_count < offsets.length && i <= pair_count
+        terminates by pair_count - i
+    {
+        transition i < pair_count {
+            false -> true,
+            true -> {
+                let slot: u64 = pairs[i].reg_idx as u64;
+                transition slot < register_count {
+                    false -> false,
+                    true -> {
+                        let target: u64 = slot + 1u64;
+                        transition target < offsets.length {
+                            false -> false,
+                            true -> {
+                                let cur: u32 = offsets[target];
+                                transition cur < 4294967295u32 {
+                                    false -> false,
+                                    true -> {
+                                        offsets[target] = cur + 1u32;
+                                        count_pass(register_count, pairs, pair_count, offsets, i + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_sum(
+        register_count: u64,
+        offsets: @mutable [u32],
+        write: @mutable [u32],
+        slot: u64
+    )
+        requires register_count < offsets.length && write.length >= register_count && slot <= register_count
+        terminates by register_count - slot
+    {
+        transition slot < register_count {
+            true -> {
+                write [slot] = offsets[slot];
+                offsets[slot + 1u64] = offsets[slot] +| offsets[slot + 1u64];
+                prefix_sum(register_count, offsets, write, slot + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine scatter_one(
+        register_count: u64,
+        pair: RegisterFragmentPair,
+        write: @mutable [u32],
+        items: @mutable [LiveRangeFragment]
+    )
+        requires write.length >= register_count
+    {
+        let slot: u64 = pair.reg_idx as u64;
+        transition slot < register_count {
+            true -> {
+                let pos: u64 = write [slot] as u64;
+                transition pos < items.length {
+                    true -> {
+                        items[pos] = pair.fragment;
+                        write [slot] = write [slot] +| 1u32;
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine scatter_pass(
+        register_count: u64,
+        pairs: @[RegisterFragmentPair],
+        pair_count: u64,
+        write: @mutable [u32],
+        items: @mutable [LiveRangeFragment],
+        i: u64
+    )
+        requires pair_count <= pairs.length && write.length >= register_count && i <= pair_count
+        terminates by pair_count - i
+    {
+        transition i < pair_count {
+            true -> {
+                scatter_one(register_count, pairs[i], write, items);
+                scatter_pass(register_count, pairs, pair_count, write, items, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
