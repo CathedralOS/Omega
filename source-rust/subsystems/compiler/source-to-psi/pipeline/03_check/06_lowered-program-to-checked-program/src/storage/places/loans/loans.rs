@@ -213,6 +213,48 @@ enum Ancestry {
     Checked(bool),
 }
 
+/// Inline `u64` bitmask state table for loan ancestry DFS (zero heap
+/// allocation for `<= 64` loans, transparent growable spill for `> 64`).
+struct AncestryVisited {
+    visiting: super::InlineBitset,
+    checked: super::InlineBitset,
+    verdict: super::InlineBitset,
+}
+
+impl AncestryVisited {
+    #[inline]
+    const fn new() -> Self {
+        Self {
+            visiting: super::InlineBitset::new(),
+            checked: super::InlineBitset::new(),
+            verdict: super::InlineBitset::new(),
+        }
+    }
+
+    #[inline]
+    fn get(&self, position: usize) -> Option<Ancestry> {
+        if self.checked.contains(position) {
+            Some(Ancestry::Checked(self.verdict.contains(position)))
+        } else if self.visiting.contains(position) {
+            Some(Ancestry::Visiting)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn mark_visiting(&mut self, position: usize) {
+        self.visiting.insert(position);
+    }
+
+    #[inline]
+    fn mark_checked(&mut self, position: usize, verdict: bool) {
+        self.visiting.remove(position);
+        self.checked.insert(position);
+        self.verdict.set(position, verdict);
+    }
+}
+
 impl Formed {
     /// A joined descriptor can select loans formed on different arms against
     /// exactly the same backing. If neither loan survives at the other's

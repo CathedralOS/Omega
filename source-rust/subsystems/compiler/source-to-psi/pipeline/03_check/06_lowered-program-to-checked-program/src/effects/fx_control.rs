@@ -3,6 +3,7 @@
 //! (`wiki/spec/language/assembly.md#privilege-and-trap-frame-instructions`).
 
 use crate::refusal;
+use crate::storage::places::InlineBitset;
 use semantic_vocabulary::{
     BlockId, CanonicalStructuralPathSegment, OperationId, PlaceId, StructuralPlaceKind,
 };
@@ -39,6 +40,20 @@ impl State {
             control: ControlState::Canonical,
             canonical_images: Vec::new(),
         }
+    }
+
+    fn reset_entry(&mut self) {
+        self.control = ControlState::Canonical;
+        self.canonical_images.clear();
+    }
+
+    /// Overwrites `self` from `other` in place, reusing `canonical_images`
+    /// heap capacity instead of cloning a fresh `Vec` per CFG edge or pop.
+    fn copy_from(&mut self, other: &Self) {
+        self.control = other.control;
+        self.canonical_images.clear();
+        self.canonical_images
+            .extend_from_slice(&other.canonical_images);
     }
 
     fn invalidate_root(&mut self, root: PlaceId) {
@@ -305,7 +320,95 @@ fn invalidated_roots(machine: &TerminalMachine, operation: &Operation, out: &mut
     }
 }
 
-fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
+const EMPTY_FX_SLOT: u32 = u32::MAX;
+
+/// Reusable slab pool for per-block FX control states across CFG joins and
+/// machines, avoiding per-pop and per-edge `Vec<CanonicalImageKey>` clones.
+struct FxStatePool {
+    slab: Vec<State>,
+    active_slots: usize,
+    block_slot: Vec<u32>,
+    working: State,
+    worklist: Vec<usize>,
+    in_worklist: InlineBitset,
+    touched: Vec<PlaceId>,
+}
+
+impl FxStatePool {
+    fn new() -> Self {
+        Self {
+            slab: Vec::new(),
+            active_slots: 0,
+            block_slot: Vec::new(),
+            working: State::entry(),
+            worklist: Vec::new(),
+            in_worklist: InlineBitset::new(),
+            touched: Vec::new(),
+        }
+    }
+
+    fn reset_for_machine(&mut self, block_count: usize) {
+        self.active_slots = 0;
+        self.block_slot.clear();
+        self.block_slot.resize(block_count, EMPTY_FX_SLOT);
+        self.worklist.clear();
+        self.in_worklist.clear_dirty();
+        self.touched.clear();
+    }
+
+    fn alloc_entry_slot(&mut self, block_idx: usize) {
+        let slot = self.next_slot();
+        self.slab[slot].reset_entry();
+        self.block_slot[block_idx] = slot as u32;
+    }
+
+    fn next_slot(&mut self) -> usize {
+        let slot = self.active_slots;
+        self.active_slots += 1;
+        if slot == self.slab.len() {
+            self.slab.push(State::entry());
+        }
+        slot
+    }
+
+    fn push_worklist(&mut self, block_idx: usize) {
+        if self.in_worklist.insert(block_idx) {
+            self.worklist.push(block_idx);
+        }
+    }
+
+    fn pop_worklist(&mut self) -> Option<usize> {
+        let block_idx = self.worklist.pop()?;
+        self.in_worklist.remove(block_idx);
+        Some(block_idx)
+    }
+
+    fn load_working(&mut self, block_idx: usize) -> bool {
+        let slot = self.block_slot[block_idx];
+        if slot == EMPTY_FX_SLOT {
+            return false;
+        }
+        self.working.copy_from(&self.slab[slot as usize]);
+        true
+    }
+
+    fn propagate_working(&mut self, target: Option<usize>) {
+        let Some(target) = target else {
+            return;
+        };
+        let slot = self.block_slot[target];
+        if slot == EMPTY_FX_SLOT {
+            let new_slot = self.next_slot();
+            self.slab[new_slot].copy_from(&self.working);
+            self.block_slot[target] = new_slot as u32;
+            self.push_worklist(target);
+        } else if self.slab[slot as usize].join(&self.working) {
+            self.push_worklist(target);
+        }
+    }
+}
+
+fn validate_machine(machine: &TerminalMachine, pool: &mut FxStatePool) -> Checked<()> {
     let has_fx_restore = machine.operations().any(|op| {
         matches!(
             op.kind,
@@ -355,15 +458,14 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
         return Ok(());
     };
 
-    let mut entry_states: Vec<Option<State>> = vec![None; machine.blocks.len()];
-    entry_states[entry_idx] = Some(State::entry());
-    let mut worklist = vec![entry_idx];
-    let mut touched = Vec::new();
+    pool.reset_for_machine(machine.blocks.len());
+    pool.alloc_entry_slot(entry_idx);
+    pool.push_worklist(entry_idx);
 
-    while let Some(idx) = worklist.pop() {
-        let Some(mut state) = entry_states[idx].clone() else {
+    while let Some(idx) = pool.pop_worklist() {
+        if !pool.load_working(idx) {
             continue;
-        };
+        }
         let block = &machine.blocks[idx];
         let mut halted = false;
         for operation in &block.operations {
@@ -372,31 +474,31 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
                     operation: FxStateOperation::Save,
                     source,
                 } => {
-                    if !state.canonical_images.is_empty() {
+                    if !pool.working.canonical_images.is_empty() {
                         let root = resolve_root_place(machine, source.place);
-                        state.invalidate_root(source.place);
-                        state.invalidate_root(root);
+                        pool.working.invalidate_root(source.place);
+                        pool.working.invalidate_root(root);
                     }
-                    if state.control == ControlState::Canonical
+                    if pool.working.control == ControlState::Canonical
                         && let Some(key) =
                             resolve_storage_location(machine, source.place, &source.path)
                         && is_exclusive_root(machine, key.0)
                     {
-                        state.mark_canonical(key);
+                        pool.working.mark_canonical(key);
                     }
                 }
                 OperationKind::FxState {
                     operation: FxStateOperation::Restore,
                     source,
                 } => {
-                    if !state.canonical_images.is_empty()
+                    if !pool.working.canonical_images.is_empty()
                         && let Some(key) =
                             resolve_storage_location(machine, source.place, &source.path)
-                        && state.is_canonical(&key)
+                        && pool.working.is_canonical(&key)
                     {
-                        state.control = ControlState::Canonical;
+                        pool.working.control = ControlState::Canonical;
                     } else {
-                        state.control = ControlState::Arbitrary(operation.id);
+                        pool.working.control = ControlState::Arbitrary(operation.id);
                     }
                 }
                 OperationKind::RegisterAccess {
@@ -407,7 +509,7 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
                     break;
                 }
                 _ => {
-                    if let ControlState::Arbitrary(_) = state.control
+                    if let ControlState::Arbitrary(_) = pool.working.control
                         && operation_uses_floating_controls(operation)
                     {
                         return Err(refusal(
@@ -417,11 +519,11 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
                             "fxrstor64 restored arbitrary FPU/SSE control state without re-establishing canonical controls before ordinary checked code resumes",
                         ));
                     }
-                    if !state.canonical_images.is_empty() {
-                        touched.clear();
-                        invalidated_roots(machine, operation, &mut touched);
-                        for &place in &touched {
-                            state.invalidate_root(place);
+                    if !pool.working.canonical_images.is_empty() {
+                        pool.touched.clear();
+                        invalidated_roots(machine, operation, &mut pool.touched);
+                        for &place in &pool.touched {
+                            pool.working.invalidate_root(place);
                         }
                     }
                 }
@@ -435,7 +537,7 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
             | Terminator::ReturnUnit { edge, .. }
             | Terminator::ReturnStructural { edge, .. }
             | Terminator::InvokeNoNormal { edge, .. } => {
-                if let ControlState::Arbitrary(_) = state.control {
+                if let ControlState::Arbitrary(_) = pool.working.control {
                     return Err(refusal(
                         RefusalReason::Violation,
                         machine.id,
@@ -449,39 +551,19 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
             | Terminator::ExternalCompletion { .. }
             | Terminator::EliminateEmpty { .. } => {}
             Terminator::Jump { target, .. } => {
-                propagate(
-                    &mut entry_states,
-                    &mut worklist,
-                    block_index(*target),
-                    &state,
-                );
+                pool.propagate_working(block_index(*target));
             }
             Terminator::Conditional {
                 when_true,
                 when_false,
                 ..
             } => {
-                propagate(
-                    &mut entry_states,
-                    &mut worklist,
-                    block_index(when_true.target),
-                    &state,
-                );
-                propagate(
-                    &mut entry_states,
-                    &mut worklist,
-                    block_index(when_false.target),
-                    &state,
-                );
+                pool.propagate_working(block_index(when_true.target));
+                pool.propagate_working(block_index(when_false.target));
             }
             Terminator::StructuralCase { cases, .. } => {
                 for case in cases {
-                    propagate(
-                        &mut entry_states,
-                        &mut worklist,
-                        block_index(case.target),
-                        &state,
-                    );
+                    pool.propagate_working(block_index(case.target));
                 }
             }
         }
@@ -489,31 +571,10 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
     Ok(())
 }
 
-fn propagate(
-    entry_states: &mut [Option<State>],
-    worklist: &mut Vec<usize>,
-    target: Option<usize>,
-    state: &State,
-) {
-    let Some(target) = target else {
-        return;
-    };
-    match &mut entry_states[target] {
-        None => {
-            entry_states[target] = Some(state.clone());
-            worklist.push(target);
-        }
-        Some(existing) => {
-            if existing.join(state) {
-                worklist.push(target);
-            }
-        }
-    }
-}
-
 pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
+    let mut pool = FxStatePool::new();
     for machine in &elaboration.module.machines {
-        validate_machine(machine)?;
+        validate_machine(machine, &mut pool)?;
     }
     Ok(())
 }

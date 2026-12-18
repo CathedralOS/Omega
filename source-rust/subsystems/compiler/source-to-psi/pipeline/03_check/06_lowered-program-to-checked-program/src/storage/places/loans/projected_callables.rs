@@ -152,14 +152,19 @@ struct ReturnedCallableBorrows {
     scalar_params: SortedSet<usize>,
 }
 
-/// Flat table indexed by dense semantic IDs (`id.get() as usize`).
+/// Flat table indexed by dense semantic IDs (`id.get() as usize`) with
+/// O(dirty) clearing so pooled scratch tables avoid reallocating across machines.
 struct DenseTable<T> {
     rows: Vec<Option<T>>,
+    dirty_slots: Vec<usize>,
 }
 
 impl<T> DenseTable<T> {
     fn new() -> Self {
-        Self { rows: Vec::new() }
+        Self {
+            rows: Vec::new(),
+            dirty_slots: Vec::new(),
+        }
     }
 
     fn get(&self, raw_id: u64) -> Option<&T> {
@@ -171,7 +176,16 @@ impl<T> DenseTable<T> {
         if slot >= self.rows.len() {
             self.rows.resize_with(slot + 1, || None);
         }
+        if self.rows[slot].is_none() {
+            self.dirty_slots.push(slot);
+        }
         self.rows[slot] = Some(value);
+    }
+
+    fn clear_dirty(&mut self) {
+        for slot in self.dirty_slots.drain(..) {
+            self.rows[slot] = None;
+        }
     }
 
     fn entry_or_default(&mut self, raw_id: u64) -> &mut T
@@ -181,6 +195,9 @@ impl<T> DenseTable<T> {
         let slot = raw_id as usize;
         if slot >= self.rows.len() {
             self.rows.resize_with(slot + 1, || None);
+        }
+        if self.rows[slot].is_none() {
+            self.dirty_slots.push(slot);
         }
         self.rows[slot].get_or_insert_with(T::default)
     }
@@ -345,21 +362,23 @@ fn propagate_origin_graph_worklist(
     node_count: usize,
     origins: &mut [SortedSet<CallableLoanOrigin>],
     directed_edges: &mut Vec<(usize, usize)>,
+    worklist: &mut Vec<usize>,
+    in_worklist: &mut super::super::InlineBitset,
 ) {
     if node_count == 0 || directed_edges.is_empty() {
         return;
     }
     let (offsets, targets) = build_directed_edge_csr(node_count, directed_edges);
-    let mut in_worklist = vec![false; node_count];
-    let mut worklist = Vec::with_capacity(node_count);
+    worklist.clear();
+    in_worklist.clear_dirty();
     for (node_index, origin_set) in origins.iter().enumerate().take(node_count) {
         if !origin_set.0.is_empty() {
-            in_worklist[node_index] = true;
+            in_worklist.insert(node_index);
             worklist.push(node_index);
         }
     }
     while let Some(source_node) = worklist.pop() {
-        in_worklist[source_node] = false;
+        in_worklist.remove(source_node);
         let edge_start = offsets[source_node];
         let edge_end = offsets[source_node + 1];
         for &target_node in &targets[edge_start..edge_end] {
@@ -373,8 +392,7 @@ fn propagate_origin_graph_worklist(
                 let (left, right) = origins.split_at_mut(source_node);
                 insert_set(&mut left[target_node], &right[0])
             };
-            if updated && !in_worklist[target_node] {
-                in_worklist[target_node] = true;
+            if updated && in_worklist.insert(target_node) {
                 worklist.push(target_node);
             }
         }
@@ -385,7 +403,10 @@ struct OriginFlowGraph {
     value_slots: DenseTable<usize>,
     place_slots: DenseTable<usize>,
     origins: Vec<SortedSet<CallableLoanOrigin>>,
+    active_nodes: usize,
     edges: Vec<(usize, usize)>,
+    worklist: Vec<usize>,
+    in_worklist: super::super::InlineBitset,
 }
 
 impl OriginFlowGraph {
@@ -394,16 +415,37 @@ impl OriginFlowGraph {
             value_slots: DenseTable::new(),
             place_slots: DenseTable::new(),
             origins: Vec::new(),
+            active_nodes: 0,
             edges: Vec::new(),
+            worklist: Vec::new(),
+            in_worklist: super::super::InlineBitset::new(),
         }
+    }
+
+    fn reset(&mut self) {
+        self.value_slots.clear_dirty();
+        self.place_slots.clear_dirty();
+        for set in &mut self.origins[..self.active_nodes] {
+            set.0.clear();
+        }
+        self.active_nodes = 0;
+        self.edges.clear();
+    }
+
+    fn alloc_node(&mut self) -> usize {
+        let slot = self.active_nodes;
+        self.active_nodes += 1;
+        if slot == self.origins.len() {
+            self.origins.push(SortedSet::default());
+        }
+        slot
     }
 
     fn value_slot(&mut self, value_id: ValueId) -> usize {
         if let Some(&slot) = self.value_slots.get(value_id.get()) {
             slot
         } else {
-            let slot = self.origins.len();
-            self.origins.push(SortedSet::default());
+            let slot = self.alloc_node();
             self.value_slots.insert(value_id.get(), slot);
             slot
         }
@@ -413,8 +455,7 @@ impl OriginFlowGraph {
         if let Some(&slot) = self.place_slots.get(place_id.get()) {
             slot
         } else {
-            let slot = self.origins.len();
-            self.origins.push(SortedSet::default());
+            let slot = self.alloc_node();
             self.place_slots.insert(place_id.get(), slot);
             slot
         }
@@ -478,7 +519,13 @@ impl OriginFlowGraph {
     }
 
     fn propagate(&mut self) {
-        propagate_origin_graph_worklist(self.origins.len(), &mut self.origins, &mut self.edges);
+        propagate_origin_graph_worklist(
+            self.active_nodes,
+            &mut self.origins[..self.active_nodes],
+            &mut self.edges,
+            &mut self.worklist,
+            &mut self.in_worklist,
+        );
     }
 }
 
@@ -539,20 +586,20 @@ fn compute_module_callable_summaries(
     let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
         &module.types.structural_types,
     );
-    let mut in_worklist = vec![true; machine_count];
+    let mut in_worklist = super::super::InlineBitset::all_ones(machine_count);
     let mut worklist: Vec<usize> = (0..machine_count).rev().collect();
+    let mut scratch = CallableSummaryScratch::new();
     while let Some(machine_position) = worklist.pop() {
-        in_worklist[machine_position] = false;
+        in_worklist.remove(machine_position);
         let machine = callable_machines[machine_position];
-        let next = summarize_callable_machine(&type_index, machine, &summaries);
+        let next = summarize_callable_machine(&type_index, machine, &summaries, &mut scratch);
         let prev = summaries.entry_or_default(machine.id.get());
         if *prev != next {
             *prev = next;
             let caller_start = reverse_offsets[machine_position];
             let caller_end = reverse_offsets[machine_position + 1];
             for &caller_position in &reverse_callers[caller_start..caller_end] {
-                if !in_worklist[caller_position] {
-                    in_worklist[caller_position] = true;
+                if in_worklist.insert(caller_position) {
                     worklist.push(caller_position);
                 }
             }
@@ -561,13 +608,54 @@ fn compute_module_callable_summaries(
     summaries
 }
 
+struct CallableSummaryScratch {
+    types: DenseTable<ScalarType>,
+    block_map: DenseTable<usize>,
+    graph: OriginFlowGraph,
+}
+
+impl CallableSummaryScratch {
+    fn new() -> Self {
+        Self {
+            types: DenseTable::new(),
+            block_map: DenseTable::new(),
+            graph: OriginFlowGraph::new(),
+        }
+    }
+
+    fn reset(&mut self) {
+        self.types.clear_dirty();
+        self.block_map.clear_dirty();
+        self.graph.reset();
+    }
+}
+
+fn fill_value_types(machine: &TerminalMachine, types: &mut DenseTable<ScalarType>) {
+    for param in &machine.parameters {
+        types.insert(param.id.get(), param.scalar_type);
+    }
+    for block in &machine.blocks {
+        for param in &block.parameters {
+            types.insert(param.id.get(), param.scalar_type);
+        }
+        for op in &block.operations {
+            if let Some(res) = op.result.scalar_ref() {
+                types.insert(res.id.get(), res.scalar_type);
+            }
+        }
+    }
+}
+
 fn summarize_callable_machine(
     type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     summaries: &DenseTable<ReturnedCallableBorrows>,
+    scratch: &mut CallableSummaryScratch,
 ) -> ReturnedCallableBorrows {
-    let types = value_types(machine);
-    let mut graph = OriginFlowGraph::new();
+    scratch.reset();
+    fill_value_types(machine, &mut scratch.types);
+    let types = &scratch.types;
+    let graph = &mut scratch.graph;
 
     for (idx, param) in machine.parameters.iter().enumerate() {
         if matches!(param.scalar_type, ScalarType::Callable(_)) {
@@ -582,7 +670,7 @@ fn summarize_callable_machine(
         }
     }
 
-    let mut block_map = DenseTable::new();
+    let block_map = &mut scratch.block_map;
     for (idx, block) in machine.blocks.iter().enumerate() {
         block_map.insert(block.id.get(), idx);
     }
@@ -777,7 +865,7 @@ fn summarize_callable_machine(
             }
         }
 
-        collect_terminator_flow_edges(&block.terminator, machine, &block_map, &types, &mut graph);
+        collect_terminator_flow_edges(&block.terminator, machine, block_map, types, graph);
     }
 
     graph.propagate();

@@ -410,15 +410,15 @@ impl<'a> Storage<'a> {
             }
             // A shared byte view stored in a field keeps the predicate of the
             // immutable shared input view that supplies it on every path.
-            let mut origin_trace = self.budget();
-            origin_trace.observations = Observations::WholeInput;
+            trace.reset_dirty(self.graph.block_count(), self.boundaries.reaching_budget);
+            trace.observations = Observations::WholeInput;
             if let Reached::Input(origin) = self
                 .reaching(
                     references,
                     tables,
                     Asked::Contents(actual),
                     position,
-                    &mut origin_trace,
+                    &mut trace,
                     concerns,
                 )
                 .map_err(crate::Unbound::Refused)?

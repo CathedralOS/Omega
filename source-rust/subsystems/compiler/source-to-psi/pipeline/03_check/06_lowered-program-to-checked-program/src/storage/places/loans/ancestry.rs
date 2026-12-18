@@ -407,6 +407,7 @@ impl<'a> super::super::Storage<'a> {
         formed: &[Formed],
         by_obligation: &[Option<usize>],
     ) -> Checked<bool> {
+        let mut visited = AncestryVisited::new();
         self.ancestry(
             child,
             parent,
@@ -414,7 +415,7 @@ impl<'a> super::super::Storage<'a> {
             by_obligation,
             formed.len(),
             false,
-            &mut Vec::new(),
+            &mut visited,
         )
     }
 
@@ -425,6 +426,7 @@ impl<'a> super::super::Storage<'a> {
         formed: &[Formed],
         by_obligation: &[Option<usize>],
     ) -> Checked<bool> {
+        let mut visited = AncestryVisited::new();
         self.ancestry(
             child,
             parent,
@@ -432,7 +434,7 @@ impl<'a> super::super::Storage<'a> {
             by_obligation,
             formed.len(),
             true,
-            &mut Vec::new(),
+            &mut visited,
         )
     }
 
@@ -444,7 +446,7 @@ impl<'a> super::super::Storage<'a> {
         by_obligation: &[Option<usize>],
         mut remaining: usize,
         any: bool,
-        visited: &mut Vec<Option<Ancestry>>,
+        visited: &mut AncestryVisited,
     ) -> Checked<bool> {
         let concerns = Construct::Obligation(child.obligation);
         while remaining > 0 {
@@ -466,7 +468,7 @@ impl<'a> super::super::Storage<'a> {
                 .ok_or_else(|| {
                     self.foreign(concerns, "loan ancestry names no actual parent occurrence")
                 })?;
-            match visited.get(position).copied().flatten() {
+            match visited.get(position) {
                 Some(Ancestry::Checked(verdict)) => return Ok(verdict),
                 Some(Ancestry::Visiting) => {
                     return Err(
@@ -475,10 +477,7 @@ impl<'a> super::super::Storage<'a> {
                 }
                 None => {}
             }
-            if position >= visited.len() {
-                visited.resize(position + 1, None);
-            }
-            visited[position] = Some(Ancestry::Visiting);
+            visited.mark_visiting(position);
             let mut decisive = None;
             let mut relevant = false;
             for &identity in child.immediate_parents() {
@@ -503,7 +502,7 @@ impl<'a> super::super::Storage<'a> {
                 }
             }
             let verdict = decisive.unwrap_or(relevant && !any);
-            visited[position] = Some(Ancestry::Checked(verdict));
+            visited.mark_checked(position, verdict);
             return Ok(verdict);
         }
         Err(self.foreign(concerns, "loan ancestry does not reach an original lender"))
@@ -1276,7 +1275,7 @@ impl<'a> super::super::Storage<'a> {
                 slot.get_or_insert(loan_index);
             }
         }
-        let mut disposed = vec![false; tables.obligations.len()];
+        let mut disposed = super::super::InlineBitset::new();
         for (edge, row) in tables.edges.iter() {
             for disposition in &row.dispositions {
                 let Some(loan_index) = duration_loan_by_obligation
@@ -1308,7 +1307,7 @@ impl<'a> super::super::Storage<'a> {
                 };
                 if expected != edge
                     || disposition.fate != Fate::Consumed
-                    || std::mem::replace(&mut disposed[index(loan.obligation.get())], true)
+                    || !disposed.insert(index(loan.obligation.get()))
                 {
                     return Err(self.foreign(
                         Construct::Edge(edge),
@@ -1479,31 +1478,16 @@ impl<'a> super::super::Storage<'a> {
         }
         // Walk every ancestor chain of this loan: no root lender may be
         // activation-owned storage (other than immutable program-image bytes).
-        let mut visited_mask: u64 = 0;
-        let mut visited_slots = if formed.len() > 64 {
-            vec![false; formed.len()]
-        } else {
-            Vec::new()
-        };
+        let mut visited = super::super::InlineBitset::new();
         let mut pending = vec![loan];
         while let Some(current) = pending.pop() {
             if let Some(slot) = by_obligation
                 .get(index(current.obligation.get()))
                 .copied()
                 .flatten()
+                && !visited.insert(slot)
             {
-                if formed.len() <= 64 {
-                    let bit = 1u64 << slot;
-                    if (visited_mask & bit) != 0 {
-                        continue;
-                    }
-                    visited_mask |= bit;
-                } else {
-                    if visited_slots[slot] {
-                        continue;
-                    }
-                    visited_slots[slot] = true;
-                }
+                continue;
             }
             let mut has_parent = false;
             for &parent_id in current.immediate_parents() {

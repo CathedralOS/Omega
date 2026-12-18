@@ -1133,13 +1133,15 @@ impl<'a> Storage<'a> {
             return Ok(false);
         }
         let (opened_in, _) = self.graph.locate(ProgramPoint::AfterOperation(opened_by))?;
-        let mut walked = vec![false; self.graph.block_count()];
+        let block_count = self.graph.block_count();
+        let mut walked = InlineBitset::new();
         let mut pending = vec![owner];
         while let Some(current) = pending.pop() {
-            let slot = walked
-                .get_mut(index(current.get()))
-                .ok_or_else(|| self.foreign(concerns, "a block is outside its machine"))?;
-            if std::mem::replace(slot, true) {
+            let slot = index(current.get());
+            if slot >= block_count {
+                return Err(self.foreign(concerns, "a block is outside its machine"));
+            }
+            if !walked.insert(slot) {
                 continue;
             }
             let terminator = &self.block(current)?.terminator;
@@ -1171,6 +1173,6 @@ impl<'a> Storage<'a> {
                 pending.push(into);
             }
         }
-        Ok(walked.get(index(opened_in.get())).copied().unwrap_or(false))
+        Ok(walked.contains(index(opened_in.get())))
     }
 }

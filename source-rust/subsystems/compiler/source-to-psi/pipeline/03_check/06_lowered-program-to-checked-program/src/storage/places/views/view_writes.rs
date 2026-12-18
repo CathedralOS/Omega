@@ -442,20 +442,18 @@ impl<'a> Storage<'a> {
             pred_cursor[target_index] += 1;
             pred_sources[write_slot] = source_index;
         }
-        let mut relevant = vec![false; flow_count];
+        let mut relevant = super::super::InlineBitset::new();
         let mut pending_indices: Vec<usize> =
             Vec::with_capacity(targets.len() + missing_target_predecessors.len());
         for &target in targets {
             if let Ok(target_index) = positions.binary_search(&target)
-                && !relevant[target_index]
+                && relevant.insert(target_index)
             {
-                relevant[target_index] = true;
                 pending_indices.push(target_index);
             }
         }
         for &source_index in &missing_target_predecessors {
-            if !relevant[source_index] {
-                relevant[source_index] = true;
+            if relevant.insert(source_index) {
                 pending_indices.push(source_index);
             }
         }
@@ -463,8 +461,7 @@ impl<'a> Storage<'a> {
             let start = pred_offsets[position_index] as usize;
             let end = pred_offsets[position_index + 1] as usize;
             for &pred_index in &pred_sources[start..end] {
-                if !relevant[pred_index] {
-                    relevant[pred_index] = true;
+                if relevant.insert(pred_index) {
                     pending_indices.push(pred_index);
                 }
             }
@@ -530,7 +527,7 @@ impl<'a> Storage<'a> {
         let invocations = std::cell::OnceCell::new();
         let mut raw_exposed: Vec<(Lineage, usize)> = Vec::new();
         for (position_index, &step) in steps.iter().enumerate() {
-            if !step.may_escape || !relevant[position_index] {
+            if !step.may_escape || !relevant.contains(position_index) {
                 continue;
             }
             let at = &positions[position_index];
@@ -738,7 +735,8 @@ impl<'a> Storage<'a> {
                     pending_indices.push(seed_index);
                 }
                 while let Some(position_index) = pending_indices.pop() {
-                    if !relevant[position_index] || visited_stamp[position_index] == stamp {
+                    if !relevant.contains(position_index) || visited_stamp[position_index] == stamp
+                    {
                         continue;
                     }
                     visited_stamp[position_index] = stamp;
@@ -759,7 +757,7 @@ impl<'a> Storage<'a> {
                     let succ_start = succ_offsets[position_index] as usize;
                     let succ_end = succ_offsets[position_index + 1] as usize;
                     for &next_index in &succ_targets[succ_start..succ_end] {
-                        if relevant[next_index] && visited_stamp[next_index] != stamp {
+                        if relevant.contains(next_index) && visited_stamp[next_index] != stamp {
                             pending_indices.push(next_index);
                         }
                     }

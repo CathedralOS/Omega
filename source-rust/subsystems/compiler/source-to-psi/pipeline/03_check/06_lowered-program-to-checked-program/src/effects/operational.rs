@@ -13,6 +13,7 @@ use terminal_check_tables::edges::Callee;
 use terminal_check_tables::{Checked, Construct, RefusalReason};
 use terminal_psi::{CallAcknowledgement, CallOrigin, CallSite, TerminalMachine, Terminator};
 
+use crate::storage::places::InlineBitset;
 use crate::{Elaboration, refusal};
 
 #[derive(Clone, Copy)]
@@ -105,9 +106,9 @@ fn has_reachable_normal_return(machine: &TerminalMachine) -> bool {
     ) {
         return true;
     }
-    let mut reachable = vec![false; blocks.len()];
+    let mut reachable = InlineBitset::new();
     let mut stack = vec![entry_idx];
-    reachable[entry_idx] = true;
+    reachable.insert(entry_idx);
     while let Some(idx) = stack.pop() {
         let block = &blocks[idx];
         match &block.terminator {
@@ -116,9 +117,8 @@ fn has_reachable_normal_return(machine: &TerminalMachine) -> bool {
             | Terminator::ReturnStructural { .. } => return true,
             Terminator::Jump { target, .. } => {
                 if let Some(next) = block_index.get(blocks, *target)
-                    && !reachable[next]
+                    && reachable.insert(next)
                 {
-                    reachable[next] = true;
                     stack.push(next);
                 }
             }
@@ -129,9 +129,8 @@ fn has_reachable_normal_return(machine: &TerminalMachine) -> bool {
             } => {
                 for target in [when_true.target, when_false.target] {
                     if let Some(next) = block_index.get(blocks, target)
-                        && !reachable[next]
+                        && reachable.insert(next)
                     {
-                        reachable[next] = true;
                         stack.push(next);
                     }
                 }
@@ -139,9 +138,8 @@ fn has_reachable_normal_return(machine: &TerminalMachine) -> bool {
             Terminator::StructuralCase { cases, .. } => {
                 for case in cases {
                     if let Some(next) = block_index.get(blocks, case.target)
-                        && !reachable[next]
+                        && reachable.insert(next)
                     {
-                        reachable[next] = true;
                         stack.push(next);
                     }
                 }
@@ -212,14 +210,14 @@ fn compute_machine_must(
     }
 
     let mut in_must = vec![UNREACHED; block_count];
-    let mut in_worklist = vec![false; block_count];
+    let mut in_worklist = InlineBitset::new();
     let mut worklist = Vec::with_capacity(block_count);
     in_must[entry_idx] = 0u8;
-    in_worklist[entry_idx] = true;
+    in_worklist.insert(entry_idx);
     worklist.push(entry_idx);
 
     while let Some(block_position) = worklist.pop() {
-        in_worklist[block_position] = false;
+        in_worklist.remove(block_position);
         let entry_mask = in_must[block_position];
         let cur = entry_mask | total_gen[block_position];
         let mut visit_successor = |target| {
@@ -237,8 +235,7 @@ fn compute_machine_must(
                         false
                     }
                 };
-                if updated && !in_worklist[target_idx] {
-                    in_worklist[target_idx] = true;
+                if updated && in_worklist.insert(target_idx) {
                     worklist.push(target_idx);
                 }
             }
@@ -327,7 +324,7 @@ fn propagate_inferred_operational_worklist(
 ) -> Vec<[bool; 2]> {
     let machine_count = declared_flags.len();
     let mut inferred = Vec::with_capacity(machine_count);
-    let mut in_worklist = vec![false; machine_count];
+    let mut in_worklist = InlineBitset::new();
     let mut worklist = Vec::with_capacity(machine_count);
     for machine_position in 0..machine_count {
         let initial = [
@@ -336,12 +333,12 @@ fn propagate_inferred_operational_worklist(
         ];
         inferred.push(initial);
         if initial[0] || initial[1] {
-            in_worklist[machine_position] = true;
+            in_worklist.insert(machine_position);
             worklist.push(machine_position);
         }
     }
     while let Some(callee_position) = worklist.pop() {
-        in_worklist[callee_position] = false;
+        in_worklist.remove(callee_position);
         let callee_flags = inferred[callee_position];
         let start = reverse_offsets[callee_position];
         let end = reverse_offsets[callee_position + 1];
@@ -356,8 +353,7 @@ fn propagate_inferred_operational_worklist(
                     updated = true;
                 }
             }
-            if updated && !in_worklist[caller_position] {
-                in_worklist[caller_position] = true;
+            if updated && in_worklist.insert(caller_position) {
                 worklist.push(caller_position);
             }
         }
@@ -721,7 +717,7 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
     };
     let (direct_rev_offsets, direct_rev_callers) =
         build_reverse_caller_csr(machine_count, &mut direct_reverse_edges);
-    let mut must_in_worklist = vec![false; machine_count];
+    let mut must_in_worklist = InlineBitset::new();
     let mut must_worklist = Vec::with_capacity(machine_count);
     for (position, (machine, calls)) in machines.iter().enumerate() {
         let derived = compute_machine_must(machine, calls, |call| {
@@ -732,15 +728,14 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
             let start = direct_rev_offsets[position];
             let end = direct_rev_offsets[position + 1];
             for &caller_position in &direct_rev_callers[start..end] {
-                if !must_in_worklist[caller_position] {
-                    must_in_worklist[caller_position] = true;
+                if must_in_worklist.insert(caller_position) {
                     must_worklist.push(caller_position);
                 }
             }
         }
     }
     while let Some(position) = must_worklist.pop() {
-        must_in_worklist[position] = false;
+        must_in_worklist.remove(position);
         let (machine, calls) = &machines[position];
         let derived = compute_machine_must(machine, calls, |call| {
             call_must_flags(call, &must_summaries)
@@ -750,8 +745,7 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
             let start = direct_rev_offsets[position];
             let end = direct_rev_offsets[position + 1];
             for &caller_position in &direct_rev_callers[start..end] {
-                if !must_in_worklist[caller_position] {
-                    must_in_worklist[caller_position] = true;
+                if must_in_worklist.insert(caller_position) {
                     must_worklist.push(caller_position);
                 }
             }

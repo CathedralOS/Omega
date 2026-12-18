@@ -676,8 +676,9 @@ impl<'a> Storage<'a> {
         {
             return Ok(None);
         }
-        let whole_root = |root: PlaceId, references: &mut DescriptorAnalysis<'a>| {
-            let mut trace = self.budget();
+        let mut trace = self.budget();
+        let mut whole_root = |root: PlaceId, references: &mut DescriptorAnalysis<'a>| {
+            trace.reset_dirty(self.graph.block_count(), self.boundaries.reaching_budget);
             trace.observations = Observations::WholeInput;
             self.reaching(
                 references,

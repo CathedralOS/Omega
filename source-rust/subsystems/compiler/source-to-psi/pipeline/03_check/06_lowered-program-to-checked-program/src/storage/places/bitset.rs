@@ -24,6 +24,99 @@ impl InlineBitset {
         }
     }
 
+    /// Creates a bitset with bits `0..count` set. Uses the single inline `u64`
+    /// word for `count <= 64` (zero heap allocation) and spills transparently
+    /// to `Vec<u64>` for `count > 64` (zero hard caps).
+    #[inline]
+    pub(crate) fn all_ones(count: usize) -> Self {
+        if count == 0 {
+            return Self::new();
+        }
+        if count <= 64 {
+            let mask = if count == 64 {
+                u64::MAX
+            } else {
+                (1u64 << count) - 1
+            };
+            return Self {
+                inline: mask,
+                spill: Vec::new(),
+                spill_dirty: false,
+            };
+        }
+        Self::all_ones_spill(count)
+    }
+
+    #[cold]
+    fn all_ones_spill(count: usize) -> Self {
+        let extra = count - 64;
+        let full_words = extra >> 6;
+        let rem_bits = extra & 63;
+        let total_words = full_words + usize::from(rem_bits > 0);
+        let mut spill = vec![u64::MAX; total_words];
+        if rem_bits > 0 {
+            spill[full_words] = (1u64 << rem_bits) - 1;
+        }
+        Self {
+            inline: u64::MAX,
+            spill,
+            spill_dirty: true,
+        }
+    }
+
+    /// Sets `bit_index` to `value` and returns its previous value.
+    #[inline]
+    pub(crate) fn set(&mut self, bit_index: usize, value: bool) -> bool {
+        if value {
+            !self.insert(bit_index)
+        } else {
+            self.remove(bit_index)
+        }
+    }
+
+    /// Returns `true` iff every bit in `0..count` is set.
+    #[inline]
+    pub(crate) fn all_set(&self, count: usize) -> bool {
+        if count == 0 {
+            return true;
+        }
+        if count <= 64 {
+            let mask = if count == 64 {
+                u64::MAX
+            } else {
+                (1u64 << count) - 1
+            };
+            return (self.inline & mask) == mask;
+        }
+        self.all_set_spill(count)
+    }
+
+    #[cold]
+    fn all_set_spill(&self, count: usize) -> bool {
+        if self.inline != u64::MAX || !self.spill_dirty {
+            return false;
+        }
+        let extra = count - 64;
+        let full_words = extra >> 6;
+        let rem_bits = extra & 63;
+        let total_words = full_words + usize::from(rem_bits > 0);
+        if self.spill.len() < total_words {
+            return false;
+        }
+        for &word in &self.spill[..full_words] {
+            if word != u64::MAX {
+                return false;
+            }
+        }
+        if rem_bits > 0 {
+            let mask = (1u64 << rem_bits) - 1;
+            if (self.spill[full_words] & mask) != mask {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Inserts `bit_index` and returns `true` if it was not previously set.
     #[inline]
     pub(crate) fn insert(&mut self, bit_index: usize) -> bool {
