@@ -266,6 +266,7 @@ fn new_typer<'input>(
         state_parameter_lifetimes: Vec::new(),
         state_return_lifetime: None,
         const_values: Vec::new(),
+        const_values_by_symbol: vec![None; counts.symbol_count],
         const_symbols: vec![false; counts.symbol_count],
         inferred_constants: Vec::new(),
         constant_depth: 0,
@@ -432,7 +433,6 @@ struct ConformanceKeyEntry {
 #[derive(Debug, Clone)]
 struct ConstValueEntry {
     name: String,
-    symbol_id: Option<SymbolId>,
     value: u64,
 }
 
@@ -485,6 +485,7 @@ struct SideTableTyper<'input> {
     state_parameter_lifetimes: Vec<(String, Option<LifetimeBinding>)>,
     state_return_lifetime: Option<LifetimeBinding>,
     const_values: Vec<ConstValueEntry>,
+    const_values_by_symbol: Vec<Option<u64>>,
     const_symbols: Vec<bool>,
     inferred_constants: Vec<(SymbolId, ItemHandle, bool)>,
     constant_depth: usize,
@@ -858,6 +859,24 @@ impl<'input> SideTableTyper<'input> {
         .then_some(transfer)
     }
 
+    fn const_value_for_symbol(&self, symbol: SymbolId) -> Option<u64> {
+        self.const_values_by_symbol
+            .get(symbol.zero_based_index())
+            .copied()
+            .flatten()
+    }
+
+    fn record_const_value(&mut self, name: String, symbol_id: Option<SymbolId>, value: u64) {
+        if let Some(symbol) = symbol_id
+            && let Some(slot) = self
+                .const_values_by_symbol
+                .get_mut(symbol.zero_based_index())
+        {
+            *slot = Some(value);
+        }
+        self.const_values.push(ConstValueEntry { name, value });
+    }
+
     fn eval_const_u64(&self, handle: ExpressionHandle, depth: usize) -> Option<u64> {
         if !handle.is_valid() || depth >= 32 {
             return None;
@@ -888,13 +907,31 @@ impl<'input> SideTableTyper<'input> {
                 let resolved_sym = self.resolved.expression_symbol(self.dense_index, handle);
                 let parts = self.ast.expressions.identifier_path_members(*members);
                 let leaf_name = parts.last().map_or("", |ident| ident.as_str(self.ast));
-                let is_resolved_const_item = resolved_sym.is_some()
-                    && self
-                        .const_values
-                        .iter()
-                        .any(|entry| entry.symbol_id == resolved_sym);
+                if let Some(sym) = resolved_sym {
+                    let resolved_val = self.const_value_for_symbol(sym);
+                    let is_const_item = self
+                        .const_symbols
+                        .get(sym.zero_based_index())
+                        .copied()
+                        .unwrap_or(false)
+                        || resolved_val.is_some();
+                    if parts.len() == 1
+                        && !is_const_item
+                        && let Some(&(_, value)) = self
+                            .active_const_param_values
+                            .iter()
+                            .rev()
+                            .find(|(param_name, _)| param_name == leaf_name)
+                    {
+                        return Some(value);
+                    }
+                    // Never fall back to bare-name matching when Stage 02 already
+                    // resolved the symbol: another module's same-named constant
+                    // would hijack a derived constant whose dependency has not
+                    // folded yet in pass 1.
+                    return resolved_val;
+                }
                 if parts.len() == 1
-                    && !is_resolved_const_item
                     && let Some(&(_, value)) = self
                         .active_const_param_values
                         .iter()
@@ -905,12 +942,7 @@ impl<'input> SideTableTyper<'input> {
                 }
                 self.const_values
                     .iter()
-                    .find(|entry| resolved_sym.is_some() && entry.symbol_id == resolved_sym)
-                    .or_else(|| {
-                        self.const_values
-                            .iter()
-                            .find(|entry| entry.name == leaf_name)
-                    })
+                    .find(|entry| entry.name == leaf_name)
                     .map(|entry| entry.value)
             }
             ExpressionNode::Binary(binary) => {
@@ -2056,11 +2088,11 @@ impl<'input> SideTableTyper<'input> {
                     }
                     let init = constant.value();
                     if let Some(value) = self.eval_const_u64(init, 0) {
-                        self.const_values.push(ConstValueEntry {
-                            name: constant.name.as_str(self.ast).to_owned(),
-                            symbol_id: symbol,
+                        self.record_const_value(
+                            constant.name.as_str(self.ast).to_owned(),
+                            symbol,
                             value,
-                        });
+                        );
                     }
                 }
                 _ => {}
@@ -2078,18 +2110,17 @@ impl<'input> SideTableTyper<'input> {
                 if let Item::Const(constant) = self.ast.items.item(item_handle) {
                     let const_name = constant.name.as_str(self.ast);
                     let symbol = self.resolved.item_symbol(self.dense_index, item_handle);
-                    let already_recorded = self.const_values.iter().any(|entry| {
-                        (symbol.is_some() && entry.symbol_id == symbol)
-                            || (symbol.is_none() && entry.name == const_name)
-                    });
+                    let already_recorded = match symbol {
+                        Some(sym) => self.const_value_for_symbol(sym).is_some(),
+                        None => self
+                            .const_values
+                            .iter()
+                            .any(|entry| entry.name == const_name),
+                    };
                     if !already_recorded
                         && let Some(value) = self.eval_const_u64(constant.value(), 0)
                     {
-                        self.const_values.push(ConstValueEntry {
-                            name: const_name.to_owned(),
-                            symbol_id: symbol,
-                            value,
-                        });
+                        self.record_const_value(const_name.to_owned(), symbol, value);
                         made_progress = true;
                     }
                 }
@@ -3795,16 +3826,28 @@ impl<'input> SideTableTyper<'input> {
                                 );
                                 return false;
                             }
-                        } else if !is_value_param
-                            && !self.const_values.iter().any(|entry| entry.name == name)
-                        {
-                            self.record_refusal(
-                                TypeRefusalKind::TypeMismatch,
-                                span,
-                                expected_type,
-                                None,
-                            );
-                            return false;
+                        } else if !is_value_param {
+                            let resolved_sym =
+                                self.resolved.expression_symbol(self.dense_index, expr);
+                            let is_const = match resolved_sym {
+                                Some(sym) => {
+                                    self.const_symbols
+                                        .get(sym.zero_based_index())
+                                        .copied()
+                                        .unwrap_or(false)
+                                        || self.const_value_for_symbol(sym).is_some()
+                                }
+                                None => self.const_values.iter().any(|entry| entry.name == name),
+                            };
+                            if !is_const {
+                                self.record_refusal(
+                                    TypeRefusalKind::TypeMismatch,
+                                    span,
+                                    expected_type,
+                                    None,
+                                );
+                                return false;
+                            }
                         }
                     }
                     ExpressionNode::Call(_) if self.eval_const_u64(expr, 0).is_none() => {
@@ -3891,10 +3934,7 @@ impl<'input> SideTableTyper<'input> {
                 }
                 let resolved_sym = self.resolved.type_symbol(self.dense_index, arg_ref);
                 if let Some(sym) = resolved_sym
-                    && self
-                        .const_values
-                        .iter()
-                        .any(|entry| entry.symbol_id == Some(sym))
+                    && self.const_value_for_symbol(sym).is_some()
                 {
                     if let Some(expected) = expected_type
                         && let Some(actual) = self.typed.symbol_type(sym.raw().saturating_sub(1))
@@ -4075,12 +4115,9 @@ impl<'input> SideTableTyper<'input> {
                             );
                             None
                         } else if self.type_argument_owner.is_some()
-                            && let Some(entry) = self
-                                .const_values
-                                .iter()
-                                .find(|entry| entry.symbol_id == Some(symbol))
+                            && let Some(value) = self.const_value_for_symbol(symbol)
                         {
-                            Some(self.typed.type_pool.intern_const_u64(entry.value))
+                            Some(self.typed.type_pool.intern_const_u64(value))
                         } else if self.type_argument_depth > 0
                             && self.const_symbols[symbol.zero_based_index()]
                         {
@@ -4188,12 +4225,8 @@ impl<'input> SideTableTyper<'input> {
                             );
                             return None;
                         }
-                        if let Some(entry) = self
-                            .const_values
-                            .iter()
-                            .find(|entry| entry.symbol_id == Some(symbol))
-                        {
-                            FixedArrayExtent::Literal(entry.value)
+                        if let Some(value) = self.const_value_for_symbol(symbol) {
+                            FixedArrayExtent::Literal(value)
                         } else {
                             if let Some(ty) = self
                                 .generic_params

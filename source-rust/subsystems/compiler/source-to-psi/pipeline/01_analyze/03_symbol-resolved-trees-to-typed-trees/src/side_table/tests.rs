@@ -3190,3 +3190,76 @@ fn refuses_signed_array_extents_bad_generic_arity_and_const_array_args_fail_clos
         );
     }
 }
+
+#[test]
+fn derived_const_extent_ignores_earlier_modules_same_named_constant() {
+    use syntax_trees_to_symbol_resolved_trees::source_symbols::SourceScopedTopLevelBinding;
+
+    let type_three_files = |consumer_source: &str| -> TypedSyntaxProgram {
+        // File 1 defines `LIMIT = 32` first so pass 1 records it before File 2 folds `LIMIT`.
+        let unrelated = SourceId(1);
+        let consumer = SourceId(2);
+        let provider = SourceId(3);
+        let unrelated_src = "public const LIMIT: u64 = 32u64;";
+        let provider_src = "public const MAX_BLOCKS: u64 = 2048u64;";
+
+        let tokens = crate::frontend_fixture::Lexer::new(unrelated_src)
+            .tokenize()
+            .unwrap();
+        let mut syntax =
+            crate::frontend_fixture::parse_syntax_trees_with_id(unrelated, &tokens).unwrap();
+        let tokens = crate::frontend_fixture::Lexer::new(consumer_source)
+            .tokenize()
+            .unwrap();
+        crate::frontend_fixture::parse(&mut syntax, consumer, &tokens).unwrap();
+        let tokens = crate::frontend_fixture::Lexer::new(provider_src)
+            .tokenize()
+            .unwrap();
+        crate::frontend_fixture::parse(&mut syntax, provider, &tokens).unwrap();
+
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+            syntax_trees_to_symbol_resolved_trees::ResolutionRequest {
+                syntax,
+                sources: None,
+                top_level_bindings: vec![SourceScopedTopLevelBinding::file_import(
+                    consumer, provider, "ir",
+                )],
+            },
+        );
+        assert!(
+            resolved.side_table.is_ok(),
+            "stage 02 refusals: {:?}",
+            resolved.side_table.refusals()
+        );
+        type_resolved_syntax_program(resolved)
+    };
+
+    // Positive twin: `EDGES = LIMIT * 2` must wait for `LIMIT = |ir|::MAX_BLOCKS` (2048 -> 4096)
+    // and never fold against File 1's unrelated `LIMIT = 32` (which would wrongly yield 64).
+    let valid_consumer = "
+        public const LIMIT: u64 = |ir|::MAX_BLOCKS;
+        public const EDGES: u64 = LIMIT * 2u64;
+        machine accept(arr: [u8; EDGES]) -> [u8; 4096] { arr }
+    ";
+    let ok = type_three_files(valid_consumer);
+    assert!(
+        ok.is_ok(),
+        "derived cross-module array extent should fold to 4096, got {:?}",
+        ok.refusals()
+    );
+
+    // Negative twin: `[u8; EDGES]` (4096) must refuse `[u8; 64]`.
+    let wrong_consumer = "
+        public const LIMIT: u64 = |ir|::MAX_BLOCKS;
+        public const EDGES: u64 = LIMIT * 2u64;
+        machine reject(arr: [u8; EDGES]) -> [u8; 64] { arr }
+    ";
+    let bad = type_three_files(wrong_consumer);
+    assert!(
+        bad.refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
+        "expected TypeMismatch when [u8; EDGES=4096] is returned as [u8; 64], got {:?}",
+        bad.refusals()
+    );
+}
