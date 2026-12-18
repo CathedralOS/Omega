@@ -16,6 +16,8 @@ public const SCHEMA_OK: u8 = 0u8;
 public const SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ: u8 = 1u8;
 public const SCHEMA_ERR_ABI_IDENTITY_MISMATCH: u8 = 2u8;
 public const SCHEMA_ERR_EMPTY_PLAN_EVIDENCE: u8 = 3u8;
+public const SCHEMA_ERR_CAPACITY: u8 = 4u8;
+const SCHEMA_EMPTY_SLOT: u64 = 18446744073709551615u64;
 
 public const BIND_IMPORT: u8 = 0u8;
 public const BIND_SYSCALL: u8 = 2u8;
@@ -298,6 +300,484 @@ public machine schema_calling_matches(
     }
 }
 
+machine hash_u64_ss(
+    key: u64
+) -> u64 {
+    let low_half: u64 = key & 4294967295u64;
+    let high_half: u64 = (key >> 32u64) & 4294967295u64;
+    let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
+    mixed ^ (mixed >> 16u64) ^ (mixed >> 32u64)
+}
+
+machine clear_slots_ss(
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        true -> {
+            slots[idx] = SCHEMA_EMPTY_SLOT;
+            clear_slots_ss(slots, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine insert_method_slot_ss(
+    methods: @[u32],
+    slots: @mutable [u64],
+    method_idx: u64
+) -> bool
+    requires method_idx < methods.length
+{
+    transition slots.length == 0u64 {
+        true -> false,
+        false -> {
+            let req: u32 = methods[method_idx];
+            let start: u64 = hash_u64_ss(req as u64) % slots.length;
+            probe(methods, slots, method_idx, req, start, 0u64)
+        }
+    }
+
+    machine probe(
+        methods: @[u32],
+        slots: @mutable [u64],
+        method_idx: u64,
+        req: u32,
+        slot: u64,
+        steps: u64
+    ) -> bool
+        requires method_idx < methods.length && slots.length > 0u64 && slot < slots.length && steps <= slots.length
+        terminates by slots.length - steps
+    {
+        transition steps == slots.length {
+            true -> false,
+            false -> {
+                let cur: u64 = slots[slot];
+                match cur == SCHEMA_EMPTY_SLOT {
+                    true -> {
+                        slots[slot] = method_idx;
+                        true
+                    },
+                    false ->
+                        match cur < methods.length && methods[cur] == req {
+                            true -> true,
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 == slots.length {
+                                    true -> 0u64,
+                                    false -> slot + 1u64
+                                };
+                                probe(methods, slots, method_idx, req, next_slot, steps + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine build_method_index_ss(
+    methods: @[u32],
+    slots: @mutable [u64],
+    idx: u64
+) -> bool
+    requires idx <= methods.length && methods.length <= slots.length
+    terminates by methods.length - idx
+{
+    transition idx == methods.length {
+        true -> true,
+        false ->
+            match insert_method_slot_ss(methods, slots, idx) {
+                false -> false,
+                true -> build_method_index_ss(methods, slots, idx + 1u64)
+            }
+    }
+}
+
+machine method_index_contains_ss(
+    methods: @[u32],
+    slots: @[u64],
+    req: u32
+) -> bool {
+    transition methods.length == 0u64 || slots.length == 0u64 {
+        true -> false,
+        false -> {
+            let start: u64 = hash_u64_ss(req as u64) % slots.length;
+            probe(methods, slots, req, start, 0u64)
+        }
+    }
+
+    machine probe(
+        methods: @[u32],
+        slots: @[u64],
+        req: u32,
+        slot: u64,
+        steps: u64
+    ) -> bool
+        requires slots.length > 0u64 && slot < slots.length && steps <= slots.length
+        terminates by slots.length - steps
+    {
+        transition steps == slots.length {
+            true -> false,
+            false -> {
+                let cur: u64 = slots[slot];
+                match cur == SCHEMA_EMPTY_SLOT {
+                    true -> false,
+                    false ->
+                        match cur < methods.length && methods[cur] == req {
+                            true -> true,
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 == slots.length {
+                                    true -> 0u64,
+                                    false -> slot + 1u64
+                                };
+                                probe(methods, slots, req, next_slot, steps + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Returns 0 = inserted, 1 = duplicate abi_key_hash, 2 = capacity.
+machine insert_abi_unique_ss(
+    apps: @[ServiceCallingApplication],
+    slots: @mutable [u64],
+    app_idx: u64
+) -> u8
+    requires app_idx < apps.length
+{
+    transition slots.length == 0u64 {
+        true -> 2u8,
+        false -> {
+            let key: u64 = apps[app_idx].abi_key_hash;
+            let start: u64 = hash_u64_ss(key) % slots.length;
+            probe(apps, slots, app_idx, key, start, 0u64)
+        }
+    }
+
+    machine probe(
+        apps: @[ServiceCallingApplication],
+        slots: @mutable [u64],
+        app_idx: u64,
+        key: u64,
+        slot: u64,
+        steps: u64
+    ) -> u8
+        requires app_idx < apps.length && slots.length > 0u64 && slot < slots.length && steps <= slots.length
+        terminates by slots.length - steps
+    {
+        transition steps == slots.length {
+            true -> 2u8,
+            false -> {
+                let cur: u64 = slots[slot];
+                match cur == SCHEMA_EMPTY_SLOT {
+                    true -> {
+                        slots[slot] = app_idx;
+                        0u8
+                    },
+                    false ->
+                        match cur < apps.length && apps[cur].abi_key_hash == key {
+                            true -> 1u8,
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 == slots.length {
+                                    true -> 0u64,
+                                    false -> slot + 1u64
+                                };
+                                probe(apps, slots, app_idx, key, next_slot, steps + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Indexed O(M + A) upgrade of `schema_validate_calling_applications_slice` over
+// arbitrary/prime caller-owned `method_slots` and `abi_slots` tables. Clears
+// dirty scratch on entry and preserves exact status-code precedence.
+public machine schema_validate_calling_applications_indexed(
+    method_requirements: @[u32],
+    calling_applications: @[ServiceCallingApplication],
+    method_slots: @mutable [u64],
+    abi_slots: @mutable [u64]
+) -> u8 {
+    transition calling_applications.length == 0u64 {
+        true -> SCHEMA_OK,
+        false -> {
+            transition method_requirements.length <= method_slots.length && calling_applications.length <= abi_slots.length {
+                false -> SCHEMA_ERR_CAPACITY,
+                true -> {
+                    clear_slots_ss(method_slots, 0u64);
+                    clear_slots_ss(abi_slots, 0u64);
+                    transition !build_method_index_ss(method_requirements, method_slots, 0u64) {
+                        true -> SCHEMA_ERR_CAPACITY,
+                        false -> {
+                            let res: u8 = check_loop(method_requirements, @method_slots[..], calling_applications, abi_slots, 0u64);
+                            res
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_loop(
+        methods: @[u32],
+        m_slots: @[u64],
+        apps: @[ServiceCallingApplication],
+        a_slots: @mutable [u64],
+        i: u64
+    ) -> u8
+        requires i <= apps.length
+        terminates by apps.length - i
+    {
+        transition i < apps.length {
+            false -> SCHEMA_OK,
+            true -> {
+                let app: ServiceCallingApplication = apps[i];
+                let req_known: bool = method_index_contains_ss(methods, m_slots, app.requirement);
+                let ins_st: u8 = insert_abi_unique_ss(apps, a_slots, i);
+                transition ins_st == 2u8 {
+                    true -> SCHEMA_ERR_CAPACITY,
+                    false -> {
+                        let dup_abi: bool = ins_st == 1u8;
+                        match !req_known || dup_abi {
+                            true -> SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ,
+                            false ->
+                                match app.abi_requirement != app.requirement {
+                                    true -> SCHEMA_ERR_ABI_IDENTITY_MISMATCH,
+                                    false -> {
+                                        let empty_ev: bool = app.plan.report_fingerprint == 0u64 || |acc|::digest32_is_zero(@app.plan.commitment[..])
+                                            || |acc|::digest32_is_zero(@app.plan.promise[..]);
+                                        match empty_ev {
+                                            true -> SCHEMA_ERR_EMPTY_PLAN_EVIDENCE,
+                                            false -> check_loop(methods, m_slots, apps, a_slots, i + 1u64)
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Indexed O(L + R) upgrade of `schema_calling_matches_slice` over an arbitrary/prime
+// caller-owned `right_slots` multi-map table. Clears dirty scratch on entry and
+// preserves exact agreement semantics even when `right_apps` contains duplicate
+// `abi_key_hash` entries.
+public machine schema_calling_matches_indexed(
+    left_apps: @[ServiceCallingApplication],
+    left_req: u32,
+    right_apps: @[ServiceCallingApplication],
+    right_req: u32,
+    agreement: u8,
+    right_slots: @mutable [u64]
+) -> bool {
+    transition left_apps.length == 0u64 && right_apps.length == 0u64 {
+        true -> true,
+        false -> {
+            let l_count: u64 = count_for_req(left_apps, left_req, 0u64, 0u64);
+            let r_count: u64 = count_for_req(right_apps, right_req, 0u64, 0u64);
+            transition l_count != r_count {
+                true -> false,
+                false -> {
+                    transition l_count == 0u64 {
+                        true -> true,
+                        false -> {
+                            transition r_count > right_slots.length {
+                                true -> false,
+                                false -> {
+                                    clear_slots_ss(right_slots, 0u64);
+                                    transition !index_right(right_apps, right_req, right_slots, 0u64) {
+                                        true -> false,
+                                        false -> {
+                                            let ok: bool = all_left_match(left_apps, left_req, right_apps, @right_slots[..], agreement, 0u64);
+                                            ok
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_for_req(
+        apps: @[ServiceCallingApplication],
+        req: u32,
+        i: u64,
+        acc_n: u64
+    ) -> u64
+        requires i <= apps.length && acc_n <= i
+        terminates by apps.length - i
+    {
+        transition i < apps.length {
+            true ->
+                match apps[i].requirement == req {
+                    true -> count_for_req(apps, req, i + 1u64, acc_n + 1u64),
+                    false -> count_for_req(apps, req, i + 1u64, acc_n)
+                },
+            false -> acc_n
+        }
+    }
+
+    machine insert_right_multi(
+        right: @[ServiceCallingApplication],
+        slots: @mutable [u64],
+        j: u64
+    ) -> bool
+        requires j < right.length
+    {
+        transition slots.length == 0u64 {
+            true -> false,
+            false -> {
+                let start: u64 = hash_u64_ss(right[j].abi_key_hash) % slots.length;
+                probe_ins(slots, j, start, 0u64)
+            }
+        }
+
+        machine probe_ins(
+            slots: @mutable [u64],
+            j: u64,
+            slot: u64,
+            steps: u64
+        ) -> bool
+            requires slots.length > 0u64 && slot < slots.length && steps <= slots.length
+            terminates by slots.length - steps
+        {
+            transition steps == slots.length {
+                true -> false,
+                false ->
+                    match slots[slot] == SCHEMA_EMPTY_SLOT {
+                        true -> {
+                            slots[slot] = j;
+                            true
+                        },
+                        false -> {
+                            let next_slot: u64 = match slot + 1u64 == slots.length {
+                                true -> 0u64,
+                                false -> slot + 1u64
+                            };
+                            probe_ins(slots, j, next_slot, steps + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+
+    machine index_right(
+        right: @[ServiceCallingApplication],
+        right_req: u32,
+        slots: @mutable [u64],
+        j: u64
+    ) -> bool
+        requires j <= right.length
+        terminates by right.length - j
+    {
+        transition j == right.length {
+            true -> true,
+            false ->
+                match right[j].requirement == right_req {
+                    false -> index_right(right, right_req, slots, j + 1u64),
+                    true ->
+                        match insert_right_multi(right, slots, j) {
+                            false -> false,
+                            true -> index_right(right, right_req, slots, j + 1u64)
+                        }
+                }
+        }
+    }
+
+    machine find_matching_right_indexed(
+        right: @[ServiceCallingApplication],
+        slots: @[u64],
+        target: ServiceCallingApplication,
+        agreement: u8
+    ) -> bool {
+        transition slots.length == 0u64 {
+            true -> false,
+            false -> {
+                let start: u64 = hash_u64_ss(target.abi_key_hash) % slots.length;
+                probe_find(right, slots, target, agreement, start, 0u64)
+            }
+        }
+
+        machine probe_find(
+            right: @[ServiceCallingApplication],
+            slots: @[u64],
+            target: ServiceCallingApplication,
+            agreement: u8,
+            slot: u64,
+            steps: u64
+        ) -> bool
+            requires slots.length > 0u64 && slot < slots.length && steps <= slots.length
+            terminates by slots.length - steps
+        {
+            transition steps == slots.length {
+                true -> false,
+                false -> {
+                    let cur: u64 = slots[slot];
+                    match cur == SCHEMA_EMPTY_SLOT {
+                        true -> false,
+                        false ->
+                            match cur < right.length {
+                                false -> false,
+                                true -> {
+                                    let cand: ServiceCallingApplication = right[cur];
+                                    match cand.abi_key_hash == target.abi_key_hash && calling_plan_agrees(@target.plan, @cand.plan, agreement) {
+                                        true -> true,
+                                        false -> {
+                                            let next_slot: u64 = match slot + 1u64 == slots.length {
+                                                true -> 0u64,
+                                                false -> slot + 1u64
+                                            };
+                                            probe_find(right, slots, target, agreement, next_slot, steps + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine all_left_match(
+        left: @[ServiceCallingApplication],
+        left_req: u32,
+        right: @[ServiceCallingApplication],
+        r_slots: @[u64],
+        agreement: u8,
+        i: u64
+    ) -> bool
+        requires i <= left.length
+        terminates by left.length - i
+    {
+        transition i < left.length {
+            false -> true,
+            true -> {
+                let app: ServiceCallingApplication = left[i];
+                match app.requirement == left_req {
+                    false -> all_left_match(left, left_req, right, r_slots, agreement, i + 1u64),
+                    true ->
+                        match find_matching_right_indexed(right, r_slots, app, agreement) {
+                            true -> all_left_match(left, left_req, right, r_slots, agreement, i + 1u64),
+                            false -> false
+                        }
+                }
+            }
+        }
+    }
+}
+
 public machine provider_plan_encoder_init(
     enc: @mutable |dde|::DomainDigestEncoder
 ) {
@@ -312,51 +792,84 @@ public machine service_schema_encoder_init(
     |dde|::dde_byte(enc, 0u8);
 }
 
-public machine encode_provider_binding_summary(
+// Unbounded slice-backed provider binding summary encoder lifting the 64-byte
+// `MAX_TEXT_LEN` cap on `text_a`.
+public machine encode_provider_binding_summary_slices(
     enc: @mutable |dde|::DomainDigestEncoder,
-    binding: @ProviderBindingSummary
+    kind: u8,
+    number_or_slot: i64,
+    text_a: @[u8],
+    has_package: bool,
+    package_digest: @[u8],
+    receipt_digest: @[u8],
+    selector_digest: @[u8]
 ) -> bool {
-    let valid_kind: bool = binding.kind == BIND_IMPORT || binding.kind == BIND_SYSCALL || binding.kind == BIND_INTRINSIC || binding.kind == BIND_CHECKED_ADAPTER
-        || binding.kind == BIND_FUNCTION_FIELD;
-    let needs_text_a: bool = binding.kind != BIND_SYSCALL;
-    let text_ok: bool = !needs_text_a || binding.text_a_len <= |acc|::MAX_TEXT_LEN;
-    match valid_kind && text_ok {
+    let valid_kind: bool = kind == BIND_IMPORT || kind == BIND_SYSCALL || kind == BIND_INTRINSIC || kind == BIND_CHECKED_ADAPTER || kind == BIND_FUNCTION_FIELD;
+    let digests_ok: bool = package_digest.length == 32u64 && receipt_digest.length == 32u64 && selector_digest.length == 32u64;
+    match valid_kind && digests_ok {
         false -> false,
         true -> {
-            |dde|::dde_byte(enc, binding.kind);
-            match binding.kind == BIND_SYSCALL {
-                true -> |dde|::dde_i64(enc, binding.number_or_slot),
+            |dde|::dde_byte(enc, kind);
+            match kind == BIND_SYSCALL {
+                true -> |dde|::dde_i64(enc, number_or_slot),
                 _ ->
-                    match binding.kind == BIND_INTRINSIC {
-                        true -> |dde|::dde_bytes(enc, @binding.text_a[0u64..binding.text_a_len]),
+                    match kind == BIND_INTRINSIC {
+                        true -> |dde|::dde_bytes(enc, text_a),
                         _ ->
-                            match binding.kind == BIND_CHECKED_ADAPTER {
+                            match kind == BIND_CHECKED_ADAPTER {
                                 true -> {
-                                    |dde|::dde_bytes(enc, @binding.text_a[0u64..binding.text_a_len]);
-                                    match binding.has_package {
+                                    |dde|::dde_bytes(enc, text_a);
+                                    match has_package {
                                         true -> {
                                             |dde|::dde_byte(enc, 1u8);
-                                            |dde|::dde_raw(enc, @binding.package_digest[..]);
+                                            |dde|::dde_raw(enc, package_digest);
                                         },
                                         _ -> |dde|::dde_byte(enc, 0u8)
                                     };
                                 },
                                 _ ->
-                                    match binding.kind == BIND_FUNCTION_FIELD {
+                                    match kind == BIND_FUNCTION_FIELD {
                                         true -> {
-                                            |dde|::dde_bytes(enc, @binding.text_a[0u64..binding.text_a_len]);
-                                            |dde|::dde_bytes(enc, @binding.selector_digest[..]);
-                                            |dde|::dde_bytes(enc, @binding.receipt_digest[..]);
+                                            |dde|::dde_bytes(enc, text_a);
+                                            |dde|::dde_bytes(enc, selector_digest);
+                                            |dde|::dde_bytes(enc, receipt_digest);
                                         },
                                         _ -> {
-                                            |dde|::dde_bytes(enc, @binding.text_a[0u64..binding.text_a_len]);
-                                            |dde|::dde_bytes(enc, @binding.receipt_digest[..]);
+                                            |dde|::dde_bytes(enc, text_a);
+                                            |dde|::dde_bytes(enc, receipt_digest);
                                         }
                                     }
                             }
                     }
             };
             true
+        }
+    }
+}
+
+public machine encode_provider_binding_summary(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    binding: @ProviderBindingSummary
+) -> bool {
+    let needs_text_a: bool = binding.kind != BIND_SYSCALL;
+    let text_ok: bool = !needs_text_a || binding.text_a_len <= |acc|::MAX_TEXT_LEN;
+    match text_ok {
+        false -> false,
+        true -> {
+            let text_len: u64 = match binding.text_a_len <= |acc|::MAX_TEXT_LEN {
+                true -> binding.text_a_len,
+                false -> 0u64
+            };
+            encode_provider_binding_summary_slices(
+                enc,
+                binding.kind,
+                binding.number_or_slot,
+                @binding.text_a[0u64..text_len],
+                binding.has_package,
+                @binding.package_digest[..],
+                @binding.receipt_digest[..],
+                @binding.selector_digest[..]
+            )
         }
     }
 }
