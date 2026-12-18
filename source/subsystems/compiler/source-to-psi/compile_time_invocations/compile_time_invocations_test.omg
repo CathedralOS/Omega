@@ -3503,3 +3503,594 @@ public machine test_fixed_layout_reflection_and_plans_with_scratch_exceeds_legac
         }
     }
 }
+
+public machine test_constants_orchestration_with_scratch_exceeds_legacy_caps()
+    satisfies CompileTimeInvocationsTests::run
+    crashes? Trap
+{
+    // 72 carrier nodes (> 64 legacy cap) and 72 extent expr nodes (> 64 legacy cap).
+    mutable carrier_nodes: [|const_args_pkg|::CarrierNode; 72];
+    fill_72_carrier_chain(0u64, @mutable carrier_nodes[0u64..72u64]);
+    let no_field_refs: [u64; 0] = [];
+    let no_subs: [|const_args_pkg|::CarrierSubRow; 0] = [];
+    let pending_arg: |const_args_pkg|::PendingArgInfo = |const_args_pkg|::PendingArgInfo {
+        argument_id: 10u64,
+        type_ref_valid: true,
+        is_unevaluated: true,
+        is_const_expr_literal: false,
+        has_materialization_source: false,
+        is_closed_argument: true,
+        is_pending_range_endpoint: false,
+        has_existing_recipe: false
+    };
+    let known_args: [u64; 0] = [];
+
+    mutable extent_exprs: [|const_args_pkg|::ExtentExprNode; 72];
+    fill_72_extent_chain(0u64, @mutable extent_exprs[0u64..72u64]);
+
+    // 20 owner decls (> 16 legacy holder_buffer), 20 targets (> 16 legacy MAX_TARGETS) across 2 boundaries (40 reqs).
+    mutable owner_decls: [|const_args_pkg|::OwnerDeclRow; 20];
+    fill_20_owner_decls(0u64, @mutable owner_decls[0u64..20u64]);
+
+    let prov_id_a: |const_prov_pkg|::ProviderIdentity = |const_prov_pkg|::provider_identity(10u64, 20u64, 30u64, 40u64);
+    let prov_id_b: |const_prov_pkg|::ProviderIdentity = |const_prov_pkg|::provider_identity(11u64, 21u64, 31u64, 41u64);
+    mutable provider_reqs: [|const_prov_pkg|::TargetRequirementRow; 40];
+    fill_40_provider_reqs(0u64, prov_id_a, prov_id_b, @mutable provider_reqs[0u64..40u64]);
+
+    // 20 init decls (> 16 legacy retained_symbols/value_inputs/init_jobs/target_assignments) and 20 receipts (> 16).
+    mutable init_decls: [|const_init_pkg|::ConstDeclRow; 20];
+    fill_20_init_decls(0u64, @mutable init_decls[0u64..20u64]);
+    let existing_machines: [u64; 0] = [];
+    let layout_scopes: [|const_init_pkg|::LayoutScopeRow; 1] = [|const_init_pkg|::LayoutScopeRow { target_id: 0u64, facts_hash: 500u64, has_entries_or_providers: true, reached_const_mask: 1048575u64 }];
+    let matching_outcomes: [|const_init_pkg|::DeploymentOutcomeRow; 2] = [
+        |const_init_pkg|::DeploymentOutcomeRow { has_encoding: true, encoding_hash: 777u64 },
+        |const_init_pkg|::DeploymentOutcomeRow { has_encoding: true, encoding_hash: 777u64 }
+    ];
+    let ok_init_check: |constants_stage|::ConstantInitializerCheck = |constants_stage|::ConstantInitializerCheck {
+        int_spec: |schema_input_pkg|::IntSpec { is_signed: false, width_bits: 8u8 },
+        evaluated_value: 255i64,
+        observes_target: false,
+        scalar_result: true,
+        has_evaluate_application: false
+    };
+
+    mutable receipt_decls: [|const_val_pkg|::ConstantDeclRow; 20];
+    mutable valid_receipts: [|const_val_pkg|::EvaluationReceiptRow; 20];
+    fill_20_receipts(0u64, @mutable receipt_decls[0u64..20u64], @mutable valid_receipts[0u64..20u64]);
+
+    // 12 provider overrides (> 8 legacy override_used) and 20 initial reached symbols (> 16 legacy working_symbols).
+    mutable sym_owners: [|const_val_pkg|::SymbolOwnerRow; 20];
+    mutable conformances: [|const_val_pkg|::ConformanceRealizationRow; 12];
+    mutable coords: [|const_val_pkg|::SymbolKey; 12];
+    mutable overrides: [|const_val_pkg|::ProviderSelectionRow; 12];
+    mutable initial_reached: [|const_val_pkg|::SymbolKey; 20];
+    fill_12_overrides_and_20_reached(
+        0u64,
+        @mutable sym_owners[0u64..20u64],
+        @mutable conformances[0u64..12u64],
+        @mutable coords[0u64..12u64],
+        @mutable overrides[0u64..12u64],
+        @mutable initial_reached[0u64..20u64]
+    );
+    let no_edges: [|const_val_pkg|::MachineRefEdge; 0] = [];
+    let no_defaults: [|const_val_pkg|::ProviderSelectionRow; 0] = [];
+
+    mutable walk_stack: [u64; 72];
+    mutable walk_visited: [u8; 72];
+    mutable holder_buffer: [u32; 20];
+    mutable provider_boundaries_scratch: [u64; 40];
+    mutable provider_choices_scratch: [|const_prov_pkg|::TargetBoundaryChoice; 40];
+    mutable resolved_selections: [|const_prov_pkg|::ProviderSelectionRow; 8];
+    mutable supplied_selections: [|const_prov_pkg|::ProviderSelectionRow; 8];
+    mutable retained_symbols: [u64; 20];
+    mutable target_assignments: [|const_init_pkg|::ConstantTargetAssignment; 20];
+    mutable value_inputs: [|const_init_pkg|::ValueInputsRow; 20];
+    mutable init_jobs: [|const_init_pkg|::InitJobRow; 20];
+    mutable wanted_symbols: [|const_val_pkg|::SymbolKey; 20];
+    mutable receipt_slots: [|const_val_pkg|::ReceiptSlot; 20];
+    mutable override_used: [bool; 12];
+    mutable default_used: [bool; 4];
+    mutable working_symbols: [|const_val_pkg|::SymbolKey; 64];
+    mutable reached_symbols: [|const_val_pkg|::SymbolKey; 64];
+    mutable visited_symbols: [|const_val_pkg|::SymbolKey; 64];
+    mutable call_symbols: [|const_val_pkg|::SymbolKey; 64];
+
+    // Pre-dirty override_used to verify the orchestrator clears reused scratch slices.
+    override_used[0u64] = true;
+    override_used[11u64] = true;
+
+    let ok_wide: |constants_stage|::ConstantsPipelineOutcome = |entry|::orchestrate_constants_pipeline_with_scratch(
+        @carrier_nodes[..],
+        @no_field_refs[..],
+        @no_subs[..],
+        0u64,
+        true,
+        pending_arg,
+        @known_args[..],
+        false,
+        0u32,
+        0u32,
+        @extent_exprs[..],
+        0u64,
+        @owner_decls[..],
+        20u64,
+        @provider_reqs[..],
+        true,
+        0u64,
+        @init_decls[..],
+        @existing_machines[..],
+        @layout_scopes[..],
+        @matching_outcomes[..],
+        ok_init_check,
+        42u64,
+        @receipt_decls[..],
+        @valid_receipts[..],
+        @sym_owners[..],
+        @conformances[..],
+        @no_edges[..],
+        @coords[..],
+        @overrides[..],
+        @no_defaults[..],
+        @initial_reached[..],
+        @mutable walk_stack[..],
+        @mutable walk_visited[..],
+        @mutable holder_buffer[..],
+        @mutable provider_boundaries_scratch[..],
+        @mutable provider_choices_scratch[..],
+        @mutable resolved_selections[..],
+        @mutable supplied_selections[..],
+        @mutable retained_symbols[..],
+        @mutable target_assignments[..],
+        @mutable value_inputs[..],
+        @mutable init_jobs[..],
+        @mutable wanted_symbols[..],
+        @mutable receipt_slots[..],
+        @mutable override_used[..],
+        @mutable default_used[..],
+        @mutable working_symbols[..],
+        @mutable reached_symbols[..],
+        @mutable visited_symbols[..],
+        @mutable call_symbols[..]
+    );
+    require_ok(|ref|::refusal_is_ok(ok_wide.refusal));
+    require_ok(ok_wide.extent_status == |const_args_pkg|::EXTENT_OK_DEFAULT_U64);
+    require_ok(ok_wide.found_owner && ok_wide.holder_count == 20u64);
+    require_ok(ok_wide.resolved_provider_count == 2u64);
+    require_ok(ok_wide.retained_entry_count == 20u64 && ok_wide.deployment_assignment_count == 20u64 && ok_wide.demanded_job_count == 20u64);
+    require_ok(ok_wide.reached_override_count == 12u64 && ok_wide.reached_default_count == 0u64);
+
+    // Negative twin 1: undersized walk_stack (71 < 72) fails closed.
+    let small_walk: |constants_stage|::ConstantsPipelineOutcome = |entry|::orchestrate_constants_pipeline_with_scratch(
+        @carrier_nodes[..],
+        @no_field_refs[..],
+        @no_subs[..],
+        0u64,
+        true,
+        pending_arg,
+        @known_args[..],
+        false,
+        0u32,
+        0u32,
+        @extent_exprs[..],
+        0u64,
+        @owner_decls[..],
+        20u64,
+        @provider_reqs[..],
+        true,
+        0u64,
+        @init_decls[..],
+        @existing_machines[..],
+        @layout_scopes[..],
+        @matching_outcomes[..],
+        ok_init_check,
+        42u64,
+        @receipt_decls[..],
+        @valid_receipts[..],
+        @sym_owners[..],
+        @conformances[..],
+        @no_edges[..],
+        @coords[..],
+        @overrides[..],
+        @no_defaults[..],
+        @initial_reached[..],
+        @mutable walk_stack[0u64..71u64],
+        @mutable walk_visited[..],
+        @mutable holder_buffer[..],
+        @mutable provider_boundaries_scratch[..],
+        @mutable provider_choices_scratch[..],
+        @mutable resolved_selections[..],
+        @mutable supplied_selections[..],
+        @mutable retained_symbols[..],
+        @mutable target_assignments[..],
+        @mutable value_inputs[..],
+        @mutable init_jobs[..],
+        @mutable wanted_symbols[..],
+        @mutable receipt_slots[..],
+        @mutable override_used[..],
+        @mutable default_used[..],
+        @mutable working_symbols[..],
+        @mutable reached_symbols[..],
+        @mutable visited_symbols[..],
+        @mutable call_symbols[..]
+    );
+    require_ok(small_walk.refusal.code == |ref|::CTI_ERR_CONST_CARRIER_UNSUPPORTED);
+
+    // Negative twin 2: undersized holder_buffer (19 < 20) fails closed.
+    let small_holders: |constants_stage|::ConstantsPipelineOutcome = |entry|::orchestrate_constants_pipeline_with_scratch(
+        @carrier_nodes[..],
+        @no_field_refs[..],
+        @no_subs[..],
+        0u64,
+        true,
+        pending_arg,
+        @known_args[..],
+        false,
+        0u32,
+        0u32,
+        @extent_exprs[..],
+        0u64,
+        @owner_decls[..],
+        20u64,
+        @provider_reqs[..],
+        true,
+        0u64,
+        @init_decls[..],
+        @existing_machines[..],
+        @layout_scopes[..],
+        @matching_outcomes[..],
+        ok_init_check,
+        42u64,
+        @receipt_decls[..],
+        @valid_receipts[..],
+        @sym_owners[..],
+        @conformances[..],
+        @no_edges[..],
+        @coords[..],
+        @overrides[..],
+        @no_defaults[..],
+        @initial_reached[..],
+        @mutable walk_stack[..],
+        @mutable walk_visited[..],
+        @mutable holder_buffer[0u64..19u64],
+        @mutable provider_boundaries_scratch[..],
+        @mutable provider_choices_scratch[..],
+        @mutable resolved_selections[..],
+        @mutable supplied_selections[..],
+        @mutable retained_symbols[..],
+        @mutable target_assignments[..],
+        @mutable value_inputs[..],
+        @mutable init_jobs[..],
+        @mutable wanted_symbols[..],
+        @mutable receipt_slots[..],
+        @mutable override_used[..],
+        @mutable default_used[..],
+        @mutable working_symbols[..],
+        @mutable reached_symbols[..],
+        @mutable visited_symbols[..],
+        @mutable call_symbols[..]
+    );
+    require_ok(small_holders.refusal.code == |ref|::CTI_ERR_CONST_ARGUMENT_UNADMITTED);
+
+    // Negative twin 3: undersized override_used (11 < 12) fails closed.
+    let small_overrides: |constants_stage|::ConstantsPipelineOutcome = |entry|::orchestrate_constants_pipeline_with_scratch(
+        @carrier_nodes[..],
+        @no_field_refs[..],
+        @no_subs[..],
+        0u64,
+        true,
+        pending_arg,
+        @known_args[..],
+        false,
+        0u32,
+        0u32,
+        @extent_exprs[..],
+        0u64,
+        @owner_decls[..],
+        20u64,
+        @provider_reqs[..],
+        true,
+        0u64,
+        @init_decls[..],
+        @existing_machines[..],
+        @layout_scopes[..],
+        @matching_outcomes[..],
+        ok_init_check,
+        42u64,
+        @receipt_decls[..],
+        @valid_receipts[..],
+        @sym_owners[..],
+        @conformances[..],
+        @no_edges[..],
+        @coords[..],
+        @overrides[..],
+        @no_defaults[..],
+        @initial_reached[..],
+        @mutable walk_stack[..],
+        @mutable walk_visited[..],
+        @mutable holder_buffer[..],
+        @mutable provider_boundaries_scratch[..],
+        @mutable provider_choices_scratch[..],
+        @mutable resolved_selections[..],
+        @mutable supplied_selections[..],
+        @mutable retained_symbols[..],
+        @mutable target_assignments[..],
+        @mutable value_inputs[..],
+        @mutable init_jobs[..],
+        @mutable wanted_symbols[..],
+        @mutable receipt_slots[..],
+        @mutable override_used[0u64..11u64],
+        @mutable default_used[..],
+        @mutable working_symbols[..],
+        @mutable reached_symbols[..],
+        @mutable visited_symbols[..],
+        @mutable call_symbols[..]
+    );
+    require_ok(small_overrides.refusal.code == |ref|::CTI_ERR_CONST_PROVIDER_FILTER_FAILED);
+
+    machine fill_72_carrier_chain(
+        node_index: u64,
+        dest_nodes: @mutable [|const_args_pkg|::CarrierNode]
+    )
+        reaches none
+        requires dest_nodes.length == 72u64
+        requires node_index <= 72u64
+        terminates by 72u64 - node_index
+    {
+        match node_index < 72u64 {
+            false -> {},
+            true -> {
+                match node_index < 71u64 {
+                    true -> {
+                        dest_nodes[node_index] = |const_args_pkg|::CarrierNode {
+                            kind: |const_args_pkg|::CARRIER_FIXED_ARRAY,
+                            has_domains: false,
+                            domains_closed: true,
+                            symbol: 0u32,
+                            is_builtin_int: false,
+                            is_builtin_bool: false,
+                            is_canonical_supported: false,
+                            is_closed_data: false,
+                            has_requires_facts: false,
+                            has_closed_array_len: true,
+                            element_index: node_index + 1u64,
+                            field_start: 0u64,
+                            field_end: 0u64
+                        };
+                    },
+                    false -> {
+                        dest_nodes[node_index] = |const_args_pkg|::CarrierNode {
+                            kind: |const_args_pkg|::CARRIER_NAMED,
+                            has_domains: false,
+                            domains_closed: true,
+                            symbol: 1u32,
+                            is_builtin_int: true,
+                            is_builtin_bool: false,
+                            is_canonical_supported: true,
+                            is_closed_data: false,
+                            has_requires_facts: false,
+                            has_closed_array_len: false,
+                            element_index: 0u64,
+                            field_start: 0u64,
+                            field_end: 0u64
+                        };
+                    }
+                };
+                fill_72_carrier_chain(node_index + 1u64, dest_nodes)
+            }
+        }
+    }
+
+    machine fill_72_extent_chain(
+        node_index: u64,
+        dest_exprs: @mutable [|const_args_pkg|::ExtentExprNode]
+    )
+        reaches none
+        requires dest_exprs.length == 72u64
+        requires node_index <= 72u64
+        terminates by 72u64 - node_index
+    {
+        match node_index < 72u64 {
+            false -> {},
+            true -> {
+                match node_index < 71u64 {
+                    true -> {
+                        dest_exprs[node_index] = |const_args_pkg|::ExtentExprNode {
+                            kind: |const_args_pkg|::EXTENT_BINARY,
+                            left_child: node_index + 1u64,
+                            right_child: 71u64,
+                            has_landing: false,
+                            carrier_symbol: 0u32,
+                            carrier_domain: 0u32
+                        };
+                    },
+                    false -> {
+                        dest_exprs[node_index] = |const_args_pkg|::ExtentExprNode {
+                            kind: |const_args_pkg|::EXTENT_INTEGER,
+                            left_child: 0u64,
+                            right_child: 0u64,
+                            has_landing: false,
+                            carrier_symbol: 0u32,
+                            carrier_domain: 0u32
+                        };
+                    }
+                };
+                fill_72_extent_chain(node_index + 1u64, dest_exprs)
+            }
+        }
+    }
+
+    machine fill_20_owner_decls(
+        owner_index: u64,
+        dest_owners: @mutable [|const_args_pkg|::OwnerDeclRow]
+    )
+        reaches none
+        requires dest_owners.length == 20u64
+        requires owner_index <= 20u64
+        terminates by 20u64 - owner_index
+    {
+        match owner_index < 20u64 {
+            false -> {},
+            true -> {
+                dest_owners[owner_index] = |const_args_pkg|::OwnerDeclRow {
+                    is_valid: true,
+                    refusal_decl: (10u64 + owner_index) as u32,
+                    is_demanded: true
+                };
+                fill_20_owner_decls(owner_index + 1u64, dest_owners)
+            }
+        }
+    }
+
+    machine fill_40_provider_reqs(
+        target_index: u64,
+        prov_a: |const_prov_pkg|::ProviderIdentity,
+        prov_b: |const_prov_pkg|::ProviderIdentity,
+        dest_reqs: @mutable [|const_prov_pkg|::TargetRequirementRow]
+    )
+        reaches none
+        requires dest_reqs.length == 40u64
+        requires target_index <= 20u64
+        terminates by 20u64 - target_index
+    {
+        match target_index < 20u64 {
+            false -> {},
+            true -> {
+                let pair_base: u64 = target_index * 2u64;
+                dest_reqs[pair_base] = |const_prov_pkg|::target_requirement_checked(target_index, 1u64, |const_prov_pkg|::COMP_MODE_CHECKED, 100u64, prov_a);
+                dest_reqs[pair_base + 1u64] = |const_prov_pkg|::target_requirement_checked(
+                    target_index,
+                    2u64,
+                    |const_prov_pkg|::COMP_MODE_CHECKED,
+                    101u64,
+                    prov_b
+                );
+                fill_40_provider_reqs(target_index + 1u64, prov_a, prov_b, dest_reqs)
+            }
+        }
+    }
+
+    machine fill_20_init_decls(
+        decl_index: u64,
+        dest_decls: @mutable [|const_init_pkg|::ConstDeclRow]
+    )
+        reaches none
+        requires dest_decls.length == 20u64
+        requires decl_index <= 20u64
+        terminates by 20u64 - decl_index
+    {
+        match decl_index < 20u64 {
+            false -> {},
+            true -> {
+                dest_decls[decl_index] = |const_init_pkg|::ConstDeclRow {
+                    handle_id: decl_index + 1u64,
+                    symbol_key: 10u64 + decl_index,
+                    has_evaluated_value: false,
+                    has_evaluation_entry: true,
+                    evaluation_entry_valid: true,
+                    evaluation_entry_symbol: 100u64 + decl_index,
+                    pending_target_observation: false,
+                    selected: true
+                };
+                fill_20_init_decls(decl_index + 1u64, dest_decls)
+            }
+        }
+    }
+
+    machine fill_20_receipts(
+        receipt_index: u64,
+        dest_decls: @mutable [|const_val_pkg|::ConstantDeclRow],
+        dest_receipts: @mutable [|const_val_pkg|::EvaluationReceiptRow]
+    )
+        reaches none
+        requires dest_decls.length == 20u64
+        requires dest_receipts.length == 20u64
+        requires receipt_index <= 20u64
+        terminates by 20u64 - receipt_index
+    {
+        match receipt_index < 20u64 {
+            false -> {},
+            true -> {
+                let const_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key((10u64 + receipt_index) as u32, 1u64);
+                let entry_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key((100u64 + receipt_index) as u32, 1u64);
+                dest_decls[receipt_index] = |const_val_pkg|::ConstantDeclRow {
+                    symbol: const_sym,
+                    is_valid_symbol: true,
+                    has_eval_entry: true,
+                    eval_entry_valid: true,
+                    eval_entry_symbol: entry_sym,
+                    has_eval_expr: true,
+                    has_evaluated_value: true,
+                    evaluated_encoding_hash: 777u64,
+                    materialization_matches: true
+                };
+                dest_receipts[receipt_index] = |const_val_pkg|::EvaluationReceiptRow {
+                    requester: const_sym,
+                    machine: entry_sym,
+                    machine_generated_from_wanted: true,
+                    has_constant_input: true,
+                    source_owner_id: 42u64,
+                    has_target: false,
+                    target_id: 0u64,
+                    decoded_encoding_hash: 777u64
+                };
+                fill_20_receipts(receipt_index + 1u64, dest_decls, dest_receipts)
+            }
+        }
+    }
+
+    machine fill_12_overrides_and_20_reached(
+        symbol_index: u64,
+        dest_owners: @mutable [|const_val_pkg|::SymbolOwnerRow],
+        dest_conformances: @mutable [|const_val_pkg|::ConformanceRealizationRow],
+        dest_coords: @mutable [|const_val_pkg|::SymbolKey],
+        dest_overrides: @mutable [|const_val_pkg|::ProviderSelectionRow],
+        dest_reached: @mutable [|const_val_pkg|::SymbolKey]
+    )
+        reaches none
+        requires dest_owners.length == 20u64
+        requires dest_conformances.length == 12u64
+        requires dest_coords.length == 12u64
+        requires dest_overrides.length == 12u64
+        requires dest_reached.length == 20u64
+        requires symbol_index <= 20u64
+        terminates by 20u64 - symbol_index
+    {
+        match symbol_index < 20u64 {
+            false -> {},
+            true -> {
+                let req_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key((200u64 + symbol_index) as u32, 1u64);
+                let trait_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key((300u64 + symbol_index) as u32, 1u64);
+                dest_reached[symbol_index] = req_sym;
+                dest_owners[symbol_index] = |const_val_pkg|::SymbolOwnerRow {
+                    symbol: req_sym,
+                    has_parent: true,
+                    parent: trait_sym,
+                    has_closed_req: false,
+                    req_template: |const_val_pkg|::zero_sym(),
+                    req_declaring_trait: |const_val_pkg|::zero_sym()
+                };
+                match symbol_index < 12u64 {
+                    true -> {
+                        let provider_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key((400u64 + symbol_index) as u32, 1u64);
+                        let real_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key((500u64 + symbol_index) as u32, 1u64);
+                        dest_coords[symbol_index] = trait_sym;
+                        dest_conformances[symbol_index] = |const_val_pkg|::ConformanceRealizationRow {
+                            conformance_symbol: provider_sym,
+                            realization_machine: real_sym
+                        };
+                        dest_overrides[symbol_index] = |const_val_pkg|::ProviderSelectionRow {
+                            subject_kind: |const_val_pkg|::SUBJECT_BOUNDARY_TRAIT,
+                            coord_start: symbol_index,
+                            coord_len: 1u64,
+                            provider_symbol: provider_sym,
+                            head_symbol: provider_sym,
+                            has_provider: true
+                        };
+                    },
+                    false -> {}
+                };
+                fill_12_overrides_and_20_reached(symbol_index + 1u64, dest_owners, dest_conformances, dest_coords, dest_overrides, dest_reached)
+            }
+        }
+    }
+}
