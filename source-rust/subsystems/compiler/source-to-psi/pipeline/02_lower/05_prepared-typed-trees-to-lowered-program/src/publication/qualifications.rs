@@ -1319,13 +1319,6 @@ impl Qualifications {
                         establishment_routes: None,
                         access_policy: None,
                     });
-                    self.domain_sources.push(DomainSource {
-                        application: DomainInstance {
-                            declaration: symbols::SymbolHandle::invalid(),
-                            identity: semantic_vocabulary::SemanticDomainId(0),
-                        },
-                        label: format!("`{identity}`"),
-                    });
                     self.policies.push((carrier, policy, id));
                     id
                 }
@@ -1440,5 +1433,84 @@ impl Qualifications {
             });
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::{Policy, Qualification};
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+
+    fn empty_qualifications() -> Qualifications {
+        Qualifications::declare(
+            MachineId::new(1).expect("machine id"),
+            None,
+            TerminalIdentityTable::default(),
+            StructuralDomains::default(),
+            &[],
+        )
+        .expect("empty qualifications")
+    }
+
+    #[test]
+    fn multiple_scalar_policies_keep_domain_sources_aligned() {
+        let machine = MachineId::new(1).expect("machine id");
+        let mut qualifications = empty_qualifications();
+        let u32_carrier = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let u64_carrier = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let first = qualifications
+            .scalar(
+                machine,
+                u32_carrier,
+                Qualification::of_policy(Policy::Wrapping),
+            )
+            .expect("first scalar policy should register cleanly");
+        let second = qualifications
+            .scalar(
+                machine,
+                u64_carrier,
+                Qualification::of_policy(Policy::Wrapping),
+            )
+            .expect("second scalar policy carrier must not desync domain_sources");
+        let third = qualifications
+            .scalar(
+                machine,
+                u32_carrier,
+                Qualification::of_policy(Policy::Saturating),
+            )
+            .expect("distinct policy on same carrier must stay aligned");
+        let cached = qualifications
+            .scalar(
+                machine,
+                u64_carrier,
+                Qualification::of_policy(Policy::Wrapping),
+            )
+            .expect("repeated scalar policy lookup should reuse existing set");
+
+        assert_ne!(first, second);
+        assert_ne!(first, third);
+        assert_eq!(second, cached);
+        assert_eq!(qualifications.domain_sources.len(), 3);
+    }
+
+    #[test]
+    fn scalar_policy_on_noninteger_carrier_refuses_as_foreign_identity() {
+        let machine = MachineId::new(1).expect("machine id");
+        let mut qualifications = empty_qualifications();
+
+        let refusal = qualifications
+            .scalar(
+                machine,
+                ScalarType::Boolean,
+                Qualification::of_policy(Policy::Wrapping),
+            )
+            .expect_err("noninteger carrier with arithmetic policy must fail closed");
+
+        assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
     }
 }
