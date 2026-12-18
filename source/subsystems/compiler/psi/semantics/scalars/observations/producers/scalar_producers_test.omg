@@ -384,3 +384,172 @@ public machine test_wired_all_scalar_producers_entrypoints()
     let no_pool: [u32; 0] = [];
     expect(!|entry|::scalar_producers_unchanged_scalar_identity(1u32, @no_rows[..], 0u64, @no_pool[..]).found);
 }
+
+machine fill_dirty_scalar_scratch(
+    visit_marks: @mutable [u8],
+    done_identities: @mutable [u64],
+    slot_cursor: u64
+)
+    requires slot_cursor <= visit_marks.length
+    requires visit_marks.length <= done_identities.length
+    terminates by visit_marks.length - slot_cursor
+{
+    transition slot_cursor == visit_marks.length {
+        true -> {},
+        false -> {
+            visit_marks[slot_cursor] = 2u8;
+            done_identities[slot_cursor] = 9999u64;
+            fill_dirty_scalar_scratch(visit_marks, done_identities, slot_cursor + 1u64)
+        }
+    }
+}
+
+machine build_deep_scalar_origin_chain(
+    rows: @mutable [|us|::ScalarOriginRow],
+    pool: @mutable [u32],
+    node_cursor: u64,
+    current_value_id: u32,
+    chain_len: u64,
+    known_identity: u64
+)
+    requires chain_len >= 2u64 && chain_len <= 1000u64
+    requires node_cursor <= chain_len
+    requires current_value_id <= 10000u32
+    requires chain_len <= rows.length
+    requires chain_len - 1u64 <= pool.length
+    terminates by chain_len - node_cursor
+{
+    transition node_cursor == chain_len {
+        true -> {},
+        false -> {
+            let next_value_id: u32 = current_value_id + 1u32;
+            match node_cursor + 1u64 == chain_len {
+                true -> {
+                    rows[node_cursor] = |us|::ScalarOriginRow {
+                        value_id: current_value_id,
+                        kind: |us|::ORIGIN_KNOWN,
+                        identity: known_identity,
+                        incoming_start: 0u64,
+                        incoming_len: 0u64
+                    };
+                },
+                false -> {
+                    rows[node_cursor] = |us|::ScalarOriginRow {
+                        value_id: current_value_id,
+                        kind: |us|::ORIGIN_INCOMING,
+                        identity: 0u64,
+                        incoming_start: node_cursor,
+                        incoming_len: 1u64
+                    };
+                    pool[node_cursor] = next_value_id;
+                }
+            };
+            transition next_value_id <= 10000u32 {
+                true -> build_deep_scalar_origin_chain(rows, pool, node_cursor + 1u64, next_value_id, chain_len, known_identity),
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine unchanged_scalar_unbounded_scratch_test()
+    satisfies PsiSemanticsScalarProducersTests::run
+    crashes? Trap
+{
+    // 100-node chain + 1 diamond join node exceeds both legacy 32-frame stack and 64-entry memo caps.
+    mutable rows: [|us|::ScalarOriginRow; 102];
+    mutable pool: [u32; 102];
+    build_deep_scalar_origin_chain(@mutable rows[..], @mutable pool[..], 0u64, 1u32, 100u64, 777u64);
+    // Node 100 (value_id 101): known conflicting identity 888
+    rows[100u64] = |us|::ScalarOriginRow {
+        value_id: 101u32,
+        kind: |us|::ORIGIN_KNOWN,
+        identity: 888u64,
+        incoming_start: 0u64,
+        incoming_len: 0u64
+    };
+    // Node 101 (value_id 102): diamond joining value 1 (depth-100 chain) and value 50 (midpoint of chain)
+    rows[101u64] = |us|::ScalarOriginRow {
+        value_id: 102u32,
+        kind: |us|::ORIGIN_INCOMING,
+        identity: 0u64,
+        incoming_start: 99u64,
+        incoming_len: 2u64
+    };
+    pool[99u64] = 1u32;
+    pool[100u64] = 50u32;
+
+    mutable frames: [|us|::DfsFrame; 110];
+    mutable visit_marks: [u8; 102];
+    mutable done_identities: [u64; 102];
+    fill_dirty_scalar_scratch(@mutable visit_marks[..], @mutable done_identities[..], 0u64);
+
+    // Diamond over 100-deep chain resolves to 777 despite dirty prefilled scratch.
+    let ok_res: |us|::UnchangedIdentityResult = |entry|::scalar_producers_unchanged_scalar_identity_with_scratch(
+        102u32,
+        @rows[..],
+        102u64,
+        @pool[..],
+        @mutable frames[..],
+        @mutable visit_marks[..],
+        @mutable done_identities[..]
+    );
+    expect(ok_res.found && ok_res.identity == 777u64);
+
+    // Undersized scratch fails closed (`found == false`).
+    mutable small_frames: [|us|::DfsFrame; 32];
+    mutable small_marks: [u8; 64];
+    mutable small_ids: [u64; 64];
+    expect(!|entry|::scalar_producers_unchanged_scalar_identity_with_scratch(
+        102u32,
+        @rows[..],
+        102u64,
+        @pool[..],
+        @mutable small_frames[..],
+        @mutable visit_marks[..],
+        @mutable done_identities[..]
+    ).found);
+    expect(!|entry|::scalar_producers_unchanged_scalar_identity_with_scratch(
+        102u32,
+        @rows[..],
+        102u64,
+        @pool[..],
+        @mutable frames[..],
+        @mutable small_marks[..],
+        @mutable done_identities[..]
+    ).found);
+    expect(!|entry|::scalar_producers_unchanged_scalar_identity_with_scratch(
+        102u32,
+        @rows[..],
+        102u64,
+        @pool[..],
+        @mutable frames[..],
+        @mutable visit_marks[..],
+        @mutable small_ids[..]
+    ).found);
+
+    // Pointing the second diamond arm to conflicting identity 101 (888 != 777) rejects cleanly.
+    pool[100u64] = 101u32;
+    expect(!|entry|::scalar_producers_unchanged_scalar_identity_with_scratch(
+        102u32,
+        @rows[..],
+        102u64,
+        @pool[..],
+        @mutable frames[..],
+        @mutable visit_marks[..],
+        @mutable done_identities[..]
+    ).found);
+
+    // Deep cycle at depth 90 (node 90 -> node 10) is detected in O(1) via active mark.
+    pool[100u64] = 50u32;
+    pool[89u64] = 10u32;
+    expect(!|entry|::scalar_producers_unchanged_scalar_identity_with_scratch(
+        102u32,
+        @rows[..],
+        102u64,
+        @pool[..],
+        @mutable frames[..],
+        @mutable visit_marks[..],
+        @mutable done_identities[..]
+    ).found);
+}

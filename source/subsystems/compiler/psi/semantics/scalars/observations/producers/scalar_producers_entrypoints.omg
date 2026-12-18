@@ -28,3 +28,17 @@ public machine scalar_producers_unchanged_scalar_identity(
 {
     |us|::unchanged_scalar_identity(root_value_id, rows, rows_len, incoming_pool)
 }
+
+public machine scalar_producers_unchanged_scalar_identity_with_scratch(
+    root_value_id: u32,
+    rows: @[|us|::ScalarOriginRow],
+    rows_len: u64,
+    incoming_pool: @[u32],
+    frames: @mutable [|us|::DfsFrame],
+    visit_marks: @mutable [u8],
+    done_identities: @mutable [u64]
+) -> |us|::UnchangedIdentityResult
+    requires rows_len <= rows.length
+{
+    |us|::unchanged_scalar_identity_with_scratch(root_value_id, rows, rows_len, incoming_pool, frames, visit_marks, done_identities)
+}

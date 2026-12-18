@@ -17,149 +17,119 @@ public data UnchangedIdentityResult [copy] {
     identity: u64;
 }
 
-data DfsFrame [copy] {
+public const MAX_UNBOUNDED_SCALAR_FRAMES: u64 = 65536u64;
+public const MAX_UNBOUNDED_SCALAR_EDGES: u64 = 1000000u64;
+public const MAX_UNBOUNDED_SCALAR_PUSHES: u64 = 1000000u64;
+
+const SCALAR_MARK_UNVISITED: u8 = 0u8;
+const SCALAR_MARK_ACTIVE: u8 = 1u8;
+const SCALAR_MARK_DONE_FOUND: u8 = 2u8;
+
+public data DfsFrame [copy] {
     value_id: u32;
+    row_position: u64;
     next_idx: u64;
     end_idx: u64;
     has_first: bool;
     first_id: u64;
 }
 
-data DoneEntry [copy] {
-    value_id: u32;
-    found: bool;
-    identity: u64;
+machine clear_scalar_visit_marks(
+    visit_marks: @mutable [u8],
+    mark_cursor: u64,
+    rows_len: u64
+)
+    requires mark_cursor <= rows_len
+    requires rows_len <= visit_marks.length
+    terminates by rows_len - mark_cursor
+{
+    transition mark_cursor == rows_len {
+        true -> {},
+        false -> {
+            visit_marks[mark_cursor] = SCALAR_MARK_UNVISITED;
+            clear_scalar_visit_marks(visit_marks, mark_cursor + 1u64, rows_len)
+        }
+    }
 }
 
 machine find_origin_step(
     rows: @[ScalarOriginRow],
-    idx: u64,
-    len: u64,
+    row_cursor: u64,
+    rows_len: u64,
     value_id: u32
 ) -> u64
-    requires idx <= len
-    requires len <= rows.length
-    terminates by len - idx
+    requires row_cursor <= rows_len
+    requires rows_len <= rows.length
+    terminates by rows_len - row_cursor
 {
-    transition idx == len {
-        true -> len,
+    transition row_cursor == rows_len {
+        true -> rows_len,
         false -> {
-            transition rows[idx].value_id == value_id {
-                true -> idx,
-                false -> find_origin_step(rows, idx + 1u64, len, value_id)
+            transition rows[row_cursor].value_id == value_id {
+                true -> row_cursor,
+                false -> find_origin_step(rows, row_cursor + 1u64, rows_len, value_id)
             }
-        }
-    }
-}
-
-machine find_done_step(
-    done: @[DoneEntry],
-    idx: u64,
-    len: u64,
-    value_id: u32
-) -> u64
-    requires idx <= len
-    requires len <= done.length
-    terminates by len - idx
-{
-    transition idx == len {
-        true -> len,
-        false -> {
-            transition done[idx].value_id == value_id {
-                true -> idx,
-                false -> find_done_step(done, idx + 1u64, len, value_id)
-            }
-        }
-    }
-}
-
-machine stack_contains_step(
-    frames: @[DfsFrame],
-    idx: u64,
-    sp: u64,
-    value_id: u32
-) -> bool
-    requires idx <= sp
-    requires sp <= frames.length
-    terminates by sp - idx
-{
-    transition idx == sp {
-        true -> false,
-        false -> {
-            transition frames[idx].value_id == value_id {
-                true -> true,
-                false -> stack_contains_step(frames, idx + 1u64, sp, value_id)
-            }
-        }
-    }
-}
-
-machine record_done(
-    done: @mutable [DoneEntry],
-    done_len: u64,
-    value_id: u32,
-    found: bool,
-    identity: u64
-) -> u64
-    requires done_len <= done.length
-    ensures result <= done.length
-{
-    transition done_len < done.length {
-        false -> done_len,
-        true -> {
-            done[done_len] = DoneEntry { value_id: value_id, found: found, identity: identity };
-            done_len + 1u64
         }
     }
 }
 
 // Tail-recursive explicit-stack DFS matching `unchanged_scalar_identity`.
-// Returns immediately when `sp == 0` with `child_found`/`child_id`.
+// Returns immediately on any failure (missing, cycle, mismatch, or capacity limit)
+// because all incoming edges must agree on one shared scalar identity.
 machine dfs_loop(
     rows: @[ScalarOriginRow],
     rows_len: u64,
     incoming_pool: @[u32],
     frames: @mutable [DfsFrame],
-    sp: u64,
-    done: @mutable [DoneEntry],
-    done_len: u64,
-    ret_phase: u64,
-    child_found: bool,
+    stack_depth: u64,
+    visit_marks: @mutable [u8],
+    done_identities: @mutable [u64],
+    return_phase: u64,
     child_id: u64,
-    rem_edges: u64,
-    rem_unpushed: u64
+    remaining_edges: u64,
+    remaining_pushes: u64
 ) -> UnchangedIdentityResult
     requires rows_len <= rows.length
-    requires sp <= frames.length && sp <= 32u64
-    requires done_len <= done.length
-    requires ret_phase <= 1u64
-    requires rem_edges <= 16000u64
-    requires rem_unpushed <= 4096u64
-    terminates by 65537u64 * rem_unpushed + 4u64 * rem_edges + 2u64 * sp + ret_phase
+    requires rows_len <= visit_marks.length
+    requires rows_len <= done_identities.length
+    requires stack_depth <= frames.length && stack_depth <= MAX_UNBOUNDED_SCALAR_FRAMES
+    requires return_phase <= 1u64
+    requires remaining_edges <= MAX_UNBOUNDED_SCALAR_EDGES
+    requires remaining_pushes <= MAX_UNBOUNDED_SCALAR_PUSHES
+    terminates by 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase
 {
-    transition sp == 0u64 {
-        true -> UnchangedIdentityResult { found: child_found, identity: child_id },
+    transition stack_depth == 0u64 {
+        true -> UnchangedIdentityResult { found: true, identity: child_id },
         false -> {
-            let top_idx: u64 = sp - 1u64;
-            let top: DfsFrame = frames[top_idx];
-            transition ret_phase == 1u64 {
+            let top_index: u64 = stack_depth - 1u64;
+            let top: DfsFrame = frames[top_index];
+            transition return_phase == 1u64 {
                 true -> {
-                    // Fold the child's result into `top`.
-                    let ok: bool = child_found && (!top.has_first || top.first_id == child_id);
-                    transition !ok {
-                        true -> {
-                            let next_done: u64 = record_done(done, done_len, top.value_id, false, 0u64);
-                            dfs_loop(rows, rows_len, incoming_pool, frames, top_idx, done, next_done, 1u64, false, 0u64, rem_edges, rem_unpushed)
-                        },
+                    // Fold the child's agreed identity into `top`.
+                    transition top.has_first && top.first_id != child_id {
+                        true -> UnchangedIdentityResult { found: false, identity: 0u64 },
                         false -> {
-                            frames[top_idx] = DfsFrame {
+                            frames[top_index] = DfsFrame {
                                 value_id: top.value_id,
+                                row_position: top.row_position,
                                 next_idx: top.next_idx,
                                 end_idx: top.end_idx,
                                 has_first: true,
                                 first_id: child_id
                             };
-                            dfs_loop(rows, rows_len, incoming_pool, frames, sp, done, done_len, 0u64, false, 0u64, rem_edges, rem_unpushed)
+                            dfs_loop(
+                                rows,
+                                rows_len,
+                                incoming_pool,
+                                frames,
+                                stack_depth,
+                                visit_marks,
+                                done_identities,
+                                0u64,
+                                0u64,
+                                remaining_edges,
+                                remaining_pushes
+                            )
                         }
                     }
                 },
@@ -167,163 +137,129 @@ machine dfs_loop(
                     // Advance to the next incoming child of `top`, or complete `top`.
                     transition top.next_idx >= top.end_idx {
                         true -> {
-                            let done_found: bool = top.has_first;
-                            let done_id: u64 = top.first_id;
-                            let next_done: u64 = record_done(done, done_len, top.value_id, done_found, done_id);
-                            dfs_loop(rows, rows_len, incoming_pool, frames, top_idx, done, next_done, 1u64, done_found, done_id, rem_edges, rem_unpushed)
+                            transition !top.has_first {
+                                true -> UnchangedIdentityResult { found: false, identity: 0u64 },
+                                false -> {
+                                    let done_id: u64 = top.first_id;
+                                    match top.row_position < rows_len {
+                                        true -> {
+                                            done_identities[top.row_position] = done_id;
+                                            visit_marks[top.row_position] = SCALAR_MARK_DONE_FOUND;
+                                        },
+                                        false -> {}
+                                    };
+                                    dfs_loop(
+                                        rows,
+                                        rows_len,
+                                        incoming_pool,
+                                        frames,
+                                        top_index,
+                                        visit_marks,
+                                        done_identities,
+                                        1u64,
+                                        done_id,
+                                        remaining_edges,
+                                        remaining_pushes
+                                    )
+                                }
+                            }
                         },
                         false -> {
-                            transition top.next_idx < incoming_pool.length {
-                                false -> {
-                                    let next_done: u64 = record_done(done, done_len, top.value_id, false, 0u64);
-                                    dfs_loop(rows, rows_len, incoming_pool, frames, top_idx, done, next_done, 1u64, false, 0u64, rem_edges, rem_unpushed)
-                                },
+                            transition top.next_idx < incoming_pool.length && remaining_edges > 0u64 {
+                                false -> UnchangedIdentityResult { found: false, identity: 0u64 },
                                 true -> {
-                                    transition rem_edges == 0u64 {
-                                        true -> UnchangedIdentityResult { found: false, identity: 0u64 },
-                                        false -> {
-                                            let next_edges: u64 = rem_edges - 1u64;
-                                            let next_val: u32 = incoming_pool[top.next_idx];
-                                            frames[top_idx] = DfsFrame {
-                                                value_id: top.value_id,
-                                                next_idx: top.next_idx + 1u64,
-                                                end_idx: top.end_idx,
-                                                has_first: top.has_first,
-                                                first_id: top.first_id
-                                            };
-                                            let mpos: u64 = find_done_step(done, 0u64, done_len, next_val);
-                                            transition mpos < done_len {
-                                                true -> {
-                                                    let m: DoneEntry = done[mpos];
-                                                    dfs_loop(
-                                                        rows,
-                                                        rows_len,
-                                                        incoming_pool,
-                                                        frames,
-                                                        sp,
-                                                        done,
-                                                        done_len,
-                                                        1u64,
-                                                        m.found,
-                                                        m.identity,
-                                                        next_edges,
-                                                        rem_unpushed
-                                                    )
-                                                },
+                                    let next_edges: u64 = remaining_edges - 1u64;
+                                    let next_value_id: u32 = incoming_pool[top.next_idx];
+                                    frames[top_index] = DfsFrame {
+                                        value_id: top.value_id,
+                                        row_position: top.row_position,
+                                        next_idx: top.next_idx + 1u64,
+                                        end_idx: top.end_idx,
+                                        has_first: top.has_first,
+                                        first_id: top.first_id
+                                    };
+                                    let child_position: u64 = find_origin_step(rows, 0u64, rows_len, next_value_id);
+                                    transition child_position < rows_len {
+                                        false -> UnchangedIdentityResult { found: false, identity: 0u64 },
+                                        true -> {
+                                            let child_mark: u8 = visit_marks[child_position];
+                                            transition child_mark == SCALAR_MARK_ACTIVE {
+                                                true -> UnchangedIdentityResult { found: false, identity: 0u64 },
                                                 false -> {
-                                                    transition stack_contains_step(frames, 0u64, sp, next_val) {
+                                                    transition child_mark == SCALAR_MARK_DONE_FOUND {
                                                         true ->
                                                             dfs_loop(
                                                                 rows,
                                                                 rows_len,
                                                                 incoming_pool,
                                                                 frames,
-                                                                sp,
-                                                                done,
-                                                                done_len,
+                                                                stack_depth,
+                                                                visit_marks,
+                                                                done_identities,
                                                                 1u64,
-                                                                false,
-                                                                0u64,
+                                                                done_identities[child_position],
                                                                 next_edges,
-                                                                rem_unpushed
+                                                                remaining_pushes
                                                             ),
                                                         false -> {
-                                                            let opos: u64 = find_origin_step(rows, 0u64, rows_len, next_val);
-                                                            transition opos < rows_len {
-                                                                false -> {
-                                                                    let next_done: u64 = record_done(done, done_len, next_val, false, 0u64);
+                                                            let child_row: ScalarOriginRow = rows[child_position];
+                                                            transition child_row.kind == ORIGIN_KNOWN {
+                                                                true -> {
+                                                                    done_identities[child_position] = child_row.identity;
+                                                                    visit_marks[child_position] = SCALAR_MARK_DONE_FOUND;
                                                                     dfs_loop(
                                                                         rows,
                                                                         rows_len,
                                                                         incoming_pool,
                                                                         frames,
-                                                                        sp,
-                                                                        done,
-                                                                        next_done,
+                                                                        stack_depth,
+                                                                        visit_marks,
+                                                                        done_identities,
                                                                         1u64,
-                                                                        false,
-                                                                        0u64,
+                                                                        child_row.identity,
                                                                         next_edges,
-                                                                        rem_unpushed
+                                                                        remaining_pushes
                                                                     )
                                                                 },
-                                                                true -> {
-                                                                    let row: ScalarOriginRow = rows[opos];
-                                                                    transition row.kind == ORIGIN_KNOWN {
+                                                                false -> {
+                                                                    transition child_row.kind == ORIGIN_INCOMING && child_row.incoming_len > 0u64 {
+                                                                        false -> UnchangedIdentityResult { found: false, identity: 0u64 },
                                                                         true -> {
-                                                                            let next_done: u64 = record_done(done, done_len, next_val, true, row.identity);
-                                                                            dfs_loop(
-                                                                                rows,
-                                                                                rows_len,
-                                                                                incoming_pool,
-                                                                                frames,
-                                                                                sp,
-                                                                                done,
-                                                                                next_done,
-                                                                                1u64,
-                                                                                true,
-                                                                                row.identity,
-                                                                                next_edges,
-                                                                                rem_unpushed
-                                                                            )
-                                                                        },
-                                                                        false -> {
-                                                                            transition row.kind == ORIGIN_INCOMING && row.incoming_len > 0u64 {
-                                                                                false -> {
-                                                                                    let next_done: u64 = record_done(done, done_len, next_val, false, 0u64);
-                                                                                    dfs_loop(
-                                                                                        rows,
-                                                                                        rows_len,
-                                                                                        incoming_pool,
-                                                                                        frames,
-                                                                                        sp,
-                                                                                        done,
-                                                                                        next_done,
-                                                                                        1u64,
-                                                                                        false,
-                                                                                        0u64,
-                                                                                        next_edges,
-                                                                                        rem_unpushed
-                                                                                    )
-                                                                                },
+                                                                            let child_start: u64 = child_row.incoming_start;
+                                                                            let child_len: u64 = child_row.incoming_len;
+                                                                            transition stack_depth < frames.length && stack_depth < MAX_UNBOUNDED_SCALAR_FRAMES
+                                                                                    && remaining_pushes > 0u64 && child_start <= incoming_pool.length
+                                                                                    && child_len <= incoming_pool.length - child_start && child_len <= MAX_UNBOUNDED_SCALAR_EDGES - next_edges {
+                                                                                false -> UnchangedIdentityResult { found: false, identity: 0u64 },
                                                                                 true -> {
-                                                                                    let n_start: u64 = row.incoming_start;
-                                                                                    let n_len: u64 = row.incoming_len;
-                                                                                    transition sp < frames.length && sp < 32u64 && rem_unpushed > 0u64
-                                                                                            && n_start <= incoming_pool.length && n_len <= incoming_pool.length - n_start
-                                                                                            && n_len <= 16000u64 - next_edges {
+                                                                                    let pushed_edges: u64 = next_edges + child_len;
+                                                                                    let next_pushes: u64 = remaining_pushes - 1u64;
+                                                                                    let next_depth: u64 = stack_depth + 1u64;
+                                                                                    visit_marks[child_position] = SCALAR_MARK_ACTIVE;
+                                                                                    frames[stack_depth] = DfsFrame {
+                                                                                        value_id: next_value_id,
+                                                                                        row_position: child_position,
+                                                                                        next_idx: child_start,
+                                                                                        end_idx: child_start + child_len,
+                                                                                        has_first: false,
+                                                                                        first_id: 0u64
+                                                                                    };
+                                                                                    transition pushed_edges <= MAX_UNBOUNDED_SCALAR_EDGES && 4294967296u64 * next_pushes + 4u64 * pushed_edges + 2u64 * next_depth + 0u64 < 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase {
                                                                                         false -> UnchangedIdentityResult { found: false, identity: 0u64 },
-                                                                                        true -> {
-                                                                                            let pushed_edges: u64 = next_edges + n_len;
-                                                                                            let next_unpushed: u64 = rem_unpushed - 1u64;
-                                                                                            let next_sp: u64 = sp + 1u64;
-                                                                                            frames[sp] = DfsFrame {
-                                                                                                value_id: next_val,
-                                                                                                next_idx: n_start,
-                                                                                                end_idx: n_start + n_len,
-                                                                                                has_first: false,
-                                                                                                first_id: 0u64
-                                                                                            };
-                                                                                            transition 65537u64 * next_unpushed + 4u64 * pushed_edges + 2u64 * next_sp + 0u64 < 65537u64 * rem_unpushed + 4u64 * rem_edges + 2u64 * sp + ret_phase {
-                                                                                                false ->
-                                                                                                    UnchangedIdentityResult { found: false, identity: 0u64 },
-                                                                                                true ->
-                                                                                                    dfs_loop(
-                                                                                                        rows,
-                                                                                                        rows_len,
-                                                                                                        incoming_pool,
-                                                                                                        frames,
-                                                                                                        next_sp,
-                                                                                                        done,
-                                                                                                        done_len,
-                                                                                                        0u64,
-                                                                                                        false,
-                                                                                                        0u64,
-                                                                                                        pushed_edges,
-                                                                                                        next_unpushed
-                                                                                                    )
-                                                                                            }
-                                                                                        }
+                                                                                        true ->
+                                                                                            dfs_loop(
+                                                                                                rows,
+                                                                                                rows_len,
+                                                                                                incoming_pool,
+                                                                                                frames,
+                                                                                                next_depth,
+                                                                                                visit_marks,
+                                                                                                done_identities,
+                                                                                                0u64,
+                                                                                                0u64,
+                                                                                                pushed_edges,
+                                                                                                next_pushes
+                                                                                            )
                                                                                     }
                                                                                 }
                                                                             }
@@ -350,19 +286,19 @@ machine dfs_loop(
 machine has_duplicate_origin_inner(
     rows: @[ScalarOriginRow],
     target_id: u32,
-    idx: u64,
-    len: u64
+    row_cursor: u64,
+    rows_len: u64
 ) -> bool
-    requires idx <= len
-    requires len <= rows.length
-    terminates by len - idx
+    requires row_cursor <= rows_len
+    requires rows_len <= rows.length
+    terminates by rows_len - row_cursor
 {
-    transition idx == len {
+    transition row_cursor == rows_len {
         true -> false,
         false -> {
-            transition rows[idx].value_id == target_id {
+            transition rows[row_cursor].value_id == target_id {
                 true -> true,
-                false -> has_duplicate_origin_inner(rows, target_id, idx + 1u64, len)
+                false -> has_duplicate_origin_inner(rows, target_id, row_cursor + 1u64, rows_len)
             }
         }
     }
@@ -370,19 +306,75 @@ machine has_duplicate_origin_inner(
 
 machine has_duplicate_origin_rows(
     rows: @[ScalarOriginRow],
-    idx: u64,
-    len: u64
+    row_cursor: u64,
+    rows_len: u64
 ) -> bool
-    requires idx <= len
-    requires len <= rows.length
-    terminates by len - idx
+    requires row_cursor <= rows_len
+    requires rows_len <= rows.length
+    terminates by rows_len - row_cursor
 {
-    transition idx == len {
+    transition row_cursor == rows_len {
         true -> false,
         false -> {
-            transition has_duplicate_origin_inner(rows, rows[idx].value_id, idx + 1u64, len) {
+            transition has_duplicate_origin_inner(rows, rows[row_cursor].value_id, row_cursor + 1u64, rows_len) {
                 true -> true,
-                false -> has_duplicate_origin_rows(rows, idx + 1u64, len)
+                false -> has_duplicate_origin_rows(rows, row_cursor + 1u64, rows_len)
+            }
+        }
+    }
+}
+
+// Mirrors `unchanged_scalar_identity(value, origin)` using caller-owned scratch
+// slices for the DFS stack, 3-color visit marks, and memoized identities.
+// Clears `visit_marks[0..rows_len]` on entry for safe dirty-buffer reuse.
+public machine unchanged_scalar_identity_with_scratch(
+    root_value_id: u32,
+    rows: @[ScalarOriginRow],
+    rows_len: u64,
+    incoming_pool: @[u32],
+    frames: @mutable [DfsFrame],
+    visit_marks: @mutable [u8],
+    done_identities: @mutable [u64]
+) -> UnchangedIdentityResult
+    requires rows_len <= rows.length
+{
+    transition has_duplicate_origin_rows(rows, 0u64, rows_len) {
+        true -> UnchangedIdentityResult { found: false, identity: 0u64 },
+        false -> {
+            let root_position: u64 = find_origin_step(rows, 0u64, rows_len, root_value_id);
+            transition root_position < rows_len {
+                false -> UnchangedIdentityResult { found: false, identity: 0u64 },
+                true -> {
+                    let root_row: ScalarOriginRow = rows[root_position];
+                    transition root_row.kind == ORIGIN_KNOWN {
+                        true -> UnchangedIdentityResult { found: true, identity: root_row.identity },
+                        false -> {
+                            let root_start: u64 = root_row.incoming_start;
+                            let root_len: u64 = root_row.incoming_len;
+                            transition root_row.kind == ORIGIN_INCOMING && root_len > 0u64 && root_start <= incoming_pool.length && root_len <= incoming_pool.length - root_start
+                                    && root_len <= MAX_UNBOUNDED_SCALAR_EDGES && frames.length > 0u64 && visit_marks.length >= rows_len && done_identities.length >= rows_len {
+                                false -> UnchangedIdentityResult { found: false, identity: 0u64 },
+                                true -> {
+                                    clear_scalar_visit_marks(visit_marks, 0u64, rows_len);
+                                    visit_marks[root_position] = SCALAR_MARK_ACTIVE;
+                                    frames[0u64] = DfsFrame {
+                                        value_id: root_value_id,
+                                        row_position: root_position,
+                                        next_idx: root_start,
+                                        end_idx: root_start + root_len,
+                                        has_first: false,
+                                        first_id: 0u64
+                                    };
+                                    let push_budget: u64 = match rows_len <= MAX_UNBOUNDED_SCALAR_PUSHES {
+                                        true -> rows_len,
+                                        false -> MAX_UNBOUNDED_SCALAR_PUSHES
+                                    };
+                                    dfs_loop(rows, rows_len, incoming_pool, frames, 1u64, visit_marks, done_identities, 0u64, 0u64, root_len, push_budget)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -398,43 +390,16 @@ public machine unchanged_scalar_identity(
 ) -> UnchangedIdentityResult
     requires rows_len <= rows.length
 {
-    transition has_duplicate_origin_rows(rows, 0u64, rows_len) {
-        true -> UnchangedIdentityResult { found: false, identity: 0u64 },
-        false -> {
-            let opos: u64 = find_origin_step(rows, 0u64, rows_len, root_value_id);
-            transition opos < rows_len {
-                false -> UnchangedIdentityResult { found: false, identity: 0u64 },
-                true -> {
-                    let root: ScalarOriginRow = rows[opos];
-                    transition root.kind == ORIGIN_KNOWN {
-                        true -> UnchangedIdentityResult { found: true, identity: root.identity },
-                        false -> {
-                            let r_start: u64 = root.incoming_start;
-                            let r_len: u64 = root.incoming_len;
-                            transition root.kind == ORIGIN_INCOMING && r_len > 0u64 && r_start <= incoming_pool.length && r_len <= incoming_pool.length - r_start
-                                    && r_len <= 16000u64 {
-                                false -> UnchangedIdentityResult { found: false, identity: 0u64 },
-                                true -> {
-                                    mutable frames: [DfsFrame; 32];
-                                    mutable done: [DoneEntry; 64];
-                                    frames[0u64] = DfsFrame {
-                                        value_id: root_value_id,
-                                        next_idx: r_start,
-                                        end_idx: r_start + r_len,
-                                        has_first: false,
-                                        first_id: 0u64
-                                    };
-                                    let cap: u64 = match rows_len <= 4096u64 {
-                                        true -> rows_len,
-                                        false -> 4096u64
-                                    };
-                                    dfs_loop(rows, rows_len, incoming_pool, @mutable frames[..], 1u64, @mutable done[..], 0u64, 0u64, false, 0u64, r_len, cap)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    mutable frames: [DfsFrame; 32];
+    mutable visit_marks: [u8; 64];
+    mutable done_identities: [u64; 64];
+    unchanged_scalar_identity_with_scratch(
+        root_value_id,
+        rows,
+        rows_len,
+        incoming_pool,
+        @mutable frames[..],
+        @mutable visit_marks[..],
+        @mutable done_identities[..]
+    )
 }
