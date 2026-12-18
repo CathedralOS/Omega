@@ -19,19 +19,8 @@ public data PlacesResultsTestBufs {
 }
 
 public trait PlacesResultsTests {
-    machine run(
-        bufs: @mutable PlacesResultsTestBufs
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data PlacesResultsTestFn = machine(bufs: @mutable PlacesResultsTestBufs) crashes? Trap;
-
-public machine with_places_results_bufs<const Test: PlacesResultsTestFn>()
-    crashes? Trap
-{
-    mutable bufs: PlacesResultsTestBufs;
-    Test(@mutable bufs);
 }
 
 machine assert_check(
@@ -48,12 +37,11 @@ machine assert_check(
     }
 }
 
-public machine test_scalar_integer_width_framing(
-    bufs: @mutable PlacesResultsTestBufs
-)
+public machine test_scalar_integer_width_framing()
     satisfies PlacesResultsTests::run
     crashes? Trap
 {
+    mutable bufs: PlacesResultsTestBufs;
     // Rust emits the address width before the following scalar tag.
     let bytes: @[u8] = "\x02\x03\x40\x00\x01";
     mutable reader: |w|::WireReader = |w|::reader_new();
@@ -66,12 +54,11 @@ public machine test_scalar_integer_width_framing(
     assert_check(writer.offset == 4 && bufs.wire_buf[0] == 2 && bufs.wire_buf[1] == 3 && bufs.wire_buf[2] == 64 && bufs.wire_buf[3] == 0);
 }
 
-public machine test_integer_width_boundaries(
-    bufs: @mutable PlacesResultsTestBufs
-)
+public machine test_integer_width_boundaries()
     satisfies PlacesResultsTests::run
     crashes? Trap
 {
+    mutable bufs: PlacesResultsTestBufs;
     let bytes: @[u8] = "\x02\x01\x01\x00\x02\x02\x00\x10\x02\x03\x80\x00\x02\x04\x02\x05";
     mutable reader: |w|::WireReader = |w|::reader_new();
     mutable writer: |w|::WireWriter = |w|::writer_new();
@@ -99,12 +86,11 @@ public machine test_integer_width_boundaries(
     }
 }
 
-public machine test_integer_width_refusals(
-    bufs: @mutable PlacesResultsTestBufs
-)
+public machine test_integer_width_refusals()
     satisfies PlacesResultsTests::run
     crashes? Trap
 {
+    mutable bufs: PlacesResultsTestBufs;
     reject("\x02\x03\x40", |err|::CODEC_ERR_UNEXPECTED_END);
     reject("\x02\x06", |err|::CODEC_ERR_INVALID_TAG);
     reject("\x02\x01\x00\x00", |err|::CODEC_ERR_MALFORMED_PROPOSITION);
@@ -133,12 +119,11 @@ public machine test_integer_width_refusals(
     }
 }
 
-public machine test_integer_type_wire_roundtrip_and_refusals(
-    bufs: @mutable PlacesResultsTestBufs
-)
+public machine test_integer_type_wire_roundtrip_and_refusals()
     satisfies PlacesResultsTests::run
     crashes? Trap
 {
+    mutable bufs: PlacesResultsTestBufs;
     mutable writer: |w|::WireWriter = |w|::writer_new();
     let i8_ty: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire {
         tag: |pl|::SCALAR_INTEGER,
@@ -246,12 +231,11 @@ public machine test_integer_type_wire_roundtrip_and_refusals(
     assert_check(bad_w.offset == 0u64 && tiny[0u64] == 0xAAu8);
 }
 
-public machine test_structural_place_kind_round_trip_and_invalid_tag(
-    bufs: @mutable PlacesResultsTestBufs
-)
+public machine test_structural_place_kind_round_trip_and_invalid_tag()
     satisfies PlacesResultsTests::run
     crashes? Trap
 {
+    mutable bufs: PlacesResultsTestBufs;
     mutable writer: |w|::WireWriter = |w|::writer_new();
     let p_block: |pl|::StructuralPlaceWire = |pl|::StructuralPlaceWire {
         tag: |pl|::PLACE_BLOCK_PARAMETER,
@@ -312,12 +296,11 @@ public machine test_structural_place_kind_round_trip_and_invalid_tag(
     assert_check(d_bad.status == |err|::CODEC_ERR_INVALID_TAG);
 }
 
-public machine test_paths_admissibility_and_refusals(
-    bufs: @mutable PlacesResultsTestBufs
-)
+public machine test_paths_admissibility_and_refusals()
     satisfies PlacesResultsTests::run
     crashes? Trap
 {
+    mutable bufs: PlacesResultsTestBufs;
     let zero_scalar: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     let u64_scalar: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire {
         tag: |pl|::SCALAR_INTEGER,
@@ -384,12 +367,11 @@ public machine test_paths_admissibility_and_refusals(
     assert_check(retired.status == |err|::CODEC_ERR_INVALID_TAG);
 }
 
-public machine test_results_and_dispatch_round_trip(
-    bufs: @mutable PlacesResultsTestBufs
-)
+public machine test_results_and_dispatch_round_trip()
     satisfies PlacesResultsTests::run
     crashes? Trap
 {
+    mutable bufs: PlacesResultsTestBufs;
     let zero_scalar: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
 
     // 1. Structural CallResult with 2 qualifications and 1 projected qualification (containing AllElements).

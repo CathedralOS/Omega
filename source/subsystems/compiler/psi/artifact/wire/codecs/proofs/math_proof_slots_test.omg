@@ -15,19 +15,8 @@ public data MathProofSlotsTestBufs {
 }
 
 public trait MathProofSlotsTests {
-    machine run(
-        bufs: @mutable MathProofSlotsTestBufs
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data MathProofSlotsTestFn = machine(bufs: @mutable MathProofSlotsTestBufs) crashes? Trap;
-
-public machine with_math_proof_slots_bufs<const Test: MathProofSlotsTestFn>()
-    crashes? Trap
-{
-    mutable bufs: MathProofSlotsTestBufs;
-    Test(@mutable bufs);
 }
 
 machine assert_ok(
@@ -129,12 +118,12 @@ machine setup_valid_module(
     m.machines_len = 1u64;
 }
 
-public machine test_identity_table_and_term_row_interner(
-    bufs: @mutable MathProofSlotsTestBufs
-)
+public machine test_identity_table_and_term_row_interner()
     satisfies MathProofSlotsTests::run
     crashes? Trap
 {
+    mutable storage: MathProofSlotsTestBufs;
+    let bufs: @mutable MathProofSlotsTestBufs = @mutable storage;
     // Positive identity table: [0, 10, 20, 30, 40].
     bufs.ids[0] = 0u64;
     bufs.ids[1] = 10u64;
@@ -200,12 +189,12 @@ machine fill_term_rows(
     }
 }
 
-public machine test_term_row_collision_at_capacity_and_reset(
-    bufs: @mutable MathProofSlotsTestBufs
-)
+public machine test_term_row_collision_at_capacity_and_reset()
     satisfies MathProofSlotsTests::run
     crashes? Trap
 {
+    mutable storage: MathProofSlotsTestBufs;
+    let bufs: @mutable MathProofSlotsTestBufs = @mutable storage;
     // The high bit of the second byte leaves the six bucket bits unchanged.
     let first: [u8; 8] = [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     let last: [u8; 8] = [1u8, 128u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
@@ -220,12 +209,12 @@ public machine test_term_row_collision_at_capacity_and_reset(
     assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @first[..]) == 1u32);
 }
 
-public machine test_math_proof_slot_collection_and_binding(
-    bufs: @mutable MathProofSlotsTestBufs
-)
+public machine test_math_proof_slot_collection_and_binding()
     satisfies MathProofSlotsTests::run
     crashes? Trap
 {
+    mutable storage: MathProofSlotsTestBufs;
+    let bufs: @mutable MathProofSlotsTestBufs = @mutable storage;
     setup_valid_module(@mutable bufs.actual);
     setup_valid_module(@mutable bufs.expected);
     assert_ok(|mp|::mp_collect_and_bind_modules(@bufs.actual, @bufs.expected, @mutable bufs.scratch) == |mp|::MP_OK);
@@ -259,12 +248,12 @@ public machine test_math_proof_slot_collection_and_binding(
     assert_ok(|mp|::mp_collect_and_bind_modules(@bufs.actual, @bufs.expected, @mutable bufs.scratch) == |mp|::MP_OK);
 }
 
-public machine test_indexed_theorem_roots_carriers_and_grants(
-    bufs: @mutable MathProofSlotsTestBufs
-)
+public machine test_indexed_theorem_roots_carriers_and_grants()
     satisfies MathProofSlotsTests::run
     crashes? Trap
 {
+    mutable storage: MathProofSlotsTestBufs;
+    let bufs: @mutable MathProofSlotsTestBufs = @mutable storage;
     // Carrier indexing & O(log C) binary search on unsorted carriers.
     mutable carriers: [|mp|::MpCarrierRow; 3] = [
         |mp|::MpCarrierRow { type_identity: 30u32, carrier_key_hash: 3000u64 },
@@ -327,12 +316,12 @@ public machine test_indexed_theorem_roots_carriers_and_grants(
     assert_ok(bufs.actual.carriers_len == 0u64);
 }
 
-public machine test_math_proof_slots_unbounded_slices(
-    bufs: @mutable MathProofSlotsTestBufs
-)
+public machine test_math_proof_slots_unbounded_slices()
     satisfies MathProofSlotsTests::run
     crashes? Trap
 {
+    mutable storage: MathProofSlotsTestBufs;
+    let bufs: @mutable MathProofSlotsTestBufs = @mutable storage;
     bufs.actual.carriers_len = 0u64;
 
     // 1. Term-row interner slice API: 50 distinct 8-byte rows (400 bytes > 256 byte / > 32 row caps)

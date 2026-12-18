@@ -843,9 +843,9 @@ machine scan_authored_geom(
                             match !f.ready {
                                 true -> f,
                                 false ->
-                                    match !f.has_geom || f.byte_size > 18446744073709551615u64 - field.byte_offset || field.byte_offset + f.byte_size > record_size
-                                            || f.byte_size > 18446744073709551615u64 - covered_bytes || interval_count >= interval_starts.length {
-                                        true ->
+                                    match f.has_geom && f.byte_size <= 18446744073709551615u64 - field.byte_offset && field.byte_offset + f.byte_size <= record_size
+                                            && f.byte_size <= 18446744073709551615u64 - covered_bytes && interval_count < interval_starts.length {
+                                        false ->
                                             GeomStepOutcome {
                                                 ready: true,
                                                 no_padding: false,
@@ -853,7 +853,7 @@ machine scan_authored_geom(
                                                 byte_size: record_size,
                                                 byte_alignment: record_align
                                             },
-                                        false -> {
+                                        true -> {
                                             let field_end: u64 = field.byte_offset + f.byte_size;
                                             match intervals_overlap_with(
                                                     @interval_starts[..],

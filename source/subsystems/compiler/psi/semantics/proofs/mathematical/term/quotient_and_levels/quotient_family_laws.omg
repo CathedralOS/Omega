@@ -191,8 +191,7 @@ machine copy_extra_args(
     terminates by src.length - idx
 {
     match idx == src.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             dst[dst_offset + idx] = src[idx];
             copy_extra_args(src, dst, dst_offset, idx + 1u64)

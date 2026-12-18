@@ -78,8 +78,7 @@ public machine register_map_operands_add(
 {
     let n: u64 = register_input_count(ev.kind);
     transition n == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             transition n == 1u64 {
                 true -> {

@@ -12,8 +12,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -26,24 +25,21 @@ public machine test_route_and_additive()
 {
     let r_add: |abm|::BoundRoute = |abm|::bound_route(0u32, |abm|::EndpointStepKind::OtherStep, |abm|::DirectOpKind::ExactAdd);
     match r_add {
-        |abm|::BoundRoute::DirectAdd -> {
-        },
+        |abm|::BoundRoute::DirectAdd -> {},
         _ -> {
             crash Trap;
         }
     };
     let r_corr_mul: |abm|::BoundRoute = |abm|::bound_route(1u32, |abm|::EndpointStepKind::CorrelatedMulMin, |abm|::DirectOpKind::Other);
     match r_corr_mul {
-        |abm|::BoundRoute::CorrelatedMultiply -> {
-        },
+        |abm|::BoundRoute::CorrelatedMultiply -> {},
         _ -> {
             crash Trap;
         }
     };
     let r_chain: |abm|::BoundRoute = |abm|::bound_route(2u32, |abm|::EndpointStepKind::CorrelatedMulMin, |abm|::DirectOpKind::ExactAdd);
     match r_chain {
-        |abm|::BoundRoute::Chain -> {
-        },
+        |abm|::BoundRoute::Chain -> {},
         _ -> {
             crash Trap;
         }

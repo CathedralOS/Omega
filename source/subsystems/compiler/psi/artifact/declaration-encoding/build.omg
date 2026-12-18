@@ -13,8 +13,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "terms/order_and_domains" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "terms/term_tables_and_access" }));
     _ = builder.tests.group::<|detest|::PsiDeclarationEncodingTests::run>();
-    _ = builder.tests.group::<|ictest|::IntCrashTests::run, |ictest|::with_int_crash_bufs>();
-    _ = builder.tests.group::<|prtest|::PlacesResultsTests::run, |prtest|::with_places_results_bufs>();
-    _ = builder.tests.group::<|invtest|::InvocationsTests::run, |invtest|::with_invocations_bufs>();
-    _ = builder.tests.group::<|fctest|::FinalCodecsTests::run, |fctest|::with_final_codecs_bufs>();
+    _ = builder.tests.group::<|ictest|::IntCrashTests::run>();
+    _ = builder.tests.group::<|prtest|::PlacesResultsTests::run>();
+    _ = builder.tests.group::<|invtest|::InvocationsTests::run>();
+    _ = builder.tests.group::<|fctest|::FinalCodecsTests::run>();
 }

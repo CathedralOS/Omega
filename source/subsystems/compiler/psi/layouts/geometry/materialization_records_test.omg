@@ -12,19 +12,8 @@ public data MaterializationTestBufs {
 }
 
 public trait MaterializationRecordsTests {
-    machine run(
-        workspace: @mutable MaterializationTestBufs
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data MaterializationTestFn = machine(workspace: @mutable MaterializationTestBufs) crashes? Trap;
-
-public machine with_materialization_bufs<const Test: MaterializationTestFn>()
-    crashes? Trap
-{
-    mutable workspace: MaterializationTestBufs;
-    Test(@mutable workspace);
 }
 
 machine assert_ok(
@@ -41,12 +30,12 @@ machine assert_ok(
     }
 }
 
-public machine test_supplied_field_indexing_coverage_and_member_identities(
-    workspace: @mutable MaterializationTestBufs
-)
+public machine test_supplied_field_indexing_coverage_and_member_identities()
     satisfies MaterializationRecordsTests::run
     crashes? Trap
 {
+    mutable storage: MaterializationTestBufs;
+    let workspace: @mutable MaterializationTestBufs = @mutable storage;
     // Supplied fields: numbered #2 (name=10), positional (name=20), numbered #1 (name=30).
     workspace.supplied[0u64] = |materialization|::LayoutMemberSpec { name_id: 10u32, has_identity: true, member_identity: 2u64 };
     workspace.supplied[1u64] = |materialization|::LayoutMemberSpec { name_id: 20u32, has_identity: false, member_identity: 0u64 };
@@ -87,12 +76,12 @@ public machine test_supplied_field_indexing_coverage_and_member_identities(
     assert_ok(|materialization|::mr_validate_member_identities(@workspace.layout[0u64..4u64], @mutable workspace.member_identities) == |materialization|::MR_ERR_REFRAGMENTED_NAME);
 }
 
-public machine test_scalar_values_repeated_aggregates_and_fragments(
-    workspace: @mutable MaterializationTestBufs
-)
+public machine test_scalar_values_repeated_aggregates_and_fragments()
     satisfies MaterializationRecordsTests::run
     crashes? Trap
 {
+    mutable storage: MaterializationTestBufs;
+    let workspace: @mutable MaterializationTestBufs = @mutable storage;
     // Scalar width and value fitting.
     assert_ok(|materialization|::mr_validate_scalar_value(8u16, 255u64) == |materialization|::MR_OK);
     assert_ok(|materialization|::mr_validate_scalar_value(64u16, 18446744073709551615u64) == |materialization|::MR_OK);
@@ -143,12 +132,12 @@ public machine test_scalar_values_repeated_aggregates_and_fragments(
     assert_ok(workspace.supplied_table.len == 0u64);
 }
 
-public machine test_planned_field_entries_grouping_and_range_lookup(
-    workspace: @mutable MaterializationTestBufs
-)
+public machine test_planned_field_entries_grouping_and_range_lookup()
     satisfies MaterializationRecordsTests::run
     crashes? Trap
 {
+    mutable storage: MaterializationTestBufs;
+    let workspace: @mutable MaterializationTestBufs = @mutable storage;
     // Unsorted layout entries with repeated fragments for numbered #2 and two positional fields.
     workspace.layout[0u64] = |materialization|::LayoutMemberSpec { name_id: 20u32, has_identity: false, member_identity: 0u64 };
     workspace.layout[1u64] = |materialization|::LayoutMemberSpec { name_id: 10u32, has_identity: true, member_identity: 2u64 };
@@ -295,12 +284,12 @@ machine append_fragment_duplicates(
     }
 }
 
-public machine test_materialization_records_unbounded_slices(
-    workspace: @mutable MaterializationTestBufs
-)
+public machine test_materialization_records_unbounded_slices()
     satisfies MaterializationRecordsTests::run
     crashes? Trap
 {
+    mutable storage: MaterializationTestBufs;
+    let workspace: @mutable MaterializationTestBufs = @mutable storage;
     mutable bufs: MaterializationSliceTestBufs;
     fill_unbounded_supplied(@mutable bufs.supplied[..], 0u64);
     copy_layout_from_supplied(@bufs.supplied[..], @mutable bufs.layout[..], 0u64);

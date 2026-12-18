@@ -14,20 +14,8 @@ public data DebugMapTestBufs {
 }
 
 public trait DebugMapTests {
-    machine run(
-        bufs: @mutable DebugMapTestBufs
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data DebugMapTestFn = machine(bufs: @mutable DebugMapTestBufs) crashes? Trap;
-
-public machine with_debug_map_bufs<const Test: DebugMapTestFn>()
-    crashes? Trap
-{
-    mutable bufs: DebugMapTestBufs;
-    bufs.enc = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
-    Test(@mutable bufs);
 }
 
 machine require_true(
@@ -71,12 +59,13 @@ machine sample_fp(
     }
 }
 
-public machine test_debug_map_wire_roundtrip_and_refusals(
-    bufs: @mutable DebugMapTestBufs
-)
+public machine test_debug_map_wire_roundtrip_and_refusals()
     satisfies DebugMapTests::run
     crashes? Trap
 {
+    mutable storage: DebugMapTestBufs;
+    let bufs: @mutable DebugMapTestBufs = @mutable storage;
+    bufs.enc = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
     let semantic: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
         vocabulary_marker: |loading|::CURRENT_VOCABULARY_MARKER,
         program_fingerprint: sample_fp(31u8)

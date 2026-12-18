@@ -13,19 +13,8 @@ public data SigTablesTestBufs {
 }
 
 public trait SignatureTablesTests {
-    machine run(
-        bufs: @mutable SigTablesTestBufs
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data SigTablesTestFn = machine(bufs: @mutable SigTablesTestBufs) crashes? Trap;
-
-public machine with_sig_tables_bufs<const Test: SigTablesTestFn>()
-    crashes? Trap
-{
-    mutable bufs: SigTablesTestBufs;
-    Test(@mutable bufs);
 }
 
 machine assert_check(
@@ -42,12 +31,12 @@ machine assert_check(
     }
 }
 
-public machine test_flat_signature_tables_insert_lookup_and_prefix(
-    bufs: @mutable SigTablesTestBufs
-)
+public machine test_flat_signature_tables_insert_lookup_and_prefix()
     satisfies SignatureTablesTests::run
     crashes? Trap
 {
+    mutable storage: SigTablesTestBufs;
+    let bufs: @mutable SigTablesTestBufs = @mutable storage;
     |st|::st_tables_reset(@mutable bufs.sig, 20u32);
 
     // Insert constructors out of order to verify sorted binary search + overwrite.
@@ -167,12 +156,12 @@ public machine test_flat_signature_tables_insert_lookup_and_prefix(
     assert_check(!|st|::st_get_recursor(@bufs.sig, 16u32).found);
 }
 
-public machine test_assumption_closure_beyond_prefix_and_inductive_search(
-    bufs: @mutable SigTablesTestBufs
-)
+public machine test_assumption_closure_beyond_prefix_and_inductive_search()
     satisfies SignatureTablesTests::run
     crashes? Trap
 {
+    mutable storage: SigTablesTestBufs;
+    let bufs: @mutable SigTablesTestBufs = @mutable storage;
     // Declarations:
     //   0: assumption (in closed prefix < 2)
     //   1: definition referencing decl 0
@@ -286,12 +275,12 @@ public machine test_assumption_closure_beyond_prefix_and_inductive_search(
     bufs.graph.terms_len = 5u64;
 }
 
-public machine test_signature_tables_and_closure_slices_beyond_64(
-    bufs: @mutable SigTablesTestBufs
-)
+public machine test_signature_tables_and_closure_slices_beyond_64()
     satisfies SignatureTablesTests::run
     crashes? Trap
 {
+    mutable storage: SigTablesTestBufs;
+    let bufs: @mutable SigTablesTestBufs = @mutable storage;
     let _unused: u32 = bufs.sig.decl_len;
     // 1. 80 constructors & 80 recursors (> ST_MAX_ENTRIES = 64) inserted out of order.
     mutable hdr: |st|::SignatureTablesHeader = zero_value::<|st|::SignatureTablesHeader>();
@@ -568,12 +557,12 @@ machine fill_fst_chain_300(
 // Positive & fail-closed negative twins for `signature_and_proof_evidence` slice
 // operations scaling past the legacy 32-binding context cap, 63-root prefix cap,
 // and 256-term visited bitset cap.
-public machine test_signature_and_proof_evidence_slices_beyond_legacy_caps(
-    bufs: @mutable SigTablesTestBufs
-)
+public machine test_signature_and_proof_evidence_slices_beyond_legacy_caps()
     satisfies SignatureTablesTests::run
     crashes? Trap
 {
+    mutable storage: SigTablesTestBufs;
+    let bufs: @mutable SigTablesTestBufs = @mutable storage;
     // 1. Verify proof evidence with 40 context bindings (> legacy 32-binding cap).
     mutable terms_v: [|tw|::TermNode; 128];
     mutable levels_v: [|lv|::LevelNode; 128];

@@ -20,19 +20,8 @@ public data CallableAndContractTestBuffers {
 }
 
 public trait CallableAndContractCatalogTests {
-    machine run(
-        buffers: @mutable CallableAndContractTestBuffers
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data CallableAndContractTestFn = machine(buffers: @mutable CallableAndContractTestBuffers) crashes? Trap;
-
-public machine with_callable_and_contract_bufs<const Test: CallableAndContractTestFn>()
-    crashes? Trap
-{
-    mutable buffers: CallableAndContractTestBuffers;
-    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -553,12 +542,12 @@ machine write_full_machine_contract(
 // Test 1: Empty callable catalog & non-empty machine_envelopes / boundary_envelopes / declaration_envelopes
 // =========================================================================
 
-public machine test_empty_and_envelope_callable_catalogs(
-    buffers: @mutable CallableAndContractTestBuffers
-)
+public machine test_empty_and_envelope_callable_catalogs()
     satisfies CallableAndContractCatalogTests::run
     crashes? Trap
 {
+    mutable storage: CallableAndContractTestBuffers;
+    let buffers: @mutable CallableAndContractTestBuffers = @mutable storage;
     // Empty callable catalog: 5 empty list counts = 20 zero bytes, starting at offset 2.
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], 255u8));
@@ -717,12 +706,12 @@ public machine test_empty_and_envelope_callable_catalogs(
 // Test 2: Full `contracts` and `descriptors` (with ProofEvidence table) in callable catalog
 // =========================================================================
 
-public machine test_callable_catalog_contracts_and_descriptors(
-    buffers: @mutable CallableAndContractTestBuffers
-)
+public machine test_callable_catalog_contracts_and_descriptors()
     satisfies CallableAndContractCatalogTests::run
     crashes? Trap
 {
+    mutable storage: CallableAndContractTestBuffers;
+    let buffers: @mutable CallableAndContractTestBuffers = @mutable storage;
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
     // 1. contracts: 1 complete CallableContract
@@ -980,12 +969,12 @@ machine verify_declaration_contracts_list(
     };
 }
 
-public machine test_full_machine_contract_and_declaration_contracts(
-    buffers: @mutable CallableAndContractTestBuffers
-)
+public machine test_full_machine_contract_and_declaration_contracts()
     satisfies CallableAndContractCatalogTests::run
     crashes? Trap
 {
+    mutable storage: CallableAndContractTestBuffers;
+    let buffers: @mutable CallableAndContractTestBuffers = @mutable storage;
     verify_full_single_machine_contract(buffers);
     verify_declaration_contracts_list(buffers);
 }
@@ -1215,12 +1204,12 @@ machine verify_forged_upgraded_parameter(
     };
 }
 
-public machine test_negative_refusals_and_canonical_order(
-    buffers: @mutable CallableAndContractTestBuffers
-)
+public machine test_negative_refusals_and_canonical_order()
     satisfies CallableAndContractCatalogTests::run
     crashes? Trap
 {
+    mutable storage: CallableAndContractTestBuffers;
+    let buffers: @mutable CallableAndContractTestBuffers = @mutable storage;
     verify_negative_declaration_contract_ids(buffers);
     verify_negative_envelope_cases(buffers);
     verify_forged_upgraded_parameter(buffers);

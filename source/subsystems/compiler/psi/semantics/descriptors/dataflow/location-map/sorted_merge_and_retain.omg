@@ -635,9 +635,9 @@ machine collect_subtree_pages_with_stack(
                                 let n: DirectoryTreeNode = nodes[cur];
                                 match n.kind == DIR_NODE_LEAF {
                                     true ->
-                                        match n.leaf_start > pages.length || n.leaf_len > pages.length - n.leaf_start {
-                                            true -> CollectResult { ok: false, written: written },
-                                            false -> {
+                                        match n.leaf_start <= pages.length && n.leaf_len <= pages.length - n.leaf_start {
+                                            false -> CollectResult { ok: false, written: written },
+                                            true -> {
                                                 let cp: CollectResult = copy_leaf(pages, n.leaf_start, n.leaf_start + n.leaf_len, scratch, written);
                                                 match !cp.ok {
                                                     true -> cp,
@@ -826,16 +826,16 @@ public machine diff_directory_trees_with_scratch(
                                                 let rn: DirectoryTreeNode = nodes[b];
                                                 match ln.kind == DIR_NODE_LEAF && rn.kind == DIR_NODE_LEAF {
                                                     true ->
-                                                        match ln.leaf_start > pages.length || ln.leaf_len > pages.length - ln.leaf_start || rn.leaf_start > pages.length
-                                                                || rn.leaf_len > pages.length - rn.leaf_start {
-                                                            true ->
+                                                        match ln.leaf_start <= pages.length && ln.leaf_len <= pages.length - ln.leaf_start && rn.leaf_start <= pages.length
+                                                                && rn.leaf_len <= pages.length - rn.leaf_start {
+                                                            false ->
                                                                 DirectoryDiffResult {
                                                                     ok: false,
                                                                     written: out_pos,
                                                                     subtrees_skipped: subtrees_skipped,
                                                                     pages_skipped: pages_skipped
                                                                 },
-                                                            false -> {
+                                                            true -> {
                                                                 let res: DirectoryDiffResult = diff_page_slices_loop(
                                                                     pages,
                                                                     ln.leaf_start,
@@ -914,15 +914,15 @@ public machine diff_directory_trees_with_scratch(
                                                             false ->
                                                                 match ln.kind == DIR_NODE_BRANCH && rn.kind == DIR_NODE_LEAF {
                                                                     true ->
-                                                                        match rn.leaf_start > pages.length || rn.leaf_len > pages.length - rn.leaf_start {
-                                                                            true ->
+                                                                        match rn.leaf_start <= pages.length && rn.leaf_len <= pages.length - rn.leaf_start {
+                                                                            false ->
                                                                                 DirectoryDiffResult {
                                                                                     ok: false,
                                                                                     written: out_pos,
                                                                                     subtrees_skipped: subtrees_skipped,
                                                                                     pages_skipped: pages_skipped
                                                                                 },
-                                                                            false -> {
+                                                                            true -> {
                                                                                 wk_kind[nsp] = DIFF_FRAME_DIR_SLICE_RIGHT;
                                                                                 wk_a[nsp] = a;
                                                                                 wk_b[nsp] = rn.leaf_start;
@@ -949,15 +949,15 @@ public machine diff_directory_trees_with_scratch(
                                                                     false ->
                                                                         match ln.kind == DIR_NODE_LEAF && rn.kind == DIR_NODE_BRANCH {
                                                                             true ->
-                                                                                match ln.leaf_start > pages.length || ln.leaf_len > pages.length - ln.leaf_start {
-                                                                                    true ->
+                                                                                match ln.leaf_start <= pages.length && ln.leaf_len <= pages.length - ln.leaf_start {
+                                                                                    false ->
                                                                                         DirectoryDiffResult {
                                                                                             ok: false,
                                                                                             written: out_pos,
                                                                                             subtrees_skipped: subtrees_skipped,
                                                                                             pages_skipped: pages_skipped
                                                                                         },
-                                                                                    false -> {
+                                                                                    true -> {
                                                                                         wk_kind[nsp] = DIFF_FRAME_DIR_SLICE_LEFT;
                                                                                         wk_a[nsp] = b;
                                                                                         wk_b[nsp] = ln.leaf_start;
@@ -1088,15 +1088,15 @@ public machine diff_directory_trees_with_scratch(
                                                 let n: DirectoryTreeNode = nodes[a];
                                                 match n.kind == DIR_NODE_LEAF {
                                                     true ->
-                                                        match n.leaf_start > pages.length || n.leaf_len > pages.length - n.leaf_start {
-                                                            true ->
+                                                        match n.leaf_start <= pages.length && n.leaf_len <= pages.length - n.leaf_start {
+                                                            false ->
                                                                 DirectoryDiffResult {
                                                                     ok: false,
                                                                     written: out_pos,
                                                                     subtrees_skipped: subtrees_skipped,
                                                                     pages_skipped: pages_skipped
                                                                 },
-                                                            false -> {
+                                                            true -> {
                                                                 let res: DirectoryDiffResult = diff_page_slices_loop(
                                                                     pages,
                                                                     n.leaf_start,
@@ -1224,15 +1224,15 @@ public machine diff_directory_trees_with_scratch(
                                                 let n: DirectoryTreeNode = nodes[a];
                                                 match n.kind == DIR_NODE_LEAF {
                                                     true ->
-                                                        match n.leaf_start > pages.length || n.leaf_len > pages.length - n.leaf_start {
-                                                            true ->
+                                                        match n.leaf_start <= pages.length && n.leaf_len <= pages.length - n.leaf_start {
+                                                            false ->
                                                                 DirectoryDiffResult {
                                                                     ok: false,
                                                                     written: out_pos,
                                                                     subtrees_skipped: subtrees_skipped,
                                                                     pages_skipped: pages_skipped
                                                                 },
-                                                            false -> {
+                                                            true -> {
                                                                 let res: DirectoryDiffResult = diff_page_slices_loop(
                                                                     pages,
                                                                     b,
@@ -1335,15 +1335,15 @@ public machine diff_directory_trees_with_scratch(
                                         let n: DirectoryTreeNode = nodes[a];
                                         match n.kind == DIR_NODE_LEAF {
                                             true ->
-                                                match n.leaf_start > pages.length || n.leaf_len > pages.length - n.leaf_start {
-                                                    true ->
+                                                match n.leaf_start <= pages.length && n.leaf_len <= pages.length - n.leaf_start {
+                                                    false ->
                                                         DirectoryDiffResult {
                                                             ok: false,
                                                             written: out_pos,
                                                             subtrees_skipped: subtrees_skipped,
                                                             pages_skipped: pages_skipped
                                                         },
-                                                    false -> {
+                                                    true -> {
                                                         let res: DirectoryDiffResult = match kind == DIFF_FRAME_EMIT_LEFT {
                                                             true ->
                                                                 diff_page_slices_loop(

@@ -25,19 +25,8 @@ public data InterfaceSummaryTestBufs {
 }
 
 public trait InterfaceSummaryTests {
-    machine run(
-        bufs: @mutable InterfaceSummaryTestBufs
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data InterfaceSummaryTestFn = machine(bufs: @mutable InterfaceSummaryTestBufs) crashes? Trap;
-
-public machine with_interface_summary_bufs<const Test: InterfaceSummaryTestFn>()
-    crashes? Trap
-{
-    mutable bufs: InterfaceSummaryTestBufs;
-    Test(@mutable bufs);
 }
 
 machine require_true(
@@ -151,12 +140,12 @@ machine sample_types(
     [|sec6|::PublicTypeSummary { type_id: 7u64, decl_id: 3u64, size_bytes: 64u32, align_bytes: 8u32, kind: |sec6|::TYPE_KIND_NAMED, flags: 1u8, bit_width: 0u16, field_count: 4u32 }]
 }
 
-public machine test_section6_roundtrip_and_binary_lookup(
-    bufs: @mutable InterfaceSummaryTestBufs
-)
+public machine test_section6_roundtrip_and_binary_lookup()
     satisfies InterfaceSummaryTests::run
     crashes? Trap
 {
+    mutable storage: InterfaceSummaryTestBufs;
+    let bufs: @mutable InterfaceSummaryTestBufs = @mutable storage;
     let machines: [|sec6|::MachineSummary; 2] = sample_machines();
     let decls: [|sec6|::PublicDeclSummary; 2] = sample_decls();
     let types: [|sec6|::PublicTypeSummary; 1] = sample_types();
@@ -229,12 +218,12 @@ public machine test_section6_roundtrip_and_binary_lookup(
     require_true(found_t7.found && found_t7.index == 0u64 && !miss_t8.found);
 }
 
-public machine test_modular_container_loads_in_o_summary_size(
-    bufs: @mutable InterfaceSummaryTestBufs
-)
+public machine test_modular_container_loads_in_o_summary_size()
     satisfies InterfaceSummaryTests::run
     crashes? Trap
 {
+    mutable storage: InterfaceSummaryTestBufs;
+    let bufs: @mutable InterfaceSummaryTestBufs = @mutable storage;
     let machines: [|sec6|::MachineSummary; 2] = sample_machines();
     let decls: [|sec6|::PublicDeclSummary; 2] = sample_decls();
     let types: [|sec6|::PublicTypeSummary; 1] = sample_types();
@@ -292,12 +281,12 @@ public machine test_modular_container_loads_in_o_summary_size(
     require_true(refused.status == |sec6|::SUMMARY_ERR_WORK_EXHAUSTED);
 }
 
-public machine test_section6_integrity_and_fail_closed_refusals(
-    bufs: @mutable InterfaceSummaryTestBufs
-)
+public machine test_section6_integrity_and_fail_closed_refusals()
     satisfies InterfaceSummaryTests::run
     crashes? Trap
 {
+    mutable storage: InterfaceSummaryTestBufs;
+    let bufs: @mutable InterfaceSummaryTestBufs = @mutable storage;
     let machines: [|sec6|::MachineSummary; 2] = sample_machines();
     let decls: [|sec6|::PublicDeclSummary; 2] = sample_decls();
     let types: [|sec6|::PublicTypeSummary; 1] = sample_types();
@@ -407,12 +396,12 @@ public machine test_section6_integrity_and_fail_closed_refusals(
     require_true(!|sec6|::type_summary_valid(bad_align_type));
 }
 
-public machine test_stage_trust_admission_gates(
-    bufs: @mutable InterfaceSummaryTestBufs
-)
+public machine test_stage_trust_admission_gates()
     satisfies InterfaceSummaryTests::run
     crashes? Trap
 {
+    mutable storage: InterfaceSummaryTestBufs;
+    let bufs: @mutable InterfaceSummaryTestBufs = @mutable storage;
     let machines: [|sec6|::MachineSummary; 2] = sample_machines();
     let decls: [|sec6|::PublicDeclSummary; 2] = sample_decls();
     let types: [|sec6|::PublicTypeSummary; 1] = sample_types();
@@ -509,12 +498,12 @@ public machine test_stage_trust_admission_gates(
     require_true(!dig_refused.admitted && dig_refused.status == |sec6|::ADMIT_ERR_DIGEST_MISMATCH);
 }
 
-public machine test_aligned_machine_summaries_roundtrip_and_refusals(
-    bufs: @mutable InterfaceSummaryTestBufs
-)
+public machine test_aligned_machine_summaries_roundtrip_and_refusals()
     satisfies InterfaceSummaryTests::run
     crashes? Trap
 {
+    mutable storage: InterfaceSummaryTestBufs;
+    let bufs: @mutable InterfaceSummaryTestBufs = @mutable storage;
     let semantic: |loading|::TerminalPsiIdentity = sample_semantic(91u8);
     let content_sha: [u8; 32] = make_fingerprint(92u8);
     let machines: [|sec6|::MachineSummary; 2] = [
