@@ -1,0 +1,34 @@
+"""Verify shared multi-file and cross-package OCREQ V1 vectors for Omega D."""
+import struct
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests/bootstrap/conformance"))
+import vectors
+
+
+class OcreqMultifileTests(unittest.TestCase):
+    def test_multifile_and_cross_package_vectors_well_framed(self):
+        cases = list(vectors.ocreq_multifile_cases())
+        self.assertGreaterEqual(len(cases), 12)
+        positives = [label for label, _, expected in cases if expected is not None]
+        refusals = [label for label, _, expected in cases if expected is None]
+        self.assertEqual(
+            positives,
+            [
+                "multifile-same-pkg",
+                "multifile-cross-pkg-anon-root",
+                "cross-pkg-named-subdir",
+            ],
+        )
+        self.assertGreaterEqual(len(refusals), 9)
+        for label, payload, _ in cases:
+            self.assertTrue(payload.startswith(b"OCREQ\x01\x00\x00"), label)
+            subject_len, inv_len = struct.unpack_from("<II", payload, 8)
+            self.assertEqual(16 + subject_len + inv_len, len(payload), label)
+
+
+if __name__ == "__main__":
+    unittest.main()

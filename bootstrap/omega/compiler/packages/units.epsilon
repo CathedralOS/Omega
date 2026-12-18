@@ -1187,3 +1187,256 @@ machine OmegaRequestStructure::application_units(@mutable self, request: @[u8]) 
         }
     }
 }
+
+// Multi-file and cross-package OCREQ V1 admission for default-build
+// applications. Callers load every package snapshot and Product edge through
+// OmegaScalarCompiler's OCREQ source loaders, which refuse any local
+// build.omg or executable .omg file.
+machine OmegaRequestStructure::application_graph_admitted(@mutable self) -> i32 {
+    return (self.complete == 1) && (self.root_role == 2) &&
+        (self.package_count > 0) && (self.package_count <= 2048);
+}
+
+machine OmegaRequestStructure::package_name_start(@mutable self, pkg: i32) -> i32 {
+    transition (pkg >= 0) && (pkg < self.package_count) && (pkg != self.anonymous_root) {
+        true -> self.owners[pkg].key_start + 4
+        _ -> 0
+    }
+}
+
+machine OmegaRequestStructure::package_name_end(@mutable self, request: @[u8], pkg: i32) -> i32 {
+    transition (pkg >= 0) && (pkg < self.package_count) && (pkg != self.anonymous_root) {
+        true -> self.owners[pkg].key_start + 4 + omega_request_u32(request, self.owners[pkg].key_start)
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::begin_ocreq_sources(@mutable self, package_count: i32) {
+    self.parser.sources.trusted_package[1] = -1;
+    self.parser.sources.trusted_package[2] = -1;
+    self.parser.sources.package_count = package_count;
+    self.parser.sources.dependency_count = 0;
+    self.parser.sources.unit_count = 0;
+    self.parser.sources.demand_active = 0;
+    self.entry_unit = -1;
+}
+
+machine OmegaScalarCompiler::set_ocreq_package(@mutable self, pkg: i32, name_start: i32, name_end: i32) {
+    self.parser.sources.packages[pkg].role = 0;
+    self.parser.sources.packages[pkg].name.start = name_start;
+    self.parser.sources.packages[pkg].name.end = name_end;
+}
+
+// Walk one already-validated OCREQ package snapshot starting at role_offset.
+// Refuses any local build.omg (never bypasses a local Build) and any
+// executable .omg file, recording the refusing row offset in
+// self.outcome_coordinate. For the root application package (is_root == 1),
+// selects the sole .omg file or main.omg when multiple .omg files are present.
+machine OmegaScalarCompiler::load_ocreq_snapshot(
+    @mutable self, request: @[u8], pkg: i32, role_offset: i32, is_root: i32
+) -> i32 {
+    let rows: i32 = omega_request_u32(request, role_offset + 4);
+    transition true { true -> snapshot_row(0, rows, role_offset + 8, 0, -1, -1) }
+
+    machine snapshot_row(row: i32, total: i32, cursor: i32,
+        root_files: i32, first_root: i32, main_root: i32) {
+        transition row < total {
+            true -> row_header(row, total, cursor, root_files, first_root, main_root)
+            _ -> finish(root_files, first_root, main_root)
+        }
+    }
+
+    machine row_header(row: i32, total: i32, row_start: i32,
+        root_files: i32, first_root: i32, main_root: i32) {
+        let kind: i32 = omega_request_u32(request, row_start);
+        let path_len: i32 = omega_request_u32(request, row_start + 4);
+        let path_start: i32 = row_start + 8;
+        let path_end: i32 = path_start + path_len;
+        transition kind {
+            1 -> snapshot_row(row + 1, total, path_end, root_files, first_root, main_root)
+            2 -> regular_file(row, total, row_start, path_start, path_end, root_files, first_root, main_root)
+            _ -> symlink(row, total, path_end, root_files, first_root, main_root)
+        }
+    }
+
+    machine symlink(row: i32, total: i32, cursor: i32,
+        root_files: i32, first_root: i32, main_root: i32) {
+        let target_len: i32 = omega_request_u32(request, cursor);
+        transition true {
+            true -> snapshot_row(row + 1, total, cursor + 4 + target_len,
+                root_files, first_root, main_root)
+        }
+    }
+
+    machine regular_file(row: i32, total: i32, row_start: i32,
+        path_start: i32, path_end: i32,
+        root_files: i32, first_root: i32, main_root: i32) {
+        let executable: i32 = omega_request_u32(request, path_end);
+        let content_len: i32 = omega_request_u32(request, path_end + 4);
+        let content_start: i32 = path_end + 8;
+        let content_end: i32 = content_start + content_len;
+        transition self.span_equals(request, path_start, path_end, "build.omg") {
+            1 -> fail_at(row_start)
+            _ -> check_suffix(row, total, row_start, path_start, path_end,
+                executable, content_start, content_end, root_files, first_root, main_root)
+        }
+    }
+
+    machine check_suffix(row: i32, total: i32, row_start: i32,
+        path_start: i32, path_end: i32, executable: i32,
+        content_start: i32, content_end: i32,
+        root_files: i32, first_root: i32, main_root: i32) {
+        transition (path_end - path_start >= 4) &&
+            (self.span_equals(request, path_end - 4, path_end, ".omg") == 1) {
+            true -> check_executable(row, total, row_start, path_start, path_end,
+                executable, content_start, content_end, root_files, first_root, main_root)
+            _ -> snapshot_row(row + 1, total, content_end, root_files, first_root, main_root)
+        }
+    }
+
+    machine check_executable(row: i32, total: i32, row_start: i32,
+        path_start: i32, path_end: i32, executable: i32,
+        content_start: i32, content_end: i32,
+        root_files: i32, first_root: i32, main_root: i32) {
+        transition (executable == 0) && (self.parser.sources.unit_count < 16384) {
+            true -> append_unit(row, total, path_start, path_end,
+                content_start, content_end, root_files, first_root, main_root)
+            _ -> fail_at(row_start)
+        }
+    }
+
+    machine append_unit(row: i32, total: i32, path_start: i32, path_end: i32,
+        content_start: i32, content_end: i32,
+        root_files: i32, first_root: i32, main_root: i32) {
+        let unit: i32 = self.parser.sources.unit_count;
+        self.parser.sources.units[unit].package = pkg;
+        self.parser.sources.units[unit].start = content_start;
+        self.parser.sources.units[unit].end = content_end;
+        self.parser.sources.units[unit].path.start = path_start;
+        self.parser.sources.units[unit].path.end = path_end;
+        self.parser.sources.unit_count = unit + 1;
+        transition is_root {
+            1 -> track_root(row, total, unit, path_start, path_end,
+                content_end, root_files + 1, first_root, main_root)
+            _ -> snapshot_row(row + 1, total, content_end, root_files, first_root, main_root)
+        }
+    }
+
+    machine track_root(row: i32, total: i32, unit: i32, path_start: i32, path_end: i32,
+        content_end: i32, root_files: i32, first_root: i32, main_root: i32) {
+        transition root_files {
+            1 -> check_main(row, total, unit, path_start, path_end, content_end, root_files, unit, main_root)
+            _ -> check_main(row, total, unit, path_start, path_end, content_end, root_files, first_root, main_root)
+        }
+    }
+
+    machine check_main(row: i32, total: i32, unit: i32, path_start: i32, path_end: i32,
+        content_end: i32, root_files: i32, first_root: i32, main_root: i32) {
+        transition self.span_equals(request, path_start, path_end, "main.omg") {
+            1 -> snapshot_row(row + 1, total, content_end, root_files, first_root, unit)
+            _ -> snapshot_row(row + 1, total, content_end, root_files, first_root, main_root)
+        }
+    }
+
+    machine finish(root_files: i32, first_root: i32, main_root: i32) {
+        transition is_root {
+            1 -> select_entry(root_files, first_root, main_root)
+            _ -> 1
+        }
+    }
+
+    machine select_entry(root_files: i32, first_root: i32, main_root: i32) {
+        transition root_files {
+            0 -> fail_at(role_offset)
+            1 -> accept_entry(first_root)
+            _ -> select_main(main_root)
+        }
+    }
+
+    machine select_main(main_root: i32) {
+        transition main_root >= 0 {
+            true -> accept_entry(main_root)
+            _ -> fail_at(role_offset)
+        }
+    }
+
+    machine accept_entry(unit: i32) {
+        self.entry_unit = unit;
+        return 1;
+    }
+
+    machine fail_at(offset: i32) {
+        self.outcome_coordinate = offset;
+        return 0;
+    }
+}
+
+// Walk one requester's validated OCREQ dependency edges in [first_edge..edge_end).
+// Product edges (scope == 1) populate OmegaSourceSet. Build-scoped edges
+// (scope == 2) are skipped because default-build Product sources cannot import them.
+machine OmegaScalarCompiler::load_ocreq_edges(
+    @mutable self, request: @[u8], first_edge: i32, edge_end: i32
+) -> i32 {
+    transition (first_edge > 0) && (first_edge < edge_end) {
+        true -> edge(first_edge)
+        _ -> 1
+    }
+
+    machine edge(cursor: i32) {
+        transition cursor < edge_end {
+            true -> decode(cursor)
+            _ -> 1
+        }
+    }
+
+    machine decode(edge_start: i32) {
+        let requester: i32 = omega_request_u32(request, edge_start);
+        let scope: i32 = omega_request_u32(request, edge_start + 4);
+        let alias_len: i32 = omega_request_u32(request, edge_start + 8);
+        let alias_start: i32 = edge_start + 12;
+        let alias_end: i32 = alias_start + alias_len;
+        let target: i32 = omega_request_u32(request, alias_end);
+        let next_cursor: i32 = alias_end + 4;
+        transition scope {
+            1 -> append_edge(edge_start, requester, target, alias_start, alias_end, next_cursor)
+            _ -> edge(next_cursor)
+        }
+    }
+
+    machine append_edge(edge_start: i32, requester: i32, target: i32,
+        alias_start: i32, alias_end: i32, next_cursor: i32) {
+        transition self.parser.sources.dependency_count < 4096 {
+            true -> retain(requester, target, alias_start, alias_end, next_cursor)
+            _ -> fail_at(edge_start)
+        }
+    }
+
+    machine retain(requester: i32, target: i32, alias_start: i32, alias_end: i32, next_cursor: i32) {
+        let slot: i32 = self.parser.sources.dependency_count;
+        self.parser.sources.dependencies[slot].requester = requester;
+        self.parser.sources.dependencies[slot].target = target;
+        self.parser.sources.dependencies[slot].alias.start = alias_start;
+        self.parser.sources.dependencies[slot].alias.end = alias_end;
+        self.parser.sources.dependency_count = slot + 1;
+        transition true { true -> edge(next_cursor) }
+    }
+
+    machine fail_at(offset: i32) {
+        self.outcome_coordinate = offset;
+        return 0;
+    }
+}
+
+machine OmegaScalarCompiler::finish_ocreq_sources(
+    @mutable self, request: @[u8], subject_start: i32
+) -> i32 {
+    transition (self.entry_unit >= 0) && (self.parser.sources.valid(request) == 1) {
+        true -> 1
+        _ -> fail_at(subject_start)
+    }
+
+    machine fail_at(offset: i32) {
+        self.outcome_coordinate = offset;
+        return 0;
+    }
+}

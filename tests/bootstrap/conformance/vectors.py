@@ -776,3 +776,229 @@ def ocreq_phase3_lineage_cases():
     # Non-canonical package name (uppercase) rejected at name start.
     req_bad_name, offsets_bn = ocreq_multi_package_request([{"name": b"Program", "lineage_payload": gh_payload}])
     yield "bad-package-name", req_bad_name, offsets_bn[0] + len(_owner(1, 2)) + 4, None
+
+
+def ocreq_multifile_cases():
+    """Shared multi-file and cross-package OCREQ V1 vectors for Omega D.
+
+    Yields `(label, request_bytes, expected_exit)` where `expected_exit` is an
+    integer Alpha exit status for accepted programs or `None` for refusals.
+    """
+    digest = b"\x11" * 32
+
+    def ws_lineage(member: bytes) -> bytes:
+        return b"\x03" + digest + struct.pack("<I", len(member)) + member
+
+    # Multi-file same-package: helper.omg sorts before main.omg in snapshot order.
+    req_mf, _ = ocreq_multi_package_request(
+        [
+            {
+                "owner": 2,
+                "build": 2,
+                "role": 2,
+                "snapshots": [
+                    (2, b"helper.omg", (0, b"machine answer() -> u8 { 40 }\n")),
+                    (2, b"main.omg", (0, b"use helper.omg;\nmachine main() -> u8 { helper::answer() + 2 }\n")),
+                ],
+            }
+        ],
+        edges=(),
+        root_package=0,
+        root_role=2,
+    )
+    yield "multifile-same-pkg", req_mf, 42
+
+    # Multi-file + cross-package with hyphenated dependency name, anonymous root,
+    # unreferenced invalid file in dependency (skipped by demand), and ignored Build edge.
+    req_xp, _ = ocreq_multi_package_request(
+        [
+            {
+                "owner": 1,
+                "build": 2,
+                "name": b"my-lib",
+                "lineage_payload": ws_lineage(b"my-lib"),
+                "role": 1,
+                "snapshots": [
+                    (2, b"mod.omg", (0, b"public machine base() -> u8 { 30 }\n")),
+                    (2, b"unused.omg", (0, b"not valid omega syntax @@@\n")),
+                ],
+            },
+            {
+                "owner": 2,
+                "build": 2,
+                "role": 2,
+                "snapshots": [
+                    (2, b"helper.omg", (0, b"use {pkg}/mod.omg;\nmachine add_ten() -> u8 { mod::base() + 10 }\n")),
+                    (2, b"main.omg", (0, b"use helper.omg;\nmachine main() -> u8 { helper::add_ten() + 2 }\n")),
+                ],
+            },
+        ],
+        edges=[(1, 1, b"pkg", 0), (1, 2, b"pkg", 0)],
+        root_package=1,
+        root_role=2,
+    )
+    yield "multifile-cross-pkg-anon-root", req_xp, 42
+
+    # Named root + cross-package subdirectory import.
+    req_sub, _ = ocreq_multi_package_request(
+        [
+            {
+                "owner": 1,
+                "build": 2,
+                "name": b"mathlib",
+                "lineage_payload": ws_lineage(b"mathlib"),
+                "role": 1,
+                "snapshots": [
+                    (2, b"sub/ops.omg", (0, b"public machine seven() -> u8 { 7 }\n")),
+                ],
+            },
+            {
+                "owner": 1,
+                "build": 2,
+                "name": b"app",
+                "lineage_payload": ws_lineage(b"app"),
+                "role": 2,
+                "snapshots": [
+                    (2, b"main.omg", (0, b"use {math}/sub/ops.omg;\nmachine main() -> u8 { ops::seven() * 6 }\n")),
+                ],
+            },
+        ],
+        edges=[(1, 1, b"math", 0)],
+        root_package=1,
+        root_role=2,
+    )
+    yield "cross-pkg-named-subdir", req_sub, 42
+
+    # Refusal: private machine across packages.
+    req_priv, _ = ocreq_multi_package_request(
+        [
+            {
+                "owner": 1, "build": 2, "name": b"pkg",
+                "lineage_payload": ws_lineage(b"pkg"), "role": 1,
+                "snapshots": [(2, b"mod.omg", (0, b"machine secret() -> u8 { 42 }\n"))],
+            },
+            {
+                "owner": 2, "build": 2, "role": 2,
+                "snapshots": [(2, b"main.omg", (0, b"use {pkg}/mod.omg;\nmachine main() -> u8 { mod::secret() }\n"))],
+            },
+        ],
+        edges=[(1, 1, b"pkg", 0)], root_package=1, root_role=2,
+    )
+    yield "refuse-private-cross-pkg", req_priv, None
+
+    # Refusal: unknown package alias.
+    req_unk, _ = ocreq_multi_package_request(
+        [{
+            "owner": 2, "build": 2, "role": 2,
+            "snapshots": [(2, b"main.omg", (0, b"use {missing}/mod.omg;\nmachine main() -> u8 { 42 }\n"))],
+        }],
+        edges=(), root_package=0, root_role=2,
+    )
+    yield "refuse-unknown-pkg-alias", req_unk, None
+
+    # Refusal: missing file in same package.
+    req_miss, _ = ocreq_multi_package_request(
+        [{
+            "owner": 2, "build": 2, "role": 2,
+            "snapshots": [(2, b"main.omg", (0, b"use nope.omg;\nmachine main() -> u8 { 42 }\n"))],
+        }],
+        edges=(), root_package=0, root_role=2,
+    )
+    yield "refuse-missing-same-pkg-file", req_miss, None
+
+    # Refusal: unranked call cycle across files.
+    req_cyc, _ = ocreq_multi_package_request(
+        [{
+            "owner": 2, "build": 2, "role": 2,
+            "snapshots": [
+                (2, b"helper.omg", (0, b"use main.omg;\nmachine pong() -> u8 { main::ping() }\n")),
+                (2, b"main.omg", (0, b"use helper.omg;\nmachine ping() -> u8 { helper::pong() }\nmachine main() -> u8 { ping() }\n")),
+            ],
+        }],
+        edges=(), root_package=0, root_role=2,
+    )
+    yield "refuse-unranked-cross-file-cycle", req_cyc, None
+
+    # Refusal: local build.omg in dependency package (must never be bypassed).
+    req_bld, _ = ocreq_multi_package_request(
+        [
+            {
+                "owner": 1, "build": 1, "name": b"pkg",
+                "lineage_payload": ws_lineage(b"pkg"), "role": 1,
+                "snapshots": [
+                    (2, b"build.omg", (0, b"machine build(builder: @mutable BuildPlan) {}\n")),
+                    (2, b"mod.omg", (0, b"public machine ok() -> u8 { 42 }\n")),
+                ],
+            },
+            {
+                "owner": 2, "build": 2, "role": 2,
+                "snapshots": [(2, b"main.omg", (0, b"use {pkg}/mod.omg;\nmachine main() -> u8 { mod::ok() }\n"))],
+            },
+        ],
+        edges=[(1, 1, b"pkg", 0)], root_package=1, root_role=2,
+    )
+    yield "refuse-local-build-in-dep", req_bld, None
+
+    # Refusal: executable .omg in dependency package.
+    req_exec, _ = ocreq_multi_package_request(
+        [
+            {
+                "owner": 1, "build": 2, "name": b"pkg",
+                "lineage_payload": ws_lineage(b"pkg"), "role": 1,
+                "snapshots": [(2, b"mod.omg", (1, b"public machine ok() -> u8 { 42 }\n"))],
+            },
+            {
+                "owner": 2, "build": 2, "role": 2,
+                "snapshots": [(2, b"main.omg", (0, b"use {pkg}/mod.omg;\nmachine main() -> u8 { mod::ok() }\n"))],
+            },
+        ],
+        edges=[(1, 1, b"pkg", 0)], root_package=1, root_role=2,
+    )
+    yield "refuse-executable-omg-in-dep", req_exec, None
+
+    # Refusal: multi-file root package without main.omg.
+    req_nm, _ = ocreq_multi_package_request(
+        [{
+            "owner": 2, "build": 2, "role": 2,
+            "snapshots": [
+                (2, b"a.omg", (0, b"machine a() -> u8 { 42 }\n")),
+                (2, b"b.omg", (0, b"machine main() -> u8 { 42 }\n")),
+            ],
+        }],
+        edges=(), root_package=0, root_role=2,
+    )
+    yield "refuse-multifile-root-without-main-omg", req_nm, None
+
+    # Refusal: Build-scoped edge (scope == 2) not visible to Product sources.
+    req_bscope, _ = ocreq_multi_package_request(
+        [
+            {
+                "owner": 1, "build": 2, "name": b"pkg",
+                "lineage_payload": ws_lineage(b"pkg"), "role": 1,
+                "snapshots": [(2, b"mod.omg", (0, b"public machine ok() -> u8 { 42 }\n"))],
+            },
+            {
+                "owner": 2, "build": 2, "role": 2,
+                "snapshots": [(2, b"main.omg", (0, b"use {pkg}/mod.omg;\nmachine main() -> u8 { mod::ok() }\n"))],
+            },
+        ],
+        edges=[(1, 2, b"pkg", 0)], root_package=1, root_role=2,
+    )
+    yield "refuse-build-scope-edge-in-product", req_bscope, None
+
+    # Refusal: non-identifier Product dependency alias.
+    req_bad_alias, _ = ocreq_multi_package_request(
+        [
+            {
+                "owner": 1, "build": 2, "name": b"my-lib",
+                "lineage_payload": ws_lineage(b"my-lib"), "role": 1,
+                "snapshots": [(2, b"mod.omg", (0, b"public machine ok() -> u8 { 42 }\n"))],
+            },
+            {
+                "owner": 2, "build": 2, "role": 2,
+                "snapshots": [(2, b"main.omg", (0, b"machine main() -> u8 { 42 }\n"))],
+            },
+        ],
+        edges=[(1, 1, b"my-lib", 0)], root_package=1, root_role=2,
+    )
+    yield "refuse-non-ident-product-alias", req_bad_alias, None
