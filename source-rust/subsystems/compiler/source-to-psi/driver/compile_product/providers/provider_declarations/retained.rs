@@ -40,8 +40,7 @@ pub fn rejoin_provider_defaults_from_side_tables(
 /// `ResolvedSideTable` + `SourceMap`. When `defaults` is `true`, entries whose
 /// subject source file is not loaded in `scope` are skipped; otherwise every
 /// retained entry must resolve cleanly and re-anchor any retained applications.
-#[allow(dead_code)]
-pub(crate) fn rejoin_in_scope_from_side_tables(
+fn rejoin_in_scope_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
@@ -194,7 +193,7 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
 /// [`SideTableProviderSelection`] (and optional static operand application
 /// graphs) into a [`RetainedProviderSelection`] directly over frozen
 /// `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees`.
-#[allow(dead_code, clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn capture_provider_selection_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

@@ -1,47 +1,10 @@
 //! Each registered satisfier receives its own checked ProgramEntry root.
 //! The application and every test start from the same captured source.
-#![allow(dead_code)]
-use crate::compile_product::ProductSourceInputs;
-use crate::*;
 use diagnostics::{Diagnostic, DriverRefusalKind};
-use source_admission::RetainedDeclaration;
 pub use source_declarations::declaration_selection::{
     TestEnginePolicy, TestEngineSelection, TestExpectations, TestFileExpectation,
     TestInvocationInputs, TestTargetEngines,
 };
-use source_declarations::source_selections::TestGroupRegistration;
-
-pub struct CohortPsiPublication {
-    pub publication: PublishedTargetProgram,
-    pub entries: Vec<semantic_vocabulary::MachineId>,
-}
-
-pub struct TestRoot {
-    pub group: String,
-    pub name: String,
-    pub inputs: TestInvocationInputs,
-    pub expected: TestExpectations,
-    pub engines: TestEngineSelection,
-    pub providers: Vec<crate::declaration_selection::ExecutedProductSelection>,
-    group_declaration: RetainedDeclaration,
-    registration: crate::declaration_selection::BuildSelectionOrigin,
-    declaration: RetainedDeclaration,
-    adapter: Option<RetainedDeclaration>,
-}
-
-impl TestRoot {
-    pub fn registration_origin(&self) -> &crate::declaration_selection::BuildSelectionOrigin {
-        &self.registration
-    }
-}
-
-pub struct RegisteredTests<'a> {
-    target: &'a str,
-    source: ProductSourceInputs<'a>,
-    continuation: crate::SourceTypingCheckpoint,
-    pub roots: Vec<TestRoot>,
-    pub notes: Vec<String>,
-}
 
 #[derive(Clone, Default)]
 pub struct TestSelection {
@@ -53,78 +16,6 @@ pub struct TestSelection {
 impl TestSelection {
     pub fn is_empty(&self) -> bool {
         self.groups.is_empty() && self.tags.is_empty() && self.excluded_tags.is_empty()
-    }
-
-    fn validate(
-        &self,
-        groups: &[TestGroupRegistration],
-        names: &[String],
-    ) -> Result<(), Vec<Diagnostic>> {
-        if self.is_empty() {
-            return Ok(());
-        }
-        let available_names = if self.groups.is_empty() {
-            Vec::new()
-        } else {
-            let mut names: Vec<_> = names.iter().map(String::as_str).collect();
-            names.sort_unstable();
-            names.dedup();
-            names
-        };
-        let available_tags = if self.tags.is_empty() && self.excluded_tags.is_empty() {
-            Vec::new()
-        } else {
-            let mut tags: Vec<_> = groups
-                .iter()
-                .flat_map(|group| group.configuration.tags.iter().map(String::as_str))
-                .collect();
-            tags.sort_unstable();
-            tags.dedup();
-            tags
-        };
-        let mut refusals = Vec::new();
-        for (flag, kind, requested, available) in [
-            ("--group", "group", &self.groups, &available_names),
-            ("--tag", "tag", &self.tags, &available_tags),
-            ("--exclude-tag", "tag", &self.excluded_tags, &available_tags),
-        ] {
-            for name in requested {
-                if available.binary_search(&name.as_str()).is_err() {
-                    let list = if available.is_empty() {
-                        "(none)".to_owned()
-                    } else {
-                        available
-                            .iter()
-                            .map(|name| format!("`{name}`"))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    };
-                    refusals.push(
-                        Diagnostic::error(format!(
-                            "unknown test {kind} `{name}` for {flag}; available {kind}s: {list}"
-                        ))
-                        .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
-                    );
-                }
-            }
-        }
-        if refusals.is_empty() {
-            Ok(())
-        } else {
-            Err(refusals)
-        }
-    }
-
-    fn includes(&self, name: &str, tags: &[String]) -> bool {
-        (self.groups.is_empty() || self.groups.iter().any(|group| group == name))
-            && (self.tags.is_empty() || self.tags.iter().any(|tag| tags.contains(tag)))
-            && !self.excluded_tags.iter().any(|tag| tags.contains(tag))
-    }
-}
-
-impl<'a> RegisteredTests<'a> {
-    pub fn typing_checkpoint(&self) -> crate::RetainedProductTyping {
-        crate::RetainedProductTyping(self.continuation.clone())
     }
 }
 
@@ -1294,39 +1185,7 @@ pub fn compile_adapted_cohort(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        TestSelection, discover_tests_from_side_tables, publish_discovered_test_via_side_tables,
-    };
-
-    #[test]
-    fn test_selection_validates_groups_and_applies_include_exclude_filters() {
-        let selection = TestSelection {
-            groups: vec!["Alpha::run".to_owned()],
-            tags: vec!["fast".to_owned()],
-            excluded_tags: vec!["slow".to_owned()],
-        };
-        let names = vec!["Alpha::run".to_owned(), "Beta::run".to_owned()];
-
-        // Unknown group is refused.
-        let bad_group = TestSelection {
-            groups: vec!["Missing::run".to_owned()],
-            ..Default::default()
-        };
-        assert!(bad_group.validate(&[], &names).is_err());
-
-        // Group-only selection validates without needing tags.
-        let group_only = TestSelection {
-            groups: vec!["Alpha::run".to_owned()],
-            ..Default::default()
-        };
-        assert!(group_only.validate(&[], &names).is_ok());
-
-        // Include/exclude precedence: excluded tag overrides matching included tag.
-        assert!(selection.includes("Alpha::run", &["fast".to_owned()]));
-        assert!(!selection.includes("Beta::run", &["fast".to_owned()]));
-        assert!(!selection.includes("Alpha::run", &["fast".to_owned(), "slow".to_owned()]));
-        assert!(!selection.includes("Alpha::run", &["other".to_owned()]));
-    }
+    use super::{discover_tests_from_side_tables, publish_discovered_test_via_side_tables};
 
     #[test]
     fn side_table_test_discovery_and_publication_runs_without_typed_trees() {

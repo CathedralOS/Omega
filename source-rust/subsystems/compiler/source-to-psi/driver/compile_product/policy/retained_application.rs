@@ -135,7 +135,6 @@ pub fn rejoin_retained_application_graph_from_side_tables(
 /// [`ProductStaticOperandGraph`] directly against the ambient [`SourceMap`]
 /// with zero `TypedTrees` dependency, refusing empty identities and missing
 /// source anchors fail-closed.
-#[allow(dead_code)]
 pub(in super::super) fn capture_from_side_tables(
     mut graph: crate::declaration_selection::product_operands::ProductStaticOperandGraph,
     ambient: &crate::source_inputs::SourceMap,
@@ -156,7 +155,6 @@ pub(in super::super) fn capture_from_side_tables(
 /// declaration anchors in `retained.graph` onto `receiving_files` in `scope`,
 /// failing closed with [`DriverRefusalKind::RetainedDeclarationMissing`] if any
 /// anchor points to an unloaded, foreign, or ambiguous source.
-#[allow(dead_code)]
 pub(in super::super) fn reanchor_retained_application_for_receiving_sources(
     retained: &RetainedProductApplication,
     receiving_files: &crate::source_inputs::SourceMap,

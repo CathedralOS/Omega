@@ -20,36 +20,6 @@ impl AdvisoryKey {
             source: Arc::clone(source),
         }
     }
-
-    /// Construct an [`AdvisoryKey`] directly from a frozen syntax [`source_text::SourceSpan`]
-    /// and [`crate::source_inputs::SourceMap`] without `TypedTrees`.
-    #[allow(dead_code)]
-    pub(super) fn from_source_span(
-        sources: &crate::source_inputs::SourceMap,
-        span: source_text::SourceSpan,
-    ) -> Option<Self> {
-        let file = sources.get(span.source_id)?;
-        Some(Self::new(&file.path, span.span.start, &file.source))
-    }
-}
-
-/// Upsert an advisory entry keyed directly by a frozen syntax [`source_text::SourceSpan`]
-/// and [`crate::source_inputs::SourceMap`]. Returns `None` if the span's source is absent.
-#[allow(dead_code)]
-pub(super) fn upsert_sorted_span<'a, V>(
-    entries: &'a mut Vec<(AdvisoryKey, V)>,
-    sources: &crate::source_inputs::SourceMap,
-    span: source_text::SourceSpan,
-    default: impl FnOnce() -> V,
-) -> Option<&'a mut V> {
-    let file = sources.get(span.source_id)?;
-    Some(upsert_sorted_ref(
-        entries,
-        &file.path,
-        span.span.start,
-        &file.source,
-        default,
-    ))
 }
 
 pub(super) fn upsert_sorted_ref<'a, V>(
@@ -183,32 +153,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn advisory_key_from_source_span_and_upsert_sorted_span() {
-        let mut sources = crate::source_inputs::SourceMap::default();
-        let file = sources.add_with_metadata(
-            Path::new("main.omg").to_path_buf(),
-            "machine main() -> u64 { 0 }".to_owned(),
-            Path::new(".").to_path_buf(),
-            None,
-            source_admission::SourceOrigin::User,
-        );
-        let span = source_text::SourceSpan::new(file.source_id, source_text::Span::new(8, 12));
-        let key = AdvisoryKey::from_source_span(&sources, span).expect("registered source");
-        assert_eq!(key.byte_offset, 8);
-        assert_eq!(key.path.as_ref(), Path::new("main.omg"));
-
-        let mut entries: Vec<(AdvisoryKey, u32)> = Vec::new();
-        *upsert_sorted_span(&mut entries, &sources, span, || 0).expect("upsert succeeds") += 1;
-        *upsert_sorted_span(&mut entries, &sources, span, || 0).expect("second upsert hits") += 2;
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].1, 3);
-
-        let missing =
-            source_text::SourceSpan::new(source_text::SourceId(999), source_text::Span::new(0, 1));
-        assert!(AdvisoryKey::from_source_span(&sources, missing).is_none());
-        assert!(upsert_sorted_span(&mut entries, &sources, missing, || 0).is_none());
     }
 }

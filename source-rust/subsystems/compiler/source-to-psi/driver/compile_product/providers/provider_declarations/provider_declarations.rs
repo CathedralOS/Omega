@@ -3,21 +3,11 @@
 mod record;
 mod requests;
 mod retained;
+pub(crate) use record::resolve_provider_operand_in_scope;
 pub use record::{SideTableProviderSelection, SideTableProviderSelectionIdentity};
-#[allow(unused_imports)]
-pub(crate) use record::{
-    collect_provider_request_constants_from_side_tables, resolve_provider_operand_in_scope,
-};
+pub(crate) use retained::capture_provider_selection_from_side_tables;
 pub use retained::rejoin_provider_defaults_from_side_tables;
-#[allow(unused_imports)]
-pub(crate) use retained::{
-    capture_provider_selection_from_side_tables, rejoin_in_scope_from_side_tables,
-};
 
-#[allow(unused_imports)]
-pub use crate::compile_product::provider_choices::{
-    SideTableTargetProviderDefaults, retain_provider_defaults_from_side_tables,
-};
 use diagnostics::{Diagnostic, DriverRefusalKind};
 pub use provider_choice_inputs::{
     ProviderApplicationId, ProviderOperatorFamilyCoordinate, ProviderOperatorFamilySelection,
@@ -61,7 +51,6 @@ pub struct SideTableFormedProviderSelection {
 /// operator/token-requirement overload matching `slot` within `scope` and the
 /// same package instance, refusing non-boundary or non-requirement members
 /// fail-closed.
-#[allow(dead_code)]
 pub(crate) fn operator_family_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
@@ -147,7 +136,7 @@ pub(crate) fn operator_family_from_side_tables(
 /// application requirements, and checks non-generic conformance lifetime
 /// spelling directly over frozen `SyntaxTrees` + `ResolvedSideTable` +
 /// `SourceMap`.
-#[allow(dead_code, clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn form_provider_selection_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

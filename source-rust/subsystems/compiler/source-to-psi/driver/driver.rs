@@ -74,7 +74,7 @@ pub(crate) mod stage_sources;
 pub mod streaming_pipeline;
 
 use crate::{CompileTimings, PublishedPsi, PublishedTargetProgram, StageSource};
-use compile_product::{CompletedProductSource, ProductEntry, ProductSourceInputs};
+use compile_product::{CompletedProductSource, ProductEntry};
 use diagnostics::Diagnostic;
 
 pub(crate) fn publish_stage(
@@ -213,19 +213,6 @@ pub(crate) fn publish_stage_with_typing_and_stats(
             review_package,
         )?;
         Ok((psi, completed))
-    }
-}
-
-impl ProductSourceInputs<'_> {
-    /// Discovers concrete zero-parameter top-level test machines for `source`
-    /// directly via Stages `02 -> 04` additive side-tables (zero `TypedTrees`).
-    #[allow(dead_code)]
-    pub(crate) fn admit_tests_via_side_tables(
-        source: &StageSource<'_>,
-        name_prefix: Option<&str>,
-        timings: &mut CompileTimings,
-    ) -> Result<Vec<registered_tests::SideTableDiscoveredTest>, Vec<Diagnostic>> {
-        registered_tests::discover_stage_tests_via_side_tables(source, name_prefix, timings)
     }
 }
 
@@ -426,35 +413,6 @@ machine main() -> u64 { helper(41u64) }
             .open_aligned_view(&aligned_policy)
             .expect("open 64-byte-aligned Section 6 summary view");
         assert!(!view.is_empty());
-    }
-
-    #[test]
-    fn admit_tests_via_side_tables_discovers_and_filters_without_typed_trees() {
-        let source_text = "\
-machine test_ok() -> u64 { 7u64 }
-machine helper(value: u64) -> u64 { value }
-machine main() -> u64 { test_ok() }
-";
-        let parsed = parse_standalone_stage(source_text);
-        let stage = StageSource {
-            parsed: Box::new(parsed),
-            product: standalone_product_inputs(),
-        };
-        let mut timings = CompileTimings::default();
-        let discovered =
-            ProductSourceInputs::admit_tests_via_side_tables(&stage, Some("test_"), &mut timings)
-                .expect("side-table test discovery succeeds");
-        assert_eq!(discovered.len(), 1);
-        assert_eq!(discovered[0].name, "test_ok");
-
-        // Negative twin: non-matching prefix discovers zero tests.
-        let unmatched = ProductSourceInputs::admit_tests_via_side_tables(
-            &stage,
-            Some("missing_prefix_"),
-            &mut timings,
-        )
-        .expect("non-matching prefix succeeds with empty discovery");
-        assert!(unmatched.is_empty());
     }
 
     #[test]
