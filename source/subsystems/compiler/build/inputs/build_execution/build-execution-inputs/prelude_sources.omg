@@ -742,38 +742,35 @@ machine retain_imports_slices(
 
     machine sift_down_resolved(
         rows: @mutable [|bindings|::ResolvedImportRow],
-        root: u64,
-        end: u64,
-        steps_remaining: u64
+        root_index: u64,
+        heap_size: u64
     )
-        requires root < end && end <= rows.length
-        terminates by steps_remaining
+        requires root_index < heap_size && heap_size <= rows.length
+        terminates by heap_size - root_index
     {
-        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                transition left < end {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match resolved_row_gt(rows[right_child], rows[left_child]) {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && resolved_row_gt(rows[largest_child], rows[root_index]) {
                     false -> {},
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best_child: u64 = match right < end {
-                            true ->
-                                match resolved_row_gt(rows[right], rows[left]) {
-                                    true -> right,
-                                    false -> left
-                                },
-                            false -> left
-                        };
-                        transition resolved_row_gt(rows[best_child], rows[root]) {
-                            false -> {},
-                            true -> {
-                                let tmp: |bindings|::ResolvedImportRow = rows[root];
-                                rows[root] = rows[best_child];
-                                rows[best_child] = tmp;
-                                sift_down_resolved(rows, best_child, end, steps_remaining - 1u64)
-                            }
-                        }
+                        let saved_row: |bindings|::ResolvedImportRow = rows[root_index];
+                        rows[root_index] = rows[largest_child];
+                        rows[largest_child] = saved_row;
+                        sift_down_resolved(rows, largest_child, heap_size)
                     }
                 }
             }
@@ -782,38 +779,38 @@ machine retain_imports_slices(
 
     machine build_resolved_heap(
         rows: @mutable [|bindings|::ResolvedImportRow],
-        end: u64,
-        pos: u64
+        heap_size: u64,
+        remaining_roots: u64
     )
-        requires pos <= end && end <= rows.length
-        terminates by pos
+        requires remaining_roots <= heap_size && heap_size <= rows.length
+        terminates by remaining_roots
     {
-        transition pos > 0u64 {
+        transition remaining_roots > 0u64 {
             false -> {},
             true -> {
-                let root: u64 = pos - 1u64;
-                sift_down_resolved(rows, root, end, 64u64);
-                build_resolved_heap(rows, end, root)
+                let root_index: u64 = remaining_roots - 1u64;
+                sift_down_resolved(rows, root_index, heap_size);
+                build_resolved_heap(rows, heap_size, root_index)
             }
         }
     }
 
     machine drain_resolved_heap(
         rows: @mutable [|bindings|::ResolvedImportRow],
-        end: u64
+        heap_size: u64
     )
-        requires end <= rows.length
-        terminates by end
+        requires heap_size <= rows.length
+        terminates by heap_size
     {
-        transition end > 1u64 {
+        transition heap_size > 1u64 {
             false -> {},
             true -> {
-                let last: u64 = end - 1u64;
-                let tmp: |bindings|::ResolvedImportRow = rows[0u64];
-                rows[0u64] = rows[last];
-                rows[last] = tmp;
-                sift_down_resolved(rows, 0u64, last, 64u64);
-                drain_resolved_heap(rows, last)
+                let last_index: u64 = heap_size - 1u64;
+                let saved_row: |bindings|::ResolvedImportRow = rows[0u64];
+                rows[0u64] = rows[last_index];
+                rows[last_index] = saved_row;
+                sift_down_resolved(rows, 0u64, last_index);
+                drain_resolved_heap(rows, last_index)
             }
         }
     }
