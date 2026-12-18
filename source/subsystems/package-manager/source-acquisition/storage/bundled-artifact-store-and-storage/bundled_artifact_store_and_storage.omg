@@ -118,32 +118,31 @@ machine is_ascii_whitespace(
     byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
 }
 
-machine skip_leading_ws(
-    bytes: @[u8; 32],
-    idx: u64,
-    end: u64
+machine skip_leading_ws_slice(
+    bytes: @[u8],
+    idx: u64
 ) -> u64
-    requires idx <= end && end <= 32u64
-    ensures result <= end
-    terminates by end - idx
+    requires idx <= bytes.length
+    ensures result <= bytes.length
+    terminates by bytes.length - idx
 {
-    transition (idx >= end || idx >= 32u64) {
+    transition (idx >= bytes.length) {
         true -> idx,
         false -> {
             transition (is_ascii_whitespace(bytes[idx])) {
-                true -> skip_leading_ws(bytes, idx + 1u64, end),
+                true -> skip_leading_ws_slice(bytes, idx + 1u64),
                 false -> idx
             }
         }
     }
 }
 
-machine trim_trailing_ws(
-    bytes: @[u8; 32],
+machine trim_trailing_ws_slice(
+    bytes: @[u8],
     start: u64,
     end: u64
 ) -> u64
-    requires start <= end && end <= 32u64
+    requires start <= end && end <= bytes.length
     ensures result >= start && result <= end
     terminates by end - start
 {
@@ -152,58 +151,58 @@ machine trim_trailing_ws(
         false -> {
             let last: u64 = end - 1u64;
             transition (is_ascii_whitespace(bytes[last])) {
-                true -> trim_trailing_ws(bytes, start, last),
+                true -> trim_trailing_ws_slice(bytes, start, last),
                 false -> end
             }
         }
     }
 }
 
-machine u64_from_digit_byte(
-    b: u8
-) -> u64 {
-    transition (b) {
-        48u8 -> 0u64,
-        49u8 -> 1u64,
-        50u8 -> 2u64,
-        51u8 -> 3u64,
-        52u8 -> 4u64,
-        53u8 -> 5u64,
-        54u8 -> 6u64,
-        55u8 -> 7u64,
-        56u8 -> 8u64,
-        _ -> 9u64
-    }
-}
-
-machine parse_decimal_loop(
-    bytes: @[u8; 32],
+machine parse_decimal_slice_loop(
+    bytes: @[u8],
     idx: u64,
     end: u64,
     acc: u64
 ) -> u64
-    requires idx <= end && end <= 32u64
+    requires idx <= end && end <= bytes.length
     terminates by end - idx
 {
-    transition (idx >= end || idx >= 32u64) {
+    transition (idx >= end) {
         true -> acc,
         false -> {
             let b: u8 = bytes[idx];
-            transition (b < 48u8 || b > 57u8) {
-                true -> DEFAULT_CACHE_MAX_BYTES,
-                false -> {
-                    let digit: u64 = u64_from_digit_byte(b);
+            transition (b >= 48u8 && b <= 57u8) {
+                false -> DEFAULT_CACHE_MAX_BYTES,
+                true -> {
+                    let digit: u64 = (b - 48u8) as u64;
                     transition (acc > 1844674407370955161u64) {
                         true -> DEFAULT_CACHE_MAX_BYTES,
                         false -> {
                             let scaled: u64 = acc * 10u64;
-                            transition (scaled > U64_MAX_VALUE - digit) {
-                                true -> DEFAULT_CACHE_MAX_BYTES,
-                                false -> parse_decimal_loop(bytes, idx + 1u64, end, scaled + digit)
+                            transition (digit <= 9u64 && digit <= U64_MAX_VALUE - scaled) {
+                                false -> DEFAULT_CACHE_MAX_BYTES,
+                                true -> parse_decimal_slice_loop(bytes, idx + 1u64, end, scaled + digit)
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+public machine parse_cache_max_bytes_slice(
+    has_value: bool,
+    bytes: @[u8]
+) -> u64 {
+    transition (!has_value) {
+        true -> DEFAULT_CACHE_MAX_BYTES,
+        false -> {
+            let start: u64 = skip_leading_ws_slice(bytes, 0u64);
+            let end: u64 = trim_trailing_ws_slice(bytes, start, bytes.length);
+            transition (start >= end) {
+                true -> DEFAULT_CACHE_MAX_BYTES,
+                false -> parse_decimal_slice_loop(bytes, start, end, 0u64)
             }
         }
     }
@@ -216,60 +215,60 @@ public machine parse_cache_max_bytes(
 ) -> u64 {
     transition (!has_value || raw_len > 32u64) {
         true -> DEFAULT_CACHE_MAX_BYTES,
-        false -> {
-            let start: u64 = skip_leading_ws(bytes, 0u64, raw_len);
-            let end: u64 = trim_trailing_ws(bytes, start, raw_len);
-            transition (start >= end) {
-                true -> DEFAULT_CACHE_MAX_BYTES,
-                false -> parse_decimal_loop(bytes, start, end, 0u64)
-            }
-        }
+        false -> parse_cache_max_bytes_slice(true, @bytes[0u64..raw_len])
     }
 }
 
 machine hex_nibble_ascii(
     nibble: u8
 ) -> u8 {
-    transition (nibble) {
-        0u8 -> 48u8,
-        1u8 -> 49u8,
-        2u8 -> 50u8,
-        3u8 -> 51u8,
-        4u8 -> 52u8,
-        5u8 -> 53u8,
-        6u8 -> 54u8,
-        7u8 -> 55u8,
-        8u8 -> 56u8,
-        9u8 -> 57u8,
-        10u8 -> 97u8,
-        11u8 -> 98u8,
-        12u8 -> 99u8,
-        13u8 -> 100u8,
-        14u8 -> 101u8,
-        _ -> 102u8
+    let masked: u8 = nibble & 15u8;
+    transition (masked < 10u8) {
+        true -> 48u8 + masked,
+        false -> 87u8 + masked
     }
 }
 
-machine format_hex_loop(
-    digest: @[u8; 32],
-    out: @mutable [u8; 64],
+machine format_hex_slice_loop(
+    digest: @[u8],
+    out: @mutable [u8],
     idx: u64
-) -> u64
-    requires idx <= 32u64
-    terminates by 32 - idx
+)
+    requires digest.length <= 9223372036854775807u64
+    requires idx <= digest.length
+    requires out.length >= digest.length * 2u64
+    terminates by digest.length - idx
 {
-    transition (idx >= 32u64) {
-        true -> idx,
+    transition (idx >= digest.length) {
+        true -> {},
         false -> {
             let byte: u8 = digest[idx];
             let hi: u8 = (byte >> 4u8) & 15u8;
             let lo: u8 = byte & 15u8;
             let dst_hi: u64 = idx * 2u64;
             let dst_lo: u64 = dst_hi + 1u64;
-            out[dst_hi] = hex_nibble_ascii(hi);
-            out[dst_lo] = hex_nibble_ascii(lo);
-            format_hex_loop(digest, out, idx + 1u64)
+            transition (dst_hi < out.length && dst_lo < out.length) {
+                false -> {},
+                true -> {
+                    out[dst_hi] = hex_nibble_ascii(hi);
+                    out[dst_lo] = hex_nibble_ascii(lo);
+                    format_hex_slice_loop(digest, out, idx + 1u64)
+                }
+            }
         }
+    }
+}
+
+public machine format_hex_digest_into(
+    digest: @[u8],
+    out: @mutable [u8]
+) -> bool {
+    transition (digest.length <= 9223372036854775807u64 && out.length >= digest.length * 2u64) {
+        true -> {
+            format_hex_slice_loop(digest, out, 0u64);
+            true
+        },
+        false -> false
     }
 }
 
@@ -277,7 +276,19 @@ public machine format_hex_digest(
     digest: @[u8; 32],
     out: @mutable [u8; 64]
 ) {
-    _ = format_hex_loop(digest, out, 0u64);
+    _ = format_hex_digest_into(@digest[..], @mutable out[..]);
+}
+
+public machine is_stage_entry_name_slice(
+    name: @[u8]
+) -> bool {
+    transition (name.length < 7u64) {
+        true -> false,
+        false -> {
+            name[0u64] == 46u8 && name[1u64] == 115u8 && name[2u64] == 116u8 && name[3u64] == 97u8 && name[4u64] == 103u8 && name[5u64] == 101u8
+                && name[6u64] == 45u8
+        }
+    }
 }
 
 public machine is_stage_entry_name(
@@ -286,10 +297,7 @@ public machine is_stage_entry_name(
 ) -> bool {
     transition (len < 7u64 || len > 32u64) {
         true -> false,
-        false -> {
-            name[0u64] == 46u8 && name[1u64] == 115u8 && name[2u64] == 116u8 && name[3u64] == 97u8 && name[4u64] == 103u8 && name[5u64] == 101u8
-                && name[6u64] == 45u8
-        }
+        false -> is_stage_entry_name_slice(@name[0u64..len])
     }
 }
 

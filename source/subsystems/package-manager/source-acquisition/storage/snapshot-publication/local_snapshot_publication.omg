@@ -136,18 +136,18 @@ public machine plan_finalize_local_tree(
     }
 }
 
-machine stage_alloc_loop(
-    outcomes: @[u64; 8],
-    count: u64,
+machine stage_alloc_slice_loop(
+    outcomes: @[u64],
     idx: u64,
     classified_is_dir: bool,
     identity_matches: bool
 ) -> StageAllocationPlan
-    requires count <= 8u64
-    requires idx <= count
-    terminates by count - idx
+    requires idx <=
+    outcomes.length
+    terminates by
+    outcomes.length - idx
 {
-    transition (idx >= count) {
+    transition (idx >= outcomes.length) {
         true -> StageAllocationPlan {
                 status: STAGE_ALLOC_ERR_EXHAUSTED,
                 attempts: idx,
@@ -156,7 +156,7 @@ machine stage_alloc_loop(
         false -> {
             let outcome: u64 = outcomes[idx];
             transition (outcome == CREATE_DIR_ALREADY_EXISTS) {
-                true -> stage_alloc_loop(outcomes, count, idx + 1u64, classified_is_dir, identity_matches),
+                true -> stage_alloc_slice_loop(outcomes, idx + 1u64, classified_is_dir, identity_matches),
                 false -> {
                     transition (outcome == CREATE_DIR_IO_ERROR) {
                         true -> StageAllocationPlan {
@@ -194,6 +194,14 @@ machine stage_alloc_loop(
     }
 }
 
+public machine plan_pending_stage_allocation_slice(
+    outcomes: @[u64],
+    classified_is_dir: bool,
+    identity_matches: bool
+) -> StageAllocationPlan {
+    stage_alloc_slice_loop(outcomes, 0u64, classified_is_dir, identity_matches)
+}
+
 public machine plan_pending_stage_allocation(
     outcomes: @[u64; 8],
     count: u64,
@@ -206,7 +214,7 @@ public machine plan_pending_stage_allocation(
                 attempts: 0u64,
                 path_joins: 0u64
             },
-        false -> stage_alloc_loop(outcomes, count, 0u64, classified_is_dir, identity_matches)
+        false -> plan_pending_stage_allocation_slice(@outcomes[0u64..count], classified_is_dir, identity_matches)
     }
 }
 
