@@ -208,36 +208,36 @@ public machine build_requirement_selections(
     machine sift_down_req(
         buffer: @mutable [RequirementSelectionEntry],
         root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires heap_len <= buffer.length && root < heap_len
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_len - root) - 1u64;
+        transition root < remaining_after_root {
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                let right: u64 = left + 1u64;
-                let best_left: u64 = match left < heap_len {
-                    true -> match requirement_key_is_less(buffer[root], buffer[left]) {
-                        true -> left,
-                        false -> root
-                    },
+                let tail_count: u64 = remaining_after_root - root;
+                let left: u64 = heap_len - tail_count;
+                let best_left: u64 = match requirement_key_is_less(buffer[root], buffer[left]) {
+                    true -> left,
                     false -> root
                 };
-                let best: u64 = match right < heap_len {
-                    true -> match requirement_key_is_less(buffer[best_left], buffer[right]) {
-                        true -> right,
-                        false -> best_left
+                let best: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right: u64 = heap_len - (tail_count - 1u64);
+                        match requirement_key_is_less(buffer[best_left], buffer[right]) {
+                            true -> right,
+                            false -> best_left
+                        }
                     },
                     false -> best_left
                 };
-                match best != root {
+                match best != root && best < heap_len && heap_len - best < heap_len - root {
                     true -> {
                         let tmp: RequirementSelectionEntry = buffer[root];
                         buffer[root] = buffer[best];
                         buffer[best] = tmp;
-                        sift_down_req(buffer, best, heap_len, steps_remaining - 1u64)
+                        sift_down_req(buffer, best, heap_len)
                     },
                     false -> {}
                 }
@@ -257,7 +257,7 @@ public machine build_requirement_selections(
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
-                sift_down_req(buffer, parent, count, 64u64);
+                sift_down_req(buffer, parent, count);
                 heapify_reqs(buffer, parent, count)
             },
             false -> {}
@@ -277,7 +277,7 @@ public machine build_requirement_selections(
                 let tmp: RequirementSelectionEntry = buffer[0u64];
                 buffer[0u64] = buffer[last];
                 buffer[last] = tmp;
-                sift_down_req(buffer, 0u64, last, 64u64);
+                sift_down_req(buffer, 0u64, last);
                 extract_reqs(buffer, last)
             },
             false -> {}
@@ -379,31 +379,39 @@ public machine lookup_requirement_selection(
         true -> entry_count,
         false -> sorted_entries.length
     };
-    search_loop(sorted_entries, target, 0u64, bounded_count, bounded_count)
+    search_loop(sorted_entries, target, 0u64, bounded_count)
 
     machine search_loop(
         entries: @[RequirementSelectionEntry],
         key: RequirementSelectionEntry,
-        low: u64,
-        high: u64,
-        remaining_steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        terminates by remaining_steps
+        requires low_index <= entries.length && remaining_span <= entries.length - low_index
+        terminates by remaining_span
     {
-        transition low >= high || remaining_steps == 0u64 {
+        transition remaining_span == 0u64 {
             true -> 0u64,
             false -> {
-                let midpoint: u64 = low + ((high - low) / 2u64);
-                transition midpoint >= entries.length {
-                    true -> 0u64,
-                    false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < entries.length - low_index {
+                    false -> 0u64,
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
                         let entry: RequirementSelectionEntry = entries[midpoint];
                         transition requirement_key_equals(entry, key) {
                             true -> entry.selection_digest,
                             false -> {
                                 transition requirement_key_is_less(entry, key) {
-                                    true -> search_loop(entries, key, midpoint + 1u64, high, remaining_steps - 1u64),
-                                    false -> search_loop(entries, key, low, midpoint, remaining_steps - 1u64)
+                                    true -> {
+                                        let next_low: u64 = midpoint + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= entries.length && next_span <= entries.length - next_low && next_span < remaining_span {
+                                            true -> search_loop(entries, key, next_low, next_span),
+                                            false -> 0u64
+                                        }
+                                    },
+                                    false -> search_loop(entries, key, low_index, half_span)
                                 }
                             }
                         }
@@ -432,7 +440,7 @@ public machine lookup_call_origin(
     machine_id: u32,
     site_id: u32
 ) -> CallOriginLookupResult {
-    let start_index: u64 = lower_bound(sorted_calls, machine_id, site_id, 0u64, sorted_calls.length, sorted_calls.length);
+    let start_index: u64 = lower_bound(sorted_calls, machine_id, site_id, 0u64, sorted_calls.length);
     transition start_index >= sorted_calls.length {
         true -> CallOriginLookupResult {
                 status: QUESTIONS_ERR_CALL_ORIGIN_MISSING,
@@ -479,23 +487,32 @@ public machine lookup_call_origin(
         calls: @[CallOriginRow],
         target_machine: u32,
         target_site: u32,
-        low: u64,
-        high: u64,
-        remaining_steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        terminates by remaining_steps
+        requires low_index <= calls.length && remaining_span <= calls.length - low_index
+        ensures result <= calls.length
+        terminates by remaining_span
     {
-        transition low >= high || remaining_steps == 0u64 {
-            true -> low,
+        transition remaining_span == 0u64 {
+            true -> low_index,
             false -> {
-                let midpoint: u64 = low + ((high - low) / 2u64);
-                transition midpoint >= calls.length {
-                    true -> low,
-                    false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < calls.length - low_index {
+                    false -> low_index,
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
                         let row: CallOriginRow = calls[midpoint];
                         transition call_origin_key_is_less(row.machine_id, row.site_id, target_machine, target_site) {
-                            true -> lower_bound(calls, target_machine, target_site, midpoint + 1u64, high, remaining_steps - 1u64),
-                            false -> lower_bound(calls, target_machine, target_site, low, midpoint, remaining_steps - 1u64)
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition next_low <= calls.length && next_span <= calls.length - next_low && next_span < remaining_span {
+                                    true -> lower_bound(calls, target_machine, target_site, next_low, next_span),
+                                    false -> low_index
+                                }
+                            },
+                            false -> lower_bound(calls, target_machine, target_site, low_index, half_span)
                         }
                     }
                 }
@@ -623,7 +640,6 @@ machine lookup_unique_cleanup_question(
         authored_occurrence_ordinal,
         selected_declaration_id,
         0u64,
-        sorted_questions.length,
         sorted_questions.length
     );
     transition start_index >= sorted_questions.length {
@@ -658,19 +674,21 @@ machine lookup_unique_cleanup_question(
         target_owner: u32,
         target_occurrence: u32,
         target_decl: u32,
-        low: u64,
-        high: u64,
-        remaining_steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        terminates by remaining_steps
+        requires low_index <= questions.length && remaining_span <= questions.length - low_index
+        ensures result <= questions.length
+        terminates by remaining_span
     {
-        transition low >= high || remaining_steps == 0u64 {
-            true -> low,
+        transition remaining_span == 0u64 {
+            true -> low_index,
             false -> {
-                let midpoint: u64 = low + ((high - low) / 2u64);
-                transition midpoint >= questions.length {
-                    true -> low,
-                    false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < questions.length - low_index {
+                    false -> low_index,
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
                         let row: PublishedQuestionKeyRow = questions[midpoint];
                         transition published_question_key_is_less(
                                 row.lexical_owner_id,
@@ -680,8 +698,15 @@ machine lookup_unique_cleanup_question(
                                 target_occurrence,
                                 target_decl
                             ) {
-                            true -> lower_bound(questions, target_owner, target_occurrence, target_decl, midpoint + 1u64, high, remaining_steps - 1u64),
-                            false -> lower_bound(questions, target_owner, target_occurrence, target_decl, low, midpoint, remaining_steps - 1u64)
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition next_low <= questions.length && next_span <= questions.length - next_low && next_span < remaining_span {
+                                    true -> lower_bound(questions, target_owner, target_occurrence, target_decl, next_low, next_span),
+                                    false -> low_index
+                                }
+                            },
+                            false -> lower_bound(questions, target_owner, target_occurrence, target_decl, low_index, half_span)
                         }
                     }
                 }
@@ -793,36 +818,36 @@ public machine build_cleanup_bindings(
     machine sift_down_binding(
         buffer: @mutable [CleanupBindingRow],
         root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires heap_len <= buffer.length && root < heap_len
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_len - root) - 1u64;
+        transition root < remaining_after_root {
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                let right: u64 = left + 1u64;
-                let best_left: u64 = match left < heap_len {
-                    true -> match buffer[root].carrier_structural_type_id < buffer[left].carrier_structural_type_id {
-                        true -> left,
-                        false -> root
-                    },
+                let tail_count: u64 = remaining_after_root - root;
+                let left: u64 = heap_len - tail_count;
+                let best_left: u64 = match buffer[root].carrier_structural_type_id < buffer[left].carrier_structural_type_id {
+                    true -> left,
                     false -> root
                 };
-                let best: u64 = match right < heap_len {
-                    true -> match buffer[best_left].carrier_structural_type_id < buffer[right].carrier_structural_type_id {
-                        true -> right,
-                        false -> best_left
+                let best: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right: u64 = heap_len - (tail_count - 1u64);
+                        match buffer[best_left].carrier_structural_type_id < buffer[right].carrier_structural_type_id {
+                            true -> right,
+                            false -> best_left
+                        }
                     },
                     false -> best_left
                 };
-                match best != root {
+                match best != root && best < heap_len && heap_len - best < heap_len - root {
                     true -> {
                         let tmp: CleanupBindingRow = buffer[root];
                         buffer[root] = buffer[best];
                         buffer[best] = tmp;
-                        sift_down_binding(buffer, best, heap_len, steps_remaining - 1u64)
+                        sift_down_binding(buffer, best, heap_len)
                     },
                     false -> {}
                 }
@@ -842,7 +867,7 @@ public machine build_cleanup_bindings(
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
-                sift_down_binding(buffer, parent, count, 64u64);
+                sift_down_binding(buffer, parent, count);
                 heapify_bindings(buffer, parent, count)
             },
             false -> {}
@@ -862,7 +887,7 @@ public machine build_cleanup_bindings(
                 let tmp: CleanupBindingRow = buffer[0u64];
                 buffer[0u64] = buffer[last];
                 buffer[last] = tmp;
-                sift_down_binding(buffer, 0u64, last, 64u64);
+                sift_down_binding(buffer, 0u64, last);
                 extract_bindings(buffer, last)
             },
             false -> {}
@@ -921,25 +946,26 @@ public machine verify_cleanup_action(
         true -> binding_count,
         false -> sorted_bindings.length
     };
-    search_binding(sorted_bindings, carrier_structural_type_id, cleanup_machine_id, 0u64, bounded_count, bounded_count)
+    search_binding(sorted_bindings, carrier_structural_type_id, cleanup_machine_id, 0u64, bounded_count)
 
     machine search_binding(
         bindings: @[CleanupBindingRow],
         carrier_id: u32,
         target_machine: u32,
-        low: u64,
-        high: u64,
-        remaining_steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u32
-        terminates by remaining_steps
+        requires low_index <= bindings.length && remaining_span <= bindings.length - low_index
+        terminates by remaining_span
     {
-        transition low >= high || remaining_steps == 0u64 {
+        transition remaining_span == 0u64 {
             true -> QUESTIONS_ERR_CLEANUP_QUESTION_NOT_UNIQUE,
             false -> {
-                let midpoint: u64 = low + ((high - low) / 2u64);
-                transition midpoint >= bindings.length {
-                    true -> QUESTIONS_ERR_CLEANUP_QUESTION_NOT_UNIQUE,
-                    false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < bindings.length - low_index {
+                    false -> QUESTIONS_ERR_CLEANUP_QUESTION_NOT_UNIQUE,
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
                         let binding: CleanupBindingRow = bindings[midpoint];
                         transition binding.carrier_structural_type_id == carrier_id {
                             true -> {
@@ -950,8 +976,15 @@ public machine verify_cleanup_action(
                             },
                             false -> {
                                 transition binding.carrier_structural_type_id < carrier_id {
-                                    true -> search_binding(bindings, carrier_id, target_machine, midpoint + 1u64, high, remaining_steps - 1u64),
-                                    false -> search_binding(bindings, carrier_id, target_machine, low, midpoint, remaining_steps - 1u64)
+                                    true -> {
+                                        let next_low: u64 = midpoint + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= bindings.length && next_span <= bindings.length - next_low && next_span < remaining_span {
+                                            true -> search_binding(bindings, carrier_id, target_machine, next_low, next_span),
+                                            false -> QUESTIONS_ERR_CLEANUP_QUESTION_NOT_UNIQUE
+                                        }
+                                    },
+                                    false -> search_binding(bindings, carrier_id, target_machine, low_index, half_span)
                                 }
                             }
                         }
@@ -1034,36 +1067,36 @@ public machine verify_build_sites_unique(
     machine sift_down_site(
         buffer: @mutable [BuildSiteKeyRow],
         root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires heap_len <= buffer.length && root < heap_len
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_len - root) - 1u64;
+        transition root < remaining_after_root {
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                let right: u64 = left + 1u64;
-                let best_left: u64 = match left < heap_len {
-                    true -> match build_site_key_is_less(buffer[root], buffer[left]) {
-                        true -> left,
-                        false -> root
-                    },
+                let tail_count: u64 = remaining_after_root - root;
+                let left: u64 = heap_len - tail_count;
+                let best_left: u64 = match build_site_key_is_less(buffer[root], buffer[left]) {
+                    true -> left,
                     false -> root
                 };
-                let best: u64 = match right < heap_len {
-                    true -> match build_site_key_is_less(buffer[best_left], buffer[right]) {
-                        true -> right,
-                        false -> best_left
+                let best: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right: u64 = heap_len - (tail_count - 1u64);
+                        match build_site_key_is_less(buffer[best_left], buffer[right]) {
+                            true -> right,
+                            false -> best_left
+                        }
                     },
                     false -> best_left
                 };
-                match best != root {
+                match best != root && best < heap_len && heap_len - best < heap_len - root {
                     true -> {
                         let tmp: BuildSiteKeyRow = buffer[root];
                         buffer[root] = buffer[best];
                         buffer[best] = tmp;
-                        sift_down_site(buffer, best, heap_len, steps_remaining - 1u64)
+                        sift_down_site(buffer, best, heap_len)
                     },
                     false -> {}
                 }
@@ -1083,7 +1116,7 @@ public machine verify_build_sites_unique(
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
-                sift_down_site(buffer, parent, count, 64u64);
+                sift_down_site(buffer, parent, count);
                 heapify_sites(buffer, parent, count)
             },
             false -> {}
@@ -1103,7 +1136,7 @@ public machine verify_build_sites_unique(
                 let tmp: BuildSiteKeyRow = buffer[0u64];
                 buffer[0u64] = buffer[last];
                 buffer[last] = tmp;
-                sift_down_site(buffer, 0u64, last, 64u64);
+                sift_down_site(buffer, 0u64, last);
                 extract_sites(buffer, last)
             },
             false -> {}
@@ -1186,7 +1219,7 @@ public machine lookup_unique_construction(
     machine_id: u32,
     operation_id: u32
 ) -> ConstructionLookupResult {
-    let start_index: u64 = lower_bound(sorted_constructions, machine_id, operation_id, 0u64, sorted_constructions.length, sorted_constructions.length);
+    let start_index: u64 = lower_bound(sorted_constructions, machine_id, operation_id, 0u64, sorted_constructions.length);
     transition start_index >= sorted_constructions.length {
         true -> ConstructionLookupResult {
                 status: QUESTIONS_ERR_CONSTRUCTION_MISSING,
@@ -1233,23 +1266,32 @@ public machine lookup_unique_construction(
         rows: @[ConstructionOccurrenceRow],
         target_machine: u32,
         target_operation: u32,
-        low: u64,
-        high: u64,
-        remaining_steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        terminates by remaining_steps
+        requires low_index <= rows.length && remaining_span <= rows.length - low_index
+        ensures result <= rows.length
+        terminates by remaining_span
     {
-        transition low >= high || remaining_steps == 0u64 {
-            true -> low,
+        transition remaining_span == 0u64 {
+            true -> low_index,
             false -> {
-                let midpoint: u64 = low + ((high - low) / 2u64);
-                transition midpoint >= rows.length {
-                    true -> low,
-                    false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < rows.length - low_index {
+                    false -> low_index,
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
                         let row: ConstructionOccurrenceRow = rows[midpoint];
                         transition call_origin_key_is_less(row.machine_id, row.operation_id, target_machine, target_operation) {
-                            true -> lower_bound(rows, target_machine, target_operation, midpoint + 1u64, high, remaining_steps - 1u64),
-                            false -> lower_bound(rows, target_machine, target_operation, low, midpoint, remaining_steps - 1u64)
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
+                                    true -> lower_bound(rows, target_machine, target_operation, next_low, next_span),
+                                    false -> low_index
+                                }
+                            },
+                            false -> lower_bound(rows, target_machine, target_operation, low_index, half_span)
                         }
                     }
                 }
@@ -1264,7 +1306,7 @@ public machine match_folded_call_head(
     sorted_heads: @[MachineHeadRow],
     folded_edge_id: u32
 ) -> FoldedCallMatchResult {
-    let head_block_id: u32 = find_successor(sorted_successors, folded_edge_id, 0u64, sorted_successors.length, sorted_successors.length);
+    let head_block_id: u32 = find_successor(sorted_successors, folded_edge_id, 0u64, sorted_successors.length);
     transition head_block_id == QUESTION_ABSENT {
         true -> FoldedCallMatchResult {
                 matched: false,
@@ -1272,7 +1314,7 @@ public machine match_folded_call_head(
                 original_machine_id: QUESTION_ABSENT
             },
         false -> {
-            let original_machine: u32 = find_head(sorted_heads, head_block_id, 0u64, sorted_heads.length, sorted_heads.length);
+            let original_machine: u32 = find_head(sorted_heads, head_block_id, 0u64, sorted_heads.length);
             transition original_machine == QUESTION_ABSENT {
                 true -> FoldedCallMatchResult {
                         matched: false,
@@ -1291,26 +1333,34 @@ public machine match_folded_call_head(
     machine find_successor(
         edges: @[SuccessorEdgeRow],
         target_edge: u32,
-        low: u64,
-        high: u64,
-        remaining_steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u32
-        terminates by remaining_steps
+        requires low_index <= edges.length && remaining_span <= edges.length - low_index
+        terminates by remaining_span
     {
-        transition low >= high || remaining_steps == 0u64 {
+        transition remaining_span == 0u64 {
             true -> QUESTION_ABSENT,
             false -> {
-                let midpoint: u64 = low + ((high - low) / 2u64);
-                transition midpoint >= edges.length {
-                    true -> QUESTION_ABSENT,
-                    false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < edges.length - low_index {
+                    false -> QUESTION_ABSENT,
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
                         let row: SuccessorEdgeRow = edges[midpoint];
                         transition row.edge_id == target_edge {
                             true -> row.target_block_id,
                             false -> {
                                 transition row.edge_id < target_edge {
-                                    true -> find_successor(edges, target_edge, midpoint + 1u64, high, remaining_steps - 1u64),
-                                    false -> find_successor(edges, target_edge, low, midpoint, remaining_steps - 1u64)
+                                    true -> {
+                                        let next_low: u64 = midpoint + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= edges.length && next_span <= edges.length - next_low && next_span < remaining_span {
+                                            true -> find_successor(edges, target_edge, next_low, next_span),
+                                            false -> QUESTION_ABSENT
+                                        }
+                                    },
+                                    false -> find_successor(edges, target_edge, low_index, half_span)
                                 }
                             }
                         }
@@ -1323,26 +1373,34 @@ public machine match_folded_call_head(
     machine find_head(
         heads: @[MachineHeadRow],
         target_block: u32,
-        low: u64,
-        high: u64,
-        remaining_steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u32
-        terminates by remaining_steps
+        requires low_index <= heads.length && remaining_span <= heads.length - low_index
+        terminates by remaining_span
     {
-        transition low >= high || remaining_steps == 0u64 {
+        transition remaining_span == 0u64 {
             true -> QUESTION_ABSENT,
             false -> {
-                let midpoint: u64 = low + ((high - low) / 2u64);
-                transition midpoint >= heads.length {
-                    true -> QUESTION_ABSENT,
-                    false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < heads.length - low_index {
+                    false -> QUESTION_ABSENT,
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
                         let row: MachineHeadRow = heads[midpoint];
                         transition row.block_id == target_block {
                             true -> row.original_machine_id,
                             false -> {
                                 transition row.block_id < target_block {
-                                    true -> find_head(heads, target_block, midpoint + 1u64, high, remaining_steps - 1u64),
-                                    false -> find_head(heads, target_block, low, midpoint, remaining_steps - 1u64)
+                                    true -> {
+                                        let next_low: u64 = midpoint + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= heads.length && next_span <= heads.length - next_low && next_span < remaining_span {
+                                            true -> find_head(heads, target_block, next_low, next_span),
+                                            false -> QUESTION_ABSENT
+                                        }
+                                    },
+                                    false -> find_head(heads, target_block, low_index, half_span)
                                 }
                             }
                         }
