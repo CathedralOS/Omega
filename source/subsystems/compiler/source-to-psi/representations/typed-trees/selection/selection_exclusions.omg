@@ -16,88 +16,300 @@ public machine exclusions_init(
     ex.len = 0u64;
 }
 
+machine lower_bound_u64_slice(
+    occurrences: @[u64],
+    low: u64,
+    high: u64,
+    target: u64
+) -> u64
+    requires low <= high && high <= occurrences.length
+    ensures result <= high
+    terminates by high - low
+{
+    transition low < high {
+        false -> low,
+        true -> {
+            let mid: u64 = low + ((high - low) / 2u64);
+            match occurrences[mid] < target {
+                true -> {
+                    let next_low: u64 = mid + 1u64;
+                    match next_low <= high && high - next_low < high - low {
+                        true -> lower_bound_u64_slice(occurrences, next_low, high, target),
+                        false -> high
+                    }
+                },
+                false ->
+                    match mid - low < high - low {
+                        true -> lower_bound_u64_slice(occurrences, low, mid, target),
+                        false -> low
+                    }
+            }
+        }
+    }
+}
+
+machine shift_right_u64_slice(
+    occurrences: @mutable [u64],
+    pos: u64,
+    cursor: u64
+)
+    requires pos <= cursor && cursor < occurrences.length
+    terminates by cursor - pos
+{
+    transition cursor > pos {
+        false -> {},
+        true -> {
+            occurrences[cursor] = occurrences[cursor - 1u64];
+            shift_right_u64_slice(occurrences, pos, cursor - 1u64)
+        }
+    }
+}
+
+// Inserts `occurrence` into caller-owned sorted unique slice `occurrences[0..*count]`.
+// Uses an O(1) tail fast path for monotonic inputs and fails closed (`false`) if full
+// or if `*count > occurrences.length`.
+public machine exclusions_insert_slice(
+    occurrences: @mutable [u64],
+    count: @mutable u64,
+    occurrence: u64
+) -> bool {
+    let n: u64 = $count;
+    match n <= occurrences.length {
+        false -> false,
+        true ->
+            match n == 0u64 {
+                true ->
+                    match occurrences.length == 0u64 {
+                        true -> false,
+                        false -> {
+                            occurrences[0u64] = occurrence;
+                            $count = 1u64;
+                            true
+                        }
+                    },
+                false -> {
+                    let last: u64 = occurrences[n - 1u64];
+                    match last == occurrence {
+                        true -> true,
+                        false ->
+                            match last < occurrence {
+                                true ->
+                                    match n < occurrences.length {
+                                        true -> {
+                                            occurrences[n] = occurrence;
+                                            $count = n + 1u64;
+                                            true
+                                        },
+                                        false -> false
+                                    },
+                                false -> {
+                                    let pos: u64 = lower_bound_u64_slice(@occurrences[..], 0u64, n, occurrence);
+                                    match pos < n && occurrences[pos] == occurrence {
+                                        true -> true,
+                                        false ->
+                                            match n < occurrences.length && pos <= n {
+                                                true -> {
+                                                    shift_right_u64_slice(occurrences, pos, n);
+                                                    occurrences[pos] = occurrence;
+                                                    $count = n + 1u64;
+                                                    true
+                                                },
+                                                false -> false
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Binary search over caller-owned sorted unique slice `occurrences[0..count]`.
+public machine exclusions_contains_slice(
+    occurrences: @[u64],
+    count: u64,
+    occurrence: u64
+) -> bool {
+    match count <= occurrences.length {
+        false -> false,
+        true -> {
+            let pos: u64 = lower_bound_u64_slice(occurrences, 0u64, count, occurrence);
+            pos < count && occurrences[pos] == occurrence
+        }
+    }
+}
+
+machine is_strictly_sorted_u64(
+    values: @[u64],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= values.length && 1u64 <= index && index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> true,
+        true ->
+            match values[index - 1u64] < values[index] {
+                true -> is_strictly_sorted_u64(values, count, index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine sift_down_u64(
+    values: @mutable [u64],
+    heap_len: u64,
+    root: u64,
+    fuel: u64
+)
+    requires heap_len <= values.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel > 0u64 {
+        false -> {},
+        true -> {
+            let half_limit: u64 = 9223372036854775807u64;
+            match root < half_limit {
+                false -> {},
+                true -> {
+                    let left: u64 = (root * 2u64) + 1u64;
+                    match left < heap_len {
+                        false -> {},
+                        true -> {
+                            let right: u64 = left + 1u64;
+                            let best_child: u64 = match right < heap_len {
+                                true ->
+                                    match values[left] < values[right] {
+                                        true -> right,
+                                        false -> left
+                                    },
+                                false -> left
+                            };
+                            match values[root] < values[best_child] {
+                                true -> {
+                                    let saved: u64 = values[root];
+                                    values[root] = values[best_child];
+                                    values[best_child] = saved;
+                                    sift_down_u64(values, heap_len, best_child, fuel - 1u64)
+                                },
+                                false -> {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_heap_u64(
+    values: @mutable [u64],
+    count: u64,
+    remaining: u64
+)
+    requires count <= values.length && remaining <= count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_u64(values, count, node_index, 64u64);
+            build_heap_u64(values, count, node_index)
+        }
+    }
+}
+
+machine drain_heap_u64(
+    values: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= values.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        false -> {},
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_value: u64 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = max_value;
+            sift_down_u64(values, last_index, 0u64, 64u64);
+            drain_heap_u64(values, last_index)
+        }
+    }
+}
+
+machine dedup_sorted_u64(
+    values: @mutable [u64],
+    count: u64,
+    read_index: u64,
+    write_count: u64
+) -> u64
+    requires count <= values.length && 1u64 <= write_count && write_count <= read_index && read_index <= count
+    ensures result <= count
+    terminates by count - read_index
+{
+    transition read_index < count {
+        false -> write_count,
+        true -> {
+            let candidate: u64 = values[read_index];
+            match values[write_count - 1u64] == candidate {
+                true -> dedup_sorted_u64(values, count, read_index + 1u64, write_count),
+                false -> {
+                    values[write_count] = candidate;
+                    dedup_sorted_u64(values, count, read_index + 1u64, write_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Sorts and deduplicates an unsorted caller-owned slice `occurrences[0..*count]` in place
+// using an O(N) strictly-sorted fast path or O(N log N) heapsort + linear dedup.
+// Fails closed (`false`) if `*count > occurrences.length`.
+public machine exclusions_compact_slice(
+    occurrences: @mutable [u64],
+    count: @mutable u64
+) -> bool {
+    let n: u64 = $count;
+    match n <= occurrences.length {
+        false -> false,
+        true ->
+            match n <= 1u64 {
+                true -> true,
+                false ->
+                    match is_strictly_sorted_u64(@occurrences[..], n, 1u64) {
+                        true -> true,
+                        false -> {
+                            build_heap_u64(occurrences, n, n / 2u64);
+                            drain_heap_u64(occurrences, n);
+                            $count = dedup_sorted_u64(occurrences, n, 1u64, 1u64);
+                            true
+                        }
+                    }
+            }
+    }
+}
+
 // Inserts `occurrence` maintaining strictly increasing order (deduplicated).
 public machine exclusions_insert(
     ex: @mutable AuthoredSelectionExclusions,
     occurrence: u64
 ) -> bool {
-    let n: u64 = match ex.len <= EXCL_MAX_OCCURRENCES {
+    mutable n: u64 = match ex.len <= EXCL_MAX_OCCURRENCES {
         true -> ex.len,
         _ -> EXCL_MAX_OCCURRENCES
     };
-    let pos: u64 = lower_bound(ex, 0u64, n, occurrence);
-    let exists: bool = match pos < n && pos < EXCL_MAX_OCCURRENCES {
-        true -> ex.occurrences[pos] == occurrence,
-        _ -> false
-    };
-    transition exists {
-        true -> true,
-        _ -> {
-            transition n < EXCL_MAX_OCCURRENCES && pos <= n {
-                true -> {
-                    shift_right(ex, pos, n);
-                    ex.occurrences[pos] = occurrence;
-                    ex.len = n + 1u64;
-                    true
-                },
-                _ -> false
-            }
-        }
-    }
-
-    machine lower_bound(
-        ex: @AuthoredSelectionExclusions,
-        lo: u64,
-        span: u64,
-        target: u64
-    ) -> u64
-        requires lo <= EXCL_MAX_OCCURRENCES
-        requires span <= EXCL_MAX_OCCURRENCES - lo
-        ensures result <= EXCL_MAX_OCCURRENCES
-        terminates by span
-    {
-        transition span > 0u64 {
-            true -> {
-                let span_m1: u64 = span - 1u64;
-                let half: u64 = span / 2u64;
-                transition half <= span_m1 && half < EXCL_MAX_OCCURRENCES - lo {
-                    true -> {
-                        let mid: u64 = lo + half;
-                        transition ex.occurrences[mid] < target {
-                            true -> {
-                                let next_lo: u64 = mid + 1u64;
-                                let rem: u64 = span_m1 - half;
-                                transition next_lo <= EXCL_MAX_OCCURRENCES && rem <= EXCL_MAX_OCCURRENCES - next_lo {
-                                    true -> lower_bound(ex, next_lo, rem, target),
-                                    _ -> lo
-                                }
-                            },
-                            _ -> lower_bound(ex, lo, half, target)
-                        }
-                    },
-                    _ -> lo
-                }
-            },
-            _ -> lo
-        }
-    }
-
-    machine shift_right(
-        ex: @mutable AuthoredSelectionExclusions,
-        pos: u64,
-        j: u64
-    )
-        requires pos <= j && j < EXCL_MAX_OCCURRENCES
-        terminates by j - pos
-    {
-        transition j > pos {
-            true -> {
-                ex.occurrences[j] = ex.occurrences[j - 1u64];
-                shift_right(ex, pos, j - 1u64)
-            },
-            _ -> {
-            }
-        }
+    let ok: bool = exclusions_insert_slice(@mutable ex.occurrences[..], @mutable n, occurrence);
+    match ok {
+        true -> {
+            ex.len = n;
+            true
+        },
+        false -> false
     }
 }
 
@@ -109,47 +321,5 @@ public machine exclusions_contains(
         true -> ex.len,
         _ -> EXCL_MAX_OCCURRENCES
     };
-    bsearch(ex, 0u64, n, occurrence)
-
-    machine bsearch(
-        ex: @AuthoredSelectionExclusions,
-        lo: u64,
-        span: u64,
-        target: u64
-    ) -> bool
-        requires lo <= EXCL_MAX_OCCURRENCES
-        requires span <= EXCL_MAX_OCCURRENCES - lo
-        terminates by span
-    {
-        transition span > 0u64 {
-            true -> {
-                let span_m1: u64 = span - 1u64;
-                let half: u64 = span / 2u64;
-                transition half <= span_m1 && half < EXCL_MAX_OCCURRENCES - lo {
-                    true -> {
-                        let mid: u64 = lo + half;
-                        let v: u64 = ex.occurrences[mid];
-                        transition v == target {
-                            true -> true,
-                            _ -> {
-                                transition v < target {
-                                    true -> {
-                                        let next_lo: u64 = mid + 1u64;
-                                        let rem: u64 = span_m1 - half;
-                                        transition next_lo <= EXCL_MAX_OCCURRENCES && rem <= EXCL_MAX_OCCURRENCES - next_lo {
-                                            true -> bsearch(ex, next_lo, rem, target),
-                                            _ -> false
-                                        }
-                                    },
-                                    _ -> bsearch(ex, lo, half, target)
-                                }
-                            }
-                        }
-                    },
-                    _ -> false
-                }
-            },
-            _ -> false
-        }
-    }
+    exclusions_contains_slice(@ex.occurrences[..], n, occurrence)
 }
