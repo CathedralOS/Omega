@@ -2983,3 +2983,272 @@ public machine test_lazy_zeroed_runtime_byte_array_and_residence_capture()
     require_true(|orig|::validate_runtime_byte_cell_capture(false, 0u64, 0u8, true, 64u64, 64u64, true, true).status == |orig|::RESIDENCE_ERR_MALFORMED);
     require_true(|orig|::validate_runtime_byte_cell_capture(false, 0u64, 0u8, true, 64u64, 7u64, false, true).status == |orig|::RESIDENCE_ERR_MALFORMED);
 }
+
+machine fill_reverse_byte_array_leaves_loop(
+    leaves: @mutable [|sc|::ContentsLeafDescriptor],
+    segs: @mutable [|sc|::ContentsPathSegment],
+    count: u64,
+    index: u64
+)
+    requires count <= leaves.length
+    requires count <= segs.length
+    requires count <= 1024u64
+    requires index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> {},
+        true -> {
+            let reversed_key: u64 = count - 1u64 - index;
+            segs[index] = |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIELD, value: reversed_key * 2u64 };
+            leaves[index] = |sc|::ContentsLeafDescriptor {
+                kind: |sc|::CONTENTS_LEAF_BYTE_ARRAY,
+                path: |sc|::ContentsPathSpan { start: index, len: 1u64 },
+                leaf_id: index
+            };
+            fill_reverse_byte_array_leaves_loop(leaves, segs, count, index + 1u64)
+        }
+    }
+}
+
+machine fill_deep_scalar_path_loop(
+    segs: @mutable [|sfbc|::ScalarFieldPathSegment],
+    count: u64,
+    index: u64
+)
+    requires count <= segs.length
+    requires count <= 1024u64
+    requires index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> {},
+        true -> {
+            segs[index] = |sfbc|::ScalarFieldPathSegment { kind: |sfbc|::SCALAR_PATH_SEG_FIELD, value: index + 100u64 };
+            fill_deep_scalar_path_loop(segs, count, index + 1u64)
+        }
+    }
+}
+
+public machine test_boundary_inputs_unbounded_cursor_heapsort_80_and_scalar_fields_300()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    // 1. 80 reverse-ordered byte-array leaves (> legacy 64 cap) sorted via O(N log N) heapsort.
+    mutable leaves: [|sc|::ContentsLeafDescriptor; 80] = zero_value::<[|sc|::ContentsLeafDescriptor; 80]>();
+    mutable leaf_segs: [|sc|::ContentsPathSegment; 80] = zero_value::<[|sc|::ContentsPathSegment; 80]>();
+    fill_reverse_byte_array_leaves_loop(@mutable leaves[..], @mutable leaf_segs[..], 80u64, 0u64);
+
+    mutable sorted_indices: [u64; 80] = zero_value::<[u64; 80]>();
+    mutable hdr: |sc|::ByteArrayPrefixCursorHeader = |bie|::bi_init_byte_array_prefix_cursor_into(
+        @leaves[..],
+        80u64,
+        @leaf_segs[..],
+        @mutable sorted_indices[..]
+    );
+    require_true(!hdr.overflowed && hdr.count == 80u64 && hdr.cursor == 0u64);
+    // Ascending path values: leaf 79 has key 0, leaf 0 has key 158.
+    require_true(sorted_indices[0u64] == 79u64 && sorted_indices[79u64] == 0u64);
+
+    // Query a path under key 150 (rank 75): prefix matches; odd key 151 misses; key 158 matches.
+    let q_hit_segs: [|sc|::ContentsPathSegment; 2] = [
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIELD, value: 150u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 3u64 }
+    ];
+    require_true(|bie|::bi_advance_byte_array_prefix_cursor_slice(
+        @mutable hdr,
+        @sorted_indices[..],
+        @leaves[..],
+        80u64,
+        @leaf_segs[..],
+        @q_hit_segs[..],
+        |sc|::ContentsPathSpan { start: 0u64, len: 2u64 }
+    ));
+    require_true(hdr.cursor == 75u64);
+
+    let q_miss_segs: [|sc|::ContentsPathSegment; 1] = [|sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIELD, value: 151u64 }];
+    require_true(!|bie|::bi_advance_byte_array_prefix_cursor_slice(
+        @mutable hdr,
+        @sorted_indices[..],
+        @leaves[..],
+        80u64,
+        @leaf_segs[..],
+        @q_miss_segs[..],
+        |sc|::ContentsPathSpan { start: 0u64, len: 1u64 }
+    ));
+    require_true(hdr.cursor == 76u64);
+
+    let q_last_segs: [|sc|::ContentsPathSegment; 1] = [|sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIELD, value: 158u64 }];
+    require_true(|bie|::bi_advance_byte_array_prefix_cursor_slice(
+        @mutable hdr,
+        @sorted_indices[..],
+        @leaves[..],
+        80u64,
+        @leaf_segs[..],
+        @q_last_segs[..],
+        |sc|::ContentsPathSpan { start: 0u64, len: 1u64 }
+    ));
+    require_true(hdr.cursor == 79u64);
+
+    // Negative twin: undersized 64-entry output slice signals overflow cleanly without trapping.
+    mutable small_indices: [u64; 64] = zero_value::<[u64; 64]>();
+    let small_hdr: |sc|::ByteArrayPrefixCursorHeader = |bie|::bi_init_byte_array_prefix_cursor_into(
+        @leaves[..],
+        80u64,
+        @leaf_segs[..],
+        @mutable small_indices[..]
+    );
+    require_true(small_hdr.overflowed && small_hdr.count == 64u64);
+
+    // 2. type_id = 300 (> legacy 256 bitset limit) with 8-word bitsets (512 types) + 40-segment root path (> legacy 32 cap).
+    let decls: [|sfbc|::ScalarReqTypeDecl; 2] = [
+        |sfbc|::ScalarReqTypeDecl {
+            type_id: 300u64,
+            shape_kind: |sfbc|::SCALAR_REQ_SHAPE_RECORD,
+            field_start: 0u64,
+            field_count: 1u64,
+            element_type_id: 0u64,
+            array_extent_is_literal: false,
+            array_length: 0u64
+        },
+        |sfbc|::ScalarReqTypeDecl {
+            type_id: 301u64,
+            shape_kind: |sfbc|::SCALAR_REQ_SHAPE_OPAQUE,
+            field_start: 0u64,
+            field_count: 0u64,
+            element_type_id: 0u64,
+            array_extent_is_literal: false,
+            array_length: 0u64
+        }
+    ];
+    let fields: [|sfbc|::ScalarReqFieldDecl; 1] = [|sfbc|::ScalarReqFieldDecl { field_id: 9001u64, field_identity: 42u64, is_erased: false, field_kind: |sfbc|::SCALAR_REQ_FIELD_REQUIRES_EVIDENCE, child_type_id: 0u64 }];
+    mutable known_words: [u64; 8] = zero_value::<[u64; 8]>();
+    mutable requiring_words: [u64; 8] = zero_value::<[u64; 8]>();
+    mutable visited_words: [u64; 8] = zero_value::<[u64; 8]>();
+    mutable pending: [u64; 16] = zero_value::<[u64; 16]>();
+    // Opaque type_id = 301 is cached as non-requiring (impossible with legacy 4-word / 256 limit, which failed closed to true).
+    require_true(!|bie|::bi_type_contents_requires_contents_with_scratch(
+        @mutable known_words[..],
+        @mutable requiring_words[..],
+        @mutable visited_words[..],
+        @mutable pending[..],
+        @decls[..],
+        2u64,
+        @fields[..],
+        301u64,
+        64u64
+    ));
+    require_true(|bie|::bi_type_contents_requires_contents_with_scratch(
+        @mutable known_words[..],
+        @mutable requiring_words[..],
+        @mutable visited_words[..],
+        @mutable pending[..],
+        @decls[..],
+        2u64,
+        @fields[..],
+        300u64,
+        64u64
+    ));
+
+    // Negative twin: 4-word bitset (256 cap) fails closed to true for opaque type_id = 301.
+    mutable narrow_known: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable narrow_req: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable narrow_vis: [u64; 4] = zero_value::<[u64; 4]>();
+    require_true(|bie|::bi_type_contents_requires_contents_with_scratch(
+        @mutable narrow_known[..],
+        @mutable narrow_req[..],
+        @mutable narrow_vis[..],
+        @mutable pending[..],
+        @decls[..],
+        2u64,
+        @fields[..],
+        301u64,
+        64u64
+    ));
+
+    // Validate entry scalar fields with a 40-segment root path (> legacy 32-segment cap) and type_id = 300.
+    mutable deep_root_segs: [|sfbc|::ScalarFieldPathSegment; 40] = zero_value::<[|sfbc|::ScalarFieldPathSegment; 40]>();
+    fill_deep_scalar_path_loop(@mutable deep_root_segs[..], 40u64, 0u64);
+    let params: [|sfbc|::ScalarEntryParameterRoot; 1] = [|sfbc|::ScalarEntryParameterRoot { argument_index: 2u32, root_exists: true, opaque_identity: 777u64, structural_type_id: 300u64, root_path_start: 0u64, root_path_len: 40u64 }];
+    let zero_args: [u32; 0] = [];
+    let ok_evidence: [|sfbc|::ScalarEvidenceEntry; 1] = [|sfbc|::ScalarEvidenceEntry { opaque_identity: 777u64, path_start: 0u64, path_len: 40u64, field_id: 9001u64, satisfies_field: true }];
+    let no_evidence: [|sfbc|::ScalarEvidenceEntry; 0] = [];
+    mutable val_stack: [|sfbc|::ValVisitFrame; 16] = zero_value::<[|sfbc|::ValVisitFrame; 16]>();
+    mutable val_active: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable val_path: [|sfbc|::ScalarFieldPathSegment; 48] = zero_value::<[|sfbc|::ScalarFieldPathSegment; 48]>();
+
+    let ok_res: |sfbc|::ScalarFieldValidateResult = |bie|::bi_validate_entry_scalar_fields_with_scratch(
+        @mutable known_words[..],
+        @mutable requiring_words[..],
+        @mutable visited_words[..],
+        @mutable pending[..],
+        64u64,
+        @mutable val_stack[..],
+        @mutable val_active[..],
+        @mutable val_path[..],
+        256u64,
+        @decls[..],
+        2u64,
+        @fields[..],
+        @params[..],
+        1u64,
+        @deep_root_segs[..],
+        @zero_args[..],
+        0u64,
+        @ok_evidence[..],
+        1u64,
+        @deep_root_segs[..]
+    );
+    require_true(ok_res.status == |sfbc|::SCALAR_FIELD_OK);
+
+    // Negative twin: missing evidence for field 9001 on 40-segment path returns ARGUMENT_INVALID with exact arg & field id.
+    let miss_res: |sfbc|::ScalarFieldValidateResult = |bie|::bi_validate_entry_scalar_fields_with_scratch(
+        @mutable known_words[..],
+        @mutable requiring_words[..],
+        @mutable visited_words[..],
+        @mutable pending[..],
+        64u64,
+        @mutable val_stack[..],
+        @mutable val_active[..],
+        @mutable val_path[..],
+        256u64,
+        @decls[..],
+        2u64,
+        @fields[..],
+        @params[..],
+        1u64,
+        @deep_root_segs[..],
+        @zero_args[..],
+        0u64,
+        @no_evidence[..],
+        0u64,
+        @deep_root_segs[..]
+    );
+    require_true(miss_res.status == |sfbc|::SCALAR_FIELD_ERR_ARGUMENT_INVALID && miss_res.failed_argument_index == 2u32 && miss_res.failed_field_id == 9001u64);
+
+    // Negative twin: 32-segment path scratch cannot hold 40-segment root path -> MALFORMED.
+    mutable small_path: [|sfbc|::ScalarFieldPathSegment; 32] = zero_value::<[|sfbc|::ScalarFieldPathSegment; 32]>();
+    let short_path_res: |sfbc|::ScalarFieldValidateResult = |bie|::bi_validate_entry_scalar_fields_with_scratch(
+        @mutable known_words[..],
+        @mutable requiring_words[..],
+        @mutable visited_words[..],
+        @mutable pending[..],
+        64u64,
+        @mutable val_stack[..],
+        @mutable val_active[..],
+        @mutable small_path[..],
+        256u64,
+        @decls[..],
+        2u64,
+        @fields[..],
+        @params[..],
+        1u64,
+        @deep_root_segs[..],
+        @zero_args[..],
+        0u64,
+        @ok_evidence[..],
+        1u64,
+        @deep_root_segs[..]
+    );
+    require_true(short_path_res.status == |sfbc|::SCALAR_FIELD_ERR_MALFORMED && short_path_res.failed_argument_index == 2u32);
+}

@@ -684,25 +684,124 @@ public machine type_contents_requirements_empty(
     zero_value::<TypeContentsRequirements>()
 }
 
-public machine type_contents_lookup(
-    requirements: @TypeContentsRequirements,
+public machine type_contents_lookup_slice(
+    known_words: @[u64],
+    requiring_words: @[u64],
     type_id: u64
-) -> TypeContentsLookup {
-    match type_id < CONTENTS_BITSET_LIMIT {
+) -> TypeContentsLookup
+    requires known_words.length == requiring_words.length
+{
+    let word_index: u64 = type_id >> 6u64;
+    match word_index < known_words.length {
         false -> TypeContentsLookup { known: false, required: false },
         true -> {
-            let word_index: u64 = type_id >> 6u64;
             let bit_mask: u64 = 1u64 << (type_id & 63u64);
-            let is_known: bool = (requirements.known_words[word_index] & bit_mask) != 0u64;
+            let is_known: bool = (known_words[word_index] & bit_mask) != 0u64;
             match is_known {
                 false -> TypeContentsLookup { known: false, required: false },
                 true -> TypeContentsLookup {
                         known: true,
-                        required: (requirements.requiring_words[word_index] & bit_mask) != 0u64
+                        required: (requiring_words[word_index] & bit_mask) != 0u64
                     }
             }
         }
     }
+}
+
+public machine type_contents_record_slice(
+    known_words: @mutable [u64],
+    requiring_words: @mutable [u64],
+    type_id: u64,
+    required: bool
+)
+    requires known_words.length == requiring_words.length
+{
+    let word_index: u64 = type_id >> 6u64;
+    transition word_index < known_words.length {
+        false -> {},
+        true -> {
+            let bit_mask: u64 = 1u64 << (type_id & 63u64);
+            known_words[word_index] = known_words[word_index] | bit_mask;
+            transition required {
+                false -> {},
+                true -> {
+                    requiring_words[word_index] = requiring_words[word_index] | bit_mask;
+                }
+            }
+        }
+    }
+}
+
+machine clear_u64_words_loop(
+    words: @mutable [u64],
+    idx: u64
+)
+    requires idx <= words.length
+    terminates by words.length - idx
+{
+    match idx < words.length {
+        false -> {},
+        true -> {
+            words[idx] = 0u64;
+            clear_u64_words_loop(words, idx + 1u64)
+        }
+    }
+}
+
+public machine type_contents_begin_walk_slice(
+    visited_words: @mutable [u64]
+) {
+    clear_u64_words_loop(visited_words, 0u64)
+}
+
+public machine type_contents_visit_slice(
+    visited_words: @mutable [u64],
+    type_id: u64
+) -> bool {
+    let word_index: u64 = type_id >> 6u64;
+    match word_index < visited_words.length {
+        false -> false,
+        true -> {
+            let bit_mask: u64 = 1u64 << (type_id & 63u64);
+            let previous: u64 = visited_words[word_index];
+            visited_words[word_index] = previous | bit_mask;
+            (previous & bit_mask) == 0u64
+        }
+    }
+}
+
+machine or_u64_words_loop(
+    dst: @mutable [u64],
+    src: @[u64],
+    idx: u64
+)
+    requires dst.length == src.length
+    requires idx <= dst.length
+    terminates by dst.length - idx
+{
+    match idx < dst.length {
+        false -> {},
+        true -> {
+            dst[idx] = dst[idx] | src[idx];
+            or_u64_words_loop(dst, src, idx + 1u64)
+        }
+    }
+}
+
+public machine type_contents_mark_non_requiring_slice(
+    known_words: @mutable [u64],
+    visited_words: @[u64]
+)
+    requires known_words.length == visited_words.length
+{
+    or_u64_words_loop(known_words, visited_words, 0u64)
+}
+
+public machine type_contents_lookup(
+    requirements: @TypeContentsRequirements,
+    type_id: u64
+) -> TypeContentsLookup {
+    type_contents_lookup_slice(@requirements.known_words[..], @requirements.requiring_words[..], type_id)
 }
 
 public machine type_contents_record(
@@ -710,27 +809,14 @@ public machine type_contents_record(
     type_id: u64,
     required: bool
 ) {
-    transition type_id < CONTENTS_BITSET_LIMIT {
-        false -> {},
-        true -> {
-            let word_index: u64 = type_id >> 6u64;
-            let bit_mask: u64 = 1u64 << (type_id & 63u64);
-            requirements.known_words[word_index] = requirements.known_words[word_index] | bit_mask;
-            transition required {
-                false -> {},
-                true -> {
-                    requirements.requiring_words[word_index] = requirements.requiring_words[word_index] | bit_mask;
-                }
-            }
-        }
-    }
+    type_contents_record_slice(@mutable requirements.known_words[..], @mutable requirements.requiring_words[..], type_id, required)
 }
 
 // A walk that finds a required leaf can leave unproven types in visited_words.
 public machine type_contents_begin_walk(
     requirements: @mutable TypeContentsRequirements
 ) {
-    requirements.visited_words = [0u64, 0u64, 0u64, 0u64];
+    type_contents_begin_walk_slice(@mutable requirements.visited_words[..])
 }
 
 public machine type_contents_visit(
@@ -739,21 +825,14 @@ public machine type_contents_visit(
 ) -> bool
     requires type_id < CONTENTS_BITSET_LIMIT
 {
-    let word_index: u64 = type_id >> 6u64;
-    let bit_mask: u64 = 1u64 << (type_id & 63u64);
-    let previous: u64 = requirements.visited_words[word_index];
-    requirements.visited_words[word_index] = previous | bit_mask;
-    (previous & bit_mask) == 0u64
+    type_contents_visit_slice(@mutable requirements.visited_words[..], type_id)
 }
 
 // Commit only after the walk exhausts the subgraph without a required leaf.
 public machine type_contents_mark_non_requiring(
     requirements: @mutable TypeContentsRequirements
 ) {
-    requirements.known_words[0u64] = requirements.known_words[0u64] | requirements.visited_words[0u64];
-    requirements.known_words[1u64] = requirements.known_words[1u64] | requirements.visited_words[1u64];
-    requirements.known_words[2u64] = requirements.known_words[2u64] | requirements.visited_words[2u64];
-    requirements.known_words[3u64] = requirements.known_words[3u64] | requirements.visited_words[3u64];
+    type_contents_mark_non_requiring_slice(@mutable requirements.known_words[..], @requirements.visited_words[..])
 }
 
 // Entry scalar-field requirement DFS, required-type validation, bind guards,
@@ -825,11 +904,6 @@ public data ScalarFieldValidateResult [copy] {
     failed_field_id: u64;
 }
 
-const REQ_PENDING_CAPACITY: u64 = 128u64;
-const VAL_STACK_CAPACITY: u64 = 128u64;
-const VAL_ACTIVE_CAPACITY: u64 = 64u64;
-const VAL_PATH_CAPACITY: u64 = 32u64;
-
 data ReqDeclLookup [copy] {
     found: bool;
     decl_index: u64;
@@ -872,9 +946,8 @@ machine inspect_fields_requirement_loop(
     requires field_start <= fields.length
     requires field_count <= fields.length - field_start
     requires offset <= field_count
-    requires pending.length >= REQ_PENDING_CAPACITY
-    requires pending_len <= REQ_PENDING_CAPACITY
-    ensures result.pending_len <= REQ_PENDING_CAPACITY
+    requires pending_len <= pending.length
+    ensures result.pending_len <= pending.length
     terminates by field_count - offset
 {
     match offset < field_count {
@@ -890,7 +963,7 @@ machine inspect_fields_requirement_loop(
                             match field.field_kind == SCALAR_REQ_FIELD_STRUCTURAL {
                                 false -> inspect_fields_requirement_loop(fields, field_start, field_count, offset + 1u64, pending, pending_len),
                                 true ->
-                                    match pending_len < REQ_PENDING_CAPACITY {
+                                    match pending_len < pending.length {
                                         false -> InspectReqResult { required: true, pending_len: pending_len },
                                         true -> {
                                             pending[pending_len] = field.child_type_id;
@@ -913,9 +986,8 @@ machine inspect_type_contents_requirement(
     pending_len: u64
 ) -> InspectReqResult
     requires decl_count <= decls.length
-    requires pending.length >= REQ_PENDING_CAPACITY
-    requires pending_len <= REQ_PENDING_CAPACITY
-    ensures result.pending_len <= REQ_PENDING_CAPACITY
+    requires pending_len <= pending.length
+    ensures result.pending_len <= pending.length
 {
     let found: ReqDeclLookup = find_scalar_req_decl(decls, decl_count, current_type_id, 0u64);
     match found.found {
@@ -933,7 +1005,7 @@ machine inspect_type_contents_requirement(
                                     match decl.array_extent_is_literal && decl.array_length == 0u64 {
                                         true -> InspectReqResult { required: false, pending_len: pending_len },
                                         false ->
-                                            match pending_len < REQ_PENDING_CAPACITY {
+                                            match pending_len < pending.length {
                                                 false -> InspectReqResult { required: true, pending_len: pending_len },
                                                 true -> {
                                                     pending[pending_len] = decl.element_type_id;
@@ -944,7 +1016,7 @@ machine inspect_type_contents_requirement(
                                 false ->
                                     match decl.shape_kind == SCALAR_REQ_SHAPE_ELEMENT_VIEW {
                                         true ->
-                                            match pending_len < REQ_PENDING_CAPACITY {
+                                            match pending_len < pending.length {
                                                 false -> InspectReqResult { required: true, pending_len: pending_len },
                                                 true -> {
                                                     pending[pending_len] = decl.element_type_id;
@@ -964,8 +1036,10 @@ machine inspect_type_contents_requirement(
     }
 }
 
-machine type_contents_walk_loop(
-    requirements: @mutable TypeContentsRequirements,
+machine type_contents_walk_slice_loop(
+    known_words: @mutable [u64],
+    requiring_words: @mutable [u64],
+    visited_words: @mutable [u64],
     decls: @[ScalarReqTypeDecl],
     decl_count: u64,
     fields: @[ScalarReqFieldDecl],
@@ -974,47 +1048,61 @@ machine type_contents_walk_loop(
     pending_len: u64,
     remaining_steps: u64
 ) -> bool
+    requires known_words.length == requiring_words.length
+    requires known_words.length == visited_words.length
     requires decl_count <= decls.length
-    requires pending.length >= REQ_PENDING_CAPACITY
-    requires pending_len <= REQ_PENDING_CAPACITY
+    requires pending_len <= pending.length
     terminates by remaining_steps
 {
     match pending_len == 0u64 {
         true -> {
-            type_contents_mark_non_requiring(requirements);
+            type_contents_mark_non_requiring_slice(known_words, @visited_words[..]);
             false
         },
         false ->
             match remaining_steps == 0u64 {
                 true -> {
-                    type_contents_record(requirements, root_type_id, true);
+                    type_contents_record_slice(known_words, requiring_words, root_type_id, true);
                     true
                 },
                 false -> {
                     let current: u64 = pending[pending_len - 1u64];
                     let popped_len: u64 = pending_len - 1u64;
-                    let cached: TypeContentsLookup = type_contents_lookup(requirements, current);
+                    let cached: TypeContentsLookup = type_contents_lookup_slice(@known_words[..], @requiring_words[..], current);
                     match cached.known {
                         true ->
                             match cached.required {
                                 true -> {
-                                    type_contents_record(requirements, root_type_id, true);
+                                    type_contents_record_slice(known_words, requiring_words, root_type_id, true);
                                     true
                                 },
                                 false ->
-                                    type_contents_walk_loop(requirements, decls, decl_count, fields, root_type_id, pending, popped_len, remaining_steps - 1u64)
+                                    type_contents_walk_slice_loop(
+                                        known_words,
+                                        requiring_words,
+                                        visited_words,
+                                        decls,
+                                        decl_count,
+                                        fields,
+                                        root_type_id,
+                                        pending,
+                                        popped_len,
+                                        remaining_steps - 1u64
+                                    )
                             },
                         false ->
-                            match current < CONTENTS_BITSET_LIMIT {
+                            match (current >> 6u64) < visited_words.length {
                                 false -> {
-                                    type_contents_record(requirements, root_type_id, true);
+                                    type_contents_record_slice(known_words, requiring_words, root_type_id, true);
                                     true
                                 },
                                 true ->
-                                    match type_contents_visit(requirements, current) {
+                                    match type_contents_visit_slice(visited_words, current) {
                                         false ->
-                                            type_contents_walk_loop(
-                                                requirements,
+                                            type_contents_walk_slice_loop(
+                                                known_words,
+                                                requiring_words,
+                                                visited_words,
                                                 decls,
                                                 decl_count,
                                                 fields,
@@ -1034,12 +1122,14 @@ machine type_contents_walk_loop(
                                             );
                                             match inspected.required {
                                                 true -> {
-                                                    type_contents_record(requirements, root_type_id, true);
+                                                    type_contents_record_slice(known_words, requiring_words, root_type_id, true);
                                                     true
                                                 },
                                                 false ->
-                                                    type_contents_walk_loop(
-                                                        requirements,
+                                                    type_contents_walk_slice_loop(
+                                                        known_words,
+                                                        requiring_words,
+                                                        visited_words,
                                                         decls,
                                                         decl_count,
                                                         fields,
@@ -1058,6 +1148,57 @@ machine type_contents_walk_loop(
     }
 }
 
+// Unbounded scratch-backed version of `TypeContentsRequirements::requires_contents` (no 256-type or 128-pending cap).
+public machine type_contents_requires_contents_with_scratch(
+    known_words: @mutable [u64],
+    requiring_words: @mutable [u64],
+    visited_words: @mutable [u64],
+    pending: @mutable [u64],
+    decls: @[ScalarReqTypeDecl],
+    decl_count: u64,
+    fields: @[ScalarReqFieldDecl],
+    root_type_id: u64,
+    step_budget: u64
+) -> bool
+    requires known_words.length == requiring_words.length
+    requires known_words.length == visited_words.length
+    requires decl_count <= decls.length
+{
+    let cached: TypeContentsLookup = type_contents_lookup_slice(@known_words[..], @requiring_words[..], root_type_id);
+    match cached.known {
+        true -> cached.required,
+        false ->
+            match (root_type_id >> 6u64) < visited_words.length {
+                false -> true,
+                true -> {
+                    type_contents_begin_walk_slice(visited_words);
+                    let root_inspected: InspectReqResult = inspect_type_contents_requirement(decls, decl_count, fields, root_type_id, pending, 0u64);
+                    match root_inspected.required || root_inspected.pending_len == 0u64 {
+                        true -> {
+                            type_contents_record_slice(known_words, requiring_words, root_type_id, root_inspected.required);
+                            root_inspected.required
+                        },
+                        false -> {
+                            _ = type_contents_visit_slice(visited_words, root_type_id);
+                            type_contents_walk_slice_loop(
+                                known_words,
+                                requiring_words,
+                                visited_words,
+                                decls,
+                                decl_count,
+                                fields,
+                                root_type_id,
+                                pending,
+                                root_inspected.pending_len,
+                                step_budget
+                            )
+                        }
+                    }
+                }
+            }
+    }
+}
+
 // Mirrors `TypeContentsRequirements::requires_contents` (`scalar_fields.rs:226-259`).
 public machine type_contents_requires_contents(
     requirements: @mutable TypeContentsRequirements,
@@ -1068,45 +1209,18 @@ public machine type_contents_requires_contents(
 ) -> bool
     requires decl_count <= decls.length
 {
-    let cached: TypeContentsLookup = type_contents_lookup(requirements, root_type_id);
-    match cached.known {
-        true -> cached.required,
-        false ->
-            match root_type_id < CONTENTS_BITSET_LIMIT {
-                false -> true,
-                true -> {
-                    type_contents_begin_walk(requirements);
-                    mutable pending: [u64; 128] = zero_value::<[u64; 128]>();
-                    let root_inspected: InspectReqResult = inspect_type_contents_requirement(
-                        decls,
-                        decl_count,
-                        fields,
-                        root_type_id,
-                        @mutable pending[..],
-                        0u64
-                    );
-                    match root_inspected.required || root_inspected.pending_len == 0u64 {
-                        true -> {
-                            type_contents_record(requirements, root_type_id, root_inspected.required);
-                            root_inspected.required
-                        },
-                        false -> {
-                            _ = type_contents_visit(requirements, root_type_id);
-                            type_contents_walk_loop(
-                                requirements,
-                                decls,
-                                decl_count,
-                                fields,
-                                root_type_id,
-                                @mutable pending[..],
-                                root_inspected.pending_len,
-                                512u64
-                            )
-                        }
-                    }
-                }
-            }
-    }
+    mutable pending: [u64; 128] = zero_value::<[u64; 128]>();
+    type_contents_requires_contents_with_scratch(
+        @mutable requirements.known_words[..],
+        @mutable requirements.requiring_words[..],
+        @mutable requirements.visited_words[..],
+        @mutable pending[..],
+        decls,
+        decl_count,
+        fields,
+        root_type_id,
+        512u64
+    )
 }
 
 // Mirrors `entry::validate` and `entry::validate_required_type` (`scalar_fields.rs:28-151`).
@@ -1116,7 +1230,7 @@ const VAL_FRAME_ARRAY: u8 = 2u8;
 const VAL_FRAME_POP_TYPE: u8 = 3u8;
 const VAL_FRAME_POP_PATH: u8 = 4u8;
 
-data ValVisitFrame [copy] {
+public data ValVisitFrame [copy] {
     kind: u8;
     primary: u64;
     secondary: u64;
@@ -1234,9 +1348,8 @@ machine push_record_fields_to_val_reverse(
     stack_len: u64
 ) -> ValPushResult
     requires field_start <= cursor && cursor <= fields.length
-    requires stack.length >= VAL_STACK_CAPACITY
-    requires stack_len <= VAL_STACK_CAPACITY
-    ensures result.stack_len <= VAL_STACK_CAPACITY
+    requires stack_len <= stack.length
+    ensures result.stack_len <= stack.length
     terminates by cursor - field_start
 {
     match cursor == field_start {
@@ -1247,7 +1360,7 @@ machine push_record_fields_to_val_reverse(
             match field.is_erased {
                 true -> push_record_fields_to_val_reverse(fields, field_start, field_index, stack, stack_len),
                 false ->
-                    match stack_len < VAL_STACK_CAPACITY {
+                    match stack_len < stack.length {
                         false -> ValPushResult { ok: false, stack_len: stack_len },
                         true -> {
                             stack[stack_len] = ValVisitFrame {
@@ -1265,7 +1378,11 @@ machine push_record_fields_to_val_reverse(
 }
 
 machine validate_required_type_loop(
-    requirements: @mutable TypeContentsRequirements,
+    known_words: @mutable [u64],
+    requiring_words: @mutable [u64],
+    visited_words: @mutable [u64],
+    pending: @mutable [u64],
+    req_step_budget: u64,
     decls: @[ScalarReqTypeDecl],
     decl_count: u64,
     fields: @[ScalarReqFieldDecl],
@@ -1282,14 +1399,13 @@ machine validate_required_type_loop(
     path_len: u64,
     remaining_steps: u64
 ) -> ScalarFieldValidateResult
+    requires known_words.length == requiring_words.length
+    requires known_words.length == visited_words.length
     requires decl_count <= decls.length
     requires evidence_count <= evidence.length
-    requires stack.length >= VAL_STACK_CAPACITY
-    requires stack_len <= VAL_STACK_CAPACITY
-    requires active.length >= VAL_ACTIVE_CAPACITY
-    requires active_len <= VAL_ACTIVE_CAPACITY
-    requires path_stack.length >= VAL_PATH_CAPACITY
-    requires path_len <= VAL_PATH_CAPACITY
+    requires stack_len <= stack.length
+    requires active_len <= active.length
+    requires path_len <= path_stack.length
     terminates by remaining_steps
 {
     match stack_len == 0u64 {
@@ -1311,7 +1427,7 @@ machine validate_required_type_loop(
                     match frame.kind == VAL_FRAME_TYPE {
                         true -> {
                             let current_type_id: u64 = frame.primary;
-                            match u64_active_contains(@active[..], active_len, current_type_id, 0u64) || active_len >= VAL_ACTIVE_CAPACITY || popped_stack >= VAL_STACK_CAPACITY {
+                            match u64_active_contains(@active[..], active_len, current_type_id, 0u64) || active_len >= active.length || popped_stack >= stack.length {
                                 true ->
                                     ScalarFieldValidateResult {
                                         status: SCALAR_FIELD_ERR_MALFORMED,
@@ -1364,7 +1480,11 @@ machine validate_required_type_loop(
                                                                     },
                                                                 true ->
                                                                     validate_required_type_loop(
-                                                                        requirements,
+                                                                        known_words,
+                                                                        requiring_words,
+                                                                        visited_words,
+                                                                        pending,
+                                                                        req_step_budget,
                                                                         decls,
                                                                         decl_count,
                                                                         fields,
@@ -1395,16 +1515,24 @@ machine validate_required_type_loop(
                                                                         failed_field_id: 0u64
                                                                     },
                                                                 true ->
-                                                                    match decl.array_length > 0u64 && type_contents_requires_contents(
-                                                                            requirements,
+                                                                    match decl.array_length > 0u64 && type_contents_requires_contents_with_scratch(
+                                                                            known_words,
+                                                                            requiring_words,
+                                                                            visited_words,
+                                                                            pending,
                                                                             decls,
                                                                             decl_count,
                                                                             fields,
-                                                                            decl.element_type_id
+                                                                            decl.element_type_id,
+                                                                            req_step_budget
                                                                         ) {
                                                                         false ->
                                                                             validate_required_type_loop(
-                                                                                requirements,
+                                                                                known_words,
+                                                                                requiring_words,
+                                                                                visited_words,
+                                                                                pending,
+                                                                                req_step_budget,
                                                                                 decls,
                                                                                 decl_count,
                                                                                 fields,
@@ -1422,7 +1550,7 @@ machine validate_required_type_loop(
                                                                                 remaining_steps - 1u64
                                                                             ),
                                                                         true ->
-                                                                            match after_pop_push < VAL_STACK_CAPACITY {
+                                                                            match after_pop_push < stack.length {
                                                                                 false ->
                                                                                     ScalarFieldValidateResult {
                                                                                         status: SCALAR_FIELD_ERR_MALFORMED,
@@ -1437,7 +1565,11 @@ machine validate_required_type_loop(
                                                                                         length: decl.array_length
                                                                                     };
                                                                                     validate_required_type_loop(
-                                                                                        requirements,
+                                                                                        known_words,
+                                                                                        requiring_words,
+                                                                                        visited_words,
+                                                                                        pending,
+                                                                                        req_step_budget,
                                                                                         decls,
                                                                                         decl_count,
                                                                                         fields,
@@ -1468,7 +1600,11 @@ machine validate_required_type_loop(
                                                                     },
                                                                 true ->
                                                                     validate_required_type_loop(
-                                                                        requirements,
+                                                                        known_words,
+                                                                        requiring_words,
+                                                                        visited_words,
+                                                                        pending,
+                                                                        req_step_budget,
                                                                         decls,
                                                                         decl_count,
                                                                         fields,
@@ -1525,7 +1661,11 @@ machine validate_required_type_loop(
                                                             },
                                                         true ->
                                                             validate_required_type_loop(
-                                                                requirements,
+                                                                known_words,
+                                                                requiring_words,
+                                                                visited_words,
+                                                                pending,
+                                                                req_step_budget,
                                                                 decls,
                                                                 decl_count,
                                                                 fields,
@@ -1544,16 +1684,24 @@ machine validate_required_type_loop(
                                                             )
                                                     },
                                                 false ->
-                                                    match field.field_kind == SCALAR_REQ_FIELD_STRUCTURAL && type_contents_requires_contents(
-                                                            requirements,
+                                                    match field.field_kind == SCALAR_REQ_FIELD_STRUCTURAL && type_contents_requires_contents_with_scratch(
+                                                            known_words,
+                                                            requiring_words,
+                                                            visited_words,
+                                                            pending,
                                                             decls,
                                                             decl_count,
                                                             fields,
-                                                            field.child_type_id
+                                                            field.child_type_id,
+                                                            req_step_budget
                                                         ) {
                                                         false ->
                                                             validate_required_type_loop(
-                                                                requirements,
+                                                                known_words,
+                                                                requiring_words,
+                                                                visited_words,
+                                                                pending,
+                                                                req_step_budget,
                                                                 decls,
                                                                 decl_count,
                                                                 fields,
@@ -1570,8 +1718,9 @@ machine validate_required_type_loop(
                                                                 path_len,
                                                                 remaining_steps - 1u64
                                                             ),
-                                                        true ->
-                                                            match path_len < VAL_PATH_CAPACITY && popped_stack + 2u64 <= VAL_STACK_CAPACITY {
+                                                        true -> {
+                                                            let next1: u64 = popped_stack + 1u64;
+                                                            match path_len < path_stack.length && next1 < stack.length {
                                                                 false ->
                                                                     ScalarFieldValidateResult {
                                                                         status: SCALAR_FIELD_ERR_MALFORMED,
@@ -1579,6 +1728,7 @@ machine validate_required_type_loop(
                                                                         failed_field_id: 0u64
                                                                     },
                                                                 true -> {
+                                                                    let next2: u64 = next1 + 1u64;
                                                                     path_stack[path_len] = ScalarFieldPathSegment {
                                                                         kind: SCALAR_PATH_SEG_FIELD,
                                                                         value: field.field_identity
@@ -1589,14 +1739,18 @@ machine validate_required_type_loop(
                                                                         secondary: 0u64,
                                                                         length: 0u64
                                                                     };
-                                                                    stack[popped_stack + 1u64] = ValVisitFrame {
+                                                                    stack[next1] = ValVisitFrame {
                                                                         kind: VAL_FRAME_TYPE,
                                                                         primary: field.child_type_id,
                                                                         secondary: 0u64,
                                                                         length: 0u64
                                                                     };
                                                                     validate_required_type_loop(
-                                                                        requirements,
+                                                                        known_words,
+                                                                        requiring_words,
+                                                                        visited_words,
+                                                                        pending,
+                                                                        req_step_budget,
                                                                         decls,
                                                                         decl_count,
                                                                         fields,
@@ -1606,7 +1760,7 @@ machine validate_required_type_loop(
                                                                         opaque_identity,
                                                                         argument_index,
                                                                         stack,
-                                                                        popped_stack + 2u64,
+                                                                        next2,
                                                                         active,
                                                                         active_len,
                                                                         path_stack,
@@ -1615,6 +1769,7 @@ machine validate_required_type_loop(
                                                                     )
                                                                 }
                                                             }
+                                                        }
                                                     }
                                             }
                                         }
@@ -1625,7 +1780,11 @@ machine validate_required_type_loop(
                                             match frame.secondary < frame.length {
                                                 false ->
                                                     validate_required_type_loop(
-                                                        requirements,
+                                                        known_words,
+                                                        requiring_words,
+                                                        visited_words,
+                                                        pending,
+                                                        req_step_budget,
                                                         decls,
                                                         decl_count,
                                                         fields,
@@ -1642,8 +1801,9 @@ machine validate_required_type_loop(
                                                         path_len,
                                                         remaining_steps - 1u64
                                                     ),
-                                                true ->
-                                                    match path_len < VAL_PATH_CAPACITY && popped_stack + 3u64 <= VAL_STACK_CAPACITY {
+                                                true -> {
+                                                    let next1: u64 = popped_stack + 1u64;
+                                                    match path_len < path_stack.length && next1 < stack.length {
                                                         false ->
                                                             ScalarFieldValidateResult {
                                                                 status: SCALAR_FIELD_ERR_MALFORMED,
@@ -1651,54 +1811,75 @@ machine validate_required_type_loop(
                                                                 failed_field_id: 0u64
                                                             },
                                                         true -> {
-                                                            stack[popped_stack] = ValVisitFrame {
-                                                                kind: VAL_FRAME_ARRAY,
-                                                                primary: frame.primary,
-                                                                secondary: frame.secondary + 1u64,
-                                                                length: frame.length
-                                                            };
-                                                            path_stack[path_len] = ScalarFieldPathSegment {
-                                                                kind: SCALAR_PATH_SEG_FIXED_INDEX,
-                                                                value: frame.secondary
-                                                            };
-                                                            stack[popped_stack + 1u64] = ValVisitFrame {
-                                                                kind: VAL_FRAME_POP_PATH,
-                                                                primary: 0u64,
-                                                                secondary: 0u64,
-                                                                length: 0u64
-                                                            };
-                                                            stack[popped_stack + 2u64] = ValVisitFrame {
-                                                                kind: VAL_FRAME_TYPE,
-                                                                primary: frame.primary,
-                                                                secondary: 0u64,
-                                                                length: 0u64
-                                                            };
-                                                            validate_required_type_loop(
-                                                                requirements,
-                                                                decls,
-                                                                decl_count,
-                                                                fields,
-                                                                evidence,
-                                                                evidence_count,
-                                                                evidence_segs,
-                                                                opaque_identity,
-                                                                argument_index,
-                                                                stack,
-                                                                popped_stack + 3u64,
-                                                                active,
-                                                                active_len,
-                                                                path_stack,
-                                                                path_len + 1u64,
-                                                                remaining_steps - 1u64
-                                                            )
+                                                            let next2: u64 = next1 + 1u64;
+                                                            match next2 < stack.length {
+                                                                false ->
+                                                                    ScalarFieldValidateResult {
+                                                                        status: SCALAR_FIELD_ERR_MALFORMED,
+                                                                        failed_argument_index: argument_index,
+                                                                        failed_field_id: 0u64
+                                                                    },
+                                                                true -> {
+                                                                    let next3: u64 = next2 + 1u64;
+                                                                    stack[popped_stack] = ValVisitFrame {
+                                                                        kind: VAL_FRAME_ARRAY,
+                                                                        primary: frame.primary,
+                                                                        secondary: frame.secondary + 1u64,
+                                                                        length: frame.length
+                                                                    };
+                                                                    path_stack[path_len] = ScalarFieldPathSegment {
+                                                                        kind: SCALAR_PATH_SEG_FIXED_INDEX,
+                                                                        value: frame.secondary
+                                                                    };
+                                                                    stack[next1] = ValVisitFrame {
+                                                                        kind: VAL_FRAME_POP_PATH,
+                                                                        primary: 0u64,
+                                                                        secondary: 0u64,
+                                                                        length: 0u64
+                                                                    };
+                                                                    stack[next2] = ValVisitFrame {
+                                                                        kind: VAL_FRAME_TYPE,
+                                                                        primary: frame.primary,
+                                                                        secondary: 0u64,
+                                                                        length: 0u64
+                                                                    };
+                                                                    validate_required_type_loop(
+                                                                        known_words,
+                                                                        requiring_words,
+                                                                        visited_words,
+                                                                        pending,
+                                                                        req_step_budget,
+                                                                        decls,
+                                                                        decl_count,
+                                                                        fields,
+                                                                        evidence,
+                                                                        evidence_count,
+                                                                        evidence_segs,
+                                                                        opaque_identity,
+                                                                        argument_index,
+                                                                        stack,
+                                                                        next3,
+                                                                        active,
+                                                                        active_len,
+                                                                        path_stack,
+                                                                        path_len + 1u64,
+                                                                        remaining_steps - 1u64
+                                                                    )
+                                                                }
+                                                            }
                                                         }
                                                     }
+                                                }
                                             },
                                         false ->
                                             match frame.kind == VAL_FRAME_POP_TYPE && active_len > 0u64 {
                                                 true ->
                                                     validate_required_type_loop(
-                                                        requirements,
+                                                        known_words,
+                                                        requiring_words,
+                                                        visited_words,
+                                                        pending,
+                                                        req_step_budget,
                                                         decls,
                                                         decl_count,
                                                         fields,
@@ -1725,7 +1906,11 @@ machine validate_required_type_loop(
                                                             },
                                                         true ->
                                                             validate_required_type_loop(
-                                                                requirements,
+                                                                known_words,
+                                                                requiring_words,
+                                                                visited_words,
+                                                                pending,
+                                                                req_step_budget,
                                                                 decls,
                                                                 decl_count,
                                                                 fields,
@@ -1775,7 +1960,15 @@ machine copy_root_path_segs(
 }
 
 machine validate_entry_scalar_fields_loop(
-    requirements: @mutable TypeContentsRequirements,
+    known_words: @mutable [u64],
+    requiring_words: @mutable [u64],
+    visited_words: @mutable [u64],
+    pending: @mutable [u64],
+    req_step_budget: u64,
+    stack: @mutable [ValVisitFrame],
+    active: @mutable [u64],
+    path_stack: @mutable [ScalarFieldPathSegment],
+    val_step_budget: u64,
     decls: @[ScalarReqTypeDecl],
     decl_count: u64,
     fields: @[ScalarReqFieldDecl],
@@ -1789,6 +1982,8 @@ machine validate_entry_scalar_fields_loop(
     evidence_count: u64,
     evidence_segs: @[ScalarFieldPathSegment]
 ) -> ScalarFieldValidateResult
+    requires known_words.length == requiring_words.length
+    requires known_words.length == visited_words.length
     requires decl_count <= decls.length
     requires param_count <= params.length
     requires param_index <= param_count
@@ -1807,7 +2002,15 @@ machine validate_entry_scalar_fields_loop(
             match u32_slice_contains(zero_initialized_args, zero_init_count, param.argument_index, 0u64) {
                 true ->
                     validate_entry_scalar_fields_loop(
-                        requirements,
+                        known_words,
+                        requiring_words,
+                        visited_words,
+                        pending,
+                        req_step_budget,
+                        stack,
+                        active,
+                        path_stack,
+                        val_step_budget,
                         decls,
                         decl_count,
                         fields,
@@ -1830,10 +2033,28 @@ machine validate_entry_scalar_fields_loop(
                                 failed_field_id: 0u64
                             },
                         true ->
-                            match type_contents_requires_contents(requirements, decls, decl_count, fields, param.structural_type_id) {
+                            match type_contents_requires_contents_with_scratch(
+                                    known_words,
+                                    requiring_words,
+                                    visited_words,
+                                    pending,
+                                    decls,
+                                    decl_count,
+                                    fields,
+                                    param.structural_type_id,
+                                    req_step_budget
+                                ) {
                                 false ->
                                     validate_entry_scalar_fields_loop(
-                                        requirements,
+                                        known_words,
+                                        requiring_words,
+                                        visited_words,
+                                        pending,
+                                        req_step_budget,
+                                        stack,
+                                        active,
+                                        path_stack,
+                                        val_step_budget,
                                         decls,
                                         decl_count,
                                         fields,
@@ -1848,7 +2069,8 @@ machine validate_entry_scalar_fields_loop(
                                         evidence_segs
                                     ),
                                 true ->
-                                    match param.root_path_len <= VAL_PATH_CAPACITY && param.root_path_start <= root_segs.length && param.root_path_len <= root_segs.length - param.root_path_start {
+                                    match stack.length > 0u64 && param.root_path_len <= path_stack.length && param.root_path_start <= root_segs.length
+                                            && param.root_path_len <= root_segs.length - param.root_path_start {
                                         false ->
                                             ScalarFieldValidateResult {
                                                 status: SCALAR_FIELD_ERR_MALFORMED,
@@ -1856,10 +2078,7 @@ machine validate_entry_scalar_fields_loop(
                                                 failed_field_id: 0u64
                                             },
                                         true -> {
-                                            mutable stack: [ValVisitFrame; 128] = zero_value::<[ValVisitFrame; 128]>();
-                                            mutable active: [u64; 64] = zero_value::<[u64; 64]>();
-                                            mutable path_stack: [ScalarFieldPathSegment; 32] = zero_value::<[ScalarFieldPathSegment; 32]>();
-                                            copy_root_path_segs(root_segs, param.root_path_start, @mutable path_stack[..], param.root_path_len, 0u64);
+                                            copy_root_path_segs(root_segs, param.root_path_start, path_stack, param.root_path_len, 0u64);
                                             stack[0u64] = ValVisitFrame {
                                                 kind: VAL_FRAME_TYPE,
                                                 primary: param.structural_type_id,
@@ -1867,7 +2086,11 @@ machine validate_entry_scalar_fields_loop(
                                                 length: 0u64
                                             };
                                             let outcome: ScalarFieldValidateResult = validate_required_type_loop(
-                                                requirements,
+                                                known_words,
+                                                requiring_words,
+                                                visited_words,
+                                                pending,
+                                                req_step_budget,
                                                 decls,
                                                 decl_count,
                                                 fields,
@@ -1876,19 +2099,27 @@ machine validate_entry_scalar_fields_loop(
                                                 evidence_segs,
                                                 param.opaque_identity,
                                                 param.argument_index,
-                                                @mutable stack[..],
+                                                stack,
                                                 1u64,
-                                                @mutable active[..],
+                                                active,
                                                 0u64,
-                                                @mutable path_stack[..],
+                                                path_stack,
                                                 param.root_path_len,
-                                                2048u64
+                                                val_step_budget
                                             );
                                             match outcome.status != SCALAR_FIELD_OK {
                                                 true -> outcome,
                                                 false ->
                                                     validate_entry_scalar_fields_loop(
-                                                        requirements,
+                                                        known_words,
+                                                        requiring_words,
+                                                        visited_words,
+                                                        pending,
+                                                        req_step_budget,
+                                                        stack,
+                                                        active,
+                                                        path_stack,
+                                                        val_step_budget,
                                                         decls,
                                                         decl_count,
                                                         fields,
@@ -1912,6 +2143,64 @@ machine validate_entry_scalar_fields_loop(
     }
 }
 
+// Unbounded scratch-backed version of `validate_entry_scalar_fields` (no 256-type, 128-pending/stack, 64-active, or 32-path caps).
+public machine validate_entry_scalar_fields_with_scratch(
+    known_words: @mutable [u64],
+    requiring_words: @mutable [u64],
+    visited_words: @mutable [u64],
+    pending: @mutable [u64],
+    req_step_budget: u64,
+    stack: @mutable [ValVisitFrame],
+    active: @mutable [u64],
+    path_stack: @mutable [ScalarFieldPathSegment],
+    val_step_budget: u64,
+    decls: @[ScalarReqTypeDecl],
+    decl_count: u64,
+    fields: @[ScalarReqFieldDecl],
+    params: @[ScalarEntryParameterRoot],
+    param_count: u64,
+    root_segs: @[ScalarFieldPathSegment],
+    zero_initialized_args: @[u32],
+    zero_init_count: u64,
+    evidence: @[ScalarEvidenceEntry],
+    evidence_count: u64,
+    evidence_segs: @[ScalarFieldPathSegment]
+) -> ScalarFieldValidateResult
+    requires known_words.length == requiring_words.length
+    requires known_words.length == visited_words.length
+    requires decl_count <= decls.length
+    requires param_count <= params.length
+    requires zero_init_count <= zero_initialized_args.length
+    requires evidence_count <= evidence.length
+{
+    clear_u64_words_loop(known_words, 0u64);
+    clear_u64_words_loop(requiring_words, 0u64);
+    clear_u64_words_loop(visited_words, 0u64);
+    validate_entry_scalar_fields_loop(
+        known_words,
+        requiring_words,
+        visited_words,
+        pending,
+        req_step_budget,
+        stack,
+        active,
+        path_stack,
+        val_step_budget,
+        decls,
+        decl_count,
+        fields,
+        params,
+        param_count,
+        0u64,
+        root_segs,
+        zero_initialized_args,
+        zero_init_count,
+        evidence,
+        evidence_count,
+        evidence_segs
+    )
+}
+
 public machine validate_entry_scalar_fields(
     decls: @[ScalarReqTypeDecl],
     decl_count: u64,
@@ -1930,15 +2219,28 @@ public machine validate_entry_scalar_fields(
     requires zero_init_count <= zero_initialized_args.length
     requires evidence_count <= evidence.length
 {
-    mutable requirements: TypeContentsRequirements = type_contents_requirements_empty();
-    validate_entry_scalar_fields_loop(
-        @mutable requirements,
+    mutable known_words: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable requiring_words: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable visited_words: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable pending: [u64; 128] = zero_value::<[u64; 128]>();
+    mutable stack: [ValVisitFrame; 128] = zero_value::<[ValVisitFrame; 128]>();
+    mutable active: [u64; 64] = zero_value::<[u64; 64]>();
+    mutable path_stack: [ScalarFieldPathSegment; 32] = zero_value::<[ScalarFieldPathSegment; 32]>();
+    validate_entry_scalar_fields_with_scratch(
+        @mutable known_words[..],
+        @mutable requiring_words[..],
+        @mutable visited_words[..],
+        @mutable pending[..],
+        512u64,
+        @mutable stack[..],
+        @mutable active[..],
+        @mutable path_stack[..],
+        2048u64,
         decls,
         decl_count,
         fields,
         params,
         param_count,
-        0u64,
         root_segs,
         zero_initialized_args,
         zero_init_count,
