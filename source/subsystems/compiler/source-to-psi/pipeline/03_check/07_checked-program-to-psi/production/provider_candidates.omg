@@ -8,6 +8,7 @@ use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/provider_candidates.omg as candidates;
 use production/storage_types.omg as storage;
 use production/machine_order.omg as order;
+use production/selected_providers.omg as selected;
 
 public machine publish(
     program: @|ir|::LoweredProgram,
@@ -15,6 +16,9 @@ public machine publish(
     typed: @|types|::TypedSyntaxSideTable,
     numbering: |order|::Numbering,
     applications: @[u32],
+    target: u32,
+    key: [u8; 32],
+    scratch: @mutable |selected|::Workspace,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool {
     let count: u64 = program.boundary_provider_selection_count;
@@ -25,16 +29,16 @@ public machine publish(
         count > program.boundary_provider_selections.length || n > applications.length || n > input.boundary_machines.length -> false,
         _ -> {
             mutable by_member: [u32; |symbols|::MAX_SYMBOLS];
-            index_selections(program, @program.boundary_provider_selections[..count], @mutable by_member[..], 0) && emit(
+            index_selections(program, @program.boundary_provider_selections[..count], @mutable by_member[..], 0) && |selected|::publish(
                 program,
                 resolved,
                 typed,
-                numbering,
-                @applications[..n],
                 @by_member[..],
-                input,
-                0
-            )
+                target,
+                key,
+                scratch,
+                input
+            ) && emit(program, resolved, typed, numbering, @applications[..n], @by_member[..], input, 0)
         }
     }
 }

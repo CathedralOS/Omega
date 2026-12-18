@@ -5993,8 +5993,8 @@ public data LocalPublication {
 machine uninstalled_declarations(
     counts: @|catalog|::ModuleSectionCounts
 ) -> bool {
-    counts.boundary_demand_count == 0 && counts.boundary_candidate_count == 0 && counts.boundary_envelope_count == 0 && counts.provider_selection_count == 0
-        && counts.provider_export_count == 0 && counts.external_provider_count == 0 && counts.provider_instance_requirements_count == 0 && counts.callable_descriptor_count == 0
+    counts.boundary_demand_count == 0 && counts.boundary_candidate_count == 0 && counts.boundary_envelope_count == 0 && counts.provider_export_count == 0
+        && counts.external_provider_count == 0 && counts.provider_instance_requirements_count == 0 && counts.callable_descriptor_count == 0
 }
 
 public machine admit_local_publication(
@@ -6025,7 +6025,7 @@ public machine reopen_publication(
     requirements: u64
 ) -> ReopenedPublication {
     mutable scratch: ReopenWorkspace;
-    reopen_publication_in(bytes, expected, entry, machines, services, requirements, 0, @mutable scratch)
+    reopen_publication_in(bytes, expected, entry, machines, services, requirements, 0, 0, @mutable scratch)
 }
 
 // Publication owns the catalog until the just-written prefix is checked.
@@ -6085,6 +6085,7 @@ public machine reopen_publication_in(
     services: u64,
     requirements: u64,
     candidates: u64,
+    selections: u64,
     scratch: @mutable ReopenWorkspace
 ) -> ReopenedPublication {
     match inspect_publication(bytes, scratch) {
@@ -6110,7 +6111,11 @@ public machine reopen_publication_in(
                 summary.counts.provider_candidate_count != candidates || (candidates != 0 && requirements == 0) -> ReopenedPublication::Refused,
                 // The checked wire image still needs a provider. It cannot
                 // satisfy local execution or preparation without installation.
-                services != 0 || requirements != 0 -> {
+                summary.counts.provider_selection_count != selections || (selections != 0 && summary.counts.service_schema_count == 0) ->
+                    ReopenedPublication::Refused,
+                // A selected declaration can have no reachable call sites.
+                // It still needs installation, even without a candidate.
+                services != 0 || requirements != 0 || selections != 0 -> {
                     let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0 };
                     let work: |closed|::LoadAccount = |closed|::LoadAccount { limit: summary.work.limit, used: summary.work.used };
                     ReopenedPublication::Checked {
