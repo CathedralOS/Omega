@@ -5,10 +5,10 @@
 
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
 use {interpreter_byte_sequences}/byte_sequences.omg as bs_view;
-use {interpreter_byte_sequences}/equality.omg as bs_eq;
-use {interpreter_byte_sequences}/predicate.omg as bs_pred;
-use {interpreter_byte_sequences}/storage.omg as bs_store;
-use {interpreter_byte_sequences}/write.omg as bs_write;
+use {interpreter_byte_sequences}/predicates/equality.omg as bs_eq;
+use {interpreter_byte_sequences}/predicates/predicate.omg as bs_pred;
+use {interpreter_byte_sequences}/access/storage.omg as bs_store;
+use {interpreter_byte_sequences}/access/write.omg as bs_write;
 use {interpreter_host_imports}/io/numerics_and_io.omg as host_io;
 use {interpreter_storage_access}/storage_access.omg as sa_check;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
