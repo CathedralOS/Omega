@@ -6,6 +6,8 @@ use {psi_service_surface}/commitment.omg;
 use {psi_service_surface}/service_surface.omg as service;
 use {psi_service_surface}/identities.omg as ids;
 use {wire}/hashes/digest_encoder.omg as digest;
+use {wire}/codec_bytes.omg as bytes;
+use {psi_publication_records}/published_entry.omg as owners;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
 use {psi_wire_service_schema_wire}/schema_header.omg as schema;
 use {psi_wire_service_schema_wire}/receiver.omg;
@@ -21,6 +23,113 @@ public data Method [copy] {
     may_suspend: bool;
     may_block: bool;
     terminates_guarantee: bool;
+}
+
+// A provider declaration owns its spellings until the schema is emitted.
+// Each method starts a new parameter span in declaration order.
+public data Declaration {
+    text: [u8; |ids|::MAX_PROVIDER_POOL_BYTES];
+    used: u64;
+    methods: [Method; |ids|::MAX_PROVIDER_IDENTITIES];
+    count: u64;
+    parameters: [|commitment|::TextSpan; |canon|::CANONICAL_MAX_ARGS];
+    arity: u64;
+}
+
+public machine reset(
+    work: @mutable Declaration
+) {
+    work.used = 0;
+    work.count = 0;
+    work.arity = 0;
+}
+
+public machine begin_method(
+    work: @mutable Declaration,
+    owner: @[u8],
+    label: @[u8],
+    result: @[u8]
+) -> bool {
+    let index: u64 = work.count;
+    let start: u64 = work.used;
+    transition {
+        index >= work.methods.length || owner.length == 0 || label.length == 0 -> false,
+        _ -> {
+            let prefix: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.text[..], start, owner);
+            let sep: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.text[..], prefix.next_pos, "::");
+            let end: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.text[..], sep.next_pos, label);
+            let output: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.text[..], end.next_pos, result);
+            transition prefix.ok && sep.ok && end.ok && output.ok && end.next_pos > start {
+                false -> false,
+                true -> {
+                    work.methods[index] = Method {
+                        requirement: |commitment|::TextSpan { start: start, len: end.next_pos - start },
+                        first: work.arity,
+                        result: |commitment|::TextSpan { start: end.next_pos, len: result.length },
+                        ..
+                    };
+                    work.count = index + 1;
+                    work.used = output.next_pos;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine append_parameter(
+    work: @mutable Declaration,
+    spelling: @[u8]
+) -> bool {
+    let index: u64 = work.arity;
+    let start: u64 = work.used;
+    let count: u64 = work.count;
+    transition {
+        count == 0 || count > work.methods.length || index >= work.parameters.length || spelling.length == 0 -> false,
+        _ -> {
+            let next: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.text[..], start, spelling);
+            transition next.ok {
+                false -> false,
+                true -> {
+                    work.parameters[index] = |commitment|::TextSpan { start: start, len: spelling.length };
+                    work.methods[count - 1].count = work.methods[count - 1].count +| 1;
+                    work.arity = index + 1;
+                    work.used = next.next_pos;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine publish_fused(
+    input: @mutable |canon|::CanonicalPublishInput,
+    target: @[u8],
+    owner: @[u8],
+    key: [u8; 32],
+    provider: @[u8],
+    work: @Declaration,
+    encoded: @mutable [u8]
+) -> bool {
+    mutable indices: [u32; |canon|::CANONICAL_MAX_ARGS];
+    transition {
+        work.arity > work.parameters.length || work.used > work.text.length || work.count > work.methods.length -> false,
+        _ -> {
+            let used: u64 = encode(
+                encoded,
+                owner,
+                key,
+                @work.text[..work.used],
+                @work.parameters[..work.arity],
+                @mutable indices[..],
+                @work.methods[..work.count]
+            );
+            transition {
+                used == 0 || used > encoded.length -> false,
+                _ -> |canon|::append_fused_provider(input, target, owner, @encoded[..used], provider, |owners|::custody_package(key))
+            }
+        }
+    }
 }
 
 machine view(
