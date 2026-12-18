@@ -17,6 +17,7 @@ use work_accounting.omg as wa;
 use simd_cost.omg as sc;
 use auto_vectorize_disjointness.omg as avd;
 use auto_vectorize_widening.omg as avw;
+use auto_vectorize_saturating.omg as avs;
 
 public machine admission_unit_is_present(
     units: @[u16],
@@ -304,4 +305,24 @@ public machine an_widening_select_into(
     requires dag_len <= live_scratch.length && dag_len <= pos_scratch.length
 {
     |avw|::widening_select_into(dag, dag_len, root, width, caps, allow_fused, live_scratch, pos_scratch)
+}
+
+public machine an_saturating_scale_parse(
+    input_vreg: u32,
+    add_inst: @|avs|::ScaleInstSpec,
+    extend_inst: @|avs|::ScaleInstSpec,
+    shift_inst: @|avs|::ScaleInstSpec
+) -> |avs|::ScaleParseResult {
+    |avs|::saturating_scale_parse(input_vreg, add_inst, extend_inst, shift_inst)
+}
+
+public machine an_saturating_clamp(
+    entry_insts: @[|avs|::EntryConstInstSpec],
+    word: u32,
+    cmp1: @|avs|::CompareInstSpec,
+    sel1: @|avs|::SelectInstSpec,
+    cmp2: @|avs|::CompareInstSpec,
+    sel2: @|avs|::SelectInstSpec
+) -> |avs|::ClampResult {
+    |avs|::saturating_clamp(entry_insts, word, cmp1, sel1, cmp2, sel2)
 }

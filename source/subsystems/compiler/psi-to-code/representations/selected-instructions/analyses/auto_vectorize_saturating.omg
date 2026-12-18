@@ -1,0 +1,352 @@
+// Signed saturation range, scale/bias-shift parsing, entry constant resolution,
+// and compare/select clamp proving for selected-instruction auto-vectorization.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/saturating.rs` 1:1.
+// Saturation range tags.
+public const RANGE_NONE: u8 = 0u8;
+public const RANGE_SIGNED_HALFWORD: u8 = 1u8;
+public const RANGE_UNSIGNED_BYTE: u8 = 2u8;
+
+// Scale instruction tags.
+public const SCALE_INST_OTHER: u8 = 0u8;
+public const SCALE_INST_ADDRESS_OFFSET: u8 = 1u8;
+public const SCALE_INST_SIGN_EXTEND_I32: u8 = 2u8;
+public const SCALE_INST_SHIFT_RIGHT_IMM: u8 = 3u8;
+
+// Entry constant instruction tags.
+public const ENTRY_CONST_OTHER: u8 = 0u8;
+public const ENTRY_CONST_MATERIALIZE_I64: u8 = 1u8;
+public const ENTRY_CONST_COPY_I64: u8 = 2u8;
+
+// Compare instruction tags.
+public const CMP_KIND_OTHER: u8 = 0u8;
+public const CMP_KIND_COMPARE_I64: u8 = 1u8;
+public const CMP_KIND_COMPARE_I64_IMM: u8 = 2u8;
+public const CMP_KIND_COMPARE_I64_ZERO: u8 = 3u8;
+
+// SelectI64 condition tags.
+public const COND_OTHER: u8 = 0u8;
+public const COND_I64_LT: u8 = 1u8;
+public const COND_I64_LE: u8 = 2u8;
+public const COND_I64_GT: u8 = 3u8;
+public const COND_I64_GE: u8 = 4u8;
+
+// Scale capability bitmask flags.
+public const CAP_SCALE_BROADCAST_GPR: u32 = 1u32;
+public const CAP_SCALE_ADD_U32X4: u32 = 2u32;
+public const CAP_SCALE_SHIFT_RIGHT_I32X4: u32 = 4u32;
+public const CAP_SCALE_SELECT_I64: u32 = 8u32;
+public const CAP_SCALE_BIT_SELECT_I16X8: u32 = 16u32;
+
+public data ScaleInstSpec {
+    kind: u8;
+    param: u32;
+    src_vreg: u32;
+    dst_vreg: u32;
+}
+
+public data ScaleParseResult {
+    ok: bool;
+    bias: u32;
+    shift: u8;
+    result_vreg: u32;
+}
+
+public data EntryConstInstSpec {
+    kind: u8;
+    has_def: bool;
+    def_vreg: u32;
+    src_vreg: u32;
+    immediate: i64;
+}
+
+public data EntryConstResult {
+    found: bool;
+    value: i64;
+}
+
+public data CompareInstSpec {
+    kind: u8;
+    left_vreg: u32;
+    right_vreg: u32;
+    immediate: i64;
+}
+
+public data SelectInstSpec {
+    is_select_i64: bool;
+    condition: u8;
+    yes_vreg: u32;
+    no_vreg: u32;
+    result_vreg: u32;
+}
+
+public data BoundResult {
+    ok: bool;
+    lower: bool;
+    endpoint: i64;
+    result_vreg: u32;
+}
+
+public data ClampResult {
+    ok: bool;
+    range: u8;
+    result_vreg: u32;
+}
+
+public machine saturating_range_bytes(
+    range: u8
+) -> u8 {
+    match range == RANGE_SIGNED_HALFWORD {
+        true -> 2u8,
+        false ->
+            match range == RANGE_UNSIGNED_BYTE {
+                true -> 1u8,
+                false -> 0u8
+            }
+    }
+}
+
+public machine saturating_scale_parse(
+    input_vreg: u32,
+    add_inst: @ScaleInstSpec,
+    extend_inst: @ScaleInstSpec,
+    shift_inst: @ScaleInstSpec
+) -> ScaleParseResult {
+    let kinds_ok: bool = add_inst.kind == SCALE_INST_ADDRESS_OFFSET && extend_inst.kind == SCALE_INST_SIGN_EXTEND_I32 && shift_inst.kind == SCALE_INST_SHIFT_RIGHT_IMM
+        && shift_inst.param >= 1u32 && shift_inst.param <= 31u32;
+    let chain_ok: bool = add_inst.src_vreg == input_vreg && extend_inst.src_vreg == add_inst.dst_vreg && shift_inst.src_vreg == extend_inst.dst_vreg;
+    match kinds_ok && chain_ok {
+        false -> ScaleParseResult { ok: false, bias: 0u32, shift: 0u8, result_vreg: 0u32 },
+        true -> ScaleParseResult {
+                ok: true,
+                bias: add_inst.param,
+                shift: shift_inst.param as u8,
+                result_vreg: shift_inst.dst_vreg
+            }
+    }
+}
+
+public machine saturating_scale_supported(
+    has_when: bool,
+    caps: u32
+) -> bool {
+    let base_ok: bool = (caps & CAP_SCALE_BROADCAST_GPR) != 0u32 && (caps & CAP_SCALE_ADD_U32X4) != 0u32 && (caps & CAP_SCALE_SHIFT_RIGHT_I32X4) != 0u32;
+    match base_ok {
+        false -> false,
+        true ->
+            match !has_when {
+                true -> true,
+                false -> (caps & CAP_SCALE_SELECT_I64) != 0u32 && (caps & CAP_SCALE_BIT_SELECT_I16X8) != 0u32
+            }
+    }
+}
+
+machine entry_constant_loop(
+    entry_insts: @[EntryConstInstSpec],
+    remaining: u64,
+    register: u32
+) -> EntryConstResult
+    requires remaining <= entry_insts.length
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> EntryConstResult { found: false, value: 0i64 },
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            let defines_reg: bool = entry_insts[idx].has_def && entry_insts[idx].def_vreg == register;
+            match !defines_reg {
+                true -> entry_constant_loop(entry_insts, idx, register),
+                false ->
+                    match entry_insts[idx].kind == ENTRY_CONST_MATERIALIZE_I64 {
+                        true -> EntryConstResult { found: true, value: entry_insts[idx].immediate },
+                        false ->
+                            match entry_insts[idx].kind == ENTRY_CONST_COPY_I64 {
+                                true -> entry_constant_loop(entry_insts, idx, entry_insts[idx].src_vreg),
+                                false -> EntryConstResult { found: false, value: 0i64 }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine entry_constant_lookup(
+    entry_insts: @[EntryConstInstSpec],
+    register: u32
+) -> EntryConstResult {
+    entry_constant_loop(entry_insts, entry_insts.length, register)
+}
+
+machine bool_xor(
+    a: bool,
+    b: bool
+) -> bool {
+    a != b
+}
+
+machine saturating_bound_check_values(
+    lower: bool,
+    includes_equal: bool,
+    threshold: i64,
+    endpoint: i64,
+    result_vreg: u32
+) -> BoundResult {
+    let need_inc: bool = lower == includes_equal;
+    match need_inc {
+        true -> {
+            transition threshold < 9223372036854775807i64 && endpoint < 9223372036854775807i64 {
+                false -> BoundResult { ok: false, lower: false, endpoint: 0i64, result_vreg: 0u32 },
+                true -> {
+                    let adjusted: i64 = threshold + 1i64;
+                    let ep_plus_one: i64 = endpoint + 1i64;
+                    match adjusted == endpoint || adjusted == ep_plus_one {
+                        true -> BoundResult {
+                                ok: true,
+                                lower: lower,
+                                endpoint: endpoint,
+                                result_vreg: result_vreg
+                            },
+                        false -> BoundResult { ok: false, lower: false, endpoint: 0i64, result_vreg: 0u32 }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition endpoint < 9223372036854775807i64 {
+                false -> BoundResult { ok: false, lower: false, endpoint: 0i64, result_vreg: 0u32 },
+                true -> {
+                    let ep_plus_one: i64 = endpoint + 1i64;
+                    match threshold == endpoint || threshold == ep_plus_one {
+                        true -> BoundResult {
+                                ok: true,
+                                lower: lower,
+                                endpoint: endpoint,
+                                result_vreg: result_vreg
+                            },
+                        false -> BoundResult { ok: false, lower: false, endpoint: 0i64, result_vreg: 0u32 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bound_fail(
+) -> BoundResult {
+    BoundResult { ok: false, lower: false, endpoint: 0i64, result_vreg: 0u32 }
+}
+
+public machine saturating_bound(
+    entry_insts: @[EntryConstInstSpec],
+    compare: @CompareInstSpec,
+    select: @SelectInstSpec,
+    word: u32,
+    fallback: u32
+) -> BoundResult {
+    let cond_ok: bool = select.is_select_i64 && (select.condition == COND_I64_LT || select.condition == COND_I64_LE || select.condition == COND_I64_GT
+        || select.condition == COND_I64_GE);
+    match !cond_ok {
+        true -> bound_fail(),
+        false -> {
+            let below: bool = select.condition == COND_I64_LT || select.condition == COND_I64_LE;
+            let inclusive: bool = select.condition == COND_I64_LE || select.condition == COND_I64_GE;
+            let fb_matches_no: bool = select.no_vreg == fallback;
+            let fb_matches_yes: bool = !fb_matches_no && select.yes_vreg == fallback;
+            match !fb_matches_no && !fb_matches_yes {
+                true -> bound_fail(),
+                false -> {
+                    let inverted: bool = fb_matches_yes;
+                    let endpoint_vreg: u32 = match inverted {
+                        true -> select.no_vreg,
+                        false -> select.yes_vreg
+                    };
+                    let left_is_val: bool = compare.left_vreg == word || compare.left_vreg == fallback;
+                    let right_is_val: bool = compare.right_vreg == word || compare.right_vreg == fallback;
+                    let cmp_reg_fwd: bool = compare.kind == CMP_KIND_COMPARE_I64 && left_is_val;
+                    let cmp_reg_rev: bool = compare.kind == CMP_KIND_COMPARE_I64 && !left_is_val && right_is_val;
+                    let cmp_imm: bool = compare.kind == CMP_KIND_COMPARE_I64_IMM && left_is_val;
+                    let cmp_zero: bool = compare.kind == CMP_KIND_COMPARE_I64_ZERO && left_is_val;
+                    match !cmp_reg_fwd && !cmp_reg_rev && !cmp_imm && !cmp_zero {
+                        true -> bound_fail(),
+                        false -> {
+                            let ep_res: EntryConstResult = entry_constant_lookup(entry_insts, endpoint_vreg);
+                            match !ep_res.found {
+                                true -> bound_fail(),
+                                false -> {
+                                    let reversed: bool = cmp_reg_rev;
+                                    let lower: bool = bool_xor(bool_xor(below, reversed), inverted);
+                                    let includes_equal: bool = bool_xor(inclusive, inverted);
+                                    match cmp_reg_fwd || cmp_reg_rev {
+                                        true -> {
+                                            let thr_vreg: u32 = match reversed {
+                                                true -> compare.left_vreg,
+                                                false -> compare.right_vreg
+                                            };
+                                            let thr_res: EntryConstResult = entry_constant_lookup(entry_insts, thr_vreg);
+                                            match !thr_res.found {
+                                                true -> bound_fail(),
+                                                false -> saturating_bound_check_values(lower, includes_equal, thr_res.value, ep_res.value, select.result_vreg)
+                                            }
+                                        },
+                                        false -> {
+                                            let thr_val: i64 = match cmp_zero {
+                                                true -> 0i64,
+                                                false -> compare.immediate
+                                            };
+                                            saturating_bound_check_values(lower, includes_equal, thr_val, ep_res.value, select.result_vreg)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine saturating_clamp(
+    entry_insts: @[EntryConstInstSpec],
+    word: u32,
+    cmp1: @CompareInstSpec,
+    sel1: @SelectInstSpec,
+    cmp2: @CompareInstSpec,
+    sel2: @SelectInstSpec
+) -> ClampResult {
+    let b1: BoundResult = saturating_bound(entry_insts, cmp1, sel1, word, word);
+    match !b1.ok {
+        true -> ClampResult { ok: false, range: RANGE_NONE, result_vreg: 0u32 },
+        false -> {
+            let b2: BoundResult = saturating_bound(entry_insts, cmp2, sel2, word, b1.result_vreg);
+            match !b2.ok || b1.lower == b2.lower {
+                true -> ClampResult { ok: false, range: RANGE_NONE, result_vreg: 0u32 },
+                false -> {
+                    let lo: i64 = match b1.lower {
+                        true -> b1.endpoint,
+                        false -> b2.endpoint
+                    };
+                    let hi: i64 = match b1.lower {
+                        true -> b2.endpoint,
+                        false -> b1.endpoint
+                    };
+                    match lo == -32768i64 && hi == 32767i64 {
+                        true -> ClampResult {
+                                ok: true,
+                                range: RANGE_SIGNED_HALFWORD,
+                                result_vreg: b2.result_vreg
+                            },
+                        false ->
+                            match lo == 0i64 && hi == 255i64 {
+                                true -> ClampResult {
+                                        ok: true,
+                                        range: RANGE_UNSIGNED_BYTE,
+                                        result_vreg: b2.result_vreg
+                                    },
+                                false -> ClampResult { ok: false, range: RANGE_NONE, result_vreg: 0u32 }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
