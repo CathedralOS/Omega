@@ -2168,40 +2168,33 @@ machine sort_regions(
     machine sift_down(
         regions: @mutable [RegionRec],
         root: u64,
-        end: u64,
-        steps_remaining: u64
+        end: u64
     )
         requires end <= regions.length
         requires root < end
-        terminates by steps_remaining
+        terminates by end - root
     {
-        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        let tail_count: u64 = end - root;
+        transition tail_count > root + 1u64 {
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                transition left < end && left < regions.length {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = end - rem_after_left;
+                let best: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best_left: u64 = match regions[root].owner_start < regions[left].owner_start {
-                            true -> left,
-                            false -> root
-                        };
-                        let best: u64 = match right < end && right < regions.length {
-                            true ->
-                                match regions[best_left].owner_start < regions[right].owner_start {
-                                    true -> right,
-                                    false -> best_left
-                                },
-                            false -> best_left
-                        };
-                        transition best == root {
-                            true -> {},
-                            false -> {
-                                let tmp: RegionRec = regions[root];
-                                regions[root] = regions[best];
-                                regions[best] = tmp;
-                                sift_down(regions, best, end, steps_remaining - 1u64)
-                            }
+                        let right: u64 = end - (rem_after_left - 1u64);
+                        match regions[left].owner_start < regions[right].owner_start {
+                            true -> right,
+                            false -> left
                         }
+                    },
+                    false -> left
+                };
+                match best > root && end - best < end - root && regions[root].owner_start < regions[best].owner_start {
+                    true -> {
+                        let tmp: RegionRec = regions[root];
+                        regions[root] = regions[best];
+                        regions[best] = tmp;
+                        sift_down(regions, best, end)
                     },
                     false -> {}
                 }
@@ -2223,7 +2216,7 @@ machine sort_regions(
             true -> {},
             false -> {
                 let idx: u64 = rem - 1u64;
-                sift_down(regions, idx, count, 64u64);
+                sift_down(regions, idx, count);
                 build_heap(regions, count, idx)
             }
         }
@@ -2242,7 +2235,7 @@ machine sort_regions(
                 let top: RegionRec = regions[0u64];
                 regions[0u64] = regions[end];
                 regions[end] = top;
-                sift_down(regions, 0u64, end, 64u64);
+                sift_down(regions, 0u64, end);
                 drain_heap(regions, end - 1u64)
             }
         }
@@ -2291,40 +2284,33 @@ machine sort_edits(
     machine sift_down(
         edits: @mutable [EditRec],
         root: u64,
-        end: u64,
-        steps_remaining: u64
+        end: u64
     )
         requires end <= edits.length
         requires root < end
-        terminates by steps_remaining
+        terminates by end - root
     {
-        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        let tail_count: u64 = end - root;
+        transition tail_count > root + 1u64 {
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                transition left < end && left < edits.length {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = end - rem_after_left;
+                let best: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best_left: u64 = match edits[root].from < edits[left].from {
-                            true -> left,
-                            false -> root
-                        };
-                        let best: u64 = match right < end && right < edits.length {
-                            true ->
-                                match edits[best_left].from < edits[right].from {
-                                    true -> right,
-                                    false -> best_left
-                                },
-                            false -> best_left
-                        };
-                        transition best == root {
-                            true -> {},
-                            false -> {
-                                let tmp: EditRec = edits[root];
-                                edits[root] = edits[best];
-                                edits[best] = tmp;
-                                sift_down(edits, best, end, steps_remaining - 1u64)
-                            }
+                        let right: u64 = end - (rem_after_left - 1u64);
+                        match edits[left].from < edits[right].from {
+                            true -> right,
+                            false -> left
                         }
+                    },
+                    false -> left
+                };
+                match best > root && end - best < end - root && edits[root].from < edits[best].from {
+                    true -> {
+                        let tmp: EditRec = edits[root];
+                        edits[root] = edits[best];
+                        edits[best] = tmp;
+                        sift_down(edits, best, end)
                     },
                     false -> {}
                 }
@@ -2346,7 +2332,7 @@ machine sort_edits(
             true -> {},
             false -> {
                 let idx: u64 = rem - 1u64;
-                sift_down(edits, idx, count, 64u64);
+                sift_down(edits, idx, count);
                 build_heap(edits, count, idx)
             }
         }
@@ -2365,7 +2351,7 @@ machine sort_edits(
                 let top: EditRec = edits[0u64];
                 edits[0u64] = edits[end];
                 edits[end] = top;
-                sift_down(edits, 0u64, end, 64u64);
+                sift_down(edits, 0u64, end);
                 drain_heap(edits, end - 1u64)
             }
         }
