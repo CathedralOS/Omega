@@ -317,8 +317,6 @@ public machine invert_control_alternatives(
     }
 }
 
-const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
-
 // Sort control-alternative override entries by `instruction_id` in ascending order
 // using an O(N) already-sorted fast path and O(N log N) in-place max-heapsort
 // (mirrors `ResolvedControls::with_overrides`).
@@ -366,37 +364,33 @@ public machine sort_control_overrides(
 
     machine sift_down_overrides(
         entries: @mutable [ControlOverrideEntry],
-        root: u64,
-        heap_len: u64,
-        fuel: u64
+        root_index: u64,
+        heap_len: u64
     )
-        requires heap_len <= entries.length && root < heap_len
-        terminates by fuel
+        requires heap_len <= entries.length && root_index < heap_len
+        terminates by heap_len - root_index
     {
-        transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let doubled: u64 = root + root;
-                let left: u64 = doubled + 1u64;
-                transition left < heap_len {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_len - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let largest: u64 = match right < heap_len {
-                            true ->
-                                match entries[right].instruction_id > entries[left].instruction_id {
-                                    true -> right,
-                                    false -> left
-                                },
-                            false -> left
-                        };
-                        transition entries[largest].instruction_id > entries[root].instruction_id {
-                            true -> {
-                                let tmp: ControlOverrideEntry = entries[root];
-                                entries[root] = entries[largest];
-                                entries[largest] = tmp;
-                                sift_down_overrides(entries, largest, heap_len, fuel - 1u64)
-                            },
-                            false -> {}
+                        let right_child: u64 = heap_len - (tail_count - 1u64);
+                        match entries[right_child].instruction_id > entries[left_child].instruction_id {
+                            true -> right_child,
+                            false -> left_child
                         }
+                    },
+                    false -> left_child
+                };
+                transition heap_len - largest_child < heap_len - root_index && entries[largest_child].instruction_id > entries[root_index].instruction_id {
+                    true -> {
+                        let tmp: ControlOverrideEntry = entries[root_index];
+                        entries[root_index] = entries[largest_child];
+                        entries[largest_child] = tmp;
+                        sift_down_overrides(entries, largest_child, heap_len)
                     },
                     false -> {}
                 }
@@ -416,7 +410,7 @@ public machine sort_control_overrides(
         transition remaining > 0u64 {
             true -> {
                 let idx: u64 = remaining - 1u64;
-                sift_down_overrides(entries, idx, count, 64u64);
+                sift_down_overrides(entries, idx, count);
                 heapify_overrides(entries, count, idx)
             },
             false -> {}
@@ -436,7 +430,7 @@ public machine sort_control_overrides(
                 let max_entry: ControlOverrideEntry = entries[0u64];
                 entries[0u64] = entries[last];
                 entries[last] = max_entry;
-                sift_down_overrides(entries, 0u64, last, 64u64);
+                sift_down_overrides(entries, 0u64, last);
                 extract_overrides(entries, last)
             },
             false -> {}

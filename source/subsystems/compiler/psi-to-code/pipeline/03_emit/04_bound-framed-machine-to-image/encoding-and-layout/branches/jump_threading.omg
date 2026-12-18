@@ -58,8 +58,6 @@ public data ThreadOutcome [copy] {
     usage: |br|::RelaxWorkUsage;
 }
 
-const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
-
 public machine build_block_index_table(
     blocks: @[ThreadBlock],
     block_count: u64,
@@ -129,37 +127,33 @@ public machine build_block_index_table(
 
     machine sift_down_indices(
         indices: @mutable [BlockIndexEntry],
-        root: u64,
-        heap_len: u64,
-        fuel: u64
+        root_index: u64,
+        heap_len: u64
     )
-        requires heap_len <= indices.length && root < heap_len
-        terminates by fuel
+        requires heap_len <= indices.length && root_index < heap_len
+        terminates by heap_len - root_index
     {
-        transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let doubled: u64 = root + root;
-                let left: u64 = doubled + 1u64;
-                transition left < heap_len {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_len - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let largest: u64 = match right < heap_len {
-                            true ->
-                                match indices[right].block_id > indices[left].block_id {
-                                    true -> right,
-                                    false -> left
-                                },
-                            false -> left
-                        };
-                        transition indices[largest].block_id > indices[root].block_id {
-                            true -> {
-                                let tmp: BlockIndexEntry = indices[root];
-                                indices[root] = indices[largest];
-                                indices[largest] = tmp;
-                                sift_down_indices(indices, largest, heap_len, fuel - 1u64)
-                            },
-                            false -> {}
+                        let right_child: u64 = heap_len - (tail_count - 1u64);
+                        match indices[right_child].block_id > indices[left_child].block_id {
+                            true -> right_child,
+                            false -> left_child
                         }
+                    },
+                    false -> left_child
+                };
+                transition heap_len - largest_child < heap_len - root_index && indices[largest_child].block_id > indices[root_index].block_id {
+                    true -> {
+                        let tmp: BlockIndexEntry = indices[root_index];
+                        indices[root_index] = indices[largest_child];
+                        indices[largest_child] = tmp;
+                        sift_down_indices(indices, largest_child, heap_len)
                     },
                     false -> {}
                 }
@@ -179,7 +173,7 @@ public machine build_block_index_table(
         transition remaining > 0u64 {
             true -> {
                 let idx: u64 = remaining - 1u64;
-                sift_down_indices(indices, idx, n, 64u64);
+                sift_down_indices(indices, idx, n);
                 heapify_indices(indices, n, idx)
             },
             false -> {}
@@ -199,7 +193,7 @@ public machine build_block_index_table(
                 let max_entry: BlockIndexEntry = indices[0u64];
                 indices[0u64] = indices[last];
                 indices[last] = max_entry;
-                sift_down_indices(indices, 0u64, last, 64u64);
+                sift_down_indices(indices, 0u64, last);
                 extract_indices(indices, last)
             },
             false -> {}
