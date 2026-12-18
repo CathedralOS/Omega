@@ -314,3 +314,319 @@ public machine test_dense_index_set_and_replacement_memo_spill(
         }
     }
 }
+
+public machine test_value_equalities_unbounded_slices(
+    _bufs: @mutable VeTestBufs
+)
+    satisfies ValueEqualitiesTests::run
+    crashes? Trap
+{
+    // 1. ValueEqualities slices: 40 Value defs + 40 non-Value defs (80 total > VE_MAX_DEFS = 32), non-power-of-two 97 buckets.
+    mutable vh: |ve|::ValueEqualitiesHeader;
+    mutable defs: [|ve|::ScalarDef; 96];
+    mutable value_defs: [|ve|::ValueDefEntry; 64];
+    mutable other_defs: [u64; 64];
+    mutable index_entries: [|ve|::TermBucketEntry; 64];
+    mutable index_buckets: [u32; 97];
+    |ve|::ve_init_slice(@mutable vh, @mutable index_buckets[..]);
+
+    insert_values(
+        @mutable vh,
+        @mutable defs[..],
+        @mutable value_defs[..],
+        @mutable other_defs[..],
+        @mutable index_entries[..],
+        @mutable index_buckets[..],
+        0u64
+    );
+    assert_check(vh.def_len == 40u64 && vh.value_def_len == 40u64);
+    verify_values(@vh, @defs[..], @value_defs[..], @other_defs[..], @index_entries[..], @index_buckets[..], 0u64);
+
+    insert_others(
+        @mutable vh,
+        @mutable defs[..],
+        @mutable value_defs[..],
+        @mutable other_defs[..],
+        @mutable index_entries[..],
+        @mutable index_buckets[..],
+        0u64
+    );
+    assert_check(vh.def_len == 80u64 && vh.other_def_len == 40u64 && vh.index_active && vh.index_len == 40u64);
+    verify_others(@vh, @defs[..], @value_defs[..], @other_defs[..], @index_entries[..], @index_buckets[..], 0u64);
+
+    // Fail-closed: full defs slice (len 80) and empty buckets slice.
+    let extra_k: |ve|::ScalarKey = |ve|::ScalarKey {
+        kind: |ve|::SCALAR_INTEGER_FIELD,
+        value_id: 999u64,
+        type_tag: 1u32,
+        payload: 999u64
+    };
+    let extra_r: |ve|::ScalarKey = |ve|::ScalarKey {
+        kind: |ve|::SCALAR_LITERAL,
+        value_id: 0u64,
+        type_tag: 1u32,
+        payload: 12345u64
+    };
+    assert_check(|ve|::ve_add_equality_slice(
+        @mutable vh,
+        @mutable defs[0u64..80u64],
+        @mutable value_defs[..],
+        @mutable other_defs[..],
+        @mutable index_entries[..],
+        @mutable index_buckets[..],
+        extra_k,
+        extra_r
+    ) == |ve|::VE_ERR_FULL);
+    assert_check(!|ve|::ve_lookup_slice(@vh, @defs[..], @value_defs[..], @other_defs[..], @index_entries[..], @index_buckets[0u64..0u64], extra_k).found);
+
+    // Fail-closed: undersized index_buckets (4 slots) refuses rehash at threshold without mutating def_len.
+    mutable sh: |ve|::ValueEqualitiesHeader;
+    mutable s_defs: [|ve|::ScalarDef; 16];
+    mutable s_vdefs: [|ve|::ValueDefEntry; 16];
+    mutable s_odefs: [u64; 16];
+    mutable s_entries: [|ve|::TermBucketEntry; 16];
+    mutable s_buckets: [u32; 4];
+    |ve|::ve_init_slice(@mutable sh, @mutable s_buckets[..]);
+    insert_seven_others(@mutable sh, @mutable s_defs[..], @mutable s_vdefs[..], @mutable s_odefs[..], @mutable s_entries[..], @mutable s_buckets[..], 0u64);
+    assert_check(sh.def_len == 7u64 && sh.other_def_len == 7u64 && !sh.index_active);
+    assert_check(|ve|::ve_add_equality_slice(
+        @mutable sh,
+        @mutable s_defs[..],
+        @mutable s_vdefs[..],
+        @mutable s_odefs[..],
+        @mutable s_entries[..],
+        @mutable s_buckets[..],
+        extra_k,
+        extra_r
+    ) == |ve|::VE_ERR_FULL);
+    assert_check(sh.def_len == 7u64 && sh.other_def_len == 7u64 && !sh.index_active);
+
+    // 2. DenseIndexSet slice: 32 words (2048 bits > DIS_MAX_BITS = 1024).
+    mutable words: [u64; 32];
+    |ve|::dis_clear_slice(@mutable words[..]);
+    assert_check(|ve|::dis_insert_slice(@mutable words[..], 1500u32));
+    assert_check(!|ve|::dis_insert_slice(@mutable words[..], 1500u32));
+    assert_check(|ve|::dis_insert_slice(@mutable words[..], 2047u32));
+    assert_check(|ve|::dis_contains_slice(@words[..], 1500u32));
+    assert_check(|ve|::dis_contains_slice(@words[..], 2047u32));
+    assert_check(!|ve|::dis_contains_slice(@words[..], 1499u32));
+    assert_check(!|ve|::dis_insert_slice(@mutable words[..], 2048u32));
+    assert_check(!|ve|::dis_contains_slice(@words[..], 2048u32));
+
+    // 3. ReplacementMemo slice: 50 entries (> RMEMO_MAX_ENTRIES = 32), non-power-of-two 97 buckets.
+    mutable mh: |ve|::ReplacementMemoHeader;
+    mutable m_entries: [|ve|::ReplacementMemoEntry; 50];
+    mutable m_buckets: [u32; 97];
+    |ve|::rmemo_init_slice(@mutable mh, @mutable m_buckets[..]);
+    fill_rmemo_slice(@mutable mh, @mutable m_entries[..], @mutable m_buckets[..], 0u32);
+    assert_check(mh.entry_len == 50u64 && mh.buckets_active);
+    check_rmemo_slice(@mh, @m_entries[..], @m_buckets[..], 0u32);
+    // In-place update succeeds even when entries slice is full; brand-new key fails closed.
+    assert_check(|ve|::rmemo_insert_slice(@mutable mh, @mutable m_entries[..], @mutable m_buckets[..], 10u32, 1u32, 777u32, 888u32) == |ve|::VE_OK);
+    let upd: |ve|::ReplacementMemoLookup = |ve|::rmemo_get_slice(@mh, @m_entries[..], @m_buckets[..], 10u32, 1u32);
+    assert_check(upd.found && upd.rewritten == 777u32 && upd.context == 888u32);
+    assert_check(|ve|::rmemo_insert_slice(@mutable mh, @mutable m_entries[..], @mutable m_buckets[..], 999u32, 0u32, 1u32, 2u32) == |ve|::VE_ERR_FULL);
+    assert_check(!|ve|::rmemo_get_slice(@mh, @m_entries[..], @m_buckets[0u64..0u64], 10u32, 1u32).found);
+
+    machine insert_values(
+        h: @mutable |ve|::ValueEqualitiesHeader,
+        defs: @mutable [|ve|::ScalarDef],
+        vdefs: @mutable [|ve|::ValueDefEntry],
+        odefs: @mutable [u64],
+        entries: @mutable [|ve|::TermBucketEntry],
+        buckets: @mutable [u32],
+        i: u64
+    )
+        requires i <= 40u64
+        crashes? Trap
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                // Insert in descending order to stress lower_bound + shift_value_defs beyond 32.
+                let vid: u64 = 100u64 - i * 2u64;
+                let k: |ve|::ScalarKey = |ve|::ScalarKey {
+                    kind: |ve|::SCALAR_VALUE,
+                    value_id: vid,
+                    type_tag: 1u32,
+                    payload: 0u64
+                };
+                let r: |ve|::ScalarKey = |ve|::ScalarKey {
+                    kind: |ve|::SCALAR_LITERAL,
+                    value_id: 0u64,
+                    type_tag: 1u32,
+                    payload: 5000u64 + vid
+                };
+                assert_check(|ve|::ve_add_equality_slice(h, defs, vdefs, odefs, entries, buckets, k, r) == |ve|::VE_OK);
+                insert_values(h, defs, vdefs, odefs, entries, buckets, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine verify_values(
+        h: @|ve|::ValueEqualitiesHeader,
+        defs: @[|ve|::ScalarDef],
+        vdefs: @[|ve|::ValueDefEntry],
+        odefs: @[u64],
+        entries: @[|ve|::TermBucketEntry],
+        buckets: @[u32],
+        i: u64
+    )
+        requires i <= 40u64
+        crashes? Trap
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                let vid: u64 = 100u64 - i * 2u64;
+                let k: |ve|::ScalarKey = |ve|::ScalarKey {
+                    kind: |ve|::SCALAR_VALUE,
+                    value_id: vid,
+                    type_tag: 1u32,
+                    payload: 0u64
+                };
+                let res: |ve|::LookupDefResult = |ve|::ve_lookup_slice(h, defs, vdefs, odefs, entries, buckets, k);
+                assert_check(res.found && res.right.payload == 5000u64 + vid);
+                verify_values(h, defs, vdefs, odefs, entries, buckets, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine insert_others(
+        h: @mutable |ve|::ValueEqualitiesHeader,
+        defs: @mutable [|ve|::ScalarDef],
+        vdefs: @mutable [|ve|::ValueDefEntry],
+        odefs: @mutable [u64],
+        entries: @mutable [|ve|::TermBucketEntry],
+        buckets: @mutable [u32],
+        i: u64
+    )
+        requires i <= 40u64
+        crashes? Trap
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                let k: |ve|::ScalarKey = |ve|::ScalarKey {
+                    kind: |ve|::SCALAR_INTEGER_FIELD,
+                    value_id: i,
+                    type_tag: 2u32,
+                    payload: i * 17u64
+                };
+                let r: |ve|::ScalarKey = |ve|::ScalarKey {
+                    kind: |ve|::SCALAR_LITERAL,
+                    value_id: 0u64,
+                    type_tag: 2u32,
+                    payload: 9000u64 + i
+                };
+                assert_check(|ve|::ve_add_equality_slice(h, defs, vdefs, odefs, entries, buckets, k, r) == |ve|::VE_OK);
+                insert_others(h, defs, vdefs, odefs, entries, buckets, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine verify_others(
+        h: @|ve|::ValueEqualitiesHeader,
+        defs: @[|ve|::ScalarDef],
+        vdefs: @[|ve|::ValueDefEntry],
+        odefs: @[u64],
+        entries: @[|ve|::TermBucketEntry],
+        buckets: @[u32],
+        i: u64
+    )
+        requires i <= 40u64
+        crashes? Trap
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                let k: |ve|::ScalarKey = |ve|::ScalarKey {
+                    kind: |ve|::SCALAR_INTEGER_FIELD,
+                    value_id: i,
+                    type_tag: 2u32,
+                    payload: i * 17u64
+                };
+                let res: |ve|::LookupDefResult = |ve|::ve_lookup_slice(h, defs, vdefs, odefs, entries, buckets, k);
+                assert_check(res.found && res.right.payload == 9000u64 + i);
+                verify_others(h, defs, vdefs, odefs, entries, buckets, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine insert_seven_others(
+        h: @mutable |ve|::ValueEqualitiesHeader,
+        defs: @mutable [|ve|::ScalarDef],
+        vdefs: @mutable [|ve|::ValueDefEntry],
+        odefs: @mutable [u64],
+        entries: @mutable [|ve|::TermBucketEntry],
+        buckets: @mutable [u32],
+        i: u64
+    )
+        requires i <= 7u64
+        crashes? Trap
+        terminates by 7u64 - i
+    {
+        transition i < 7u64 {
+            true -> {
+                let k: |ve|::ScalarKey = |ve|::ScalarKey {
+                    kind: |ve|::SCALAR_INTEGER_FIELD,
+                    value_id: i,
+                    type_tag: 3u32,
+                    payload: i
+                };
+                let r: |ve|::ScalarKey = |ve|::ScalarKey {
+                    kind: |ve|::SCALAR_LITERAL,
+                    value_id: 0u64,
+                    type_tag: 3u32,
+                    payload: i + 1u64
+                };
+                assert_check(|ve|::ve_add_equality_slice(h, defs, vdefs, odefs, entries, buckets, k, r) == |ve|::VE_OK);
+                insert_seven_others(h, defs, vdefs, odefs, entries, buckets, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_rmemo_slice(
+        h: @mutable |ve|::ReplacementMemoHeader,
+        entries: @mutable [|ve|::ReplacementMemoEntry],
+        buckets: @mutable [u32],
+        i: u32
+    )
+        requires i <= 50u32
+        crashes? Trap
+        terminates by 50u32 - i
+    {
+        transition i < 50u32 {
+            true -> {
+                assert_check(|ve|::rmemo_insert_slice(h, entries, buckets, i, i % 3u32, 300u32 + i, 400u32 + i) == |ve|::VE_OK);
+                fill_rmemo_slice(h, entries, buckets, i + 1u32)
+            },
+            _ -> {}
+        }
+    }
+
+    machine check_rmemo_slice(
+        h: @|ve|::ReplacementMemoHeader,
+        entries: @[|ve|::ReplacementMemoEntry],
+        buckets: @[u32],
+        i: u32
+    )
+        requires i <= 50u32
+        crashes? Trap
+        terminates by 50u32 - i
+    {
+        transition i < 50u32 {
+            true -> {
+                let got: |ve|::ReplacementMemoLookup = |ve|::rmemo_get_slice(h, entries, buckets, i, i % 3u32);
+                assert_check(got.found && got.rewritten == 300u32 + i && got.context == 400u32 + i);
+                check_rmemo_slice(h, entries, buckets, i + 1u32)
+            },
+            _ -> {}
+        }
+    }
+}
