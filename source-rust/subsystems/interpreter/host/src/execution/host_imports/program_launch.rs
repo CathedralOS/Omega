@@ -141,8 +141,8 @@ impl RuntimeProgramLaunchTable {
         &mut self,
         logical_path: String,
         executable: &Path,
-        read_paths: Vec<Vec<u8>>,
-        write_paths: Vec<Vec<u8>>,
+        read_paths: impl IntoIterator<Item = impl AsRef<[u8]>>,
+        write_paths: impl IntoIterator<Item = impl AsRef<[u8]>>,
         timeout: Option<Duration>,
         artifact_store_base: Option<PathBuf>,
     ) -> Result<(), String> {
@@ -158,8 +158,8 @@ impl RuntimeProgramLaunchTable {
         &mut self,
         logical_path: String,
         executable: &Path,
-        read_paths: Vec<Vec<u8>>,
-        write_paths: Vec<Vec<u8>>,
+        read_paths: impl IntoIterator<Item = impl AsRef<[u8]>>,
+        write_paths: impl IntoIterator<Item = impl AsRef<[u8]>>,
         timeout: Option<Duration>,
     ) -> Result<(), String> {
         self.pin_with_artifact_store(
@@ -173,6 +173,83 @@ impl RuntimeProgramLaunchTable {
     }
 }
 
+/// Flat CSR pool of validated, sorted, deduplicated logical resource paths.
+#[derive(Clone, Debug, Default)]
+struct FlatBytePaths {
+    bytes: Vec<u8>,
+    /// Prefix offsets into `bytes`: entry `index` occupies `offsets[index]..offsets[index + 1]`.
+    /// Empty when no paths are stored; otherwise has length `count + 1` with `offsets[0] == 0`.
+    offsets: Vec<usize>,
+}
+
+impl FlatBytePaths {
+    fn from_validated_paths(
+        logical_path: &str,
+        paths: impl IntoIterator<Item = impl AsRef<[u8]>>,
+    ) -> Result<Self, String> {
+        let mut raw_bytes = Vec::new();
+        let mut ranges = Vec::new();
+        for path in paths {
+            let slice = path.as_ref();
+            validate_resource_path(slice).map_err(|why| {
+                format!("program `{logical_path}` has an invalid logical resource path: {why}")
+            })?;
+            let start = raw_bytes.len();
+            raw_bytes.extend_from_slice(slice);
+            ranges.push((start, raw_bytes.len()));
+        }
+        if ranges.is_empty() {
+            return Ok(Self::default());
+        }
+
+        let already_sorted = ranges
+            .windows(2)
+            .all(|pair| raw_bytes[pair[0].0..pair[0].1] <= raw_bytes[pair[1].0..pair[1].1]);
+        if !already_sorted {
+            ranges.sort_unstable_by(|left, right| {
+                raw_bytes[left.0..left.1].cmp(&raw_bytes[right.0..right.1])
+            });
+        }
+        if ranges
+            .windows(2)
+            .any(|pair| raw_bytes[pair[0].0..pair[0].1] == raw_bytes[pair[1].0..pair[1].1])
+        {
+            return Err(format!("duplicate resource for `{logical_path}`"));
+        }
+
+        if already_sorted {
+            let mut offsets = Vec::with_capacity(ranges.len() + 1);
+            offsets.push(0);
+            for &(_, end) in &ranges {
+                offsets.push(end);
+            }
+            return Ok(Self {
+                bytes: raw_bytes,
+                offsets,
+            });
+        }
+
+        let mut bytes = Vec::with_capacity(raw_bytes.len());
+        let mut offsets = Vec::with_capacity(ranges.len() + 1);
+        offsets.push(0);
+        for &(start, end) in &ranges {
+            bytes.extend_from_slice(&raw_bytes[start..end]);
+            offsets.push(bytes.len());
+        }
+        Ok(Self { bytes, offsets })
+    }
+
+    fn is_empty(&self) -> bool {
+        self.offsets.len() <= 1
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &[u8]> + '_ {
+        self.offsets
+            .windows(2)
+            .map(|window| &self.bytes[window[0]..window[1]])
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct RuntimeProgramGrant {
     logical_path: String,
@@ -180,8 +257,8 @@ pub struct RuntimeProgramGrant {
     pinned_identity: (u64, u64),
     pinned_digest: [u8; 32],
     _pinned_handle: Arc<File>,
-    read_paths: Vec<Vec<u8>>,
-    write_paths: Vec<Vec<u8>>,
+    read_paths: FlatBytePaths,
+    write_paths: FlatBytePaths,
     timeout_ms: u64,
     artifact_store_base: Option<PathBuf>,
 }
@@ -190,8 +267,8 @@ impl RuntimeProgramGrant {
     pub fn pin(
         logical_path: String,
         executable: &Path,
-        read_paths: Vec<Vec<u8>>,
-        write_paths: Vec<Vec<u8>>,
+        read_paths: impl IntoIterator<Item = impl AsRef<[u8]>>,
+        write_paths: impl IntoIterator<Item = impl AsRef<[u8]>>,
         timeout: Option<Duration>,
     ) -> Result<Self, String> {
         let canonical_path = fs::canonicalize(executable)
@@ -212,27 +289,13 @@ impl RuntimeProgramGrant {
         logical_path: String,
         mut file: File,
         canonical_path: PathBuf,
-        mut read_paths: Vec<Vec<u8>>,
-        mut write_paths: Vec<Vec<u8>>,
+        read_paths: impl IntoIterator<Item = impl AsRef<[u8]>>,
+        write_paths: impl IntoIterator<Item = impl AsRef<[u8]>>,
         timeout: Option<Duration>,
     ) -> Result<Self, String> {
         validate_logical_program_path(&logical_path)?;
-        for path in read_paths.iter().chain(&write_paths) {
-            validate_resource_path(path).map_err(|why| {
-                format!("program `{logical_path}` has an invalid logical resource path: {why}")
-            })?;
-        }
-        if !read_paths.is_sorted() {
-            read_paths.sort_unstable();
-        }
-        if !write_paths.is_sorted() {
-            write_paths.sort_unstable();
-        }
-        if read_paths.windows(2).any(|p| p[0] == p[1])
-            || write_paths.windows(2).any(|p| p[0] == p[1])
-        {
-            return Err(format!("duplicate resource for `{logical_path}`"));
-        }
+        let read_paths = FlatBytePaths::from_validated_paths(&logical_path, read_paths)?;
+        let write_paths = FlatBytePaths::from_validated_paths(&logical_path, write_paths)?;
         let timeout_ms = validate_timeout(&logical_path, timeout)?;
 
         let metadata = file
@@ -751,12 +814,12 @@ fn verify_writable_grant<'a>(
 
 fn write_back_outputs(
     mappings: &DirectoryMappings,
-    write_paths: &[Vec<u8>],
+    write_paths: &FlatBytePaths,
     work_dir: &Path,
 ) -> Result<(), String> {
     use std::io::Write;
     let mut budget = MAX_STAGED_BYTES;
-    for raw_path in write_paths {
+    for raw_path in write_paths.iter() {
         let rel_text = validate_resource_path(raw_path).map_err(str::to_owned)?;
         let scratch = join_validated_scratch_path(work_dir, rel_text);
         let metadata = match fs::symlink_metadata(&scratch) {
@@ -821,8 +884,8 @@ fn resolve_mapped_executable_grant(
         logical_path.to_owned(),
         file,
         canonical_path,
-        Vec::new(),
-        Vec::new(),
+        std::iter::empty::<&[u8]>(),
+        std::iter::empty::<&[u8]>(),
         None,
     )
 }
@@ -871,7 +934,7 @@ fn execute_grant(
                 grant.logical_path
             )
         })?;
-        for read_path in &grant.read_paths {
+        for read_path in grant.read_paths.iter() {
             stage_read_path(
                 mappings,
                 read_path,
@@ -881,7 +944,7 @@ fn execute_grant(
                 &mut readonly_paths,
             )?;
         }
-        for write_path in &grant.write_paths {
+        for write_path in grant.write_paths.iter() {
             let rel_text = verify_writable_grant(mappings, write_path)?;
             let target = join_validated_scratch_path(&work_dir, rel_text);
             if let Some(parent) = target.parent() {
@@ -1349,8 +1412,8 @@ mod tests {
             RuntimeProgramGrant::pin(
                 "/tools/script".to_owned(),
                 &script,
-                Vec::new(),
-                Vec::new(),
+                std::iter::empty::<&[u8]>(),
+                std::iter::empty::<&[u8]>(),
                 None,
             )
             .is_err(),
@@ -1366,8 +1429,8 @@ mod tests {
         let grant = RuntimeProgramGrant::pin(
             "/tools/self".to_owned(),
             &copy,
-            Vec::new(),
-            Vec::new(),
+            std::iter::empty::<&[u8]>(),
+            std::iter::empty::<&[u8]>(),
             None,
         )
         .unwrap();
@@ -1382,6 +1445,60 @@ mod tests {
         assert!(
             err.contains("changed content after grant creation"),
             "{err}"
+        );
+    }
+
+    #[test]
+    fn flat_byte_paths_sort_deduplicate_and_validate() {
+        let empty =
+            FlatBytePaths::from_validated_paths("/tools/app", std::iter::empty::<&[u8]>()).unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(empty.iter().count(), 0);
+
+        let sorted = FlatBytePaths::from_validated_paths(
+            "/tools/app",
+            [b"a/one".as_slice(), b"b/two".as_slice()],
+        )
+        .unwrap();
+        assert!(!sorted.is_empty());
+        let sorted_entries: Vec<&[u8]> = sorted.iter().collect();
+        assert_eq!(sorted_entries, vec![b"a/one".as_slice(), b"b/two"]);
+
+        let reordered = FlatBytePaths::from_validated_paths(
+            "/tools/app",
+            [
+                b"z/last".as_slice(),
+                b"a/first".as_slice(),
+                b"m/mid".as_slice(),
+            ],
+        )
+        .unwrap();
+        let reordered_entries: Vec<&[u8]> = reordered.iter().collect();
+        assert_eq!(
+            reordered_entries,
+            vec![b"a/first".as_slice(), b"m/mid", b"z/last"]
+        );
+
+        let duplicate_error = FlatBytePaths::from_validated_paths(
+            "/tools/app",
+            [
+                b"b/two".as_slice(),
+                b"a/one".as_slice(),
+                b"b/two".as_slice(),
+            ],
+        )
+        .expect_err("duplicate paths must be rejected");
+        assert!(
+            duplicate_error.contains("duplicate resource"),
+            "{duplicate_error}"
+        );
+
+        let invalid_error =
+            FlatBytePaths::from_validated_paths("/tools/app", [b"../escape".as_slice()])
+                .expect_err("invalid logical resource path must be rejected");
+        assert!(
+            invalid_error.contains("invalid logical resource path"),
+            "{invalid_error}"
         );
     }
 
