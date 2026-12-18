@@ -282,3 +282,159 @@ public machine test_review_inventory_table_rehashes_and_matches_roots()
     };
     require_true(!|rev|::review_inventory_get(@inventory, absent).found);
 }
+
+public machine test_heapsort_roots_sorted_spans_and_unbounded_inventory_slice()
+    satisfies Stage07PackageReviewTests::run
+    crashes? Trap
+{
+    // 1. 32 reverse-ordered roots with duplicates canonicalized via O(N log N) heapsort.
+    mutable raw_providers: [u64; 32];
+    init_rev_roots(@mutable raw_providers[..], 0u64);
+    mutable out_roots: [u64; 33];
+    let root_count: u64 = |rev|::canonicalize_review_roots(true, 16u64, @raw_providers[..], 32u64, @mutable out_roots[..]);
+    require_true(root_count == 24u64);
+    require_true(out_roots[0u64] == 1u64 && out_roots[23u64] == 24u64);
+
+    // 2. Unbounded ReviewInventorySliceHeader handles 80 entries (> legacy 64 cap)
+    //    even when caller slots scratch is pre-dirtied.
+    mutable header: |rev|::ReviewInventorySliceHeader = |rev|::review_inventory_slice_header_empty();
+    mutable entries: [|rev|::ReviewInventoryEntry; 80];
+    mutable slots: [u32; 256];
+    dirty_u32_slots(@mutable slots[..], 0u64);
+    fill_slice_inventory(@mutable header, @mutable entries[..], @mutable slots[..], 0u64, 80u64);
+    require_true(header.use_slots && header.entry_count == 80u64);
+    verify_slice_inventory(@header, @entries[..], @slots[..], 0u64, 80u64);
+
+    // Negative twin 1: 81st distinct key fails closed on full entries slice.
+    let overflow_key: |rev|::ReviewRootKey = |rev|::ReviewRootKey {
+        root_count: 3u64,
+        first_root: 999u64,
+        last_root: 1999u64,
+        roots_digest: 7777u64
+    };
+    require_true(!|rev|::review_inventory_slice_insert(@mutable header, @mutable entries[..], @mutable slots[..], overflow_key, 1u64, 1u64));
+
+    // Negative twin 2: non-power-of-two slots slice fails closed when transitioning past inline limit.
+    mutable bad_header: |rev|::ReviewInventorySliceHeader = |rev|::review_inventory_slice_header_empty();
+    mutable bad_entries: [|rev|::ReviewInventoryEntry; 20];
+    mutable non_pow2_slots: [u32; 24];
+    fill_slice_inventory(@mutable bad_header, @mutable bad_entries[..], @mutable non_pow2_slots[..], 0u64, 16u64);
+    require_true(!bad_header.use_slots && bad_header.entry_count == 16u64);
+    require_true(!|rev|::review_inventory_slice_insert(@mutable bad_header, @mutable bad_entries[..], @mutable non_pow2_slots[..], overflow_key, 1u64, 1u64));
+
+    // 3. Unsorted machine_spans fallback in compute_numeric_requirements.
+    let boundaries: [|rev|::BoundaryExecutionRow; 1] = [|rev|::BoundaryExecutionRow { boundary_id: 42u64, execution_kind: |rev|::EXECUTION_NUMERIC_PRIMITIVE }];
+    let unsorted_spans: [|rev|::MachineInvocationSpan; 2] = [
+        |rev|::MachineInvocationSpan { machine_id: 20u64, invocation_start: 0u64, invocation_count: 1u64 },
+        |rev|::MachineInvocationSpan { machine_id: 10u64, invocation_start: 1u64, invocation_count: 0u64 }
+    ];
+    let calls: [|rev|::InvocationCalleeRow; 1] = [|rev|::InvocationCalleeRow { callee_kind: |rev|::CALLEE_DECLARED_BOUNDARY, boundary_id: 42u64 }];
+    let reached: [u64; 2] = [10u64, 20u64];
+    mutable num_scratch: [u64; 4];
+    mutable seen_num: [bool; 4];
+    mutable out_dem: [u64; 4];
+    let res_unsorted: |rev|::NumericRequirementsResult = |rev|::compute_numeric_requirements(
+        1u64,
+        @boundaries[..],
+        1u64,
+        true,
+        @reached[..],
+        2u64,
+        @unsorted_spans[..],
+        2u64,
+        @calls[..],
+        @mutable num_scratch[..],
+        @mutable seen_num[..],
+        @mutable out_dem[..]
+    );
+    require_true(res_unsorted.status == |rev|::REVIEW_OK && res_unsorted.demanded_count == 1u64 && out_dem[0u64] == 42u64);
+
+    machine init_rev_roots(
+        out: @mutable [u64],
+        idx: u64
+    )
+        requires out.length == 32u64
+        requires idx <= 32u64
+        terminates by 32u64 - idx
+    {
+        match idx < 32u64 {
+            false -> {},
+            true -> {
+                out[idx] = match idx < 24u64 {
+                    true -> 24u64 - idx,
+                    false -> (idx - 24u64) + 1u64
+                };
+                init_rev_roots(out, idx + 1u64)
+            }
+        }
+    }
+
+    machine dirty_u32_slots(
+        slots: @mutable [u32],
+        idx: u64
+    )
+        requires idx <= slots.length
+        terminates by slots.length - idx
+    {
+        match idx < slots.length {
+            false -> {},
+            true -> {
+                slots[idx] = 999u32;
+                dirty_u32_slots(slots, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_slice_inventory(
+        header: @mutable |rev|::ReviewInventorySliceHeader,
+        entries: @mutable [|rev|::ReviewInventoryEntry],
+        slots: @mutable [u32],
+        step: u64,
+        limit: u64
+    )
+        requires step <= limit && limit <= 80u64
+        crashes? Trap
+        terminates by limit - step
+    {
+        match step == limit {
+            true -> {},
+            false -> {
+                let rk: |rev|::ReviewRootKey = |rev|::ReviewRootKey {
+                    root_count: 2u64,
+                    first_root: step + 1u64,
+                    last_root: step + 201u64,
+                    roots_digest: (step + 1u64) * 37u64
+                };
+                require_true(|rev|::review_inventory_slice_insert(header, entries, slots, rk, 2u64, (step + 1u64) * 5u64));
+                fill_slice_inventory(header, entries, slots, step + 1u64, limit)
+            }
+        }
+    }
+
+    machine verify_slice_inventory(
+        header: @|rev|::ReviewInventorySliceHeader,
+        entries: @[|rev|::ReviewInventoryEntry],
+        slots: @[u32],
+        step: u64,
+        limit: u64
+    )
+        requires step <= limit && limit <= 80u64
+        crashes? Trap
+        terminates by limit - step
+    {
+        match step == limit {
+            true -> {},
+            false -> {
+                let rk: |rev|::ReviewRootKey = |rev|::ReviewRootKey {
+                    root_count: 2u64,
+                    first_root: step + 1u64,
+                    last_root: step + 201u64,
+                    roots_digest: (step + 1u64) * 37u64
+                };
+                let hit: |rev|::ReviewInventoryLookup = |rev|::review_inventory_slice_get(header, entries, slots, rk);
+                require_true(hit.found && hit.demanded_count == 2u64 && hit.first_boundary_id == (step + 1u64) * 5u64);
+                verify_slice_inventory(header, entries, slots, step + 1u64, limit)
+            }
+        }
+    }
+}
