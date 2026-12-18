@@ -1,10 +1,12 @@
-//! Output retained by one Build across dependency waits and released on normal return.
+// Support module for `host::requests` that accumulates accounted diagnostic
+// stream and log bytes across dependency waits until normal-return settlement.
+
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 
 #[derive(Default)]
 pub(crate) struct BuildRequestOutput {
     pub(crate) log: BuildLog,
-    stream_bytes: u64,
+    stream_bytes: u64, // Cumulative bytes written through `SandboxWrite`, bounded by `diagnostic_output_bytes`.
 }
 
 impl BuildRequestOutput {
@@ -28,7 +30,7 @@ impl BuildRequestOutput {
 #[derive(Default)]
 pub(crate) struct BuildLog {
     bytes: Vec<u8>,
-    storage: Vec<EvaluationStorageLease>,
+    storage: Vec<EvaluationStorageLease>, // One lease per non-empty append; held until `publish` transfers custody.
 }
 
 impl BuildLog {
@@ -50,8 +52,12 @@ impl BuildLog {
         if appended == 0 {
             return Ok(());
         }
+        // Reserve storage and charge log bytes before `try_reserve` so over-budget
+        // writes fail closed without allocating memory.
         let storage = account
             .map(|account| {
+                // Reserve storage and charge log bytes before `try_reserve` so over-budget
+                // writes fail closed without allocating memory.
                 let storage = account.reserve_site(0, 1, count)?;
                 account.charge_build_log_bytes(count)?;
                 Ok::<_, build_model::contracts::EvaluationAccountingError>(storage)

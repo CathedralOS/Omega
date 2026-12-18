@@ -1,4 +1,5 @@
-//! Build and Product dependency registrations emitted by the Build protocol.
+// `DependencyPurpose` discriminates Product and Build dependency scopes
+// emitted by the Build protocol.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum DependencyPurpose {
@@ -7,6 +8,8 @@ pub enum DependencyPurpose {
 }
 
 impl DependencyPurpose {
+    // @Volatile: Hashed into `PackageCompilationInputs` and
+    // `PackageBuildHandoff` identity digests; do not renumber.
     pub const fn canonical_tag(self) -> u8 {
         match self {
             Self::Product => 0,

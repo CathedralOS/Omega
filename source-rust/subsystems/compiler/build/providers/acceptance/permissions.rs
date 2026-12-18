@@ -1,4 +1,9 @@
 //! Authority a receiving host grants to one service requirement.
+
+// Support module for `providers::acceptance`: one permission row pairing a
+// `ServiceSchemaDigest` and interned requirement identity with its permitted
+// `TerminalAuthorityDisposition`.
+
 use semantic_vocabulary::{
     PortableFilesystemAuthorityFacet, TerminalAuthorityDisposition,
     provider_identity::ServiceSchemaDigest,
@@ -7,7 +12,7 @@ use semantic_vocabulary::{
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct ServiceTerminalAuthorityPermission {
     service_schema: ServiceSchemaDigest,
-    requirement_identity: terminal_psi::TerminalIdentityIndex,
+    requirement_identity: terminal_psi::TerminalIdentityIndex, // Index into the owning `AcceptedSemanticBinding`'s identity table; re-interned on attach.
     permitted: TerminalAuthorityDisposition,
 }
 

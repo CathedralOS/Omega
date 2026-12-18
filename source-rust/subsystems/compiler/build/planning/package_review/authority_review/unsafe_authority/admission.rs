@@ -1,20 +1,21 @@
-//! Name the actual calls and incoming dependency registration established
-//! during Product admission in the matching checked module.
+// We name the admission entry (`Product` or incoming dependency registration)
+// and call chain established during Product admission for each reviewed unsafe
+// use.
 use review_evidence::record::PackageReviewNominalIdentity;
 use semantic_vocabulary::PackageKeyIdentity;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewedUnsafePath {
-    pub admission: ReviewedUnsafeAdmission,
-    pub calls: Vec<PackageReviewNominalIdentity>,
+    pub admission: ReviewedUnsafeAdmission, // Entry point through which this unsafe use was admitted.
+    pub calls: Vec<PackageReviewNominalIdentity>, // Ordered call chain from the admitted entry to the unsafe use.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewedUnsafeAdmission {
     Product,
     Dependency {
-        requester: Option<PackageKeyIdentity>,
-        target: PackageKeyIdentity,
-        alias: String,
+        requester: Option<PackageKeyIdentity>, // `None` when requested by unowned user source.
+        target: PackageKeyIdentity,            // Dependency package being entered.
+        alias: String,                         // Registration alias on the incoming edge.
     },
 }

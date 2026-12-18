@@ -1,7 +1,5 @@
 // Dependency graph queries, cycle detection, and `PackageDependencyClosure`
-// projection over `PackageCompilationInputs`. Durable closures project only
-// product-scope edges reachable from a package root, while build-scope edges
-// remain compilation-local nameability for the root's build entry.
+// projection over `PackageCompilationInputs`.
 
 use super::construction::is_snake_case;
 use super::{PackageCompilationInputs, PackageCompilationSourceRecord, PackageDependencyBinding};
@@ -13,9 +11,9 @@ use semantic_vocabulary::PackageKeyIdentity;
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PackageDependencyClosure {
     root: PackageKeyIdentity,
-    root_role: BuildDeclarationKind,
-    packages: Vec<PackageKeyIdentity>,
-    dependencies: Vec<PackageDependencyBinding>,
+    root_role: BuildDeclarationKind,             // Never `Workspace`.
+    packages: Vec<PackageKeyIdentity>, // Strictly sorted, unique, and guaranteed to contain `root`.
+    dependencies: Vec<PackageDependencyBinding>, // Product-scope edges only, strictly sorted by `(requester, alias)`.
 }
 
 impl PackageDependencyClosure {

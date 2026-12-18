@@ -1,18 +1,24 @@
-/*
-Evaluated Build filesystem calls over one admitted captured-input scope.
-
-Guest structural shapes carry no filesystem authority on their own. We
-authenticate the activation's original `source` and `output` facets
-along with activation-minted opaque markers (`BuildPath`, `RequiredOutput`, and
-completion receipts) before delegating any read, write, generated-source
-inclusion, or required-output settlement to `BuildFilesystemRuntime`.
-
-When inspecting a `RequiredOutput` path (`Operation::RequiredPath`), the marker
-supplies activation custody while `TerminalByteSequenceValue::copy` returns an
-independent read-only byte snapshot whose storage lease follows the guest value
-through suspension without holding the host's obligation table or filesystem
-lock.
-*/
+// Evaluated Build filesystem calls over one admitted captured-input scope.
+//
+// Guest structural shapes carry no filesystem authority on their own. We
+// authenticate the activation's original `BuildPlan` and `directories` facets
+// along with activation-minted opaque markers (`Path`, `Directory`, `Obligation`,
+// `Receipt`, `MemoryTree`, and `DelegatedView`) before delegating any read,
+// write, directory mapping, or required-output settlement to
+// `BuildFilesystemRuntime`.
+//
+// Each minted marker receives a descending opaque identity (`u64::MAX - 1` down
+// to `2`) corresponding 1:1 to its slot in `FilesystemActivation::markers`, so
+// authentication is an O(1) slot lookup checked against the full
+// `TerminalStructuralValue` (type + identity). `Directory` markers form an
+// immutable backward-linked chain (`previous: Option<usize>`) that
+// `successor_directories` walks when settling child directory mappings.
+//
+// When inspecting a `RequiredOutput` path (`Operation::RequiredPath`), the
+// marker supplies activation custody while `TerminalByteSequenceValue::copy`
+// returns an independent read-only byte snapshot whose storage lease follows
+// the guest value through suspension without holding the host's obligation
+// table or filesystem lock.
 
 mod file_result;
 
@@ -35,7 +41,7 @@ use terminal_interpreter::{
 };
 
 struct Marker {
-    value: TerminalStructuralValue,
+    value: TerminalStructuralValue, // Exact minted structural value; checked on lookup to prevent type confusion.
     kind: MarkerKind,
     _storage: EvaluationStorageLease,
 }
@@ -43,7 +49,7 @@ struct Marker {
 enum MarkerKind {
     Path(FilesystemGrantRootIdentity, Vec<u8>),
     Directory {
-        previous: Option<usize>,
+        previous: Option<usize>, // Earlier `Directory` marker slot in this activation's chained grant list.
         grants: BuildDirectoryMappings,
         _rows: Option<EvaluationStorageLease>,
     },
@@ -82,11 +88,11 @@ pub(crate) struct TerminalBuildFilesystemHost {
     file_results: Vec<(
         semantic_vocabulary::BoundaryMachineId,
         file_result::FileResult,
-    )>,
+    )>, // Sorted ascending by `BoundaryMachineId` for binary search on dispatch.
     incoming_directories: BuildDirectoryMappings,
     account: EvaluationInvocationAccount,
     machine_name: String,
-    activation: Mutex<Option<FilesystemActivation>>,
+    activation: Mutex<Option<FilesystemActivation>>, // `None` if no filesystem ops exist or after `take_effects` settles.
 }
 
 impl TerminalBuildFilesystemHost {

@@ -1,10 +1,11 @@
-//! Compact binary IPC codec for the Linux confined Build program supervisor.
-//! Compiled and unit-tested on every host so format changes stay verified across OSes.
+// Compact binary IPC codec for the Linux confined Build program supervisor, compiled on every host so format tests run cross-platform.
 
 use super::RunStatus;
 use std::io;
 use wire::{codec_bytes, cursor::Cursor};
 
+// @Volatile: wire framing shared between the host launcher and the Linux
+// namespace supervisor in `linux.rs`.
 const REQUEST_MAGIC: &[u8; 8] = b"OMGBREQ\0";
 const STATUS_MAGIC: &[u8; 8] = b"OMGBSTS\0";
 const IPC_VERSION: u32 = 1;
@@ -15,7 +16,7 @@ pub(super) struct SupervisorRequest {
     pub(super) arguments: Vec<String>,
     pub(super) inputs: Vec<Vec<u8>>,
     pub(super) outputs: Vec<Vec<u8>>,
-    pub(super) observation_socket: i32,
+    pub(super) observation_socket: i32, // Inherited fd passed from the sponsor across `unshare`; must be >= 3 in the worker.
     pub(super) admission_probe: bool,
 }
 

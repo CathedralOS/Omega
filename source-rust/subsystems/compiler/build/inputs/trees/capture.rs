@@ -1,19 +1,7 @@
-/*
-Physical host-directory capture for sponsored build outputs.
-
-We walk the private output directory bound to a `FilesystemSponsor` once,
-enforcing both the sponsor's configured entry/extent/logical-byte limits and the
-crate's canonical ceilings (`MAX_STAGED_OUTPUT_ENTRIES`,
-`MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES`, `MAX_STAGED_OUTPUT_PATH_BYTES`).
-
-Why refuse symlinks, hard-link aliases, and mid-read mutations instead of
-recording an object graph? The executor's append-and-seal protocol and private
-directory isolation own mutation during build execution. Capture verifies that
-each regular file has link count 1 (`nlink() == 1` on Unix,
-`number_of_links() == Some(1)` on Windows) and identical file identity/metadata
-before and after reading its bytes, then seals the immutable `Arc<[u8]>` slices
-into `BuildStagedOutputTree`.
-*/
+// Physical host-directory capture for sponsored build outputs: walks the private
+// output directory bound to a `FilesystemSponsor` once, enforces sponsor and crate
+// ceilings, refuses symlinks, hard-link aliases (`nlink != 1`), and mid-read
+// mutations, and seals the immutable `Arc<[u8]>` slices into `BuildStagedOutputTree`.
 
 use crate::build_output::BuildStagedOutputTree;
 use crate::build_output::portable_paths::{canonical_relative_path, reserve_path_bytes};
@@ -35,7 +23,7 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CapturedFileContent {
-    pub(crate) executable: bool,
+    pub(crate) executable: bool, // Always `false` on non-Unix hosts; derived from `mode & 0o111 != 0` on Unix.
     pub(crate) bytes: Arc<[u8]>,
 }
 #[derive(Debug)]
@@ -45,7 +33,7 @@ pub(crate) enum StagedOutputEntryKind {
 }
 #[derive(Debug)]
 pub(crate) struct StagedOutputEntry {
-    pub(crate) relative_path: Vec<u8>,
+    pub(crate) relative_path: Vec<u8>, // Canonical slash-separated relative path bytes under the sponsor root.
     pub(crate) kind: StagedOutputEntryKind,
 }
 

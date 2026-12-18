@@ -1,4 +1,5 @@
-// Test fixture root for `BuildStagedOutputTree` file selection tests.
+// We test `BuildStagedOutputTree` commitment binding, parent-directory recovery,
+// directory rebasing, and symlink confinement.
 
 mod file_selection;
 

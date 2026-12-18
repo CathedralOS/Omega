@@ -1,4 +1,5 @@
-//! Companion `.wit` world publication alongside Wasm Component (`.wasm`) artifacts.
+// Publishes Wasm Component (`.wasm`) artifacts alongside their derived `.wit`
+// world files and any linked native components.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -50,6 +51,8 @@ pub fn publish_wasm_with_companions(
     })?;
     let output_path = build_dir.join(artifact.file_name());
     let wit_companion = companion_wit_entry(artifact);
+    // Skip `publish_flat_native_files` when there are no linked components or `.wit`
+    // text so a standalone `.wasm` output does not emit an empty `omega-components.tsv`.
     let receipts = if components.is_empty() && wit_companion.is_none() {
         let staged = [stage_exact_bytes(
             &output_path,

@@ -1,5 +1,22 @@
-//! An admitted Build retains its filesystem observations and published source separately.
-//! Completing the activation settles its output files and transfers the immutable source bytes.
+// We coordinate a single admitted Build activation's execution inputs, initial
+// `BuildPlan` value, filesystem scope, runtime effects, and post-execution
+// observation settlement.
+//
+// During execution, an admitted Build keeps its filesystem observations
+// (`BuildFilesystemEffects`) and log bytes inside `CapturedBuildObservations`,
+// separate from the published source graph. When `settle` runs at the end of
+// the activation, we reject any filesystem access on a machine that had no
+// filesystem reachability, reconcile required-output obligations against their
+// completion receipts and staged files, extract any declared Product source
+// directory from private staging, and return an immutable
+// `BuildObservationSummary`.
+
+// Provenance:
+// - Entry machine selection: `build_admission.rs`.
+// - `BuildPlan` admission, initial value, and setting extraction: `build_value/build_value.rs`.
+// - Completed output sets and reuse verification: `completed_outputs/completed_outputs.rs`.
+// - Pre-execution inputs and contract projection: `execution_inputs.rs`.
+// - Filesystem grants, staging fence, and runtime host: `filesystem_scope/filesystem_scope.rs`.
 
 mod programs;
 pub use programs::{
@@ -58,15 +75,15 @@ fn message<T, E: std::fmt::Display>(result: Result<T, E>) -> Result<T, String> {
 }
 
 pub struct CapturedBuildObservations<'scope> {
-    scope: &'scope BuildMachineFilesystemScope,
+    scope: &'scope BuildMachineFilesystemScope, // Admitted scope; retained effects must match this exact scope.
     filesystem_host_observed: bool,
     filesystem_operation_schema_version: u32,
     filesystem_operation_attempts: Vec<BuildFilesystemOperationAttempt>,
     output_obligations: Vec<BuildOutputObligation>,
     output_receipts: Vec<BuildOutputReceipt>,
-    build_log: Vec<u8>,
+    build_log: Vec<u8>, // Recorded at most once per activation.
     filesystem_storage: Vec<build_model::accounting::EvaluationStorageLease>,
-    filesystem_effects_retained: bool,
+    filesystem_effects_retained: bool, // Guards against double-recording runtime effects.
 }
 
 impl<'scope> CapturedBuildObservations<'scope> {

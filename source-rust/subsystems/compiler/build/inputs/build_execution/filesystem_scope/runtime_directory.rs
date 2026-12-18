@@ -1,5 +1,5 @@
-//! Extra runtime directories can retain a live handle or a read-only subtree
-//! of the package bytes admitted to the parent Build.
+// Extra runtime directory handles for a Build activation, backed by a live
+// bound directory, a private staging subtree, or a read-only captured snapshot.
 use super::BuildMachineFilesystemScope;
 use build_consent::build_output::{
     CapturedBuildSourceInput, SourceSnapshotEntry, SourceSnapshotError,
@@ -17,14 +17,14 @@ pub struct BuildDirectory(Backing);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Backing {
-    Live(BoundDirectory),
+    Live(BoundDirectory), // Caller-granted live host directory; reads and writes go straight through.
     Staging {
-        directory: BoundDirectory,
-        scope: Arc<BuildMachineFilesystemScope>,
+        directory: BoundDirectory, // Private staging directory handle.
+        scope: Arc<BuildMachineFilesystemScope>, // Carried so writes route through staged-output accounting.
     },
     Captured {
-        source: CapturedBuildSourceInput,
-        prefix: Vec<u8>,
+        source: CapturedBuildSourceInput, // Immutable captured package snapshot; all writes fail closed.
+        prefix: Vec<u8>,                  // Relative path prefix within `source` (empty for root).
     },
 }
 

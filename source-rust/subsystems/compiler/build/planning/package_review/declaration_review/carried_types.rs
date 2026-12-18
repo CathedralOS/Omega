@@ -1,6 +1,4 @@
-//! A carried type depends on its supplier's checked Product. The review binds
-//! the exact nominal to that occurrence's source commitment. Public exposure
-//! subsumes package-private use in this coarse compatibility dependency.
+// Binds carried nominal types to their supplier's unique checked Product source commitment on the reviewed target.
 use super::super::declarations::unavailable;
 use diagnostics::Diagnostic;
 #[cfg(test)]
@@ -13,9 +11,11 @@ use source_provenance::PackageSourceConsumptionCommitment;
 #[cfg(test)]
 use std::cell::RefCell;
 
+// @Cleanup: `suppliers`, `uses`, and `retain` are currently `#[cfg(test)]`-only while
+// `CarriedTypes::new` still runs in production to enforce unique per-target supplier handoffs.
 pub(in crate::planning::package_review) struct CarriedTypes {
     #[cfg(test)]
-    suppliers: Vec<(PackageKeyIdentity, PackageSourceConsumptionCommitment)>,
+    suppliers: Vec<(PackageKeyIdentity, PackageSourceConsumptionCommitment)>, // Sorted by `PackageKeyIdentity` with unique keys.
     // Only the emitted review reads this inventory. Checking and name resolution
     // use the accepted source's own declaration scope.
     #[cfg(test)]
@@ -23,7 +23,7 @@ pub(in crate::planning::package_review) struct CarriedTypes {
         Vec<(
             PackageReviewNominalIdentity,
             PackageSourceConsumptionCommitment,
-            Exposure,
+            Exposure, // Monotonically promoted from PrivateImplementation to PublicInterface.
         )>,
     >,
 }
@@ -94,7 +94,7 @@ impl CarriedTypes {
 /// handles, avoiding O(N^2) sorted `Vec::insert` shifts over type occurrences.
 #[cfg(test)]
 struct ArenaHandleVisitedSet {
-    generations: Vec<u64>,
+    generations: Vec<u64>, // Indexed by `arena_index`; 0 means unvisited, otherwise `generation + 1`.
 }
 
 #[cfg(test)]
@@ -108,6 +108,7 @@ impl ArenaHandleVisitedSet {
     /// Returns `true` if `(arena_index, generation)` was newly inserted.
     fn insert(&mut self, arena_index: u32, generation: u32) -> bool {
         let idx = arena_index as usize;
+        // Offset by 1 so `generation == 0` is distinct from the unvisited sentinel `0`.
         let stamp = u64::from(generation) + 1;
         if idx >= self.generations.len() {
             self.generations.resize(idx + 1, 0);

@@ -1,4 +1,4 @@
-//! Normalized Build choices, their accepted source and the observations of this execution.
+// Normalized Build configuration, executed entry identity, and observation-based equality for `evaluation::result`.
 use build_model::behavior_exclusions::AuthoredBehaviorExclusion;
 use package_compilation::normalized_build_settings::EvaluatedBuildSettings;
 use provider_choice_inputs::{NativeBuildSupply, ProviderSelection};
@@ -22,13 +22,11 @@ pub struct BuildConfig {
     pub root_bindings: Vec<RootBinding>,
     pub behavior_exclusions: Vec<AuthoredBehaviorExclusion>,
     pub service_audits: Vec<ServiceAuditRegistration>,
-    // Registered test groups (wiki/spec/build/testing.md). They select test
-    // roots beside the application; they never become application roots.
-    pub test_groups: Vec<TestGroupRegistration>,
+    pub test_groups: Vec<TestGroupRegistration>, // Select test roots beside the application; never become application roots.
 }
 
-/// The Build declaration and its callable identity in the program that ran.
-/// After acquisition the same source can have a package-qualified name.
+// The Build declaration and its callable identity in the program that ran;
+// after acquisition the same source can have a package-qualified name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExecutedBuildEntry {
     pub declaration: source_admission::RetainedDeclaration,
@@ -36,8 +34,9 @@ pub struct ExecutedBuildEntry {
 }
 
 impl ExecutedBuildEntry {
-    /// Rejoin this executed Build entry against source-free machine candidate
-    /// coordinates (`(SourceFile, Span, Id)`) without touching legacy `TypedTrees`.
+    // Rejoin this executed Build entry against source-free `(SourceFile, Span, Id)`
+    // candidates without touching legacy `TypedTrees`; fails closed if absent,
+    // ambiguous, or outside the package's admitted Build sources.
     pub fn rejoin_from_entries<Id: Copy + Eq>(
         &self,
         candidates: impl IntoIterator<Item = (source_admission::SourceFile, source_text::Span, Id)>,
@@ -106,11 +105,8 @@ impl ExecutedBuildEntry {
 #[derive(Clone)]
 pub struct ComputedBuildConfig {
     pub enabled_unsafe_atoms: language_core::core_vocabulary::UnsafeAtomSet,
-    /// Published programs in execution order. Review can read their checked
-    /// contracts without keeping the compiler's source trees alive.
-    pub accepted_builds: Vec<terminal_codec::RetainedTerminalCode>,
-    /// The dependencies this checked Build activation waited for, in execution order.
-    pub dependency_preparations: std::sync::Arc<build_model::receipts::DependencyPreparations>,
+    pub accepted_builds: Vec<terminal_codec::RetainedTerminalCode>, // Published programs in execution order; lets review inspect checked contracts without retaining source trees.
+    pub dependency_preparations: std::sync::Arc<build_model::receipts::DependencyPreparations>, // Dependencies this checked Build activation waited for, in execution order.
     pub config: BuildConfig,
     pub root_binding_requests: Vec<source_declarations::declaration_selection::ProductEntryBinding>,
     pub declared_product_selections:
@@ -127,19 +123,17 @@ pub struct ComputedBuildConfig {
     pub project_declaration: Option<package_compilation::build_declarations::BuildDeclaration>,
     pub optimization_report_request:
         package_compilation::optimization_requests::OptimizationReportRequest,
-    pub evaluation_usage: Option<build_model::contracts::BuildEvaluationUsage>,
+    pub evaluation_usage: Option<build_model::contracts::BuildEvaluationUsage>, // Invocation-specific resource peaks; excluded from `same_product_and_observations`.
     pub observation_summary: Option<package_compilation::BuildObservationSummary>,
-    /// Exact declaration of the machine whose checked invocation returned this Build.
-    pub executed_entry: Option<ExecutedBuildEntry>,
+    pub executed_entry: Option<ExecutedBuildEntry>, // Exact declaration of the machine whose checked invocation returned this Build.
     pub generated_sources: Vec<build_consent::build_output::PackageGeneratedSource>,
 }
 
 // Retaining a judgment changes custody, not the meaning of Build's output.
-// Fresh equivalent executions already compare by their values and observations;
-// an Arc address must not become another output/cache identity.
+// Fresh equivalent executions compare by values and observations rather than
+// `Arc` addresses, and ignore `evaluation_usage` because session sponsors can
+// report different storage peaks for identical Products.
 impl ComputedBuildConfig {
-    /// Independent executions can produce the same Product while their session
-    /// sponsors report different storage peaks. Resource usage belongs to the invocation.
     pub fn same_product_and_observations(&self, other: &Self) -> bool {
         if std::ptr::eq(self, other) {
             return true;

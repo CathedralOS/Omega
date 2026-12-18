@@ -1,10 +1,9 @@
-/*
-We retain evaluated foreign binding usage metrics (`EvaluatedBindingUsage`),
-durable evaluation receipts (`EvaluatedBindingReceipt`), and target-validated
-foreign imports and syscalls (`EvaluatedForeignImport`, `EvaluatedForeignSyscall`,
-`EvaluatedNativeBinding`). Each carrier verifies that its receipt commits to
-the exact normalized locator or syscall coordinate before construction.
-*/
+// Support module for `providers::plans`: retains evaluated foreign binding
+// usage metrics (`EvaluatedBindingUsage`), durable evaluation receipts
+// (`EvaluatedBindingReceipt`), and target-validated foreign imports, syscalls,
+// and function-field selectors (`EvaluatedNativeBinding`), verifying that each
+// receipt commits to the exact normalized locator or syscall coordinate before
+// construction.
 
 use target::TargetProfile;
 use target::{ForeignLocatorIdentityDigest, NormalizedForeignLocator};
@@ -167,17 +166,17 @@ impl BuildNativeBindingOrigin {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EvaluatedBindingReceipt {
-    build_origin: Option<BuildNativeBindingOrigin>,
+    build_origin: Option<BuildNativeBindingOrigin>, // Attached once via `with_build_origin`, which folds it into `self.identity`.
     producer_package: Option<semantic_vocabulary::PackageKeyIdentity>,
-    producer_callable_identity: terminal_psi::TerminalIdentityIndex,
+    producer_callable_identity: terminal_psi::TerminalIdentityIndex, // Interned in the caller's `TerminalIdentityTable`; reinterned via `reintern_producer`.
     producer_closure_digest: EvaluatedBindingProducerClosureDigest,
-    evaluator_semantics_marker: u32,
+    evaluator_semantics_marker: u32, // Nonzero.
     evaluation_usage: EvaluatedBindingUsage,
     evaluation_digest: EvaluatedBindingEvaluationDigest,
-    materializer_schema_version: u32,
+    materializer_schema_version: u32, // Nonzero.
     materialization_digest: EvaluatedBindingMaterializationDigest,
     locator_identity_digest: ForeignLocatorIdentityDigest,
-    identity: [u8; 32],
+    identity: [u8; 32], // Domain-separated BLAKE3 digest of all receipt fields (and `build_origin` if attached).
 }
 
 impl EvaluatedBindingReceipt {

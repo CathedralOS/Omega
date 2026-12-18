@@ -1,4 +1,7 @@
-//! An authored Build returns its declaration and target selections to the project host.
+// Integration tests covering `prepare`/`interpret` planning-stage behavior:
+// provider selections, successor views, Build-library supply, staging/output
+// isolation, foreign export locators, target partitioning, and side-table
+// publication.
 
 #[path = "../../../../../tests/support/fixture_repository.rs"]
 mod fixture_repository;
@@ -16,7 +19,7 @@ use target::TargetProfile;
 /// Serves declaration queries for builds that inspect their own Product declarations
 /// (such as `source/library/system/build.omg` via `|reflect|::parameter`).
 struct ProductQueries<'a> {
-    root: &'a package_manager::resolution::source::AcquiredBuildSource,
+    root: &'a package_manager::resolution::source::AcquiredBuildSource, // Captured root package backing `declared_source` queries.
 }
 
 impl project_build::PlanningServices for ProductQueries<'_> {

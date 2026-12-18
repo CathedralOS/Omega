@@ -1,6 +1,6 @@
-// Unit tests for `BuildStagedOutputTree::select_files`, verifying ancestor
-// directory inclusion, canonical ordering, `Arc<[u8]>` byte sharing, and
-// rejection of missing, duplicate, or directory paths.
+// We test `BuildStagedOutputTree::select_files` for ancestor directory
+// synthesis, canonical ordering, `Arc<[u8]>` byte sharing, and collision
+// rejection.
 
 use super::baseline_tree;
 use crate::build_output::empty;

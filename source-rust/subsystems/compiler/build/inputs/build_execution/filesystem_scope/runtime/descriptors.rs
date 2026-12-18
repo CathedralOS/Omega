@@ -1,4 +1,4 @@
-//! Descriptor lifecycle and file read/close operations for `BuildFilesystemRuntime`.
+// Low-level descriptor lifecycle (`open`, `read`, `close`), output sealing on close, and platform open-flag decoding for `filesystem_scope::runtime`.
 
 use super::*;
 use std::io::{Read, Write};
@@ -75,6 +75,7 @@ impl BuildFilesystemRuntime {
         reader: FileReader,
     ) -> Result<i32, String> {
         let handle = message(self.account.reserve_site(1, 1, path.len() as u64))?;
+        // :DescriptorOffset
         let descriptor = i32::try_from(self.descriptors.len())
             .ok()
             .and_then(|value| value.checked_add(3))
@@ -241,6 +242,7 @@ impl BuildFilesystemRuntime {
         root: FilesystemGrantRootIdentity,
         descriptor: i32,
     ) -> Result<usize, String> {
+        // :DescriptorOffset
         let slot = descriptor
             .checked_sub(3)
             .and_then(|value| usize::try_from(value).ok())
@@ -265,6 +267,8 @@ impl BuildFilesystemRuntime {
     }
 }
 
+// @Volatile: bit positions must stay in sync with host libc `O_CREAT`,
+// `O_TRUNC`, and `O_APPEND` constants for each target OS.
 mod open_flags {
     #[cfg(target_os = "windows")]
     pub const O_CREAT_BIT: i32 = 8;

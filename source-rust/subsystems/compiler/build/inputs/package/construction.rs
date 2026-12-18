@@ -1,9 +1,6 @@
-// Construction and validation of `PackageCompilationInputs`: canonicalizes
-// physical source roots, mounts captured source namespaces into
-// `SourceFileSystem`, enforces snake_case package names and aliases, rejects
-// non-root build dependencies, overlapping roots, unreachable packages, and
-// dependency cycles, and revalidates root/toolchain disjointness before
-// compilation.
+// Constructs and validates `PackageCompilationInputs`, enforcing canonical
+// disjoint source roots, snake_case names/aliases, reachability, acyclicity,
+// and toolchain disjointness.
 
 use super::dependency_graph::dependency_cycle;
 use super::{
@@ -74,6 +71,8 @@ impl PackageCompilationInputs {
                     continue;
                 }
             };
+            // A Build that returns a successor directory must keep that
+            // directory captured and inside its preparing acquisition's root.
             if let Some(preparing) = &package.preparing_source
                 && (package.captured_source.is_none()
                     || !normalize_root_for_comparison(&canonical_root).starts_with(
@@ -323,6 +322,9 @@ impl PackageCompilationInputs {
         }
     }
 
+    // Re-verifies uncaptured physical roots against filesystem drift and
+    // ensures neither the compilation root nor the toolchain root violates
+    // package ownership boundaries.
     #[doc(hidden)]
     pub fn validate_for_compilation(
         &self,

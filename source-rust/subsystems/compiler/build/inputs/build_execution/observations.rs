@@ -1,8 +1,5 @@
-// Durable build observation records (`BuildObservationSummary`,
-// `BuildActivation`, `BuildFilesystemOperationAttempt`,
-// `BuildCapturedSourceInventory`,
-// `BuildRequiredOutputSettlement`) produced when
-// a build evaluation settles its filesystem and output obligations.
+// Durable build observation records produced when a Build evaluation settles
+// its filesystem, generated-source, and required-output obligations.
 
 use build_consent::build_output::BuildStagedOutputTree;
 pub use build_consent::build_output::{
@@ -24,13 +21,14 @@ pub use build_consent::filesystem_authority::{
 };
 pub use build_model::contracts::BuildEvaluationUsage;
 
+// @Volatile: Bump whenever the persisted observation layout or hashed fields change.
 pub const BUILD_OBSERVATION_SCHEMA_VERSION: u32 = 86;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, record_storage::Record)]
 pub struct BuildActivation {
-    pub(crate) root_package_identity: Option<semantic_vocabulary::PackageKeyIdentity>,
-    pub(crate) root_role: Option<crate::BuildDeclarationKind>,
-    pub(crate) build_execution_profile: Option<target::TargetProfile>,
+    pub(crate) root_package_identity: Option<semantic_vocabulary::PackageKeyIdentity>, // `None` for anonymous builds outside a package.
+    pub(crate) root_role: Option<crate::BuildDeclarationKind>, // Declared root role when known at activation time.
+    pub(crate) build_execution_profile: Option<target::TargetProfile>, // Target profile the Build itself ran under, if profiled.
 }
 
 impl BuildActivation {
@@ -134,24 +132,24 @@ impl BuildFilesystemOperationAttempt {
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct BuildObservationSummary {
-    pub(crate) filesystem_host_observed: bool,
-    pub(crate) filesystem_operation_schema_version: u32,
-    pub(crate) filesystem_operation_attempts: Vec<BuildFilesystemOperationAttempt>,
-    pub(crate) canonical_source_metadata_identity: Option<BuildCanonicalSourceMetadataIdentity>,
-    pub(crate) activation: BuildActivation,
-    pub(crate) captured_source_inventory: Option<BuildCapturedSourceInventory>,
-    pub(super) product_source_tree: Option<BuildStagedOutputTree>,
-    pub(super) generated_sources: Vec<build_consent::build_output::PackageGeneratedSource>,
+    pub(crate) filesystem_host_observed: bool, // True when the Build touched a host filesystem provider rather than pure virtual execution.
+    pub(crate) filesystem_operation_schema_version: u32, // Schema version of `filesystem_operation_attempts` rows.
+    pub(crate) filesystem_operation_attempts: Vec<BuildFilesystemOperationAttempt>, // Recorded filesystem calls in execution order.
+    pub(crate) canonical_source_metadata_identity: Option<BuildCanonicalSourceMetadataIdentity>, // Present when canonical `Build::Source` metadata was observed.
+    pub(crate) activation: BuildActivation, // Package, role, and host profile that ran this Build.
+    pub(crate) captured_source_inventory: Option<BuildCapturedSourceInventory>, // Inventory commitment when the Build read from a captured source snapshot.
+    pub(super) product_source_tree: Option<BuildStagedOutputTree>, // Optional staged directory promoted as a source overlay for the immediate Product.
+    pub(super) generated_sources: Vec<build_consent::build_output::PackageGeneratedSource>, // Generated `.omg` files emitted for Product compilation.
     pub(crate) required_output_settlements: Vec<BuildRequiredOutputSettlement>, // Completed `BuildOutput::require` obligations in issue order.
-    pub(crate) staged_output_tree: Option<BuildStagedOutputTree>,
-    pub(crate) build_log: Vec<u8>,
+    pub(crate) staged_output_tree: Option<BuildStagedOutputTree>, // Sealed private staging tree, when any staged output was created.
+    pub(crate) build_log: Vec<u8>, // Captured `BuildLog` bytes emitted during evaluation.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct BuildRequiredOutputSettlement {
-    pub(crate) relative_path: Vec<u8>,
-    pub(super) staged_file: Vec<u8>,
-    pub(crate) sealed_attempt_ordinal: u64,
+    pub(crate) relative_path: Vec<u8>, // Declared required-output path relative to the Output root.
+    pub(super) staged_file: Vec<u8>,   // Exact sealed path inside staged-output custody.
+    pub(crate) sealed_attempt_ordinal: u64, // Operation attempt ordinal at which the staged file was sealed.
 }
 
 impl BuildRequiredOutputSettlement {

@@ -1,4 +1,4 @@
-//! Private and staged output creation and write operations for `BuildFilesystemRuntime`.
+// Sponsored private and staged output file/directory creation and writes for `filesystem_scope::runtime`.
 
 use super::*;
 use std::io::Write;
@@ -58,6 +58,8 @@ impl BuildFilesystemRuntime {
         self.write_staged_file(path, bytes)
     }
 
+    // Refuse private writes or directories that collide with any captured
+    // source entry or symlink so the package source namespace stays read-only.
     fn private_destination(
         &mut self,
         path: &[u8],
@@ -243,6 +245,7 @@ impl BuildFilesystemRuntime {
             FilesystemGrantAccess::Write,
             None,
         )?;
+        // :DescriptorOffset
         let descriptor = i32::try_from(self.descriptors.len())
             .ok()
             .and_then(|value| value.checked_add(3))

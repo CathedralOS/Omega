@@ -1,12 +1,25 @@
-//! Resolve the imports written in each source file. A standalone program
-//! uses its captured source root. A packaged program also has the dependency
-//! grants of its checked Build or Product. A file checked in both contexts
-//! has a separate set of imports in each.
-//!
-//! `files` selects exact filenames for authored Builds. `logical` inventories
-//! Product declarations and operators, and resolves remaining Product and toolchain imports. `package_selection`
-//! checks dependencies before and after a target is chosen. `bindings` records
-//! which file each import selected for name resolution.
+// We resolve the authored `use` imports in each parsed source batch for both
+// standalone captures (`discover_imports`) and reconciled package graphs
+// (`discover_package_imports`).
+//
+// Standalone compilation resolves imports against the captured source root,
+// installed entry-contract roots, and `{omega}` toolchain roots. Package
+// compilation runs in two phases (`PackageImportPhase`): `CapturedPrefix`
+// collects physical source paths and defers `PendingPackageImport` requests
+// before target-dependent handoffs exist, while `FrozenView` binds each import
+// directly against the receiving compilation's frozen source view.
+
+// Scope boundary: a file checked in both `Build` and `Product` scopes maintains
+// independent import sets. This module stops at mapping authored imports to
+// canonical captured paths and binding records; parsing, symbol resolution, and
+// semantic checks belong to downstream compiler stages.
+
+// Provenance:
+// - `files/`: authored filename resolution and Product-operand file lookup
+// - `logical.rs`: package-wide operator-family discovery and parse reuse
+// - `package_selection/`: reconciled package checks, entry-contract seeding, and target projection
+// - `product_queries/`: source routing for paused Build product queries
+// - `frontier.rs`, `generated.rs`, `import_queue.rs`, `bindings.rs`, `build_library/`: frontier storage, generated files, work queue, and toolchain roots
 
 mod bindings;
 #[path = "build_library/build_prelude.rs"]

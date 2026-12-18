@@ -1,7 +1,22 @@
-//! Read settings from the returned BuildPlan. The admitted receiver supplies
-//! the declaration. Both execution paths retain argument zero after return.
-//! A source-backed entry also supplies its expected fields and type labels.
-//! Product selection and host facets have separate admission rules.
+// Reads normalized `EvaluatedBuildSettings` and `OptimizationReportRequest` out
+// of the `BuildPlan` retained in argument zero after a `Build` machine returns.
+//
+// We inspect the admitted structural type declaration for argument zero, select
+// only the eight recognized setting fields (`subsystem`, `identifier`,
+// `optimizations`, `x86_deployment_features`, `cpu_features`,
+// `elf_interpreter`, `tests`, `proof`), and decode each field into a
+// `BuildTimeValue` tree before delegating validation to `extract_build_settings`.
+// When the interpreter provides a direct `TerminalStorageWalker` for the root
+// structural type, we read scalars and sum tags through the walker and fall
+// back to path-based cursor observation for byte sequences or when no direct
+// walker is available.
+
+// Scope boundary: product selection and host facets follow separate admission
+// rules and are skipped at the top level, while erased fields, references, and
+// host facets inside a setting field are refused. When a source-backed `initial`
+// template is supplied, every expected setting field must be present; minimal
+// invocation receivers with no setting fields fall back to defaults only when
+// no template was supplied, never replacing a partial settings record.
 
 use build_model::values::BuildTimeValue;
 use package_compilation::build_execution::build_value::extract_build_settings;
@@ -166,6 +181,7 @@ fn read_field(
     read_leaf(cursor, path)
 }
 
+// Sorted by `StructuralTypeId` so record name fallback can binary-search in `read_structural`.
 type RecordNames = [(StructuralTypeId, String)];
 
 fn read_structural(

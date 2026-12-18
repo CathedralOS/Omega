@@ -1,4 +1,4 @@
-//! The native part of a package handoff binds its selected declarations, locators and Build execution.
+// Encodes the native declarations, evaluated locators, and Build evaluation custody of a `PackageBuildHandoff` into a deterministic domain-separated digest.
 
 use super::PackageBuildHandoff;
 use build_consent::filesystem_authority::observation_codec::push_framed;
@@ -37,6 +37,8 @@ fn choices(bundle: &PackageBuildHandoff, output: &mut Vec<u8>) {
     for intent in bundle.native_intents() {
         number(output, intent.declaration as u64);
         number(output, intent.target.code());
+        // @Volatile: locator tag numbers (0..=6, non-sequential for WasmImport=6) are
+        // frozen into `omega-package-native-outputs-v4\0`; changing any tag breaks cache identity.
         match &intent.locator {
             NativeBindingLocator::Import(ForeignLocatorCandidate::PeByName { library, export }) => {
                 output.push(0);

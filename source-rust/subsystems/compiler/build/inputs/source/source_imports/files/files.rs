@@ -1,6 +1,24 @@
-//! Resolve an authored filename in its package or a directly granted dependency.
-//! Keep a missing Build binding at its import for admission. Local files resolve
-//! within the package that owns the importing source.
+// We resolve an authored `use` filename in its owning package, a directly granted
+// dependency, or the installed `{omega}` toolchain roots (`build/` in Build scope,
+// `language/core/` otherwise).
+//
+// `FileImport::standalone` and `FileImport::reconciled` classify each import into
+// an immediately selected captured file (`FileSelection::Selected`), a deferred
+// package request (`FileSelection::Package`) checked against `PackageCompilationInputs`,
+// or an unbound placeholder (`FileSelection::Unbound`). Every captured lookup runs
+// through `captured_file`, which canonicalizes symlinks inside the mounted
+// `SourceFileSystem` and rejects any target that escapes its package root, so
+// every spelling of a file selects its single admitted source.
+
+// Scope boundary: in `Build` scope, a missing `{omega}/build/` file or a missing
+// direct dependency returns `FileSelection::Unbound` rather than failing upfront,
+// because the same written import may be satisfied by a designated Product operand
+// or deferred until an ordinary Build use demands it. `Product` scope fails closed
+// immediately.
+
+// Provenance: Product-operand file lookup lives in `product_operand.rs`; unit tests
+// for captured roots, symlinks, and generated-file collisions live in
+// `capture_tests.rs` and `generated_tests.rs`.
 
 mod admitted;
 mod product_operand;
@@ -19,17 +37,17 @@ use source_provenance::DependencyScope;
 use std::path::{Path, PathBuf};
 
 pub(super) struct FileImport<'a> {
-    pub root: Option<&'a str>,
-    pub path: &'a str,
-    pub alias: &'a str,
+    pub root: Option<&'a str>, // `None` for package-local imports; `Some("omega")` or a dependency alias for rooted imports.
+    pub path: &'a str,         // Package-relative `.omg` path spelling from the `use` statement.
+    pub alias: &'a str,        // Local binding name introduced in the importing source.
     import: &'a SourceImport,
     source: &'a ParsedSourceSummary,
 }
 
 pub(super) enum FileSelection {
-    Selected(ResolvedSourceImport),
-    Package(PendingPackageImport),
-    Unbound,
+    Selected(ResolvedSourceImport), // Resolved directly to a canonical path in a mounted capture.
+    Package(PendingPackageImport), // Deferred to reconciled package-graph checks and target handoffs.
+    Unbound, // Ignored in this scope or left pending for Build-time admission.
 }
 
 impl<'a> FileImport<'a> {

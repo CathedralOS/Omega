@@ -1,5 +1,4 @@
-//! Supply plain, immutable contents. Psi validates the declared views and
-//! charges the retained backing to the Build invocation.
+// Projects caller-supplied CLI arguments into initial immutable byte-view storage on `BuildPlan.arguments`.
 use semantic_vocabulary::{CanonicalStructuralPathSegment as Path, StructuralTypeId};
 use terminal_interpreter::{
     TerminalBoundaryStorageValue, TerminalProgram, TerminalStorageContents,

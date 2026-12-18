@@ -1,3 +1,7 @@
+// Windows backend for `build_program_launch`: validates native PE images,
+// stages read-only inputs into a private scratch directory, and runs the
+// program inside a bounded Job Object.
+
 use super::{PRIVATE_BYTES, RunOutput, RunStatus};
 use bounded_process::{
     BoundedProcessChild, BoundedProcessLimits, BoundedProcessPrepared, PrivateFilesystemFiles,
@@ -13,7 +17,9 @@ use std::{
 const IMAGE_FILE_EXECUTABLE_IMAGE: u16 = 0x0002;
 const IMAGE_FILE_DLL: u16 = 0x2000;
 
-/// Reject non-PE files, DLLs, and wrong-architecture images when creating a grant.
+// Validate the DOS header (`MZ` + `e_lfanew` at 0x3c), `PE\0\0` signature,
+// host machine word, and COFF characteristics so DLLs, non-PE files, and
+// foreign-architecture binaries are rejected at grant creation.
 pub(super) fn require_pe_image(image: &[u8]) -> io::Result<()> {
     let bad = || io::Error::other("program grant requires a native Windows PE executable image");
     if image.len() < 0x40 || !image.starts_with(b"MZ") {
@@ -92,6 +98,9 @@ fn safe_relative_path(work_dir: &Path, raw: &[u8]) -> io::Result<PathBuf> {
     Ok(joined)
 }
 
+// Windows refuses to unlink files with `FILE_ATTRIBUTE_READONLY` set. We track
+// every read-only input we stage and clear the attribute on drop before
+// `TemporaryDirectory` removes the scratch tree.
 struct ReadonlyCleanup(Vec<PathBuf>);
 
 impl Drop for ReadonlyCleanup {
@@ -110,6 +119,8 @@ impl Drop for ReadonlyCleanup {
     }
 }
 
+// Win32 spawn errors that mean the binary or its arguments could not start
+// rather than an internal host I/O failure; map these to `RunStatus::StartFailed`.
 fn is_start_failure(error: &io::Error) -> bool {
     matches!(
         error.raw_os_error(),

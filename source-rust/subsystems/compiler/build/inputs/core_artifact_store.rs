@@ -1,5 +1,5 @@
-//! Registers the custody-verified core state and toolchain parse store backend
-//! with `source-compiler` under `<cache>/CathedralOS/Omega/core-state-store/v1/`.
+// Registers the custody-verified local core-state and toolchain parse store
+// backend with `source-compiler` under `<cache>/CathedralOS/Omega/core-state-store/v1/`.
 
 use build_consent::source_acquisition::bundled_store::{
     PrivateArtifactStoreRoot, format_hex_digest,
@@ -11,9 +11,9 @@ use worker_budget::prelude::*;
 const PARALLEL_HASH_CHUNK_BYTES: usize = 1 << 20;
 
 struct PackageCoreArtifactBackend {
-    compiler_identity: String,
-    toolchain_digest: OnceLock<Option<String>>,
-    store_root: OnceLock<Option<PrivateArtifactStoreRoot>>,
+    compiler_identity: String, // `<hex-digest>-<os>-<arch>` key scoping cached entries to this compiler build.
+    toolchain_digest: OnceLock<Option<String>>, // Lazily initialized once the toolchain library root is confirmed.
+    store_root: OnceLock<Option<PrivateArtifactStoreRoot>>, // Lazily opened; `None` degrades cleanly to an uncached run.
 }
 
 impl PackageCoreArtifactBackend {
@@ -36,6 +36,8 @@ fn blake3_hash_domain_with_workers(domain: &[u8], segments: &[&[u8]], parallel: 
     hasher.update(domain);
     for segment in segments {
         hasher.update(&(segment.len() as u64).to_le_bytes());
+        // The `1u8` / `0u8` mode byte separates chunked leaf-folding from
+        // direct hashing so the two representations can never collide.
         if segment.len() >= PARALLEL_HASH_CHUNK_BYTES * 2 {
             hasher.update(&[1u8]);
             if parallel {

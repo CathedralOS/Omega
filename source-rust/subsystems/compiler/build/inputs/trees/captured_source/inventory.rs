@@ -1,4 +1,7 @@
-//! The size and canonical metadata identity of an immutable Build source snapshot.
+// Summary types (`BuildCanonicalSourceMetadataIdentity`,
+// `BuildCapturedSourceInventory`) projecting entry count, total file bytes, and
+// metadata commitment out of a `CapturedBuildSourceInput`.
+
 use super::CapturedBuildSourceInput;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
@@ -27,7 +30,7 @@ impl BuildCanonicalSourceMetadataIdentity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub struct BuildCapturedSourceInventory {
-    entry_count: u64,
+    entry_count: u64, // Includes the empty-path root directory row from `CanonicalFilesystemMetadataIndex`.
     file_bytes: u64,
     source_metadata_identity: BuildCanonicalSourceMetadataIdentity,
 }

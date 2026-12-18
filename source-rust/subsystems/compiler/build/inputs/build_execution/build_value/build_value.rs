@@ -1,5 +1,28 @@
-//! Build checks its toolchain field types once, then uses the admitted fields
-//! to issue the initial Build value and read the settings after execution.
+// We own the `BuildPlan` value lifecycle for a Build activation: admitting the
+// toolchain's `BuildPlan` declaration once, constructing the initial
+// `BuildTimeValue` lent to the script as `@mutable BuildPlan`, and decoding
+// the post-execution `EvaluatedBuildSettings` and `OptimizationReportRequest`.
+//
+// Two invariants make field-by-field host decoding sound:
+// 1. Vocabulary custody: the program declares the toolchain's `BuildPlan`
+//    exactly once, with exact toolchain types for `x86_deployment_features`,
+//    `optimizations`, `product` (bound to its single storage lifetime),
+//    `package_root`, and `directories`. Optional prelude facets (`identifier`,
+//    `BuildLog`, `BuildDeclarations`, `ElfInterpreterSelection`,
+//    `CpuFeaturePolicies`, `BuildTests`, `ProofWorkPolicy`) are recorded on
+//    `BuildValueAdmission` so older builds without those facets default cleanly.
+// 2. Unforgeable seal: `BuildPlan` carries exactly one `seal` field of the
+//    non-`[copy]` toolchain `BuildSeal` type in a toolchain domain governed by
+//    an access policy (`wiki/spec/resources/access.md`). Because the
+//    lowered-form checker admits no source issuer and no zero-established or
+//    literal value of a record holding that seal, the only `BuildPlan` a script
+//    can mutate is the one the host lent it.
+
+// Provenance:
+// - `BuildPlan` and `BuildSeal` summary validation: `activation.rs`.
+// - Initial `BuildTimeValue` construction: `initial.rs`.
+// - Post-execution setting extraction: `configuration.rs`, `cpu_features.rs`,
+//   and `optimization.rs`.
 
 mod activation;
 mod configuration;
@@ -16,6 +39,8 @@ use diagnostics::Diagnostic;
 
 #[derive(Debug, Clone, Copy)]
 pub struct BuildValueAdmission {
+    // Optional `BuildPlan` facets present in the admitted prelude; false omits
+    // the field from `initial_value()` and lets extraction fall back to defaults.
     identifier: bool,
     log: bool,
     declarations: bool,

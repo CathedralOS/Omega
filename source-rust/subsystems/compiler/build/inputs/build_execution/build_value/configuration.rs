@@ -1,13 +1,4 @@
-// Normalized Build settings decoded from an evaluated `BuildTimeValue`, separate from executed selection receipts.
-//
-// `EvaluatedBuildSettings` captures the authored presentation intent (`application_intent`),
-// optional `application_identifier`, PE `subsystem` word, root
-// `optimizations`, `x86_deployment_claim`, and per-target `elf_interpreters`.
-// Optional facets (`identifier`, `elf_interpreter`) default cleanly when omitted
-// by builds that predate those surfaces.
-// The `x86_deployment_claim` is a single Build value that each realized x86 profile
-// admits independently via `X86DeploymentClaim::admit_for`, allowing a single Build
-// to bind AArch64 targets alongside x86 targets without conflict.
+// Decodes normalized `EvaluatedBuildSettings` and `OptimizationReportRequest` from an evaluated `BuildTimeValue` for `build_value`.
 
 use super::optimization;
 use crate::normalized_build_settings::{
@@ -36,6 +27,9 @@ pub fn extract_build_settings(
             .ok_or_else(|| format!("the Build carries no `{name}` field"))
     };
 
+    // `x86_deployment_claim` is kept as one Build-wide claim that each realized
+    // x86 profile admits independently via `X86DeploymentClaim::admit_for`, so a
+    // single Build can bind AArch64 and x86 targets together without conflict.
     let x86_deployment_claim = {
         let BuildTimeValue::Case { variant, payload } = field("x86_deployment_features")? else {
             return Err(
@@ -117,8 +111,8 @@ pub fn extract_build_settings(
         Err(_) => ElfInterpreterSelections::default(),
     };
 
-    // Testing is enabled unless authored otherwise; builds that predate the
-    // facet carry no `tests` row and keep that default.
+    // Testing defaults to enabled; builds predating the `tests` facet omit the
+    // field and keep that default.
     let tests_disabled = match field("tests") {
         Ok(BuildTimeValue::Struct { fields, .. }) => match fields
             .iter()

@@ -1,6 +1,4 @@
-// Package build handoffs carry native declarations, evaluated locators and their
-// Terminal evaluation custody. The receiving compilation rejoins each declaration
-// to its retained product source before using it.
+// Validates and admits dependency Build native bindings (`NativeBuildOutputs`), rejoining each retained declaration to its verified product source before materialization.
 
 use super::PackageBuildHandoff;
 use retained_product_selections::CapturedNativeDeclaration;
@@ -11,9 +9,9 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct NativeBuildOutputs {
-    pub declarations: Vec<CapturedNativeDeclaration>,
-    pub intents: Vec<CapturedNativeIntent>,
-    pub evaluation: Option<Arc<super::NativeBuildEvaluation>>,
+    pub declarations: Vec<CapturedNativeDeclaration>, // Checked Product-scope `State` declarations owned by the supplying package.
+    pub intents: Vec<CapturedNativeIntent>, // Each `intent.declaration` indexes `declarations`; non-empty requires `evaluation.is_some()`.
+    pub evaluation: Option<Arc<super::NativeBuildEvaluation>>, // Completed Terminal evaluation custody backing `intents`.
 }
 
 impl NativeBuildOutputs {

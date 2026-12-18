@@ -1,3 +1,7 @@
+// Integration tests verifying that entryless products keep empty layout roots,
+// claimed native bindings root layout only on their named target, and
+// `source_targets` deduplicates profiles in order.
+
 #[test]
 fn an_entryless_product_does_not_demand_every_library_layout() {
     let syntax = syntax_trees::SyntaxTrees::new(source_text::SourceId(0));

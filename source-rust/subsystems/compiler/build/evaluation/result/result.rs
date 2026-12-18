@@ -1,5 +1,22 @@
-//! The result of a checked Build activation, including the declaration requests it issued.
-//! Its published programs expose their contracts beside the observations of the execution.
+// We represent the completed outcome of a checked Build activation: its
+// normalized configuration, ordered preparation results, declaration requests,
+// constant observations, and any pending consent or diagnostic failure.
+//
+// `EvaluatedBuild` separates what a Build produced (configuration, staged
+// outputs, provider choices, dependency validation subjects) from what the
+// invocation cost (`source_completion_accounting` and `evaluation_usage`).
+// `same_product_and_observations` compares two independent executions by their
+// semantic outputs and observations, using `Arc::ptr_eq` as a fast path before
+// structural comparison so a source graph can share one Product across
+// equivalent registrations even when their session sponsors report different
+// resource peaks.
+
+// Provenance:
+// - Normalized settings, retained Terminal Psi custody, and source-free entry
+//   rejoining live in `configuration.rs`.
+// - Diagnostic refusals, source-completion accounting retention, and pending
+//   consent pauses live in `failure.rs`.
+
 #![forbid(unsafe_code)]
 
 #[doc(hidden)]
@@ -9,8 +26,8 @@ mod failure;
 pub use configuration::{BuildConfig, ComputedBuildConfig, ExecutedBuildEntry};
 pub use failure::CompileFailure;
 
-/// The frozen package occurrence an executed registration asks the driver to check.
-/// A preparation can select a library which its successor never forwards.
+// One frozen package occurrence that an executed registration asks the driver
+// to validate; a preparation can select a library its successor never forwards.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyValidationSubject {
     pub purpose: package_compilation::build_declarations::DependencyPurpose,
@@ -20,11 +37,10 @@ pub struct DependencyValidationSubject {
 
 #[derive(Clone)]
 pub struct EvaluatedBuild {
-    /// Completed, independently admitted preparations in execution order.
     pub preparations: Vec<(
         package_compilation::build_declarations::BuildEntryPath,
         std::sync::Arc<ComputedBuildConfig>,
-    )>,
+    )>, // Completed, independently admitted preparations in execution order.
     pub configuration: std::sync::Arc<ComputedBuildConfig>,
     pub restricted_build_requests: Vec<build_consent::RestrictedBuildRequest>,
     pub base_source_consumption_commitment:
@@ -33,13 +49,12 @@ pub struct EvaluatedBuild {
     pub interpreter_providers: package_compilation::InterpretedProviderSelections,
     pub subject_validation: BuildSubjectValidation,
     pub dependency_validation: Vec<DependencyValidationSubject>,
-    /// Costs of this Build context, not materialization evidence for Product.
-    pub source_completion_accounting: source_completion_accounting::SourceCompletionAccounting,
+    pub source_completion_accounting: source_completion_accounting::SourceCompletionAccounting, // Invocation work cost, never Product materialization evidence.
 }
 
 impl EvaluatedBuild {
-    /// A source graph can use one Product for two independently executed registrations
-    /// when their Build choices, staged outputs and accepted demands agree.
+    // Two independently executed registrations can share one Product when their
+    // Build choices, staged outputs, and accepted demands agree.
     pub fn same_product_and_observations(&self, other: &Self) -> bool {
         (std::sync::Arc::ptr_eq(&self.configuration, &other.configuration)
             || self

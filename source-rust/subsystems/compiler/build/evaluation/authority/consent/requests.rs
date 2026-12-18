@@ -1,4 +1,16 @@
-//! Restricted operations a Build asks its receiving host to authorize.
+// We define the portable consent vocabulary a Build presents to its receiving
+// host before executing restricted operations: confined program launches
+// (`RestrictedProgramLaunch`), fixed-peer UDP datagrams (`BuildNetworkPeer`),
+// and scoped or unscoped real-filesystem execution (`RestrictedBuildGrant`,
+// `RestrictedBuildBounds`). Every wire-persisted record re-validates its
+// invariants on `Record::read` (for instance, `BuildNetworkPeer::new` rejects
+// unspecified addresses, port 0, nonzero IPv6 flowinfo, and payloads above
+// 65,507 bytes) so forged wire bytes cannot widen an approval.
+//
+// Scope boundary: this crate describes what is being requested and serializes
+// portable approval keys; it does not prompt users, persist consent decisions,
+// or execute host operations.
+
 #![forbid(unsafe_code)]
 
 #[path = "../../../inputs/trees/trees.rs"]
@@ -58,8 +70,8 @@ impl RestrictedBuildOperation {
 /// cannot be redirected by the caller of the send operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuildNetworkPeer {
-    address: std::net::SocketAddr,
-    max_datagram_bytes: u16,
+    address: std::net::SocketAddr, // Nonzero port, non-unspecified IP, zero IPv6 flowinfo.
+    max_datagram_bytes: u16,       // Bounded by `MAX_DATAGRAM_BYTES` (65,507).
 }
 
 impl BuildNetworkPeer {
@@ -267,9 +279,9 @@ impl RestrictedBuildBounds {
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct RestrictedProgramLaunch {
     pub logical_path: String,
-    pub image_sha256: [u8; 32],
-    pub readable: Vec<Vec<u8>>,
-    pub writable: Vec<Vec<u8>>,
+    pub image_sha256: [u8; 32], // SHA-256 of the executable image pinned when the grant was created.
+    pub readable: Vec<Vec<u8>>, // Canonical relative input paths granted read-only.
+    pub writable: Vec<Vec<u8>>, // Canonical relative output paths granted for staging.
     pub timeout_ms: u64,
 }
 

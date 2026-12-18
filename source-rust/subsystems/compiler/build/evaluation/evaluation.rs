@@ -1,6 +1,29 @@
-//! Admit a checked Build invocation, run it in the interpreter with its granted
-//! services, and return its settings, requests and execution receipts.
-//! [`prepare_build_evaluation`] checks and binds the Build before its first host effect.
+// Admission, preparation, execution, and settlement for a single Build activation.
+//
+// `prepare_side_table_build_evaluation` and `prepare_build_stage_evaluation`
+// enforce a strict ordering before any authored `build.omg` code can run:
+// 1. Entry receiver validation and Invocation-scope checks confirm the compiled
+//    side-table artifact is a valid Build invocation. When a synthesized default
+//    `build` machine is used, we reject `artifact_only` applications and
+//    non-empty `required_outputs` up front because a default machine cannot
+//    stage outputs.
+// 2. Filesystem scope preparation (`prepare_filesystem_scope`), provider
+//    admission (`BuildProviderScope::admit_for_summary`), and program admission
+//    (`ProgramInstallation::admit`) validate authority and project any
+//    restricted host requests (`RestrictedBuildRequest`). If `restricted_grants`
+//    are absent or refuse any request, preparation halts with
+//    `CompileFailure::BuildConsentRequired` before execution begins.
+// 3. `PreparedBuildEvaluation` holds the admitted execution without borrowing
+//    the source map or compiler session, so the project Build driver can compile
+//    dependency packages while the activation is suspended and then rejoin the
+//    returned activation with the acquired source graph in `complete_with_sources`
+//    or `complete_successor`.
+//
+// Scope boundary: `run_prepared_side_table_build_evaluation` (used by
+// `evaluate_build_stage_via_side_tables` and `evaluate_side_table_build_invocation`)
+// handles self-contained Builds only; it refuses external Build providers and
+// host suspension requests (`Provide`, `Prepare`, `Query`), leaving
+// multi-package orchestration to the project Build driver.
 
 #[path = "activation/activation.rs"]
 mod activation;
@@ -57,13 +80,13 @@ use std::sync::Arc;
 
 pub struct PreparedBuildEvaluation {
     execution: PreparedBuildExecution,
-    restricted_build_requests: Vec<RestrictedBuildRequest>,
-    base_source_consumption_commitment: Option<PackageSourceConsumptionCommitment>,
+    restricted_build_requests: Vec<RestrictedBuildRequest>, // Projected filesystem, program, and UDP consent requests.
+    base_source_consumption_commitment: Option<PackageSourceConsumptionCommitment>, // `None` for initially unbound source Builds.
     constants: crate::build_evaluation_result::BuildConstants,
     interpreter_providers: source_compiler::InterpretedProviderSelections,
     source_completion_accounting:
         source_compiler::compile_time_invocations::SourceCompletionAccounting,
-    restricted_build_grants: Option<Box<dyn RestrictedBuildGrants>>,
+    restricted_build_grants: Option<Box<dyn RestrictedBuildGrants>>, // Held live until settlement drops them in `finish`.
     subject_validation: BuildSubjectValidation,
     declaration_usage: source_compiler::DeclarationUsageAdvisories,
 }
@@ -209,40 +232,6 @@ impl PreparedBuildEvaluation {
         })
     }
 }
-
-/*
-Admission-to-execution protocol for a single `Build` activation
-(`prepare_build_evaluation`, `PreparedBuildEvaluation`).
-
-`prepare_build_evaluation` enforces the strict ordering required before any
-authored `build.omg` code can run:
-1. Entry selection (`select_build_machine`) and package source-consumption
-   commitment derivation require no interpreter or host filesystem resources.
-   When a synthesized default `build` machine is used, we reject `artifact_only`
-   applications or non-empty `required_outputs` requests up front because a
-   default `build` machine cannot stage outputs.
-2. Semantic checking (`admission::checking::prepare_admitted_build`) validates the
-   `Build` machine and its helpers before any snapshot capture or host effects.
-   Package authority narrows what is allowed on top of that semantic floor;
-   standalone source never bypasses it. A complete root with no package owner
-   yet is also checked whole, before it runs, under a check-only owner
-   (`admission::checking::check_subject_before_execution`), and checked again
-   under its real owner once Build returns.
-3. Filesystem scope preparation (`prepare_filesystem_scope`) and program
-   admission (`admit_build_program`) project any restricted host requests
-   (`RestrictedBuildRequest`). If the caller supplied `restricted_grants`, each
-   request must be admitted before execution; otherwise any non-empty request
-   list halts immediately with `CompileFailure::BuildConsentRequired` before the
-   reviewed action can execute.
-4. The accepted invocation executes under its fresh admission and account.
-   The old result cache is deleted; no prior checked result substitutes
-   for this source owner, accepted module, or invocation authority.
-
-`PreparedBuildEvaluation` holds the admitted execution
-without borrowing the source map or compiler session, allowing the project Build driver
-to compile dependency packages while the activation is suspended and then rejoin
-its returned activation with the acquired source graph in `complete_with_sources`.
-*/
 
 #[cfg(test)]
 fn scratch_timings(timings: &CompileTimings) -> CompileTimings {

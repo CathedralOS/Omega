@@ -1,5 +1,6 @@
-//! A source already supplied by a dependency's Build has no file to read.
-//! The same path can be supplied separately to Build and Product.
+// Deduplicated `(PathBuf, DependencyScope)` import work queue for `source_imports`:
+// tracks which captured files still need reading so a dependency handoff can cancel
+// its own file read in one scope without affecting the other.
 
 use std::path::{Path, PathBuf};
 
@@ -13,8 +14,8 @@ enum ImportSource {
 
 #[derive(Debug, Default)]
 pub struct ImportQueue {
-    sources: Vec<((PathBuf, DependencyScope), ImportSource)>,
-    pending: Vec<(PathBuf, DependencyScope)>,
+    sources: Vec<((PathBuf, DependencyScope), ImportSource)>, // Sorted by `(path, scope)` so `find_slot` can fast-path ascending tails.
+    pending: Vec<(PathBuf, DependencyScope)>, // Insertion-ordered frontier; filtered against `sources` in `take_frontier` so `mark_loaded` cancels queued reads in place.
 }
 
 impl ImportQueue {

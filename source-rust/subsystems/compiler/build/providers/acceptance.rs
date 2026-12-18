@@ -1,4 +1,19 @@
 //! Host acceptance of an exact service declaration and its allowed terminal operations.
+
+// We record a receiving host's acceptance of one package-owned service
+// declaration (`AcceptedSemanticBinding`), splitting roles into two shapes:
+//   - Plan-bound roles (`ConsoleIo`, `ProcessExitExitProcessI32`) built via
+//     `new()`, which commit to a `selected_provider_plan_digest`.
+//   - Host-service roles (`FilesystemHostService`, `TimeHostService`) built via
+//     `new_service()`, which bind no provider plan digest.
+//
+// `with_terminal_authority_permissions` validates every permission row against
+// the binding's schema digest and role (for example, `ConsoleIo` may grant only
+// `ProcessInput` and `ProcessOutput`, never `ProcessTermination`), sorts and
+// deduplicates rows by requirement identity text, and re-interns those texts
+// into `terminal_authority_permission_identities` so the binding is
+// self-contained across `record_storage` serialization.
+
 mod permissions;
 pub use permissions::ServiceTerminalAuthorityPermission;
 use semantic_vocabulary::{
@@ -13,10 +28,10 @@ pub use service_roles::AcceptedSemanticBindingRole;
 pub struct AcceptedSemanticBinding {
     role: AcceptedSemanticBindingRole,
     package: PackageKeyIdentity,
-    declaration_path: String,
+    declaration_path: String, // Non-empty, no control characters.
     normalized_schema_digest: ServiceSchemaDigest,
-    selected_provider_plan_digest: Option<ProviderPlanDigest>,
-    terminal_authority_permissions: Vec<ServiceTerminalAuthorityPermission>,
+    selected_provider_plan_digest: Option<ProviderPlanDigest>, // `Some` iff role is `ConsoleIo` or `ProcessExitExitProcessI32`.
+    terminal_authority_permissions: Vec<ServiceTerminalAuthorityPermission>, // Strictly sorted by requirement identity text; no duplicates.
     terminal_authority_permission_identities: terminal_psi::TerminalIdentityTable, // Identity table the permission rows' `requirement_identity` indices resolve against.
 }
 

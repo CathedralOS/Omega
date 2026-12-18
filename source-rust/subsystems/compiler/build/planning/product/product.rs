@@ -1,4 +1,18 @@
-//! Form compiler inputs from the capture, Build return, and package graph of one opened Product.
+// Assembles compiler inputs (`ProductStage`) from an opened `PlannedProduct`'s source
+// capture, Build evaluation, and package graph, then publishes target-partitioned source
+// judgments (`PublishedProduct` / `PublishedDeployment`).
+//
+// `publish_with_typing` partitions deployments by `(address_model bits, cpu_feature_policies)`
+// so targets with identical lowering inputs share one source judgment. Each partition tries
+// the zero-`TypedTrees` side-table pipeline first when no retained legacy typing is supplied,
+// falling back to `publish_product_source_with_retained_typing` if `side_table_product_ready`
+// reports pending layout preparation, cross-package unsafe services, or missing entry contracts.
+// `ComponentSuppliers` compiles independent dependency suppliers on demand under the root's
+// optimization selections (including rollback) and capped by the root's proof-work budget.
+
+// This module owns compiler input assembly, source/Psi publication, and supplier handoff
+// for one Product. Target-level checking lives in `checked.rs`, and read-only outgoing
+// boundary-operation queries live in `outgoing_operations.rs`.
 
 mod checked;
 mod outgoing_operations;
@@ -33,27 +47,27 @@ use target::TargetProfile;
 /// The receiving declarations and deployment choices for one completed project Build.
 pub struct ProductStage<'a> {
     pub(super) product: &'a PlannedProduct,
-    optimizations: OptimizationSelections,
-    targets: Vec<SourceTarget>,
+    optimizations: OptimizationSelections, // Effective selections; may be narrowed by `apply_rollback`.
+    targets: Vec<SourceTarget>, // Union of requested deployments plus targets referenced by entries, selections, or native bindings/exports.
     entries: Cow<'a, [ProductEntryBinding]>,
-    deployments: Vec<&'static str>,
+    deployments: Vec<&'static str>, // Canonical target names requested for this stage.
     build_host: ProductTarget,
     scope: Option<Arc<PackageDeclarationScope>>,
     build_scope: Option<PackageDeclarationScope>,
     defaults: Vec<RetainedProviderSelection>,
     native: Vec<PackageNativeBindings<'a>>,
-    proof_index_expansion_terms: u64,
+    proof_index_expansion_terms: u64, // Upper bound inherited (never raised) by independent dependency suppliers.
     automatic_discharge: source_compiler::AutomaticDischargeMode,
 }
 
 /// Shared source publication and the Build that supplied its target rows.
 pub struct PublishedProduct<'a> {
     stage: ProductStage<'a>,
-    publications: Vec<PolicyPublication>,
+    publications: Vec<PolicyPublication>, // One entry per `(address_model, cpu_feature_policies)` partition.
 }
 
 struct PolicyPublication {
-    targets: Vec<&'static str>,
+    targets: Vec<&'static str>, // Deployment names served by `source`.
     source: PolicyPublicationSource,
 }
 
@@ -99,7 +113,7 @@ fn published_target(
 
 /// The source-issued provider demand for one target, kept with its originating Build.
 pub struct PublishedDeployment<'a> {
-    stage: Arc<ProductStage<'a>>,
+    stage: Arc<ProductStage<'a>>, // Shared across deployments issued from one `PublishedProduct::into_deployments`.
     profile: TargetProfile,
     publication: Result<DeploymentPublication, Vec<Diagnostic>>,
 }
@@ -983,6 +997,7 @@ impl compiler::ComponentSuppliers for ProductStage<'_> {
     }
 }
 
+// Requires `suppliers` to be sorted ascending by `PackageKeyIdentity`.
 fn lookup_supplier_index<T>(
     suppliers: &[(semantic_vocabulary::PackageKeyIdentity, T)],
     package: semantic_vocabulary::PackageKeyIdentity,

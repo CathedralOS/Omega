@@ -1,4 +1,4 @@
-//! Interpret the product in the plan lent to the currently executing Build.
+// Extracts `BuildPlan.product`, `package_root`, and `directories` from the Build receiver and enforces artifact-only rules.
 use super::HostBuildMachine;
 use build_model::values::BuildTimeValue;
 use package_compilation::build_declarations::{
@@ -10,8 +10,8 @@ use terminal_interpreter::{TerminalInstance, TerminalObservationRoot};
 use crate::build_execution::host::requests::IssuedBuildRequest;
 
 pub(super) enum Destination {
-    Project(BuildDeclaration),
-    Successor(BuildEntryPath),
+    Project(BuildDeclaration), // Terminal project role (package, application, shared library, or workspace).
+    Successor(BuildEntryPath), // InterpretedBuild handoff to a successor Build entry.
 }
 
 impl Destination {

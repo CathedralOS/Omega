@@ -1,5 +1,4 @@
-//! An unused generic import has an authored requirement and a completed Build
-//! evaluation. Only a concrete application can supply a physical calling plan.
+// Projects an unused generic foreign import and its completed Build evaluation into a native binding policy record without a physical calling plan.
 use super::{PolicySource, ServiceSchema, unavailable};
 use build_providers::plans::EvaluatedForeignImport;
 use diagnostics::Diagnostic;
@@ -109,6 +108,7 @@ fn selected_calling_policy(
                 .ok_or_else(|| {
                     unavailable("the generic import's checked calling policy declaration")
                 })?;
+            // A declaring application can have at most one calling policy; a second match fails closed.
             if policy.replace(input.nominal(*symbol)?).is_some() {
                 return Err(unavailable("one calling policy for the generic import"));
             }

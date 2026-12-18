@@ -1,11 +1,13 @@
-//! A process re-enters this test executable as the stock namespace supervisor.
-//! Both the approved program bytes and the scratch filesystem are real.
+// End-to-end integration tests for `build_program_launch`, re-entering this
+// binary as the Linux namespace supervisor with real guest executables and
+// scratch filesystems.
 
 const TEST_NAME: &str = "confined";
 
-/// Handle standard `libtest` / `cargo-nextest` listing and filtering arguments
-/// for this `harness = false` integration test so test discovery never triggers
-/// host confinement setup.
+// This test runs with `harness = false` so `main` can intercept
+// `run_worker_if_requested` before `libtest` spawns threads (which would block
+// Linux namespace unshare). We parse standard `libtest`/`cargo-nextest` flags
+// here so test listing and filtering never trigger host confinement setup.
 fn should_run_confined_test() -> bool {
     let mut list_only = false;
     let mut ignored_only = false;

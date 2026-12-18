@@ -1,4 +1,24 @@
 //! Plan, execute, observe, and compare each Build-registered test as a separately published Product.
+
+// We discover Build-registered test groups from the evaluated Build's
+// `TestGroupRegistration` events, match concrete zero-parameter Product machines
+// against each group's `Trait::method` requirement, and compile them into a
+// `RegisteredTestPlan`. Non-Wasm tests that share a `CohortKey` (profile,
+// execution mode, inputs, expectations, engines, providers) are batched into one
+// shared cohort Product so we pay source-to-Psi and native compilation once per
+// cohort; Wasm tests and singleton groups compile individually. During
+// `execute()`, each cohort warms a single `prepared_host` and `cohort_session`
+// and dispatches its tests across up to `min(worker_budget, 16)` threads while
+// giving every test a fresh Psi work meter (`TEST_PSI_WORK_ALLOWANCE` unless
+// overridden). Diagnostics are indexed by `roster_index` so output order stays
+// deterministic regardless of worker completion order.
+//
+// We intentionally do not interpret application entry points or compare non-test
+// binaries here; standalone interpretation belongs to `omega run` and host
+// publishing belongs to `planning::product`. Every registered test is sealed and
+// observed through the same `result::assess` verdict regardless of whether it
+// ran in a cohort or solo.
+
 mod native;
 mod observation;
 #[path = "plan/plan.rs"]
@@ -87,12 +107,12 @@ pub enum TestExecution {
 /// The invocation plan owns the exact compiled products it announced.
 #[derive(Default)]
 pub struct RegisteredTestPlan {
-    psi_work_budget: Option<std::num::NonZeroU64>,
+    psi_work_budget: Option<std::num::NonZeroU64>, // Per-test step cap; `None` falls back to `TEST_PSI_WORK_ALLOWANCE`.
     target_name: String,
-    tests: Vec<plan::PlannedTest>,
+    tests: Vec<plan::PlannedTest>, // Sorted by `roster_index` so `rows()` and `execute()` agree on order.
     notes: Vec<String>,
     stats: StageTimingStats,
-    typing_checkpoint: Option<source_compiler::RetainedProductTyping>,
+    typing_checkpoint: Option<source_compiler::RetainedProductTyping>, // Released before `execute()` starts so compilation memory is not held during test runs.
 }
 
 impl ProductStage<'_> {

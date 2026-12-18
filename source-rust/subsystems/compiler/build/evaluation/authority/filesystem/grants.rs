@@ -1,4 +1,4 @@
-//! Grant roots, logical handles and target metadata layouts for Build operation evidence.
+// Defines filesystem grant roots, logical handle identities, canonical relative-path checks, and host `stat` metadata layouts.
 
 use crate::filesystem_authority::{
     CanonicalFilesystemMetadataIndex, FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT,
@@ -68,7 +68,7 @@ filesystem_record!(
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FilesystemGrantRootIdentity(u32);
+pub struct FilesystemGrantRootIdentity(u32); // Nonzero; `new(0)` returns `None`.
 
 pub fn filesystem_root_relative_path_is_canonical(relative: &[u8], allow_empty: bool) -> bool {
     if relative.len() > FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT {
@@ -154,7 +154,7 @@ pub struct FsGrants {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
-pub struct FilesystemLogicalHandleIdentity(u64);
+pub struct FilesystemLogicalHandleIdentity(u64); // Nonzero; `new(0)` returns `None`.
 
 impl FilesystemLogicalHandleIdentity {
     #[doc(hidden)]
@@ -271,8 +271,8 @@ filesystem_record!(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilesystemMetadataLayout {
-    pub(crate) record_size: usize,
-    pub(crate) fields: Vec<FilesystemMetadataFieldLayout>,
+    pub(crate) record_size: usize, // Total byte size of the host metadata buffer.
+    pub(crate) fields: Vec<FilesystemMetadataFieldLayout>, // All 14 `FilesystemMetadataField::ALL` entries, sorted and non-overlapping.
 }
 
 impl FilesystemMetadataLayout {
@@ -342,6 +342,8 @@ impl FilesystemMetadataLayout {
         self.record_size
     }
 
+    // @Volatile: field byte offsets, stored widths, and record sizes must stay
+    // in sync with each host OS/arch's native `stat` buffer layout.
     pub(crate) fn host() -> Self {
         let fields: [(FilesystemMetadataField, usize, u16); 14] =
             if cfg!(all(target_os = "linux", target_arch = "x86_64")) {

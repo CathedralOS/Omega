@@ -1,17 +1,18 @@
-//! Initial entry selection, immutable arguments, source and output grants for one Build activation.
+// Initial entry selection, immutable arguments, directory mappings, and
+// source/output capture grants for one Build activation.
 
 use crate::BuildSourceCaptureRequest;
 use diagnostics::Diagnostic;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildSnapshotRequest {
-    profile_name: Option<String>,
-    arguments: std::sync::Arc<[String]>,
-    directories: super::BuildDirectoryMappings,
-    delegated_filesystem: Option<super::DelegatedFilesystem>,
-    required_outputs: Vec<Vec<u8>>,
-    product_source_directory: Option<Vec<u8>>,
-    capture: BuildSnapshotCapture,
+    profile_name: Option<String>, // Root entry override; never inherited by child activations.
+    arguments: std::sync::Arc<[String]>, // Invocation arguments; never inherited by child activations.
+    directories: super::BuildDirectoryMappings, // Extra live or successor directories scoped to this activation.
+    delegated_filesystem: Option<super::DelegatedFilesystem>, // Optional parent-delegated filesystem authority.
+    required_outputs: Vec<Vec<u8>>, // Package-relative paths declared as required outputs before evaluation.
+    product_source_directory: Option<Vec<u8>>, // Canonical staging-relative directory promoted as a Product source overlay; empty selects staging root.
+    capture: BuildSnapshotCapture, // Governs which source files are admitted into the Build's read view.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

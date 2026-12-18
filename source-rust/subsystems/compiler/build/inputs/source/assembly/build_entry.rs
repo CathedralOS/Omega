@@ -1,12 +1,9 @@
-// `BuildSourceSelection` and `<build-prelude>` source identity.
-//
-// Only source assembly can mint an `Authored` or `CompilerDefault` `BuildSourceSelection`,
-// and consumers track that choice across source rejoins via `rejoined(source_id)`.
+// Mints and rejoins `BuildSourceSelection` tokens distinguishing authored Build entries from the compiler-default Build source.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub struct BuildSourceSelection {
-    entry: source_text::SourceSpan,
-    kind: BuildSourceKind,
+    entry: source_text::SourceSpan, // Exact free `build` / profile declaration span in its current `SourceMap`.
+    kind: BuildSourceKind, // Mint-only tag separating authored Build files from core's default Build.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]

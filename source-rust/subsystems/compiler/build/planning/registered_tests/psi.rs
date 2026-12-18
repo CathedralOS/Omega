@@ -1,4 +1,4 @@
-//! Execute a registered test product in the Psi interpreter.
+// Prepares and executes registered test products (standalone or shared-cohort) in the Psi interpreter with bounded streams and private filesystem adapters.
 use super::observation::{
     EngineError, EngineRun, FileObservation, PsiTermination, TestObservation, TestTermination,
 };
@@ -15,14 +15,14 @@ use terminal_runtime::{
 };
 
 pub(super) enum PsiArtifactSource {
-    Owned(Result<Option<SpilledPsiProgram>, EngineError>),
-    OwnedLoaded(Result<Option<LoadedPsiProgram>, EngineError>),
+    Owned(Result<Option<SpilledPsiProgram>, EngineError>), // Spilled to disk to bound RSS across many single tests.
+    OwnedLoaded(Result<Option<LoadedPsiProgram>, EngineError>), // Kept in memory (first test or direct portable Psi).
     Shared {
-        spilled: Arc<SpilledPsiProgram>,
+        spilled: Arc<SpilledPsiProgram>, // Shared across a cohort; reloaded once per cohort or per entry.
         entry: semantic_vocabulary::MachineId,
     },
     SharedLoaded {
-        loaded: Arc<Result<LoadedPsiProgram, String>>,
+        loaded: Arc<Result<LoadedPsiProgram, String>>, // Shared in-memory cohort artifact.
         entry: semantic_vocabulary::MachineId,
     },
 }
@@ -31,7 +31,7 @@ pub(super) struct PreparedPsiTest {
     source: PsiArtifactSource,
     layouts: Arc<
         Result<Option<terminal_runtime::retained_image::PreparedNativeImageLayouts>, EngineError>,
-    >,
+    >, // Shared across cohort entries when native image layouts were prepared.
 }
 
 pub(super) fn prepare_direct_loaded(loaded: LoadedPsiProgram) -> PreparedPsiTest {
@@ -208,9 +208,9 @@ fn map_runtime_error(error: TerminalRuntimeError) -> EngineError {
 
 #[derive(Clone, Copy)]
 pub(super) struct TestInterpreter<'run, 'host, 'program> {
-    pub shared_loaded: Option<&'run Result<LoadedPsiProgram, String>>,
+    pub shared_loaded: Option<&'run Result<LoadedPsiProgram, String>>, // Preloaded cohort program reused across entries.
     pub cohort_session:
-        Option<&'run terminal_runtime::retained_image::PreparedCohortSession<'host, 'program>>,
+        Option<&'run terminal_runtime::retained_image::PreparedCohortSession<'host, 'program>>, // Reusable cohort host session when running multiple entries.
     pub work_budget: u64,
 }
 
@@ -451,6 +451,8 @@ fn prepare_filesystem(
     if !inputs.private_filesystem {
         return Ok((TerminalFilesystemDelegation::StandardStreamsOnly, None));
     }
+    // Unix and Wasm targets use the in-memory virtual private filesystem; Windows hosts
+    // back the private root with a seeded temporary directory mapped at `/`.
     if matches!(
         profile,
         TargetProfile::LinuxX64
@@ -692,6 +694,8 @@ fn collect_windows_private_files(
             .map_err(|error| {
                 EngineError::Incomplete(format!("cannot observe declared files: {error}"))
             })?;
+        // Read up to `remaining + 1` bytes so a file that grew past `metadata.len()`
+        // after the metadata check is still caught by `checked_sub` below.
         file.take((remaining as u64).saturating_add(1))
             .read_to_end(&mut bytes)
             .map_err(|error| {

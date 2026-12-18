@@ -1,5 +1,4 @@
-//! The request ledger of an actually executed Build activation. Source joins
-//! retain that activation's declaration and demanded-source authority.
+// Exposes a mutable view over `ReturnedBuild`'s request and demanded-source ledger for coordinator source-join settlement.
 
 use super::{BuildDependencySelection, ReturnedBuild};
 use package_compilation::PackageCompilationInputs;

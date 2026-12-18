@@ -1,20 +1,20 @@
-/*
-Build binding effects and provider readiness over ordinary Terminal imports.
-
-Source production supplies designated-operand custody beside the artifact. We
-share one `TerminalBuildBindingHost` across its prepare and commit import
-adapters within a single activation, never across builds. The interpreter owns
-each adapter while we retain the shared state behind an explicit mutex and take
-the completed selections after the sole activation returns.
-
-An activation authenticates its original compiler-issued receiver during
-preparation and mints a private activation ticket; commit consumes that exact
-ticket. Decoding the selected value differs between root entries, declarations,
-provider readiness pauses, and enum exclusions, whereas ticket authentication,
-retirement, and publication remain uniform. Neither an arbitrary integer nor a
-matching debug name grants selection authority, and committed records remain
-inert until the product owner resolves and admits them.
-*/
+// Build binding effects, test-group registrations, product queries, and
+// provider readiness over ordinary Terminal imports.
+//
+// Source production supplies designated-operand custody beside the artifact. We
+// share one `TerminalBuildBindingHost` across its prepare and commit import
+// adapters within a single activation, never across builds. The interpreter owns
+// each adapter while we retain the shared state behind `Mutex<BindingState>` and
+// take the completed selections after the sole activation returns.
+//
+// Every binding selection is two-phase: preparation authenticates the original
+// compiler-issued Build receiver (or its `tests` facet) and pushes the
+// source-issued request into `state.pending`, returning its slot index as a
+// private activation ticket. Commit validates and retires that exact slot
+// (`state.pending[ticket] = None`), so tickets cannot be replayed or forged.
+// Neither an arbitrary integer nor a matching debug name grants selection
+// authority, and committed records remain inert until the product owner resolves
+// and admits them.
 
 use crate::build_execution::host::requests::build_facet;
 use semantic_vocabulary::source_selections::CompositionMode;
@@ -65,13 +65,13 @@ enum ActivationSelection {
 
 #[derive(Default)]
 struct BindingState {
-    pending: Vec<Option<source_compiler::publication::TerminalBuildSelectionRequest>>,
+    pending: Vec<Option<source_compiler::publication::TerminalBuildSelectionRequest>>, // Ticket slots; `Some` while prepared, set to `None` when committed.
     executed: Vec<ActivationSelection>,
     native_storage: Vec<build_model::accounting::EvaluationStorageLease>,
-    awaiting_provider: Option<usize>,
+    awaiting_provider: Option<usize>, // Ticket index parked in `poll_effect_readiness` awaiting provider install.
     installed_providers: Vec<InstalledBuildProvider>,
-    query: Option<product_queries::PendingQuery>,
-    descriptions: Vec<product_queries::IssuedDescription>,
+    query: Option<product_queries::PendingQuery>, // At most one suspended `Build.declarations` query at a time.
+    descriptions: Vec<product_queries::IssuedDescription>, // Indexed by `descending_host_marker_position(opaque_identity)`.
 }
 
 struct InstalledBuildProvider {
@@ -741,7 +741,7 @@ impl TerminalBuildBindingAdapter {
                         let mode = match (tail, provider_option, group) {
                             ([], Some(ProviderSelectionOption::Mode(mode)), None) => mode,
                             ([], None, Some(_)) => CompositionMode::Fused,
-                            // Earlier Build publications passed the checked enum as a boolean.
+                            // @Cleanup: earlier Build publications passed the checked enum as a boolean.
                             ([TerminalScalarValue::Boolean(true)], None, None) => {
                                 CompositionMode::Independent
                             }

@@ -1,4 +1,5 @@
-//! Dependency Build entries belong to the acquisition that actually entered them.
+// Tracks the entered Build declaration files and content commitments belonging
+// to a package's captured source acquisition.
 use build_consent::source_acquisition::capture::CapturedSourceTree;
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use source_admission::{RetainedDeclaration, SourceOrigin};
@@ -53,6 +54,8 @@ impl PackageBuildEntries {
         let mut files: Vec<(String, ([u8; 32], Span))> = Vec::new();
         for declaration in declarations {
             let source = declaration.source();
+            // The compiler's synthetic default Build entry lives in toolchain
+            // virtual space, not in the package's captured source tree.
             if source.origin == SourceOrigin::Toolchain
                 && source.path == Path::new(source_admission::source_identity::DEFAULT_BUILD_PATH)
             {
@@ -127,6 +130,8 @@ impl PackageBuildEntries {
 
     pub(super) fn contains(&self, path: &Path) -> bool {
         path.to_str().is_some_and(|name| {
+            // Stored keys always use `/` separators, so normalize native
+            // separators on Windows before binary-searching.
             if std::path::MAIN_SEPARATOR == '/' {
                 super::lookup_sorted_by(&self.files, |(existing, _)| existing.as_str().cmp(name))
                     .is_some()

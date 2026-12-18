@@ -1,4 +1,6 @@
-//! Authenticate PackageBinding values against the immutable inputs of one Build.
+// Support module for `host::requests` that mints and authenticates
+// `PackageBinding` handles against an activation's immutable incoming libraries.
+
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use package_compilation::source_imports::SuppliedBuildLibrary;
 use semantic_vocabulary::StructuralTypeId;
@@ -8,8 +10,8 @@ use terminal_interpreter::{TerminalEffectRejection, TerminalStructuralValue};
 /// Selects this exact admitted library, including its frozen source and Product dependencies.
 #[derive(Clone)]
 pub struct FrozenBuildBinding {
-    libraries: Arc<[SuppliedBuildLibrary]>,
-    ordinal: usize,
+    libraries: Arc<[SuppliedBuildLibrary]>, // Shared immutable incoming library list for the activation.
+    ordinal: usize,                         // Index into `libraries`.
 }
 
 impl FrozenBuildBinding {
@@ -22,6 +24,8 @@ impl FrozenBuildBinding {
     }
 }
 
+// Two bindings are equal only if they refer to the same slot in the exact same
+// frozen incoming library slice (pointer equality on `Arc`).
 impl PartialEq for FrozenBuildBinding {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.libraries, &other.libraries) && self.ordinal == other.ordinal

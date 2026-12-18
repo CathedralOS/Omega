@@ -1,5 +1,4 @@
-// Reserved toolchain mount recognition and exact captured-path normalization.
-// Authored imports select logical names; no filename-prefix lookup lives here.
+// Resolves the bundled `{omega}`, `core`, and `build` toolchain library roots from `toolchain_library`.
 
 use diagnostics::Diagnostic;
 use std::path::PathBuf;

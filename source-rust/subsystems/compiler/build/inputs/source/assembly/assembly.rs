@@ -1,4 +1,23 @@
-//! Assemble the captured source forest for the selected Build and its deferred Product.
+// We assemble the captured source forest for a Build stage and its deferred
+// Product continuation (`ImmutableSourceParseCheckpoint` -> `AssembledSyntax`
+// and `DeferredProductSources`). Starting from a frozen `SourceStorage` prefix,
+// we fork a shared checkpoint for the deferred Product, admit generated files,
+// resolve target-specific package imports and provider source seeds, seed core
+// vocabulary and float operations on demand, and append the Build prelude before
+// sealing anonymous ownership and sharing parsed syntax pages.
+
+// We stop at a closed, parsed `ParsedStageSources` (`SourceMap`, shared-page
+// `SourceSyntax`, and `SourceScopedTopLevelBinding`s) plus `BuildStageSource`
+// / `BuildScopeStageInputs` projections. Type checking, Build execution, and
+// native lowering belong to `source_compiler` and downstream stages.
+
+// Submodules: `build_entry.rs` mints `BuildSourceSelection`; `checkpoint.rs`
+// prepares and rejoins `ImmutableSourceParseCheckpoint` and
+// `DeferredProductSources`; `generated.rs` admits dependency-generated files;
+// `imports.rs` drives frontier loading and cached parsing; `scoped_sources.rs`
+// reselects captures for Product queries and supplied Build libraries;
+// `toolchain.rs` seeds default Build, Build prelude, and core vocabulary;
+// `tests.rs` verifies cohort isolation and ownership invariants.
 
 mod build_entry;
 mod checkpoint;
@@ -30,10 +49,10 @@ use toolchain::{append_build_prelude, seed_core_vocabulary, sources_mention_floa
 /// captured library here. A package supplied by the caller can never seed it.
 #[derive(Default)]
 pub struct ProjectCore {
-    capture: Option<crate::CapturedLocalSource>,
-    pub(crate) snapshot_identity: CoreSnapshotIdentity,
-    pub(crate) build_library_capture: SharedInstalledCapture,
-    pub(crate) logical_inventories: SharedLogicalInventories,
+    capture: Option<crate::CapturedLocalSource>, // Lazily captured bundled core tree, shared across one project walk.
+    pub(crate) snapshot_identity: CoreSnapshotIdentity, // Memoized content digest of `capture`.
+    pub(crate) build_library_capture: SharedInstalledCapture, // Memoized capture of the installed Build library.
+    pub(crate) logical_inventories: SharedLogicalInventories, // Shared parsed inventories per captured package root.
 }
 
 pub(crate) type CoreSnapshotIdentity = Arc<std::sync::OnceLock<Result<[u8; 32], String>>>;
@@ -84,9 +103,9 @@ impl ProjectCore {
 /// The root capture, selected Build libraries and source map used to check this Build.
 #[derive(Clone)]
 pub struct BuildStageAcquisition {
-    capture: crate::CapturedLocalSource,
-    supplied_libraries: Arc<[crate::source_imports::SuppliedBuildLibrary]>,
-    sources: Arc<source_compiler::representations::source_inputs::SourceMap>,
+    capture: crate::CapturedLocalSource, // Root capture this acquisition belongs to.
+    supplied_libraries: Arc<[crate::source_imports::SuppliedBuildLibrary]>, // Caller-supplied Build libraries bound to this capture.
+    sources: Arc<source_compiler::representations::source_inputs::SourceMap>, // Exact `SourceMap` identity (`Arc::ptr_eq`) that selected these libraries.
 }
 
 impl BuildStageAcquisition {
@@ -306,12 +325,12 @@ impl BuildScopeStageInputs {
 
 #[derive(record_storage::Record)]
 pub struct ImmutableSourceParseCheckpoint {
-    root_path: PathBuf,
-    source_storage: Arc<SourceStorage>,
-    build_source: Option<BuildSourceSelection>,
-    package_imports: Arc<[PendingPackageImport]>,
-    package_source_inputs: Option<Arc<crate::PackageCompilationSourceInputs>>,
-    product_roots: Option<Arc<[PathBuf]>>,
+    root_path: PathBuf, // Entry path used to validate child package inputs.
+    source_storage: Arc<SourceStorage>, // Frozen captured prefix shared via `Arc` across target forks.
+    build_source: Option<BuildSourceSelection>, // Authored or compiler-default Build entry selected at prepare time.
+    package_imports: Arc<[PendingPackageImport]>, // Cross-package imports deferred until target-specific `PackageCompilationInputs` arrive.
+    package_source_inputs: Option<Arc<crate::PackageCompilationSourceInputs>>, // Must match child `PackageCompilationInputs::source_inputs()` on `assemble`.
+    product_roots: Option<Arc<[PathBuf]>>, // `Some` before Product assembly; taken once when `DeferredProductSources::assemble` runs.
 }
 
 #[derive(record_storage::Record)]

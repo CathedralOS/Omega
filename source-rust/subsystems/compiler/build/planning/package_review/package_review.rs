@@ -1,4 +1,20 @@
-//! Collect the package findings established by one complete Product judgment and its selected target.
+// Package policy review collects the complete, fail-closed policy baseline for one
+// checked Product on a selected target deployment. Starting from `ProductStage::review_policy`,
+// we run (or reuse) side-table source checking and provider review, verify that provider
+// selections match the exact published Psi program fingerprint and target profile, seal
+// `CheckedSourceCustody` to that fingerprint, and project the accepted declarations and
+// checked bodies into `CheckedPackagePolicy`.
+//
+// Candidate reviews run in two passes (discovery, then bound). To avoid redoing full
+// source checking when semantic bindings arrive, `RetainedPackageSourceReview` carries the
+// checked source and provider review between passes and re-runs only provider review if
+// the provider inputs changed while source inputs and the `Arc<SourceMap>` stayed identical.
+
+// Package review reads only accepted source declarations and published Terminal Psi via
+// side tables — never legacy `TypedTrees`. It does not re-check source semantics or run
+// Build; any declaration, contract, or effect inventory that cannot be retained cleanly
+// fails closed with `BuildRefusalKind::PackageReviewInvalid`.
+
 mod authority_review;
 mod callables;
 mod contracts;
@@ -34,14 +50,14 @@ use target::TargetProfile;
 
 #[non_exhaustive]
 pub struct CheckedPackagePolicy {
-    pub sources: CheckedSourceCustody,
+    pub sources: CheckedSourceCustody, // Sealed to the published Psi program fingerprint.
     pub source_completion_accounting:
         source_compiler::compile_time_invocations::SourceCompletionAccounting,
     pub selected_build_machine_identity: String,
     pub preparations: Vec<ReviewedPreparation>,
     pub unsafe_authority: ReviewedUnsafeAuthority,
     pub native_execution: ReviewedNativeExecution,
-    pub restricted_build_requests: Vec<RestrictedBuildRequest>,
+    pub restricted_build_requests: Vec<RestrictedBuildRequest>, // Normalized to the reviewed deployment target.
     pub policy: PackagePolicyBaseline,
     pub semantic_binding_candidates: Vec<SemanticBindingReviewCandidate>,
     pub component_description: Option<IndependentComponentDescription>,
@@ -78,8 +94,8 @@ impl crate::PlannedProduct {
 pub struct RetainedPackageSourceReview {
     checked: compiler::SideTableCheckedPackageSource,
     providers: compiler::ReviewedPackageProviders,
-    target: TargetProfile,
-    inputs: package_compilation::PackageCompilationInputs,
+    target: TargetProfile, // Must match the second pass's profile or we fail closed.
+    inputs: package_compilation::PackageCompilationInputs, // Used to detect whether source or provider inputs changed.
 }
 
 impl crate::ProductStage<'_> {
@@ -120,6 +136,8 @@ impl crate::ProductStage<'_> {
         let files = &product.source().parsed.files;
         let (checked, providers) = match retained {
             Some(previous) => {
+                // Pointer equality on the `Arc<SourceMap>` guarantees the second pass
+                // sees the exact same admitted source table, not just an equivalent graph.
                 if previous.target != profile
                     || !previous.inputs.same_source_review_inputs(inputs)
                     || !previous
@@ -262,7 +280,7 @@ pub(super) fn entry_contract_services_from_entries<'a>(
 /// source-free metadata without legacy `TypedTrees`.
 pub struct SourceFreePackageReviewInputs<'a> {
     pub summary: &'a source_compiler::publication::AcceptedTerminalSummary,
-    pub owner_token: [u8; 32],
+    pub owner_token: [u8; 32], // Program fingerprint that must match `sources`'s custody seal.
     pub sources: &'a CheckedSourceCustody,
     pub service_declarations: &'a [SourceFreeServiceDeclaration],
     pub targets: &'a [source_compiler::compile_product::source_targets::SourceTarget],
@@ -287,7 +305,7 @@ pub struct SourceFreePackageReviewReport {
     pub load_services: Vec<semantic_vocabulary::ServiceId>,
     pub foreign_services: Vec<semantic_vocabulary::ServiceId>,
     pub entry_contract_services: Vec<semantic_vocabulary::ServiceId>,
-    pub accounted_services: Vec<semantic_vocabulary::ServiceId>,
+    pub accounted_services: Vec<semantic_vocabulary::ServiceId>, // Sorted, deduplicated union of unsafe, load, foreign, and entry-contract services.
     pub selected_build_machine_identity: Option<String>,
 }
 

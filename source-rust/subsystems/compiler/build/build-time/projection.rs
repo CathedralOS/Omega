@@ -1,4 +1,4 @@
-//! Project Build values into an interpreter entry and read its declared result.
+// Projects `BuildTimeValue` arguments into interpreter boundary storage and reads typed results back.
 use build_model::values::BuildTimeValue;
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment as Path, ClosedScalarType, IntegerValue, ScalarType,
@@ -162,6 +162,8 @@ fn write_structural(
     }
 }
 
+// Below this field count, a linear scan over `supplied` avoids allocating and
+// sorting a name-index vector on every small record projection.
 const SORTED_FIELD_LOOKUP_THRESHOLD: usize = 4;
 
 fn find_unique_supplied_field<'value>(
@@ -293,6 +295,9 @@ fn scalar_value(
             ClosedScalarType::Integer(integer),
             BuildTimeValue::Int(value),
         ) if integer.bits() <= 64 => {
+            // Build integers carry full 64-bit unsigned bit patterns inside an `i64`
+            // (see `integer_value` on the read side), so unsigned types reinterpret
+            // the bits via `as u64` before checking the declared integer range.
             let value = if integer.sign() == semantic_vocabulary::IntegerSign::Signed {
                 IntegerValue::Signed(i128::from(*value))
             } else {
@@ -503,8 +508,10 @@ fn write_scalar(
     Ok(())
 }
 
-// Invocation arguments are minted at position + 1. Other callers may supply
-// sparse identities with several distinct structural types per identity.
+// Invocation arguments are minted at `position + 1` in `invocations.rs`,
+// giving O(1) direct indexing. Other callers may supply sparse identities with
+// several distinct structural types per identity, which we require in strict
+// `(opaque_identity, structural_type)` order for binary search.
 enum OpaqueInputs<'a> {
     Invocation {
         arguments: &'a [TerminalStructuralValue],

@@ -1,5 +1,5 @@
-// `OptimizationRollback` constructors (`new`, `from_exact_names`) and input
-// validation errors (`OptimizationRollbackInputError`).
+// Provides `OptimizationRollback` constructors, phase-scope validation
+// (`RollbackScope`), and input errors (`OptimizationRollbackInputError`).
 
 use crate::optimization_requests::{Optimization, OptimizationSelections};
 
@@ -63,6 +63,7 @@ impl OptimizationRollback {
 
     /// Request rollback of every optimization in the closed catalog (`--no-opt`).
     pub fn disable_all() -> Self {
+        // Cache the canonical full-catalog selection once; `--no-opt` always disables the same fixed set.
         static ALL: std::sync::OnceLock<OptimizationSelections> = std::sync::OnceLock::new();
         let requested_disabled = ALL
             .get_or_init(|| {

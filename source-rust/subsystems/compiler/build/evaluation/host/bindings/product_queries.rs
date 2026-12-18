@@ -1,14 +1,5 @@
-/*
-Product query suspension and issued description custody.
-
-When a Build activation queries a product entry, schema, or provider, we
-authenticate its compiler-issued `Build.declarations` facet, reserve query storage,
-and pause the activation until the coordinator supplies the admitted
-`BuildProductDescription`. Completing the query mints an opaque structural
-description handle whose provenance we retain in `descriptions` so subsequent
-root bindings or path inspections can verify that the handle was issued by this
-activation.
-*/
+// Support module for `host::bindings` that handles `Build.declarations` product
+// queries, activation suspension, and opaque description handle custody.
 
 use super::{BindingState, TerminalBuildBindingHost, lock_state};
 use build_model::accounting::EvaluationStorageLease;
@@ -46,13 +37,13 @@ pub enum BuildProductDescription {
 
 pub(super) struct PendingQuery {
     request: Arc<BuildProductQuery>,
-    answer: Option<BuildProductDescription>,
+    answer: Option<BuildProductDescription>, // `None` while suspended; populated by coordinator via `answer_query`.
     _request_storage: Option<EvaluationStorageLease>,
-    answer_storage: Option<EvaluationStorageLease>,
+    answer_storage: Option<EvaluationStorageLease>, // Transferred to `IssuedDescription` when the query completes.
 }
 
 pub(super) struct IssuedDescription {
-    pub(super) value: TerminalStructuralValue,
+    pub(super) value: TerminalStructuralValue, // Minted with a descending host marker identity matching its slot in `BindingState::descriptions`.
     description: BuildProductDescription,
     _storage: Option<EvaluationStorageLease>,
 }
@@ -537,6 +528,8 @@ fn description_contents(
         _ => unreachable!("checked description role above"),
     };
     let mut contents = Vec::with_capacity(fields.len());
+    // All three description schemas have at most 11 fields, so a `u16` bitmask
+    // tracks duplicate result fields without heap allocation.
     let mut used_mask: u16 = 0;
     for field in fields {
         let Some(index) = values.iter().position(|(name, _)| *name == field.name) else {

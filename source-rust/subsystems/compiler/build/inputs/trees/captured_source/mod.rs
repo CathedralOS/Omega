@@ -1,18 +1,23 @@
-/*
-Captured immutable build-source input inventory (`CapturedBuildSourceInput`).
+// We retain a complete, immutable snapshot of one build-source root
+// (`CapturedBuildSourceInput`) captured before a build activation runs: every
+// directory, regular file's exact bytes + content digest, and relative symlink's
+// inert target spelling, cross-checked against `CanonicalFilesystemMetadataIndex`.
+//
+// `from_capture_rows` verifies every non-root entry against the metadata index
+// and stores `entries` sorted in strict unsigned canonical byte order so lookup
+// (`retained_entry`) uses binary search and subset checks (`is_subset_of`) run
+// as a single lockstep scan.
 
-We retain a complete, coherent snapshot of one source root captured before a
-build activation runs: every directory, regular file's exact bytes + content
-digest, and relative symlink's inert target spelling, verified against the
-`CanonicalFilesystemMetadataIndex` that bounds the build's scoped filesystem
-reads.
+// Why `is_subset_of` compares full `CapturedSourceEntry` values rather than
+// counts or lengths:
+// Narrowed views handed to a build activation must prove that every retained
+// entry came byte-for-byte from the package's authenticated source capture;
+// matching paths, kinds, and lengths alone would allow substituted file bytes.
 
-Why check `is_subset_of` by comparing exact `CapturedSourceEntry` values rather
-than counts or lengths? Narrowed views handed to a build activation must prove
-that every retained entry came byte-for-byte from the package's authenticated
-source capture; matching paths, kinds, and lengths alone would allow substituted
-file bytes.
-*/
+// Provenance:
+// - Non-following snapshot lookup, reads, and directory listing: `snapshot.rs`.
+// - Inventory summary projection: `inventory.rs`.
+// - Unit tests: `tests.rs`.
 
 mod snapshot;
 pub use snapshot::{SourceSnapshotEntry, SourceSnapshotError, SourceSnapshotMetadata};
@@ -131,8 +136,8 @@ impl<'a> CapturedSourceFile<'a> {
 #[derive(Debug, Clone, Eq, record_storage::Record)]
 pub struct CapturedBuildSourceInput {
     canonical_source_metadata: Arc<CanonicalFilesystemMetadataIndex>,
-    entries: Arc<[(Vec<u8>, CapturedSourceEntry)]>,
-    file_bytes: u64,
+    entries: Arc<[(Vec<u8>, CapturedSourceEntry)]>, // Non-root entries only, sorted in strict unsigned canonical byte order.
+    file_bytes: u64, // Sum of regular-file byte lengths across `entries`.
 }
 
 impl PartialEq for CapturedBuildSourceInput {

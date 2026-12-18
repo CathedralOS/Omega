@@ -1,4 +1,4 @@
-//! The library a caller supplied for one Build before its first statement.
+// Validates caller-supplied Build libraries, attenuates their reach ceilings, and enforces live-capture `InvocationSourceConsent`.
 
 use super::ProductQueryDependency;
 use crate::build_declarations::{
@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SuppliedBuildLibrary {
-    request: BuildRequest,
-    dependency: ProductQueryDependency,
+    request: BuildRequest, // Always `BuildRequest::Dependency` with `DependencyPurpose::Build`.
+    dependency: ProductQueryDependency, // Verified package inputs and required Build-purpose `PackageBuildHandoff`.
 }
 
 impl SuppliedBuildLibrary {
@@ -221,8 +221,8 @@ impl SuppliedBuildLibrary {
 /// Authorize the caller's direct Build library selections only on the original
 /// source map. The receiver continues to have invocation-local declarations.
 struct SuppliedLibraryConsent {
-    capture: AnonymousSourceCapture,
-    libraries: Arc<[SuppliedBuildLibrary]>,
+    capture: AnonymousSourceCapture, // Original live capture that gates `allows_selection` by `Arc::ptr_eq`.
+    libraries: Arc<[SuppliedBuildLibrary]>, // Caller-supplied Build libraries authorized for this capture.
 }
 
 impl AnonymousSourceCapture {

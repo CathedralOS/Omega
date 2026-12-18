@@ -1,25 +1,36 @@
-//! Source units installed by the toolchain for an admitted Build. The host
-//! authenticates these declarations and the activation that issued its values.
+// Assembles the virtual `.omg` source units that the toolchain installs into
+// every admitted Build activation (`declarations` plus named `modules`),
+// splicing target and optimization catalogs from `targets.rs` and
+// `optimizations.rs`. We build the concatenated `Arc<str>` buffers once in
+// `SHARED_BUILD_PRELUDE` so repeated Build activations share the same
+// allocations and keep byte coordinates fixed across diagnostics and caching.
+
+// Provenance: `shared_tests::hosted_build_prelude_matches_installed_sources`
+// locks these exact virtual source bytes against the self-hosted compiler's
+// `installed_prelude.omg` snapshot.
 mod optimizations;
 mod targets;
 
 use std::sync::{Arc, OnceLock};
 
 pub struct BuildPrelude {
-    pub declarations: String,
-    pub modules: Vec<(&'static str, String)>,
+    pub declarations: String, // Concatenated root-level Build declarations installed as `<build-prelude>`.
+    pub modules: Vec<(&'static str, String)>, // `(namespace, source)` pairs installed as `<build-prelude>/<namespace>/mod.omg`.
 }
 
 pub(crate) struct SharedBuildPrelude {
-    pub declarations: Arc<str>,
-    pub modules: Vec<(&'static str, Arc<str>)>,
+    pub declarations: Arc<str>, // Shared backing buffer for `BuildPrelude::declarations`.
+    pub modules: Vec<(&'static str, Arc<str>)>, // Shared backing buffers for `BuildPrelude::modules`.
 }
 
 static SHARED_BUILD_PRELUDE: OnceLock<SharedBuildPrelude> = OnceLock::new();
 
 pub(crate) fn shared_build_prelude() -> &'static SharedBuildPrelude {
     SHARED_BUILD_PRELUDE.get_or_init(|| {
-        // Keep the virtual source units and their byte coordinates stable.
+        // @Volatile: Unit ordering, leading/trailing newlines, and byte
+        // coordinates must stay in sync with the self-hosted compiler's
+        // `installed_prelude.omg` snapshot (verified by
+        // `hosted_build_prelude_matches_installed_sources`).
         let declarations: Arc<str> = [
             "\n",
             include_str!("declarations/deployment.omg"),

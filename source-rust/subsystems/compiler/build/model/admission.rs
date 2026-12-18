@@ -1,6 +1,6 @@
-//! Approves a published declaration for compile-time evaluation against its
-//! exact artifact, target, providers, and package permissions, issuing a
-//! receipt that the interpreter checks on entry.
+// We approve published declarations for compile-time evaluation and Build
+// entry against their exact artifact, target, providers, and package selection
+// permissions, issuing a receipt that the interpreter verifies on entry.
 use declaration_scope::DeclarationSelectionAuthority;
 use declaration_scope::require_declaration_selection as require_selection;
 use psi_provider_selections::AdmittedProviderSelections;
@@ -16,10 +16,10 @@ use terminal_semantics::evaluation_scope::{
 
 #[derive(Debug, Clone)]
 pub struct AdmittedCompilerEvaluation {
-    providers: AdmittedProviderSelections,
-    artifact: terminal_codec::TerminalExecutionIdentity,
+    providers: AdmittedProviderSelections, // Bound to `artifact`; checked before admission.
+    artifact: terminal_codec::TerminalExecutionIdentity, // Exact artifact custody identity.
     target: Option<String>,
-    declaration: ProofDeclarationId,
+    declaration: ProofDeclarationId, // Resolved target-scope root declaration.
     requester: DeclarationCustody,
 }
 
@@ -224,8 +224,8 @@ pub fn admit_declaration_selections(
 #[must_use]
 #[derive(Default)]
 pub struct CapturedBuildSelections {
-    pub entry: Option<TargetMachineCallable>,
-    pub calls: Vec<CapturedCall>,
+    pub entry: Option<TargetMachineCallable>, // Set when the Build entry itself is unowned user source.
+    pub calls: Vec<CapturedCall>, // Site-scoped unowned call targets (`None` site means dynamic machine value).
 }
 
 type DeclarationSelection = (
@@ -743,6 +743,7 @@ fn require_invocation_selection(
     require_selection(requester.0, owner.0, authority)
 }
 
+// Endpoint checks handle small or boundary-hit slices before binary search.
 fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
     let Some(first) = slice.first() else {
         return 0;

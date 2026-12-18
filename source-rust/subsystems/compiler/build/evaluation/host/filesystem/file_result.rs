@@ -1,4 +1,7 @@
-//! Reconstruct the installed Filesystem operation result from its checked sum declarations.
+// Support module for `host::filesystem` that admits checked filesystem sum
+// result types, extracts `File.handle` operands, and constructs `Ok`/`Error`
+// aggregate results.
+
 use package_compilation::build_execution::BuildFileError;
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment as Path, IntegerSign, IntegerType, IntegerValue, ScalarType,
@@ -59,7 +62,7 @@ pub(super) struct FileResult {
     result: StructuralTypeId,
     ok: StructuralCaseId,
     success_path: SuccessPath,
-    operand: Option<(StructuralTypeId, StructuralFieldId)>,
+    operand: Option<(StructuralTypeId, StructuralFieldId)>, // Present for `ReadFile`/`CloseFile` to extract `File.handle`.
     error: StructuralCaseId,
     kind: StructuralFieldId,
     error_cases: FileErrorCases,
@@ -82,6 +85,8 @@ fn sum_cases(
 }
 
 impl FileResult {
+    // Resolve `Ok`, `Error`, `File.handle`, and all 10 `ErrorKind` case IDs once
+    // during host construction so runtime dispatch only tags pre-validated IDs.
     pub(super) fn admit(
         module: &TerminalModule,
         result: StructuralTypeId,

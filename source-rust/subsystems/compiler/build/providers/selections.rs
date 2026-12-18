@@ -1,6 +1,26 @@
 //! Keep the exact selected provider plans and their checked installation
 //! and specialization rows. Retained candidates must reproduce
 //! these identities when they re-enter Build or native admission.
+
+// We maintain `SelectedProviderPlanFacts` as a normalized, conflict-checked
+// closure of selected `ProviderPlan`s plus three attached evidence tables:
+//   - `installation_reach_resolutions`: concrete service reach resolved against
+//     each requirement's portable upper bound (`resolve_root_service_reach`).
+//   - `specialized_requirement_rows`: checked specializations mapping closed
+//     requirements to selected provider rows.
+//   - `external_requirement_applications`: closed external requirements mapped
+//     to unique selected `ProviderBinding::Import` rows.
+//
+// `from_selected_plans` canonicalizes plans by `selection_order`, rejects
+// duplicate slots, identity collisions, incomplete coverage, and competing
+// inherited receivers (comparing calling promises so distinct policies
+// publishing the same promise still conflict). Parallel arrays
+// (`plan_report_fingerprints`, `plan_digests`, `plan_schema_digests`) stay
+// index-aligned with `plans` so `plan_index_of` can recover precomputed digests
+// via pointer offset without rehashing when given a borrowed slice element.
+// `SelectedProviderPlanCandidate::validate` replays the full construction and
+// requires exact normalized equality before re-admitting a persisted closure.
+
 use crate::plans::{ProviderBinding, ProviderPlan, ProviderPlanDigest, ServiceSchemaDigest};
 use terminal_psi::{TerminalIdentityIndex, TerminalIdentityTable};
 use wire::digest_encoder::DomainDigestEncoder;
@@ -35,17 +55,17 @@ pub struct SelectedProviderPlanCandidate {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedProviderPlanFacts {
-    plans: Vec<ProviderPlan>,
-    plan_report_fingerprints: Vec<u64>,
-    plan_digests: Vec<ProviderPlanDigest>,
-    plan_schema_digests: Vec<ServiceSchemaDigest>,
-    report_fingerprint: u64,
-    closure_digest: SelectedProviderClosureDigest,
-    installation_reach_resolutions: Vec<InstallationReachResolution>,
-    specialized_requirement_rows: Vec<SelectedRequirementSpecialization>,
-    external_requirement_applications: Vec<SelectedExternalRequirementApplication>,
-    toolchain_settled_identities: Vec<u64>,
-    identities: terminal_psi::TerminalIdentityTable,
+    plans: Vec<ProviderPlan>, // Sorted by `ProviderPlan::selection_order`; no duplicate slots or competing inherited receivers.
+    plan_report_fingerprints: Vec<u64>, // Index-aligned with `plans`; every entry is nonzero and unique.
+    plan_digests: Vec<ProviderPlanDigest>, // Index-aligned with `plans`; cached `plan.identity_digest()`.
+    plan_schema_digests: Vec<ServiceSchemaDigest>, // Index-aligned with `plans`; cached `plan.schema_identity_digest()`.
+    report_fingerprint: u64, // Streaming FNV-1a over plans + all attached evidence tables.
+    closure_digest: SelectedProviderClosureDigest, // Domain-separated BLAKE3 (`v6`) binding plans, custody fields, and all evidence tables.
+    installation_reach_resolutions: Vec<InstallationReachResolution>, // Sorted by `(requirement_text, plan_report_identity)`.
+    specialized_requirement_rows: Vec<SelectedRequirementSpecialization>, // Sorted by `(requirement_text, plan_report_identity, machine_text)`; unique `requirement_identity`.
+    external_requirement_applications: Vec<SelectedExternalRequirementApplication>, // Sorted by `requirement_text`; disjoint from specializations and plan rows.
+    toolchain_settled_identities: Vec<u64>, // Strictly sorted subset of `plan_report_fingerprints` added via `with_toolchain_settled_plan`.
+    identities: terminal_psi::TerminalIdentityTable, // Owns all `TerminalIdentityIndex` handles in the three evidence tables above.
 }
 
 impl Default for SelectedProviderPlanFacts {
@@ -1589,6 +1609,7 @@ fn selected_closure_identity_digest(
     external_requirement_applications: &[SelectedExternalRequirementApplication],
     identities: &terminal_psi::TerminalIdentityTable,
 ) -> SelectedProviderClosureDigest {
+    // @Volatile: domain tag and field framing are pinned by `retained_tests::selection_identity_matches_the_published_v6_digest`.
     let mut encoder = DomainDigestEncoder::new(b"omega.selected-provider-closure.blake3.v6\0");
     encoder.len(plans.len());
     for (plan, plan_digest) in plans.iter().zip(plan_digests) {

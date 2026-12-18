@@ -1,4 +1,4 @@
-//! Assemble the policy for one checked Product and its executed Build.
+// Assembles the canonical `PackagePolicyBaseline`, authority records, and Build identity for one checked Product and target deployment.
 use super::{
     ReviewedNativeExecution, ReviewedUnsafeAuthority, callables,
     declarations::{self, unavailable},
@@ -13,6 +13,9 @@ use source_provenance::DependencyScope;
 use syntax_trees::item::Item;
 use target::TargetProfile;
 
+// Private indexed template specializations are not emitted as standalone callable rows,
+// so we require them to be pure, terminating, non-crashing, non-suspending, non-blocking,
+// and free of indirect calls; any richer specialization fails closed.
 fn check_internal_helper(
     module: &terminal_psi::TerminalModule,
     instance: semantic_vocabulary::MachineId,
@@ -441,6 +444,8 @@ pub(super) fn project(
     let origins = std::cell::LazyCell::new(|| {
         terminal_semantics::callable_values::terminal_callable_values(module)
     });
+    // Fail closed on any inventory category that this side-table policy projection
+    // does not yet emit into `PackagePolicyBaseline`, so nothing silently drops out.
     let unsupported = [
         (!review.admitted_paths.is_empty(), "Unsafe dependency paths"),
         (

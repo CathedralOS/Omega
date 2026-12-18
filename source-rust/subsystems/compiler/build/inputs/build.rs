@@ -1,7 +1,9 @@
-// Build-script custody for the bundled Omega standard-library root. Release
-// builds verify and export `OMEGA_RELEASE_LIBRARY_SHA256`, whereas development
-// builds locate `source/library` from the workspace ancestry and export
-// `OMEGA_DEVELOPMENT_LIBRARY_ROOT`.
+// We bind the bundled Omega standard-library root at compile time for the
+// `inputs` crate. When `OMEGA_RELEASE_LIBRARY_SHA256` is set, we validate it
+// as a 64-character hex SHA-256 digest and forward it via `cargo:rustc-env`.
+// Otherwise we walk upward from `CARGO_MANIFEST_DIR` until we find
+// `source/library/core` and export `OMEGA_DEVELOPMENT_LIBRARY_ROOT` so
+// development builds resolve bundled packages directly from the workspace.
 
 use std::path::PathBuf;
 

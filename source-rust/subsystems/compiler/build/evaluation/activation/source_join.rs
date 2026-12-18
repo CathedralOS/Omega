@@ -1,6 +1,4 @@
-//! The package manager joins the sources supplied before Build entry and the dependencies the
-//! guest registered while running. Each source request must match its exact acquisition,
-//! purpose-local ordinal and alias. Product compilation consumes the graph that passed this join.
+// Joins pre-acquired package sources with executed Build dependency requests and validates successor libraries.
 
 use super::ReturnedBuild;
 use package_compilation::PackageCompilationInputs;
@@ -10,7 +8,7 @@ use semantic_vocabulary::PackageKeyIdentity;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildDependencySelection {
     pub purpose: DependencyPurpose,
-    pub request_ordinal: usize,
+    pub request_ordinal: usize, // Zero-based ordinal within `purpose`, matching registration order.
     pub package: PackageKeyIdentity,
 }
 

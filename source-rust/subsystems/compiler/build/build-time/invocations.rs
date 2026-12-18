@@ -1,9 +1,4 @@
-//! Execute one admitted call without acquiring or compiling source.
-//!
-//! The caller supplies accepted immutable code, its sealed selection admission,
-//! arguments and already admitted target supplies. Preparation and execution have
-//! separate ownership: this package cannot depend on a source representation or
-//! a compiler producer. Sharing code never shares an execution or its work account.
+// Executes a single admitted compile-time Psi invocation without acquiring or compiling source.
 use build_model::values::BuildTimeValue;
 
 use build_model::accounting::EvaluationInvocationAccount;
@@ -23,10 +18,10 @@ use terminal_work::WorkUsage;
 pub struct InvocationInput<'input> {
     pub code: TerminalExecutionView<'input>,
     pub admission: &'input AdmittedCompilerEvaluation,
-    pub target: Option<&'input str>,
+    pub target: Option<&'input str>, // `None` means target-independent evaluation; layout_target must also be `None`.
     pub layout_target: Option<&'input layout_plans::LayoutTargetFacts>,
-    pub arguments: &'input Arc<[BuildTimeValue]>,
-    pub inputs: &'input Arc<[BuildTimeValue]>,
+    pub arguments: &'input Arc<[BuildTimeValue]>, // Caller-level arguments retained verbatim in the receipt.
+    pub inputs: &'input Arc<[BuildTimeValue]>, // Structural parameters passed to the Psi entry, including any issued LayoutTarget.
     pub supplies: &'input TerminalRuntimeSupplies,
     pub scalars: Option<&'input AdmittedScalarApplications>,
     pub observed_calls: &'input [terminal_interpreter::TerminalCallObservation],
@@ -35,7 +30,7 @@ pub struct InvocationInput<'input> {
 /// One invocation, including its actual account. Execution accepts no replacement
 /// inputs or meter and consumes the binding, so it cannot quietly replay a call.
 pub struct ArtifactInvocation<'input> {
-    entry: terminal_psi::TargetMachineCallable,
+    entry: terminal_psi::TargetMachineCallable, // Sealed by `bind`; immutable across execution.
     layout_arguments: LayoutArguments,
     input: InvocationInput<'input>,
     meter: &'input mut EvaluationWorkMeter,
@@ -47,10 +42,10 @@ pub struct InvocationReceipt {
     requester: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
     entry: terminal_psi::TargetMachineCallable,
     target: Option<String>,
-    arguments: Arc<[BuildTimeValue]>,
-    inputs: Arc<[BuildTimeValue]>,
+    arguments: Arc<[BuildTimeValue]>, // Checked by `Arc::ptr_eq` in `require_inputs` so callers cannot swap equal-looking slices.
+    inputs: Arc<[BuildTimeValue]>,    // Same pointer-identity check as `arguments`.
     account: Option<EvaluationInvocationAccount>,
-    usage: WorkUsage,
+    usage: WorkUsage, // Actual metered charges even when execution fails.
 }
 
 impl InvocationReceipt {
@@ -242,6 +237,10 @@ impl<'input> ArtifactInvocation<'input> {
             );
         }
         let target_arguments = self.layout_arguments.positions();
+        // We validate every structural parameter contract before projecting any
+        // contents so contract mismatches report cleanly rather than failing
+        // midway through projection. Minted identities are 1-based (`position + 1`)
+        // to match `OpaqueInputs::Invocation` in `projection.rs`.
         let mut inputs = Vec::with_capacity(entry.structural_parameters.len());
         for (position, parameter) in entry.structural_parameters.iter().enumerate() {
             let declaration = program

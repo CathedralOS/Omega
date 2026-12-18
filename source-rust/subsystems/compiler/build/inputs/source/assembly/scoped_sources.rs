@@ -1,4 +1,4 @@
-//! Select from one capture using the libraries supplied for Build or requested for Product.
+// Reselects a frozen `ImmutableSourceParseCheckpoint` for paused-Build Product queries, returned anonymous successors, and supplied Build libraries.
 
 use super::generated::admit_generated_files;
 use super::imports::{SourceRouting, load_source_frontiers, parse_admitted};
@@ -10,13 +10,13 @@ use diagnostics::Diagnostic;
 use std::sync::Arc;
 
 struct ReselectedSources {
-    storage: SourceStorage,
-    imports: ImportQueue,
+    storage: SourceStorage, // Cloned and re-mounted storage bound to the query or Build-library inputs.
+    imports: ImportQueue, // Queue pre-marked with reselected files and seeded with newly discovered imports.
     generated: Vec<(
         source_text::SourceId,
         build_consent::build_output::PackageGeneratedSource,
-    )>,
-    build_source: Option<BuildSourceSelection>,
+    )>, // Admitted generated files from mounted Build libraries.
+    build_source: Option<BuildSourceSelection>, // Build entry rejoined onto the reselected `SourceMap`.
 }
 
 impl super::ImmutableSourceParseCheckpoint {

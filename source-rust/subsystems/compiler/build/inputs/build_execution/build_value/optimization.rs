@@ -1,9 +1,4 @@
-// Zeroed `Build.optimizations` field construction and post-evaluation counter extraction.
-//
-// Each optimization pass and the `human_report` request is represented as an integer
-// activation counter in `Build.optimizations`. A counter value of `0` leaves the
-// pass/report disabled, `1` enables it, and `> 1` or `< 0` rejects so duplicate
-// or malformed enablement in `build.omg` fails closed.
+// Builds zeroed `Build.optimizations` counters and decodes `OptimizationSelections` plus report requests for `build_value`.
 
 use build_model::values::BuildTimeValue;
 use optimization_selections::{Optimization, OptimizationSelections};
@@ -46,6 +41,8 @@ pub(super) fn extract(
             "Build.optimizations.human_report must be an integer counter, got {report_count:?}"
         ));
     };
+    // Counters are `0` (off) or `1` (on); `> 1` and `< 0` fail closed so
+    // duplicate or malformed enablement in `build.omg` cannot silently stick.
     let report = match *report_count {
         0 => crate::optimization_requests::OptimizationReportRequest::Suppressed,
         1 => crate::optimization_requests::OptimizationReportRequest::EmitHumanText,

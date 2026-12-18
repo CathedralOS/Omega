@@ -1,4 +1,22 @@
-//! Manage one Build activation's path-based launch table and runtime dispatch.
+// Path-keyed `ProgramLaunch` table, child delegation, and runtime dispatch for
+// one Build activation.
+//
+// `ProgramInstallation::admit` (in `admission.rs`) verifies reach ceilings,
+// validates the launcher's checked sum result shape (`ResultShape`), pins
+// executable bindings into `table`, and probes host confinement before any
+// Build code runs. During execution, `run` looks up the logical path in
+// `table`, extracts borrowed argument byte views, stages readable inputs (from
+// either the activation's filesystem or a parent's forwarded snapshot), runs
+// the pinned image via `build_program_launch`, and writes any returned output
+// files back to the staging sink.
+//
+// `delegate` attenuates the parent's `table` for a child dependency: it keeps
+// only explicitly requested logical paths, applies child directory remaps, and
+// forwards the parent's input snapshots and live output sink so the child never
+// gains ambient access to the parent's filesystem. `used_table` reports the
+// grants actually launched (or all held grants if the Build reached launch or
+// delegation) for reuse validation.
+
 use build_program_launch::RunStatus;
 use package_compilation::ProgramOutputSink;
 use package_compilation::build_execution::{
@@ -21,10 +39,10 @@ mod files;
 #[derive(Default)]
 pub(crate) struct ProgramInstallation {
     entry_name: String,
-    worker: Option<PathBuf>,
-    table: ProgramLaunchTable,
-    runtime_cases: Option<ResultShape>,
-    launched: Mutex<ProgramLaunchTable>,
+    worker: Option<PathBuf>, // Host supervisor binary path (required on Linux when `table` is non-empty).
+    table: ProgramLaunchTable, // Admitted grants keyed by canonical logical program path.
+    runtime_cases: Option<ResultShape>, // Populated when `reaches_launch` is true.
+    launched: Mutex<ProgramLaunchTable>, // Subset of `table` actually executed during this activation.
     reaches_launch: bool,
     delegates_programs: bool,
 }
@@ -198,6 +216,9 @@ fn status_integer_type() -> IntegerType {
     IntegerType::new(IntegerSign::Unsigned, 32).expect("u32 is a supported carrier")
 }
 
+// Extract a guest `@[@[u8]]` argument list. Returns `Ok(None)` when `max_items`
+// or `max_total_bytes` is exceeded so `run` can report `RunStatus::StartFailed`
+// rather than a hard host protocol rejection.
 pub(super) fn read_borrowed_byte_views(
     storage: &[TerminalBoundaryStorageBuffer],
     expected_argument_index: usize,

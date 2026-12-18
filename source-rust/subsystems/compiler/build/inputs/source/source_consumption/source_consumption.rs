@@ -1,18 +1,20 @@
-/*
-We derive the canonical source-consumption commitment (`PackageSourceConsumptionCommitment`) and subject (`PackageCompilationSubject`) for a package-aware compilation.
+// We derive the canonical source-consumption commitment
+// (`PackageSourceConsumptionCommitment`) and subject (`PackageCompilationSubject`)
+// for a package-aware compilation. We project retained `SourceFile` records and
+// generated-source custody rows into sorted, deduplicated `ConsumedSourceUnit`
+// records (`derive_consumed_source_units`) and hash them alongside the root
+// package identity, root role, package roster, and dependency edges under
+// `OMEGA-PACKAGE-SOURCE-CONSUMPTION-V5` (`derive_source_consumption_commitment`).
 
-Every package-aware frontend run retains the reconciled package graph and the exact authored, generated, and toolchain source bytes it consumed. We project those retained `SourceFile` records and generated-source custody rows into sorted, deduplicated `ConsumedSourceUnit` records (`derive_consumed_source_units`) and hash them alongside the root package identity, root role, package roster, and dependency edges under `OMEGA-PACKAGE-SOURCE-CONSUMPTION-V5` (`derive_source_consumption_commitment`).
-*/
+// Authored physical files share identical bytes across `Build` and `Product`
+// checked scopes and collapse to a single `ConsumedSourceUnit` row. Generated
+// source instances (`PackageGeneratedSource`) include their checked scope in
+// their canonical coordinate because `.omega/generated/<path>` may legitimately
+// carry different bytes in `Build` vs. `Product` scopes; two generated units at
+// the exact same coordinate with differing bytes still fail closed.
 
-/*
-Why authored and generated source units deduplicate differently:
-Authored physical files share identical bytes across `Build` and `Product` checked scopes and collapse to a single `ConsumedSourceUnit` row. Generated source instances (`PackageGeneratedSource`) include their checked scope in their canonical coordinate because the same virtual path `.omega/generated/<path>` may legitimately carry different bytes in `Build` vs `Product` scopes; however, two generated units at the exact same coordinate with differing bytes still fail closed.
-*/
-
-/*
-Provenance:
-- Pre-build and final checked source custody (`BuildSourceCustody`, `CheckedSourceCustody`): `source/source_consumption/checked_sources.rs`.
-*/
+// Sibling module: `checked_sources.rs` holds pre-build (`BuildSourceCustody`)
+// and sealed (`CheckedSourceCustody`) source-consumption custody.
 
 use diagnostics::Diagnostic;
 use source_admission::SourceFile;
@@ -22,6 +24,7 @@ use worker_budget::prelude::*;
 mod checked_sources;
 pub use checked_sources::{BuildSourceCustody, CheckedSourceCustody};
 
+// @Volatile: frozen domain tag for `PackageSourceConsumptionCommitment`; bump on layout changes.
 const SOURCE_CONSUMPTION_DOMAIN: &[u8] = b"OMEGA-PACKAGE-SOURCE-CONSUMPTION-V5\0";
 
 pub use source_provenance::ConsumedSourceUnit;
@@ -35,7 +38,7 @@ pub struct PackageCompilationSubject {
     root: semantic_vocabulary::PackageKeyIdentity,
     dependency_closure: crate::PackageDependencyClosure,
     source_consumption_commitment: PackageSourceConsumptionCommitment,
-    consumed_units: Vec<ConsumedSourceUnit>,
+    consumed_units: Vec<ConsumedSourceUnit>, // Strictly sorted, unique consumed units committed into `source_consumption_commitment`.
 }
 
 impl PackageCompilationSubject {
@@ -150,6 +153,9 @@ fn derive_consumed_source_units_with<'source>(
         };
         Ok::<_, Vec<Diagnostic>>((position, unit))
     };
+    // Only fan out across worker threads when we must compute fresh BLAKE3 digests
+    // (`admitted.is_none()`) for at least 16 files; cached `SourceMap` lookups are
+    // cheap enough that parallel dispatch overhead would dominate.
     let computed: Vec<(Option<usize>, ConsumedSourceUnit)> =
         if admitted.is_none() && source_refs.len() >= 16 && worker_budget::current_workers() > 1 {
             source_refs
@@ -210,7 +216,7 @@ struct GeneratedSourceOrder<'source> {
         source_text::SourceId,
         build_consent::build_output::PackageGeneratedSource,
     )],
-    positions: Option<Vec<usize>>,
+    positions: Option<Vec<usize>>, // `None` when `sources` is already ascending by `SourceId`, avoiding an index allocation.
 }
 
 impl<'source> GeneratedSourceOrder<'source> {

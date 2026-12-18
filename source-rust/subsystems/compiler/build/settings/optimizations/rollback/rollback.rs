@@ -1,10 +1,20 @@
-// Subtractive exact-name optimization rollback overlay (`OptimizationRollback`)
-// and artifact-production settlement (`OptimizationRollbackSettlement`).
+// Implements the subtractive exact-name optimization rollback overlay
+// (`OptimizationRollback`) and its coupled settlement result
+// (`OptimizationRollbackSettlement`).
 //
-// Release rollback can only subtract exact optimization rules selected by
-// `build.omg`; it can never add, alias, or reorder optimizations. `settle`
-// binds the effective selection and optional `OptimizationRollbackReceipt`
-// together so artifact production and reporting cannot diverge.
+// Calling `settle` computes both the effective optimization selection and the
+// optional `OptimizationRollbackReceipt` through a single `reconcile` pass so
+// artifact production and release audit reporting cannot diverge. When
+// `requested_disabled` is empty, `settle` returns the authored selection
+// unchanged with `receipt: None`.
+
+// Scope boundary: release rollback is strictly subtractive — it can only remove
+// exact optimization rules selected by `build.omg`, never add, alias, or
+// reorder rules. Exact-name parsing and phase-scope validation live in
+// `request.rs`; receipt partitioning and display formatting live in `receipt.rs`.
+
+// Provenance: unit tests for scope validation, duplicate/alias rejection, and
+// settlement live in `tests.rs`.
 
 mod receipt;
 mod request;

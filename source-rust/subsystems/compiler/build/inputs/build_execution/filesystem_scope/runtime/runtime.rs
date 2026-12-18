@@ -1,12 +1,22 @@
-// Terminal Psi build filesystem runtime (`BuildFilesystemRuntime` and `BuildFilesystemEffects`).
+// We own the Terminal Psi build filesystem runtime (`BuildFilesystemRuntime`)
+// and its recorded effect bundle (`BuildFilesystemEffects`).
 //
-// Interpreter adapters supply evaluated scalar/slice operands while retaining their
-// own opaque language markers. `BuildFilesystemRuntime` executes the underlying
-// captured-input or live-source reads and sponsored append-and-seal `Output` writes,
-// charges every operation attempt and byte reservation against the caller's
-// `EvaluationInvocationAccount`, and records `BuildFilesystemOperationAttempt`,
-// `BuildOutputObligation` and `BuildOutputReceipt`
-// observations into `BuildFilesystemEffects`.
+// Interpreter adapters supply evaluated scalar/slice operands while retaining
+// their own opaque language markers. We execute reads against captured source
+// snapshots, live `BoundDirectory` sources, caller-mapped directories, or
+// parent-delegated filesystems, and execute append-and-seal writes against
+// sponsored private `Output` staging. Every operation charges the caller's
+// `EvaluationInvocationAccount` (attempt count plus storage leases) before
+// mutating state and opens an attempt slot tracked by `incomplete_attempt` so
+// no partial or overlapping operation can escape `finish`.
+
+// Provenance:
+// - Low-level `open`/`read`/`close` descriptor lifecycle and output sealing: `descriptors.rs`.
+// - High-level `open_file`/`read_handle`/`close_handle` routing: `readers.rs`.
+// - Sponsored private/staged file and directory writes: `staging.rs`.
+// - Absolute guest directory mount resolution: `mapped.rs`.
+// - Required-output obligations, receipts, and `finish` custody charging: `obligations.rs`.
+// - Unit tests: `tests.rs` and `live_source_tests.rs`.
 
 mod descriptors;
 mod mapped;
@@ -44,7 +54,7 @@ struct OpenFile {
     provider: FilesystemObservationProvider,
     path: Vec<u8>,
     storage: FileStorage,
-    _handle: EvaluationStorageLease,
+    _handle: EvaluationStorageLease, // Keeps the descriptor's storage reservation alive until close.
 }
 
 enum FileStorage {
@@ -52,18 +62,22 @@ enum FileStorage {
     Output {
         file: std::fs::File,
         writer: FilesystemOpenDescriptor,
-        extent: u64,
+        extent: u64, // Bytes committed through the sponsor so far; passed to `prepare_write`.
     },
 }
 
+// :DescriptorOffset
+// Logical Build file descriptors start at 3 (`slot + 3`), leaving 0/1/2
+// reserved like standard POSIX stdio handles. Closed slots become `None`
+// without shifting indices so existing descriptors keep stable identities.
 pub struct BuildFilesystemRuntime {
-    staging: super::bound_directory::BoundDirectory,
-    account: EvaluationInvocationAccount,
-    descriptors: Vec<Option<OpenFile>>,
+    staging: super::bound_directory::BoundDirectory, // Capability-bound handle to private `build_dir`.
+    account: EvaluationInvocationAccount,            // Work and storage budget charged per attempt.
+    descriptors: Vec<Option<OpenFile>>, // Indexed by `descriptor - 3` (:DescriptorOffset).
     effects: BuildFilesystemEffects,
-    sealed: Vec<(Vec<u8>, usize)>,
-    incomplete_attempt: Option<usize>,
-    refused: Option<String>,
+    sealed: Vec<(Vec<u8>, usize)>, // `(path, close_ordinal + 1)` for closed staging outputs.
+    incomplete_attempt: Option<usize>, // Non-`None` while an attempt is in flight; blocks re-entry and `finish`.
+    refused: Option<String>, // Latched fatal refusal (e.g. failed required output); poisons subsequent operations.
 }
 
 fn grant_root(root: FilesystemGrantRootIdentity) -> Result<BuildFilesystemRoot, String> {

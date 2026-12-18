@@ -1,12 +1,13 @@
-//! Sponsor policy for running an installed native entry under observation.
+// We define the sponsor process and output-capture limits for running an
+// installed native entry under observation.
 use bounded_process::{BoundedCaptureLimits, BoundedProcessLimits};
 use std::time::Duration;
 
 #[derive(Clone, Copy)]
 pub struct NativeEntryLimits {
-    pub process: BoundedProcessLimits,
-    pub capture: BoundedCaptureLimits,
-    pub combined_output_bytes: u64,
+    pub process: BoundedProcessLimits, // OS process caps (CPU, memory, open files, child count).
+    pub capture: BoundedCaptureLimits, // Per-stream stdout/stderr caps and wall/drain timeouts.
+    pub combined_output_bytes: u64,    // Combined stdout + stderr byte ceiling across the run.
 }
 
 impl NativeEntryLimits {

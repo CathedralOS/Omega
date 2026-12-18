@@ -1,4 +1,5 @@
-//! Convert the returned Build's issued directory into one complete immutable source acquisition.
+// Freezes a returned Build's issued successor directory into one immutable
+// `CapturedLocalSource` once staging and dependency joins are final.
 use crate::CapturedLocalSource;
 use build_consent::build_output::{
     BuildStagedOutputTree, CapturedBuildSourceInput, CapturedSourceEntry,
@@ -8,8 +9,8 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
 pub struct SuccessorDirectory {
-    pub(super) relative: Vec<u8>,
-    pub(super) captured: Option<CapturedBuildSourceInput>,
+    pub(super) relative: Vec<u8>, // Normalized package-relative path bytes; empty selects the parent root.
+    pub(super) captured: Option<CapturedBuildSourceInput>, // `Some` for a captured input subtree; `None` reads from private staging.
 }
 
 impl SuccessorDirectory {
@@ -76,6 +77,8 @@ fn node(path: &[u8], entry: CapturedSourceEntry) -> Result<(PathBuf, CapturedSou
     Ok((logical_path(path)?, node))
 }
 
+// Unix preserves arbitrary non-NUL pathname bytes; non-Unix hosts require UTF-8
+// and fail closed on unrepresentable paths.
 fn logical_path(bytes: &[u8]) -> Result<PathBuf, String> {
     #[cfg(unix)]
     {

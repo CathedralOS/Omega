@@ -1,34 +1,26 @@
-/*
-Reconciled package dependency graph, source-routing custody, and per-target
-compilation attachments.
+// We own the reconciled package dependency graph, source-routing custody, and
+// per-target compilation attachments in `PackageCompilationInputs`.
+// We split compilation inputs into two layers:
+// 1. `PackageCompilationSourceInputs` (`Arc`-shared across target forks), which
+//    holds the immutable `SourceFileSystem`, root identity and role, sorted
+//    per-package `PackageCompilationSourceRecord` entries, a POSIX fast-path
+//    `SourceRootIndex`, and direct `PackageDependencyAcquisition` records.
+// 2. `PackageCompilationTargetInputs`, which holds the checked activation
+//    purpose, dependency `PackageBuildHandoff` bundles, accepted semantic
+//    bindings, and independent component descriptions.
 
-We construct and validate `PackageCompilationInputs`, the closed package input
-contract consumed by package-aware compilation. We split compilation inputs
-into two parts:
-1. `PackageCompilationSourceInputs` (`Arc`-shared across target forks), which
-   holds the root identity and role, canonical package roots, captured source
-   trees, `Build::Source` metadata, and requester-scoped `Product` / `Build`
-   dependency alias maps.
-2. `PackageCompilationTargetInputs`, which holds the checked activation purpose,
-   dependency `PackageBuildHandoff` bundles, accepted semantic bindings,
-   and independent component descriptions.
-*/
+// Separating target-independent source routing from per-target attachments lets
+// us share one immutable Psi 00/01 parse checkpoint across target compilations
+// without reusing a checkpoint across divergent package graphs or letting target
+// attachments bypass closure and custody validation when rejoined through
+// `PackageCompilationInputs::from_parts`.
 
-/*
-Separating target-independent source routing from per-target attachments lets
-us share one immutable Psi 00/01 parse checkpoint across target compilations
-without ever reusing a checkpoint across divergent package graphs or permitting
-target attachments to bypass closure and custody validation when rejoined via
-`PackageCompilationInputs::from_parts`.
-*/
-
-/*
-The caller-supplied binding carriers live in `bindings.rs`; `construction.rs`
-validates and canonicalizes the package graph; `dependency_graph.rs` computes
-reachable closures and cycle checks; `build_handoffs.rs`, `provider_selections.rs`,
-`provider_defaults.rs`, and `native_bindings.rs` attach and admit dependency
-Build outputs; and `errors.rs` defines `PackageCompilationInputError`.
-*/
+// Sibling modules: caller-supplied binding carriers live in `bindings.rs`;
+// `construction.rs` validates and canonicalizes the package graph;
+// `dependency_graph.rs` computes reachable closures and cycle checks;
+// `build_handoffs.rs`, `provider_selections.rs`, `provider_defaults.rs`, and
+// `native_bindings.rs` attach and admit dependency Build outputs; and
+// `errors.rs` defines `PackageCompilationInputError`.
 
 mod bindings;
 mod build_entries;
@@ -66,16 +58,16 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageCompilationInputs {
-    source: Arc<PackageCompilationSourceInputs>,
-    target: PackageCompilationTargetInputs,
+    source: Arc<PackageCompilationSourceInputs>, // Target-independent source graph shared across target forks.
+    target: PackageCompilationTargetInputs, // Per-target purpose, handoffs, and admitted attachments.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageCompilationTargetInputs {
-    purpose: DependencyPurpose,
-    dependency_build_handoffs: Vec<((PackageKeyIdentity, DependencyPurpose), PackageBuildHandoff)>,
-    accepted_semantic_bindings: Vec<(AcceptedSemanticBindingRole, AcceptedSemanticBinding)>,
-    independent_component_descriptions: Vec<(PackageKeyIdentity, IndependentComponentDescription)>,
+    purpose: DependencyPurpose, // Active compilation purpose (`Product` or `Build`).
+    dependency_build_handoffs: Vec<((PackageKeyIdentity, DependencyPurpose), PackageBuildHandoff)>, // Sorted by `(package, purpose)` for binary search.
+    accepted_semantic_bindings: Vec<(AcceptedSemanticBindingRole, AcceptedSemanticBinding)>, // Sorted by role; unique per role.
+    independent_component_descriptions: Vec<(PackageKeyIdentity, IndependentComponentDescription)>, // Sorted by package; root is excluded.
 }
 
 impl Default for PackageCompilationTargetInputs {
@@ -173,9 +165,9 @@ fn rfind_slash(bytes: &[u8]) -> Option<usize> {
 
 #[derive(Debug, Clone, Default)]
 struct SourceRootIndex {
-    all_clean: bool,
+    all_clean: bool, // True only when every package `source_root` is a normalized Unix absolute path, enabling slash-prefix hashing.
     /// Open-addressed power-of-2 buckets storing `(hash_low, one_based_package_index)`.
-    buckets: Vec<(u32, u32)>,
+    buckets: Vec<(u32, u32)>, // `one_based_package_index == 0` marks an empty slot; load factor capped at 70%.
 }
 
 impl SourceRootIndex {
@@ -289,12 +281,12 @@ impl SourceRootIndex {
 
 #[derive(Debug, Clone)]
 pub struct PackageCompilationSourceInputs {
-    filesystem: build_consent::source_acquisition::capture::SourceFileSystem,
-    root: PackageKeyIdentity,
-    root_role: BuildDeclarationKind,
-    packages: Vec<(PackageKeyIdentity, PackageCompilationSourceRecord)>,
-    source_root_index: SourceRootIndex,
-    dependency_acquisitions: Vec<PackageDependencyAcquisition>,
+    filesystem: build_consent::source_acquisition::capture::SourceFileSystem, // Immutable captured source overlay for all packages.
+    root: PackageKeyIdentity, // Compilation root package; guaranteed present in `packages`.
+    root_role: BuildDeclarationKind, // Declared role (application, library, etc.) of `root`.
+    packages: Vec<(PackageKeyIdentity, PackageCompilationSourceRecord)>, // Sorted by `PackageKeyIdentity`; unique keys.
+    source_root_index: SourceRootIndex, // Derived lookup accelerator; excluded from equality and serialization.
+    dependency_acquisitions: Vec<PackageDependencyAcquisition>, // Direct root acquisitions in purpose-local request order.
 }
 
 impl PartialEq for PackageCompilationSourceInputs {
@@ -411,16 +403,16 @@ impl std::borrow::Borrow<PackageKeyIdentity> for PackageUse {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackageCompilationSourceRecord {
     pub(crate) build_entries: PackageBuildEntries,
-    resolution: Option<[u8; 32]>,
-    pub(crate) source_root: PathBuf,
+    resolution: Option<[u8; 32]>, // Immutable acquisition digest when resolved from an external source.
+    pub(crate) source_root: PathBuf, // Canonical root directory for this package's source tree.
     pub(crate) local_lineage: Option<build_consent::source_acquisition::ExternalLocalLineage>,
     preparing_source: Option<crate::CapturedLocalSource>,
     canonical_name: String,
     canonical_source_metadata: Option<CanonicalFilesystemMetadataIndex>,
     captured_source: Option<Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>,
     captured_build_source: Option<build_consent::build_output::CapturedBuildSourceInput>,
-    dependencies: Vec<(String, PackageUse)>,
-    build_dependencies: Vec<(String, PackageUse)>, // Only the compilation root may hold build-scope edges.
+    dependencies: Vec<(String, PackageUse)>, // Product-scope edges sorted by requester-local alias.
+    build_dependencies: Vec<(String, PackageUse)>, // Build-scope edges sorted by alias; only the compilation root may hold these.
 }
 
 impl PackageCompilationSourceRecord {

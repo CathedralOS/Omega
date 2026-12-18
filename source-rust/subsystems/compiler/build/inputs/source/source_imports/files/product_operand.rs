@@ -1,5 +1,6 @@
-//! Select the file named by an executed Build's Product operand in the author's
-//! Product dependency graph. A static binding and a declaration query use the same import.
+// Resolves a file alias named by an executed Build's Product operand against the
+// author's Product dependency graph so static bindings and declaration queries
+// share one import resolution path.
 
 use super::super::SourceStorage;
 use super::super::bindings::{ImportOccurrence, PendingPackageImport};
@@ -90,6 +91,7 @@ pub(crate) fn product_file_sources<'graph>(
             .map(|resolved| resolved.into_iter().map(|file| file.path).collect());
     }
     if root.is_none() {
+        // Unrooted local file when no reconciled graph owns the requester's package.
         capture(&requester.package_root, path)
     } else {
         Ok(Vec::new())

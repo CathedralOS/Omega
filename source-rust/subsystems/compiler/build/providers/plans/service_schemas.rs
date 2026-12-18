@@ -1,11 +1,9 @@
-/*
-We pair a target-neutral `ServiceSurface` declaration with target calling-plan
-applications (`ServiceSchema`, `ServiceCallingApplication`,
-`BoundaryCallingPlanCommitment`) and compute domain-separated SHA-256
-commitments (`ServiceSchemaDigest`, `ProviderPlanDigest`). Requirement
-coordinates are stored as `ProviderIdentityId` handles into the declaration's
-identity table.
-*/
+// Support module for `providers::plans`: pairs a target-neutral `ServiceSurface`
+// declaration with target calling-plan applications (`ServiceSchema`,
+// `ServiceCallingApplication`, `BoundaryCallingPlanCommitment`,
+// `BoundaryCallingPlanPromise`) and computes domain-separated BLAKE3
+// commitments (`ServiceSchemaDigest`). Requirement coordinates are stored as
+// `ProviderIdentityId` handles into `declaration.identities`.
 
 use crate::plans::digest_encoder::ProviderPlanDigestEncoder;
 use crate::plans::{ProviderIdentityId, ProviderIdentityTable, ProviderPlanRow};
@@ -65,15 +63,15 @@ pub use service_surface::ServiceSurface;
 
 #[derive(Debug, Clone, Default)]
 pub struct ServiceSchema {
-    pub declaration: std::sync::Arc<ServiceSurface>,
-    pub calling_applications: Vec<ServiceCallingApplication>,
+    pub declaration: std::sync::Arc<ServiceSurface>, // Shared target-neutral contract; target calling attachments never mutate or clone it.
+    pub calling_applications: Vec<ServiceCallingApplication>, // Unordered at rest; canonicalized by `(requirement, abi)` during digesting and equality.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ServiceCallingPlan {
-    pub report_fingerprint: u64,
-    pub commitment: BoundaryCallingPlanCommitment,
-    pub promise: BoundaryCallingPlanPromise,
+    pub report_fingerprint: u64,                   // Nonzero.
+    pub commitment: BoundaryCallingPlanCommitment, // Nonzero; owner- and policy-bound calling plan digest.
+    pub promise: BoundaryCallingPlanPromise, // Nonzero; owner-independent boundary contract promise.
 }
 
 // Which part of the calling evidence two schemas must agree on. Supplying a

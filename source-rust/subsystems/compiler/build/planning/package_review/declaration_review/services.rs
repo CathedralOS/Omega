@@ -1,4 +1,4 @@
-//! Join each accepted service ID to its receiver application and checked source declaration.
+// Joins each published `TerminalModule` service ID to its receiver application and unique source-free declaration metadata.
 use super::super::declarations::unavailable;
 use diagnostics::Diagnostic;
 use review_evidence::record::{PackageReviewServiceIdentity, PackageReviewTypeIdentity};
@@ -15,9 +15,9 @@ pub(in crate::planning::package_review) struct ReviewedService {
 /// `TerminalModule` services without reading `TypedTrees`.
 #[derive(Clone)]
 pub struct ReviewedServiceDeclaration {
-    pub exact_identity: String,
+    pub exact_identity: String, // Key matched against `ServiceSchema::declaration` text.
     pub nominal: review_evidence::record::PackageReviewNominalIdentity,
-    pub is_applied: bool,
+    pub is_applied: bool, // True when the service's receiver application must be recorded alongside `nominal`.
 }
 
 /// Join each published service in `module` to its exact source-free declaration
@@ -48,6 +48,8 @@ pub(in crate::planning::package_review) fn identities_from_declarations(
             DeclarationLookup::Unique(owner_index) => {
                 surfaces.push((schema.application, schema, Some(owner_index)))
             }
+            // Defer rejecting duplicate declarations until an exported service actually
+            // resolves to this surface, so unused duplicate schemas do not fail review.
             DeclarationLookup::Duplicate => surfaces.push((schema.application, schema, None)),
         }
     }

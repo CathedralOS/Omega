@@ -1,4 +1,4 @@
-// Unit tests verifying capability-bound `BoundDirectory` reads, symlink refusal, and scope isolation.
+// Unit tests verifying capability-bound live `BoundDirectory` reads, symlink refusal, and scope isolation for `filesystem_scope::runtime`.
 
 use super::*;
 

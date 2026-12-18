@@ -1,4 +1,16 @@
 //! Check each engine's observation against test expectations, then compare Psi and native.
+
+// We evaluate each available engine (`Psi interpreter` and optionally `native`)
+// independently against `TestExpectations` (normal return, exact stdout/stderr
+// byte sequences, and declared file presence/contents), then under
+// `TestExecution::Compare` cross-check the two observations for agreement.
+//
+// Notice the ordering in `compare_observations`: we check definite termination
+// disagreement, stream byte differences, and file differences *before* returning
+// `None` for an ambiguous native exit (`can_exit == true` with exit 0). That way
+// a known stdout/stderr/file mismatch is never hidden behind an "ambiguous
+// termination" error.
+
 use super::TestExecution;
 use super::observation::{
     EngineError, EngineRun, FileObservation, TestObservation, TestTermination,
@@ -70,6 +82,8 @@ fn check_expectations(run: &EngineRun, expected: &TestExpectations) -> Result<()
     Err(EngineError::Failed(mismatches.join("; ")))
 }
 
+// Fast-path endpoints before binary search because observed file rosters are
+// sorted by path and typically have 1-2 entries.
 fn lookup_observed_file_index<T>(files: &[(Vec<u8>, T)], path: &[u8]) -> Option<usize> {
     let first = files.first()?;
     match first.0.as_slice().cmp(path) {

@@ -1,4 +1,6 @@
-//! Decode an admitted Build locator using the compiler-owned payload schema.
+// Support decoders for `native_bindings` that validate and translate evaluated
+// `ForeignBinding` and `ForeignExport` payloads into compiler-owned locator
+// candidates.
 
 use semantic_vocabulary::{ForeignExportCandidate, ForeignLocatorCandidate, NativeBindingLocator};
 
@@ -10,7 +12,7 @@ pub(super) trait NativeLocatorValue: Sized {
 
 pub(super) struct NativeLocatorCase<'value, Value> {
     pub name: &'value str,
-    pub fields: Vec<(&'value str, Value)>,
+    pub fields: Vec<(&'value str, Value)>, // Ordered to match the compiler-owned variant declaration.
 }
 
 pub(super) fn decode_native_locator<Value: NativeLocatorValue>(
@@ -168,6 +170,8 @@ pub(super) fn decode_foreign_export_locator<Value: NativeLocatorValue>(
     }
 }
 
+// Enforce exact field count, names, and declaration order so schema drift
+// between the stdlib declaration and this decoder fails closed immediately.
 fn exact_fields<Value: NativeLocatorValue, const N: usize>(
     case: NativeLocatorCase<'_, Value>,
     names: [&str; N],
@@ -190,6 +194,8 @@ fn exact_fields<Value: NativeLocatorValue, const N: usize>(
     }))
 }
 
+// Unused generic length parameters on a variant must be zero so callers cannot
+// smuggle unconsumed width parameters through the locator schema.
 fn require_unused_width(width: u64, label: &str) -> Result<(), String> {
     (width == 0)
         .then_some(())

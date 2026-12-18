@@ -1,4 +1,4 @@
-//! Resolve spans against the exact admitted source cohort while its package names are available.
+// Resolves diagnostic `SourceSpan` locations against the admitted `SourceMap` and active package names while both are in scope.
 use crate::PackageCompilationInputs;
 use diagnostics::Diagnostic;
 
@@ -8,6 +8,7 @@ pub fn attribute_diagnostics(
     package_inputs: Option<&PackageCompilationInputs>,
 ) {
     for diagnostic in diagnostics {
+        // Leave already-attributed diagnostics untouched so earlier stage attributions survive.
         if diagnostic.resolved_location.is_some() {
             continue;
         }

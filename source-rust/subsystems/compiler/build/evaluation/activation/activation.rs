@@ -1,34 +1,28 @@
-/*
-Retain and step a single source-issued `Build` activation (`TerminalBuildHost`,
-`TerminalBuildActivation`, `ReturnedBuild`).
-
-Why `TerminalBuildActivation` is a stateful coroutine owned by the caller rather
-than a callback loop:
-1. One `TerminalBuildHost` mints a single invocation-local root receiver
-   (`original = TerminalStructuralValue::minted(1, ...)`), wires the request,
-   binding, and filesystem host adapters (`TerminalBuildRequestHost`,
-   `TerminalBuildBindingHost`, `TerminalBuildFilesystemHost`) to that exact
-   receiver token, and starts at most one `TerminalBuildActivation` (`started`
-   atomic guard). Neither a second instance nor a guest-constructed struct of
-   the same type can forge host requests.
-2. The project Build driver drives the activation in work slices via `advance(additional_work)`.
-   Whenever `advance` pauses on a provider readiness demand (`AwaitingEffect`) or
-   a Product declaration query (`HostComputationPending`), the activation stays
-   suspended in place with its live `TerminalInstance` and `EvaluationInvocationAccount`
-   intact while the driver installs the backing checked before entry or answers the query via
-   `install_provider` or `answer_query`.
-3. Every mutating transition (`advance`, `install_provider`, `answer_query`) sets
-   `self.state = ActivationState::Refused` before performing fallible work and
-   restores `Running` or `Returned` only on success, so any partial failure
-   permanently poisons the activation rather than letting later steps conceal an
-   incomplete provider installation or failed query.
-4. On normal return (`complete`), we extract the plain settings from borrowed
-   entry `0` (`crate::build_settings::extract`), close the interpreter instance before
-   draining host selections and logs, validate the authored project role
-   (`project::destination`), and return `ReturnedBuild` with its complete
-   request and demanded-source ledgers attached for coordinator source-join
-   settlement.
-*/
+// We retain and step a single source-issued `Build` activation through three
+// types: `TerminalBuildHost` (one-shot factory), `TerminalBuildActivation`
+// (live interpreter coroutine), and `ReturnedBuild` (settled ledger after
+// normal return). One host mints a single invocation-local root receiver
+// (`TerminalStructuralValue::minted(1, ...)`), wires the request, binding, and
+// filesystem host adapters to that exact token, and enforces single startup
+// with an atomic `started` guard so neither a second activation nor a
+// guest-constructed struct of the same type can forge host requests.
+//
+// We expose `TerminalBuildActivation` as a caller-driven coroutine rather than
+// a callback loop so the project Build driver can step it in work slices via
+// `advance(additional_work)` while keeping the live `TerminalInstance` and
+// `EvaluationInvocationAccount` suspended in place whenever the guest pauses on
+// provider readiness (`Provide`), dependency preparation (`Prepare`), or a
+// Product declaration query (`Query`). On normal return, `complete` extracts
+// settings and project destination from borrowed entry `0`, closes the
+// interpreter instance before draining host selections and logs, and returns
+// `ReturnedBuild` for coordinator source-join settlement.
+//
+// :PoisonOnEntry — every mutating transition (`advance_diagnostic`,
+// `answer_query`, `install_provider`, `dependency_prepared`) sets `self.state`
+// to `ActivationState::Refused` before doing fallible work and restores
+// `Running` or `Returned` only on success, so any partial failure permanently
+// poisons the activation instead of letting later steps run over half-applied
+// state.
 
 mod arguments;
 pub(crate) mod preparation;
@@ -415,11 +409,11 @@ pub struct TerminalBuildHost {
     providers:
         Arc<crate::build_execution::admission::provider_execution::BuildProviderInstallation>,
     account: EvaluationInvocationAccount,
-    original: TerminalStructuralValue,
+    original: TerminalStructuralValue, // Minted once with id 1; host adapters reject any other receiver token.
     requests: Arc<TerminalBuildRequestHost>,
     bindings: Arc<TerminalBuildBindingHost>,
     filesystem: Arc<crate::build_execution::host::filesystem::TerminalBuildFilesystemHost>,
-    started: std::sync::atomic::AtomicBool,
+    started: std::sync::atomic::AtomicBool, // One-shot guard; `start` swaps to true and refuses any second call.
     execution_profile: Option<target::TargetProfile>,
     default_source: bool,
     default_sources: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
@@ -741,9 +735,9 @@ impl TerminalBuildHost {
 }
 
 enum ActivationState {
-    Running,
-    Returned,
-    Refused,
+    Running, // Live and eligible for `advance`, `answer_query`, `install_provider`, or `dependency_prepared`.
+    Returned, // Guest returned normally; only `complete` is valid now.
+    Refused, // Permanently poisoned after a failed or aborted transition.
 }
 
 pub struct TerminalBuildActivation {
@@ -798,6 +792,7 @@ impl TerminalBuildActivation {
         if !matches!(self.state, ActivationState::Running) {
             return Err("Product query answer requires a live activation".into());
         }
+        // :PoisonOnEntry
         self.state = ActivationState::Refused;
         if !dependencies.is_empty() {
             let product_dependency_count = self
@@ -871,6 +866,7 @@ impl TerminalBuildActivation {
         if !matches!(self.state, ActivationState::Running) {
             return Err("Build provider installation requires a live readiness pause".into());
         }
+        // :PoisonOnEntry
         self.state = ActivationState::Refused;
         let request = self
             .host
@@ -917,6 +913,7 @@ impl TerminalBuildActivation {
         if !matches!(self.state, ActivationState::Running) {
             return Err("Build dependency preparation requires a live readiness pause".into());
         }
+        // :PoisonOnEntry
         self.state = ActivationState::Refused;
         let awaited = self
             .host
@@ -977,6 +974,7 @@ impl TerminalBuildActivation {
             ActivationState::Refused => return Err(refusal("Build activation has already failed")),
             ActivationState::Running => {}
         }
+        // :PoisonOnEntry
         self.state = ActivationState::Refused;
         self.work
             .replenish(additional_work)

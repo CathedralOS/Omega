@@ -1,12 +1,22 @@
-/*
-Host import adapters for an evaluated Build program.
-
-A running Build machine interacts with the compiler through three bounded host
-surfaces: declaration and provider binding effects (`bindings`), captured-input
-and output filesystem calls (`filesystem`), and project/dependency/log host
-requests (`requests`). Each adapter authenticates its compiler-issued facet or
-activation ticket before recording or executing an effect.
-*/
+// Host import adapters for an evaluated Build program.
+//
+// A running Build machine interacts with the compiler through bounded host
+// surfaces: declaration and provider binding effects (`bindings`), captured-input
+// and output filesystem calls (`filesystem`), fixed-peer UDP datagrams (`network`),
+// reviewed external program launches (`programs`), and project/dependency/log
+// host requests (`requests`). Each adapter authenticates its compiler-issued
+// facet, opaque marker, or activation ticket before recording or executing an
+// effect.
+//
+// Opaque structural marker identities are partitioned into disjoint bands across
+// the host adapters so forged or cross-surface markers never collide:
+// - guest allocations: `0..` (below `1 << 59`)
+// - workspace snapshots (`requests/workspace.rs`): `[1 << 59, 1 << 60)`
+// - reflected services (`requests/dependency_options.rs`): `[1 << 60, 1 << 61)`
+// - dependency option sets (`requests/dependency_options.rs`): `[1 << 61, 1 << 62)`
+// - activation-scoped handles (`requests/requests.rs`): `[1 << 62, 1 << 63)`
+// - descending filesystem and product-description markers: `u64::MAX - 1` down to `2`
+// - original `Output` root marker: `ORIGINAL_OUTPUT_IDENTITY` (`u64::MAX`)
 
 #[path = "host/bindings/bindings.rs"]
 pub mod bindings;

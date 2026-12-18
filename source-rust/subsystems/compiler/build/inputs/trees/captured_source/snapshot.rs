@@ -1,4 +1,5 @@
-//! Non-following lookup and reads from the input retained for this Build activation.
+// Non-following path lookup, bounded byte reads, inert symlink inspection, and
+// direct-child directory listing over a `CapturedBuildSourceInput`.
 
 use super::{CapturedBuildSourceInput, CapturedSourceEntry};
 
@@ -127,6 +128,9 @@ impl CapturedBuildSourceInput {
             return Ok(children);
         }
         let prefix_len = path.len();
+        // In unsigned byte order, `'-'` (0x2D) and `'.'` (0x2E) sort before `'/'`
+        // (0x2F), so sibling entries like `dir-a` or `dir.b` sit between `dir`
+        // and `dir/...` and must be skipped before scanning direct children.
         let start = first_sorted_index_by(&self.entries, |(member, _)| {
             let member = member.as_slice();
             match member.get(..prefix_len) {

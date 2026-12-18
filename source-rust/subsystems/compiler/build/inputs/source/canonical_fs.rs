@@ -1,10 +1,4 @@
-// Host-filesystem permission mode, path-byte, and row-ceiling helpers shared by canonical `Source` walkers.
-//
-// On Unix, physical `Source` directories must carry exact mode `0o555` and files must
-// carry `0o444` (non-executable) or `0o555` (executable) so widened host permissions
-// cannot impersonate a sealed canonical tree. Non-Unix hosts carry no POSIX mode
-// surface, report `false` for the executable bit, and require portable UTF-8 path
-// spellings.
+// Enforces canonical Unix permission modes, portable symlink target byte ceilings, and metadata row limits for physical `Source` tree walkers.
 
 #[cfg(unix)]
 use std::path::Path;
@@ -27,6 +21,9 @@ pub(crate) fn require_canonical_mode(
     }
 }
 
+// On Unix, physical `Source` files must carry exact `0o444` (non-executable) or `0o555`
+// (executable) so widened host permissions cannot impersonate a sealed canonical tree;
+// non-Unix hosts expose no POSIX mode surface and always report non-executable.
 #[cfg(unix)]
 pub(crate) const CANONICAL_FILE_MODE: u32 = 0o444;
 #[cfg(unix)]
@@ -90,6 +87,7 @@ pub(crate) fn os_str_bytes(value: &std::ffi::OsStr) -> Result<Vec<u8>, String> {
         .ok_or_else(|| "physical Source path is not portable UTF-8".to_owned())
 }
 
+// Checked arithmetic prevents `rows + stack + 1` overflow from silently bypassing the ceiling.
 pub(crate) fn check_metadata_row_ceiling(rows: usize, stack: usize) -> Result<(), String> {
     if rows
         .checked_add(stack)

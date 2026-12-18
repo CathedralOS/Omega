@@ -1,10 +1,19 @@
 //! Write the same canonical plan and service-schema bytes for hashing and retention.
 
+// Support module for `providers::plans`: streams domain-separated BLAKE3
+// preimages for `ProviderPlan` and `ServiceSchema`, optionally teeing the exact
+// bytes into a buffer when callers need the retained preimage.
+
 use crate::plans::{ProviderBinding, ProviderIdentityTable};
 
+// @Volatile: must stay in lockstep with `component_description::retained_plan::ProviderPlanInput`
+// and the frozen `checked-provider.v8` fixture in `retained_inputs_tests.rs`.
 pub(super) const PROVIDER_PLAN_DOMAIN: &[u8] = b"omega.provider-plan.blake3.v8\0";
 
-pub(crate) struct ProviderPlanDigestEncoder(wire::crypto::blake3::Hasher, Option<Vec<u8>>);
+pub(crate) struct ProviderPlanDigestEncoder(
+    wire::crypto::blake3::Hasher,
+    Option<Vec<u8>>, // `Some` when recording the exact preimage bytes alongside hashing.
+);
 
 impl ProviderPlanDigestEncoder {
     pub(super) fn byte(&mut self, value: u8) {

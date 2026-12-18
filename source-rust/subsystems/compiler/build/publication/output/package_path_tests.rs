@@ -1,6 +1,6 @@
-// Unit tests verifying that `checked_native_package_path` surfaces a published
-// `.app` root only when the package receipt replays on its own, names the same
-// executable as the flat receipt, and matches the retained application identity.
+// Unit tests checking that `checked_native_package_path` exposes a macOS `.app`
+// root only when its package receipt, flat executable receipt, and retained
+// application identity all agree.
 
 use super::*;
 use native_artifact::{
@@ -10,7 +10,7 @@ use native_artifact::{
 };
 use std::path::{Path, PathBuf};
 
-struct PublicationDirectory(PathBuf);
+struct PublicationDirectory(PathBuf); // Temporary test directory removed on drop.
 
 impl Drop for PublicationDirectory {
     fn drop(&mut self) {

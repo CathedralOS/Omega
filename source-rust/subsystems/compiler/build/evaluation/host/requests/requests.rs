@@ -1,18 +1,25 @@
-/*
-Project requests, logs and generated source from an admitted Terminal Build.
-
-Source production authenticates protocol declarations and exact call sites, and
-each activation authenticates its original compiler-issued `Build` receiver (or
-projected `Build.log` facet) before accepting guest arguments. We validate all
-borrowed UTF-8, identifier, and workspace-member-path inputs before reserving
-accounting storage or copying request payloads.
-
-The coordinator drains `IssuedBuildRequest` items between execution steps to
-start dependency work while owning the final role, alias, and dependency join.
-Draining requests does not release payload accounting: each `IssuedBuildRequest`
-carries its own storage lease, and `BuildLog` retains its line leases until
-normal-return settlement charges result custody and publishes the log bytes.
-*/
+// Project requests, dependency registrations, validations, logs, datagrams, and
+// program launches for an admitted Terminal Build activation.
+//
+// Source production authenticates protocol declarations and exact call sites,
+// and each activation authenticates its original compiler-issued `Build`
+// receiver (or projected `Build.log` facet) before accepting guest arguments.
+// We validate all borrowed UTF-8, identifier, and workspace-member-path inputs
+// before reserving accounting storage or copying request payloads.
+//
+// `ActivationHandles` packs opaque handle identities into `[1 << 62, 1 << 63)`:
+// bit 62 is the band tag, bits 22..62 hold a process-wide monotonic 40-bit
+// `activation_id`, bit 21 distinguishes `Registration` vs `InputBinding`, and
+// bits 0..21 hold the dense table slot. Handles from sibling or expired
+// activations therefore never collide or resolve here, and kind confusion is
+// rejected in O(1).
+//
+// The coordinator drains `IssuedBuildRequest` items between execution steps to
+// start dependency work while owning the final role, alias, and dependency join.
+// Draining requests does not release payload accounting: each
+// `IssuedBuildRequest` carries its own storage lease, and `BuildLog` retains
+// its line leases until normal-return settlement charges result custody and
+// publishes the log bytes.
 
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use package_compilation::build_declarations::{
@@ -115,8 +122,8 @@ impl ActivationHandles {
 
 pub struct IssuedBuildRequest {
     request: BuildRequest,
-    backing: crate::build_execution::DependencyBacking,
-    _storage: Option<EvaluationStorageLease>,
+    backing: crate::build_execution::DependencyBacking, // Delegated programs, directory remaps, filesystem view, and network grant.
+    _storage: Option<EvaluationStorageLease>, // Keeps request payload charged to the emitting Build until dropped.
 }
 
 impl IssuedBuildRequest {
@@ -157,7 +164,7 @@ pub struct TerminalBuildRequestHost {
     datagrams: Option<super::network::Datagrams>,
     programs: Arc<super::programs::ProgramInstallation>,
     filesystem: Arc<super::filesystem::TerminalBuildFilesystemHost>,
-    handles: ActivationHandles,
+    handles: ActivationHandles, // Unique 40-bit activation tag for minting/checking registration & binding handles.
     inputs: InputBindings,
     options: dependency_options::IssuedDependencyOptions,
     workspace: workspace::WorkspaceCatalogs,
@@ -165,11 +172,11 @@ pub struct TerminalBuildRequestHost {
     calls: Arc<[TerminalBuildRequestCall]>,
     original: TerminalStructuralValue,
     account: Option<EvaluationInvocationAccount>,
-    requests: Mutex<Vec<IssuedBuildRequest>>,
+    requests: Mutex<Vec<IssuedBuildRequest>>, // Drained incrementally by the coordinator between interpreter steps.
     registrations: Mutex<Registrations>,
     validations: Mutex<Vec<BuildValidationRequest>>,
     output: Mutex<BuildRequestOutput>,
-    original_log: Option<TerminalStructuralValue>,
+    original_log: Option<TerminalStructuralValue>, // Projected `Build.log` facet, resolved only if `LogLine` is called.
     diagnostic_output_bytes: Option<u64>,
 }
 

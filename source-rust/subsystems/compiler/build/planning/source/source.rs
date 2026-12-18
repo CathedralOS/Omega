@@ -1,5 +1,29 @@
 //! Prepare the complete Build from its captured source and open its Product after settlement.
 
+// We own the source-side lifecycle of a Build stage:
+//   1. `assemble_in_project` freezes a deterministic `ImmutableSourceParseCheckpoint`
+//      against the shared project `SourcePreparation` catalogue and assembles the
+//      Build's syntax (`AssembledPlanningStage`). Splitting assembly from checking
+//      lets callers assign `SourceId`s deterministically before fanning out
+//      `finish_assembled_in_project` across worker threads.
+//   2. `finish_assembled_in_project` lowers and judges the Build entry through the
+//      side-table pipeline (`Stages 02 -> 07`, `TerminalPublication::Invocation`),
+//      optionally running a provisional whole-subject check first, and produces a
+//      `PreparedPlanningStage` carrying both the runnable evaluation and a
+//      `PlanningSource` holding `DeferredProductSources`.
+//   3. After `project_build::interpret` completes, `open_product` / `open_pending`
+//      assembles the deferred Product sources into a `PlannedProduct` and
+//      schedules any owed `BuildRecheck` (either synchronously or on a budget
+//      worker) before the Product can be settled.
+//
+// `PlannedProduct::build_handoff_with_timings` derives the dependency's
+// `PackageBuildHandoff`, reusing `handoff_cache` only for admitted declarations
+// while still re-running source binding and Product selection on every open.
+//
+// We intentionally keep Build evaluation stepping in `project_build.rs` and
+// Build-script host bindings in `evaluation/`; this module only bridges source
+// assembly, side-table Build judgment, Product queries, and Product opening.
+
 use super::super::{PlanningServices, refusal};
 use source_compiler::SourcePreparation;
 
@@ -110,12 +134,12 @@ pub struct PreparedPlanningStage {
 pub(crate) struct PlanningSource {
     pub(crate) file_imports: source_compiler::FileImportAdvisories,
     pub(crate) declaration_usage: source_compiler::DeclarationUsageAdvisories,
-    query_authors: Option<Arc<SourceMap>>,
-    pub(crate) deferred: DeferredProductSources,
+    query_authors: Option<Arc<SourceMap>>, // SourceMap from the Build's accepted Invocation publication; anchors query/selection spans.
+    pub(crate) deferred: DeferredProductSources, // Unopened Product roots held until Build settlement.
     pub(crate) preparation: SourcePreparation,
     pub(crate) timings: CompileTimings,
     pub(crate) supplied_libraries: Arc<[SuppliedBuildLibrary]>,
-    original: Option<PackageCompilationInputs>,
+    original: Option<PackageCompilationInputs>, // Present for named package Builds; `None` for anonymous local captures.
     profile: TargetProfile,
 }
 
@@ -133,7 +157,7 @@ pub struct PlannedProduct {
     pub(crate) runtime_consents: Option<Arc<[RuntimePolicyDecision]>>,
     pub(crate) source: AssembledSyntax,
     pub(crate) package_inputs: Option<PackageCompilationInputs>,
-    pub(crate) suppliers: Vec<(semantic_vocabulary::PackageKeyIdentity, PlannedProduct)>,
+    pub(crate) suppliers: Vec<(semantic_vocabulary::PackageKeyIdentity, PlannedProduct)>, // Strictly sorted by package key, deduplicated last-wins via `with_component_suppliers`.
     pub(crate) preparation: SourcePreparation,
     pub(crate) timings: CompileTimings,
     /// Build work spent opening the dependency Products this one was formed from.

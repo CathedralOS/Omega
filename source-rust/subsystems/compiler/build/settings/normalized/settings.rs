@@ -1,4 +1,20 @@
-//! The normalized target and runtime choices produced by a returned Build value.
+// Defines `EvaluatedBuildSettings`, the normalized target and runtime choices
+// produced from a returned `BuildPlan`.
+//
+// Each field holds a validated, target-independent or per-target setting ready
+// for downstream compilation: hosted presentation intent, application
+// identifier, PE subsystem word, root optimization selections, x86 deployment
+// feature claims, per-target CPU feature overrides, explicit ELF `PT_INTERP`
+// plans, test disablement, and proof index-expansion limits.
+// `X86DeploymentClaim` expands into `target::X86FeatureSet` only when the
+// requested `TargetProfile` has an `x86_64` native realization, and admits a
+// scalar FMA provider only for AVX+FMA3 claims on x86_64 profiles.
+
+// Scope boundary: this module owns only the settled settings data model and
+// per-target policy lookups. Raw `BuildPlan` readback lives in
+// `settings/settings.rs`, and subtractive release rollback lives in
+// `settings/optimizations/`.
+
 #![forbid(unsafe_code)]
 
 use optimization_selections::OptimizationSelections;
@@ -15,7 +31,7 @@ pub struct EvaluatedBuildSettings {
     pub subsystem: u16, // PE optional-header Subsystem word (console 3 when unstated).
     pub optimizations: OptimizationSelections, // Exact root-build optimization selections.
     pub x86_deployment_claim: X86DeploymentClaim, // Authored x86 deployment-feature claim admitted per realized x86 profile.
-    pub cpu_features: Vec<CpuFeatureRow>,
+    pub cpu_features: Vec<CpuFeatureRow>, // Per-target CPU feature policy overrides authored on top of `x86_deployment_claim`.
     pub elf_interpreters: ElfInterpreterSelections, // Authored per-target ELF loader selections (`PT_INTERP`).
     pub tests_disabled: bool, // Authored `builder.tests.disabled`: registered groups stay checked but are reported disabled, never run or passed.
     pub proof_index_expansion_terms: u64, // Authored `builder.proof.index_expansion_terms` (positive, default 64).
@@ -23,8 +39,8 @@ pub struct EvaluatedBuildSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct CpuFeatureRow {
-    pub profile: target::TargetProfile,
-    pub features: Vec<(target::CpuFeature, target::CpuFeaturePolicy)>,
+    pub profile: target::TargetProfile, // Target profile this override row applies to.
+    pub features: Vec<(target::CpuFeature, target::CpuFeaturePolicy)>, // Explicit feature allow/forbid overrides for `profile`.
 }
 
 impl CpuFeatureRow {

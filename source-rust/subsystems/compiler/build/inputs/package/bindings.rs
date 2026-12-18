@@ -1,10 +1,5 @@
-// Caller-supplied binding carriers for one package compilation:
-// `PackageSourceBinding` binds a package identity, canonical name, physical
-// source root, and optional captured source tree or `Build::Source` metadata
-// index; `PackageDependencyBinding` binds a requester-local alias in `Product`
-// or `Build` scope; and `IndependentComponentDescription` carries unverified
-// component description bytes alongside the expected `TerminalPsiIdentity` for
-// build settlement verification.
+// Caller-supplied package source, dependency, and independent-component
+// binding carriers for one package compilation.
 
 use super::canonical_source_root;
 use crate::build_declarations::DependencyPurpose;
@@ -18,17 +13,17 @@ use terminal_psi::TerminalPsiIdentity;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageSourceBinding {
-    pub(super) build_entries: super::PackageBuildEntries,
+    pub(super) build_entries: super::PackageBuildEntries, // Entered Build files verified against `captured_source`.
     pub(super) identity: PackageKeyIdentity,
-    pub(super) canonical_name: String,
-    pub(super) resolution: Option<[u8; 32]>,
-    pub(super) source_root: PathBuf,
-    pub(super) local_lineage: Option<build_consent::source_acquisition::ExternalLocalLineage>,
-    pub(super) preparing_source: Option<crate::CapturedLocalSource>,
-    pub(super) canonical_source_metadata: Option<CanonicalFilesystemMetadataIndex>,
+    pub(super) canonical_name: String, // Must be lowercase `snake_case`; validated during graph construction.
+    pub(super) resolution: Option<[u8; 32]>, // Optional `ImmutableSourceResolution` digest from the resolver.
+    pub(super) source_root: PathBuf, // Physical root (or logical root when `captured_source` is set).
+    pub(super) local_lineage: Option<build_consent::source_acquisition::ExternalLocalLineage>, // Authored directory preserved across immutable snapshots for overlap checks.
+    pub(super) preparing_source: Option<crate::CapturedLocalSource>, // Original acquisition before a Build returned a successor directory.
+    pub(super) canonical_source_metadata: Option<CanonicalFilesystemMetadataIndex>, // Allowed only on the root package when `captured_source` is absent.
     pub(super) captured_source:
         Option<Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>,
-    pub(super) captured_build_source: Option<build_consent::build_output::CapturedBuildSourceInput>,
+    pub(super) captured_build_source: Option<build_consent::build_output::CapturedBuildSourceInput>, // Retained Build input derived from `captured_source`.
 }
 
 impl PackageSourceBinding {
@@ -217,11 +212,11 @@ impl PackageDependencyBinding {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndependentComponentDescription {
-    package: PackageKeyIdentity,
-    expected_subject: TerminalPsiIdentity,
+    package: PackageKeyIdentity, // Dependency package compiled as its own independent component.
+    expected_subject: TerminalPsiIdentity, // Expected checked Terminal Psi identity verified at settlement.
     /// Independent selections of this package's checked Product for the same target (sorted, unique).
     independent_suppliers: Vec<PackageKeyIdentity>,
-    description: Arc<[u8]>,
+    description: Arc<[u8]>, // Unverified component description bytes checked by downstream settlement.
 }
 
 impl Record for IndependentComponentDescription {

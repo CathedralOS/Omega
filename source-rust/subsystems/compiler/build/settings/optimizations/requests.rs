@@ -1,5 +1,14 @@
-//! Product optimization requests and subtractive release overlays.
-//! Native programs carry the settled selections; they never interpret these requests.
+// Entry point for product optimization requests and subtractive release
+// overlays (`optimization_requests`).
+//
+// Re-exports `OptimizationSelections`, `OptimizationReportRequest`, and the
+// `rollback` overlay types so build orchestration can validate rollback scope
+// against the requested product phase and settle effective selections before
+// compilation begins.
+
+// Scope boundary: native programs receive only the settled selections and
+// never interpret rollback or report requests.
+
 #![forbid(unsafe_code)]
 mod report_request;
 #[path = "rollback/rollback.rs"]

@@ -1,4 +1,7 @@
-//! Bounded `record_storage` serialization helpers for restored bundled `EvaluatedBuild`s.
+// Support module for `build_evaluation_result` providing bounded `record_storage`
+// serialization and deserialization for bundled `EvaluatedBuild` records.
+// @Volatile: variant discriminant tags (`0u8`, `1u8`, `2u8`) and field order
+// must stay paired between each `write_*` and `read_*` function in this file.
 
 use super::{
     BuildConfig, BuildConstants, BuildSubjectValidation, ComputedBuildConfig,
@@ -323,6 +326,8 @@ fn write_test_group_config(
     output: &mut RecordWriter,
 ) -> Result<(), RecordError> {
     output.record(|output| {
+        // Bit 0 encodes `disabled`, bit 1 encodes whether `tags` follows so
+        // untagged records stay wire-compatible with older bundled packages.
         let flags = u8::from(config.disabled) | (u8::from(!config.tags.is_empty()) << 1);
         flags.write(output)?;
         if !config.tags.is_empty() {

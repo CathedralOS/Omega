@@ -1,4 +1,4 @@
-//! Build and Product source ownership through preparation, query and publication.
+// Unit tests for source assembly cohort isolation, Build prelude binding, successor entry validation, and nested-package exclusion.
 
 #[path = "../../../../../../../tests/support/fixture_repository.rs"]
 mod fixture_repository;

@@ -1,6 +1,4 @@
-//! Connect each import to the admitted source it selected. Build and Product
-//! can load the same path with different permissions. Keep both the importing
-//! file and its selected target when handing the names to the compiler.
+// Connects resolved authored imports to their exact scope-matched `SourceId` targets and reports unbound Build imports.
 
 use super::ReconciledPackageImportRequest;
 use super::SourceStorage;
@@ -15,10 +13,10 @@ use std::path::PathBuf;
 pub(super) struct ImportOccurrence {
     source: SourceId,
     span: source_text::Span,
-    ordinal: usize,
+    ordinal: usize, // Per-file authored import ordinal used to deduplicate and match pending Build imports.
     authored_path: String,
     alias: String,
-    package_alias: Option<String>,
+    package_alias: Option<String>, // `None` for local and `{omega}` toolchain imports; `Some` for dependency package aliases.
 }
 
 impl ImportOccurrence {

@@ -1,43 +1,24 @@
-//! Admit the toolchain declaration for the Build value the host issues.
-//!
-//! A Build script runs against one compiler-owned `BuildPlan` value: the host
-//! builds it, hands the script `@mutable BuildPlan`, and decodes what the script left
-//! in it by field. Two things must hold before that is sound.
-//!
-//! The first is the vocabulary the host decodes: the program declares the
-//! toolchain's `BuildPlan` exactly once. Its deployment features and optimizations
-//! must use the corresponding toolchain declarations.
-//!
-//! The second is that source cannot construct, store or return a `BuildPlan`
-//! value of its own, because the host would decode a forged one as if it had
-//! issued it. That rule belongs to `BuildPlan`'s declaration: its one `seal`
-//! field is the toolchain's `BuildSeal`, which is not `[copy]`, in the
-//! toolchain's domain that an access policy governs
-//! ([access policies](../../../../../../../../wiki/spec/resources/access.md)). The
-//! lowered-form checker admits no source issuer for such a domain and no
-//! zero-established or literal value of a record holding one, so the only
-//! `BuildPlan` a script holds is the one it was lent. That the declaration has
-//! this shape is checked here; the checker judges the program against it.
+// Source-free validation of the toolchain `BuildPlan` declaration and unforgeable `BuildSeal` field for `build_value`.
 
 use diagnostics::Diagnostic;
 
-/// Source-free description of one field on the toolchain `BuildPlan` declaration.
+// Source-free description of one field on the toolchain `BuildPlan` declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildActivationFieldSummary {
     pub name: String,
-    pub exact_toolchain_type: Option<String>,
-    pub matches_storage_lifetime: bool,
+    pub exact_toolchain_type: Option<String>, // `None` if the field's type is not an exact toolchain type.
+    pub matches_storage_lifetime: bool, // Required true for `product` so it binds to `BuildPlan`'s storage lifetime.
 }
 
-/// Source-free summary of the toolchain `BuildPlan` declaration and prelude facets
-/// used by [`super::BuildValueAdmission::admit_from_summary`] without `TypedTrees`.
+// Source-free summary of the toolchain `BuildPlan` declaration and prelude facets
+// consumed by `BuildValueAdmission::admit_from_summary` without `TypedTrees`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BuildActivationSummary {
-    pub build_plan_count: usize,
-    pub storage_lifetime_count: usize,
+    pub build_plan_count: usize, // Must be exactly 1; 0 or >1 fails closed.
+    pub storage_lifetime_count: usize, // Must be exactly 1.
     pub fields: Vec<BuildActivationFieldSummary>,
-    pub seal_field_count: usize,
-    pub seal_is_valid_issued_toolchain_seal: bool,
+    pub seal_field_count: usize,                   // Must be exactly 1.
+    pub seal_is_valid_issued_toolchain_seal: bool, // Non-`[copy]` `BuildSeal` in an access-policy-governed toolchain domain.
     pub has_identifier_field: bool,
     pub facets: Vec<String>,
 }

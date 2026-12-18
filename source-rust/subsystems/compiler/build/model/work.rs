@@ -1,10 +1,11 @@
-//! Bind the Psi work meter to the account that pays for one Build evaluation.
+// We bind the Psi `WorkMeter` to an optional `EvaluationInvocationAccount` so
+// sponsored evaluations pay for every metered work unit through the account.
 use crate::accounting::EvaluationInvocationAccount;
 use crate::contracts::{EvaluationAccountingError, EvaluationMeasurementIdentity};
 use terminal_work::{WorkMeter, WorkPayment, WorkSchedule};
 
 #[derive(Debug, Clone)]
-pub struct EvaluationWorkPayment(Option<EvaluationInvocationAccount>);
+pub struct EvaluationWorkPayment(Option<EvaluationInvocationAccount>); // `None` for unsponsored local metering.
 pub type EvaluationWorkMeter = WorkMeter<EvaluationWorkPayment>;
 
 impl EvaluationWorkPayment {

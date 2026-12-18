@@ -1,12 +1,12 @@
-//! Single-engine observation model shared by Psi and native test execution.
+// Defines the shared observation and termination-matching model used by Psi, native, and Wasm registered test engines.
 use crate::observations::ProcessExitObservation;
 use terminal_psi::CrashCause;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum EngineError {
-    Failed(String),
-    Incomplete(String),
-    Unavailable(String),
+    Failed(String),      // Definitive test or harness failure.
+    Incomplete(String),  // Resource/timeout/ambiguity prevented a verdict.
+    Unavailable(String), // Engine cannot run this target or host configuration.
 }
 
 /// Explicit distinction between an absent file and a present (possibly empty) file.
@@ -51,7 +51,7 @@ pub(super) enum PsiTermination {
 pub(super) struct NativeTermination {
     pub target: target::TargetProfile,
     pub status: ProcessExitObservation,
-    pub can_exit: bool,
+    pub can_exit: bool, // True when the program can call explicit process exit, making numeric status codes ambiguous.
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,6 +96,8 @@ impl NativeTermination {
             ),
             PsiTermination::Exited(_) => return Some(false),
         };
+        // Return `None` (inconclusive) instead of `Some(true)` whenever the observed
+        // status could have come from an explicit exit, Unix low-byte truncation, or trap.
         match matches {
             Some(true) if ambiguous => None,
             decided => decided,
@@ -133,7 +135,7 @@ pub(super) struct TestObservation {
     pub termination: TestTermination,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
-    pub files: Vec<(Vec<u8>, FileObservation)>,
+    pub files: Vec<(Vec<u8>, FileObservation)>, // Declared output paths paired with their observed presence/bytes.
 }
 
 pub(super) type EngineRun = Result<TestObservation, EngineError>;

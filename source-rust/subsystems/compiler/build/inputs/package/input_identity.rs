@@ -1,5 +1,5 @@
-//! Identity of a prepared dependency and the products its Build supplies.
-//! Staged Build receipts retain these commitments when a parent resumes.
+// Computes domain-separated identity digests for `PackageBuildHandoff` and
+// `PackageCompilationInputs` retained in staged Build receipts.
 
 use crate::digest_encoder::DomainDigestEncoder;
 use crate::{
@@ -8,11 +8,13 @@ use crate::{
 };
 use build_consent::filesystem_authority::CanonicalFilesystemMetadataIndex;
 
-// Previously issued Build receipts bind this domain.
+// @Volatile: Previously issued Build receipts bind this exact domain tag and
+// field layout; changing either invalidates stored receipts.
 const INPUTS_DIGEST_DOMAIN: &[u8] = b"OMEGA-COMPILED-REVIEW-CACHE-INPUTS\x08";
 
 impl PackageBuildHandoff {
     pub fn identity_digest(&self) -> [u8; 32] {
+        // @Volatile: Domain tag bound by persisted dependency handoff receipts.
         let mut digest = DomainDigestEncoder::new(b"omega-package-build-products-v6\0");
         hash_generated_bundle(&mut digest, self);
         digest.finish()

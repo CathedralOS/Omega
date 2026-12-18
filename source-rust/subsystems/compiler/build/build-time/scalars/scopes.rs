@@ -1,4 +1,4 @@
-//! Prepare and extend scalar work for a published program using the target inputs that produced each receipt.
+// Prepares and extends invocation-local scalar evaluation completions across target scopes.
 use crate::scalars::TargetImportRealizations;
 use crate::scalars::receipts::CanonicalScalarEvaluationReceipt;
 use psi_scalar_applications::{ScalarApplicationClosure, ScalarApplicationObservations};
@@ -25,9 +25,9 @@ pub struct ScalarScopeEvaluation {
 /// import adapters, physical layout, address model or sponsored work account.
 pub struct ScalarApplicationCompletion {
     artifact: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
-    primary: Option<String>,
+    primary: Option<String>, // Primary deployment target; only this scope receives `requested` demands.
     completed: psi_scalar_applications::AdmittedScalarApplications,
-    scopes: Vec<ScalarScopeEvaluation>,
+    scopes: Vec<ScalarScopeEvaluation>, // Retained per-scope inputs reused verbatim by `extend`.
     sponsor: Option<build_model::accounting::EvaluationInvocationAccount>,
 }
 

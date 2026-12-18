@@ -1,10 +1,6 @@
-// Complete per-purpose output handoffs (`PackageBuildHandoff`) from admitted
-// dependency Builds. Each handoff bundles generated Omega source units,
-// retained provider selections, and native binding declarations/intents under
-// one checked activation purpose, target profile, build execution profile,
-// dependency closure, and source-consumption commitment. Every consumer
-// validates closure, purpose, target, and build execution profile before
-// admitting the handoff.
+// Per-purpose output handoffs (`PackageBuildHandoff`) from admitted dependency
+// Builds, plus closure, purpose, target, and execution-profile validation on
+// `PackageCompilationInputs`.
 
 use super::{PackageCompilationInputError, PackageCompilationInputs, PackageDependencyClosure};
 use crate::PackageSourceConsumptionCommitment;
@@ -35,12 +31,12 @@ struct PackageBuildHandoffContents {
     build_execution_profile: Option<target::TargetProfile>,
     dependency_closure: PackageDependencyClosure,
     source_consumption_commitment: PackageSourceConsumptionCommitment,
-    sources: Vec<PackageGeneratedSource>,
-    provider_selections: Arc<[RetainedProviderSelection]>,
-    selection_observation: Option<[u8; 32]>,
+    sources: Vec<PackageGeneratedSource>, // Generated `.omg` files emitted by the dependency Build.
+    provider_selections: Arc<[RetainedProviderSelection]>, // All entries share one Build activation; non-empty requires `selection_observation`.
+    selection_observation: Option<[u8; 32]>, // Must match `native.evaluation.observation_digest` when both are present.
     native: super::native_bindings::NativeBuildOutputs,
     enabled_unsafe_atoms: language_core::core_vocabulary::UnsafeAtomSet,
-    deferred_services: Vec<(String, [u8; 32])>,
+    deferred_services: Vec<(String, [u8; 32])>, // `(path, declaration_digest)` pairs deferred until Product lowering.
 }
 
 impl PackageBuildHandoff {
@@ -446,6 +442,8 @@ impl PackageCompilationInputs {
             .dependency_build_handoffs
             .iter()
             .filter_map(|(_, bundle)| {
+                // Product handoffs must target the compilation's selected target,
+                // whereas Build-purpose handoffs target the Build execution profile.
                 let expected_target = match bundle.purpose() {
                     DependencyPurpose::Product => selected_target,
                     DependencyPurpose::Build => bundle.build_execution_profile(),

@@ -1,4 +1,4 @@
-//! Execute a registered native test executable and collect its bounded observations.
+// Stages and executes registered native test executables (or delegates Wasm tests) inside bounded processes with private filesystem capture.
 use super::observation::{
     EngineError, EngineRun, FileObservation, NativeTermination, TestObservation, TestTermination,
 };
@@ -16,18 +16,18 @@ use target::TargetProfile;
 #[derive(Debug)]
 pub(super) struct NativeCapture {
     pub(super) output: BoundedProcessOutput,
-    pub(super) files: Vec<Option<Vec<u8>>>,
+    pub(super) files: Vec<Option<Vec<u8>>>, // Parallel to `expected.files`; `None` means the file was absent after exit.
 }
 
 pub(super) enum StagedNativeTest {
     Native {
-        directory: platform_custody::temporary_directory::TemporaryDirectory,
+        directory: platform_custody::temporary_directory::TemporaryDirectory, // Owns the published binary and `fixture/` subdir until execution finishes.
         executable: std::path::PathBuf,
-        can_exit: bool,
+        can_exit: bool, // True if the checked Psi module can invoke explicit process exit (makes exit 0 ambiguous).
     },
     Wasm {
         report: CompletedProduct,
-        entry: Option<semantic_vocabulary::MachineId>,
+        entry: Option<semantic_vocabulary::MachineId>, // Some(id) when running one entry from a shared Wasm cohort.
     },
 }
 
@@ -122,6 +122,7 @@ pub(super) fn execute(
         ))
     })?;
     let mut command = Command::new(&executable);
+    // Clear host env and run in a fresh `fixture` subdir so the guest cannot observe ambient state or its own binary directory.
     command.env_clear().current_dir(&working);
     let NativeCapture { output, files } = capture(
         command,
@@ -216,6 +217,8 @@ pub(super) fn capture(
             EngineError::Incomplete(format!("cannot collect the running test's result: {other}"))
         }
     })?;
+    // Check process/job limits before reading files so a guest that hit a resource
+    // limit (for example Windows job active-process count) cannot pass by exiting 0.
     if let Some(limit) = output.limits_reached.first() {
         return Err(EngineError::Incomplete(format!(
             "test exhausted its {limit} allowance"

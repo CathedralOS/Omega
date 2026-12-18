@@ -1,4 +1,4 @@
-//! Select a Build and its Product roots from the current frozen source.
+// Selects Build and Product entry roots and parses named Build profiles from the frozen source capture.
 
 use super::source_imports::SourceStorage;
 use diagnostics::Diagnostic;
@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 #[derive(Clone, record_storage::Record)]
 pub(crate) struct NamedSource {
-    pub path: PathBuf,
-    pub syntax: Arc<RetainedSourceParse>,
+    pub path: PathBuf, // Canonical path of the selected entry source file.
+    pub syntax: Arc<RetainedSourceParse>, // Parsed syntax retained so profile and `main` discovery do not re-parse.
 }
 
 impl NamedSource {
@@ -242,8 +242,8 @@ fn build_profiles<'source>(
 
 /// Source roots for this Build and the Product it can open.
 pub(crate) struct StageRoots {
-    pub build: Option<(PathBuf, source_text::Span)>,
-    pub product: Vec<PathBuf>,
+    pub build: Option<(PathBuf, source_text::Span)>, // Entry path and exact free `build` / profile declaration span, if present.
+    pub product: Vec<PathBuf>, // Product root paths opened alongside or in place of a Build entry.
 }
 
 impl StageRoots {

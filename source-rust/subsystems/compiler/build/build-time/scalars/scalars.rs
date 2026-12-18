@@ -1,5 +1,17 @@
-//! Evaluates compile-time scalar observations for a published Psi program
-//! against its target inputs, charging work to the caller's meter.
+// We evaluate compile-time scalar observations demanded by a published Psi
+// program against its target inputs and charge work to the caller's meter.
+// `evaluate_scope` validates the deployment's address model, calls
+// `demand::discover` to transitively collect required layout and entry jobs and
+// verify provider/import availability, orders them topologically via
+// `demand::execution_order`, attaches requested entry-local captures via
+// `demand::retain_entry_results`, and then executes each job in order while
+// discharging ready scalar conditions after every step.
+//
+// Scope boundary: bodyless imports (such as canonical float boundaries) stay
+// unavailable during constant evaluation unless the target's owner supplies a
+// `TargetImportRealizations` adapter. Unscoped (target-independent) evaluation
+// refuses import realizations outright so target-specific behavior cannot leak
+// into portable observations.
 
 mod demand;
 mod receipts;
@@ -137,8 +149,8 @@ fn evaluate_scope<'artifact>(
 }
 
 struct EntryObservation {
-    value: TerminalScalarValue,
-    captured: Vec<(semantic_vocabulary::ValueId, TerminalScalarValue)>,
+    value: TerminalScalarValue, // Primary scalar returned by the entry machine.
+    captured: Vec<(semantic_vocabulary::ValueId, TerminalScalarValue)>, // Entry-local values requested by scalar range conditions.
 }
 
 fn execute_entry(
@@ -195,13 +207,13 @@ fn execute_entry(
 /// Execution record and work usage for one evaluated application (including errors).
 pub(crate) struct ScalarExecutionReceipt {
     pub application: ScalarApplicationId,
-    pub values: Vec<(ScalarApplicationId, TerminalScalarValue)>,
+    pub values: Vec<(ScalarApplicationId, TerminalScalarValue)>, // Dependency observations visible to this entry at invocation.
     pub captures: Vec<(
         semantic_vocabulary::ValueId,
         semantic_vocabulary::ScalarType,
-    )>,
+    )>, // Requested entry-local result captures.
     pub outcome: Result<TerminalScalarValue, String>,
-    pub usage: terminal_work::WorkUsage,
+    pub usage: terminal_work::WorkUsage, // Metered work charged to the entry's isolated per-entry meter.
 }
 
 pub(crate) fn evaluate_accounted_scope<'artifact>(

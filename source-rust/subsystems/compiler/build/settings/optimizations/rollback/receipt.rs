@@ -1,7 +1,5 @@
-// `OptimizationRollbackReceipt`: partitions `build_selected` into
-// `actually_disabled` (`build_selected ∩ requested_disabled`) and `effective`
-// (`build_selected \ requested_disabled`) while retaining `requested_disabled`
-// for release audit output.
+// Partitions authored optimization selections into `actually_disabled` and
+// `effective` sets while retaining `requested_disabled` for release audit output.
 
 #[cfg(test)]
 use crate::optimization_requests::Optimization;

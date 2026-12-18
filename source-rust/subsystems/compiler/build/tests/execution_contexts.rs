@@ -1,11 +1,6 @@
-//! Verify Build execution contexts and reuse rules under
-//! `wiki/spec/build/scoped_execution.md#execution-contexts-and-reuse`:
-//! - Build effects execute once per admitted context (across multiple targets and
-//!   matching diamond dependencies) and run afresh across independent invocations.
-//! - Matching targets share the checked source and portable program (Psi), while
-//!   diverging portable programs cannot share one output file.
-//! - Differing grants, source inputs, and execution profiles produce distinct
-//!   contexts and never reuse a mismatched context.
+// Integration tests verifying Build execution-context isolation, multi-target
+// and diamond reuse, shared vs. diverging Psi outputs, and target/profile
+// validation under `wiki/spec/build/scoped_execution.md#execution-contexts-and-reuse`.
 
 #[path = "../../../../../tests/support/fixture_repository.rs"]
 mod fixture_repository;

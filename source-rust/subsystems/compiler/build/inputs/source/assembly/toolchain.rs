@@ -1,4 +1,4 @@
-//! Seed the selected core Build, prelude and language vocabulary from captured source.
+// Seeds core's compiler-default Build, toolchain Build prelude, catalog vocabulary, and on-demand float operations from captured core source.
 
 use super::BuildSourceSelection;
 use super::imports::{SourceRouting, load_source_frontiers, parse_admitted};
@@ -190,6 +190,8 @@ pub(super) fn seed_core_vocabulary(
     }
 }
 
+// Fast lexical pre-filter plus parsed float-literal spans so programs that never
+// mention floats avoid loading and parsing `core/float/float_operations.omg`.
 pub(super) fn sources_mention_floats(
     source_storage: &crate::source::source_imports::SourceStorage,
     scope: source_provenance::DependencyScope,

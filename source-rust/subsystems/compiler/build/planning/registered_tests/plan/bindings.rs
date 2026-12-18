@@ -1,7 +1,9 @@
-//! Report the slots and providers that execution actually received.
+// Formats the settled provider slots and foreign/host bindings received by a registered test product for plan reporting.
 use product_publication::{CompletedProduct, RetainedPsiProgram};
 use target_vocabulary::{BoundarySettlementRealization, NormalizedForeignCallMechanism};
 
+// Shared between `describe_retained` (`RetainedPsiProgram`) and `describe` (`CompletedProduct`),
+// which expose the same artifact/runtime methods under different borrow shapes.
 macro_rules! describe_with {
     ($artifact:expr, $runtime:expr) => {{
         let Some(runtime) = $runtime else {
@@ -82,6 +84,7 @@ macro_rules! describe_with {
                 ));
             }
         }
+        // Sort bindings so plan descriptions are deterministic regardless of component or provision iteration order.
         bindings.sort_unstable();
         Ok(if bindings.is_empty() {
             "bindings: none".into()

@@ -1,16 +1,4 @@
-// Request-to-scope preparation (`prepare_filesystem_scope`) before build admission.
-//
-// Binds the compilation request's package or anonymous source custody, execution
-// profile, and output staging directory into a `BuildMachineFilesystemScope`.
-// Retained package or anonymous source custody automatically activates snapshot
-// mode (`BuildSnapshotRequest`) even when the caller did not supply an explicit
-// snapshot request, ensuring retained custody never falls back to a real-host grant.
-// When snapshot mode is active without a caller-provided session sponsor, we
-// provision a fresh private temporary output staging sponsor (`NEXT_PRIVATE_OUTPUT`)
-// and re-bind `admitted_build_dir_key` to that newly created private root.
-// For narrowed (`Scoped`) package snapshots, we verify that every assembled user
-// source file and the product root are covered and that the scoped inventory is
-// an exact byte-for-byte subset of the authenticated full package capture.
+// Request-to-scope preparation binding source custody, private staging sponsors, and scoped snapshots for `filesystem_scope`.
 
 use crate::BuildMachineFilesystemScope;
 use crate::PackageCompilationInputs;
@@ -98,6 +86,8 @@ pub fn prepare_filesystem_scope(
         ]);
     }
     if let Some(build_snapshot) = build_snapshot {
+        // Without a caller-supplied sponsor, provision a fresh private staging
+        // directory and re-bind `admitted_build_dir_key` to its canonical root.
         if build_machine_filesystem_scope.sponsor.is_none() {
             let sponsor = loop {
                 let root = std::env::temp_dir().join(format!(
@@ -213,6 +203,8 @@ pub fn prepare_filesystem_scope(
                 })?
             }
         };
+        // Narrowed (`Scoped`) package snapshots must still be an exact subset
+        // of the authenticated full package capture.
         build_machine_filesystem_scope =
             if (package_inputs.is_some() || anonymous_source.is_some())
                 && !matches!(build_snapshot.capture(), crate::BuildSnapshotCapture::PackageInventory)

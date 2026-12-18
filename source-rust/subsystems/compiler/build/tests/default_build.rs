@@ -1,4 +1,5 @@
-//! One captured default Build supplies both deployments. These counters are process-wide.
+// Integration test verifying that one captured default Build serves multiple
+// target deployments without executing a neighboring `build.omg`.
 #[path = "../../../../../tests/support/fixture_repository.rs"]
 mod fixture_repository;
 

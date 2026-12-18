@@ -1,18 +1,7 @@
-//! Check an authored Build under its package scope, retain its costs, and compare
-//! its actual constant reads when a returned Build rejoins the Product.
+// Compares Build constant reads against a frozen-syntax `RejoinableConstIndex` when a returned Build rejoins the Product.
 
 use crate::build_evaluation_result::{BuildConstants, BuildSubjectValidation, CompileFailure};
 use diagnostics::Diagnostic;
-
-/*
-Build and Product have distinct typed inputs. A rejoined Build slice therefore
-prepares its own Build-purpose request and evaluates its own demanded constants.
-The old declaration/value ledger checks correspondence; it cannot authorize an
-old result or receipt on the new source. Both invocation occurrences remain
-chargeable, while a cloned history of either occurrence is counted only once.
-Provider-dependent folding still requires a provider-aware producer and is
-refused before an unsupported rejoin can be treated as settled.
-*/
 
 /// Settle a rejoined Build slice directly from a compiled
 /// [`source_compiler::SideTableBuildInvocation`] without constructing legacy `TypedTrees`.
@@ -60,7 +49,7 @@ pub fn settle_rejoined_build_slice_from_side_tables(
 /// Source-free sorted index of `const` declarations used to rejoin and compare
 /// Build constant reads without holding a `TypedTrees` handle.
 pub(crate) struct RejoinableConstIndex {
-    entries: Vec<(source_admission::SourceFile, source_text::Span, u64)>,
+    entries: Vec<(source_admission::SourceFile, source_text::Span, u64)>, // Sorted by `(path, start, end, ordinal)` for `partition_point` lookup.
 }
 
 impl RejoinableConstIndex {
@@ -187,16 +176,14 @@ fn compare_rejoined_constants(
     Ok(())
 }
 
-/*
-The compiler checks the whole Build file before Build runs
-(`wiki/spec/build/command_line.md`). A root without a package graph has no
-owner until Build returns, so `check_only` is the same Build stage typed with
-the root's own files under the capture's provisional owner, and the boundaries
-it declares can be named. Nothing this judgment produces runs or is published:
-its invocation and its evaluation receipts are dropped here. Its verdict stands,
-and the constants it read are anchored again on the unowned sources Build runs,
-so the check under the real owner compares the same full set.
-*/
+// The compiler checks the whole Build file before Build runs
+// (`wiki/spec/build/command_line.md`). A root without a package graph has no
+// owner until Build returns, so `check_only` is the same Build stage typed with
+// the root's own files under the capture's provisional owner, and the boundaries
+// it declares can be named. Nothing this judgment produces runs or is published:
+// its invocation and its evaluation receipts are dropped here. Its verdict stands,
+// and the constants it read are anchored again on the unowned sources Build runs,
+// so the check under the real owner compares the same full set.
 
 #[cfg(test)]
 mod tests {

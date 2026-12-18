@@ -1,5 +1,19 @@
-//! Prepare the registered products and their destinations before invoking the first guest.
-//! Execution consumes the same checked product used to report its bindings.
+// Plans, compiles, and stages registered tests before any guest runs, ensuring each test
+// executes the exact checked product whose provider bindings were reported in the plan.
+//
+// Compatible test roots (matching `CohortKey`: target, tags, provider overrides, adapter
+// presence, filesystem/stdin shape, and scheduled engines) are compiled together via
+// `prepare_cohort` into one shared Psi artifact and (when native is scheduled) one native
+// cohort compilation. If cohort compilation fails for any reason, we fall back to
+// `prepare_single` for each test in the cohort so exact per-test diagnostics and source
+// spans are preserved. To keep memory bounded across large test suites, only the first
+// loaded Psi artifact stays resident (`*keep_in_memory = false` after first retention);
+// subsequent cohorts and single tests spill their Psi artifact to disk.
+
+// This module owns test planning, side-table compilation, and staging. Guest execution
+// lives in `super::psi`, `super::native`, and `super::wasm`, and binding-receipt
+// formatting lives in `bindings.rs`.
+
 use super::observation::{EngineError, EngineRun};
 use super::{
     Artifact, CompileRequest, Diagnostic, InstallationEnvironmentAssumption, ProductStage, Program,
@@ -98,10 +112,10 @@ fn authorize_side_table_test_program<'a>(
 }
 
 struct CompiledSideTableTest {
-    entries: Vec<semantic_vocabulary::MachineId>,
+    entries: Vec<semantic_vocabulary::MachineId>, // Non-empty for multi-test cohorts; empty for single-entry tests.
     psi: source_compiler::PublishedPsi,
     behavior_exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
-    has_target_entry_contract: bool,
+    has_target_entry_contract: bool, // False when compiled as direct portable Psi without a target entry contract.
 }
 
 fn compile_side_table_tests(
@@ -214,6 +228,8 @@ fn compile_side_table_tests(
         }
         Ok(_) => {}
         Err(diagnostics) => {
+            // Standalone tests without a `ProgramStorageEntry::enter` contract can still
+            // run as direct portable Psi; any other compilation error fails immediately.
             let missing_storage_entry = diagnostics.iter().any(|diag| {
                 diag.message.contains("ProgramStorageEntry::enter")
                     || diag.message.contains("has no exact core declaration")
@@ -251,8 +267,8 @@ fn compile_side_table_tests(
 }
 
 pub(super) struct PlannedTest {
-    pub(super) roster_index: usize,
-    pub(super) cohort_id: Option<usize>,
+    pub(super) roster_index: usize, // Original discovery order for deterministic reporting.
+    pub(super) cohort_id: Option<usize>, // Groups tests that share one prepared Psi cohort artifact.
     root: PlannedTestRoot,
     target: TargetProfile,
     request: TestExecution,
@@ -263,7 +279,7 @@ pub(super) struct PlannedTest {
 pub(super) struct PreparedProduct {
     pub(super) psi: Option<super::psi::PreparedPsiTest>,
     pub(super) native: Option<super::native::PreparedNativeTest>,
-    bindings: String,
+    bindings: String, // Pre-formatted binding receipt captured before dropping `CompletedProduct`.
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -306,7 +322,7 @@ pub(super) struct Engines {
 #[derive(Clone, Copy)]
 pub(super) struct Destination {
     policy: TestEnginePolicy,
-    unavailable: Option<&'static str>,
+    unavailable: Option<&'static str>, // Some(reason) when the host/target cannot run this engine; escalated to `Incomplete` if `policy == Required`.
 }
 
 impl Destination {
@@ -590,6 +606,8 @@ impl PlannedTest {
             Ok((bindings, entries, staged_natives, shared_psi, shared_layouts)) => {
                 stats.cohort_count += 1;
                 stats.cohort_tests += items.len();
+                // Only the first loaded cohort stays resident in memory; flip the flag
+                // so later cohorts spill their Psi artifact to disk instead of stacking RSS.
                 if matches!(shared_psi, Some(CohortPsiState::Loaded(_))) {
                     *keep_in_memory = false;
                 }

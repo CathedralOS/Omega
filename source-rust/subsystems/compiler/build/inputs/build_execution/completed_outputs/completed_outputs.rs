@@ -1,9 +1,22 @@
-// Completed build output file sets (`RetainedBuildOutputs`,
-// `OMEGA-COMPLETED-BUILD-OUTPUTS-V1\0`) detached from scratch files and bound
-// to their `BuildObservationIdentity`. Only settled `required_output_settlements`
-// enter the retained tree; publishing into `<build_dir>/completed/<hex>` writes
-// `files/` followed by `manifest.bin`, or verifies an existing directory
-// byte-for-byte via `verification::verify_existing_set`.
+// We detach settled required build outputs from scratch staging into an
+// immutable, content-addressed `RetainedBuildOutputs` set bound to its
+// `BuildObservationIdentity`.
+//
+// `from_observation` selects only settled `required_output_settlements` from
+// the staged output tree and builds a binary manifest prefixed with
+// `OMEGA-COMPLETED-BUILD-OUTPUTS-V1\0`, followed by the observation identity,
+// tree digest, file count, and each file's relative path, byte length, and
+// content digest. The SHA-256 digest of that manifest names the published
+// directory `<build_dir>/completed/<hex>`.
+//
+// On `publish`, we create `<build_dir>/completed/<hex>` with `create_dir`.
+// If we won the race (`fresh`), we materialize `files/` first and then publish
+// `manifest.bin` atomically. If the directory already exists, we never assume
+// a name collision is intact: we delegate to `verification::verify_existing_set`
+// to verify `manifest.bin` and every file byte-for-byte before reusing it.
+
+// Provenance:
+// - Capability-relative existing-set verification lives in `verification.rs`.
 
 use super::{BuildObservationIdentity, BuildObservationSummary};
 use build_consent::build_output::{BuildStagedOutputEntryKind, BuildStagedOutputTree};
@@ -15,9 +28,9 @@ mod verification;
 pub struct RetainedBuildOutputs {
     observation: BuildObservationIdentity,
     tree: BuildStagedOutputTree,
-    manifest: Vec<u8>,
-    identity: [u8; 32],
-    published_directory: Option<PathBuf>,
+    manifest: Vec<u8>,  // `OMEGA-COMPLETED-BUILD-OUTPUTS-V1\0` wire manifest.
+    identity: [u8; 32], // Content digest of `manifest`; hex-encoded as the directory name.
+    published_directory: Option<PathBuf>, // Set once `publish` succeeds; prevents double publication.
 }
 
 impl RetainedBuildOutputs {
