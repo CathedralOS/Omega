@@ -119,6 +119,156 @@ public machine derive_local_stack_extent(
     }
 }
 
+// Returns true when `machine_ids` is sorted in non-decreasing order so
+// `is_unique_stackless_exit_soa` can locate unique settlement rows in O(log B).
+public machine settlement_machines_sorted(
+    machine_ids: @[u64]
+) -> bool {
+    match machine_ids.length <= 1u64 {
+        true -> true,
+        false -> scan_sorted(machine_ids, 1u64)
+    }
+
+    machine scan_sorted(
+        machine_ids: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= machine_ids.length
+        terminates by machine_ids.length - idx
+    {
+        transition idx < machine_ids.length {
+            false -> true,
+            true ->
+                match machine_ids[idx - 1u64] <= machine_ids[idx] {
+                    false -> false,
+                    true -> scan_sorted(machine_ids, idx + 1u64)
+                }
+        }
+    }
+}
+
+// Dense SoA unique stackless-exit settlement check mirroring
+// `stack_demand.rs::MachineGroupLookup::unique`: resolves in O(log B) via
+// lower-bound binary search when `is_sorted`, or linear scan otherwise.
+public machine is_unique_stackless_exit_soa(
+    machine_ids: @[u64],
+    is_hosted_exit: @[bool],
+    code_offsets: @[u64],
+    byte_counts: @[u64],
+    target_machine: u64,
+    function_byte_count: u64,
+    is_sorted: bool
+) -> bool
+    requires machine_ids.length == is_hosted_exit.length
+    requires machine_ids.length == code_offsets.length
+    requires machine_ids.length == byte_counts.length
+{
+    match machine_ids.length == 0u64 {
+        true -> false,
+        false ->
+            match is_sorted {
+                true -> {
+                    let idx: u64 = lower_bound(machine_ids, 0u64, machine_ids.length, target_machine);
+                    match idx < machine_ids.length {
+                        false -> false,
+                        true ->
+                            match machine_ids[idx] == target_machine {
+                                false -> false,
+                                true -> {
+                                    let is_unique: bool = match idx + 1u64 < machine_ids.length {
+                                        true -> machine_ids[idx + 1u64] != target_machine,
+                                        false -> true
+                                    };
+                                    is_unique && is_hosted_exit[idx] && code_offsets[idx] == 0u64 && byte_counts[idx] == function_byte_count
+                                }
+                            }
+                    }
+                },
+                false -> {
+                    let scan: SettlementScan = scan_linear(
+                        machine_ids,
+                        is_hosted_exit,
+                        code_offsets,
+                        byte_counts,
+                        target_machine,
+                        function_byte_count,
+                        0u64,
+                        SettlementScan { match_count: 0u64, stackless_ok: false }
+                    );
+                    scan.match_count == 1u64 && scan.stackless_ok
+                }
+            }
+    }
+
+    machine lower_bound(
+        machine_ids: @[u64],
+        lo: u64,
+        len: u64,
+        target: u64
+    ) -> u64
+        requires lo <= machine_ids.length && len <= machine_ids.length - lo
+        ensures result <= machine_ids.length
+        terminates by len
+    {
+        transition len == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = len / 2u64;
+                match half < len && half < machine_ids.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match machine_ids[mid] < target {
+                            true -> lower_bound(machine_ids, mid + 1u64, len - half - 1u64, target),
+                            false -> lower_bound(machine_ids, lo, half, target)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_linear(
+        machine_ids: @[u64],
+        is_hosted_exit: @[bool],
+        code_offsets: @[u64],
+        byte_counts: @[u64],
+        target_machine: u64,
+        function_byte_count: u64,
+        idx: u64,
+        state: SettlementScan
+    ) -> SettlementScan
+        requires machine_ids.length == is_hosted_exit.length
+        requires machine_ids.length == code_offsets.length
+        requires machine_ids.length == byte_counts.length
+        requires idx <= machine_ids.length
+        terminates by machine_ids.length - idx
+    {
+        transition state.match_count >= 2u64 || idx >= machine_ids.length {
+            true -> state,
+            false ->
+                match machine_ids[idx] != target_machine {
+                    true -> scan_linear(machine_ids, is_hosted_exit, code_offsets, byte_counts, target_machine, function_byte_count, idx + 1u64, state),
+                    false -> {
+                        let ok_here: bool = is_hosted_exit[idx] && code_offsets[idx] == 0u64 && byte_counts[idx] == function_byte_count;
+                        let next_count: u64 = state.match_count + 1u64;
+                        let next_ok: bool = next_count == 1u64 && ok_here;
+                        scan_linear(
+                            machine_ids,
+                            is_hosted_exit,
+                            code_offsets,
+                            byte_counts,
+                            target_machine,
+                            function_byte_count,
+                            idx + 1u64,
+                            SettlementScan { match_count: next_count, stackless_ok: next_ok }
+                        )
+                    }
+                }
+        }
+    }
+}
+
 // Mirrors `object_artifact/stack_demand.rs`: on AArch64, a finite local extent
 // containing a `CpuFeatureProbe` instruction preserves its known save-area
 // frame bytes while marking the extent as `EXTENT_HOSTED_INSTRUCTION` so
