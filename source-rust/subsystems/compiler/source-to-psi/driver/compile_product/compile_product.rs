@@ -2099,11 +2099,7 @@ fn compile_product_for_extent_target(
             &prepared_product.policy.native_export_constants,
         )?
     };
-    let dependency_calls = if reach_policy.edges.is_empty() {
-        Vec::new()
-    } else {
-        collect_side_table_dependency_calls(&typed, &source.parsed.imports, &elaboration)
-    };
+
     // Ordinary compilation releases all frontend tables after lowering.
     drop(prepared_side_table);
     if let Some(declarations) = review_declarations {
@@ -2220,190 +2216,6 @@ fn compile_product_for_extent_target(
         advisories,
         stats,
     })
-}
-
-fn collect_side_table_dependency_calls(
-    typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
-    imports: &[crate::source_symbols::SourceScopedTopLevelBinding],
-    elaboration: &terminal_check_tables::program::Elaboration,
-) -> Vec<lowered_source_publication::SourceDependencyCallSummary> {
-    use semantic_vocabulary::dependency_reach::DependencyCallOrigin;
-    use syntax_trees::expression::ExpressionNode;
-    use terminal_psi::{OperationKind, Terminator};
-
-    let ast = &typed.ast;
-    let mut alias_edges: Vec<(
-        usize,
-        &str,
-        Option<(&str, semantic_vocabulary::PackageKeyIdentity)>,
-    )> = imports
-        .iter()
-        .filter_map(|binding| {
-            let (file_alias, _) = binding.file_import_alias()?;
-            Some((
-                binding.reference_source().0,
-                file_alias,
-                binding.dependency_edge(),
-            ))
-        })
-        .collect();
-    if alias_edges.is_empty() {
-        return Vec::new();
-    }
-    alias_edges.sort_unstable_by_key(|&(source_id, file_alias, _)| (source_id, file_alias));
-    let lookup_dependency_file_use =
-        |source_id: source_text::SourceId,
-         file_alias: &str|
-         -> Option<(&str, semantic_vocabulary::PackageKeyIdentity)> {
-            let key = (source_id.0, file_alias);
-            let start = alias_edges.partition_point(|&(src, alias, _)| (src, alias) < key);
-            let end = alias_edges.partition_point(|&(src, alias, _)| (src, alias) <= key);
-            if end - start != 1 {
-                return None;
-            }
-            alias_edges[start].2
-        };
-
-    let span_key =
-        |span: source_text::SourceSpan| (span.source_id.0, span.span.start, span.span.end);
-    let mut origins_by_span: Vec<(source_text::SourceSpan, String, DependencyCallOrigin)> =
-        Vec::new();
-
-    for (handle, node) in ast.expressions.iter_expressions() {
-        let raw_path = match node {
-            ExpressionNode::Call(call) => {
-                let target = call.target.as_str(ast);
-                if target.starts_with('|') {
-                    Some(target)
-                } else {
-                    let mut found = None;
-                    for candidate in [call.receiver, call.callee] {
-                        if candidate.is_valid()
-                            && let ExpressionNode::Name { members, .. } =
-                                ast.expressions.expression(candidate)
-                            && let Some(first) =
-                                ast.expressions.identifier_path_members(*members).first()
-                        {
-                            let text = first.as_str(ast);
-                            if text.starts_with('|') {
-                                found = Some(text);
-                                break;
-                            }
-                        }
-                    }
-                    found
-                }
-            }
-            ExpressionNode::Name { members, .. } => ast
-                .expressions
-                .identifier_path_members(*members)
-                .first()
-                .map(|first| first.as_str(ast))
-                .filter(|text| text.starts_with('|')),
-            _ => None,
-        };
-        let Some(raw_path) = raw_path else {
-            continue;
-        };
-        let file_alias = semantic_vocabulary::SourceLocator::parse(raw_path)
-            .and_then(|locator| locator.alias)
-            .or_else(|| semantic_vocabulary::SourceLocator::alias_component(raw_path));
-        let Some(file_alias) = file_alias else {
-            continue;
-        };
-        let span = ast.expressions.source_span(handle);
-        let Some((alias, package)) = lookup_dependency_file_use(span.source_id, file_alias) else {
-            continue;
-        };
-        origins_by_span.push((
-            span,
-            raw_path.to_owned(),
-            DependencyCallOrigin {
-                alias: alias.to_owned(),
-                package,
-            },
-        ));
-    }
-    if origins_by_span.is_empty() {
-        return Vec::new();
-    }
-    origins_by_span.sort_unstable_by_key(|(span, _, _)| span_key(*span));
-    origins_by_span.dedup_by_key(|(span, _, _)| span_key(*span));
-
-    let lookup_origin = |span: source_text::SourceSpan| -> Option<(&str, &DependencyCallOrigin)> {
-        let key = span_key(span);
-        let index = origins_by_span
-            .binary_search_by_key(&key, |(entry_span, _, _)| span_key(*entry_span))
-            .ok()?;
-        let (_, path, origin) = &origins_by_span[index];
-        Some((path.as_str(), origin))
-    };
-
-    let mut summaries = Vec::new();
-    for machine in &elaboration.module.machines {
-        let Some(machine_sources) = elaboration.sources.get(machine.id) else {
-            continue;
-        };
-        for block in &machine.blocks {
-            for operation in &block.operations {
-                let is_direct_call = matches!(
-                    operation.kind,
-                    OperationKind::BoundaryCall { .. }
-                        | OperationKind::Call { .. }
-                        | OperationKind::CallUnit { .. }
-                        | OperationKind::CallStructural { .. }
-                        | OperationKind::CallStructuralScalar { .. }
-                        | OperationKind::CallStructuralWithScalarArguments { .. }
-                );
-                if !is_direct_call {
-                    continue;
-                }
-                let Some(span) = machine_sources
-                    .operations
-                    .get(operation.id)
-                    .and_then(|origin| origin.span())
-                else {
-                    continue;
-                };
-                if let Some((path, origin)) = lookup_origin(span) {
-                    summaries.push(lowered_source_publication::SourceDependencyCallSummary {
-                        machine: machine.id,
-                        site: semantic_vocabulary::InvocationSite::Operation(operation.id),
-                        path: path.to_owned(),
-                        span,
-                        origin: Some(origin.clone()),
-                    });
-                }
-            }
-            let terminator_site = match &block.terminator {
-                Terminator::InvokeNoNormal { edge, .. } => Some((
-                    semantic_vocabulary::InvocationSite::InvokeNoNormal(*edge),
-                    *edge,
-                )),
-                Terminator::ExternalCompletion { edge, .. } => Some((
-                    semantic_vocabulary::InvocationSite::ExternalCompletion(*edge),
-                    *edge,
-                )),
-                _ => None,
-            };
-            if let Some((site, edge)) = terminator_site
-                && let Some(span) = machine_sources
-                    .edges
-                    .get(edge)
-                    .and_then(|origin| origin.span())
-                && let Some((path, origin)) = lookup_origin(span)
-            {
-                summaries.push(lowered_source_publication::SourceDependencyCallSummary {
-                    machine: machine.id,
-                    site,
-                    path: path.to_owned(),
-                    span,
-                    origin: Some(origin.clone()),
-                });
-            }
-        }
-    }
-    summaries
 }
 
 fn complete_native_supplies(
@@ -3462,6 +3274,19 @@ fn build_side_table_dependency_calls(
     if collected_calls.is_empty() || imports.is_empty() {
         return Vec::new();
     }
+    // Resolve each lowered call against the importing file's own alias.
+    // The same package can be reached through distinct dependency edges.
+    let mut alias_edges: Vec<_> = imports
+        .iter()
+        .filter_map(|binding| {
+            let (alias, _) = binding.file_import_alias()?;
+            Some((
+                (binding.reference_source().0, alias),
+                binding.dependency_edge(),
+            ))
+        })
+        .collect();
+    alias_edges.sort_unstable_by_key(|&(key, _)| key);
     let span_key =
         |span: source_text::SourceSpan| (span.source_id.0, span.span.start, span.span.end);
     let mut calls_by_span: Vec<((usize, usize, usize), &str)> = collected_calls
@@ -3512,28 +3337,22 @@ fn build_side_table_dependency_calls(
             if matching_paths.next().is_some() {
                 continue;
             }
-            let Some(alias) = SourceLocator::parse(path).and_then(|locator| locator.alias) else {
+            let Some(alias) = SourceLocator::parse(path)
+                .and_then(|locator| locator.alias)
+                .or_else(|| SourceLocator::alias_component(path))
+            else {
                 continue;
             };
-            let mut bindings = imports.iter().filter(|binding| {
-                binding.reference_source() == span.source_id
-                    && binding
-                        .file_import_alias()
-                        .is_some_and(|(file, _)| file == alias)
+            let key = (span.source_id.0, alias);
+            let start = alias_edges.partition_point(|&(candidate, _)| candidate < key);
+            let end = alias_edges.partition_point(|&(candidate, _)| candidate <= key);
+            let [(_, edge)] = &alias_edges[start..end] else {
+                continue;
+            };
+            let origin = edge.map(|(alias, package)| DependencyCallOrigin {
+                alias: alias.to_owned(),
+                package,
             });
-            let Some(binding) = bindings.next() else {
-                continue;
-            };
-            if bindings.next().is_some() {
-                continue;
-            }
-            let origin =
-                binding
-                    .dependency()
-                    .map(|(dep_alias, dep_package)| DependencyCallOrigin {
-                        alias: dep_alias.to_owned(),
-                        package: dep_package,
-                    });
             summaries.push(lowered_source_publication::SourceDependencyCallSummary {
                 machine: machine.id,
                 site,
