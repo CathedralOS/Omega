@@ -31,6 +31,14 @@ public trait EncodingAndLayoutTests {
         crashes? Trap;
 }
 
+public data EncodingAndLayoutTestFn = machine() crashes? Trap;
+
+public machine run_encoding_and_layout_test<const Test: EncodingAndLayoutTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

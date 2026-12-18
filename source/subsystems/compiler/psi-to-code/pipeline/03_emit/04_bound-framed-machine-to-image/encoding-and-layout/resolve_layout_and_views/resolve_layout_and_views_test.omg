@@ -5,6 +5,14 @@ public trait ResolveLayoutAndViewsTests {
         crashes? Trap;
 }
 
+public data ResolveLayoutAndViewsTestFn = machine() crashes? Trap;
+
+public machine run_resolve_layout_and_views_test<const Test: ResolveLayoutAndViewsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
@@ -275,6 +283,6 @@ public machine test_linux_argument_views_stubs_and_behavior()
         @ten_ptrs[..],
         @mutable ten_descs[..]
     );
-    assert_true(ten_hdr.status == |rlv|::ARG_VIEW_OK && ten_hdr.descriptor_count == 10u64 && ten_hdr.allocated_bytes == 160u64
-        && ten_descs[9u64].ptr == 0u64 && ten_descs[9u64].len == 5u64);
+    assert_true(ten_hdr.status == |rlv|::ARG_VIEW_OK && ten_hdr.descriptor_count == 10u64 && ten_hdr.allocated_bytes == 160u64 && ten_descs[9u64].ptr == 0u64
+        && ten_descs[9u64].len == 5u64);
 }

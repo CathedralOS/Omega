@@ -20,6 +20,61 @@ use super::aarch64_decode::{MemAccess, REG_FLAGS};
 use super::x86_decode::decode_x86_64;
 use machine_code::FunctionFragmentInstructionSpan;
 
+/// Fixed-capacity stack buffer for rewritten x86-64 instructions (at most 15 bytes,
+/// including two-instruction split lane reloads). Reuses the target span's existing
+/// `Vec<u8>` buffer via [`Self::write_into`] so peephole rewrites perform zero
+/// temporary heap allocations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct EncodedInsn16 {
+    bytes: [u8; 16],
+    len: u8,
+}
+
+impl EncodedInsn16 {
+    const fn empty() -> Self {
+        Self {
+            bytes: [0; 16],
+            len: 0,
+        }
+    }
+
+    fn from_slice(src: &[u8]) -> Self {
+        debug_assert!(src.len() <= 16);
+        let mut out = Self::empty();
+        out.bytes[..src.len()].copy_from_slice(src);
+        out.len = src.len() as u8;
+        out
+    }
+
+    fn push(&mut self, byte: u8) {
+        let idx = usize::from(self.len);
+        debug_assert!(idx < 16);
+        self.bytes[idx] = byte;
+        self.len += 1;
+    }
+
+    fn extend_from_slice(&mut self, src: &[u8]) {
+        let start = usize::from(self.len);
+        let end = start + src.len();
+        debug_assert!(end <= 16);
+        self.bytes[start..end].copy_from_slice(src);
+        self.len = end as u8;
+    }
+
+    fn len(&self) -> usize {
+        usize::from(self.len)
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        &self.bytes[..usize::from(self.len)]
+    }
+
+    fn write_into(&self, dst: &mut Vec<u8>) {
+        dst.clear();
+        dst.extend_from_slice(self.as_slice());
+    }
+}
+
 /// CMOVcc preserves flags. A full-width register self move also preserves
 /// the destination for either condition. A 32-bit destination zero-extends
 /// and a memory source can fault even when the condition is false.
@@ -208,7 +263,7 @@ pub(super) fn optimize_x86_64_region(
             && (overwrites_dst || is_gpr_dead_from(region, j + 1, dst, live_gpr_at_end))
         {
             region[i].bytes.clear();
-            region[j].bytes = rewritten;
+            rewritten.write_into(&mut region[j].bytes);
             changed = true;
             i = j + 1;
             continue;
@@ -340,7 +395,7 @@ pub(super) fn optimize_x86_64_region(
             && lea.len() < bytes.len()
             && flags_cursor.is_dead_from(region, i + 1, flags_dead_at_end)
         {
-            region[i].bytes = lea;
+            lea.write_into(&mut region[i].bytes);
             changed = true;
             flags_cursor.valid = false;
             i += 1;
@@ -354,7 +409,7 @@ pub(super) fn optimize_x86_64_region(
             && flags_cursor.is_dead_from(region, j + 1, flags_dead_at_end)
         {
             region[i].bytes.clear();
-            region[j].bytes = lea_bytes;
+            lea_bytes.write_into(&mut region[j].bytes);
             changed = true;
             flags_cursor.valid = false;
             i = j + 1;
@@ -376,7 +431,7 @@ pub(super) fn optimize_x86_64_region(
             && let Some(rewritten) = try_fold_lea_into_mem_op(region, j, tmp, addr, live_gpr_at_end)
         {
             region[i].bytes.clear();
-            region[j].bytes = rewritten;
+            rewritten.write_into(&mut region[j].bytes);
             changed = true;
             i = j + 1;
             continue;
@@ -396,7 +451,7 @@ pub(super) fn optimize_x86_64_region(
             && let Some(rewritten) = try_fold_vex_load_into_alu(region, j, load)
         {
             region[i].bytes.clear();
-            region[j].bytes = rewritten;
+            rewritten.write_into(&mut region[j].bytes);
             changed = true;
             i = j + 1;
             continue;
@@ -417,7 +472,7 @@ pub(super) fn optimize_x86_64_region(
             && let Some(rewritten) = try_fold_mov_into_alu_or_cmp(region, j, load, live_gpr_at_end)
         {
             region[i].bytes.clear();
-            region[j].bytes = rewritten;
+            rewritten.write_into(&mut region[j].bytes);
             changed = true;
             i = j + 1;
             continue;
@@ -481,12 +536,13 @@ pub(super) fn fuse_carry(
             && FlagsLivenessCursor::default().is_dead_from(rows, j + 1, flags_dead)
         {
             rows[i].bytes.clear();
-            rows[z].bytes = if src == dst {
-                Vec::new()
+            if src == dst {
+                rows[z].bytes.clear();
             } else {
-                encode_mov_r64_r64(src, dst)
-            };
-            rows[j].bytes = vec![0x48 | (dst >> 3), 0x83, opcode | (dst & 7), 0];
+                encode_mov_r64_r64(src, dst).write_into(&mut rows[z].bytes);
+            }
+            EncodedInsn16::from_slice(&[0x48 | (dst >> 3), 0x83, opcode | (dst & 7), 0])
+                .write_into(&mut rows[j].bytes);
             changed = true;
             continue;
         }
@@ -513,15 +569,15 @@ pub(super) fn fuse_carry(
             {
                 let (base, addend) = if dst == r { (r, l) } else { (l, r) };
                 let mut adc = encode_mov_r64_r64(addend, dst);
-                adc[1] = 0x11;
+                adc.bytes[1] = 0x11;
                 rows[i].bytes.clear();
                 rows[z].bytes.clear();
-                rows[j].bytes = if base == dst {
-                    Vec::new()
+                if base == dst {
+                    rows[j].bytes.clear();
                 } else {
-                    encode_mov_r64_r64(base, dst)
-                };
-                rows[k].bytes = adc;
+                    encode_mov_r64_r64(base, dst).write_into(&mut rows[j].bytes);
+                }
+                adc.write_into(&mut rows[k].bytes);
                 changed = true;
                 continue;
             }
@@ -563,15 +619,15 @@ pub(super) fn fuse_carry(
             continue;
         }
         let mut fused = encode_mov_r64_r64(x, h);
-        fused[1] = op;
+        fused.bytes[1] = op;
         rows[i].bytes.clear();
         rows[z].bytes.clear();
-        rows[j].bytes = fused;
-        rows[k].bytes = if dst == h {
-            Vec::new()
+        fused.write_into(&mut rows[j].bytes);
+        if dst == h {
+            rows[k].bytes.clear();
         } else {
-            encode_mov_r64_r64(h, dst)
-        };
+            encode_mov_r64_r64(h, dst).write_into(&mut rows[k].bytes);
+        }
         changed = true;
     }
     changed
@@ -1076,17 +1132,17 @@ fn match_xor_r32_self(bytes: &[u8]) -> Option<u8> {
     if reg == rm { Some(reg) } else { None }
 }
 
-fn encode_mov_r64_r64(src: u8, dst: u8) -> Vec<u8> {
+fn encode_mov_r64_r64(src: u8, dst: u8) -> EncodedInsn16 {
     let rex = 0x48 | (((src >> 3) & 1) << 2) | ((dst >> 3) & 1);
     let modrm = 0xc0 | ((src & 7) << 3) | (dst & 7);
-    vec![rex, 0x89, modrm]
+    EncodedInsn16::from_slice(&[rex, 0x89, modrm])
 }
 
-fn encode_lea_base_disp(dst: u8, base: u8, disp: i32) -> Vec<u8> {
+fn encode_lea_base_disp(dst: u8, base: u8, disp: i32) -> EncodedInsn16 {
     let rex = 0x48 | (((dst >> 3) & 1) << 2) | ((base >> 3) & 1);
     let base_low = base & 7;
     let needs_sib = base_low == 4;
-    let mut out = Vec::with_capacity(8);
+    let mut out = EncodedInsn16::empty();
     out.push(rex);
     out.push(0x8d);
     if disp == 0 && base_low != 5 {
@@ -1110,29 +1166,29 @@ fn encode_lea_base_disp(dst: u8, base: u8, disp: i32) -> Vec<u8> {
     out
 }
 
-fn encode_lea_base_index1(dst: u8, base: u8, index: u8) -> Vec<u8> {
+fn encode_lea_base_index1(dst: u8, base: u8, index: u8) -> EncodedInsn16 {
     debug_assert_ne!(index, 4, "rsp cannot be a SIB index register");
     let rex = 0x48 | (((dst >> 3) & 1) << 2) | (((index >> 3) & 1) << 1) | ((base >> 3) & 1);
     let sib = ((index & 7) << 3) | (base & 7);
     if (base & 7) == 5 {
-        vec![rex, 0x8d, 0x40 | ((dst & 7) << 3) | 4, sib, 0x00]
+        EncodedInsn16::from_slice(&[rex, 0x8d, 0x40 | ((dst & 7) << 3) | 4, sib, 0x00])
     } else {
-        vec![rex, 0x8d, ((dst & 7) << 3) | 4, sib]
+        EncodedInsn16::from_slice(&[rex, 0x8d, ((dst & 7) << 3) | 4, sib])
     }
 }
 
-fn encode_lea_scaled_index(dst: u8, index: u8, shift: u8) -> Vec<u8> {
+fn encode_lea_scaled_index(dst: u8, index: u8, shift: u8) -> EncodedInsn16 {
     debug_assert_ne!(index, 4, "rsp cannot be a SIB index register");
     debug_assert!(matches!(shift, 2 | 3));
     let rex = 0x48 | (((dst >> 3) & 1) << 2) | (((index >> 3) & 1) << 1);
     let modrm = ((dst & 7) << 3) | 4;
     let sib = (shift << 6) | ((index & 7) << 3) | 5;
-    vec![rex, 0x8d, modrm, sib, 0, 0, 0, 0]
+    EncodedInsn16::from_slice(&[rex, 0x8d, modrm, sib, 0, 0, 0, 0])
 }
 
 /// Try to fold `mov %src, %dst; <alu on %dst>` into a single 3-address `lea`
 /// writing `%dst` (caller verifies `src != dst`, `dst != 4`, and `RFLAGS` is dead after).
-fn try_fold_mov_and_alu_to_lea(bytes: &[u8], src: u8, dst: u8) -> Option<Vec<u8>> {
+fn try_fold_mov_and_alu_to_lea(bytes: &[u8], src: u8, dst: u8) -> Option<EncodedInsn16> {
     // `add $imm32, %rax` (`48 05 id`) / `sub $imm32, %rax` (`48 2d id`).
     if dst == 0
         && let [0x48, op @ (0x05 | 0x2d), b0, b1, b2, b3] = *bytes
@@ -1224,14 +1280,14 @@ fn try_fold_mov_and_alu_to_lea(bytes: &[u8], src: u8, dst: u8) -> Option<Vec<u8>
 /// Returns `Some((new_bytes, overwrites_dst))`, where `overwrites_dst == true` means
 /// `new_bytes` overwrites `%dst` itself so the caller does not need `%dst` to be dead
 /// after `new_bytes`.
-fn try_fold_mov_r64_into_next(bytes: &[u8], src: u8, dst: u8) -> Option<(Vec<u8>, bool)> {
+fn try_fold_mov_r64_into_next(bytes: &[u8], src: u8, dst: u8) -> Option<(EncodedInsn16, bool)> {
     // 1. `mov %src, %dst; mov %dst, %c` -> `mov %src, %c` (or empty if `src == c`).
     if let Some((next_src, next_dst)) = match_mov_r64_r64(bytes)
         && next_src == dst
     {
         return Some((
             if src == next_dst {
-                Vec::new()
+                EncodedInsn16::empty()
             } else {
                 encode_mov_r64_r64(src, next_dst)
             },
@@ -1250,7 +1306,7 @@ fn try_fold_mov_r64_into_next(bytes: &[u8], src: u8, dst: u8) -> Option<(Vec<u8>
     {
         vex.x = new_addr.rex_x;
         vex.b = new_addr.rex_b;
-        let mut out = Vec::with_capacity(bytes.len() + 3);
+        let mut out = EncodedInsn16::empty();
         vex.emit(&mut out);
         new_addr.emit(reg_low, &mut out);
         if expected_imm > 0 {
@@ -1290,7 +1346,7 @@ fn try_fold_mov_r64_into_next(bytes: &[u8], src: u8, dst: u8) -> Option<(Vec<u8>
         let new_rm = if rm == dst { src } else { rm };
         let new_rex = 0x48 | (((new_reg >> 3) & 1) << 2) | ((new_rm >> 3) & 1);
         let new_modrm = 0xc0 | ((new_reg & 7) << 3) | (new_rm & 7);
-        return Some((vec![new_rex, op, new_modrm], false));
+        return Some((EncodedInsn16::from_slice(&[new_rex, op, new_modrm]), false));
     }
 
     // 4. `cmp $imm, %dst` (`0x83 /7`, `0x81 /7`) or `test $imm32, %dst` (`0xf7 /0`).
@@ -1299,9 +1355,9 @@ fn try_fold_mov_r64_into_next(bytes: &[u8], src: u8, dst: u8) -> Option<(Vec<u8>
         || (op == 0xf7 && bytes.len() == 7 && ((modrm >> 3) & 7) == 0 && rex_r == 0))
         && rm == dst
     {
-        let mut out = bytes.to_vec();
-        out[0] = 0x48 | ((src >> 3) & 1);
-        out[2] = (modrm & 0xf8) | (src & 7);
+        let mut out = EncodedInsn16::from_slice(bytes);
+        out.bytes[0] = 0x48 | ((src >> 3) & 1);
+        out.bytes[2] = (modrm & 0xf8) | (src & 7);
         return Some((out, false));
     }
 
@@ -1312,13 +1368,13 @@ fn try_fold_mov_r64_into_next(bytes: &[u8], src: u8, dst: u8) -> Option<(Vec<u8>
             0x01 | 0x09 | 0x21 | 0x29 | 0x31 if reg == dst && rm != dst => {
                 let new_rex = 0x48 | (((src >> 3) & 1) << 2) | ((rm >> 3) & 1);
                 let new_modrm = 0xc0 | ((src & 7) << 3) | (rm & 7);
-                return Some((vec![new_rex, op, new_modrm], false));
+                return Some((EncodedInsn16::from_slice(&[new_rex, op, new_modrm]), false));
             }
             // `op r64, r/m64`: writes `reg`, reads `reg` and `rm`.
             0x03 | 0x0b | 0x23 | 0x2b | 0x33 if rm == dst && reg != dst => {
                 let new_rex = 0x48 | (((reg >> 3) & 1) << 2) | ((src >> 3) & 1);
                 let new_modrm = 0xc0 | ((reg & 7) << 3) | (src & 7);
-                return Some((vec![new_rex, op, new_modrm], false));
+                return Some((EncodedInsn16::from_slice(&[new_rex, op, new_modrm]), false));
             }
             _ => {}
         }
@@ -1331,7 +1387,11 @@ fn try_fold_mov_r64_into_next(bytes: &[u8], src: u8, dst: u8) -> Option<(Vec<u8>
 /// `movzx`/`movsx`/`movslq`, or mem-reg ALU/`cmp`).
 /// Substitutes `%dst -> %src` in the memory addressing mode and (for `mov %dst, mem`)
 /// in the stored value register.
-fn try_fold_mov_r64_into_scalar_mem_op(bytes: &[u8], src: u8, dst: u8) -> Option<(Vec<u8>, bool)> {
+fn try_fold_mov_r64_into_scalar_mem_op(
+    bytes: &[u8],
+    src: u8,
+    dst: u8,
+) -> Option<(EncodedInsn16, bool)> {
     let mut idx = 0usize;
     let has_66 = bytes.first().copied() == Some(0x66);
     if has_66 {
@@ -1401,7 +1461,7 @@ fn try_fold_mov_r64_into_scalar_mem_op(bytes: &[u8], src: u8, dst: u8) -> Option
 
     let new_rex_r = (new_reg >> 3) & 1;
     let new_rex = 0x40 | (rex_w << 3) | (new_rex_r << 2) | (new_addr.rex_x << 1) | new_addr.rex_b;
-    let mut out = Vec::with_capacity(bytes.len() + 3);
+    let mut out = EncodedInsn16::empty();
     if has_66 {
         out.push(0x66);
     }
@@ -1658,7 +1718,7 @@ impl MemAddr {
         }
     }
 
-    fn emit(&self, reg_low: u8, out: &mut Vec<u8>) {
+    fn emit(&self, reg_low: u8, out: &mut EncodedInsn16) {
         out.push((self.mod_bits << 6) | ((reg_low & 7) << 3) | (self.rm_low & 7));
         if let Some(sib) = self.sib {
             out.push(sib);
@@ -1744,7 +1804,7 @@ impl VexPrefix {
 
     /// Emit the shortest valid VEX prefix (2-byte `0xC5` when `map == 1 && w == 0 && x == 0 && b == 0`,
     /// otherwise 3-byte `0xC4`) followed by the opcode byte.
-    fn emit(&self, out: &mut Vec<u8>) {
+    fn emit(&self, out: &mut EncodedInsn16) {
         let inv_r = (self.r & 1) ^ 1;
         let inv_vvvv = (self.vvvv & 0x0f) ^ 0x0f;
         if self.map == 1 && self.w == 0 && self.x == 0 && self.b == 0 {
@@ -1788,7 +1848,7 @@ fn try_fold_lea_into_mem_op(
     tmp: u8,
     addr: MemAddr,
     live_gpr_at_end: u16,
-) -> Option<Vec<u8>> {
+) -> Option<EncodedInsn16> {
     let bytes = &region[j].bytes;
     if bytes.is_empty() {
         return None;
@@ -1805,7 +1865,7 @@ fn try_fold_lea_into_vex_mem_op(
     tmp: u8,
     addr: MemAddr,
     live_gpr_at_end: u16,
-) -> Option<Vec<u8>> {
+) -> Option<EncodedInsn16> {
     let bytes = &region[j].bytes;
     let mut vex = VexPrefix::parse(bytes)?;
     let expected_imm = vex_simd_mem_op_imm_len(vex.map, vex.pp, vex.opcode)?;
@@ -1822,7 +1882,7 @@ fn try_fold_lea_into_vex_mem_op(
     }
     vex.x = addr.rex_x;
     vex.b = addr.rex_b;
-    let mut out = Vec::with_capacity(bytes.len() + 6);
+    let mut out = EncodedInsn16::empty();
     vex.emit(&mut out);
     addr.emit(reg_low, &mut out);
     if expected_imm > 0 {
@@ -1892,7 +1952,7 @@ fn try_fold_lea_into_scalar_mem_op(
     tmp: u8,
     addr: MemAddr,
     live_gpr_at_end: u16,
-) -> Option<Vec<u8>> {
+) -> Option<EncodedInsn16> {
     let bytes = &region[j].bytes;
     let mut idx = 0;
     let mut has_66 = false;
@@ -1974,7 +2034,7 @@ fn try_fold_lea_into_scalar_mem_op(
 
     let new_rex = 0x40 | (rex_w << 3) | (rex_r << 2) | (addr.rex_x << 1) | addr.rex_b;
     let need_rex = new_rex != 0x40 || (is_byte_reg && rex != 0);
-    let mut out = Vec::with_capacity(bytes.len() + 6);
+    let mut out = EncodedInsn16::empty();
     if has_66 {
         out.push(0x66);
     }
@@ -2030,7 +2090,7 @@ fn try_fold_vex_load_into_alu(
     region: &[FunctionFragmentInstructionSpan],
     j: usize,
     load: VexVecLoad,
-) -> Option<Vec<u8>> {
+) -> Option<EncodedInsn16> {
     let bytes = &region[j].bytes;
     let mut vex = VexPrefix::parse(bytes)?;
     if vex.l != load.l || vex.pp != 1 {
@@ -2087,7 +2147,7 @@ fn try_fold_vex_load_into_alu(
     vex.vvvv = new_vvvv;
     vex.x = load.addr.rex_x;
     vex.b = load.addr.rex_b;
-    let mut out = Vec::with_capacity(11);
+    let mut out = EncodedInsn16::empty();
     vex.emit(&mut out);
     load.addr.emit(reg_low, &mut out);
     Some(out)
@@ -2137,7 +2197,7 @@ fn try_fold_mov_into_alu_or_cmp(
     j: usize,
     load: GprMemLoad,
     live_gpr_at_end: u16,
-) -> Option<Vec<u8>> {
+) -> Option<EncodedInsn16> {
     let bytes = &region[j].bytes;
     let mut idx = 0;
     let mut rex = 0u8;
@@ -2183,7 +2243,7 @@ fn try_fold_mov_into_alu_or_cmp(
         }
         let new_rex_w = u8::from(load.is_64);
         let new_rex = 0x40 | (new_rex_w << 3) | (load.addr.rex_x << 1) | load.addr.rex_b;
-        let mut out = Vec::with_capacity(10);
+        let mut out = EncodedInsn16::empty();
         if new_rex != 0x40 {
             out.push(new_rex);
         }
@@ -2239,7 +2299,7 @@ fn try_fold_mov_into_alu_or_cmp(
     let new_rex_r = (new_reg >> 3) & 1;
     let new_rex =
         0x40 | (new_rex_w << 3) | (new_rex_r << 2) | (load.addr.rex_x << 1) | load.addr.rex_b;
-    let mut out = Vec::with_capacity(9);
+    let mut out = EncodedInsn16::empty();
     if new_rex != 0x40 {
         out.push(new_rex);
     }
@@ -2551,9 +2611,9 @@ impl MemAddr {
     }
 }
 
-fn insert_high_lane(dst: u8, low: u8, high: u8) -> Vec<u8> {
+fn insert_high_lane(dst: u8, low: u8, high: u8) -> EncodedInsn16 {
     // VINSERTF128 ymm_dst, ymm_low, xmm_high, 1 (AVX, like the reload).
-    let mut bytes = Vec::with_capacity(6);
+    let mut bytes = EncodedInsn16::empty();
     VexPrefix {
         r: dst >> 3,
         x: 0,
@@ -2567,7 +2627,7 @@ fn insert_high_lane(dst: u8, low: u8, high: u8) -> Vec<u8> {
         modrm_idx: 4,
     }
     .emit(&mut bytes);
-    bytes.extend([0xc0 | (dst & 7) << 3 | (high & 7), 1]);
+    bytes.extend_from_slice(&[0xc0 | (dst & 7) << 3 | (high & 7), 1]);
     bytes
 }
 
@@ -2649,7 +2709,7 @@ pub(super) fn forward_stack_lanes(rows: &mut [FunctionFragmentInstructionSpan]) 
                     }
                     if may_alias {
                         if let Some(bytes) = split_lane_reload(&row.bytes) {
-                            row.bytes = bytes;
+                            bytes.write_into(&mut row.bytes);
                             changed = true;
                         }
                         break;
@@ -2658,7 +2718,7 @@ pub(super) fn forward_stack_lanes(rows: &mut [FunctionFragmentInstructionSpan]) 
                     if overwritten & ((1 << low) | (1 << high)) != 0 {
                         break;
                     }
-                    row.bytes = insert_high_lane(dst, low, high);
+                    insert_high_lane(dst, low, high).write_into(&mut row.bytes);
                     overwritten |= 1 << dst;
                     changed = true;
                 }
@@ -2686,14 +2746,14 @@ pub(super) fn forward_stack_lanes(rows: &mut [FunctionFragmentInstructionSpan]) 
 
 // After a potentially aliasing store, reload both halves from memory.
 // Matching the width of the original stores allows hardware forwarding.
-fn split_lane_reload(bytes: &[u8]) -> Option<Vec<u8>> {
+fn split_lane_reload(bytes: &[u8]) -> Option<EncodedInsn16> {
     let mut vex = VexPrefix::parse(bytes)?;
     let (reg, mut addr, _) = MemAddr::parse(bytes, vex.modrm_idx, vex.x, vex.b)?;
     if addr.disp_len != 1 {
         return None;
     }
     let upper = i8::from_le_bytes([addr.disp[0]]).checked_add(16)?;
-    let mut out = Vec::with_capacity(16);
+    let mut out = EncodedInsn16::empty();
     vex.l = 0;
     vex.emit(&mut out);
     addr.emit(reg, &mut out);

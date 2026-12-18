@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "resolve_layout_and_views" };
-    _ = builder.tests.group::<|resolve_layout_and_views_test|::ResolveLayoutAndViewsTests::run>();
+    _ = builder.tests.group::<|resolve_layout_and_views_test|::ResolveLayoutAndViewsTests::run, |resolve_layout_and_views_test|::run_resolve_layout_and_views_test>();
 }
