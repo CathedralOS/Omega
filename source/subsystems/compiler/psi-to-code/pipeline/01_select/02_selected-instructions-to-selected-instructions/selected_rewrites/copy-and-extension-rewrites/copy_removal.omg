@@ -763,7 +763,7 @@ machine intervening_home_redefinition_scan(
     }
 }
 
-machine intervening_same_home_redefinition(
+machine intervening_same_home_redefinition_into(
     insts: @[SelectedInstruction],
     operands: @[SelectedOperand],
     vregs: @[VirtualRegister],
@@ -771,7 +771,8 @@ machine intervening_same_home_redefinition(
     block_index: u32,
     after_pos: u32,
     before_pos: u32,
-    input_vreg: u32
+    input_vreg: u32,
+    in_home_scratch: @mutable [bool]
 ) -> bool {
     transition !has_any_intervening_def(insts, operands, block_index, after_pos, before_pos, 0u64) {
         true -> false,
@@ -783,22 +784,21 @@ machine intervening_same_home_redefinition(
                     transition !has_edges {
                         true -> false,
                         _ -> {
-                            transition vregs.length > 256u64 {
+                            transition vregs.length > in_home_scratch.length || vregs.length == 18446744073709551615u64 {
                                 true -> true,
                                 _ -> {
                                     let input_idx: u64 = find_vreg_by_id(vregs, input_vreg, 0u64);
                                     transition input_idx >= vregs.length {
                                         true -> true,
                                         _ -> {
-                                            mutable in_home: [bool; 256];
-                                            clear_home_flags(@mutable in_home[..], vregs.length, 0u64);
-                                            in_home[input_idx] = true;
+                                            clear_home_flags(in_home_scratch, vregs.length, 0u64);
+                                            in_home_scratch[input_idx] = true;
                                             let failed: bool = expand_input_home_class(
                                                 insts,
                                                 operands,
                                                 vregs,
                                                 successor_bindings,
-                                                @mutable in_home[..],
+                                                in_home_scratch,
                                                 vregs.length + 1u64
                                             );
                                             transition failed {
@@ -808,7 +808,7 @@ machine intervening_same_home_redefinition(
                                                         insts,
                                                         operands,
                                                         vregs,
-                                                        @in_home[..],
+                                                        @in_home_scratch[..],
                                                         block_index,
                                                         after_pos,
                                                         before_pos,
@@ -901,7 +901,7 @@ machine copy_err(
     }
 }
 
-public machine admit_copy_removal(
+public machine admit_copy_removal_into(
     insts: @[SelectedInstruction],
     operands: @[SelectedOperand],
     vregs: @[VirtualRegister],
@@ -910,7 +910,8 @@ public machine admit_copy_removal(
     copy_id: u32,
     base_scan_steps: u64,
     budget_limit: u64,
-    out_uses: @mutable [CopyUse]
+    out_uses: @mutable [CopyUse],
+    in_home_scratch: @mutable [bool]
 ) -> CopyRemovalAdmission {
     let copy_idx: u64 = find_inst_by_id(insts, copy_id, 0u64);
     transition copy_idx >= insts.length {
@@ -944,7 +945,8 @@ public machine admit_copy_removal(
                                         out_op.virtual_register,
                                         base_scan_steps,
                                         budget_limit,
-                                        out_uses
+                                        out_uses,
+                                        in_home_scratch
                                     )
                             }
                         }
@@ -953,6 +955,22 @@ public machine admit_copy_removal(
             }
         }
     }
+}
+
+// Legacy 256-vreg facade delegating to `admit_copy_removal_into`.
+public machine admit_copy_removal(
+    insts: @[SelectedInstruction],
+    operands: @[SelectedOperand],
+    vregs: @[VirtualRegister],
+    spill_slots: @[u32],
+    successor_bindings: @[SuccessorBinding],
+    copy_id: u32,
+    base_scan_steps: u64,
+    budget_limit: u64,
+    out_uses: @mutable [CopyUse]
+) -> CopyRemovalAdmission {
+    mutable in_home: [bool; 256];
+    admit_copy_removal_into(insts, operands, vregs, spill_slots, successor_bindings, copy_id, base_scan_steps, budget_limit, out_uses, @mutable in_home[..])
 }
 
 machine admit_copy_after_pair(
@@ -967,7 +985,8 @@ machine admit_copy_after_pair(
     output_vreg: u32,
     base_scan_steps: u64,
     budget_limit: u64,
-    out_uses: @mutable [CopyUse]
+    out_uses: @mutable [CopyUse],
+    in_home_scratch: @mutable [bool]
 ) -> CopyRemovalAdmission {
     transition input_vreg == output_vreg {
         true -> copy_err(COPY_ERR_UNSUPPORTED_REGISTER),
@@ -1008,7 +1027,8 @@ machine admit_copy_after_pair(
                                                 in_reg.reg_class,
                                                 base_scan_steps,
                                                 budget_limit,
-                                                out_uses
+                                                out_uses,
+                                                in_home_scratch
                                             )
                                     }
                                 }
@@ -1035,7 +1055,8 @@ machine admit_copy_uses_and_budget(
     input_class: u16,
     base_scan_steps: u64,
     budget_limit: u64,
-    out_uses: @mutable [CopyUse]
+    out_uses: @mutable [CopyUse],
+    in_home_scratch: @mutable [bool]
 ) -> CopyRemovalAdmission {
     let forbidden_mention: bool = any_spill_slot_mentions(spill_slots, output_vreg, 0u64) || other_origin_mentions(
         vregs,
@@ -1063,7 +1084,7 @@ machine admit_copy_uses_and_budget(
             transition !collected.ok || collected.uses_len == 0u64 {
                 true -> copy_err(COPY_ERR_UNSUPPORTED_USE),
                 _ -> {
-                    let clobbered: bool = intervening_same_home_redefinition(
+                    let clobbered: bool = intervening_same_home_redefinition_into(
                         insts,
                         operands,
                         vregs,
@@ -1071,7 +1092,8 @@ machine admit_copy_uses_and_budget(
                         copy_inst.block_index,
                         copy_inst.position,
                         collected.last_position,
-                        input_vreg
+                        input_vreg,
+                        in_home_scratch
                     );
                     transition clobbered {
                         true -> copy_err(COPY_ERR_UNSUPPORTED_USE),
