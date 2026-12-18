@@ -1222,3 +1222,119 @@ public machine test_liveness_multiword_worklist_past_64_vregs(
     );
     require_true(bad_rc == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
 }
+
+machine fill_tied_early_operands(
+    idx: u64,
+    pair_count: u64,
+    operands: @mutable [|lf|::ConstraintOperand]
+)
+    requires idx <= pair_count && pair_count + pair_count <= operands.length && pair_count <= 100u64
+    terminates by pair_count - idx
+{
+    match idx < pair_count {
+        false -> {},
+        true -> {
+            let base: u64 = idx + idx;
+            let inst_id: u32 = (idx as u32) + 1u32;
+            let src_vreg: u32 = ((idx + idx) as u32) + 100u32;
+            let def_vreg: u32 = src_vreg + 1u32;
+            match base < operands.length && base + 1u64 < operands.length {
+                true -> {
+                    operands[base] = |lf|::ConstraintOperand {
+                        instruction_id: inst_id,
+                        operand_ordinal: 0u16,
+                        virtual_register: src_vreg,
+                        access: |lf|::OP_ACCESS_USE,
+                        class_id: 1u16,
+                        has_tied_to: false,
+                        tied_to_ordinal: 0u16,
+                        early_clobber: false
+                    };
+                    operands[base + 1u64] = |lf|::ConstraintOperand {
+                        instruction_id: inst_id,
+                        operand_ordinal: 1u16,
+                        virtual_register: def_vreg,
+                        access: |lf|::OP_ACCESS_DEF,
+                        class_id: 1u16,
+                        has_tied_to: true,
+                        tied_to_ordinal: 0u16,
+                        early_clobber: true
+                    };
+                },
+                false -> {}
+            };
+            fill_tied_early_operands(idx + 1u64, pair_count, operands)
+        }
+    }
+}
+
+public machine test_constraints_unbounded_24_tied_edges_48_regs(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+{
+    require_true(bufs.tr_regs.length == 16u64);
+    // 24 disjoint tied early-clobber pairs -> 24 tied edges (> legacy 16), 24 early defs (> 16),
+    // and 48 distinct tied virtual registers (> legacy 32).
+    mutable operands: [|lf|::ConstraintOperand; 49];
+    mutable tied_edges: [|tr|::TiedEdge; 24];
+    mutable early_defs: [u32; 24];
+    mutable regs: [u32; 48];
+    mutable comps: [|tr|::TiedComponent; 48];
+    fill_tied_early_operands(0u64, 24u64, @mutable operands[..]);
+
+    // Positive: 24 tied early-clobber pairs pass cleanly.
+    let rc_ok: u32 = |ae|::an_reject_unsupported_constraints_with_scratch(
+        @operands[..],
+        48u64,
+        @mutable tied_edges[..],
+        @mutable early_defs[..],
+        @mutable regs[..],
+        @mutable comps[..]
+    );
+    require_true(rc_ok == |lf|::LIVE_OK);
+
+    // Negative twin 1: adding an untied early-clobber def on a tied register (v147) fails closed.
+    operands[48u64] = |lf|::ConstraintOperand {
+        instruction_id: 99u32,
+        operand_ordinal: 0u16,
+        virtual_register: 147u32,
+        access: |lf|::OP_ACCESS_DEF,
+        class_id: 1u16,
+        has_tied_to: false,
+        tied_to_ordinal: 0u16,
+        early_clobber: true
+    };
+    let rc_conflict: u32 = |ae|::an_reject_unsupported_constraints_with_scratch(
+        @operands[..],
+        49u64,
+        @mutable tied_edges[..],
+        @mutable early_defs[..],
+        @mutable regs[..],
+        @mutable comps[..]
+    );
+    require_true(rc_conflict == |lf|::LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER);
+
+    // Negative twin 2: undersized tied_edges_scratch fails closed.
+    let rc_small_edges: u32 = |ae|::an_reject_unsupported_constraints_with_scratch(
+        @operands[..],
+        48u64,
+        @mutable tied_edges[0u64..16u64],
+        @mutable early_defs[..],
+        @mutable regs[..],
+        @mutable comps[..]
+    );
+    require_true(rc_small_edges == |lf|::LIVE_ERR_UNSUPPORTED_TIED_OPERAND);
+
+    // Negative twin 3: undersized regs_scratch fails closed.
+    let rc_small_regs: u32 = |ae|::an_reject_unsupported_constraints_with_scratch(
+        @operands[..],
+        48u64,
+        @mutable tied_edges[..],
+        @mutable early_defs[..],
+        @mutable regs[0u64..32u64],
+        @mutable comps[..]
+    );
+    require_true(rc_small_regs == |lf|::LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER);
+}
