@@ -3605,6 +3605,39 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
     row.result_bound.range.lo = 40;
     ops[1].result_interval.valid = false;
     require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
+
+    // Forward the second parameter twice. Both outgoing edges share
+    // the same source, whose two incoming values still matter.
+    ops[1].result_interval.valid = true;
+    table.count = 4;
+    table.param_count = 4;
+    table.params[3] = |body|::ScalarValue { id: 7, scalar_type: word };
+    table.rows[2].exit = |body|::ScalarExit::Conditional {
+        condition: 5,
+        when_true: |body|::ScalarSuccessor { edge: 3, target: 3, argument_start: 4, argument_count: 1 },
+        when_false: |body|::ScalarSuccessor { edge: 4, target: 3, argument_start: 5, argument_count: 1 }
+    };
+    table.rows[3] = |body|::ScalarBlock {
+        id: 3,
+        first_op: 2,
+        first_param: 3,
+        param_count: 1,
+        exit: |body|::ScalarExit::Return { edge: 5, value: 7 },
+        ..
+    };
+    row.block_count = 3;
+    let forwarded: [u64; 6] = [1, 3, 1, 4, 6, 6];
+    require_true(|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @forwarded[..]));
+    row.result_bound.range.hi = 62;
+    require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @forwarded[..]));
+    row.result_bound.range.hi = 63;
+    let missing: [u64; 6] = [1, 3, 1, 4, 6, 8];
+    require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @missing[..]));
+    table.params[3].scalar_type = |body|::signed_type(32);
+    require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @forwarded[..]));
+    table.params[3].scalar_type = word;
+    row.cyclic = true;
+    require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @forwarded[..]));
 }
 
 // Extend the checked tick fixture with the same service in the optional
@@ -3855,7 +3888,7 @@ public machine test_payload_bound_includes_every_matching_arm()
     table.cases.bounds[0] = |body|::literal_range(20, word);
     table.cases.bounds[1] = |body|::literal_range(60, word);
     let required: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, ty: word, lo: 20, hi: 60, .. };
-    let row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+    mutable row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
         entry_block: 1,
         block_count: 2,
         result: |body|::ScalarValue { id: 1, scalar_type: word },
@@ -3863,13 +3896,29 @@ public machine test_payload_bound_includes_every_matching_arm()
         ..
     };
     require_true(|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
+    table.count = 3;
+    table.param_count = 2;
+    table.params[1] = |body|::ScalarValue { id: 3, scalar_type: word };
+    table.rows[1].exit = |body|::ScalarExit::Jump {
+        successor: |body|::ScalarSuccessor { edge: 3, target: 3, argument_count: 1, .. }
+    };
+    table.rows[2] = |body|::ScalarBlock {
+        id: 3,
+        first_param: 1,
+        param_count: 1,
+        exit: |body|::ScalarExit::Return { edge: 4, value: 3 },
+        ..
+    };
+    row.block_count = 3;
+    let forwarded: [u64; 1] = [2];
+    require_true(|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @forwarded[..]));
     table.cases.bounds[0] = |body|::literal_range(19, word);
-    require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
+    require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @forwarded[..]));
     table.cases.bounds[0] = |body|::literal_range(20, word);
     table.cases.bounds[1] = |body|::literal_range(61, word);
-    require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
+    require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @forwarded[..]));
     table.cases.bounds[1] = |ranges|::ScalarInterval { .. };
-    require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
+    require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @forwarded[..]));
 }
 
 // Rust declaration tails from integer_multiple_remainder/local and
