@@ -568,30 +568,29 @@ machine merge_pass_with_scratch(
     scratch: @mutable [FlowPredecessorEdge],
     count: u64,
     width: u64,
-    lo: u64,
-    fuel: u64
+    low_index: u64
 )
-    requires count <= edges.length && count <= scratch.length && lo <= count && width >= 1u64
-    terminates by fuel
+    requires count <= edges.length && count <= scratch.length && low_index <= count && width >= 1u64
+    terminates by count - low_index
 {
-    let rem: u64 = count - lo;
-    transition fuel > 0u64 && rem > width {
+    let remaining_after_low: u64 = count - low_index;
+    transition remaining_after_low > width {
         false -> {},
         true -> {
-            let right_rem: u64 = rem - width;
-            let mid: u64 = count - right_rem;
-            match lo < mid && mid < count {
+            let right_remaining: u64 = remaining_after_low - width;
+            let mid_index: u64 = count - right_remaining;
+            transition low_index < mid_index && mid_index < count {
                 false -> {},
-                true ->
-                    match width < right_rem {
+                true -> {
+                    transition width < right_remaining {
                         true -> {
-                            let tail_after: u64 = right_rem - width;
-                            let hi: u64 = count - tail_after;
-                            match lo <= hi && mid < hi && hi <= count {
+                            let tail_after_high: u64 = right_remaining - width;
+                            let high_index: u64 = count - tail_after_high;
+                            transition low_index <= high_index && mid_index < high_index && high_index <= count && count - high_index < count - low_index {
                                 false -> {},
                                 true -> {
-                                    let left_last: FlowPredecessorEdge = edges[mid - 1u64];
-                                    let right_first: FlowPredecessorEdge = edges[mid];
+                                    let left_last: FlowPredecessorEdge = edges[mid_index - 1u64];
+                                    let right_first: FlowPredecessorEdge = edges[mid_index];
                                     match target_position_less_than(
                                             right_first.target_block_id,
                                             right_first.target_ordinal,
@@ -600,17 +599,26 @@ machine merge_pass_with_scratch(
                                         ) {
                                         false -> {},
                                         true -> {
-                                            merge_edge_runs_to_scratch(edges, scratch, lo, mid, mid, hi, lo, hi - lo);
-                                            copy_edge_slice(edges, scratch, lo, hi);
+                                            merge_edge_runs_to_scratch(
+                                                edges,
+                                                scratch,
+                                                low_index,
+                                                mid_index,
+                                                mid_index,
+                                                high_index,
+                                                low_index,
+                                                high_index - low_index
+                                            );
+                                            copy_edge_slice(edges, scratch, low_index, high_index);
                                         }
                                     };
-                                    merge_pass_with_scratch(edges, scratch, count, width, hi, fuel - 1u64)
+                                    merge_pass_with_scratch(edges, scratch, count, width, high_index)
                                 }
                             }
                         },
                         false -> {
-                            let left_last: FlowPredecessorEdge = edges[mid - 1u64];
-                            let right_first: FlowPredecessorEdge = edges[mid];
+                            let left_last: FlowPredecessorEdge = edges[mid_index - 1u64];
+                            let right_first: FlowPredecessorEdge = edges[mid_index];
                             match target_position_less_than(
                                     right_first.target_block_id,
                                     right_first.target_ordinal,
@@ -619,12 +627,13 @@ machine merge_pass_with_scratch(
                                 ) {
                                 false -> {},
                                 true -> {
-                                    merge_edge_runs_to_scratch(edges, scratch, lo, mid, mid, count, lo, count - lo);
-                                    copy_edge_slice(edges, scratch, lo, count);
+                                    merge_edge_runs_to_scratch(edges, scratch, low_index, mid_index, mid_index, count, low_index, count - low_index);
+                                    copy_edge_slice(edges, scratch, low_index, count);
                                 }
                             }
                         }
                     }
+                }
             }
         }
     }
@@ -634,21 +643,24 @@ machine mergesort_width_loop_with_scratch(
     edges: @mutable [FlowPredecessorEdge],
     scratch: @mutable [FlowPredecessorEdge],
     count: u64,
-    width: u64,
-    fuel: u64
+    width: u64
 )
-    requires count <= edges.length && count <= scratch.length && width >= 1u64
-    terminates by fuel
+    requires count <= edges.length && count <= scratch.length && width >= 1u64 && width <= count
+    terminates by count - width
 {
-    transition fuel > 0u64 && width < count {
+    transition width < count {
         false -> {},
         true -> {
-            merge_pass_with_scratch(edges, scratch, count, width, 0u64, count);
-            let next_width: u64 = match width <= count - width {
-                true -> width + width,
+            merge_pass_with_scratch(edges, scratch, count, width, 0u64);
+            let remaining_width: u64 = count - width;
+            let next_width: u64 = match width <= remaining_width {
+                true -> count - (remaining_width - width),
                 false -> count
             };
-            mergesort_width_loop_with_scratch(edges, scratch, count, next_width, fuel - 1u64)
+            transition next_width <= count && count - next_width < count - width {
+                true -> mergesort_width_loop_with_scratch(edges, scratch, count, next_width),
+                false -> {}
+            }
         }
     }
 }
@@ -700,23 +712,38 @@ machine rotate_edge_ranges(
 
 machine edge_lower_bound(
     edges: @[FlowPredecessorEdge],
-    lo: u64,
-    hi: u64,
-    key: FlowPredecessorEdge,
-    fuel: u64
+    low_index: u64,
+    high_index: u64,
+    key: FlowPredecessorEdge
 ) -> u64
-    requires lo <= hi && hi <= edges.length
-    ensures result >= lo && result <= hi
-    terminates by fuel
+    requires low_index <= high_index && high_index <= edges.length
+    ensures result >= low_index && result <= high_index
+    terminates by high_index - low_index
 {
-    transition fuel > 0u64 && lo < hi {
-        false -> lo,
+    transition low_index < high_index {
+        false -> low_index,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let cur: FlowPredecessorEdge = edges[mid];
-            match target_position_less_than(cur.target_block_id, cur.target_ordinal, key.target_block_id, key.target_ordinal) {
-                true -> edge_lower_bound(edges, mid + 1u64, hi, key, fuel - 1u64),
-                false -> edge_lower_bound(edges, lo, mid, key, fuel - 1u64)
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
+                false -> low_index,
+                true -> {
+                    let current_edge: FlowPredecessorEdge = edges[mid_index];
+                    match target_position_less_than(current_edge.target_block_id, current_edge.target_ordinal, key.target_block_id, key.target_ordinal) {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            transition next_low <= high_index && high_index - next_low < high_index - low_index {
+                                true -> edge_lower_bound(edges, next_low, high_index, key),
+                                false -> low_index
+                            }
+                        },
+                        false -> {
+                            transition mid_index - low_index < high_index - low_index {
+                                true -> edge_lower_bound(edges, low_index, mid_index, key),
+                                false -> low_index
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -724,23 +751,38 @@ machine edge_lower_bound(
 
 machine edge_upper_bound(
     edges: @[FlowPredecessorEdge],
-    lo: u64,
-    hi: u64,
-    key: FlowPredecessorEdge,
-    fuel: u64
+    low_index: u64,
+    high_index: u64,
+    key: FlowPredecessorEdge
 ) -> u64
-    requires lo <= hi && hi <= edges.length
-    ensures result >= lo && result <= hi
-    terminates by fuel
+    requires low_index <= high_index && high_index <= edges.length
+    ensures result >= low_index && result <= high_index
+    terminates by high_index - low_index
 {
-    transition fuel > 0u64 && lo < hi {
-        false -> lo,
+    transition low_index < high_index {
+        false -> low_index,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let cur: FlowPredecessorEdge = edges[mid];
-            match target_position_less_than(key.target_block_id, key.target_ordinal, cur.target_block_id, cur.target_ordinal) {
-                true -> edge_upper_bound(edges, lo, mid, key, fuel - 1u64),
-                false -> edge_upper_bound(edges, mid + 1u64, hi, key, fuel - 1u64)
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
+                false -> low_index,
+                true -> {
+                    let current_edge: FlowPredecessorEdge = edges[mid_index];
+                    match target_position_less_than(key.target_block_id, key.target_ordinal, current_edge.target_block_id, current_edge.target_ordinal) {
+                        true -> {
+                            transition mid_index - low_index < high_index - low_index {
+                                true -> edge_upper_bound(edges, low_index, mid_index, key),
+                                false -> low_index
+                            }
+                        },
+                        false -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            transition next_low <= high_index && high_index - next_low < high_index - low_index {
+                                true -> edge_upper_bound(edges, next_low, high_index, key),
+                                false -> low_index
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -783,7 +825,7 @@ machine in_place_stable_merge_step(
                                 true -> {
                                     let m1: u64 = lo + left_len / 2u64;
                                     let pivot: FlowPredecessorEdge = edges[m1];
-                                    let m2: u64 = edge_lower_bound(edges, mid, hi, pivot, 64u64);
+                                    let m2: u64 = edge_lower_bound(edges, mid, hi, pivot);
                                     rotate_edge_ranges(edges, m1, mid, m2);
                                     let left_gap: u64 = mid - m1;
                                     match left_gap <= m2 {
@@ -818,7 +860,7 @@ machine in_place_stable_merge_step(
                                         false -> in_place_stable_merge_step(edges, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
                                         true -> {
                                             let pivot: FlowPredecessorEdge = edges[m2];
-                                            let m1: u64 = edge_upper_bound(edges, lo, mid, pivot, 64u64);
+                                            let m1: u64 = edge_upper_bound(edges, lo, mid, pivot);
                                             let m2_next: u64 = m2 + 1u64;
                                             rotate_edge_ranges(edges, m1, mid, m2_next);
                                             let left_gap: u64 = mid - m1;
@@ -880,35 +922,35 @@ machine merge_pass_in_place(
     edges: @mutable [FlowPredecessorEdge],
     count: u64,
     width: u64,
-    lo: u64,
-    fuel: u64
+    low_index: u64
 )
-    requires count <= edges.length && lo <= count && width >= 1u64
-    terminates by fuel
+    requires count <= edges.length && low_index <= count && width >= 1u64
+    terminates by count - low_index
 {
-    let rem: u64 = count - lo;
-    transition fuel > 0u64 && rem > width {
+    let remaining_after_low: u64 = count - low_index;
+    transition remaining_after_low > width {
         false -> {},
         true -> {
-            let right_rem: u64 = rem - width;
-            let mid: u64 = count - right_rem;
-            match lo < mid && mid < count {
+            let right_remaining: u64 = remaining_after_low - width;
+            let mid_index: u64 = count - right_remaining;
+            transition low_index < mid_index && mid_index < count {
                 false -> {},
-                true ->
-                    match width < right_rem {
+                true -> {
+                    transition width < right_remaining {
                         true -> {
-                            let tail_after: u64 = right_rem - width;
-                            let hi: u64 = count - tail_after;
-                            match mid < hi && hi <= count {
+                            let tail_after_high: u64 = right_remaining - width;
+                            let high_index: u64 = count - tail_after_high;
+                            transition mid_index < high_index && high_index <= count && count - high_index < count - low_index {
                                 false -> {},
                                 true -> {
-                                    in_place_stable_merge_edges(edges, lo, mid, hi);
-                                    merge_pass_in_place(edges, count, width, hi, fuel - 1u64)
+                                    in_place_stable_merge_edges(edges, low_index, mid_index, high_index);
+                                    merge_pass_in_place(edges, count, width, high_index)
                                 }
                             }
                         },
-                        false -> in_place_stable_merge_edges(edges, lo, mid, count)
+                        false -> in_place_stable_merge_edges(edges, low_index, mid_index, count)
                     }
+                }
             }
         }
     }
@@ -917,21 +959,24 @@ machine merge_pass_in_place(
 machine mergesort_width_loop_in_place(
     edges: @mutable [FlowPredecessorEdge],
     count: u64,
-    width: u64,
-    fuel: u64
+    width: u64
 )
-    requires count <= edges.length && width >= 1u64
-    terminates by fuel
+    requires count <= edges.length && width >= 1u64 && width <= count
+    terminates by count - width
 {
-    transition fuel > 0u64 && width < count {
+    transition width < count {
         false -> {},
         true -> {
-            merge_pass_in_place(edges, count, width, 0u64, count);
-            let next_width: u64 = match width <= count - width {
-                true -> width + width,
+            merge_pass_in_place(edges, count, width, 0u64);
+            let remaining_width: u64 = count - width;
+            let next_width: u64 = match width <= remaining_width {
+                true -> count - (remaining_width - width),
                 false -> count
             };
-            mergesort_width_loop_in_place(edges, count, next_width, fuel - 1u64)
+            transition next_width <= count && count - next_width < count - width {
+                true -> mergesort_width_loop_in_place(edges, count, next_width),
+                false -> {}
+            }
         }
     }
 }
@@ -948,7 +993,7 @@ public machine sort_predecessor_edges_by_target_with_scratch(
         false ->
             match is_predecessor_edges_sorted(edges, edge_count, 1u64) {
                 true -> {},
-                false -> mergesort_width_loop_with_scratch(edges, scratch, edge_count, 1u64, 64u64)
+                false -> mergesort_width_loop_with_scratch(edges, scratch, edge_count, 1u64)
             }
     }
 }
@@ -968,9 +1013,9 @@ public machine sort_predecessor_edges_by_target(
                     match edge_count <= 64u64 {
                         true -> {
                             mutable scratch: [FlowPredecessorEdge; 64];
-                            mergesort_width_loop_with_scratch(edges, @mutable scratch[..], edge_count, 1u64, 64u64)
+                            mergesort_width_loop_with_scratch(edges, @mutable scratch[..], edge_count, 1u64)
                         },
-                        false -> mergesort_width_loop_in_place(edges, edge_count, 1u64, 64u64)
+                        false -> mergesort_width_loop_in_place(edges, edge_count, 1u64)
                     }
             }
     }
@@ -981,15 +1026,14 @@ machine lower_bound_predecessor_target(
     target_block_id: u64,
     target_ordinal: u32,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    high_index: u64
 ) -> u64
     requires low_index <= high_index
     requires high_index <= edges.length
     ensures result <= high_index
-    terminates by remaining_steps
+    terminates by high_index - low_index
 {
-    transition remaining_steps == 0u64 || low_index >= high_index {
+    transition low_index >= high_index {
         true -> low_index,
         false -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -997,8 +1041,19 @@ machine lower_bound_predecessor_target(
                 false -> low_index,
                 true -> {
                     transition target_position_less_than(edges[mid_index].target_block_id, edges[mid_index].target_ordinal, target_block_id, target_ordinal) {
-                        true -> lower_bound_predecessor_target(edges, target_block_id, target_ordinal, mid_index + 1u64, high_index, remaining_steps - 1u64),
-                        false -> lower_bound_predecessor_target(edges, target_block_id, target_ordinal, low_index, mid_index, remaining_steps - 1u64)
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            transition next_low <= high_index && high_index - next_low < high_index - low_index {
+                                true -> lower_bound_predecessor_target(edges, target_block_id, target_ordinal, next_low, high_index),
+                                false -> low_index
+                            }
+                        },
+                        false -> {
+                            transition mid_index - low_index < high_index - low_index {
+                                true -> lower_bound_predecessor_target(edges, target_block_id, target_ordinal, low_index, mid_index),
+                                false -> low_index
+                            }
+                        }
                     }
                 }
             }
@@ -1080,7 +1135,7 @@ public machine lookup_predecessor_edges_span(
             match edges_nondecreasing_by_target(edges, edge_count) {
                 false -> PredecessorEdgeSpan { start_index: 0u64, end_index: 0u64 },
                 true -> {
-                    let start_index: u64 = lower_bound_predecessor_target(edges, target_block_id, target_ordinal, 0u64, edge_count, edge_count);
+                    let start_index: u64 = lower_bound_predecessor_target(edges, target_block_id, target_ordinal, 0u64, edge_count);
                     let end_index: u64 = scan_predecessor_target_end(edges, edge_count, target_block_id, target_ordinal, start_index);
                     transition start_index <= end_index {
                         true -> PredecessorEdgeSpan { start_index: start_index, end_index: end_index },

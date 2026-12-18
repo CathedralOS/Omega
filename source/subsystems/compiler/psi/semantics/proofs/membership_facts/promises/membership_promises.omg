@@ -854,50 +854,37 @@ machine promise_eq(
         && a.domain_id == b.domain_id
 }
 
-machine pick_best_promise_child(
-    arr: @[ReturnPromise],
-    left: u64,
-    heap_len: u64
-) -> u64
-    requires heap_len <= arr.length && left < heap_len
-    ensures result >= left && result < heap_len
-{
-    let right: u64 = left + 1u64;
-    match right < heap_len {
-        true ->
-            match promise_lt(arr[left], arr[right]) {
-                true -> right,
-                _ -> left
-            },
-        _ -> left
-    }
-}
-
 machine promise_sift_down(
     arr: @mutable [ReturnPromise],
     root_index: u64,
-    heap_len: u64
+    heap_size: u64
 )
-    requires heap_len <= arr.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_size <= arr.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match root_index < 9223372036854775807u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root_index + root_index + 1u64;
-            match left < heap_len {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match promise_lt(arr[left_child], arr[right_child]) {
+                        true -> right_child,
+                        _ -> left_child
+                    }
+                },
+                _ -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && promise_lt(arr[root_index], arr[largest_child]) {
                 false -> {},
                 true -> {
-                    let best: u64 = pick_best_promise_child(@arr[..], left, heap_len);
-                    match heap_len - best < heap_len - root_index && promise_lt(arr[root_index], arr[best]) {
-                        false -> {},
-                        true -> {
-                            let tmp: ReturnPromise = arr[root_index];
-                            arr[root_index] = arr[best];
-                            arr[best] = tmp;
-                            promise_sift_down(arr, best, heap_len)
-                        }
-                    }
+                    let saved_root: ReturnPromise = arr[root_index];
+                    arr[root_index] = arr[largest_child];
+                    arr[largest_child] = saved_root;
+                    promise_sift_down(arr, largest_child, heap_size)
                 }
             }
         }
