@@ -36,6 +36,7 @@ use {psi_ownership_and_sync_verifier}/ownership_and_sync_verifier.omg as osv;
 use refusals.omg;
 use aspects.omg;
 use verify.omg;
+use {psi_semantics}/psi_semantics_envelope_part2.omg as semantic_closure;
 use verify_entrypoints.omg as ep;
 
 public data VerifyTestBuffers {
@@ -587,6 +588,17 @@ public machine test_positive_psiart_v4_modules(
             _ -> false
         }
     );
+
+    // Canonical publication requires one-based IDs in machine table order.
+    // Even a matching call target cannot legitimize an out-of-sequence ID.
+    buffers.publish_input.machines[1u64].id = 1001u64;
+    buffers.publish_input.ops[1u64].callee = 1001u64;
+    let sparse: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @buffers.publish_input,
+        @mutable buffers.publish_scratch,
+        @mutable buffers.artifact_bytes[..]
+    );
+    require_true(!sparse.ok);
 }
 
 // Negative twin tests on real published PSIART v4 artifacts: truncated envelope,
@@ -1678,6 +1690,11 @@ public machine test_wired_all_verify_entrypoints(
     satisfies PsiVerifyTests::run
     crashes? Trap
 {
+    mutable spec: |semantic_closure|::PsiSemanticsPart2ClosureSpec = |semantic_closure|::default_psi_semantics_part2_closure_spec();
+    require_true(|ep|::verify_semantic_packages(spec));
+    spec.phase4_carrier_alignment = 0u64;
+    require_true(!|ep|::verify_semantic_packages(spec));
+
     // refusals.omg through facade
     require_true(|ep|::refusal_code(|refusals|::VerifyRefusal::PublicationSectionRequired) == |refusals|::REFUSAL_PUBLICATION_REQUIRED);
     require_true(|ep|::refusal_code(|refusals|::VerifyRefusal::PortableScopeRequired) == |refusals|::REFUSAL_PORTABLE_SCOPE);

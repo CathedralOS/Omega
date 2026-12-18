@@ -1,0 +1,71 @@
+// Public Psi rules for scalar storage and borrowed windows. Keep the
+// operation tags and unused operands inside the owning Psi package.
+use {access_referent}/access_referent.omg as referent;
+use {psi_semantics_membership_presentations}/byte_carriers.omg as carriers;
+use {psi_semantics_byte_operations}/operation_bounds.omg as operations;
+
+public const ACCESS_OWNED: u8 = |referent|::ACCESS_OWNED;
+public const ACCESS_SHARED_BORROW: u8 = |referent|::ACCESS_SHARED_BORROW;
+public const ACCESS_MUTABLE_BORROW: u8 = |referent|::ACCESS_MUTABLE_BORROW;
+public const LEAF_BOOL: u8 = |carriers|::LEAF_BOOL;
+public const LEAF_INT: u8 = |carriers|::LEAF_INT;
+public const LEAF_BOUNDED_INT: u8 = |carriers|::LEAF_BOUNDED_INT;
+public const LEAF_OTHER: u8 = |carriers|::LEAF_OTHER;
+
+public machine borrow_admitted(
+    requested: u8,
+    source: u8
+) -> bool {
+    // The binding is the authority against which the new view is checked.
+    |referent|::access_reference_admits(source, requested)
+}
+
+public machine subslice_in_bounds(
+    start: u64,
+    end: u64,
+    length: u64
+) -> bool {
+    |carriers|::byte_operation_bounds_hold(|carriers|::OP_SUBSLICE, 0u64, start, end, length, 0u64)
+}
+
+public machine byte_access_in_bounds(
+    width: u64,
+    index: u64,
+    length: u64
+) -> bool {
+    |carriers|::byte_operation_bounds_hold(|carriers|::OP_BYTE_RW, width, index, 0u64, length, 0u64)
+}
+
+public machine byte_write_width(
+    is_unsigned: bool,
+    is_address: bool,
+    bits: u64
+) -> u64
+    ensures result <= 8u64
+{
+    transition bits > 65535u64 {
+        true -> 0u64,
+        false -> {
+            let width: u64 = |operations|::byte_sequence_access_width(|operations|::OP_BYTE_WRITE, false, true, is_unsigned, is_address, bits as u16);
+            transition width <= 8u64 {
+                true -> width,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine byte_carrier_fits_at(
+    size: u64,
+    offset: u64,
+    extent: u64
+) -> bool {
+    |carriers|::byte_carrier_fits_at(size, offset, extent)
+}
+
+public machine leaf_scalar_byte_width(
+    kind: u8,
+    bits: u64
+) -> u64 {
+    |carriers|::leaf_scalar_byte_width(kind, bits)
+}

@@ -91,6 +91,7 @@ use {psi_types_structural_queries}/fields.omg as pc_88;
 use {psi_types_values}/places.omg as pc_89;
 use {psi_default_integer_layouts}/default_integer_layouts.omg as pc_91;
 use {psi_verify}/verify.omg as pc_92;
+use {psi_semantics}/psi_semantics_entrypoints.omg as semantics;
 use {psi_declaration_encoding}/wire.omg as pc_46_u_wire;
 
 public const PSI_CORE_OK: u64 = 0u64;
@@ -615,7 +616,7 @@ machine check_core_phase_d(
     let ok91: bool = g91_ok.present && g91_ok.geometry.byte_size == 8u64 && !g91_bad.present;
 
     let pol92: |pc_92|::PsiVerifyPolicy = |pc_92|::default_host_verify_policy();
-    let ok92: bool = pol92.require_published_v4 && pol92.require_portable_scope && pol92.require_scalar_closure;
+    let ok92: bool = pol92.require_published_v4 && pol92.require_portable_scope && pol92.require_scalar_closure && |pc_92|::verify_semantic_packages(|semantics|::psi_semantics_default_part2_closure_spec());
 
     transition {
         !ok70 -> 80u64,

@@ -185,6 +185,9 @@ public machine test_element_view_subslice_custody_and_relocation()
     // ACCESS_OWNED and unknown access tags fail closed in access_admits_referent.
     assert_true(!|ev|::access_admits_referent(|ev|::ACCESS_OWNED, |ev|::ACCESS_OWNED));
     assert_true(!|ev|::access_admits_referent(99u8, 99u8));
+    assert_true(|ev|::access_admits_referent(|ev|::ACCESS_WRITE_ONLY_BORROW, |ev|::ACCESS_MUTABLE_BORROW));
+    assert_true(!|ev|::access_admits_referent(|ev|::ACCESS_SHARED_BORROW, |ev|::ACCESS_WRITE_ONLY_BORROW));
+    assert_true(!|ev|::access_admits_referent(|ev|::ACCESS_WRITE_ONLY_BORROW, |ev|::ACCESS_SHARED_BORROW));
     // Unknown declared_owned_mult fails closed to MULT_NONE.
     mutable imm_view: |ev|::ElementViewMeta = sub.view;
     imm_view.backing_kind = |ev|::BACKING_IMMUTABLE_SEQUENCE;

@@ -19,6 +19,11 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_program_identity}/identity.omg as program_identity;
 use {psi_semantics}/psi_semantics_verifiers.omg as semantic_pillars;
+use {psi_semantics_proofs}/psi_semantics_proofs.omg as semantic_proofs;
+use {psi_semantics_module_analyses}/machine_slots.omg as slots;
+use {psi_semantics}/psi_semantics_entrypoints.omg as semantics;
+use {psi_semantics}/psi_semantics_envelope_part1.omg as first;
+use {psi_semantics}/psi_semantics_envelope_part2.omg as second;
 use {psi_dataflow_and_cells_verifier}/dataflow_and_cells_verifier.omg as dcv;
 use {psi_callables_packages_and_content_verifier}/callables_verifier.omg as cpc_callables;
 use {psi_callables_packages_and_content_verifier}/packages_and_supply_verifier.omg as cpc_packages;
@@ -494,30 +499,26 @@ machine operation_is_admitted(
     }
 }
 
-machine machine_id_exists(
+machine collect_machine_ids(
     program: @|scalar_inspection|::ScalarProgram,
-    machine_count: u64,
-    machine_index: u64,
-    target_machine_id: u64
-) -> bool
-    requires machine_count <= 128u64
-    requires machine_index <= machine_count
-    terminates by machine_count - machine_index
+    ids: @mutable [u64],
+    index: u64
+)
+    requires index <= ids.length && ids.length <= 128u64
+    terminates by ids.length - index
 {
-    transition machine_index == machine_count {
-        true -> false,
-        false -> {
-            transition program.machines[machine_index].id == target_machine_id {
-                true -> true,
-                false -> machine_id_exists(program, machine_count, machine_index + 1u64, target_machine_id)
-            }
-        }
+    transition index < ids.length {
+        true -> {
+            ids[index] = program.machines[index].id;
+            collect_machine_ids(program, ids, index + 1u64)
+        },
+        false -> {}
     }
 }
 
 machine audit_machine_operations(
-    program: @|scalar_inspection|::ScalarProgram,
-    machine_count: u64,
+    by_id: @[|slots|::MachineSlotEntry],
+    handles: @[u32],
     machine_id: u64,
     operations: @[|scalar_body|::ScalarOperation],
     first_operation: u64,
@@ -525,7 +526,6 @@ machine audit_machine_operations(
     operation_offset: u64,
     native_admission: bool
 ) -> BodyAuditTotals
-    requires machine_count <= 128u64
     requires operation_offset <= operation_count
     terminates by operation_count - operation_offset
 {
@@ -556,7 +556,12 @@ machine audit_machine_operations(
                                 operation_count: 0u64
                             },
                         false -> {
-                            transition |scalar_body|::direct_call(operation.kind) && !machine_id_exists(program, machine_count, 0u64, operation.callee) {
+                            transition |scalar_body|::direct_call(operation.kind) && !|slots|::lookup_machine_slot(
+                                    operation.callee,
+                                    by_id,
+                                    by_id.length,
+                                    handles
+                                ).found {
                                 true ->
                                     BodyAuditTotals {
                                         ok: false,
@@ -566,8 +571,8 @@ machine audit_machine_operations(
                                     },
                                 false ->
                                     audit_machine_operations(
-                                        program,
-                                        machine_count,
+                                        by_id,
+                                        handles,
                                         machine_id,
                                         operations,
                                         first_operation,
@@ -664,11 +669,42 @@ machine audit_all_machines(
                 block_count: 0u64,
                 operation_count: 0u64
             },
-        false -> audit_machine_step(program, program.count, 0u64, operations, 0u64, 0u64, native_admission)
+        false -> {
+            // Index the inspected machines once. Sparse IDs use the sorted
+            // table when the dense handle window is empty.
+            mutable ids: [u64; 128];
+            mutable by_id: [|slots|::MachineSlotEntry; 128];
+            // Canonical machine IDs start at one. Reserve handle zero too.
+            mutable handles: [u32; 129];
+            collect_machine_ids(program, @mutable ids[..program.count], 0u64);
+            let index: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@ids[..program.count], @mutable by_id[..], @mutable handles[..]);
+            transition index.status != |slots|::BUILD_OK || index.count != program.count {
+                true -> BodyAuditTotals {
+                        ok: false,
+                        refusal: |refusals|::VerifyRefusal::MachineProvenanceInvalid,
+                        block_count: 0u64,
+                        operation_count: 0u64
+                    },
+                false ->
+                    audit_machine_step(
+                        program,
+                        @by_id[..index.count],
+                        @handles[..index.dense_len],
+                        program.count,
+                        0u64,
+                        operations,
+                        0u64,
+                        0u64,
+                        native_admission
+                    )
+            }
+        }
     }
 
     machine audit_machine_step(
         program: @|scalar_inspection|::ScalarProgram,
+        by_id: @[|slots|::MachineSlotEntry],
+        handles: @[u32],
         machine_count: u64,
         machine_index: u64,
         operations: @[|scalar_body|::ScalarOperation],
@@ -701,8 +737,8 @@ machine audit_all_machines(
                         },
                     false -> {
                         let op_audit: BodyAuditTotals = audit_machine_operations(
-                            program,
-                            machine_count,
+                            by_id,
+                            handles,
                             machine_row.id,
                             operations,
                             machine_row.first_operation,
@@ -726,6 +762,8 @@ machine audit_all_machines(
                                     false ->
                                         audit_machine_step(
                                             program,
+                                            by_id,
+                                            handles,
                                             machine_count,
                                             machine_index + 1u64,
                                             operations,
@@ -794,6 +832,24 @@ public machine verify_semantic_pillars(
                     substage: verdict.dataflow_substage
                 }
             }
+    }
+}
+
+// Package diagnostics exercise the semantic rules independently of artifact
+// admission. The latter must still verify the caller's actual bundles.
+public machine verify_semantic_packages(
+    spec: |second|::PsiSemanticsPart2ClosureSpec
+) -> bool {
+    let base: |first|::PsiSemanticsEnvelopePart1Result = |semantics|::psi_semantics_validate_part1(true);
+    transition base.status == |first|::SEM_P1_OK && base.checked_subpackages == 102u64 {
+        false -> false,
+        true -> {
+            let closure: |second|::PsiSemanticsEnvelopePart2Result = |second|::admit_psi_semantics_part2_closure(spec);
+            closure.status == |second|::SEM_P2_OK && closure.checked_subpackages == 106u64 && |semantic_proofs|::verify_all_proofs_submodules_wired(
+                3i64,
+                spec.phase3_proofs_f32_bits
+            )
+        }
     }
 }
 
