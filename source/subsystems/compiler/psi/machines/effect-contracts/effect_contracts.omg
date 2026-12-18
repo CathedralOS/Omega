@@ -31,31 +31,32 @@ public data SetDepResult [copy] {
 machine sift_down_u32(
     buf: @mutable [u32],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= buf.length && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < buf.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < buf.length && buf[right_child] > buf[left_child] {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match buf[right_child] > buf[left_child] {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < buf.length && buf[largest_child] > buf[root_index] {
-                        true -> {
-                            let tmp: u32 = buf[root_index];
-                            buf[root_index] = buf[largest_child];
-                            buf[largest_child] = tmp;
-                            sift_down_u32(buf, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && buf[largest_child] > buf[root_index] {
+                true -> {
+                    let tmp: u32 = buf[root_index];
+                    buf[root_index] = buf[largest_child];
+                    buf[largest_child] = tmp;
+                    sift_down_u32(buf, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -75,7 +76,7 @@ machine build_u32_heap(
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_u32(buf, count, node_index, count);
+            sift_down_u32(buf, count, node_index);
             build_u32_heap(buf, count, node_index)
         },
         false -> {}
@@ -95,7 +96,7 @@ machine extract_u32_heap(
             let top_value: u32 = buf[0u64];
             buf[0u64] = buf[last_index];
             buf[last_index] = top_value;
-            sift_down_u32(buf, last_index, 0u64, last_index);
+            sift_down_u32(buf, last_index, 0u64);
             extract_u32_heap(buf, last_index)
         },
         false -> {}

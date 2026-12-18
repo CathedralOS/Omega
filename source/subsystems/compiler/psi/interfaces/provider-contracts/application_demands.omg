@@ -20,35 +20,32 @@ public data ScopedDemandsResult [copy] {
 machine demand_sift_down(
     rows: @mutable [|app|::BoundaryApplicationDemand],
     heap_count: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
-    requires heap_count <= rows.length
-    terminates by steps_remaining
+    requires heap_count <= rows.length && root_index < heap_count
+    terminates by heap_count - root_index
 {
-    transition steps_remaining > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_count - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < rows.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
-                        true ->
-                            match rows[left_child].terminal_operation < rows[right_child].terminal_operation {
-                                true -> right_child,
-                                false -> left_child
-                            },
+                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    match rows[left_child].terminal_operation < rows[right_child].terminal_operation {
+                        true -> right_child,
                         false -> left_child
-                    };
-                    match best_child < rows.length && rows[root_index].terminal_operation < rows[best_child].terminal_operation {
-                        true -> {
-                            let saved_root: |app|::BoundaryApplicationDemand = rows[root_index];
-                            rows[root_index] = rows[best_child];
-                            rows[best_child] = saved_root;
-                            demand_sift_down(rows, heap_count, best_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_count - best_child < heap_count - root_index && rows[root_index].terminal_operation < rows[best_child].terminal_operation {
+                true -> {
+                    let saved_root: |app|::BoundaryApplicationDemand = rows[root_index];
+                    rows[root_index] = rows[best_child];
+                    rows[best_child] = saved_root;
+                    demand_sift_down(rows, heap_count, best_child)
                 },
                 false -> {}
             }
@@ -62,13 +59,13 @@ machine demand_build_heap(
     heap_count: u64,
     cursor: u64
 )
-    requires heap_count <= rows.length
+    requires heap_count <= rows.length && cursor <= heap_count
     terminates by cursor
 {
     transition cursor > 0u64 {
         true -> {
             let next_root: u64 = cursor - 1u64;
-            demand_sift_down(rows, heap_count, next_root, 64u64);
+            demand_sift_down(rows, heap_count, next_root);
             demand_build_heap(rows, heap_count, next_root)
         },
         false -> {}
@@ -88,7 +85,7 @@ machine demand_drain_heap(
             let max_row: |app|::BoundaryApplicationDemand = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = max_row;
-            demand_sift_down(rows, last_index, 0u64, 64u64);
+            demand_sift_down(rows, last_index, 0u64);
             demand_drain_heap(rows, last_index)
         },
         false -> {}
