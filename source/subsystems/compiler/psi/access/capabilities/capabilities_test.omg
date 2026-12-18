@@ -9,6 +9,14 @@ public trait PsiAccessCapabilitiesTests {
         crashes? Trap;
 }
 
+public data PsiAccessCapabilitiesTestFn = machine() crashes? Trap;
+
+public machine run_psi_access_capabilities_test<const Test: PsiAccessCapabilitiesTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

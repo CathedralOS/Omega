@@ -115,94 +115,94 @@ public data RegionProjectionResult [copy] {
 }
 
 public machine is_power_of_two_u64(
-    n: u64
+    value: u64
 ) -> bool
     reaches none
 {
-    n > 0u64 && (n & (n - 1u64)) == 0u64
+    value > 0u64 && (value & (value - 1u64)) == 0u64
 }
 
 public machine permissions_any(
-    p: AccessPermissionsSpec
+    permissions: AccessPermissionsSpec
 ) -> bool
     reaches none
 {
-    p.read || p.write || p.take || p.swap || p.atomic_mask != 0u16
+    permissions.read || permissions.write || permissions.take || permissions.swap || permissions.atomic_mask != 0u16
 }
 
 public machine stable_supply_reads(
-    p: AccessPermissionsSpec
+    permissions: AccessPermissionsSpec
 ) -> bool
     reaches none
 {
-    p.read || p.take || p.swap
+    permissions.read || permissions.take || permissions.swap
 }
 
 public machine stable_supply_writes(
-    p: AccessPermissionsSpec
+    permissions: AccessPermissionsSpec
 ) -> bool
     reaches none
 {
-    p.write || p.take || p.swap
+    permissions.write || permissions.take || permissions.swap
 }
 
 public machine stable_reads_flag(
-    p: AccessPermissionsSpec
+    permissions: AccessPermissionsSpec
 ) -> u8
     reaches none
 {
-    transition p.read {
+    transition permissions.read {
         true -> 1u8,
         _ -> 0u8
     }
 }
 
 public machine stable_writes_flag(
-    p: AccessPermissionsSpec
+    permissions: AccessPermissionsSpec
 ) -> u8
     reaches none
 {
-    let w: u8 = match p.write {
+    let write_bit: u8 = match permissions.write {
         true -> 1u8,
         false -> 0u8
     };
-    let t: u8 = match p.take {
+    let take_bit: u8 = match permissions.take {
         true -> 2u8,
         false -> 0u8
     };
-    let s: u8 = match p.swap {
+    let swap_bit: u8 = match permissions.swap {
         true -> 4u8,
         false -> 0u8
     };
-    w | t | s
+    write_bit | take_bit | swap_bit
 }
 
 public machine commitment_equals(
-    a: @[u8],
-    b: @[u8]
+    left_commitment: @[u8],
+    right_commitment: @[u8]
 ) -> bool
     reaches none
 {
-    transition a.length == 32u64 && b.length == 32u64 {
+    transition left_commitment.length == 32u64 && right_commitment.length == 32u64 {
         false -> false,
-        true -> cmp(a, b, 0u64)
+        true -> compare_commitment_bytes(left_commitment, right_commitment, 0u64)
     }
 
-    machine cmp(
-        a: @[u8],
-        b: @[u8],
-        idx: u64
+    machine compare_commitment_bytes(
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        byte_index: u64
     ) -> bool
-        requires idx <= 32u64, a.length == 32u64, b.length == 32u64
+        requires byte_index <= 32u64, left_bytes.length == 32u64, right_bytes.length == 32u64
         reaches none
-        terminates by 32u64 - idx
+        terminates by 32u64 - byte_index
     {
-        transition idx < 32u64 {
+        transition byte_index < 32u64 {
             false -> true,
             true -> {
-                transition a[idx] == b[idx] {
+                transition left_bytes[byte_index] == right_bytes[byte_index] {
                     false -> false,
-                    true -> cmp(a, b, idx + 1u64)
+                    true -> compare_commitment_bytes(left_bytes, right_bytes, byte_index + 1u64)
                 }
             }
         }
@@ -210,12 +210,15 @@ public machine commitment_equals(
 }
 
 public machine access_field_key_equals(
-    a: AccessFieldKey,
-    b: AccessFieldKey
+    left_key: AccessFieldKey,
+    right_key: AccessFieldKey
 ) -> bool
     reaches none
 {
-    a.slot == b.slot && a.layout_report_fingerprint == b.layout_report_fingerprint && commitment_equals(@a.layout_commitment[..], @b.layout_commitment[..])
+    left_key.slot == right_key.slot && left_key.layout_report_fingerprint == right_key.layout_report_fingerprint && commitment_equals(
+        @left_key.layout_commitment[..],
+        @right_key.layout_commitment[..]
+    )
 }
 
 public machine key_matches_layout(
@@ -274,30 +277,30 @@ public machine logical_field_fragment_from_layout_placement(
 }
 
 public machine footprint_equals(
-    a: ByteFootprint,
-    b: ByteFootprint
+    left_footprint: ByteFootprint,
+    right_footprint: ByteFootprint
 ) -> bool
     reaches none
 {
-    a.start == b.start && a.length_bytes == b.length_bytes
+    left_footprint.start == right_footprint.start && left_footprint.length_bytes == right_footprint.length_bytes
 }
 
-// Overflow-safe half-open interval overlap: a.start < b.end && b.start < a.end.
+// Overflow-safe half-open interval overlap: left_footprint.start < right.end && right_footprint.start < left.end.
 public machine footprint_overlaps(
-    a: ByteFootprint,
-    b: ByteFootprint
+    left_footprint: ByteFootprint,
+    right_footprint: ByteFootprint
 ) -> bool
     reaches none
 {
-    let a_before_b_end: bool = match b.length_bytes <= U64_MAX - b.start {
-        true -> a.start < b.start + b.length_bytes,
+    let left_before_right_end: bool = match right_footprint.length_bytes <= U64_MAX - right_footprint.start {
+        true -> left_footprint.start < right_footprint.start + right_footprint.length_bytes,
         false -> true
     };
-    let b_before_a_end: bool = match a.length_bytes <= U64_MAX - a.start {
-        true -> b.start < a.start + a.length_bytes,
+    let right_before_left_end: bool = match left_footprint.length_bytes <= U64_MAX - left_footprint.start {
+        true -> right_footprint.start < left_footprint.start + left_footprint.length_bytes,
         false -> true
     };
-    a.length_bytes > 0u64 && b.length_bytes > 0u64 && a_before_b_end && b_before_a_end
+    left_footprint.length_bytes > 0u64 && right_footprint.length_bytes > 0u64 && left_before_right_end && right_before_left_end
 }
 
 public machine region_scalar_access(
@@ -502,32 +505,32 @@ public machine find_field_descriptor_by_key(
     machine bsearch_descriptor(
         fields: @[FieldAccessDescriptor],
         key: AccessFieldKey,
-        lo: u64,
-        span: u64
+        low_index: u64,
+        search_span: u64
     ) -> u64
-        requires lo <= fields.length && span <= fields.length - lo
+        requires low_index <= fields.length && search_span <= fields.length - low_index
         reaches none
-        terminates by span
+        terminates by search_span
     {
-        match span == 0u64 {
+        match search_span == 0u64 {
             true -> fields.length,
             false -> {
-                let span_m1: u64 = span - 1u64;
-                let half: u64 = span / 2u64;
-                match half <= span_m1 && half < fields.length - lo {
+                let span_minus_one: u64 = search_span - 1u64;
+                let half_span: u64 = search_span / 2u64;
+                match half_span <= span_minus_one && half_span < fields.length - low_index {
                     true -> {
-                        let mid: u64 = lo + half;
-                        let mid_slot: u32 = fields[mid].key.slot;
+                        let mid_index: u64 = low_index + half_span;
+                        let mid_slot: u32 = fields[mid_index].key.slot;
                         match mid_slot == key.slot {
                             true ->
-                                match access_field_key_equals(fields[mid].key, key) {
-                                    true -> mid,
+                                match access_field_key_equals(fields[mid_index].key, key) {
+                                    true -> mid_index,
                                     false -> fields.length
                                 },
                             false ->
                                 match mid_slot < key.slot {
-                                    true -> bsearch_descriptor(fields, key, mid + 1u64, span_m1 - half),
-                                    false -> bsearch_descriptor(fields, key, lo, half)
+                                    true -> bsearch_descriptor(fields, key, mid_index + 1u64, span_minus_one - half_span),
+                                    false -> bsearch_descriptor(fields, key, low_index, half_span)
                                 }
                         }
                     },
@@ -561,29 +564,29 @@ public machine find_field_region_by_key(
                                 false -> regions.length
                             },
                         false -> {
-                            let last_pos: u64 = regions.length - 1u64;
-                            let last_slot: u32 = regions[last_pos].key.slot;
+                            let last_index: u64 = regions.length - 1u64;
+                            let last_slot: u32 = regions[last_index].key.slot;
                             match key.slot > last_slot {
                                 true -> regions.length,
                                 false ->
                                     match key.slot == last_slot {
                                         true ->
-                                            match access_field_key_equals(regions[last_pos].key, key) {
-                                                true -> last_pos,
+                                            match access_field_key_equals(regions[last_index].key, key) {
+                                                true -> last_index,
                                                 false -> regions.length
                                             },
                                         false ->
-                                            match last_pos <= 1u64 {
+                                            match last_index <= 1u64 {
                                                 true -> regions.length,
                                                 false -> {
-                                                    let probe: u64 = key.slot as u64;
-                                                    transition probe < regions.length {
+                                                    let slot_probe_index: u64 = key.slot as u64;
+                                                    transition slot_probe_index < regions.length {
                                                         true ->
-                                                            match access_field_key_equals(regions[probe].key, key) {
-                                                                true -> probe,
-                                                                false -> bsearch_region(regions, key, 1u64, last_pos - 1u64)
+                                                            match access_field_key_equals(regions[slot_probe_index].key, key) {
+                                                                true -> slot_probe_index,
+                                                                false -> bsearch_region(regions, key, 1u64, last_index - 1u64)
                                                             },
-                                                        false -> bsearch_region(regions, key, 1u64, last_pos - 1u64)
+                                                        false -> bsearch_region(regions, key, 1u64, last_index - 1u64)
                                                     }
                                                 }
                                             }
@@ -598,32 +601,32 @@ public machine find_field_region_by_key(
     machine bsearch_region(
         regions: @[FieldRegion],
         key: AccessFieldKey,
-        lo: u64,
-        span: u64
+        low_index: u64,
+        search_span: u64
     ) -> u64
-        requires lo <= regions.length && span <= regions.length - lo
+        requires low_index <= regions.length && search_span <= regions.length - low_index
         reaches none
-        terminates by span
+        terminates by search_span
     {
-        match span == 0u64 {
+        match search_span == 0u64 {
             true -> regions.length,
             false -> {
-                let span_m1: u64 = span - 1u64;
-                let half: u64 = span / 2u64;
-                match half <= span_m1 && half < regions.length - lo {
+                let span_minus_one: u64 = search_span - 1u64;
+                let half_span: u64 = search_span / 2u64;
+                match half_span <= span_minus_one && half_span < regions.length - low_index {
                     true -> {
-                        let mid: u64 = lo + half;
-                        let mid_slot: u32 = regions[mid].key.slot;
+                        let mid_index: u64 = low_index + half_span;
+                        let mid_slot: u32 = regions[mid_index].key.slot;
                         match mid_slot == key.slot {
                             true ->
-                                match access_field_key_equals(regions[mid].key, key) {
-                                    true -> mid,
+                                match access_field_key_equals(regions[mid_index].key, key) {
+                                    true -> mid_index,
                                     false -> regions.length
                                 },
                             false ->
                                 match mid_slot < key.slot {
-                                    true -> bsearch_region(regions, key, mid + 1u64, span_m1 - half),
-                                    false -> bsearch_region(regions, key, lo, half)
+                                    true -> bsearch_region(regions, key, mid_index + 1u64, span_minus_one - half_span),
+                                    false -> bsearch_region(regions, key, low_index, half_span)
                                 }
                         }
                     },

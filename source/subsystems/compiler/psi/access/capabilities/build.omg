@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_access_capabilities" };
-    _ = builder.tests.group::<|captest|::PsiAccessCapabilitiesTests::run>();
+    _ = builder.tests.group::<|captest|::PsiAccessCapabilitiesTests::run, |captest|::run_psi_access_capabilities_test>();
 }
