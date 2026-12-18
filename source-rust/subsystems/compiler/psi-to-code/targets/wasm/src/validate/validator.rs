@@ -1475,6 +1475,12 @@ fn validate_function_body<'a>(
             }
             0x0E => {
                 let n = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
+                if (n as usize) > body.len().saturating_sub(pos) {
+                    return Err(ValidationError::new(
+                        op_off,
+                        "br_table label count exceeds remaining bytes",
+                    ));
+                }
                 scratch.br_table_labels.clear();
                 scratch.br_table_labels.reserve(n as usize);
                 for _ in 0..n {
@@ -1494,6 +1500,8 @@ fn validate_function_body<'a>(
                             "br_table label arity mismatch",
                         ));
                     }
+                    tc.pop_expect_slice(target.as_slice(), op_off)?;
+                    tc.push_vals(target.as_slice());
                 }
                 tc.pop_expect_slice(default_lbl.as_slice(), op_off)?;
                 tc.unreachable(op_off)?;
@@ -1551,10 +1559,13 @@ fn validate_function_body<'a>(
             0x13 => {
                 let type_idx = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
                 let table_idx = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
-                if (table_idx as usize) >= module.tables.len() {
+                let table = module.tables.get(table_idx as usize).ok_or_else(|| {
+                    ValidationError::new(op_off, "return_call_indirect table index out of bounds")
+                })?;
+                if table.elem_type != RefType::FuncRef {
                     return Err(ValidationError::new(
                         op_off,
-                        "return_call_indirect table index out of bounds",
+                        "return_call_indirect table must have funcref element type",
                     ));
                 }
                 let ft = module.types.get(type_idx as usize).ok_or_else(|| {
@@ -1975,7 +1986,12 @@ fn validate_function_body<'a>(
                         let src_addr = module.addr_val_type(src_mem).ok_or_else(|| {
                             ValidationError::new(op_off, "memory.copy src memory out of bounds")
                         })?;
-                        tc.pop_expect(dst_addr, op_off)?;
+                        let len_addr = if dst_addr == ValType::I64 && src_addr == ValType::I64 {
+                            ValType::I64
+                        } else {
+                            ValType::I32
+                        };
+                        tc.pop_expect(len_addr, op_off)?;
                         tc.pop_expect(src_addr, op_off)?;
                         tc.pop_expect(dst_addr, op_off)?;
                     }
@@ -2073,15 +2089,20 @@ fn validate_function_body<'a>(
                     }
                     // v128.const
                     0x0C => {
-                        for _ in 0..16 {
-                            let _ = read_u8(body, &mut pos, base_off)?;
-                        }
+                        let end = pos
+                            .checked_add(16)
+                            .filter(|&e| e <= body.len())
+                            .ok_or_else(|| ValidationError::new(op_off, "EOF in v128.const"))?;
+                        pos = end;
                         tc.push_val(ValType::V128);
                     }
                     // i8x16.shuffle
                     0x0D => {
-                        for _ in 0..16 {
-                            let lane = read_u8(body, &mut pos, base_off)?;
+                        let end = pos
+                            .checked_add(16)
+                            .filter(|&e| e <= body.len())
+                            .ok_or_else(|| ValidationError::new(op_off, "EOF in i8x16.shuffle"))?;
+                        for &lane in &body[pos..end] {
                             if lane >= 32 {
                                 return Err(ValidationError::new(
                                     op_off,
@@ -2089,6 +2110,7 @@ fn validate_function_body<'a>(
                                 ));
                             }
                         }
+                        pos = end;
                         tc.pop_expect(ValType::V128, op_off)?;
                         tc.pop_expect(ValType::V128, op_off)?;
                         tc.push_val(ValType::V128);
@@ -2263,46 +2285,21 @@ fn validate_function_body<'a>(
                     }
                     // Atomic loads
                     0x10..=0x16 => {
-                        let (max_align, ty) = match sub {
-                            0x10 => (2u32, ValType::I32),
-                            0x11 => (3, ValType::I64),
-                            0x12 => (0, ValType::I32),
-                            0x13 => (1, ValType::I32),
-                            0x14 => (0, ValType::I64),
-                            0x15 => (1, ValType::I64),
-                            _ => (2, ValType::I64),
-                        };
+                        let (max_align, ty) = atomic_mem_info(sub - 0x10);
                         let _ = tc.read_memarg(body, &mut pos, max_align)?;
                         tc.pop_expect(tc.addr_type, op_off)?;
                         tc.push_val(ty);
                     }
                     // Atomic stores
                     0x17..=0x1D => {
-                        let (max_align, ty) = match sub {
-                            0x17 => (2u32, ValType::I32),
-                            0x18 => (3, ValType::I64),
-                            0x19 => (0, ValType::I32),
-                            0x1A => (1, ValType::I32),
-                            0x1B => (0, ValType::I64),
-                            0x1C => (1, ValType::I64),
-                            _ => (2, ValType::I64),
-                        };
+                        let (max_align, ty) = atomic_mem_info(sub - 0x17);
                         let _ = tc.read_memarg(body, &mut pos, max_align)?;
                         tc.pop_expect(ty, op_off)?;
                         tc.pop_expect(tc.addr_type, op_off)?;
                     }
                     // Atomic RMW (add, sub, and, or, xor, xchg)
                     0x1E..=0x47 => {
-                        let kind = (sub - 0x1E) % 7;
-                        let (max_align, ty) = match kind {
-                            0 => (2u32, ValType::I32),
-                            1 => (3, ValType::I64),
-                            2 => (0, ValType::I32),
-                            3 => (1, ValType::I32),
-                            4 => (0, ValType::I64),
-                            5 => (1, ValType::I64),
-                            _ => (2, ValType::I64),
-                        };
+                        let (max_align, ty) = atomic_mem_info((sub - 0x1E) % 7);
                         let _ = tc.read_memarg(body, &mut pos, max_align)?;
                         tc.pop_expect(ty, op_off)?;
                         tc.pop_expect(tc.addr_type, op_off)?;
@@ -2310,16 +2307,7 @@ fn validate_function_body<'a>(
                     }
                     // Atomic cmpxchg
                     0x48..=0x4E => {
-                        let kind = sub - 0x48;
-                        let (max_align, ty) = match kind {
-                            0 => (2u32, ValType::I32),
-                            1 => (3, ValType::I64),
-                            2 => (0, ValType::I32),
-                            3 => (1, ValType::I32),
-                            4 => (0, ValType::I64),
-                            5 => (1, ValType::I64),
-                            _ => (2, ValType::I64),
-                        };
+                        let (max_align, ty) = atomic_mem_info(sub - 0x48);
                         let _ = tc.read_memarg(body, &mut pos, max_align)?;
                         tc.pop_expect(ty, op_off)?;
                         tc.pop_expect(ty, op_off)?;
@@ -2356,6 +2344,19 @@ fn validate_function_body<'a>(
         ));
     }
     Ok(())
+}
+
+#[inline]
+const fn atomic_mem_info(kind: u32) -> (u32, ValType) {
+    match kind {
+        0 => (2, ValType::I32),
+        1 => (3, ValType::I64),
+        2 => (0, ValType::I32),
+        3 => (1, ValType::I32),
+        4 => (0, ValType::I64),
+        5 => (1, ValType::I64),
+        _ => (2, ValType::I64),
+    }
 }
 
 #[cfg(test)]
@@ -2549,5 +2550,70 @@ mod tests {
         let err2 = validate_wasm_binary(&bad_type_param_count, &contract)
             .expect_err("malformed huge functype param count must fail cleanly");
         assert!(err2.message.contains("exceeds remaining bytes"));
+    }
+
+    #[test]
+    fn validator_hardens_br_table_and_return_call_indirect() {
+        let contract = ValidationContract {
+            expect_memory64: false,
+            expected_imports: Vec::new(),
+        };
+
+        // Case 1: `br_table` targeting two blocks with the same arity (1) but different types
+        // (`i32` vs `i64`) must fail validation.
+        let mut mismatch_br_table = WasmModule::default();
+        let sig_i32 = mismatch_br_table.intern_type(FuncType {
+            params: vec![ValType::I32],
+            results: vec![ValType::I32],
+        });
+        mismatch_br_table.functions.push(DefinedFunction {
+            type_idx: sig_i32,
+            name: None,
+            locals: Vec::new(),
+            body: vec![
+                Instruction::Block(BlockType::Val(ValType::I64)),
+                Instruction::I32Const(7),
+                Instruction::LocalGet(0),
+                Instruction::BrTable {
+                    labels: vec![0],
+                    default: 1,
+                },
+                Instruction::End,
+                Instruction::Drop,
+                Instruction::I32Const(0),
+            ],
+        });
+        let err = validate_wasm_binary(&mismatch_br_table.encode(), &contract)
+            .expect_err("br_table with same arity but mismatched label types must fail");
+        assert!(err.message.contains("type mismatch"));
+
+        // Case 2: Malformed `br_table` claiming u32::MAX labels must fail cleanly without OOM.
+        let huge_br_table: Vec<u8> = vec![
+            0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00, // magic + version
+            0x01, 0x04, 0x01, 0x60, 0x00, 0x00, // type () -> ()
+            0x03, 0x02, 0x01, 0x00, // func 0 -> type 0
+            0x0A, 0x0A, 0x01, // code section: 1 body
+            0x08, 0x00, // body len = 8, 0 local groups
+            0x0E, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x0B, // br_table u32::MAX ...
+        ];
+        let err2 = validate_wasm_binary(&huge_br_table, &contract)
+            .expect_err("huge br_table label count must fail cleanly");
+        assert!(err2.message.contains("exceeds remaining bytes"));
+
+        // Case 3: `return_call_indirect` targeting an externref table must be rejected.
+        let bad_rci: Vec<u8> = vec![
+            0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00, // magic + version
+            0x01, 0x04, 0x01, 0x60, 0x00, 0x00, // type 0: () -> ()
+            0x03, 0x02, 0x01, 0x00, // func 0 -> type 0
+            0x04, 0x04, 0x01, 0x6F, 0x00, 0x01, // table 0: externref, min 1
+            0x0A, 0x09, 0x01, // code section: 1 body
+            0x07, 0x00, // body len = 7, 0 local groups
+            0x41, 0x00, // i32.const 0
+            0x13, 0x00, 0x00, // return_call_indirect type=0 table=0
+            0x0B, // end
+        ];
+        let err3 = validate_wasm_binary(&bad_rci, &contract)
+            .expect_err("return_call_indirect on externref table must fail");
+        assert!(err3.message.contains("funcref"));
     }
 }

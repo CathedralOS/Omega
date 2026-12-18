@@ -1,5 +1,6 @@
 use wasm_envelope_test.omg as wasm_env_test;
 use {omega}/build/dependency.omg;
+use binary/validator_body_test.omg as vbody_test;
 use binary/validator_sections_test.omg as vs_test;
 use components/component_validator_test.omg as cv_test;
 use lowering/functions/coroutine_helpers_test.omg as ch_test;
@@ -37,4 +38,5 @@ machine build(
     _ = builder.tests.group::<|ch_test|::WasmCoroHelpersTests::run, |ch_test|::with_coro_helpers_bufs>();
     _ = builder.tests.group::<|occ_test|::WasmOpsCallsClaimsTests::run, |occ_test|::with_ops_calls_claims_bufs>();
     _ = builder.tests.group::<|vs_test|::WasmValidatorSectionsTests::run, |vs_test|::with_validator_sections_bufs>();
+    _ = builder.tests.group::<|vbody_test|::WasmValidatorBodyTests::run, |vbody_test|::with_validator_body_bufs>();
 }
