@@ -1073,3 +1073,239 @@ public machine test_wired_all_native_bindings_entrypoints()
     require_true(|nbe|::nb_structural_type_contains_in_graph(2u64, @edges[..], 0u32, 1u32));
     require_true(!|nbe|::nb_structural_type_contains_in_graph(2u64, @edges[..], 1u32, 0u32));
 }
+
+machine nb_init_80_call_chain_step(
+    idx: u64,
+    edges: @mutable [|prov|::MachineCallEdge]
+)
+    requires 79u64 <= edges.length && idx <= 79u64
+    terminates by 79u64 - idx
+{
+    transition idx == 79u64 {
+        true -> {},
+        false -> {
+            // Machine chain 0 -> 1 -> ... -> 79 (exceeding MAX_GRAPH_NODES=64).
+            edges[idx] = |prov|::MachineCallEdge {
+                caller_machine_id: idx as u32,
+                callee_machine_id: (idx + 1u64) as u32
+            };
+            nb_init_80_call_chain_step(idx + 1u64, edges)
+        }
+    }
+}
+
+machine nb_init_80_type_chain_step(
+    idx: u64,
+    edges: @mutable [|prov|::StructuralTypeEdge]
+)
+    requires 78u64 <= edges.length && idx <= 78u64
+    terminates by 78u64 - idx
+{
+    transition idx == 78u64 {
+        true -> {},
+        false -> {
+            // Type chain 0 -> 1 -> ... -> 78 (carrier = 78, extent = 79 isolated).
+            edges[idx] = |prov|::StructuralTypeEdge {
+                parent_type_id: idx as u32,
+                child_type_id: (idx + 1u64) as u32
+            };
+            nb_init_80_type_chain_step(idx + 1u64, edges)
+        }
+    }
+}
+
+public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
+    satisfies NativeBindingsTests::run
+    crashes? Trap
+{
+    // 80 machines (0..79) and 80 structural types (0..79), both exceeding MAX_GRAPH_NODES=64:
+    // - Call chain 0 -> 1 -> ... -> 79 with back-edge 79 -> 0 (cycle).
+    // - Type chain 0 -> 1 -> ... -> 78 (carrier = 78); type 79 = extent_carrier (unreachable from 0).
+    mutable call_edges: [|prov|::MachineCallEdge; 80];
+    nb_init_80_call_chain_step(0u64, @mutable call_edges[..]);
+    call_edges[79u64] = |prov|::MachineCallEdge { caller_machine_id: 79u32, callee_machine_id: 0u32 };
+
+    mutable type_edges: [|prov|::StructuralTypeEdge; 79];
+    nb_init_80_type_chain_step(0u64, @mutable type_edges[..]);
+    // Add benign cycle inside types 10 -> 5 (does not reach extent 79).
+    type_edges[78u64] = |prov|::StructuralTypeEdge { parent_type_id: 10u32, child_type_id: 5u32 };
+
+    mutable call_offsets: [u32; 81];
+    mutable call_cursors: [u32; 80];
+    mutable call_targets: [u32; 80];
+    mutable reachable_machines: [u8; 80];
+    mutable machine_worklist: [u32; 80];
+    mutable type_offsets: [u32; 81];
+    mutable type_cursors: [u32; 80];
+    mutable type_targets: [u32; 79];
+    mutable type_visit_gen: [u32; 80];
+    mutable type_worklist: [u32; 80];
+
+    // 1. Direct single-pass pair CSR check over 80 types: 0 reaches carrier 78, not extent 79.
+    require_true(|nbe|::nb_build_type_graph_csr_u32(80u64, @type_edges[..], @mutable type_offsets[..], @mutable type_cursors[..], @mutable type_targets[..]));
+    let pair_ok: |prov|::TypePairReachResult = |nbe|::nb_structural_type_contains_pair_csr_u32(
+        80u64,
+        @type_offsets[..],
+        @type_targets[..],
+        0u32,
+        79u32,
+        78u32,
+        @mutable type_visit_gen[..],
+        1u32,
+        @mutable type_worklist[..]
+    );
+    require_true(pair_ok.contains_forbidden == 0u32 && pair_ok.contains_carrier == 1u32);
+
+    // Generation bump (2u32) without clearing type_visit_gen: root 79 hits forbidden immediately.
+    let pair_forb: |prov|::TypePairReachResult = |nbe|::nb_structural_type_contains_pair_csr_u32(
+        80u64,
+        @type_offsets[..],
+        @type_targets[..],
+        79u32,
+        79u32,
+        78u32,
+        @mutable type_visit_gen[..],
+        2u32,
+        @mutable type_worklist[..]
+    );
+    require_true(pair_forb.contains_forbidden == 1u32 && pair_forb.contains_carrier == 0u32);
+
+    // 2. End-to-end 80-machine / 80-type wrapper closure verification:
+    // Machine 79 calls allowed view boundary 900 returning type 0 (transitively containing carrier 78).
+    let allowed: [u32; 1] = [900u32];
+    mutable ops: [|prov|::WrapperMachineOperation; 2] = [
+        |prov|::WrapperMachineOperation {
+            owner_machine_id: 40u32,
+            operation_kind: |prov|::WRAPPER_OP_ESTABLISH_STRUCTURAL,
+            boundary_id: 0u32,
+            result_type_id: 0u32,
+            has_structural_result: true
+        },
+        |prov|::WrapperMachineOperation {
+            owner_machine_id: 79u32,
+            operation_kind: |prov|::WRAPPER_OP_BOUNDARY_CALL,
+            boundary_id: 900u32,
+            result_type_id: 0u32,
+            has_structural_result: true
+        }
+    ];
+    require_true(|nbe|::nb_wrapper_closure_only_views_input_extent_csr_u32(
+        80u64,
+        0u32,
+        @call_edges[..],
+        @ops[..],
+        80u64,
+        @type_edges[..],
+        78u32,
+        79u32,
+        @allowed[..],
+        @mutable call_offsets[..],
+        @mutable call_cursors[..],
+        @mutable call_targets[..],
+        @mutable reachable_machines[..],
+        @mutable machine_worklist[..],
+        @mutable type_offsets[..],
+        @mutable type_cursors[..],
+        @mutable type_targets[..],
+        @mutable type_visit_gen[..],
+        @mutable type_worklist[..]
+    ));
+
+    // 3. Negative twin 1: unallowed view boundary fails closed.
+    ops[1u64].boundary_id = 901u32;
+    require_true(!|nbe|::nb_wrapper_closure_only_views_input_extent_csr_u32(
+        80u64,
+        0u32,
+        @call_edges[..],
+        @ops[..],
+        80u64,
+        @type_edges[..],
+        78u32,
+        79u32,
+        @allowed[..],
+        @mutable call_offsets[..],
+        @mutable call_cursors[..],
+        @mutable call_targets[..],
+        @mutable reachable_machines[..],
+        @mutable machine_worklist[..],
+        @mutable type_offsets[..],
+        @mutable type_cursors[..],
+        @mutable type_targets[..],
+        @mutable type_visit_gen[..],
+        @mutable type_worklist[..]
+    ));
+    ops[1u64].boundary_id = 900u32;
+
+    // 4. Negative twin 2: linking type 78 -> extent 79 causes single-pass pair check to fail closed.
+    type_edges[78u64] = |prov|::StructuralTypeEdge { parent_type_id: 78u32, child_type_id: 79u32 };
+    require_true(!|nbe|::nb_wrapper_closure_only_views_input_extent_csr_u32(
+        80u64,
+        0u32,
+        @call_edges[..],
+        @ops[..],
+        80u64,
+        @type_edges[..],
+        78u32,
+        79u32,
+        @allowed[..],
+        @mutable call_offsets[..],
+        @mutable call_cursors[..],
+        @mutable call_targets[..],
+        @mutable reachable_machines[..],
+        @mutable machine_worklist[..],
+        @mutable type_offsets[..],
+        @mutable type_cursors[..],
+        @mutable type_targets[..],
+        @mutable type_visit_gen[..],
+        @mutable type_worklist[..]
+    ));
+    type_edges[78u64] = |prov|::StructuralTypeEdge { parent_type_id: 10u32, child_type_id: 5u32 };
+
+    // 5. Negative twin 3: missing callee in reachable machine fails closed.
+    call_edges[79u64] = |prov|::MachineCallEdge { caller_machine_id: 79u32, callee_machine_id: 99u32 };
+    require_true(!|nbe|::nb_wrapper_closure_only_views_input_extent_csr_u32(
+        80u64,
+        0u32,
+        @call_edges[..],
+        @ops[..],
+        80u64,
+        @type_edges[..],
+        78u32,
+        79u32,
+        @allowed[..],
+        @mutable call_offsets[..],
+        @mutable call_cursors[..],
+        @mutable call_targets[..],
+        @mutable reachable_machines[..],
+        @mutable machine_worklist[..],
+        @mutable type_offsets[..],
+        @mutable type_cursors[..],
+        @mutable type_targets[..],
+        @mutable type_visit_gen[..],
+        @mutable type_worklist[..]
+    ));
+    call_edges[79u64] = |prov|::MachineCallEdge { caller_machine_id: 79u32, callee_machine_id: 0u32 };
+
+    // 6. Negative twin 4: undersized scratch fails closed.
+    require_true(!|nbe|::nb_wrapper_closure_only_views_input_extent_csr_u32(
+        80u64,
+        0u32,
+        @call_edges[..],
+        @ops[..],
+        80u64,
+        @type_edges[..],
+        78u32,
+        79u32,
+        @allowed[..],
+        @mutable call_offsets[0u64..16u64],
+        @mutable call_cursors[..],
+        @mutable call_targets[..],
+        @mutable reachable_machines[..],
+        @mutable machine_worklist[..],
+        @mutable type_offsets[..],
+        @mutable type_cursors[..],
+        @mutable type_targets[..],
+        @mutable type_visit_gen[..],
+        @mutable type_worklist[..]
+    ));
+}

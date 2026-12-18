@@ -885,6 +885,60 @@ impl StructuralTypeSearchScratch {
     }
 }
 
+fn for_each_child_structural_type(
+    shape: &StructuralTypeShape,
+    mut visit: impl FnMut(semantic_vocabulary::StructuralTypeId) -> bool,
+) -> bool {
+    match shape {
+        StructuralTypeShape::Reference { referent, .. } => visit(*referent),
+        StructuralTypeShape::FixedArray { element, .. }
+        | StructuralTypeShape::ElementView { element, .. } => visit(*element),
+        StructuralTypeShape::Record { fields, .. } => {
+            for field in fields {
+                if let Some(child_type_id) = field.field_type.as_structural()
+                    && visit(child_type_id)
+                {
+                    return true;
+                }
+            }
+            false
+        }
+        StructuralTypeShape::Sum { cases } => {
+            for case in cases {
+                for field in &case.fields {
+                    if let Some(child_type_id) = field.field_type.as_structural()
+                        && visit(child_type_id)
+                    {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+            for field in fields {
+                if let Some(child_type_id) = field.field_type.as_structural()
+                    && visit(child_type_id)
+                {
+                    return true;
+                }
+            }
+            for case in cases {
+                for field in &case.fields {
+                    if let Some(child_type_id) = field.field_type.as_structural()
+                        && visit(child_type_id)
+                    {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
 fn structural_type_contains(
     module: &TerminalModule,
     root: semantic_vocabulary::StructuralTypeId,
@@ -902,79 +956,61 @@ fn structural_type_contains(
         let Some(declaration) = module.structural_type(current_type_id) else {
             continue;
         };
-        match &declaration.shape {
-            StructuralTypeShape::Reference { referent, .. } => {
-                if *referent == target {
-                    return true;
-                }
-                if scratch.mark_visited(*referent) {
-                    scratch.worklist.push(*referent);
-                }
+        let found = for_each_child_structural_type(&declaration.shape, |child_type_id| {
+            if child_type_id == target {
+                return true;
             }
-            StructuralTypeShape::FixedArray { element, .. }
-            | StructuralTypeShape::ElementView { element, .. } => {
-                if *element == target {
-                    return true;
-                }
-                if scratch.mark_visited(*element) {
-                    scratch.worklist.push(*element);
-                }
+            if scratch.mark_visited(child_type_id) {
+                scratch.worklist.push(child_type_id);
             }
-            StructuralTypeShape::Record { fields, .. } => {
-                for field in fields {
-                    if let Some(child_type_id) = field.field_type.as_structural() {
-                        if child_type_id == target {
-                            return true;
-                        }
-                        if scratch.mark_visited(child_type_id) {
-                            scratch.worklist.push(child_type_id);
-                        }
-                    }
-                }
-            }
-            StructuralTypeShape::Sum { cases } => {
-                for case in cases {
-                    for field in &case.fields {
-                        if let Some(child_type_id) = field.field_type.as_structural() {
-                            if child_type_id == target {
-                                return true;
-                            }
-                            if scratch.mark_visited(child_type_id) {
-                                scratch.worklist.push(child_type_id);
-                            }
-                        }
-                    }
-                }
-            }
-            StructuralTypeShape::Mixed { fields, cases }
-            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
-                for field in fields {
-                    if let Some(child_type_id) = field.field_type.as_structural() {
-                        if child_type_id == target {
-                            return true;
-                        }
-                        if scratch.mark_visited(child_type_id) {
-                            scratch.worklist.push(child_type_id);
-                        }
-                    }
-                }
-                for case in cases {
-                    for field in &case.fields {
-                        if let Some(child_type_id) = field.field_type.as_structural() {
-                            if child_type_id == target {
-                                return true;
-                            }
-                            if scratch.mark_visited(child_type_id) {
-                                scratch.worklist.push(child_type_id);
-                            }
-                        }
-                    }
-                }
-            }
-            _ => {}
+            false
+        });
+        if found {
+            return true;
         }
     }
     false
+}
+
+/// Checks reachability of `(forbidden_extent, target_carrier)` from `root` in a
+/// single generation-stamped traversal, short-circuiting as soon as `forbidden_extent`
+/// is encountered.
+fn structural_type_contains_pair(
+    module: &TerminalModule,
+    root: semantic_vocabulary::StructuralTypeId,
+    forbidden_extent: semantic_vocabulary::StructuralTypeId,
+    target_carrier: semantic_vocabulary::StructuralTypeId,
+    scratch: &mut StructuralTypeSearchScratch,
+) -> (bool, bool) {
+    let mut contains_carrier = root == target_carrier;
+    if root == forbidden_extent {
+        return (true, contains_carrier);
+    }
+    scratch.reset_for_search();
+    scratch.mark_visited(root);
+    scratch.worklist.push(root);
+
+    while let Some(current_type_id) = scratch.worklist.pop() {
+        let Some(declaration) = module.structural_type(current_type_id) else {
+            continue;
+        };
+        let hit_forbidden = for_each_child_structural_type(&declaration.shape, |child_type_id| {
+            if child_type_id == target_carrier {
+                contains_carrier = true;
+            }
+            if child_type_id == forbidden_extent {
+                return true;
+            }
+            if scratch.mark_visited(child_type_id) {
+                scratch.worklist.push(child_type_id);
+            }
+            false
+        });
+        if hit_forbidden {
+            return (true, contains_carrier);
+        }
+    }
+    (false, contains_carrier)
 }
 
 fn is_access_view_carrier(
@@ -1224,20 +1260,17 @@ fn wrapper_closure_only_views_input_extent(
                         if let terminal_psi::BoundaryMachineResult::Structural(result) =
                             &decl.result
                         {
-                            if structural_type_contains(
+                            let (contains_extent, contains_carrier) = structural_type_contains_pair(
                                 module,
                                 result.structural_type,
                                 extent_carrier,
-                                &mut type_search,
-                            ) {
-                                return false;
-                            }
-                            if structural_type_contains(
-                                module,
-                                result.structural_type,
                                 carrier,
                                 &mut type_search,
-                            ) {
+                            );
+                            if contains_extent {
+                                return false;
+                            }
+                            if contains_carrier {
                                 if contains_allowed_boundary(allowed_view_boundaries, boundary) {
                                     invoked_view_boundary = true;
                                 } else {
@@ -1968,5 +2001,30 @@ mod tests {
             leaf_id,
             &mut scratch
         ));
+
+        // Single-pass pair search must match separate queries across DAG, cycles, and sparse IDs.
+        let mid_id = StructuralTypeId::new(20).unwrap();
+        assert_eq!(
+            structural_type_contains_pair(&module, root_id, cycle_a, leaf_id, &mut scratch),
+            (false, true)
+        );
+        assert_eq!(
+            structural_type_contains_pair(&module, root_id, cycle_a, cycle_b, &mut scratch),
+            (false, false)
+        );
+        assert!(structural_type_contains_pair(&module, root_id, leaf_id, mid_id, &mut scratch).0);
+        assert!(structural_type_contains_pair(&module, root_id, mid_id, leaf_id, &mut scratch).0);
+        assert_eq!(
+            structural_type_contains_pair(&module, root_id, root_id, leaf_id, &mut scratch),
+            (true, false)
+        );
+        assert_eq!(
+            structural_type_contains_pair(&module, cycle_a, leaf_id, cycle_b, &mut scratch),
+            (false, true)
+        );
+        assert_eq!(
+            structural_type_contains_pair(&module, sparse_id, cycle_a, leaf_id, &mut scratch),
+            (false, true)
+        );
     }
 }
