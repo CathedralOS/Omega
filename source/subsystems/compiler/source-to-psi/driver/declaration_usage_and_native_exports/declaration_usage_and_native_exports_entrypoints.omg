@@ -33,12 +33,34 @@ public machine merge_sorted_usage_advisories(
     |usage|::merge_sorted_usage_advisories(left_rows, right_rows, output)
 }
 
+public machine merge_sorted_usage_advisories_into(
+    left_rows: @[|usage|::UsageAdvisoryRow],
+    right_rows: @[|usage|::UsageAdvisoryRow],
+    out_rows: @mutable [|usage|::UsageAdvisoryRow]
+) -> |usage|::MergedUsageOutcome
+    reaches none
+    ensures result.count <= out_rows.length
+{
+    |usage|::merge_sorted_usage_advisories_into(left_rows, right_rows, out_rows)
+}
+
 public machine count_unused_warnings(
     table: @|usage|::MergedUsageTable
 ) -> u64
     reaches none
 {
     |usage|::count_unused_warnings(table)
+}
+
+public machine count_unused_warnings_in_slice(
+    rows: @[|usage|::UsageAdvisoryRow],
+    count: u64
+) -> u64
+    reaches none
+    requires count <= rows.length
+    ensures result <= count
+{
+    |usage|::count_unused_warnings_in_slice(rows, count)
 }
 
 public machine source_matches_advisory_scope(
