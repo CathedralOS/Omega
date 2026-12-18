@@ -321,68 +321,54 @@ machine quarter_round_g(
 )
     requires index_a < 16u64 && index_b < 16u64 && index_c < 16u64 && index_d < 16u64
 {
-    state [index_a] = wrapping_add_u32(wrapping_add_u32(state [index_a], state [index_b]), message_first);
-    state [index_d] = rotate_right_u32(state [index_d] ^ state [index_a], 16u8);
-    state [index_c] = wrapping_add_u32(state [index_c], state [index_d]);
-    state [index_b] = rotate_right_u32(state [index_b] ^ state [index_c], 12u8);
-    state [index_a] = wrapping_add_u32(wrapping_add_u32(state [index_a], state [index_b]), message_second);
-    state [index_d] = rotate_right_u32(state [index_d] ^ state [index_a], 8u8);
-    state [index_c] = wrapping_add_u32(state [index_c], state [index_d]);
-    state [index_b] = rotate_right_u32(state [index_b] ^ state [index_c], 7u8);
+    mutable a: u32 = state [index_a];
+    mutable b: u32 = state [index_b];
+    mutable c: u32 = state [index_c];
+    mutable d: u32 = state [index_d];
+    a = wrapping_add_u32(wrapping_add_u32(a, b), message_first);
+    d = rotate_right_u32(d ^ a, 16u8);
+    c = wrapping_add_u32(c, d);
+    b = rotate_right_u32(b ^ c, 12u8);
+    a = wrapping_add_u32(wrapping_add_u32(a, b), message_second);
+    d = rotate_right_u32(d ^ a, 8u8);
+    c = wrapping_add_u32(c, d);
+    b = rotate_right_u32(b ^ c, 7u8);
+    state [index_a] = a;
+    state [index_b] = b;
+    state [index_c] = c;
+    state [index_d] = d;
 }
 
-machine blake3_round(
+machine blake3_round_words(
     state: @mutable [u32; 16],
-    message_words: @[u32; 16]
+    m0: u32,
+    m1: u32,
+    m2: u32,
+    m3: u32,
+    m4: u32,
+    m5: u32,
+    m6: u32,
+    m7: u32,
+    m8: u32,
+    m9: u32,
+    m10: u32,
+    m11: u32,
+    m12: u32,
+    m13: u32,
+    m14: u32,
+    m15: u32
 ) {
-    quarter_round_g(state, 0u64, 4u64, 8u64, 12u64, message_words[0u64], message_words[1u64]);
-    quarter_round_g(state, 1u64, 5u64, 9u64, 13u64, message_words[2u64], message_words[3u64]);
-    quarter_round_g(state, 2u64, 6u64, 10u64, 14u64, message_words[4u64], message_words[5u64]);
-    quarter_round_g(state, 3u64, 7u64, 11u64, 15u64, message_words[6u64], message_words[7u64]);
-    quarter_round_g(state, 0u64, 5u64, 10u64, 15u64, message_words[8u64], message_words[9u64]);
-    quarter_round_g(state, 1u64, 6u64, 11u64, 12u64, message_words[10u64], message_words[11u64]);
-    quarter_round_g(state, 2u64, 7u64, 8u64, 13u64, message_words[12u64], message_words[13u64]);
-    quarter_round_g(state, 3u64, 4u64, 9u64, 14u64, message_words[14u64], message_words[15u64]);
+    quarter_round_g(state, 0u64, 4u64, 8u64, 12u64, m0, m1);
+    quarter_round_g(state, 1u64, 5u64, 9u64, 13u64, m2, m3);
+    quarter_round_g(state, 2u64, 6u64, 10u64, 14u64, m4, m5);
+    quarter_round_g(state, 3u64, 7u64, 11u64, 15u64, m6, m7);
+    quarter_round_g(state, 0u64, 5u64, 10u64, 15u64, m8, m9);
+    quarter_round_g(state, 1u64, 6u64, 11u64, 12u64, m10, m11);
+    quarter_round_g(state, 2u64, 7u64, 8u64, 13u64, m12, m13);
+    quarter_round_g(state, 3u64, 4u64, 9u64, 14u64, m14, m15);
 }
 
-machine permute_message_words(
-    message_words: @mutable [u32; 16]
-) {
-    let permuted_0: u32 = message_words[2u64];
-    let permuted_1: u32 = message_words[6u64];
-    let permuted_2: u32 = message_words[3u64];
-    let permuted_3: u32 = message_words[10u64];
-    let permuted_4: u32 = message_words[7u64];
-    let permuted_5: u32 = message_words[0u64];
-    let permuted_6: u32 = message_words[4u64];
-    let permuted_7: u32 = message_words[13u64];
-    let permuted_8: u32 = message_words[1u64];
-    let permuted_9: u32 = message_words[11u64];
-    let permuted_10: u32 = message_words[12u64];
-    let permuted_11: u32 = message_words[5u64];
-    let permuted_12: u32 = message_words[9u64];
-    let permuted_13: u32 = message_words[14u64];
-    let permuted_14: u32 = message_words[15u64];
-    let permuted_15: u32 = message_words[8u64];
-    message_words[0u64] = permuted_0;
-    message_words[1u64] = permuted_1;
-    message_words[2u64] = permuted_2;
-    message_words[3u64] = permuted_3;
-    message_words[4u64] = permuted_4;
-    message_words[5u64] = permuted_5;
-    message_words[6u64] = permuted_6;
-    message_words[7u64] = permuted_7;
-    message_words[8u64] = permuted_8;
-    message_words[9u64] = permuted_9;
-    message_words[10u64] = permuted_10;
-    message_words[11u64] = permuted_11;
-    message_words[12u64] = permuted_12;
-    message_words[13u64] = permuted_13;
-    message_words[14u64] = permuted_14;
-    message_words[15u64] = permuted_15;
-}
-
-public machine compress_full(
+machine compress_rounds(
     chaining_value: @[u32; 8],
     block_words: @[u32; 16],
     counter: u64,
@@ -407,39 +393,42 @@ public machine compress_full(
         block_len,
         flags
     ];
-    mutable scheduled_words: [u32; 16] = [
-        block_words[0u64],
-        block_words[1u64],
-        block_words[2u64],
-        block_words[3u64],
-        block_words[4u64],
-        block_words[5u64],
-        block_words[6u64],
-        block_words[7u64],
-        block_words[8u64],
-        block_words[9u64],
-        block_words[10u64],
-        block_words[11u64],
-        block_words[12u64],
-        block_words[13u64],
-        block_words[14u64],
-        block_words[15u64]
-    ];
+    let w0: u32 = block_words[0u64];
+    let w1: u32 = block_words[1u64];
+    let w2: u32 = block_words[2u64];
+    let w3: u32 = block_words[3u64];
+    let w4: u32 = block_words[4u64];
+    let w5: u32 = block_words[5u64];
+    let w6: u32 = block_words[6u64];
+    let w7: u32 = block_words[7u64];
+    let w8: u32 = block_words[8u64];
+    let w9: u32 = block_words[9u64];
+    let w10: u32 = block_words[10u64];
+    let w11: u32 = block_words[11u64];
+    let w12: u32 = block_words[12u64];
+    let w13: u32 = block_words[13u64];
+    let w14: u32 = block_words[14u64];
+    let w15: u32 = block_words[15u64];
 
-    blake3_round(@mutable state, @scheduled_words);
-    permute_message_words(@mutable scheduled_words);
-    blake3_round(@mutable state, @scheduled_words);
-    permute_message_words(@mutable scheduled_words);
-    blake3_round(@mutable state, @scheduled_words);
-    permute_message_words(@mutable scheduled_words);
-    blake3_round(@mutable state, @scheduled_words);
-    permute_message_words(@mutable scheduled_words);
-    blake3_round(@mutable state, @scheduled_words);
-    permute_message_words(@mutable scheduled_words);
-    blake3_round(@mutable state, @scheduled_words);
-    permute_message_words(@mutable scheduled_words);
-    blake3_round(@mutable state, @scheduled_words);
+    // Static 7-round BLAKE3 message schedule (zero per-round permutation copies).
+    blake3_round_words(@mutable state, w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15);
+    blake3_round_words(@mutable state, w2, w6, w3, w10, w7, w0, w4, w13, w1, w11, w12, w5, w9, w14, w15, w8);
+    blake3_round_words(@mutable state, w3, w4, w10, w12, w13, w2, w7, w14, w6, w5, w9, w0, w11, w15, w8, w1);
+    blake3_round_words(@mutable state, w10, w7, w12, w9, w14, w3, w13, w15, w4, w0, w11, w2, w5, w8, w1, w6);
+    blake3_round_words(@mutable state, w12, w13, w9, w11, w15, w10, w14, w8, w7, w2, w5, w3, w0, w1, w6, w4);
+    blake3_round_words(@mutable state, w9, w14, w11, w5, w8, w12, w15, w1, w13, w3, w0, w10, w2, w6, w4, w7);
+    blake3_round_words(@mutable state, w11, w15, w5, w0, w1, w9, w8, w6, w14, w10, w2, w12, w3, w4, w7, w13);
+    state
+}
 
+public machine compress_full(
+    chaining_value: @[u32; 8],
+    block_words: @[u32; 16],
+    counter: u64,
+    block_len: u32,
+    flags: u32
+) -> [u32; 16] {
+    let state: [u32; 16] = compress_rounds(chaining_value, block_words, counter, block_len, flags);
     [
         state [0u64] ^ state [8u64],
         state [1u64] ^ state [9u64],
@@ -467,16 +456,16 @@ public machine compress(
     block_len: u32,
     flags: u32
 ) -> [u32; 8] {
-    let full_words: [u32; 16] = compress_full(chaining_value, block_words, counter, block_len, flags);
+    let state: [u32; 16] = compress_rounds(chaining_value, block_words, counter, block_len, flags);
     [
-        full_words[0u64],
-        full_words[1u64],
-        full_words[2u64],
-        full_words[3u64],
-        full_words[4u64],
-        full_words[5u64],
-        full_words[6u64],
-        full_words[7u64]
+        state [0u64] ^ state [8u64],
+        state [1u64] ^ state [9u64],
+        state [2u64] ^ state [10u64],
+        state [3u64] ^ state [11u64],
+        state [4u64] ^ state [12u64],
+        state [5u64] ^ state [13u64],
+        state [6u64] ^ state [14u64],
+        state [7u64] ^ state [15u64]
     ]
 }
 
