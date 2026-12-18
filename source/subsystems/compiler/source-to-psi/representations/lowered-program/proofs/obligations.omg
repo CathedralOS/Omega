@@ -108,6 +108,114 @@ public machine obligation_kind_precedes_execution(
         || kind == OBL_DATA_DOMAIN || kind == OBL_CRASH_COVERAGE
 }
 
+public data ObligationPushSliceResult [copy] {
+    id: u64;
+    next_len: u64;
+}
+
+// Appends an obligation row into a caller-owned slice and returns its 1-based ObligationId,
+// or 0 if full or invalid kind.
+public machine obligation_slice_push(
+    rows: @mutable [ObligationRow],
+    len: u64,
+    row: ObligationRow
+) -> ObligationPushSliceResult
+    ensures result.next_len <= rows.length || result.id == 0u64
+{
+    match row.kind < OBL_KIND_COUNT && len < rows.length && len < 18446744073709551615u64 {
+        false -> ObligationPushSliceResult { id: 0u64, next_len: len },
+        true -> {
+            rows[len] = row;
+            let next_len: u64 = len + 1u64;
+            ObligationPushSliceResult { id: next_len, next_len: next_len }
+        }
+    }
+}
+
+public machine obligation_slice_get(
+    rows: @[ObligationRow],
+    len: u64,
+    obligation_id: u64,
+    out: @mutable ObligationRow
+) -> bool {
+    match obligation_id >= 1u64 && obligation_id <= len && len <= rows.length {
+        true -> {
+            let idx: u64 = obligation_id - 1u64;
+            $out = rows[idx];
+            true
+        },
+        false -> false
+    }
+}
+
+machine obligation_slice_count_conserved_loop(
+    rows: @[ObligationRow],
+    i: u64,
+    lim: u64,
+    acc: u64
+) -> u64
+    requires i <= lim && lim <= rows.length && acc <= i
+    ensures result <= lim
+    terminates by lim - i
+{
+    match i < lim {
+        true -> {
+            let row: ObligationRow = rows[i];
+            let inc: u64 = match obligation_kind_is_conserved(row.kind) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            obligation_slice_count_conserved_loop(rows, i + 1u64, lim, acc + inc)
+        },
+        false -> acc
+    }
+}
+
+public machine obligation_slice_count_conserved(
+    rows: @[ObligationRow],
+    len: u64
+) -> u64 {
+    let limit: u64 = match len <= rows.length {
+        true -> len,
+        false -> rows.length
+    };
+    obligation_slice_count_conserved_loop(rows, 0u64, limit, 0u64)
+}
+
+machine obligation_slice_count_preceding_loop(
+    rows: @[ObligationRow],
+    i: u64,
+    lim: u64,
+    acc: u64
+) -> u64
+    requires i <= lim && lim <= rows.length && acc <= i
+    ensures result <= lim
+    terminates by lim - i
+{
+    match i < lim {
+        true -> {
+            let row: ObligationRow = rows[i];
+            let inc: u64 = match obligation_kind_precedes_execution(row.kind) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            obligation_slice_count_preceding_loop(rows, i + 1u64, lim, acc + inc)
+        },
+        false -> acc
+    }
+}
+
+public machine obligation_slice_count_preceding(
+    rows: @[ObligationRow],
+    len: u64
+) -> u64 {
+    let limit: u64 = match len <= rows.length {
+        true -> len,
+        false -> rows.length
+    };
+    obligation_slice_count_preceding_loop(rows, 0u64, limit, 0u64)
+}
+
 public machine obligation_table_init(
     tbl: @mutable ObligationTable
 ) {
@@ -119,18 +227,12 @@ public machine obligation_table_push(
     tbl: @mutable ObligationTable,
     row: ObligationRow
 ) -> u64 {
-    match row.kind < OBL_KIND_COUNT {
-        false -> 0u64,
-        true -> {
-            let idx: u64 = tbl.len;
-            match idx < OBL_MAX_ROWS {
-                true -> {
-                    tbl.rows[idx] = row;
-                    tbl.len = idx + 1u64;
-                    idx + 1u64
-                },
-                false -> 0u64
-            }
+    let res: ObligationPushSliceResult = obligation_slice_push(@mutable tbl.rows[..], tbl.len, row);
+    match res.id == 0u64 {
+        true -> 0u64,
+        false -> {
+            tbl.len = res.next_len;
+            res.id
         }
     }
 }
@@ -140,78 +242,17 @@ public machine obligation_table_get(
     obligation_id: u64,
     out: @mutable ObligationRow
 ) -> bool {
-    match obligation_id >= 1u64 && obligation_id <= tbl.len && tbl.len <= OBL_MAX_ROWS {
-        true -> {
-            let idx: u64 = obligation_id - 1u64;
-            $out = tbl.rows[idx];
-            true
-        },
-        false -> false
-    }
-}
-
-machine obligation_count_conserved_loop(
-    t: @ObligationTable,
-    i: u64,
-    lim: u64,
-    acc: u64
-) -> u64
-    requires i <= lim && lim <= OBL_MAX_ROWS && acc <= i
-    ensures result <= lim
-    terminates by lim - i
-{
-    match i < lim {
-        true -> {
-            let row: ObligationRow = t.rows[i];
-            let inc: u64 = match obligation_kind_is_conserved(row.kind) {
-                true -> 1u64,
-                false -> 0u64
-            };
-            obligation_count_conserved_loop(t, i + 1u64, lim, acc + inc)
-        },
-        false -> acc
-    }
+    obligation_slice_get(@tbl.rows[..], tbl.len, obligation_id, out)
 }
 
 public machine obligation_table_count_conserved(
     tbl: @ObligationTable
 ) -> u64 {
-    let limit: u64 = match tbl.len <= OBL_MAX_ROWS {
-        true -> tbl.len,
-        false -> OBL_MAX_ROWS
-    };
-    obligation_count_conserved_loop(tbl, 0u64, limit, 0u64)
-}
-
-machine obligation_count_preceding_loop(
-    t: @ObligationTable,
-    i: u64,
-    lim: u64,
-    acc: u64
-) -> u64
-    requires i <= lim && lim <= OBL_MAX_ROWS && acc <= i
-    ensures result <= lim
-    terminates by lim - i
-{
-    match i < lim {
-        true -> {
-            let row: ObligationRow = t.rows[i];
-            let inc: u64 = match obligation_kind_precedes_execution(row.kind) {
-                true -> 1u64,
-                false -> 0u64
-            };
-            obligation_count_preceding_loop(t, i + 1u64, lim, acc + inc)
-        },
-        false -> acc
-    }
+    obligation_slice_count_conserved(@tbl.rows[..], tbl.len)
 }
 
 public machine obligation_table_count_preceding(
     tbl: @ObligationTable
 ) -> u64 {
-    let limit: u64 = match tbl.len <= OBL_MAX_ROWS {
-        true -> tbl.len,
-        false -> OBL_MAX_ROWS
-    };
-    obligation_count_preceding_loop(tbl, 0u64, limit, 0u64)
+    obligation_slice_count_preceding(@tbl.rows[..], tbl.len)
 }

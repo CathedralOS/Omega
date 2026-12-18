@@ -23,6 +23,170 @@ public data KnowledgeLookupResult [copy] {
     row: KnowledgeRow;
 }
 
+public data MachineKnowledgeSliceState [copy] {
+    has_shared_body: bool;
+    body_len: u64;
+    phase_len: u64;
+}
+
+public data KnowledgePushSliceResult [copy] {
+    id: u64;
+    state: MachineKnowledgeSliceState;
+}
+
+public data KnowledgeShareSliceResult [copy] {
+    ok: bool;
+    state: MachineKnowledgeSliceState;
+}
+
+public machine mk_slice_init(
+) -> MachineKnowledgeSliceState {
+    MachineKnowledgeSliceState { has_shared_body: false, body_len: 0u64, phase_len: 0u64 }
+}
+
+public machine mk_slice_len(
+    state: MachineKnowledgeSliceState
+) -> u64 {
+    match state.phase_len <= 18446744073709551615u64 - state.body_len {
+        true -> state.body_len + state.phase_len,
+        false -> 18446744073709551615u64
+    }
+}
+
+// Appends `row` to the caller-owned `phase` slice and returns its 1-based dense
+// `KnowledgeId`, or `0` on capacity overflow or invalid state.
+public machine mk_slice_push(
+    state: MachineKnowledgeSliceState,
+    body_cap: u64,
+    phase: @mutable [KnowledgeRow],
+    row: KnowledgeRow
+) -> KnowledgePushSliceResult
+    ensures result.state.phase_len <= phase.length || result.id == 0u64
+{
+    let b: u64 = state.body_len;
+    let p: u64 = state.phase_len;
+    match b <= body_cap && p < phase.length && p < 18446744073709551615u64 {
+        false -> KnowledgePushSliceResult { id: 0u64, state: state },
+        true -> {
+            let next_p: u64 = p + 1u64;
+            match next_p <= 18446744073709551615u64 - b {
+                false -> KnowledgePushSliceResult { id: 0u64, state: state },
+                true -> {
+                    phase[p] = row;
+                    KnowledgePushSliceResult {
+                        id: b + next_p,
+                        state: MachineKnowledgeSliceState {
+                            has_shared_body: state.has_shared_body,
+                            body_len: b,
+                            phase_len: next_p
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_phase_to_body_slice(
+    body: @mutable [KnowledgeRow],
+    phase: @[KnowledgeRow],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= body.length && n <= phase.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            body[i] = phase[i];
+            copy_phase_to_body_slice(body, phase, i + 1u64, n)
+        },
+        false -> {}
+    }
+}
+
+// Publishes the current `phase` slice prefix into `body` as the immutable shared body.
+// Fails closed if already shared or if `body` is undersized.
+public machine mk_slice_share_body(
+    state: MachineKnowledgeSliceState,
+    body: @mutable [KnowledgeRow],
+    phase: @[KnowledgeRow]
+) -> KnowledgeShareSliceResult
+    ensures result.state.body_len <= body.length || !result.ok
+{
+    let p: u64 = state.phase_len;
+    transition state.has_shared_body || p > phase.length || p > body.length {
+        true -> KnowledgeShareSliceResult { ok: false, state: state },
+        false -> {
+            copy_phase_to_body_slice(body, phase, 0u64, p);
+            KnowledgeShareSliceResult {
+                ok: true,
+                state: MachineKnowledgeSliceState { has_shared_body: true, body_len: p, phase_len: 0u64 }
+            }
+        }
+    }
+}
+
+public machine mk_slice_get(
+    state: MachineKnowledgeSliceState,
+    body: @[KnowledgeRow],
+    phase: @[KnowledgeRow],
+    knowledge_id: u64
+) -> KnowledgeLookupResult {
+    let empty: KnowledgeRow = KnowledgeRow { kind: 0u8, subject_id: 0u64, proposition_id: 0u64 };
+    let b: u64 = state.body_len;
+    let p: u64 = state.phase_len;
+    match knowledge_id == 0u64 || b > body.length || p > phase.length {
+        true -> KnowledgeLookupResult { found: false, row: empty },
+        false -> {
+            let pos: u64 = knowledge_id - 1u64;
+            match pos < b {
+                true -> KnowledgeLookupResult { found: true, row: body[pos] },
+                false -> {
+                    let phase_pos: u64 = pos - b;
+                    match phase_pos < p {
+                        true -> KnowledgeLookupResult { found: true, row: phase[phase_pos] },
+                        false -> KnowledgeLookupResult { found: false, row: empty }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine mk_slice_set(
+    state: MachineKnowledgeSliceState,
+    body: @mutable [KnowledgeRow],
+    phase: @mutable [KnowledgeRow],
+    knowledge_id: u64,
+    row: KnowledgeRow
+) -> bool {
+    let b: u64 = state.body_len;
+    let p: u64 = state.phase_len;
+    match knowledge_id == 0u64 || b > body.length || p > phase.length {
+        true -> false,
+        false -> {
+            let pos: u64 = knowledge_id - 1u64;
+            match pos < b {
+                true -> {
+                    body[pos] = row;
+                    true
+                },
+                false -> {
+                    let phase_pos: u64 = pos - b;
+                    match phase_pos < p {
+                        true -> {
+                            phase[phase_pos] = row;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine mk_init(
     mk: @mutable MachineKnowledge
 )
@@ -61,32 +225,17 @@ public machine mk_push(
     mk: @mutable MachineKnowledge,
     row: KnowledgeRow
 ) -> u64 {
-    let p: u64 = mk.phase_len;
-    let b: u64 = mk.body_len;
-    match p < MK_MAX_ROWS && b <= MK_MAX_ROWS {
-        true -> {
-            mk.phase[p] = row;
-            mk.phase_len = p + 1u64;
-            b + p + 1u64
-        },
-        _ -> 0u64
-    }
-}
-
-machine copy_phase_to_body(
-    mk: @mutable MachineKnowledge,
-    i: u64,
-    n: u64
-)
-    requires i <= n && n <= MK_MAX_ROWS
-    terminates by n - i
-{
-    transition i < n {
-        true -> {
-            mk.body[i] = mk.phase[i];
-            copy_phase_to_body(mk, i + 1u64, n)
-        },
-        _ -> {
+    let state: MachineKnowledgeSliceState = MachineKnowledgeSliceState {
+        has_shared_body: mk.has_shared_body,
+        body_len: mk.body_len,
+        phase_len: mk.phase_len
+    };
+    let res: KnowledgePushSliceResult = mk_slice_push(state, MK_MAX_ROWS, @mutable mk.phase[..], row);
+    match res.id == 0u64 {
+        true -> 0u64,
+        false -> {
+            mk.phase_len = res.state.phase_len;
+            res.id
         }
     }
 }
@@ -96,14 +245,18 @@ machine copy_phase_to_body(
 public machine mk_share_body(
     mk: @mutable MachineKnowledge
 ) -> bool {
-    let p: u64 = mk.phase_len;
-    transition mk.has_shared_body || p > MK_MAX_ROWS {
-        true -> false,
-        _ -> {
-            copy_phase_to_body(mk, 0u64, p);
-            mk.body_len = p;
-            mk.phase_len = 0u64;
-            mk.has_shared_body = true;
+    let state: MachineKnowledgeSliceState = MachineKnowledgeSliceState {
+        has_shared_body: mk.has_shared_body,
+        body_len: mk.body_len,
+        phase_len: mk.phase_len
+    };
+    let res: KnowledgeShareSliceResult = mk_slice_share_body(state, @mutable mk.body[..], @mk.phase[..]);
+    match res.ok {
+        false -> false,
+        true -> {
+            mk.body_len = res.state.body_len;
+            mk.phase_len = res.state.phase_len;
+            mk.has_shared_body = res.state.has_shared_body;
             true
         }
     }
@@ -113,25 +266,12 @@ public machine mk_get(
     mk: @MachineKnowledge,
     knowledge_id: u64
 ) -> KnowledgeLookupResult {
-    let empty: KnowledgeRow = KnowledgeRow { kind: 0u8, subject_id: 0u64, proposition_id: 0u64 };
-    let b: u64 = mk.body_len;
-    let p: u64 = mk.phase_len;
-    match knowledge_id == 0u64 || b > MK_MAX_ROWS || p > MK_MAX_ROWS {
-        true -> KnowledgeLookupResult { found: false, row: empty },
-        _ -> {
-            let pos: u64 = knowledge_id - 1u64;
-            match pos < b {
-                true -> KnowledgeLookupResult { found: true, row: mk.body[pos] },
-                _ -> {
-                    let phase_pos: u64 = pos - b;
-                    match phase_pos < p && phase_pos < MK_MAX_ROWS {
-                        true -> KnowledgeLookupResult { found: true, row: mk.phase[phase_pos] },
-                        _ -> KnowledgeLookupResult { found: false, row: empty }
-                    }
-                }
-            }
-        }
-    }
+    let state: MachineKnowledgeSliceState = MachineKnowledgeSliceState {
+        has_shared_body: mk.has_shared_body,
+        body_len: mk.body_len,
+        phase_len: mk.phase_len
+    };
+    mk_slice_get(state, @mk.body[..], @mk.phase[..], knowledge_id)
 }
 
 public machine mk_set(
@@ -139,28 +279,10 @@ public machine mk_set(
     knowledge_id: u64,
     row: KnowledgeRow
 ) -> bool {
-    let b: u64 = mk.body_len;
-    let p: u64 = mk.phase_len;
-    match knowledge_id == 0u64 || b > MK_MAX_ROWS || p > MK_MAX_ROWS {
-        true -> false,
-        _ -> {
-            let pos: u64 = knowledge_id - 1u64;
-            match pos < b {
-                true -> {
-                    mk.body[pos] = row;
-                    true
-                },
-                _ -> {
-                    let phase_pos: u64 = pos - b;
-                    match phase_pos < p && phase_pos < MK_MAX_ROWS {
-                        true -> {
-                            mk.phase[phase_pos] = row;
-                            true
-                        },
-                        _ -> false
-                    }
-                }
-            }
-        }
-    }
+    let state: MachineKnowledgeSliceState = MachineKnowledgeSliceState {
+        has_shared_body: mk.has_shared_body,
+        body_len: mk.body_len,
+        phase_len: mk.phase_len
+    };
+    mk_slice_set(state, @mutable mk.body[..], @mutable mk.phase[..], knowledge_id, row)
 }
