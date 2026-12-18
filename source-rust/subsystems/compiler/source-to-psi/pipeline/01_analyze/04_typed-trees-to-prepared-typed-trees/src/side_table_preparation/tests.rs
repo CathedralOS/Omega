@@ -1609,6 +1609,87 @@ fn side_table_const_division_accepts_exact_untyped_quotient_and_refuses_fraction
 }
 
 #[test]
+fn implicit_integer_landing_checks_intermediate_steps_outside_const_initializers() {
+    use BinaryOperator::{Add, Divide, Multiply};
+    use prepared_source::side_table::PreparedSideTable;
+
+    for (values, operators, destination, expected) in [
+        ([5, 2, 2], [Divide, Multiply], TypeId::U8, None),
+        ([6, 2, 2], [Divide, Multiply], TypeId::U8, Some(6)),
+        ([260, 97, 98], [Add, Add], TypeId::U32, Some(455)),
+        ([250, 6, 1], [Add, Add], TypeId::U8, None),
+    ] {
+        let mut syntax = SyntaxTrees::new(SourceId(0));
+        let [first, second, third] = values.map(|value| {
+            syntax
+                .expressions
+                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(value)))
+        });
+        let mut binary = |left, operator, right| {
+            syntax
+                .expressions
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    left,
+                    operator,
+                    right,
+                    policy: ArithmeticDomain::Exact,
+                    negation: false,
+                }))
+        };
+        let intermediate = binary(first, operators[0], second);
+        let expression = binary(intermediate, operators[1], third);
+        let dense = syntax.dense_index();
+        let resolved = ResolvedSideTable::from_dense_index(&dense);
+        let mut typed = build_typed_side_table(&syntax, 0);
+        for operand in [first, second, third, intermediate] {
+            typed
+                .bind_expression_type(dense.expression_slot(operand).unwrap(), TypeId::UNTYPED_INT);
+        }
+        let expression_slot = dense.expression_slot(expression).unwrap();
+        typed.bind_expression_type(expression_slot, destination);
+        typed.record_coercion(CoercionEntry {
+            expression_slot,
+            kind: CoercionKind::UntypedIntMaterialize,
+            source_type: TypeId::UNTYPED_INT,
+            target_type: destination,
+        });
+        let index = super::DeclarationIndex::build(&syntax, &dense, &resolved, &typed);
+        let inputs = super::IndexedPreparationInputs {
+            syntax: &syntax,
+            dense_index: &dense,
+            resolved: &resolved,
+            typed: &typed,
+            index: &index,
+        };
+        let mut prepared = PreparedSideTable::new();
+        let folded = super::evaluate_const_expression(inputs, &mut prepared, expression, false, 0)
+            .and_then(|id| prepared.const_value(id));
+        assert_eq!(folded, expected.map(PreparedConstValue::Uint), "{values:?}");
+        if expected.is_some() {
+            assert!(prepared.is_ok(), "{:?}", prepared.refusals());
+        } else if operators[0] == Add {
+            assert_eq!(prepared.refusals().len(), 1);
+            assert_eq!(
+                prepared.refusals()[0].kind,
+                PrepareRefusalKind::ConstOverflow
+            );
+        } else {
+            assert_eq!(prepared.refusals().len(), 1);
+            assert_eq!(
+                prepared.refusals()[0].kind,
+                PrepareRefusalKind::NonConstExpression
+            );
+            assert!(
+                prepared
+                    .refusal_detail(0)
+                    .unwrap()
+                    .contains("integral arithmetic at every step")
+            );
+        }
+    }
+}
+
+#[test]
 fn side_table_closes_atomic_once_callable_fields_evidence_args_and_partial_generics() {
     use super::is_builtin_atomic_method;
     use syntax_trees::expression::{EvidenceProjection, StaticMachineArgument};

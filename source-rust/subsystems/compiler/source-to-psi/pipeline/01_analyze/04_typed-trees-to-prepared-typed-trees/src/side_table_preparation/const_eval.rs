@@ -806,6 +806,7 @@ pub(super) fn evaluate_const_expression_inner(
             }
         }
         ExpressionNode::Binary(binary) => {
+            let mut fractional = false;
             if let Some(format @ (TypeId::F32 | TypeId::F64)) =
                 typed.expression_type(expression_slot)
                 && let Some(value) = anonymous_float_value(syntax, expression)
@@ -817,8 +818,28 @@ pub(super) fn evaluate_const_expression_inner(
                 Some(PreparedConstValue::FloatBits(rounded.to_bits()))
             } else if !require_const
                 && binary.policy == ArithmeticDomain::Exact
-                && let Some((numerator, 1)) = evaluate_exact_rational_const(syntax, expression)
+                && let Some((numerator, denominator)) =
+                    evaluate_exact_rational_const(syntax, expression, &mut fractional)
             {
+                if let Some((kind, detail)) =
+                    integer_landing_refusal(typed, expression_slot, numerator, fractional)
+                {
+                    let (span_start, span_end) = expression_span_bounds(syntax, expression);
+                    prepared.record_detailed_refusal(
+                        PrepareRefusal {
+                            kind,
+                            span_start,
+                            span_end,
+                            related_symbol_id: owner_symbol_id,
+                            specialization: None,
+                        },
+                        detail,
+                    );
+                    return None;
+                }
+                if denominator != 1 {
+                    return None;
+                }
                 if let Ok(unsigned_value) = u64::try_from(numerator) {
                     Some(PreparedConstValue::Uint(unsigned_value))
                 } else if let Ok(signed_value) = i64::try_from(numerator) {

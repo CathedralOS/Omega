@@ -1304,7 +1304,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .expression_slot(handle)
                 .and_then(|slot| self.context.typed.coercion_for_expression(slot))
                 .is_some_and(|entry| {
-                    entry.kind == typed_trees::side_table::CoercionKind::UntypedFloatMaterialize
+                    matches!(
+                        entry.kind,
+                        typed_trees::side_table::CoercionKind::UntypedFloatMaterialize
+                            | typed_trees::side_table::CoercionKind::UntypedIntMaterialize
+                    )
                 }),
             ExpressionNode::Call(_) => matches!(
                 self.context
