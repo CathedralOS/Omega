@@ -104,6 +104,7 @@ pub struct SelectedInvariantScratch {
     declared_vregs: StampSet,
     defined_vregs: StampSet,
     referenced_vregs: StampSet,
+    deferred_reads: Vec<u32>,
 }
 
 impl SelectedInvariantScratch {
@@ -119,6 +120,7 @@ impl SelectedInvariantScratch {
         self.declared_vregs.clear();
         self.defined_vregs.clear();
         self.referenced_vregs.clear();
+        self.deferred_reads.clear();
     }
 }
 
@@ -288,8 +290,19 @@ pub fn verify_selected_function_invariants_with_scratch(
             }
         };
 
+    let is_declared = |reg: VirtualRegisterId, scratch: &SelectedInvariantScratch| -> bool {
+        if dense {
+            (reg.0 as usize) < vreg_count
+        } else {
+            scratch.declared_vregs.contains(reg.0)
+        }
+    };
+    let mut any_undeclared = false;
+
     // Pass 1: check all frame/local slots via exhaustive `slot_ref()`, record
-    // live instruction IDs, and mark all vreg definitions and references.
+    // live instruction IDs, mark all vreg definitions and references, and track
+    // whether any vreg is undeclared or read before its definition so valid
+    // functions can skip the cold Pass 3 walk completely.
     for block in &function.blocks {
         let term = terminator_instruction(&block.terminator);
         for inst in block.instructions.iter().chain(std::iter::once(term)) {
@@ -342,9 +355,16 @@ pub fn verify_selected_function_invariants_with_scratch(
                 }
             }
             for op in &inst.operands {
-                scratch.referenced_vregs.insert(op.virtual_register.0);
+                let reg = op.virtual_register;
+                scratch.referenced_vregs.insert(reg.0);
+                if !is_declared(reg, scratch) {
+                    any_undeclared = true;
+                }
                 if op.access.writes() {
-                    scratch.defined_vregs.insert(op.virtual_register.0);
+                    scratch.defined_vregs.insert(reg.0);
+                }
+                if op.access.reads() && !scratch.defined_vregs.contains(reg.0) {
+                    scratch.deferred_reads.push(reg.0);
                 }
             }
         }
@@ -358,7 +378,13 @@ pub fn verify_selected_function_invariants_with_scratch(
                 {
                     scratch.referenced_vregs.insert(argument.0);
                     scratch.referenced_vregs.insert(parameter.0);
+                    if !is_declared(argument, scratch) || !is_declared(parameter, scratch) {
+                        any_undeclared = true;
+                    }
                     scratch.defined_vregs.insert(parameter.0);
+                    if !scratch.defined_vregs.contains(argument.0) {
+                        scratch.deferred_reads.push(argument.0);
+                    }
                 }
             }
             for sb in &succ.structural_bindings {
@@ -392,6 +418,12 @@ pub fn verify_selected_function_invariants_with_scratch(
                             }
                             SelectedAddressBase::Register(reg) => {
                                 scratch.referenced_vregs.insert(reg.0);
+                                if !is_declared(reg, scratch) {
+                                    any_undeclared = true;
+                                }
+                                if !scratch.defined_vregs.contains(reg.0) {
+                                    scratch.deferred_reads.push(reg.0);
+                                }
                             }
                         }
                     }
@@ -401,6 +433,12 @@ pub fn verify_selected_function_invariants_with_scratch(
                         ..
                     } => {
                         scratch.referenced_vregs.insert(argument.0);
+                        if !is_declared(argument, scratch) {
+                            any_undeclared = true;
+                        }
+                        if !scratch.defined_vregs.contains(argument.0) {
+                            scratch.deferred_reads.push(argument.0);
+                        }
                         if !has_local_slot(destination, scratch) {
                             return Err(
                                 SelectedFunctionInvariantError::UnmappedSuccessorLocalSlot {
@@ -429,6 +467,12 @@ pub fn verify_selected_function_invariants_with_scratch(
                     }
                     SelectedCaseDispatchSource::Borrowed { pointer, .. } => {
                         scratch.referenced_vregs.insert(pointer.0);
+                        if !is_declared(pointer, scratch) {
+                            any_undeclared = true;
+                        }
+                        if !scratch.defined_vregs.contains(pointer.0) {
+                            scratch.deferred_reads.push(pointer.0);
+                        }
                     }
                 }
                 for payload in &case.payloads {
@@ -439,10 +483,19 @@ pub fn verify_selected_function_invariants_with_scratch(
                         } => {
                             scratch.referenced_vregs.insert(argument.0);
                             scratch.referenced_vregs.insert(parameter.0);
+                            if !is_declared(argument, scratch) || !is_declared(parameter, scratch) {
+                                any_undeclared = true;
+                            }
                             scratch.defined_vregs.insert(parameter.0);
+                            if !scratch.defined_vregs.contains(argument.0) {
+                                scratch.deferred_reads.push(argument.0);
+                            }
                         }
                         SelectedCasePayloadTransport::Unmaterialized { parameter } => {
                             scratch.referenced_vregs.insert(parameter.0);
+                            if !is_declared(parameter, scratch) {
+                                any_undeclared = true;
+                            }
                             scratch.defined_vregs.insert(parameter.0);
                         }
                         SelectedCasePayloadTransport::Unused => {}
@@ -494,6 +547,26 @@ pub fn verify_selected_function_invariants_with_scratch(
         }
     }
 
+    if !any_undeclared
+        && scratch
+            .deferred_reads
+            .iter()
+            .all(|&reg| scratch.defined_vregs.contains(reg))
+    {
+        return Ok(());
+    }
+
+    find_vreg_invariant_error(function, scratch, dense, vreg_count)
+}
+
+#[cold]
+fn find_vreg_invariant_error(
+    function: &SelectedFunction,
+    scratch: &SelectedInvariantScratch,
+    dense: bool,
+    vreg_count: usize,
+) -> Result<(), SelectedFunctionInvariantError> {
+    let machine = function.machine;
     let is_declared = |reg: VirtualRegisterId| -> bool {
         if dense {
             (reg.0 as usize) < vreg_count
@@ -503,8 +576,8 @@ pub fn verify_selected_function_invariants_with_scratch(
     };
     let is_defined = |reg: VirtualRegisterId| -> bool { scratch.defined_vregs.contains(reg.0) };
 
-    // Pass 3: verify every instruction operand and successor edge register is
-    // declared, and every use is backed by a valid definition.
+    // Cold Pass 3: locate the first undeclared or undefined virtual register
+    // with exact instruction/block attribution.
     for block in &function.blocks {
         let term = terminator_instruction(&block.terminator);
         for inst in block.instructions.iter().chain(std::iter::once(term)) {
@@ -1002,5 +1075,90 @@ mod tests {
             byte_offset: 0,
         };
         assert!(!function.is_entry_register(&wrong_place));
+    }
+
+    #[test]
+    fn deferred_reads_and_error_precedence_match_full_pass3() {
+        let mut scratch = SelectedInvariantScratch::new();
+
+        // Block 0 reads v0 (ReturnScalar) before Block 1 defines v0 (Load64Frame),
+        // exercising `deferred_reads` resolution without falling into Pass 3.
+        let mut reordered = minimal_function();
+        let def_inst = reordered.blocks[0].instructions.remove(0);
+        let second_block = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).expect("nonzero block")),
+            instructions: vec![def_inst],
+            terminator: reordered.blocks[0].terminator.clone(),
+        };
+        reordered.blocks.push(second_block);
+        assert_eq!(
+            verify_selected_function_invariants_with_scratch(&reordered, &mut scratch),
+            Ok(())
+        );
+        assert!(!scratch.deferred_reads.is_empty());
+
+        // Reusing the same scratch on a normal forward-SSA function resets
+        // `deferred_reads` cleanly.
+        let valid = minimal_function();
+        assert_eq!(
+            verify_selected_function_invariants_with_scratch(&valid, &mut scratch),
+            Ok(())
+        );
+        assert!(scratch.deferred_reads.is_empty());
+
+        // Negative twin 1: drop the later def -> cold Pass 3 reports exact undefined use.
+        let mut undefined = reordered.clone();
+        undefined.blocks[1].instructions.clear();
+        let contracts = Arc::make_mut(&mut undefined.contracts);
+        // Use a live non-entry origin (`AbiTransport` without `entry_fixed_view`) so
+        // Pass 2 succeeds and Pass 3 reports the undefined read on instruction 1.
+        contracts.virtual_registers[0].origin = VirtualRegisterOrigin::AbiTransport {
+            instruction: SelectedInstructionId(1),
+            place: semantic_vocabulary::PlaceId::new(1).expect("nonzero place"),
+            byte_offset: 0,
+        };
+        assert_eq!(
+            verify_selected_function_invariants_with_scratch(&undefined, &mut scratch),
+            Err(
+                SelectedFunctionInvariantError::UndefinedVirtualRegisterUse {
+                    machine: test_machine(),
+                    instruction: SelectedInstructionId(1),
+                    register: VirtualRegisterId(0),
+                }
+            )
+        );
+
+        // Negative twin 2: both a Pass 2 dangling origin AND a Pass 3 undeclared vreg
+        // exist -> Pass 2 error still takes precedence over Pass 3.
+        let mut both_errors = minimal_function();
+        {
+            let contracts = Arc::make_mut(&mut both_errors.contracts);
+            contracts.virtual_registers[0].origin = VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(99),
+                source_value: ValueId::new(1).expect("nonzero value"),
+            };
+        }
+        both_errors.blocks[0].instructions[0]
+            .operands
+            .push(SelectedOperand {
+                operand: 1,
+                virtual_register: VirtualRegisterId(77),
+                access: RegisterOperandAccess::Use,
+                class: RegisterClassId(0),
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            });
+        assert_eq!(
+            verify_selected_function_invariants_with_scratch(&both_errors, &mut scratch),
+            Err(
+                SelectedFunctionInvariantError::DanglingVirtualRegisterOrigin {
+                    machine: test_machine(),
+                    register: VirtualRegisterId(0),
+                    origin_instruction: SelectedInstructionId(99),
+                }
+            )
+        );
     }
 }
