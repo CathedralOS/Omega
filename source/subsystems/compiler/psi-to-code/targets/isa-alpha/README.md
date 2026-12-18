@@ -55,8 +55,9 @@ adds the length when stamping a seed.
 
 The hosted source path handles standalone files with a zero-argument unit
 `main`, and `encoding.omg` also provides relocatable package emission
-(`encode_package`, `encode_with_imports`, `encode_entry_stub`) for linking
-multi-package Alpha tapes with cross-package direct calls. This backend accepts
+(`encode_package`, `encode_package_relocatable`, `patch_package_calls`,
+`encode_with_imports`, `encode_entry_stub`) for linking multi-package or
+batched Alpha tapes with forward and mutually-recursive cross-package calls. This backend accepts
 verified scalar and aggregate blocks, local frame-slot addressing
 (`SEL_OP_FRAME_ADDRESS`), indirect aggregate returns (`SEL_OP_RESULT_POINTER`
 and caller-owned `result_storage_bytes` buffers via `R0`), direct two-word

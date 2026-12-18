@@ -8201,6 +8201,345 @@ public machine test_alpha_package_builds_and_linking()
 }
 
 // Compile the group once. Each case still starts with fresh local storage.
+public machine test_alpha_relocatable_forward_call_patching()
+    crashes? Trap
+{
+    // Package A (placed at offset 31, emitted BEFORE Package B):
+    //   fn 1 (main): calls forward fn 20(5) in Package B, exits with result (expected 24)
+    //   fn 10 (even_step, param x): if x == 0 -> return 0; else return x + forward fn 20(x - 1)
+    // Package B (placed right after Package A):
+    //   fn 20 (odd_step, param x): if x == 0 -> return 0; else return (x * 2) + backward fn 10(x - 1)
+    // Trace: 10 + 4 + 6 + 2 + 2 = 24.
+    mutable pkg_a: |bound|::BoundFramedMachineProgram;
+    pkg_a.admitted = true;
+    pkg_a.target_arch = |bound|::BOUND_ARCH_ALPHA;
+    pkg_a.function_count = 2u64;
+    pkg_a.block_count = 4u64;
+    pkg_a.instruction_count = 8u64;
+    pkg_a.arguments.count = 3u64;
+    pkg_a.functions[0u64] = |bound|::BoundFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 0u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    pkg_a.functions[1u64] = |bound|::BoundFunctionEntry {
+        machine_id: 10u64,
+        entry_block_id: 2u64,
+        parameter_count: 1u64,
+        frame_size_bytes: 16u64,
+        callee_saved_mask: 1u32 << 24u32,
+        callee_saved_count: 1u64,
+        has_calls: true,
+        blocks_start: 1u64,
+        blocks_len: 3u64,
+        ..
+    };
+    pkg_a.blocks[0u64] = |bound|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 3u64
+    };
+    pkg_a.blocks[1u64] = |bound|::BoundBlockEntry {
+        block_id: 2u64,
+        instructions_start: 3u64,
+        instructions_len: 1u64
+    };
+    pkg_a.blocks[2u64] = |bound|::BoundBlockEntry {
+        block_id: 3u64,
+        instructions_start: 4u64,
+        instructions_len: 1u64
+    };
+    pkg_a.blocks[3u64] = |bound|::BoundBlockEntry {
+        block_id: 4u64,
+        instructions_start: 5u64,
+        instructions_len: 3u64
+    };
+
+    pkg_a.instructions[0u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 16u8,
+        immediate_value: 5u64,
+        ..
+    };
+    pkg_a.arguments.rows[0u64] = |bound|::CallArgument { preg: 16u8, spill_slot: 0u16, .. };
+    pkg_a.instructions[1u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        destination_preg: 17u8,
+        call_target_id: 20u64,
+        call_arg_start: 0u64,
+        call_arg_count: 1u64,
+        ..
+    };
+    pkg_a.arguments.rows[1u64] = |bound|::CallArgument { preg: 17u8, spill_slot: 0u16, .. };
+    pkg_a.instructions[2u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        call_target_id: |encoding|::ALPHA_SERVICE_PROCESS_EXIT,
+        call_arg_start: 1u64,
+        call_arg_count: 1u64,
+        ..
+    };
+    pkg_a.terminators[0u64].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
+
+    pkg_a.instructions[3u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_COPY_I64,
+        destination_preg: 24u8,
+        source_left_preg: 16u8,
+        ..
+    };
+    pkg_a.terminators[1u64] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_COND_BRANCH,
+        condition_preg: 24u8,
+        taken_target_block: 4u64,
+        fallthrough_target_block: 3u64,
+        ..
+    };
+    pkg_a.instructions[4u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 18u8,
+        immediate_value: 0u64,
+        ..
+    };
+    pkg_a.terminators[2u64] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 18u8,
+        ..
+    };
+    pkg_a.instructions[5u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_SUB_RI,
+        destination_preg: 17u8,
+        source_left_preg: 24u8,
+        immediate_value: 1u64,
+        ..
+    };
+    pkg_a.arguments.rows[2u64] = |bound|::CallArgument { preg: 17u8, spill_slot: 0u16, .. };
+    pkg_a.instructions[6u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        destination_preg: 18u8,
+        call_target_id: 20u64,
+        call_arg_start: 2u64,
+        call_arg_count: 1u64,
+        ..
+    };
+    pkg_a.instructions[7u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_ADD_RR,
+        destination_preg: 19u8,
+        source_left_preg: 24u8,
+        source_right_preg: 18u8,
+        ..
+    };
+    pkg_a.terminators[3u64] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 19u8,
+        ..
+    };
+
+    mutable pkg_b: |bound|::BoundFramedMachineProgram;
+    pkg_b.admitted = true;
+    pkg_b.target_arch = |bound|::BOUND_ARCH_ALPHA;
+    pkg_b.function_count = 1u64;
+    pkg_b.block_count = 3u64;
+    pkg_b.instruction_count = 6u64;
+    pkg_b.arguments.count = 1u64;
+    pkg_b.functions[0u64] = |bound|::BoundFunctionEntry {
+        machine_id: 20u64,
+        entry_block_id: 1u64,
+        parameter_count: 1u64,
+        frame_size_bytes: 16u64,
+        callee_saved_mask: 1u32 << 24u32,
+        callee_saved_count: 1u64,
+        has_calls: true,
+        blocks_start: 0u64,
+        blocks_len: 3u64,
+        ..
+    };
+    pkg_b.blocks[0u64] = |bound|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 1u64
+    };
+    pkg_b.blocks[1u64] = |bound|::BoundBlockEntry {
+        block_id: 2u64,
+        instructions_start: 1u64,
+        instructions_len: 1u64
+    };
+    pkg_b.blocks[2u64] = |bound|::BoundBlockEntry {
+        block_id: 3u64,
+        instructions_start: 2u64,
+        instructions_len: 4u64
+    };
+    pkg_b.instructions[0u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_COPY_I64,
+        destination_preg: 24u8,
+        source_left_preg: 16u8,
+        ..
+    };
+    pkg_b.terminators[0u64] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_COND_BRANCH,
+        condition_preg: 24u8,
+        taken_target_block: 3u64,
+        fallthrough_target_block: 2u64,
+        ..
+    };
+    pkg_b.instructions[1u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 18u8,
+        immediate_value: 0u64,
+        ..
+    };
+    pkg_b.terminators[1u64] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 18u8,
+        ..
+    };
+    pkg_b.instructions[2u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_SUB_RI,
+        destination_preg: 17u8,
+        source_left_preg: 24u8,
+        immediate_value: 1u64,
+        ..
+    };
+    pkg_b.arguments.rows[0u64] = |bound|::CallArgument { preg: 17u8, spill_slot: 0u16, .. };
+    pkg_b.instructions[3u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        destination_preg: 18u8,
+        call_target_id: 10u64,
+        call_arg_start: 0u64,
+        call_arg_count: 1u64,
+        ..
+    };
+    pkg_b.instructions[4u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MUL_RI,
+        destination_preg: 19u8,
+        source_left_preg: 24u8,
+        immediate_value: 2u64,
+        ..
+    };
+    pkg_b.instructions[5u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_ADD_RR,
+        destination_preg: 20u8,
+        source_left_preg: 19u8,
+        source_right_preg: 18u8,
+        ..
+    };
+    pkg_b.terminators[2u64] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 20u8,
+        ..
+    };
+
+    mutable linked_tape: [u8; 4096];
+    let empty_imports: [|encoding|::AlphaPackageSymbol; 0] = [];
+    mutable all_syms: [|encoding|::AlphaPackageSymbol; 3];
+    mutable all_patches: [|encoding|::AlphaCallPatch; 4];
+
+    // Negative check: PatchBufferTooSmall when pkg_a has 2 forward calls to fn 20.
+    mutable tiny_patches: [|encoding|::AlphaCallPatch; 1];
+    require_true(|encoding|::encode_package_relocatable(
+        @pkg_a,
+        |tape|::ENTRY_STUB_BYTES,
+        @empty_imports[..],
+        @mutable linked_tape[31..],
+        @mutable all_syms[0..2],
+        @mutable tiny_patches[..]
+    ) in |encoding|::RelocatablePackageOutcome::PatchBufferTooSmall);
+
+    // Emit Package A at offset 31 with 2 deferred forward patches to fn 20.
+    mutable pkg_a_len: u64 = 0u64;
+    mutable pkg_a_patches: u64 = 0u64;
+    match |encoding|::encode_package_relocatable(
+            @pkg_a,
+            |tape|::ENTRY_STUB_BYTES,
+            @empty_imports[..],
+            @mutable linked_tape[31..],
+            @mutable all_syms[0..2],
+            @mutable all_patches[0..4]
+        ) {
+        |encoding|::RelocatablePackageOutcome::Ready { length, symbol_count, patch_count } -> {
+            require_true(symbol_count == 2u64 && patch_count == 2u64);
+            pkg_a_len = length;
+            pkg_a_patches = patch_count;
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    transition pkg_a_len > 0u64 && pkg_a_len <= 4000u64 && pkg_a_patches == 2u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            // Emit Package B right after Package A with no imports (so its backward call to fn 10 is also patched).
+            let pkg_b_base: u64 = |tape|::ENTRY_STUB_BYTES + pkg_a_len;
+            mutable pkg_b_len: u64 = 0u64;
+            mutable pkg_b_patches: u64 = 0u64;
+            match |encoding|::encode_package_relocatable(
+                    @pkg_b,
+                    pkg_b_base,
+                    @empty_imports[..],
+                    @mutable linked_tape[pkg_b_base..],
+                    @mutable all_syms[2..3],
+                    @mutable all_patches[pkg_a_patches..4]
+                ) {
+                |encoding|::RelocatablePackageOutcome::Ready { length, symbol_count, patch_count } -> {
+                    require_true(symbol_count == 1u64 && patch_count == 1u64);
+                    pkg_b_len = length;
+                    pkg_b_patches = patch_count;
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+
+            transition pkg_b_len > 0u64 && pkg_b_len <= 4096u64 - pkg_b_base && pkg_b_patches == 1u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let total_len: u64 = pkg_b_base + pkg_b_len;
+                    let total_patches: u64 = pkg_a_patches + pkg_b_patches;
+
+                    // Negative fail-closed checks on `patch_package_calls`:
+                    require_true(!|encoding|::patch_package_calls(@mutable linked_tape[..total_len], 0u64, @all_patches[..total_patches], @all_syms[..2]));
+                    mutable dup_syms: [|encoding|::AlphaPackageSymbol; 3] = all_syms;
+                    dup_syms[2u64].machine_id = 10u64;
+                    require_true(!|encoding|::patch_package_calls(@mutable linked_tape[..total_len], 0u64, @all_patches[..total_patches], @dup_syms[..]));
+                    mutable bad_arity_syms: [|encoding|::AlphaPackageSymbol; 3] = all_syms;
+                    bad_arity_syms[2u64].parameter_count = 2u64;
+                    require_true(!|encoding|::patch_package_calls(@mutable linked_tape[..total_len], 0u64, @all_patches[..total_patches], @bad_arity_syms[..]));
+                    mutable bad_sret_syms: [|encoding|::AlphaPackageSymbol; 3] = all_syms;
+                    bad_sret_syms[2u64].indirect_result = true;
+                    require_true(!|encoding|::patch_package_calls(@mutable linked_tape[..total_len], 0u64, @all_patches[..total_patches], @bad_sret_syms[..]));
+                    mutable oob_patch: [|encoding|::AlphaCallPatch; 1];
+                    oob_patch[0u64] = |encoding|::AlphaCallPatch {
+                        patch_offset: total_len - 4u64,
+                        target_machine_id: 20u64,
+                        parameter_count: 1u64,
+                        indirect_result: false
+                    };
+                    require_true(!|encoding|::patch_package_calls(@mutable linked_tape[..total_len], 0u64, @oob_patch[..], @all_syms[..]));
+
+                    // Positive link: patch all 3 cross-package calls, stamp entry stub at offset 0, and run on Alpha VM.
+                    require_true(|encoding|::patch_package_calls(@mutable linked_tape[..total_len], 0u64, @all_patches[..total_patches], @all_syms[..]));
+                    let stub_ok: bool = match |encoding|::encode_entry_stub(all_syms[0u64].address, @mutable linked_tape[0..31]) {
+                        |encoding|::Outcome::Ready { length } -> length == 31u64,
+                        _ -> false
+                    };
+                    require_true(stub_ok);
+
+                    let empty_stdin: [u8; 0] = [];
+                    let run: AlphaFullRunOutcome = eval_alpha_full_tape(@linked_tape[..], total_len, @empty_stdin[..]);
+                    require_true(run.halted && !run.trapped && run.exit_code == 24u64 && run.stdout_len == 0u64);
+                }
+            }
+        }
+    }
+}
+
 public machine test_alpha_frame_cases()
     satisfies AlphaFrameTests::run
     crashes? Trap
@@ -8243,4 +8582,5 @@ public machine test_alpha_frame_cases()
     test_alpha_aggregates_frame_sret_and_two_word_returns();
     test_alpha_runtime_services_and_rejections();
     test_alpha_package_builds_and_linking();
+    test_alpha_relocatable_forward_call_patching();
 }
