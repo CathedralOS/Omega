@@ -25,6 +25,7 @@ use lowering/lower_activation.omg as lact;
 use lowering/lower_storage_and_scalar.omg as lss;
 use lowering/memory_layout.omg as mlay;
 use lowering/ops_atomic_and_bswap.omg as oab;
+use lowering/ops_boundary_and_records.omg as obr;
 use lowering/ops_float_and_workers.omg as ofw;
 use lowering/ops_views_and_refs.omg as ovr;
 use lowering/peephole.omg as peep;
@@ -1028,4 +1029,106 @@ public machine wasm_emit_entry_wrapper_body(
     ensures result.count <= out_ops.length
 {
     |ew|::emit_entry_wrapper_body(out_ops, start_cursor, spec, param_val_types, slots)
+}
+
+public machine wasm_lookup_installed_call(
+    entries: @[|obr|::InstalledCallEntry],
+    caller_machine_id: u64,
+    invocation_site_id: u64,
+    boundary_id: u64
+) -> |obr|::InstalledCallLookup {
+    |obr|::lookup_installed_call(entries, caller_machine_id, invocation_site_id, boundary_id)
+}
+
+public machine wasm_emit_boundary_memory_grow(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    spec: |obr|::MemoryGrowBoundarySpec
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |obr|::emit_boundary_memory_grow(out_ops, start_cursor, spec)
+}
+
+public machine wasm_emit_boundary_atomic_builtin(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    spec: |obr|::AtomicBuiltinBoundarySpec
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |obr|::emit_boundary_atomic_builtin(out_ops, start_cursor, spec)
+}
+
+public machine wasm_emit_boundary_direct_call_epilogue(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    func_idx: u32,
+    has_scalar_result: bool,
+    dst_local: u32,
+    callee_result_count: u64
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |obr|::emit_boundary_direct_call_epilogue(out_ops, start_cursor, func_idx, has_scalar_result, dst_local, callee_result_count)
+}
+
+public machine wasm_emit_record_field_inits(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    dst_ptr_local: u32,
+    is_memory64: bool,
+    fields: @[|obr|::RecordFieldInitSpec]
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |obr|::emit_record_field_inits(out_ops, start_cursor, dst_ptr_local, is_memory64, fields)
+}
+
+public machine wasm_emit_resolve_sa_ptr(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    offset: u64,
+    ptr_local: u32,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |obr|::emit_resolve_sa_ptr(out_ops, start_cursor, offset, ptr_local, is_memory64)
+}
+
+public machine wasm_emit_resolve_borrowed_target_ptr(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    offset: u64,
+    is_reference: bool,
+    ref_addr_offset: u64,
+    ptr_local: u32,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length && offset <= 0xFFFFFFFFFFFFFF00u64 && ref_addr_offset <= 255u64
+    ensures result.count <= out_ops.length
+{
+    |obr|::emit_resolve_borrowed_target_ptr(out_ops, start_cursor, offset, is_reference, ref_addr_offset, ptr_local, is_memory64)
+}
+
+public machine wasm_emit_resolve_slice_ptr_len(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    offset: u64,
+    pointer_size: u64,
+    desc_local: u32,
+    ptr_local: u32,
+    len_local: u32,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length && offset <= 0xFFFFFFFFFFFFFFEFu64 && pointer_size <= 16u64
+    ensures result.count <= out_ops.length
+{
+    |obr|::emit_resolve_slice_ptr_len(out_ops, start_cursor, offset, pointer_size, desc_local, ptr_local, len_local, is_memory64)
 }
