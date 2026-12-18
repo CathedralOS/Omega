@@ -155,25 +155,37 @@ machine pair_less(
 
 machine interferes_bs_loop(
     pairs: @[InterferencePair],
-    lo: u64,
-    hi: u64,
+    low_index: u64,
+    remaining_span: u64,
     target_lo: u32,
-    target_hi: u32,
-    remaining: u64
+    target_hi: u32
 ) -> bool
-    requires lo <= hi && hi <= pairs.length
-    terminates by remaining
+    requires low_index <= pairs.length && remaining_span <= pairs.length - low_index
+    terminates by remaining_span
 {
-    transition (lo < hi && remaining > 0u64) {
+    transition remaining_span > 0u64 {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let p: InterferencePair = pairs[mid];
-            transition (p.lower == target_lo && p.higher == target_hi) {
-                true -> true,
-                false -> {
-                    transition (pair_less(p.lower, p.higher, target_lo, target_hi)) {
-                        true -> interferes_bs_loop(pairs, mid + 1u64, hi, target_lo, target_hi, remaining - 1u64),
-                        false -> interferes_bs_loop(pairs, lo, mid, target_lo, target_hi, remaining - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < pairs.length - low_index {
+                false -> false,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    let p: InterferencePair = pairs[mid];
+                    transition p.lower == target_lo && p.higher == target_hi {
+                        true -> true,
+                        false -> {
+                            transition pair_less(p.lower, p.higher, target_lo, target_hi) {
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= pairs.length && next_span <= pairs.length - next_low && next_span < remaining_span {
+                                        true -> interferes_bs_loop(pairs, next_low, next_span, target_lo, target_hi),
+                                        false -> false
+                                    }
+                                },
+                                false -> interferes_bs_loop(pairs, low_index, half_span, target_lo, target_hi)
+                            }
+                        }
                     }
                 }
             }
@@ -232,8 +244,8 @@ public machine registers_interfere(
                                 true -> false,
                                 false -> {
                                     transition (left < right) {
-                                        true -> interferes_bs_loop(pairs, 0u64, pair_len, left, right, pair_len),
-                                        false -> interferes_bs_loop(pairs, 0u64, pair_len, right, left, pair_len)
+                                        true -> interferes_bs_loop(pairs, 0u64, pair_len, left, right),
+                                        false -> interferes_bs_loop(pairs, 0u64, pair_len, right, left)
                                     }
                                 }
                             }

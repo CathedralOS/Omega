@@ -87,31 +87,44 @@ machine frag_partition_point(
         true -> 0u64,
         false -> {
             let end_idx: u64 = start + len;
-            go(frags, start, start, end_idx, point, len) - start
+            go(frags, start, start, end_idx, len, point) - start
         }
     }
 
     machine go(
         frags: @[UnitFragment],
         base: u64,
-        lo: u64,
-        hi: u64,
-        point: u32,
-        remaining: u64
+        low_index: u64,
+        upper_bound: u64,
+        remaining_span: u64,
+        point: u32
     ) -> u64
-        requires base <= lo && lo <= hi && hi <= frags.length
-        ensures result >= base && result <= hi
-        terminates by remaining
+        requires base <= low_index && low_index <= upper_bound && upper_bound <= frags.length && remaining_span <= upper_bound - low_index
+        ensures result >= base && result <= upper_bound
+        terminates by remaining_span
     {
-        transition (lo < hi && remaining > 0u64) {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                transition (frags[mid].start <= point) {
-                    true -> go(frags, base, mid + 1u64, hi, point, remaining - 1u64),
-                    false -> go(frags, base, lo, mid, point, remaining - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < upper_bound - low_index {
+                    false -> low_index,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        transition frags[mid].start <= point {
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition base <= next_low && next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                    true -> go(frags, base, next_low, upper_bound, next_span, point),
+                                    false -> low_index
+                                }
+                            },
+                            false -> go(frags, base, low_index, upper_bound, half_span, point)
+                        }
+                    }
                 }
             },
-            false -> lo
+            false -> low_index
         }
     }
 }
@@ -128,31 +141,44 @@ machine action_lower_bound(
         true -> 0u64,
         false -> {
             let end_idx: u64 = start + len;
-            go(actions, start, start, end_idx, point, len) - start
+            go(actions, start, start, end_idx, len, point) - start
         }
     }
 
     machine go(
         actions: @[UnitAction],
         base: u64,
-        lo: u64,
-        hi: u64,
-        point: u32,
-        remaining: u64
+        low_index: u64,
+        upper_bound: u64,
+        remaining_span: u64,
+        point: u32
     ) -> u64
-        requires base <= lo && lo <= hi && hi <= actions.length
-        ensures result >= base && result <= hi
-        terminates by remaining
+        requires base <= low_index && low_index <= upper_bound && upper_bound <= actions.length && remaining_span <= upper_bound - low_index
+        ensures result >= base && result <= upper_bound
+        terminates by remaining_span
     {
-        transition (lo < hi && remaining > 0u64) {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                transition (actions[mid].point < point) {
-                    true -> go(actions, base, mid + 1u64, hi, point, remaining - 1u64),
-                    false -> go(actions, base, lo, mid, point, remaining - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < upper_bound - low_index {
+                    false -> low_index,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        transition actions[mid].point < point {
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition base <= next_low && next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                    true -> go(actions, base, next_low, upper_bound, next_span, point),
+                                    false -> low_index
+                                }
+                            },
+                            false -> go(actions, base, low_index, upper_bound, half_span, point)
+                        }
+                    }
                 }
             },
-            false -> lo
+            false -> low_index
         }
     }
 }
@@ -282,29 +308,41 @@ machine find_arch_unit_row(
 ) -> u64 {
     transition (arch_len == 0u64 || arch_len > arch_units.length) {
         true -> arch_units.length,
-        false -> go(arch_units, 0u64, arch_len, unit, arch_len)
+        false -> go(arch_units, 0u64, arch_len, unit)
     }
 
     machine go(
         arch_units: @[ArchUnitRow],
-        lo: u64,
-        hi: u64,
-        unit: u16,
-        remaining: u64
+        low_index: u64,
+        remaining_span: u64,
+        unit: u16
     ) -> u64
-        requires lo <= hi && hi <= arch_units.length
-        terminates by remaining
+        requires low_index <= arch_units.length && remaining_span <= arch_units.length - low_index
+        terminates by remaining_span
     {
-        transition (lo < hi && remaining > 0u64) {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let cur: u16 = arch_units[mid].unit;
-                transition (cur == unit) {
-                    true -> mid,
-                    false -> {
-                        transition (cur < unit) {
-                            true -> go(arch_units, mid + 1u64, hi, unit, remaining - 1u64),
-                            false -> go(arch_units, lo, mid, unit, remaining - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < arch_units.length - low_index {
+                    false -> arch_units.length,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        let cur: u16 = arch_units[mid].unit;
+                        transition cur == unit {
+                            true -> mid,
+                            false -> {
+                                transition cur < unit {
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= arch_units.length && next_span <= arch_units.length - next_low && next_span < remaining_span {
+                                            true -> go(arch_units, next_low, next_span, unit),
+                                            false -> arch_units.length
+                                        }
+                                    },
+                                    false -> go(arch_units, low_index, half_span, unit)
+                                }
+                            }
                         }
                     }
                 }
