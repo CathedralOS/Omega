@@ -108,13 +108,33 @@ pub fn bound_program_entry_shapes_from_side_tables(
                     name: parameter.name.as_str(syntax).to_owned(),
                 });
             }
+            let arrival_description = if slot.visible_parameters.is_empty() {
+                "hosted `ProgramEntry` exposes no arrival parameters"
+            } else {
+                "the installed entry supplies its declared arrival parameters"
+            };
+            // Count authored formals before erasure. The host cannot supply a
+            // proof argument any more than it can supply an extra runtime value.
+            if visible_parameters.is_empty()
+                && let Some(&item) = syntax.root_item_handles().iter().find(|&&item| {
+                    resolved.item_symbol(dense_index, item) == Some(binding.implementation_symbol)
+                })
+                && let Item::Machine(machine) = syntax.root_item(item)
+                && let Some(&entry) = syntax.items.state_handles(machine.states).first()
+            {
+                let parameters = syntax.items.state(entry).parameters;
+                if !parameters.is_empty() {
+                    return Err(Diagnostic::error(format!(
+                        "{arrival_description}, but `{}` declares {} visible parameters",
+                        machine.name.as_str(syntax),
+                        parameters.len()
+                    ))
+                    .with_refusal_kind(DriverRefusalKind::EntryContractInvalid));
+                }
+            }
             Ok(SideTableBoundCallableShape {
                 slot: binding.slot.clone(),
-                arrival_description: if slot.visible_parameters.is_empty() {
-                    "hosted `ProgramEntry` exposes no arrival parameters"
-                } else {
-                    "the installed entry supplies its declared arrival parameters"
-                },
+                arrival_description,
                 source_span: binding.source_span,
                 implementation_symbol: binding.implementation_symbol,
                 semantic_schema_symbol,
@@ -299,8 +319,7 @@ mod tests {
             role: ProgramStorageEntryRootRole::ProcessArguments,
         }];
 
-        let core_source =
-            "public boundary trait ProgramEntry {\n    machine run() reaches none;\n}\n";
+        let core_source = "public boundary trait ProgramEntry {\n    machine run() reaches none;\n}\nmachine launch(proof [erased]: u64) {}\n";
         let linux_contract_source = "public boundary trait LinuxCliEntry {\n    machine start(argc: i32) reaches none;\n}\n";
         let installed_root = PathBuf::from("toolchain/targets");
         let relative_source = "linux_cli.omg";
@@ -409,6 +428,27 @@ mod tests {
         assert_eq!(shapes[1].visible_parameters.len(), 1);
         assert_eq!(shapes[1].visible_parameters[0].ordinal, 0);
         assert_eq!(shapes[1].visible_parameters[0].name, "argc");
+
+        let mut erased = bindings[0].clone();
+        erased.implementation_symbol = resolved
+            .side_table
+            .item_symbol(&resolved.dense_index, resolved.ast.root_item_handles()[1])
+            .unwrap();
+        let errors = bound_program_entry_shapes_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &sources,
+            &[erased],
+            &targets,
+        )
+        .unwrap_err();
+        assert!(
+            errors[0]
+                .message
+                .contains("`launch` declares 1 visible parameters"),
+            "{errors:?}"
+        );
 
         let bad_binding = vec![SideTableRootBinding {
             slot: "unknown::ProgramEntry".to_owned(),

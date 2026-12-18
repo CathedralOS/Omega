@@ -4853,7 +4853,7 @@ fn close_specializations(
                 if let Some(callee_template) = direct_or_conformance_template {
                     let callee_machine = index.machine_syntax(syntax, callee_template);
                     if let Some(callee_machine) = callee_machine
-                        && let Some(refusal_kind) = validate_call_static_binder_contracts(
+                        && let Some((refusal_kind, detail)) = validate_call_static_binder_contracts(
                             ResolvedTraits {
                                 syntax,
                                 dense_index,
@@ -4865,8 +4865,9 @@ fn close_specializations(
                             callee_symbol_id,
                             explicit_static_args,
                         )
+                        .map(|kind| (kind, None))
                         .or_else(|| {
-                            validate_applied_conformance_const_arguments(
+                            let detail = validate_applied_conformance_const_arguments(
                                 inputs.with_index(index),
                                 prepared,
                                 callee_machine,
@@ -4874,17 +4875,23 @@ fn close_specializations(
                                 &call_type_args,
                                 &spec_const_env,
                                 spec_header.declaration_symbol_id,
-                            )
+                            )?;
+                            Some((PrepareRefusalKind::ConformanceMismatch, Some(detail)))
                         })
                     {
                         let (span_start, span_end) = expression_span_bounds(syntax, expression);
-                        prepared.record_refusal(PrepareRefusal {
+                        let refusal = PrepareRefusal {
                             kind: refusal_kind,
                             span_start,
                             span_end,
                             related_symbol_id: callee_symbol_id,
                             specialization: Some(caller_spec),
-                        });
+                        };
+                        if let Some(detail) = detail {
+                            prepared.record_detailed_refusal(refusal, detail);
+                        } else {
+                            prepared.record_refusal(refusal);
+                        }
                         continue;
                     }
                     if callee_machine.is_some() {
@@ -5270,7 +5277,7 @@ fn validate_applied_conformance_const_arguments(
     call_type_args: &[u32],
     spec_const_env: &[(SymbolId, ConstValueId)],
     owner_symbol_id: u32,
-) -> Option<PrepareRefusalKind> {
+) -> Option<String> {
     let syntax = inputs.syntax;
     let callee_type_params = syntax.items.type_parameters(callee_machine.type_parameters);
     for (param_index, callee_param) in callee_type_params.iter().enumerate() {
@@ -5395,7 +5402,10 @@ fn validate_applied_conformance_const_arguments(
             if let (Some(req_id), Some(sup_id)) = (required_const_id, supplied_const_id)
                 && !prepared.const_values_equal(req_id, sup_id)
             {
-                return Some(PrepareRefusalKind::ConformanceMismatch);
+                return Some(format!(
+                    "cannot bind `{}` to conformance `{conformance_name}`: expected a complete `{required_trait_name}` implementation with the instantiated trait arguments",
+                    callee_param.name.as_str(syntax)
+                ));
             }
         }
     }

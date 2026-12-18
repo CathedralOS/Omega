@@ -43,6 +43,32 @@ pub struct SideTableCallSite {
     pub span: source_text::SourceSpan,
 }
 
+pub(super) fn constant_boolean_arm(
+    syntax: &syntax_trees::SyntaxTrees,
+    arms: &[syntax_trees::statement::DispatchArm],
+    value: bool,
+) -> Option<usize> {
+    for (index, arm) in arms.iter().enumerate() {
+        if arm.patterns.len() > 1 || !matches!(arm.guard, TransitionGuardNode::Always) {
+            return None;
+        }
+        match arm.patterns.first().map(|pattern| pattern.pattern) {
+            None | Some(MatchPattern::Wildcard) => return Some(index),
+            Some(MatchPattern::Value(handle)) => {
+                let ExpressionNode::Boolean(expected) = syntax.expressions.expression(handle)
+                else {
+                    return None;
+                };
+                if *expected == value {
+                    return Some(index);
+                }
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 /// Telemetry from Stage 05's reset-and-reuse per-machine body lowering scratch buffers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SideTableScratchStats {
@@ -3209,7 +3235,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let selected_arm = if !self.spec_type_args.is_empty()
                         && let ExpressionKind::Boolean(value) = subject_expr.kind
                     {
-                        self.constant_boolean_arm(&dispatch.arms, value)
+                        constant_boolean_arm(self.context.syntax, &dispatch.arms, value)
                     } else {
                         None
                     };
@@ -3512,33 +3538,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             StatementNode::AssemblyFact(_) => Ok(()),
         }
-    }
-
-    fn constant_boolean_arm(
-        &self,
-        arms: &[syntax_trees::statement::DispatchArm],
-        value: bool,
-    ) -> Option<usize> {
-        for (index, arm) in arms.iter().enumerate() {
-            if arm.patterns.len() > 1 || !matches!(arm.guard, TransitionGuardNode::Always) {
-                return None;
-            }
-            match arm.patterns.first().map(|pattern| pattern.pattern) {
-                None | Some(MatchPattern::Wildcard) => return Some(index),
-                Some(MatchPattern::Value(handle)) => {
-                    let ExpressionNode::Boolean(expected) =
-                        self.context.syntax.expressions.expression(handle)
-                    else {
-                        return None;
-                    };
-                    if *expected == value {
-                        return Some(index);
-                    }
-                }
-                _ => return None,
-            }
-        }
-        None
     }
 
     fn lower_transition_target(
@@ -5351,8 +5350,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .expressions
                                 .identifier_path_members(cast.semantic_domain)
                                 .last()
-                                .map(|ident| ident.as_str(self.context.syntax).to_owned())
+                                .map(|ident| ident.as_str(self.context.syntax))
                                 .unwrap_or_default();
+                            let domain_name = operand
+                                .result
+                                .and_then(|carrier| {
+                                    super::access::carrier_domain(
+                                        self.context,
+                                        carrier,
+                                        domain_name,
+                                    )
+                                })
+                                .or_else(|| self.context.domain_definition_by_name(domain_name))
+                                .map_or(domain_name, |definition| {
+                                    definition.name.as_str(self.context.syntax)
+                                });
                             let effective = if let Some(application) =
                                 self.cast_application(&cast, scalar_type)
                             {

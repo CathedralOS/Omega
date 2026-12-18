@@ -116,7 +116,11 @@ pub(crate) fn settle_stage04_side_table_constants(
         let diagnostics = prepared
             .refusals()
             .iter()
-            .map(|refusal| {
+            .enumerate()
+            .map(|(index, refusal)| {
+                if let Some(detail) = prepared.refusal_detail(index) {
+                    return Diagnostic::error(detail.to_owned());
+                }
                 Diagnostic::error(format!(
                     "side-table preparation refused ({:?})",
                     refusal.kind
