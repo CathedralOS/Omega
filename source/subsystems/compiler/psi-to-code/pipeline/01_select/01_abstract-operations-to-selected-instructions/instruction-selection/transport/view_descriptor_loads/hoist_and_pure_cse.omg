@@ -699,40 +699,36 @@ machine insertion_sort_u32_loop(
 
 machine sift_down_max_heap_u32(
     values: @mutable [u32],
-    heap_len: u64,
-    root: u64,
-    fuel: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= values.length
-    requires root < heap_len
-    terminates by fuel
+    requires heap_size <= values.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel > 0u64 && root <= 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let doubled: u64 = root + root;
-            let left: u64 = doubled + 1u64;
-            transition left < heap_len {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match values[right_child] > values[left_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let largest: u64 = match right < heap_len {
-                        true ->
-                            match values[right] > values[left] {
-                                true -> right,
-                                false -> left
-                            },
-                        false -> left
-                    };
-                    transition values[largest] > values[root] {
-                        false -> {},
-                        true -> {
-                            let tmp: u32 = values[root];
-                            values[root] = values[largest];
-                            values[largest] = tmp;
-                            sift_down_max_heap_u32(values, heap_len, largest, fuel - 1u64)
-                        }
-                    }
+                    let saved_value: u32 = values[root_index];
+                    values[root_index] = values[largest_child];
+                    values[largest_child] = saved_value;
+                    sift_down_max_heap_u32(values, heap_size, largest_child)
                 }
             }
         }
@@ -751,29 +747,29 @@ machine build_max_heap_u32_loop(
     transition remaining == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = remaining - 1u64;
-            sift_down_max_heap_u32(values, count, root, count);
-            build_max_heap_u32_loop(values, count, remaining - 1u64)
+            let root_index: u64 = remaining - 1u64;
+            sift_down_max_heap_u32(values, count, root_index);
+            build_max_heap_u32_loop(values, count, root_index)
         }
     }
 }
 
 machine drain_max_heap_u32_loop(
     values: @mutable [u32],
-    heap_len: u64
+    heap_size: u64
 )
-    requires heap_len <= values.length
-    terminates by heap_len
+    requires heap_size <= values.length
+    terminates by heap_size
 {
-    transition (heap_len > 1u64) {
+    transition (heap_size > 1u64) {
         false -> {},
         true -> {
-            let last: u64 = heap_len - 1u64;
-            let top: u32 = values[0u64];
-            values[0u64] = values[last];
-            values[last] = top;
-            sift_down_max_heap_u32(values, last, 0u64, last);
-            drain_max_heap_u32_loop(values, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_value: u32 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            sift_down_max_heap_u32(values, last_index, 0u64);
+            drain_max_heap_u32_loop(values, last_index)
         }
     }
 }
