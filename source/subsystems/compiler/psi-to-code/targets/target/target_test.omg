@@ -72,12 +72,15 @@ public machine test_target_profile_and_app_id(
 
     // Hosted intrinsic bundle resolution and BUNDLE_ALL round-trip.
     require_true(|tp|::hosted_intrinsic_bundle_from_target_name("linux_arm64") == |tp|::BUNDLE_LINUX_ARM64);
+    require_true(|tp|::hosted_intrinsic_bundle_from_target_name("linux_riscv64") == |tp|::BUNDLE_LINUX_RISCV64);
     require_true(|tp|::hosted_intrinsic_bundle_from_target_name("linux_x86_64") == |tp|::BUNDLE_LINUX_X64);
     require_true(|tp|::hosted_intrinsic_bundle_from_target_name("macos_arm64") == |tp|::BUNDLE_MACOS_ARM64);
     require_true(|tp|::hosted_intrinsic_bundle_from_target_name("macos_x86_64") == |tp|::BUNDLE_MACOS_X64);
     require_true(|tp|::hosted_intrinsic_bundle_from_target_name("windows_x86_64") == |tp|::BUNDLE_NONE);
     require_true(|tp|::hosted_intrinsic_bundle_from_native_target(|tp|::target_linux_x64()) == |tp|::BUNDLE_LINUX_X64);
+    require_true(|tp|::hosted_intrinsic_bundle_from_native_target(|tgt_ep|::tgt_linux_riscv64()) == |tp|::BUNDLE_LINUX_RISCV64);
     require_true(|tp|::hosted_intrinsic_bundle_from_native_target(|tp|::target_uefi_x64()) == |tp|::BUNDLE_NONE);
+    require_true(|tp|::hosted_intrinsic_bundle_from_native_target(|tp|::native_target(|tp|::ARCH_RISCV64, |tp|::FMT_ELF, 4u64, 4u64)) == |tp|::BUNDLE_NONE);
     check_all_bundles(0u64);
     require_true(|tp|::hosted_intrinsic_bundle_target_profile(|tp|::BUNDLE_NONE) == |tp|::PROFILE_NONE);
     require_true(|tp|::bytes_eq(|tp|::hosted_intrinsic_bundle_target_name(|tp|::BUNDLE_NONE), ""));
@@ -85,13 +88,41 @@ public machine test_target_profile_and_app_id(
     // Root-slot owner name, address representation admission, layout target facts, and hosted targets.
     require_true(|tp|::bytes_eq(|tp|::profile_root_slot_owner_name(|tp|::PROFILE_LINUX_X64), "linux_x86_64"));
     require_true(|tp|::profile_from_root_slot_owner("linux_x86_64") == |tp|::PROFILE_LINUX_X64);
+    require_true(|tp|::profile_from_root_slot_owner("linux_riscv64") == |tp|::PROFILE_LINUX_RISCV64);
     require_true(|tp|::profile_from_root_slot_owner("unknown_target") == |tp|::PROFILE_NONE);
     require_true(|tp|::profile_admit_address_representation(|tp|::PROFILE_LINUX_X64));
+    require_true(|tp|::profile_admit_address_representation(|tp|::PROFILE_LINUX_RISCV64));
     require_true(|tp|::profile_admit_address_representation(|tp|::PROFILE_WASM32_WASI));
     require_true(|tp|::profile_admit_address_representation(|tp|::PROFILE_CROSS_PLATFORM_CLI));
     require_true(!|tp|::profile_admit_address_representation(0u8));
-    require_true(!|tp|::profile_admit_address_representation(16u8));
+    require_true(!|tp|::profile_admit_address_representation(17u8));
     require_true(!|tp|::profile_admit_address_representation(255u8));
+    require_true(|tp|::profile_platform_family(|tp|::PROFILE_ALPHA_BOOTSTRAP) == |tp|::FAMILY_ALPHA);
+    require_true(|tp|::profile_platform_family(|tp|::PROFILE_LINUX_RISCV64) == |tp|::FAMILY_LINUX);
+
+    // Explicit Linux RISC-V 64 LP64D target parity.
+    let rv_layout: |tp|::TargetLayoutFacts = |tp|::profile_layout_target_facts(|tp|::PROFILE_LINUX_RISCV64);
+    require_true(rv_layout.valid && rv_layout.pointer_size == 8u64 && rv_layout.pointer_alignment == 8u64 && rv_layout.little_endian);
+    let rv_target: |tp|::NativeTarget = |tp|::profile_native_target(|tp|::PROFILE_LINUX_RISCV64, |tp|::target_linux_x64());
+    require_true(|tp|::native_target_eq(rv_target, |tp|::target_linux_riscv64()));
+    require_true(|tp|::bytes_eq(|tp|::profile_identity(|tp|::PROFILE_LINUX_RISCV64), "omega.target-profile.v1:linux_riscv64"));
+    let rv_gran: |tp|::OptU64 = |tp|::stack_commit_granule_bytes(rv_target);
+    require_true(rv_gran.some && rv_gran.value == 4096u64);
+    let rv_res: |tp|::OptU32 = |tp|::call_entry_stack_residue_bytes(rv_target);
+    require_true(rv_res.some && rv_res.value == 0u32);
+    require_true(!|tp|::stack_commit_granule_bytes(|tp|::native_target(|tp|::ARCH_RISCV64, |tp|::FMT_MACHO, 8u64, 8u64)).some);
+    require_true(!|tp|::call_entry_stack_residue_bytes(|tp|::native_target(|tp|::ARCH_RISCV64, |tp|::FMT_MACHO, 8u64, 8u64)).some);
+    let encoded_rv: |tp|::WireIdentityBytesResult = |tp|::native_target_wire_identity_bytes(rv_target);
+    require_true(encoded_rv.ok && encoded_rv.bytes[0u64] == 6u8 && encoded_rv.bytes[1u64] == 1u8);
+    let decoded_rv: |tp|::WireTargetResult = |tp|::native_target_from_wire_identity_bytes(@encoded_rv.bytes[..]);
+    require_true(decoded_rv.error == |tp|::WIRE_ERR_NONE && |tp|::native_target_eq(decoded_rv.target, rv_target));
+    mutable bad_rv_wire: [u8; 18] = encoded_rv.bytes;
+    bad_rv_wire[1u64] = 2u8;
+    require_true(|tp|::native_target_from_wire_identity_bytes(@bad_rv_wire[..]).error == |tp|::WIRE_ERR_INVALID_RISCV_TARGET);
+    let res_rv_prog: |tp|::ResolvedEntrySlot = |tgt_ep|::tgt_resolve_program_entry_slot("linux_riscv64::ProgramEntry");
+    require_true(res_rv_prog.error == |tp|::SLOT_RESOLVE_OK && res_rv_prog.slot.physical_cc == |tp|::CC_RISCV_LP64D && res_rv_prog.slot.physical_contract_package == |tp|::ENTRY_CONTRACT_PKG_LINUX_RISCV64);
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_physical_arrival_requirement(res_rv_prog.slot), "targets::linux_riscv64::LinuxRiscv64PhysicalEntry::enter"));
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_boundary_schema(res_rv_prog.slot), "targets::linux_riscv64::LinuxRiscv64Application"));
 
     let facts_x64: |tp|::TargetLayoutFacts = |tp|::profile_layout_target_facts(|tp|::PROFILE_LINUX_X64);
     require_true(facts_x64.valid && facts_x64.profile == |tp|::PROFILE_LINUX_X64 && facts_x64.pointer_size == 8u64 && facts_x64.pointer_alignment == 8u64
@@ -108,6 +139,9 @@ public machine test_target_profile_and_app_id(
     require_true(encoded_alpha.ok && encoded_alpha.bytes[0] == 5 && encoded_alpha.bytes[1] == 6);
     let decoded_alpha: |tp|::WireTargetResult = |tp|::native_target_from_wire_identity_bytes(@encoded_alpha.bytes[..]);
     require_true(decoded_alpha.error == |tp|::WIRE_ERR_NONE && |tp|::native_target_eq(decoded_alpha.target, alpha));
+    mutable bad_alpha_wire: [u8; 18] = encoded_alpha.bytes;
+    bad_alpha_wire[1u64] = 1u8;
+    require_true(|tp|::native_target_from_wire_identity_bytes(@bad_alpha_wire[..]).error == |tp|::WIRE_ERR_INVALID_ALPHA_TARGET);
     require_true(!|tp|::profile_layout_target_facts(|tp|::PROFILE_NONE).valid);
 
     let hosted_targets: [|tp|::NativeTarget; 6] = |tp|::native_hosted_targets();
@@ -239,7 +273,7 @@ public machine test_target_profile_and_app_id(
     };
     require_true(|tp|::bytes_eq(|tp|::entry_slot_physical_arrival_requirement(forged_bad_kind), ""));
     check_invalid_entry_slot_owner(0u8);
-    check_invalid_entry_slot_owner(16u8);
+    check_invalid_entry_slot_owner(17u8);
     check_invalid_entry_slot_owner(255u8);
 
     let mac_alt: |tp|::EntrySlotInfo = |tp|::profile_alternate_entry_slot(|tp|::PROFILE_MACOS_ARM64);
@@ -293,11 +327,11 @@ public machine test_target_profile_and_app_id(
     machine check_all_bundles(
         bundle_index: u64
     )
-        requires bundle_index <= 4u64
+        requires bundle_index <= 5u64
         crashes? Trap
-        terminates by 4u64 - bundle_index
+        terminates by 5u64 - bundle_index
     {
-        transition bundle_index < 4u64 {
+        transition bundle_index < 5u64 {
             true -> {
                 let bundle: u8 = |tp|::BUNDLE_ALL[bundle_index];
                 let bundle_name: @[u8] = |tp|::hosted_intrinsic_bundle_target_name(bundle);
@@ -332,11 +366,11 @@ public machine test_target_profile_and_app_id(
     machine check_all_profiles(
         profile_index: u64
     )
-        requires profile_index <= 15u64
+        requires profile_index <= 16u64
         crashes? Trap
-        terminates by 15u64 - profile_index
+        terminates by 16u64 - profile_index
     {
-        transition profile_index < 15u64 {
+        transition profile_index < 16u64 {
             true -> {
                 let p: u8 = |tp|::PROFILE_ALL_ORDER[profile_index];
                 require_true(|tp|::profile_is_valid(p));
@@ -724,11 +758,11 @@ public machine test_target_semantics(
         enc: @mutable |dde|::DomainDigestEncoder,
         profile_index: u64
     )
-        requires profile_index <= 15u64
+        requires profile_index <= 16u64
         crashes? Trap
-        terminates by 15u64 - profile_index
+        terminates by 16u64 - profile_index
     {
-        transition profile_index < 15u64 {
+        transition profile_index < 16u64 {
             true -> {
                 let p: u8 = |tp|::PROFILE_ALL_ORDER[profile_index];
                 let expected: |tp|::OptU32 = |tp|::profile_address_bits(p);

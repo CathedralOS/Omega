@@ -133,6 +133,17 @@ public machine tgt_bytes_eq(
     |tp|::bytes_eq(a, b)
 }
 
+public machine tgt_linux_riscv64(
+) -> |tp|::NativeTarget {
+    |tp|::target_linux_riscv64()
+}
+
+public machine tgt_resolve_program_entry_slot(
+    qualified_slot: @[u8]
+) -> |tp|::ResolvedEntrySlot {
+    |tp|::resolve_program_entry_slot(qualified_slot)
+}
+
 public machine tgt_projection_name(
     projection_id: u8
 ) -> @[u8] {

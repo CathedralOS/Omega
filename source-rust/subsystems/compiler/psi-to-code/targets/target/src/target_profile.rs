@@ -210,10 +210,18 @@ impl HostedIntrinsicBundle {
         }
     }
 
-    pub fn from_native_target(target: NativeTarget) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|bundle| bundle.target_profile().native_realization() == Some(target))
+    pub const fn from_native_target(target: NativeTarget) -> Option<Self> {
+        if target.pointer_size != 8 || target.pointer_alignment != 8 {
+            return None;
+        }
+        match (target.architecture, target.object_format) {
+            (Architecture::Aarch64, ObjectFormat::Elf) => Some(Self::LinuxArm64),
+            (Architecture::X86_64, ObjectFormat::Elf) => Some(Self::LinuxX64),
+            (Architecture::Aarch64, ObjectFormat::MachO) => Some(Self::MacosArm64),
+            (Architecture::X86_64, ObjectFormat::MachO) => Some(Self::MacosX64),
+            (Architecture::Riscv64, ObjectFormat::Elf) => Some(Self::LinuxRiscv64),
+            _ => None,
+        }
     }
 }
 
@@ -925,7 +933,7 @@ pub const LOADER_STACK_HEADROOM_BYTES: u64 = 64 * 1024;
 
 impl NativeTarget {
     /// The six native targets in the hosted release matrix.
-    pub fn hosted_targets() -> [Self; 6] {
+    pub const fn hosted_targets() -> [Self; 6] {
         [
             Self::linux_x64(),
             Self::linux_arm64(),
@@ -1150,7 +1158,7 @@ impl NativeTarget {
         }
     }
 
-    pub fn linux_arm64() -> Self {
+    pub const fn linux_arm64() -> Self {
         Self {
             architecture: Architecture::Aarch64,
             object_format: ObjectFormat::Elf,
@@ -1159,7 +1167,7 @@ impl NativeTarget {
         }
     }
 
-    pub fn linux_riscv64() -> Self {
+    pub const fn linux_riscv64() -> Self {
         Self {
             architecture: Architecture::Riscv64,
             object_format: ObjectFormat::Elf,
@@ -1168,7 +1176,7 @@ impl NativeTarget {
         }
     }
 
-    pub fn linux_x64() -> Self {
+    pub const fn linux_x64() -> Self {
         Self {
             architecture: Architecture::X86_64,
             object_format: ObjectFormat::Elf,
@@ -1177,7 +1185,7 @@ impl NativeTarget {
         }
     }
 
-    pub fn macos_arm64() -> Self {
+    pub const fn macos_arm64() -> Self {
         Self {
             architecture: Architecture::Aarch64,
             object_format: ObjectFormat::MachO,
@@ -1186,7 +1194,7 @@ impl NativeTarget {
         }
     }
 
-    pub fn macos_x64() -> Self {
+    pub const fn macos_x64() -> Self {
         Self {
             architecture: Architecture::X86_64,
             object_format: ObjectFormat::MachO,
@@ -1195,7 +1203,7 @@ impl NativeTarget {
         }
     }
 
-    pub fn windows_x64() -> Self {
+    pub const fn windows_x64() -> Self {
         Self {
             architecture: Architecture::X86_64,
             object_format: ObjectFormat::Coff,
@@ -1206,7 +1214,7 @@ impl NativeTarget {
 
     /// Windows on AArch64 places values like AAPCS64 and reserves x18 for
     /// the thread environment block, as Darwin does.
-    pub fn windows_arm64() -> Self {
+    pub const fn windows_arm64() -> Self {
         Self {
             architecture: Architecture::Aarch64,
             object_format: ObjectFormat::Coff,
@@ -1215,7 +1223,7 @@ impl NativeTarget {
         }
     }
 
-    pub fn uefi_x64() -> Self {
+    pub const fn uefi_x64() -> Self {
         Self {
             architecture: Architecture::X86_64,
             object_format: ObjectFormat::Coff,
@@ -1233,7 +1241,7 @@ impl NativeTarget {
         }
     }
 
-    pub fn wasm32_wasi() -> Self {
+    pub const fn wasm32_wasi() -> Self {
         Self {
             architecture: Architecture::Wasm32,
             object_format: ObjectFormat::WasmModule,
@@ -1242,7 +1250,7 @@ impl NativeTarget {
         }
     }
 
-    pub fn wasm32_freestanding() -> Self {
+    pub const fn wasm32_freestanding() -> Self {
         Self {
             architecture: Architecture::Wasm32,
             object_format: ObjectFormat::WasmModule,
@@ -1251,7 +1259,7 @@ impl NativeTarget {
         }
     }
 
-    pub fn wasm32_wasi_p2() -> Self {
+    pub const fn wasm32_wasi_p2() -> Self {
         Self {
             architecture: Architecture::Wasm32,
             object_format: ObjectFormat::WasmComponent,
@@ -1260,7 +1268,7 @@ impl NativeTarget {
         }
     }
 
-    pub fn wasm64_wasi() -> Self {
+    pub const fn wasm64_wasi() -> Self {
         Self {
             architecture: Architecture::Wasm64,
             object_format: ObjectFormat::WasmModule,
@@ -1269,7 +1277,7 @@ impl NativeTarget {
         }
     }
 
-    pub fn wasm64_freestanding() -> Self {
+    pub const fn wasm64_freestanding() -> Self {
         Self {
             architecture: Architecture::Wasm64,
             object_format: ObjectFormat::WasmModule,
@@ -1322,7 +1330,24 @@ mod tests {
                 TargetProfile::from_canonical_target_name(name).ok(),
                 Some(bundle.target_profile())
             );
+            assert_eq!(
+                HostedIntrinsicBundle::from_native_target(bundle.target_profile().native_target()),
+                Some(bundle)
+            );
         }
+        assert_eq!(
+            HostedIntrinsicBundle::from_native_target(NativeTarget {
+                architecture: Architecture::Riscv64,
+                object_format: ObjectFormat::Elf,
+                pointer_size: 4,
+                pointer_alignment: 4,
+            }),
+            None
+        );
+        assert_eq!(
+            HostedIntrinsicBundle::from_native_target(NativeTarget::windows_x64()),
+            None
+        );
     }
 
     #[test]
@@ -1795,6 +1820,7 @@ mod tests {
         for (target, expected_granule, expected_residue) in [
             (NativeTarget::linux_x64(), 4_096, 8),
             (NativeTarget::linux_arm64(), 4_096, 0),
+            (NativeTarget::linux_riscv64(), 4_096, 0),
             (NativeTarget::macos_arm64(), 16_384, 0),
             (NativeTarget::macos_x64(), 4_096, 8),
             (NativeTarget::windows_x64(), 4_096, 8),
@@ -1843,6 +1869,12 @@ mod tests {
                 object_format: ObjectFormat::Elf,
                 pointer_size: 4,
                 pointer_alignment: 4,
+            },
+            NativeTarget {
+                architecture: Architecture::Riscv64,
+                object_format: ObjectFormat::MachO,
+                pointer_size: 8,
+                pointer_alignment: 8,
             },
         ] {
             assert_eq!(rejected.stack_commit_granule_bytes(), None, "{rejected:?}");

@@ -15,12 +15,13 @@ public const WASM_SHADOW_STACK_RESERVE_BYTES: u64 = 1048576u64; // 0x10_0000
 public const POSIX_LOADER_STACK_LIMIT_BYTES: u64 = 8388608u64; // 8 * 0x10_0000
 public const LOADER_STACK_HEADROOM_BYTES: u64 = 65536u64; // 64 * 1024
 
-// Architecture tags (internal 0..=4, wire 1..=5).
+// Architecture tags (internal 0..=5, wire 1..=6).
 public const ARCH_AARCH64: u8 = 0u8;
 public const ARCH_X86_64: u8 = 1u8;
 public const ARCH_WASM32: u8 = 2u8;
 public const ARCH_WASM64: u8 = 3u8;
 public const ARCH_ALPHA: u8 = 4u8;
+public const ARCH_RISCV64: u8 = 5u8;
 
 // ObjectFormat tags (internal 0..=5, wire 1..=6).
 public const FMT_ELF: u8 = 0u8;
@@ -42,8 +43,9 @@ public const FAMILY_WINDOWS: u8 = 2u8;
 public const FAMILY_UEFI: u8 = 3u8;
 public const FAMILY_WASM: u8 = 4u8;
 public const FAMILY_COMPILER_ABSTRACT: u8 = 5u8;
+public const FAMILY_ALPHA: u8 = 6u8;
 
-// TargetProfile canonical values (equal to `TargetProfile::identity_tag()` 1..=15; 0 = invalid).
+// TargetProfile canonical values (equal to `TargetProfile::identity_tag()` 1..=16; 0 = invalid).
 public const PROFILE_NONE: u8 = 0u8;
 public const PROFILE_LINUX_ARM64: u8 = 1u8;
 public const PROFILE_LINUX_X64: u8 = 2u8;
@@ -60,9 +62,10 @@ public const PROFILE_WASM32_FREESTANDING: u8 = 12u8;
 public const PROFILE_WASM32_WASI_P2: u8 = 13u8;
 public const PROFILE_WASM64_WASI: u8 = 14u8;
 public const PROFILE_WASM64_FREESTANDING: u8 = 15u8;
+public const PROFILE_LINUX_RISCV64: u8 = 16u8;
 
 // Canonical catalog order matching `TargetProfile::ALL`.
-public const PROFILE_ALL_ORDER: [u8; 15] = [
+public const PROFILE_ALL_ORDER: [u8; 16] = [
     1u8,
     2u8,
     3u8,
@@ -77,7 +80,8 @@ public const PROFILE_ALL_ORDER: [u8; 15] = [
     12u8,
     13u8,
     14u8,
-    15u8
+    15u8,
+    16u8
 ];
 
 // HostedIntrinsicBundle tags (0 = none).
@@ -86,7 +90,8 @@ public const BUNDLE_LINUX_ARM64: u8 = 1u8;
 public const BUNDLE_LINUX_X64: u8 = 2u8;
 public const BUNDLE_MACOS_ARM64: u8 = 3u8;
 public const BUNDLE_MACOS_X64: u8 = 4u8;
-public const BUNDLE_ALL: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+public const BUNDLE_LINUX_RISCV64: u8 = 5u8;
+public const BUNDLE_ALL: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
 
 // ProgramEntryCallingConvention tags (0 = none).
 public const CC_NONE: u8 = 0u8;
@@ -96,6 +101,7 @@ public const CC_SYSTEMV_AMD64: u8 = 3u8;
 public const CC_WASM_CORE: u8 = 4u8;
 public const CC_WASM_CANONICAL_ABI: u8 = 5u8;
 public const CC_ALPHA: u8 = 6u8;
+public const CC_RISCV_LP64D: u8 = 7u8;
 
 // ProgramEntrySchema tags.
 public const ENTRY_SCHEMA_HOSTED_APP: u8 = 0u8;
@@ -131,6 +137,7 @@ public const ENTRY_CONTRACT_PKG_WASM32_WASI_P2: u8 = 10u8;
 public const ENTRY_CONTRACT_PKG_WASM64_WASI: u8 = 11u8;
 public const ENTRY_CONTRACT_PKG_WASM64_FREESTANDING: u8 = 12u8;
 public const ENTRY_CONTRACT_PKG_ALPHA_BOOTSTRAP: u8 = 13u8;
+public const ENTRY_CONTRACT_PKG_LINUX_RISCV64: u8 = 14u8;
 
 // ProgramEntrySlots::resolve error codes.
 public const SLOT_RESOLVE_OK: u8 = 0u8;
@@ -144,6 +151,8 @@ public const WIRE_ERR_UNKNOWN_ARCH: u8 = 1u8;
 public const WIRE_ERR_UNKNOWN_FORMAT: u8 = 2u8;
 public const WIRE_ERR_LAYOUT_OVERFLOW: u8 = 3u8;
 public const WIRE_ERR_INVALID_LENGTH: u8 = 4u8;
+public const WIRE_ERR_INVALID_ALPHA_TARGET: u8 = 5u8;
+public const WIRE_ERR_INVALID_RISCV_TARGET: u8 = 6u8;
 
 // HostedApplicationIntent tags.
 public const INTENT_NONE: u8 = 0u8;
@@ -244,7 +253,7 @@ public machine bytes_eq(
 public machine profile_is_valid(
     profile: u8
 ) -> bool {
-    profile >= 1u8 && profile <= 15u8
+    profile >= 1u8 && profile <= 16u8
 }
 
 public machine profile_identity_tag(
@@ -259,11 +268,13 @@ public machine profile_platform_family(
     match profile {
         1u8 -> FAMILY_LINUX,
         2u8 -> FAMILY_LINUX,
+        16u8 -> FAMILY_LINUX,
         3u8 -> FAMILY_MACOS,
         9u8 -> FAMILY_MACOS,
         4u8 -> FAMILY_WINDOWS,
         10u8 -> FAMILY_WINDOWS,
         5u8 -> FAMILY_UEFI,
+        8u8 -> FAMILY_ALPHA,
         11u8 -> FAMILY_WASM,
         12u8 -> FAMILY_WASM,
         13u8 -> FAMILY_WASM,
@@ -308,7 +319,7 @@ public machine profile_address_bits(
         7u8 -> OptU32 { some: false, value: 0u32 },
         0u8 -> OptU32 { some: false, value: 0u32 },
         _ ->
-            match profile <= 15u8 {
+            match profile <= 16u8 {
                 true -> OptU32 { some: true, value: 64u32 },
                 _ -> OptU32 { some: false, value: 0u32 }
             }
@@ -353,6 +364,7 @@ public machine profile_identity(
         13u8 -> "omega.target-profile.v1:wasm32_wasi_p2",
         14u8 -> "omega.target-profile.v1:wasm64_wasi",
         15u8 -> "omega.target-profile.v1:wasm64_freestanding",
+        16u8 -> "omega.target-profile.v1:linux_riscv64",
         _ -> ""
     }
 }
@@ -360,7 +372,10 @@ public machine profile_identity(
 public machine profile_target_name(
     profile: u8
 ) -> @[u8] {
-    |selections|::profile_target_name(profile)
+    match profile {
+        16u8 -> "linux_riscv64",
+        _ -> |selections|::profile_target_name(profile)
+    }
 }
 
 public machine profile_build_case_name(
@@ -382,6 +397,7 @@ public machine profile_build_case_name(
         13u8 -> "Wasm32WasiP2",
         14u8 -> "Wasm64Wasi",
         15u8 -> "Wasm64Freestanding",
+        16u8 -> "LinuxRiscv64",
         _ -> ""
     }
 }
@@ -423,7 +439,11 @@ public machine profile_from_target_name(
         13u64 ->
             match bytes_eq(name, "windows_arm64") {
                 true -> PROFILE_WINDOWS_ARM64,
-                _ -> PROFILE_NONE
+                _ ->
+                    match bytes_eq(name, "linux_riscv64") {
+                        true -> PROFILE_LINUX_RISCV64,
+                        _ -> PROFILE_NONE
+                    }
             },
         14u64 ->
             match bytes_eq(name, "windows_x86_64") {
@@ -501,7 +521,11 @@ public machine profile_from_build_case_name(
                 _ ->
                     match bytes_eq(name, "Wasm32WasiP2") {
                         true -> PROFILE_WASM32_WASI_P2,
-                        _ -> PROFILE_NONE
+                        _ ->
+                            match bytes_eq(name, "LinuxRiscv64") {
+                                true -> PROFILE_LINUX_RISCV64,
+                                _ -> PROFILE_NONE
+                            }
                     }
             },
         13u64 ->
@@ -554,7 +578,8 @@ public machine machine_model(
     target: NativeTarget
 ) -> u8 {
     match {
-        target.architecture == ARCH_X86_64 || target.architecture == ARCH_AARCH64 || target.architecture == ARCH_ALPHA -> MACHINE_MODEL_REGISTER,
+        target.architecture == ARCH_X86_64 || target.architecture == ARCH_AARCH64 || target.architecture == ARCH_ALPHA || target.architecture == ARCH_RISCV64 ->
+            MACHINE_MODEL_REGISTER,
         target.architecture == ARCH_WASM32 || target.architecture == ARCH_WASM64 -> MACHINE_MODEL_STACK,
         _ -> MACHINE_MODEL_NONE
     }
@@ -570,6 +595,11 @@ public machine native_target_eq(
 public machine target_linux_arm64(
 ) -> NativeTarget {
     native_target(ARCH_AARCH64, FMT_ELF, 8u64, 8u64)
+}
+
+public machine target_linux_riscv64(
+) -> NativeTarget {
+    native_target(ARCH_RISCV64, FMT_ELF, 8u64, 8u64)
 }
 
 public machine target_linux_x64(
@@ -656,6 +686,7 @@ public machine profile_native_target(
         13u8 -> target_wasm32_wasi_p2(),
         14u8 -> target_wasm64_wasi(),
         15u8 -> target_wasm64_freestanding(),
+        16u8 -> target_linux_riscv64(),
         _ -> host_fallback
     }
 }
@@ -710,6 +741,7 @@ public machine hosted_intrinsic_bundle_target_profile(
         2u8 -> PROFILE_LINUX_X64,
         3u8 -> PROFILE_MACOS_ARM64,
         4u8 -> PROFILE_MACOS_X64,
+        5u8 -> PROFILE_LINUX_RISCV64,
         _ -> PROFILE_NONE
     }
 }
@@ -728,6 +760,7 @@ public machine hosted_intrinsic_bundle_from_target_name(
         2u8 -> BUNDLE_LINUX_X64,
         3u8 -> BUNDLE_MACOS_ARM64,
         9u8 -> BUNDLE_MACOS_X64,
+        16u8 -> BUNDLE_LINUX_RISCV64,
         _ -> BUNDLE_NONE
     }
 }
@@ -735,20 +768,28 @@ public machine hosted_intrinsic_bundle_from_target_name(
 public machine hosted_intrinsic_bundle_from_native_target(
     target: NativeTarget
 ) -> u8 {
-    match native_target_eq(target, target_linux_arm64()) {
-        true -> BUNDLE_LINUX_ARM64,
-        _ ->
-            match native_target_eq(target, target_linux_x64()) {
-                true -> BUNDLE_LINUX_X64,
-                _ ->
-                    match native_target_eq(target, target_macos_arm64()) {
-                        true -> BUNDLE_MACOS_ARM64,
-                        _ ->
-                            match native_target_eq(target, target_macos_x64()) {
-                                true -> BUNDLE_MACOS_X64,
-                                _ -> BUNDLE_NONE
-                            }
-                    }
+    match target.pointer_size == 8u64 && target.pointer_alignment == 8u64 {
+        false -> BUNDLE_NONE,
+        true ->
+            match target.architecture {
+                0u8 ->
+                    match target.object_format {
+                        0u8 -> BUNDLE_LINUX_ARM64,
+                        1u8 -> BUNDLE_MACOS_ARM64,
+                        _ -> BUNDLE_NONE
+                    },
+                1u8 ->
+                    match target.object_format {
+                        0u8 -> BUNDLE_LINUX_X64,
+                        1u8 -> BUNDLE_MACOS_X64,
+                        _ -> BUNDLE_NONE
+                    },
+                5u8 ->
+                    match target.object_format {
+                        0u8 -> BUNDLE_LINUX_RISCV64,
+                        _ -> BUNDLE_NONE
+                    },
+                _ -> BUNDLE_NONE
             }
     }
 }
@@ -769,6 +810,11 @@ public machine stack_commit_granule_bytes(
                 1u8 -> OptU64 { some: true, value: 16384u64 },
                 _ -> OptU64 { some: false, value: 0u64 }
             },
+        5u8 ->
+            match target.object_format == FMT_ELF {
+                true -> OptU64 { some: true, value: 4096u64 },
+                _ -> OptU64 { some: false, value: 0u64 }
+            },
         _ -> OptU64 { some: false, value: 0u64 }
     }
 }
@@ -776,12 +822,20 @@ public machine stack_commit_granule_bytes(
 public machine call_entry_stack_residue_bytes(
     target: NativeTarget
 ) -> OptU32 {
-    let is_native_fmt: bool = target.object_format == FMT_ELF || target.object_format == FMT_MACHO || target.object_format == FMT_COFF;
-    match is_native_fmt {
-        true ->
-            match target.architecture {
-                1u8 -> OptU32 { some: true, value: 8u32 },
-                0u8 -> OptU32 { some: true, value: 0u32 },
+    match target.architecture {
+        1u8 ->
+            match target.object_format == FMT_ELF || target.object_format == FMT_MACHO || target.object_format == FMT_COFF {
+                true -> OptU32 { some: true, value: 8u32 },
+                _ -> OptU32 { some: false, value: 0u32 }
+            },
+        0u8 ->
+            match target.object_format == FMT_ELF || target.object_format == FMT_MACHO || target.object_format == FMT_COFF {
+                true -> OptU32 { some: true, value: 0u32 },
+                _ -> OptU32 { some: false, value: 0u32 }
+            },
+        5u8 ->
+            match target.object_format == FMT_ELF {
+                true -> OptU32 { some: true, value: 0u32 },
                 _ -> OptU32 { some: false, value: 0u32 }
             },
         _ -> OptU32 { some: false, value: 0u32 }
@@ -862,7 +916,7 @@ public machine native_target_identity_bytes(
 public machine native_target_wire_identity_bytes(
     target: NativeTarget
 ) -> WireIdentityBytesResult {
-    transition target.architecture > ARCH_ALPHA || target.object_format > FMT_ALPHA_TAPE {
+    transition target.architecture > ARCH_RISCV64 || target.object_format > FMT_ALPHA_TAPE {
         true -> WireIdentityBytesResult {
                 ok: false,
                 bytes: [
@@ -929,7 +983,7 @@ public machine native_target_from_wire_identity_bytes(
             },
         true -> {
             let arch_tag: u8 = encoded[0u64];
-            transition arch_tag >= 1u8 && arch_tag <= 5u8 {
+            transition arch_tag >= 1u8 && arch_tag <= 6u8 {
                 true -> {
                     let fmt_tag: u8 = encoded[1u64];
                     transition fmt_tag >= 1u8 && fmt_tag <= 6u8 {
@@ -954,10 +1008,21 @@ public machine native_target_from_wire_identity_bytes(
                                 encoded[16u64],
                                 encoded[17u64]
                             );
-                            WireTargetResult {
-                                error: WIRE_ERR_NONE,
-                                bad_tag: 0u8,
-                                target: native_target(arch_tag - 1u8, fmt_tag - 1u8, ps, pa)
+                            let decoded_target: NativeTarget = native_target(arch_tag - 1u8, fmt_tag - 1u8, ps, pa);
+                            match {
+                                (decoded_target.architecture == ARCH_ALPHA || decoded_target.object_format == FMT_ALPHA_TAPE) && !native_target_eq(decoded_target, target_alpha_bootstrap()) ->
+                                    WireTargetResult {
+                                        error: WIRE_ERR_INVALID_ALPHA_TARGET,
+                                        bad_tag: 0u8,
+                                        target: target_linux_x64()
+                                    },
+                                decoded_target.architecture == ARCH_RISCV64 && !native_target_eq(decoded_target, target_linux_riscv64()) ->
+                                    WireTargetResult {
+                                        error: WIRE_ERR_INVALID_RISCV_TARGET,
+                                        bad_tag: 0u8,
+                                        target: target_linux_x64()
+                                    },
+                                _ -> WireTargetResult { error: WIRE_ERR_NONE, bad_tag: 0u8, target: decoded_target }
                             }
                         },
                         _ -> WireTargetResult {
@@ -1176,6 +1241,18 @@ public machine profile_program_entry_slot(
                 visible_param_count: 0u8,
                 visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
             },
+        16u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_PRIMARY,
+                schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_LINUX_RISCV64,
+                physical_cc: CC_RISCV_LP64D,
+                semantic_cc: CC_RISCV_LP64D,
+                visible_param_count: 0u8,
+                visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
+            },
         _ -> entry_slot_none()
     }
 }
@@ -1285,6 +1362,7 @@ public machine entry_slot_physical_arrival_requirement(
                         13u8 -> "targets::wasm32_wasi_p2::Wasm32WasiP2PhysicalEntry::enter",
                         14u8 -> "targets::wasm64_wasi::Wasm64WasiPhysicalEntry::enter",
                         15u8 -> "targets::wasm64_freestanding::Wasm64FreestandingPhysicalEntry::enter",
+                        16u8 -> "targets::linux_riscv64::LinuxRiscv64PhysicalEntry::enter",
                         _ -> ""
                     },
                 2u8 ->
@@ -1321,6 +1399,7 @@ public machine entry_slot_boundary_schema(
                         13u8 -> "targets::wasm32_wasi_p2::Wasm32WasiP2Application",
                         14u8 -> "targets::wasm64_wasi::Wasm64WasiApplication",
                         15u8 -> "targets::wasm64_freestanding::Wasm64FreestandingApplication",
+                        16u8 -> "targets::linux_riscv64::LinuxRiscv64Application",
                         _ -> ""
                     },
                 2u8 ->
