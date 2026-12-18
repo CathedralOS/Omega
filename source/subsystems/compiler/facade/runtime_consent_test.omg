@@ -1,0 +1,345 @@
+use runtime_consent.omg as consent;
+
+public trait RuntimeConsentTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fill_consent_req_names(
+    pool: @mutable [u8],
+    spans: @mutable [|consent|::TextSpan],
+    i: u64
+)
+    requires pool.length == 160u64 && spans.length == 40u64 && i <= 40u64
+    terminates by 40u64 - i
+{
+    transition i < 40u64 {
+        true -> {
+            // 4-byte ASCII name "r00_" .. "r39_" at offset i * 4.
+            let off: u64 = i * 4u64;
+            let tens: u8 = (48u64 + (i / 10u64)) as u8;
+            let ones: u8 = (48u64 + (i % 10u64)) as u8;
+            pool[off] = 114u8;
+            pool[off + 1u64] = tens;
+            pool[off + 2u64] = ones;
+            pool[off + 3u64] = 95u8;
+            spans[i] = |consent|::TextSpan { offset: off as u32, length: 4u32 };
+            fill_consent_req_names(pool, spans, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_consent_permissions_and_reqs(
+    schema: |consent|::Digest32,
+    pkg_digest: |consent|::Digest32,
+    spans: @[|consent|::TextSpan],
+    svc_id: |consent|::PackageReviewNominalIdentity,
+    proposal_perms: @mutable [|consent|::ServiceTerminalAuthorityPermission],
+    binding_perms: @mutable [|consent|::ServiceTerminalAuthorityPermission],
+    svc_reqs: @mutable [|consent|::RuntimeServiceRequirementRow],
+    accepted_perms: @mutable [|consent|::RuntimeServicePermission],
+    i: u64
+)
+    requires spans.length == 40u64
+        && proposal_perms.length == 40u64
+        && binding_perms.length == 40u64
+        && svc_reqs.length == 40u64
+        && accepted_perms.length == 40u64
+        && i <= 40u64
+    terminates by 40u64 - i
+{
+    transition i < 40u64 {
+        true -> {
+            let rev: u64 = 39u64 - i;
+            let disp_rev: |consent|::TerminalAuthorityDisposition = |consent|::TerminalAuthorityDisposition { authority_mask: 1u64 + (rev % 2u64) };
+            let disp_fwd: |consent|::TerminalAuthorityDisposition = |consent|::TerminalAuthorityDisposition { authority_mask: 1u64 + (i % 2u64) };
+            // Proposal rows are supplied in reverse order to exercise unbounded sorting.
+            proposal_perms[i] = |consent|::ServiceTerminalAuthorityPermission {
+                service_schema: schema,
+                requirement_identity_index: rev as u32,
+                permitted: disp_rev
+            };
+            binding_perms[i] = |consent|::ServiceTerminalAuthorityPermission {
+                service_schema: schema,
+                requirement_identity_index: i as u32,
+                permitted: disp_fwd
+            };
+            let req_ident: |consent|::PackageReviewNominalIdentity = |consent|::PackageReviewNominalIdentity {
+                owner_kind: |consent|::NOMINAL_OWNER_PACKAGE,
+                owner_digest: pkg_digest,
+                path: spans[i]
+            };
+            svc_reqs[i] = |consent|::RuntimeServiceRequirementRow { callable_text: spans[i], requirement_identity: req_ident };
+            accepted_perms[i] = |consent|::RuntimeServicePermission {
+                service_identity: svc_id,
+                requirement_identity: req_ident,
+                permitted: disp_fwd
+            };
+            fill_consent_permissions_and_reqs(schema, pkg_digest, spans, svc_id, proposal_perms, binding_perms, svc_reqs, accepted_perms, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_consent_assumptions(
+    comp: |consent|::Digest32,
+    inputs: @mutable [|consent|::ComponentAssumptionInput],
+    i: u64
+)
+    requires inputs.length == 40u64 && i <= 40u64
+    terminates by 40u64 - i
+{
+    transition i < 40u64 {
+        true -> {
+            let rev: u64 = 39u64 - i;
+            inputs[i] = |consent|::ComponentAssumptionInput {
+                component: comp,
+                assumption_id: 100u64 + rev,
+                bound_rows_hash: 500u64 + rev,
+                valid: true
+            };
+            fill_consent_assumptions(comp, inputs, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_runtime_consent_slices_and_csr()
+    satisfies RuntimeConsentTests::run
+    crashes? Trap
+{
+    // 40 permissions + 40 component assumptions + 1 binding with 40 grants (> MAX_BINDING_GRANTS = 8,
+    // > MAX_REALIZED_PERMISSIONS = 32, > MAX_COMPONENT_ASSUMPTIONS = 32, > MAX_RUNTIME_SERVICE_PERMISSIONS = 32).
+    let schema: |consent|::Digest32 = |consent|::digest32_filled(0x21u8);
+    let pkg: |consent|::Digest32 = |consent|::digest32_filled(0x33u8);
+    let plan: |consent|::Digest32 = |consent|::digest32_filled(0x44u8);
+    let comp: |consent|::Digest32 = |consent|::digest32_filled(0x55u8);
+
+    mutable name_pool: [u8; 160];
+    mutable req_spans: [|consent|::TextSpan; 40];
+    fill_consent_req_names(@mutable name_pool[..], @mutable req_spans[..], 0u64);
+
+    let svc_path: |consent|::TextSpan = req_spans[0u64];
+    let svc_id: |consent|::PackageReviewNominalIdentity = |consent|::PackageReviewNominalIdentity {
+        owner_kind: |consent|::NOMINAL_OWNER_PACKAGE,
+        owner_digest: pkg,
+        path: svc_path
+    };
+
+    mutable proposal_perms: [|consent|::ServiceTerminalAuthorityPermission; 40];
+    mutable binding_perms: [|consent|::ServiceTerminalAuthorityPermission; 40];
+    mutable svc_reqs: [|consent|::RuntimeServiceRequirementRow; 40];
+    mutable accepted_perms: [|consent|::RuntimeServicePermission; 40];
+    fill_consent_permissions_and_reqs(
+        schema,
+        pkg,
+        @req_spans[..],
+        svc_id,
+        @mutable proposal_perms[..],
+        @mutable binding_perms[..],
+        @mutable svc_reqs[..],
+        @mutable accepted_perms[..],
+        0u64
+    );
+
+    // 1. Realized service permissions slice build + binary search past 32 cap.
+    mutable fixed_realized: |consent|::RealizedServicePermissions;
+    require_true(|consent|::realized_service_permissions_new(@proposal_perms[..], @req_spans[..], @name_pool[..], @mutable fixed_realized) == |consent|::CONSENT_ERROR_PERMISSIONS_CAPACITY_EXCEEDED);
+
+    mutable realized_rows: [|consent|::RealizedPermissionRow; 40];
+    mutable realized_count: u64 = 0u64;
+    require_true(|consent|::realized_service_permissions_new_slice(
+        @proposal_perms[..],
+        @req_spans[..],
+        @name_pool[..],
+        @mutable realized_rows[0u64..39u64],
+        @mutable realized_count
+    ) == |consent|::CONSENT_ERROR_PERMISSIONS_CAPACITY_EXCEEDED);
+    require_true(|consent|::realized_service_permissions_new_slice(
+        @proposal_perms[..],
+        @req_spans[..],
+        @name_pool[..],
+        @mutable realized_rows[..],
+        @mutable realized_count
+    ) == |consent|::CONSENT_OK);
+    require_true(realized_count == 40u64);
+    let lk0: |consent|::RealizedPermissionLookup = |consent|::lookup_realized_permission_slice(
+        @realized_rows[..],
+        realized_count,
+        @name_pool[..],
+        schema,
+        @name_pool[..],
+        req_spans[0u64]
+    );
+    let lk21: |consent|::RealizedPermissionLookup = |consent|::lookup_realized_permission_slice(
+        @realized_rows[..],
+        realized_count,
+        @name_pool[..],
+        schema,
+        @name_pool[..],
+        req_spans[21u64]
+    );
+    let lk39: |consent|::RealizedPermissionLookup = |consent|::lookup_realized_permission_slice(
+        @realized_rows[..],
+        realized_count,
+        @name_pool[..],
+        schema,
+        @name_pool[..],
+        req_spans[39u64]
+    );
+    require_true(lk0.found && lk0.permitted.authority_mask == 1u64);
+    require_true(lk21.found && lk21.permitted.authority_mask == 2u64);
+    require_true(lk39.found && lk39.permitted.authority_mask == 2u64);
+
+    // 2. Component assumptions slice collection + sorting past 32 cap.
+    mutable assumption_inputs: [|consent|::ComponentAssumptionInput; 40];
+    fill_consent_assumptions(comp, @mutable assumption_inputs[..], 0u64);
+
+    mutable fixed_assumptions: |consent|::ComponentAssumptionList;
+    require_true(|consent|::collect_component_assumptions(@assumption_inputs[..], @mutable fixed_assumptions).message_code == |consent|::CONSENT_ERROR_COMPONENT_ASSUMPTIONS_CAPACITY);
+
+    mutable sorted_assumptions: [|consent|::PackagePolicyComponentAssumption; 40];
+    mutable assumption_count: u64 = 0u64;
+    require_true(|consent|::collect_component_assumptions_slice(@assumption_inputs[..], @mutable sorted_assumptions[0u64..39u64], @mutable assumption_count).message_code == |consent|::CONSENT_ERROR_COMPONENT_ASSUMPTIONS_CAPACITY);
+    require_true(|consent|::collect_component_assumptions_slice(@assumption_inputs[..], @mutable sorted_assumptions[..], @mutable assumption_count).message_code == |consent|::CONSENT_OK);
+    require_true(assumption_count == 40u64);
+    require_true(sorted_assumptions[0u64].assumption_id == 100u64 && sorted_assumptions[39u64].assumption_id == 139u64);
+
+    // 3. End-to-end compare_runtime_consent_slices with 40 CSR grants & 40 assumptions.
+    let grant_rows: [|consent|::RootProviderGrantRow; 1] = [|consent|::RootProviderGrantRow { provider_package: pkg, target_profile_id: 7u64, provider_plan_digest: plan }];
+    let csr_bindings: [|consent|::AcceptedSemanticBindingSlice; 1] = [|consent|::AcceptedSemanticBindingSlice { role: |consent|::BINDING_ROLE_GENERAL, package_identity: pkg, declaration_path: svc_path, normalized_schema_digest: schema, provider_plan_digest: plan, permission_start: 0u64, permission_count: 40u64 }];
+    let csr_decls: [|consent|::RuntimeServiceDeclarationSlice; 1] = [|consent|::RuntimeServiceDeclarationSlice { declaration_path: svc_path, package_identity: pkg, is_process_exit_service: false, has_service_identity: true, service_identity: svc_id, requirement_start: 0u64, requirement_count: 40u64 }];
+
+    mutable realized_scratch: [|consent|::RealizedPermissionRow; 40];
+    mutable collected_scratch: [|consent|::RuntimeServicePermission; 40];
+
+    // Positive: full 40-permission / 40-assumption lock agreement.
+    let ok_res: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent_slices(
+        pkg,
+        7u64,
+        @accepted_perms[..],
+        @sorted_assumptions[..],
+        @name_pool[..],
+        true,
+        pkg,
+        7u64,
+        @grant_rows[..],
+        @grant_rows[..],
+        @proposal_perms[..],
+        @req_spans[..],
+        @name_pool[..],
+        @sorted_assumptions[..],
+        @csr_bindings[..],
+        @binding_perms[..],
+        @req_spans[..],
+        @name_pool[..],
+        @csr_decls[..],
+        @svc_reqs[..],
+        @name_pool[..],
+        @mutable realized_scratch[..],
+        @mutable collected_scratch[..]
+    );
+    require_true(ok_res.ok && ok_res.matched_permission_count == 40u64 && ok_res.matched_assumption_count == 40u64);
+
+    // Negative twin 1: undersized collected_scratch (39 < 40) fails closed.
+    let small_col: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent_slices(
+        pkg,
+        7u64,
+        @accepted_perms[..],
+        @sorted_assumptions[..],
+        @name_pool[..],
+        true,
+        pkg,
+        7u64,
+        @grant_rows[..],
+        @grant_rows[..],
+        @proposal_perms[..],
+        @req_spans[..],
+        @name_pool[..],
+        @sorted_assumptions[..],
+        @csr_bindings[..],
+        @binding_perms[..],
+        @req_spans[..],
+        @name_pool[..],
+        @csr_decls[..],
+        @svc_reqs[..],
+        @name_pool[..],
+        @mutable realized_scratch[..],
+        @mutable collected_scratch[0u64..39u64]
+    );
+    require_true(!small_col.ok && small_col.diagnostic.message_code == |consent|::CONSENT_ERROR_RUNTIME_PERMISSIONS_CAPACITY);
+
+    // Negative twin 2: tampered 40th accepted permission (index 39, past old 32 cap) fails closed.
+    accepted_perms[39u64].permitted.authority_mask = 99u64;
+    let bad_perm: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent_slices(
+        pkg,
+        7u64,
+        @accepted_perms[..],
+        @sorted_assumptions[..],
+        @name_pool[..],
+        true,
+        pkg,
+        7u64,
+        @grant_rows[..],
+        @grant_rows[..],
+        @proposal_perms[..],
+        @req_spans[..],
+        @name_pool[..],
+        @sorted_assumptions[..],
+        @csr_bindings[..],
+        @binding_perms[..],
+        @req_spans[..],
+        @name_pool[..],
+        @csr_decls[..],
+        @svc_reqs[..],
+        @name_pool[..],
+        @mutable realized_scratch[..],
+        @mutable collected_scratch[..]
+    );
+    require_true(!bad_perm.ok && bad_perm.diagnostic.message_code == |consent|::CONSENT_ERROR_ACCEPTED_LOCK_MISMATCH);
+    accepted_perms[39u64].permitted.authority_mask = 2u64;
+
+    // Negative twin 3: out-of-bounds CSR binding grant slice fails closed.
+    let bad_csr_bindings: [|consent|::AcceptedSemanticBindingSlice; 1] = [|consent|::AcceptedSemanticBindingSlice { role: |consent|::BINDING_ROLE_GENERAL, package_identity: pkg, declaration_path: svc_path, normalized_schema_digest: schema, provider_plan_digest: plan, permission_start: 1u64, permission_count: 40u64 }];
+    let bad_csr: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent_slices(
+        pkg,
+        7u64,
+        @accepted_perms[..],
+        @sorted_assumptions[..],
+        @name_pool[..],
+        true,
+        pkg,
+        7u64,
+        @grant_rows[..],
+        @grant_rows[..],
+        @proposal_perms[..],
+        @req_spans[..],
+        @name_pool[..],
+        @sorted_assumptions[..],
+        @bad_csr_bindings[..],
+        @binding_perms[..],
+        @req_spans[..],
+        @name_pool[..],
+        @csr_decls[..],
+        @svc_reqs[..],
+        @name_pool[..],
+        @mutable realized_scratch[..],
+        @mutable collected_scratch[..]
+    );
+    require_true(!bad_csr.ok && bad_csr.diagnostic.message_code == |consent|::CONSENT_ERROR_RUNTIME_PERMISSIONS_CAPACITY);
+}
