@@ -10,6 +10,7 @@ public const PROVIDER_VALIDATION_OK: u32 = 0u32;
 public const PROVIDER_VALIDATION_INVALID_IDENTITY: u32 = 1u32;
 public const PROVIDER_VALIDATION_DUPLICATE_EXPORT: u32 = 2u32;
 public const PROVIDER_VALIDATION_DUPLICATE_SELECTION: u32 = 3u32;
+public const PROVIDER_VALIDATION_CAPACITY: u32 = 4u32;
 
 public data SourceProviderRow [copy] {
     row_kind: u32;
@@ -90,6 +91,247 @@ public machine validate_provider_selection_rows(
                             false -> scan_rows(rows, row_index + 1u64)
                         }
                 }
+            }
+        }
+    }
+}
+
+// O(N log N) provider selection and export validation using caller-provided
+// `order_scratch` (`order_scratch.length >= rows.length`), replacing the
+// O(N^2) nested scan while preserving exact earliest-row error precedence.
+// Fails closed with `PROVIDER_VALIDATION_CAPACITY` on undersized scratch.
+public machine validate_provider_selection_rows_with_scratch(
+    rows: @[SourceProviderRow],
+    order_scratch: @mutable [u64]
+) -> u32 {
+    transition order_scratch.length < rows.length {
+        true -> PROVIDER_VALIDATION_CAPACITY,
+        false -> {
+            let first_invalid: u64 = find_first_invalid_and_fill(rows, order_scratch, 0u64);
+            match first_invalid <= 1u64 {
+                true ->
+                    match first_invalid < rows.length {
+                        true -> PROVIDER_VALIDATION_INVALID_IDENTITY,
+                        false -> PROVIDER_VALIDATION_OK
+                    },
+                false -> {
+                    heapsort_rows_build(rows, order_scratch, first_invalid, first_invalid / 2u64);
+                    heapsort_rows_extract(rows, order_scratch, first_invalid);
+                    let earliest_dup: u64 = find_earliest_duplicate(rows, @order_scratch[..], first_invalid, 1u64, first_invalid);
+                    match earliest_dup < first_invalid {
+                        true ->
+                            match rows[earliest_dup].row_kind == PROVIDER_ROW_KIND_EXPORT {
+                                true -> PROVIDER_VALIDATION_DUPLICATE_EXPORT,
+                                false -> PROVIDER_VALIDATION_DUPLICATE_SELECTION
+                            },
+                        false ->
+                            match first_invalid < rows.length {
+                                true -> PROVIDER_VALIDATION_INVALID_IDENTITY,
+                                false -> PROVIDER_VALIDATION_OK
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine normalized_kind(
+        r: SourceProviderRow
+    ) -> u32 {
+        match r.row_kind == PROVIDER_ROW_KIND_EXPORT {
+            true -> PROVIDER_ROW_KIND_EXPORT,
+            false -> PROVIDER_ROW_KIND_SELECTION
+        }
+    }
+
+    machine normalized_slot(
+        r: SourceProviderRow
+    ) -> u32 {
+        match r.row_kind == PROVIDER_ROW_KIND_EXPORT {
+            true -> 0u32,
+            false -> r.target_slot_identifier
+        }
+    }
+
+    machine same_dedup_key(
+        a: SourceProviderRow,
+        b: SourceProviderRow
+    ) -> bool {
+        normalized_kind(a) == normalized_kind(b)
+            && normalized_slot(a) == normalized_slot(b)
+            && a.schema_declaration_identifier == b.schema_declaration_identifier
+            && a.schema_application_identifier == b.schema_application_identifier
+    }
+
+    machine row_order_gt(
+        rs: @[SourceProviderRow],
+        idx_a: u64,
+        idx_b: u64
+    ) -> bool
+        requires idx_a < rs.length && idx_b < rs.length
+    {
+        let a: SourceProviderRow = rs[idx_a];
+        let b: SourceProviderRow = rs[idx_b];
+        let ka: u32 = normalized_kind(a);
+        let kb: u32 = normalized_kind(b);
+        match ka != kb {
+            true -> ka > kb,
+            false -> {
+                let sa: u32 = normalized_slot(a);
+                let sb: u32 = normalized_slot(b);
+                match sa != sb {
+                    true -> sa > sb,
+                    false ->
+                        match a.schema_declaration_identifier != b.schema_declaration_identifier {
+                            true -> a.schema_declaration_identifier > b.schema_declaration_identifier,
+                            false ->
+                                match a.schema_application_identifier != b.schema_application_identifier {
+                                    true -> a.schema_application_identifier > b.schema_application_identifier,
+                                    false -> idx_a > idx_b
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine find_first_invalid_and_fill(
+        rs: @[SourceProviderRow],
+        order: @mutable [u64],
+        i: u64
+    ) -> u64
+        requires rs.length <= order.length && i <= rs.length
+        ensures result <= rs.length
+        terminates by rs.length - i
+    {
+        transition i == rs.length {
+            true -> i,
+            false -> {
+                let row: SourceProviderRow = rs[i];
+                let valid: bool = row.has_valid_provider_identity && row.has_valid_provider_declaration && row.has_valid_schema_declaration
+                    && row.surface_matches_schema_application && (row.has_empty_provider_application == false);
+                match valid {
+                    false -> i,
+                    true -> {
+                        order[i] = i;
+                        find_first_invalid_and_fill(rs, order, i + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine heapsort_rows_sift_down(
+        rs: @[SourceProviderRow],
+        order: @mutable [u64],
+        root: u64,
+        end: u64,
+        steps_remaining: u64
+    )
+        requires end <= order.length && root <= end
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+            false -> {},
+            true -> {
+                let left: u64 = root * 2u64 + 1u64;
+                match left < end && root < end {
+                    false -> {},
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let left_row: u64 = order[left];
+                        let largest_child: u64 = match right < end {
+                            false -> left,
+                            true -> {
+                                let right_row: u64 = order[right];
+                                match right_row < rs.length && left_row < rs.length && row_order_gt(rs, right_row, left_row) {
+                                    true -> right,
+                                    false -> left
+                                }
+                            }
+                        };
+                        let root_row: u64 = order[root];
+                        let child_row: u64 = order[largest_child];
+                        match child_row < rs.length && root_row < rs.length && row_order_gt(rs, child_row, root_row) {
+                            false -> {},
+                            true -> {
+                                order[root] = child_row;
+                                order[largest_child] = root_row;
+                                heapsort_rows_sift_down(rs, order, largest_child, end, steps_remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine heapsort_rows_build(
+        rs: @[SourceProviderRow],
+        order: @mutable [u64],
+        len: u64,
+        next_i: u64
+    )
+        requires len <= order.length && next_i <= len
+        terminates by next_i
+    {
+        transition next_i > 0u64 {
+            false -> {},
+            true -> {
+                let i: u64 = next_i - 1u64;
+                heapsort_rows_sift_down(rs, order, i, len, 64u64);
+                heapsort_rows_build(rs, order, len, i)
+            }
+        }
+    }
+
+    machine heapsort_rows_extract(
+        rs: @[SourceProviderRow],
+        order: @mutable [u64],
+        end: u64
+    )
+        requires end <= order.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            false -> {},
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: u64 = order[0u64];
+                order[0u64] = order[last];
+                order[last] = tmp;
+                heapsort_rows_sift_down(rs, order, 0u64, last, 64u64);
+                heapsort_rows_extract(rs, order, last)
+            }
+        }
+    }
+
+    machine find_earliest_duplicate(
+        rs: @[SourceProviderRow],
+        order: @[u64],
+        len: u64,
+        i: u64,
+        best_dup: u64
+    ) -> u64
+        requires len <= rs.length && len <= order.length && best_dup <= len
+        requires i >= 1u64 && i <= len
+        ensures result <= len
+        terminates by len - i
+    {
+        transition i >= len {
+            true -> best_dup,
+            false -> {
+                let prev_idx: u64 = order[i - 1u64];
+                let cur_idx: u64 = order[i];
+                let next_best: u64 = match prev_idx < rs.length && cur_idx < rs.length && cur_idx < len && same_dedup_key(rs[prev_idx], rs[cur_idx]) {
+                    true ->
+                        match cur_idx < best_dup {
+                            true -> cur_idx,
+                            false -> best_dup
+                        },
+                    false -> best_dup
+                };
+                find_earliest_duplicate(rs, order, len, i + 1u64, next_best)
             }
         }
     }

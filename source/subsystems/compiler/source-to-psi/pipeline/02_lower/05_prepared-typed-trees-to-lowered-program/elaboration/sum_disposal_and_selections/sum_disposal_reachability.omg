@@ -384,6 +384,484 @@ public machine propagate_case_cleanup_types(
     }
 }
 
+public data CleanupReachabilityCsrResult [copy] {
+    ok: bool;
+    is_densely_indexed: bool;
+    any_type_needs_case_cleanup: bool;
+}
+
+// Unbounded O(V+E) flat-CSR reverse-parent BFS for transitive case-cleanup
+// reachability, lifting the 64-type O(V*(V+E)) fallback of
+// `propagate_case_cleanup_types`. Fails closed (`ok: false`) if caller scratch
+// slices (`type_flags`, `offsets`, `cursors`, `parent_targets`, `worklist`)
+// cannot hold the graph.
+public machine propagate_case_cleanup_types_csr(
+    types: @[StructuralTypeSummary],
+    fields: @[StructuralFieldEdge],
+    type_flags: @mutable [bool],
+    offsets: @mutable [u64],
+    cursors: @mutable [u64],
+    parent_targets: @mutable [u64],
+    worklist: @mutable [u64]
+) -> CleanupReachabilityCsrResult {
+    transition types.length > type_flags.length || types.length >= offsets.length || types.length > cursors.length || types.length > worklist.length {
+        true -> CleanupReachabilityCsrResult {
+                ok: false,
+                is_densely_indexed: false,
+                any_type_needs_case_cleanup: false
+            },
+        false ->
+            match verify_dense_and_seed_csr(types, type_flags, 0u64, false) {
+                0u32 -> CleanupReachabilityCsrResult {
+                        ok: true,
+                        is_densely_indexed: false,
+                        any_type_needs_case_cleanup: false
+                    },
+                1u32 -> CleanupReachabilityCsrResult {
+                        ok: true,
+                        is_densely_indexed: true,
+                        any_type_needs_case_cleanup: false
+                    },
+                _ -> {
+                    mark_missing_children_csr(types, fields, type_flags, 0u64);
+                    zero_u64_slice(cursors, types.length, 0u64);
+                    let total_edges: u64 = count_reverse_degrees(types, fields, @type_flags[..], cursors, 0u64, 0u64, parent_targets.length);
+                    match total_edges > parent_targets.length {
+                        true -> CleanupReachabilityCsrResult {
+                                ok: false,
+                                is_densely_indexed: true,
+                                any_type_needs_case_cleanup: true
+                            },
+                        false -> {
+                            let built_ok: bool = build_csr_offsets(offsets, cursors, types.length, 0u64, 0u64, parent_targets.length);
+                            match built_ok {
+                                false -> CleanupReachabilityCsrResult {
+                                        ok: false,
+                                        is_densely_indexed: true,
+                                        any_type_needs_case_cleanup: true
+                                    },
+                                true -> {
+                                    scatter_reverse_edges(types, fields, @type_flags[..], cursors, parent_targets, 0u64);
+                                    let seed_count: u64 = seed_worklist_csr(@type_flags[..], types.length, 0u64, worklist, 0u64);
+                                    bfs_csr(@offsets[..], @parent_targets[..], types.length, type_flags, worklist, 0u64, seed_count, types.length);
+                                    CleanupReachabilityCsrResult {
+                                        ok: true,
+                                        is_densely_indexed: true,
+                                        any_type_needs_case_cleanup: true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine verify_dense_and_seed_csr(
+        ts: @[StructuralTypeSummary],
+        flags: @mutable [bool],
+        idx: u64,
+        saw_seed: bool
+    ) -> u32
+        requires ts.length <= flags.length && idx <= ts.length
+        terminates by ts.length - idx
+    {
+        transition idx == ts.length {
+            true ->
+                match saw_seed {
+                    true -> 2u32,
+                    false -> 1u32
+                },
+            false -> {
+                let decl: StructuralTypeSummary = ts[idx];
+                match (decl.type_identifier as u64) != idx + 1u64 {
+                    true -> 0u32,
+                    false -> {
+                        let is_sum_or_mixed: bool = decl.shape_kind == SHAPE_SUM || decl.shape_kind == SHAPE_MIXED;
+                        let needs_component_cleanup: bool = (decl.no_code_affine_cleanup == false) || (decl.descriptor_cleanup == false);
+                        let is_direct_seed: bool = is_sum_or_mixed && (decl.has_nominal_cleanup == false) && needs_component_cleanup;
+                        flags[idx] = is_direct_seed;
+                        verify_dense_and_seed_csr(ts, flags, idx + 1u64, saw_seed || is_direct_seed)
+                    }
+                }
+            }
+        }
+    }
+
+    machine field_span_has_missing_child(
+        fs: @[StructuralFieldEdge],
+        type_count: u64,
+        field_offset: u64,
+        rem: u64
+    ) -> bool
+        terminates by rem
+    {
+        transition rem == 0u64 || field_offset >= fs.length {
+            true -> false,
+            false -> {
+                let field: StructuralFieldEdge = fs[field_offset];
+                match (field.is_erased == false) && field.is_structural_child {
+                    false -> field_span_has_missing_child(fs, type_count, field_offset + 1u64, rem - 1u64),
+                    true ->
+                        match field.child_type_identifier == 0u32 || ((field.child_type_identifier - 1u32) as u64) >= type_count {
+                            true -> true,
+                            false -> field_span_has_missing_child(fs, type_count, field_offset + 1u64, rem - 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine mark_missing_children_csr(
+        ts: @[StructuralTypeSummary],
+        fs: @[StructuralFieldEdge],
+        flags: @mutable [bool],
+        parent_slot: u64
+    )
+        requires ts.length <= flags.length && parent_slot <= ts.length
+        terminates by ts.length - parent_slot
+    {
+        transition parent_slot == ts.length {
+            true -> {},
+            false -> {
+                match flags[parent_slot] {
+                    true -> {},
+                    false -> {
+                        let decl: StructuralTypeSummary = ts[parent_slot];
+                        let miss_field: bool = field_span_has_missing_child(fs, ts.length, decl.field_start as u64, decl.field_count as u64);
+                        let miss_array: bool = decl.shape_kind == SHAPE_FIXED_ARRAY
+                            && (decl.array_element_type == 0u32 || ((decl.array_element_type - 1u32) as u64) >= ts.length);
+                        match miss_field || miss_array {
+                            true -> {
+                                flags[parent_slot] = true;
+                            },
+                            false -> {}
+                        };
+                    }
+                };
+                mark_missing_children_csr(ts, fs, flags, parent_slot + 1u64)
+            }
+        }
+    }
+
+    machine zero_u64_slice(
+        buf: @mutable [u64],
+        count: u64,
+        i: u64
+    )
+        requires count <= buf.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            false -> {},
+            true -> {
+                buf[i] = 0u64;
+                zero_u64_slice(buf, count, i + 1u64)
+            }
+        }
+    }
+
+    machine count_field_degrees(
+        fs: @[StructuralFieldEdge],
+        type_count: u64,
+        deg: @mutable [u64],
+        field_offset: u64,
+        rem: u64,
+        total: u64,
+        cap: u64
+    ) -> u64
+        requires type_count <= deg.length
+        terminates by rem
+    {
+        transition rem == 0u64 || field_offset >= fs.length || total > cap {
+            true -> total,
+            false -> {
+                let field: StructuralFieldEdge = fs[field_offset];
+                match (field.is_erased == false) && field.is_structural_child && field.child_type_identifier != 0u32 {
+                    false -> count_field_degrees(fs, type_count, deg, field_offset + 1u64, rem - 1u64, total, cap),
+                    true -> {
+                        let child_slot: u64 = (field.child_type_identifier - 1u32) as u64;
+                        match child_slot < type_count {
+                            false -> count_field_degrees(fs, type_count, deg, field_offset + 1u64, rem - 1u64, total, cap),
+                            true -> {
+                                let cur_d: u64 = deg[child_slot];
+                                match cur_d < cap && total < cap {
+                                    true -> {
+                                        deg[child_slot] = cur_d + 1u64;
+                                        count_field_degrees(fs, type_count, deg, field_offset + 1u64, rem - 1u64, total + 1u64, cap)
+                                    },
+                                    false ->
+                                        match cap < 18446744073709551615u64 {
+                                            true -> cap + 1u64,
+                                            false -> cap
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_reverse_degrees(
+        ts: @[StructuralTypeSummary],
+        fs: @[StructuralFieldEdge],
+        flags: @[bool],
+        deg: @mutable [u64],
+        parent_slot: u64,
+        total: u64,
+        cap: u64
+    ) -> u64
+        requires ts.length <= flags.length && ts.length <= deg.length && parent_slot <= ts.length
+        terminates by ts.length - parent_slot
+    {
+        transition parent_slot == ts.length || total > cap {
+            true -> total,
+            false ->
+                match flags[parent_slot] {
+                    true -> count_reverse_degrees(ts, fs, flags, deg, parent_slot + 1u64, total, cap),
+                    false -> {
+                        let decl: StructuralTypeSummary = ts[parent_slot];
+                        let after_fields: u64 = count_field_degrees(fs, ts.length, deg, decl.field_start as u64, decl.field_count as u64, total, cap);
+                        let after_array: u64 = match decl.shape_kind == SHAPE_FIXED_ARRAY && decl.array_element_type != 0u32 && after_fields <= cap {
+                            false -> after_fields,
+                            true -> {
+                                let elem_slot: u64 = (decl.array_element_type - 1u32) as u64;
+                                match elem_slot < ts.length {
+                                    false -> after_fields,
+                                    true -> {
+                                        let cur_d: u64 = deg[elem_slot];
+                                        match cur_d < cap && after_fields < cap {
+                                            true -> {
+                                                deg[elem_slot] = cur_d + 1u64;
+                                                after_fields + 1u64
+                                            },
+                                            false ->
+                                                match cap < 18446744073709551615u64 {
+                                                    true -> cap + 1u64,
+                                                    false -> cap
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        count_reverse_degrees(ts, fs, flags, deg, parent_slot + 1u64, after_array, cap)
+                    }
+                }
+        }
+    }
+
+    machine build_csr_offsets(
+        offs: @mutable [u64],
+        cur: @mutable [u64],
+        type_count: u64,
+        idx: u64,
+        running: u64,
+        cap: u64
+    ) -> bool
+        requires type_count < offs.length && type_count <= cur.length && idx <= type_count && running <= cap
+        terminates by type_count - idx
+    {
+        transition idx == type_count {
+            true -> {
+                offs[type_count] = running;
+                true
+            },
+            false -> {
+                let d: u64 = cur[idx];
+                offs[idx] = running;
+                cur[idx] = running;
+                match d <= cap - running {
+                    false -> false,
+                    true -> build_csr_offsets(offs, cur, type_count, idx + 1u64, running + d, cap)
+                }
+            }
+        }
+    }
+
+    machine scatter_field_edges(
+        fs: @[StructuralFieldEdge],
+        type_count: u64,
+        parent_slot: u64,
+        cur: @mutable [u64],
+        targets: @mutable [u64],
+        field_offset: u64,
+        rem: u64
+    )
+        requires type_count <= cur.length
+        terminates by rem
+    {
+        transition rem == 0u64 || field_offset >= fs.length {
+            true -> {},
+            false -> {
+                let field: StructuralFieldEdge = fs[field_offset];
+                match (field.is_erased == false) && field.is_structural_child && field.child_type_identifier != 0u32 {
+                    false -> {},
+                    true -> {
+                        let child_slot: u64 = (field.child_type_identifier - 1u32) as u64;
+                        match child_slot < type_count {
+                            false -> {},
+                            true -> {
+                                let pos: u64 = cur[child_slot];
+                                match pos < targets.length {
+                                    true -> {
+                                        targets[pos] = parent_slot;
+                                        cur[child_slot] = pos + 1u64;
+                                    },
+                                    false -> {}
+                                };
+                            }
+                        };
+                    }
+                };
+                scatter_field_edges(fs, type_count, parent_slot, cur, targets, field_offset + 1u64, rem - 1u64)
+            }
+        }
+    }
+
+    machine scatter_reverse_edges(
+        ts: @[StructuralTypeSummary],
+        fs: @[StructuralFieldEdge],
+        flags: @[bool],
+        cur: @mutable [u64],
+        targets: @mutable [u64],
+        parent_slot: u64
+    )
+        requires ts.length <= flags.length && ts.length <= cur.length && parent_slot <= ts.length
+        terminates by ts.length - parent_slot
+    {
+        transition parent_slot == ts.length {
+            true -> {},
+            false -> {
+                match flags[parent_slot] {
+                    true -> {},
+                    false -> {
+                        let decl: StructuralTypeSummary = ts[parent_slot];
+                        scatter_field_edges(fs, ts.length, parent_slot, cur, targets, decl.field_start as u64, decl.field_count as u64);
+                        match decl.shape_kind == SHAPE_FIXED_ARRAY && decl.array_element_type != 0u32 {
+                            false -> {},
+                            true -> {
+                                let elem_slot: u64 = (decl.array_element_type - 1u32) as u64;
+                                match elem_slot < ts.length {
+                                    false -> {},
+                                    true -> {
+                                        let pos: u64 = cur[elem_slot];
+                                        match pos < targets.length {
+                                            true -> {
+                                                targets[pos] = parent_slot;
+                                                cur[elem_slot] = pos + 1u64;
+                                            },
+                                            false -> {}
+                                        };
+                                    }
+                                };
+                            }
+                        };
+                    }
+                };
+                scatter_reverse_edges(ts, fs, flags, cur, targets, parent_slot + 1u64)
+            }
+        }
+    }
+
+    machine seed_worklist_csr(
+        flags: @[bool],
+        type_count: u64,
+        idx: u64,
+        wl: @mutable [u64],
+        tail: u64
+    ) -> u64
+        requires type_count <= flags.length && type_count <= wl.length && idx <= type_count && tail <= type_count
+        ensures result <= type_count
+        terminates by type_count - idx
+    {
+        transition idx == type_count {
+            true -> tail,
+            false -> {
+                let next_tail: u64 = match flags[idx] && tail < type_count {
+                    true -> {
+                        wl[tail] = idx;
+                        tail + 1u64
+                    },
+                    false -> tail
+                };
+                seed_worklist_csr(flags, type_count, idx + 1u64, wl, next_tail)
+            }
+        }
+    }
+
+    machine enqueue_csr_parents(
+        targets: @[u64],
+        edge_idx: u64,
+        edge_end: u64,
+        type_count: u64,
+        flags: @mutable [bool],
+        wl: @mutable [u64],
+        tail: u64
+    ) -> u64
+        requires edge_end <= targets.length && edge_idx <= edge_end
+        requires type_count <= flags.length && type_count <= wl.length && tail <= type_count
+        ensures result <= type_count
+        terminates by edge_end - edge_idx
+    {
+        transition edge_idx == edge_end {
+            true -> tail,
+            false -> {
+                let parent_slot: u64 = targets[edge_idx];
+                let next_tail: u64 = match parent_slot < type_count {
+                    false -> tail,
+                    true ->
+                        match !flags[parent_slot] && tail < type_count {
+                            true -> {
+                                flags[parent_slot] = true;
+                                wl[tail] = parent_slot;
+                                tail + 1u64
+                            },
+                            false -> tail
+                        }
+                };
+                enqueue_csr_parents(targets, edge_idx + 1u64, edge_end, type_count, flags, wl, next_tail)
+            }
+        }
+    }
+
+    machine bfs_csr(
+        offs: @[u64],
+        targets: @[u64],
+        type_count: u64,
+        flags: @mutable [bool],
+        wl: @mutable [u64],
+        head: u64,
+        tail: u64,
+        remaining_steps: u64
+    )
+        requires type_count < offs.length && type_count <= flags.length && type_count <= wl.length
+        requires head <= type_count && tail <= type_count
+        terminates by remaining_steps
+    {
+        transition remaining_steps == 0u64 || head >= tail {
+            true -> {},
+            false -> {
+                let child_slot: u64 = wl[head];
+                let next_tail: u64 = match child_slot < type_count {
+                    false -> tail,
+                    true -> {
+                        let st: u64 = offs[child_slot];
+                        let en: u64 = offs[child_slot + 1u64];
+                        match st <= en && en <= targets.length {
+                            true -> enqueue_csr_parents(targets, st, en, type_count, flags, wl, tail),
+                            false -> tail
+                        }
+                    }
+                };
+                bfs_csr(offs, targets, type_count, flags, wl, head + 1u64, next_tail, remaining_steps - 1u64)
+            }
+        }
+    }
+}
+
 // Mark machines eligible for unmatched-sum expansion in O(K) when `has_subset_filter`
 // is true (scanning only `allowed_machine_slots`), or O(M) otherwise. Returns true if
 // at least one machine is eligible.

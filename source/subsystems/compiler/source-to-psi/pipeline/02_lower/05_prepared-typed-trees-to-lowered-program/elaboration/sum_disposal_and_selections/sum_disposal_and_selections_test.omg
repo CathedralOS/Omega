@@ -325,3 +325,176 @@ public machine test_sum_disposal_and_selections_entrypoints_wiring()
     assert_equal_bool(|entry|::should_scan_sum_disposal(true, 0u64), false);
     assert_equal_bool(|entry|::should_scan_sum_disposal(true, 2u64), true);
 }
+
+machine fill_81_cleanup_chain(
+    types: @mutable [|sum_disposal_reachability|::StructuralTypeSummary],
+    fields: @mutable [|sum_disposal_reachability|::StructuralFieldEdge],
+    i: u64
+)
+    requires types.length == 81u64 && fields.length == 81u64 && i <= 81u64
+    terminates by 81u64 - i
+{
+    transition i < 81u64 {
+        false -> {},
+        true -> {
+            // Types 1..79 alternate Record (field -> i+2) and FixedArray (elem -> i+2).
+            // Type 80 (slot 79) is the direct Sum seed. Type 81 (slot 80) is an isolated clean Record.
+            let is_seed: bool = i == 79u64;
+            let is_clean: bool = i == 80u64;
+            let is_array: bool = !is_seed && !is_clean && (i % 2u64) == 1u64;
+            let next_id: u32 = match is_seed || is_clean {
+                true -> 0u32,
+                false -> (i + 2u64) as u32
+            };
+            fields[i] = |sum_disposal_reachability|::StructuralFieldEdge {
+                is_erased: false,
+                is_structural_child: !is_seed && !is_clean && !is_array,
+                child_type_identifier: next_id
+            };
+            types[i] = |sum_disposal_reachability|::StructuralTypeSummary {
+                type_identifier: (i + 1u64) as u32,
+                shape_kind: match is_seed {
+                    true -> |sum_disposal_reachability|::SHAPE_SUM,
+                    false ->
+                        match is_array {
+                            true -> |sum_disposal_reachability|::SHAPE_FIXED_ARRAY,
+                            false -> |sum_disposal_reachability|::SHAPE_RECORD
+                        }
+                },
+                has_nominal_cleanup: false,
+                no_code_affine_cleanup: !is_seed,
+                descriptor_cleanup: true,
+                field_start: i as u32,
+                field_count: match !is_seed && !is_clean && !is_array {
+                    true -> 1u32,
+                    false -> 0u32
+                },
+                array_element_type: match is_array {
+                    true -> next_id,
+                    false -> 0u32
+                }
+            };
+            fill_81_cleanup_chain(types, fields, i + 1u64)
+        }
+    }
+}
+
+machine fill_40_provider_rows(
+    rows: @mutable [|provider_selection_validation|::SourceProviderRow],
+    i: u64
+)
+    requires rows.length == 40u64 && i <= 40u64
+    terminates by 40u64 - i
+{
+    transition i < 40u64 {
+        false -> {},
+        true -> {
+            let is_export: bool = (i % 2u64) == 0u64;
+            rows[i] = |provider_selection_validation|::SourceProviderRow {
+                row_kind: match is_export {
+                    true -> |provider_selection_validation|::PROVIDER_ROW_KIND_EXPORT,
+                    false -> |provider_selection_validation|::PROVIDER_ROW_KIND_SELECTION
+                },
+                target_slot_identifier: (40u64 - i) as u32,
+                schema_declaration_identifier: (100u64 + (39u64 - i)) as u32,
+                schema_application_identifier: (200u64 + i) as u32,
+                has_valid_provider_identity: true,
+                has_valid_provider_declaration: true,
+                has_valid_schema_declaration: true,
+                surface_matches_schema_application: true,
+                has_empty_provider_application: false
+            };
+            fill_40_provider_rows(rows, i + 1u64)
+        }
+    }
+}
+
+// 7. Unbounded O(V+E) CSR cleanup BFS (> 64 types) and O(N log N) heapsort provider validation.
+public machine test_unbounded_csr_cleanup_bfs_and_heapsort_provider_validation()
+    satisfies Stage05SumDisposalAndSelectionsTests::run
+    crashes? Trap
+{
+    // 1. 81-type graph (> 64 cap): reverse chain 1..80 propagates via CSR BFS; isolated type 81 stays false.
+    mutable types: [|sum_disposal_reachability|::StructuralTypeSummary; 81];
+    mutable fields: [|sum_disposal_reachability|::StructuralFieldEdge; 81];
+    fill_81_cleanup_chain(@mutable types[..], @mutable fields[..], 0u64);
+    mutable flags: [bool; 81];
+    mutable offsets: [u64; 82];
+    mutable cursors: [u64; 81];
+    mutable parent_targets: [u64; 81];
+    mutable worklist: [u64; 81];
+
+    let csr_ok: |sum_disposal_reachability|::CleanupReachabilityCsrResult = |entry|::propagate_case_cleanup_types_csr(
+        @types[..],
+        @fields[..],
+        @mutable flags[..],
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable parent_targets[..],
+        @mutable worklist[..]
+    );
+    assert_equal_bool(csr_ok.ok, true);
+    assert_equal_bool(csr_ok.is_densely_indexed, true);
+    assert_equal_bool(csr_ok.any_type_needs_case_cleanup, true);
+    assert_equal_bool(flags[0u64], true);
+    assert_equal_bool(flags[40u64], true);
+    assert_equal_bool(flags[79u64], true);
+    assert_equal_bool(flags[80u64], false);
+
+    // Negative twins: undersized parent_targets and undersized offsets fail closed (ok == false).
+    mutable tiny_targets: [u64; 10];
+    let bad_targets: |sum_disposal_reachability|::CleanupReachabilityCsrResult = |entry|::propagate_case_cleanup_types_csr(
+        @types[..],
+        @fields[..],
+        @mutable flags[..],
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable tiny_targets[..],
+        @mutable worklist[..]
+    );
+    assert_equal_bool(bad_targets.ok, false);
+
+    mutable tiny_offsets: [u64; 81];
+    let bad_offsets: |sum_disposal_reachability|::CleanupReachabilityCsrResult = |entry|::propagate_case_cleanup_types_csr(
+        @types[..],
+        @fields[..],
+        @mutable flags[..],
+        @mutable tiny_offsets[..],
+        @mutable cursors[..],
+        @mutable parent_targets[..],
+        @mutable worklist[..]
+    );
+    assert_equal_bool(bad_offsets.ok, false);
+
+    // 2. O(N log N) provider selection validation across 40 rows with exact earliest-row precedence.
+    mutable rows: [|provider_selection_validation|::SourceProviderRow; 40];
+    fill_40_provider_rows(@mutable rows[..], 0u64);
+    mutable order_scratch: [u64; 40];
+    assert_equal_u32(
+        |entry|::validate_provider_selection_rows_with_scratch(@rows[..], @mutable order_scratch[..]),
+        |provider_selection_validation|::PROVIDER_VALIDATION_OK
+    );
+
+    // Duplicate selection at index 25 (matches index 5) + duplicate export at index 34 (matches index 4):
+    // earliest offending row is index 25 -> DUPLICATE_SELECTION!
+    rows[25u64] = rows[5u64];
+    rows[34u64] = rows[4u64];
+    assert_equal_u32(
+        |entry|::validate_provider_selection_rows_with_scratch(@rows[..], @mutable order_scratch[..]),
+        |provider_selection_validation|::PROVIDER_VALIDATION_DUPLICATE_SELECTION
+    );
+
+    // Invalid identity at index 10 precedes duplicate selection at index 25 -> INVALID_IDENTITY!
+    rows[10u64].has_valid_provider_identity = false;
+    assert_equal_u32(
+        |entry|::validate_provider_selection_rows_with_scratch(@rows[..], @mutable order_scratch[..]),
+        |provider_selection_validation|::PROVIDER_VALIDATION_INVALID_IDENTITY
+    );
+
+    // Negative twin: undersized order_scratch fails closed with PROVIDER_VALIDATION_CAPACITY.
+    mutable tiny_order: [u64; 10];
+    assert_equal_u32(
+        |entry|::validate_provider_selection_rows_with_scratch(@rows[..], @mutable tiny_order[..]),
+        |provider_selection_validation|::PROVIDER_VALIDATION_CAPACITY
+    );
+}
