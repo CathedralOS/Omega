@@ -2,7 +2,7 @@
 // Transfer range, field policy, logical extent coverage, unit overlap checks,
 // zero-allocation canonical field-access encoding, and FNV-1a plan fingerprints.
 
-use access_fields.omg as af;
+use access/access_fields.omg as af;
 
 const LOCAL_U64_MAX: u64 = 18446744073709551615u64;
 const LOCAL_MAX_BYTE_FOR_BITS: u64 = 2305843009213693951u64;
