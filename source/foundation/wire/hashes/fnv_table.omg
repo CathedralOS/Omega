@@ -85,7 +85,12 @@ public machine fnv_recommended_buckets(
                 let doubled: u64 = current + current;
                 transition doubled >= target {
                     true -> doubled,
-                    false -> next_pow2(doubled, target)
+                    false -> {
+                        transition doubled > current && target -doubled < target -current {
+                            true -> next_pow2(doubled, target),
+                            false -> current
+                        }
+                    }
                 }
             }
         }
