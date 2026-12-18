@@ -1660,7 +1660,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
         }
     }
     machine upper(index: i32, bound: OmegaEntryBound, argument: i32) {
-        transition self.parameter_types[bound.root] >= 400000 {
+        transition (self.parameter_types[bound.root] >= 400000) || (bound.field >= 0) {
             true -> upper_reference(index, bound, argument)
             _ -> proved_order(index, self.prove_word_ceiling(source, state_index, before, argument,
                 bound.maximum, bound.ceiling_high, guard, truth))
@@ -1721,6 +1721,13 @@ machine OmegaScalarCompiler::prove_call_bounds(
         transition self.value_kinds[argument] {
             OmegaCheckedValueKind::Borrow -> upper_place(index, bound, self.value_payloads[argument])
             OmegaCheckedValueKind::ForwardedReference -> upper_place(index, bound, argument)
+            OmegaCheckedValueKind::Place -> upper_owned_record(index, bound, argument)
+            _ -> unsupported()
+        }
+    }
+    machine upper_owned_record(index: i32, bound: OmegaEntryBound, origin: i32) {
+        transition self.immutable_record_place(state_index, origin) {
+            1 -> upper_place(index, bound, origin)
             _ -> unsupported()
         }
     }

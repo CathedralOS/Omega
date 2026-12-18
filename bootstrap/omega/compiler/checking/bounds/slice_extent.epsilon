@@ -692,6 +692,8 @@ machine OmegaScalarCompiler::extent_const_slack_shifted(
         transition self.value_kinds[src] {
             OmegaCheckedValueKind::ExactAddition ->
                 shifted_add(arg, src, self.parser.binary_expressions[self.value_payloads[src]])
+            OmegaCheckedValueKind::ExactSubtraction ->
+                shifted_sub(arg, src, self.parser.binary_expressions[self.value_payloads[src]])
             OmegaCheckedValueKind::ExactWordArithmetic ->
                 shifted_word(arg, src, self.parser.binary_expressions[self.parser.expressions[src].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic ->
@@ -702,8 +704,21 @@ machine OmegaScalarCompiler::extent_const_slack_shifted(
     machine shifted_word(arg: i32, src: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> shifted_add(arg, src, row)
+            OmegaBinaryOperatorKind::Subtract -> shifted_sub(arg, src, row)
             _ -> 0
         }
+    }
+    // A checked unsigned subtraction `base - sub` satisfies `base - sub <= base`,
+    // and when `sub` is a nonnegative constant `k_sub`, `(base - k_sub) + k_req`
+    // is bounded by `base + k_fact` whenever `k_req - k_sub <= k_fact`.
+    machine shifted_sub(arg: i32, src: i32, row: OmegaBinaryExpressionSyntax) {
+        let k_sub: i32 = self.interval_literal(row.right);
+        return ((k_req <= k_fact) || ((k_sub >= 0) && (k_req - k_fact <= k_sub))) &&
+            ((k_req < k_fact) ||
+             ((k_sub > 0) && ((k_req <= k_fact) || (k_req - k_fact < k_sub))) ||
+             (omega_sum_entails(order, relation) == 1)) &&
+            ((src == arg) || (self.stable_predicate(state, row.left) == 1)) &&
+            (self.match_equation_term(state, o_base, OmegaEquationValue::Checked(row.left), OmegaEquationBindings::Current) == 1);
     }
     machine shifted_add(arg: i32, src: i32, row: OmegaBinaryExpressionSyntax) {
         transition true {
