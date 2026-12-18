@@ -8,11 +8,11 @@
 // - `data_sources`, `type_aliases`, `trait_schema_by_symbol`, `domain_carrier_types`,
 //   `owner_lifetime_counts`, `data_variant_counts`
 //
-// All tables operate over caller-owned slice views (`{omega_arena}/tables/fnv_table.omg`)
+// All tables operate over caller-owned slice views (`{wire}/hashes/fnv_table.omg`)
 // with zero fixed hard caps and zero string key copying, borrowing name spans directly
 // from `ResolvedSyntaxSideTable::names.bytes`.
 
-use {omega_arena}/tables/fnv_table.omg as fnv;
+use {wire}/hashes/fnv_table.omg as fnv;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 
 public const GLOBAL_SCOPE_ID: u32 = 0u32;

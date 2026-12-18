@@ -5,7 +5,7 @@
 // - single-publication `insert` rejecting undeclared or repeated binders
 // - `lookup` returning published `TypeReferenceHandle`
 
-use {omega_arena}/tables/fnv_table.omg as fnv;
+use {wire}/hashes/fnv_table.omg as fnv;
 
 public const LT_OK: u8 = 0u8;
 public const LT_ERR_REPEATED_BINDER: u8 = 1u8;

@@ -5,7 +5,7 @@ use build_root_operands.omg as bro;
 use type_syntax.omg as typer;
 use types/implementation_values.omg as impv;
 use types/side_table_fnv_lookups.omg as fnv_lookups;
-use {omega_arena}/tables/fnv_table.omg as fnv;
+use {wire}/hashes/fnv_table.omg as fnv;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;

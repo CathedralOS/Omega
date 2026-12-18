@@ -1,8 +1,8 @@
-// Positive and negative twin unit tests for `source/foundation/arena/tables/fnv_table.omg`.
+// Positive and negative twin unit tests for `source/foundation/wire/hashes/fnv_table.omg`.
 // Mirrors `source-rust/foundation/arena/src/fnv_table.rs` unit tests plus
 // fail-closed boundary/rehash/capacity/non-power-of-two negative twins.
 
-use tables/fnv_table.omg as fnv;
+use {wire}/hashes/fnv_table.omg as fnv;
 
 public data FnvTableTestBufs {
     u64_entries: [|fnv|::FlatFnvU64Entry; 256];
