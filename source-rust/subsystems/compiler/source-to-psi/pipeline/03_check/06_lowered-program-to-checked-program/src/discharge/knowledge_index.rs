@@ -7,7 +7,10 @@ use super::verification::Hypotheses;
 use crate::ProofSearchActivity;
 use crate::control_flow::graph::Graph;
 use crate::proofs::{known, prove};
-use proof_admission::{ProofEvidenceEnvelope, ProofSystemMarker};
+use proof_admission::{
+    PrimitiveJudgment, ProofEvidenceEnvelope, ProofNode, ProofRule, ProofSystemMarker,
+    decide_primitive,
+};
 use semantic_vocabulary::{
     BlockId, EvidenceIdentity, MachineId, ObligationId, Proposition, PropositionContext,
     ScalarTerm, ValueId,
@@ -1528,111 +1531,121 @@ pub(crate) fn search_proof_evidence_with_witnesses(
     ));
     #[cfg(feature = "publication-profile")]
     let _sample = crate::reports::profile::SEARCH.start(assumptions.len() + axioms.len());
-    let mut prover = prove::Prover::new(context, assumptions, axioms, values, activity);
-    if !diagnose {
-        prover = prover.with_speculative_join_budget();
-    }
-    let proof = prover.prove(goal).map_err(|reason| {
+    let proof = if let Some(direct) = try_direct_proof(context, goal, assumptions, axioms, 0) {
+        direct
+    } else {
+        let mut prover = prove::Prover::new(context, assumptions, axioms, values, activity);
         if !diagnose {
-            return unproved(
-                id,
-                obligation,
-                UnprovedCause::NoDerivation,
-                reason.to_owned(),
-            );
+            prover = prover.with_speculative_join_budget();
         }
-        // Classified by the goal's form, not by which search path failed
-        // last, so the outcome does not depend on search order: the form as
-        // written, and the form of the operations that define the values it
-        // names (`prove::reach`).
-        if prover.steps_exhausted() {
-            return unproved(
-                id,
-                obligation,
-                UnprovedCause::GoalStepsExhausted {
-                    limit: prover.step_limit(),
-                },
-                reason.to_owned(),
-            );
-        }
-        if prover.establishes_opposite_boolean(goal) {
-            return unproved(
-                id,
-                obligation,
-                UnprovedCause::NoDerivation,
-                "the established Boolean value is the opposite of the required value".to_owned(),
-            );
-        }
-        if prover.proves_modular_offset(goal) {
-            return unproved(
-                id,
-                obligation,
-                UnprovedCause::NoDerivation,
-                "the two sides differ by a proved nonzero offset at the declared integer width"
-                    .to_owned(),
-            );
-        }
-        if let Some(conflict) = prover.known_bit_conflict(goal) {
-            return unproved(
-                id,
-                obligation,
-                UnprovedCause::NoDerivation,
-                conflict.to_string(),
-            );
-        }
-        if diagnose {
-            if let Some(counterexample) = prover.order_counterexample(goal) {
-                let detail = match counterexamples {
-                    Some(out) => {
-                        record_counterexample(out, obligation, counterexample);
-                        "does not follow from the premises in scope".to_owned()
-                    }
-                    None => format!(
-                        "does not follow from the premises in scope (counterexample: {})",
-                        format_raw_counterexample(&counterexample)
-                    ),
-                };
-                return unproved(id, obligation, UnprovedCause::NoDerivation, detail);
+        prover.prove(goal).map_err(|reason| {
+            if !diagnose {
+                return unproved(
+                    id,
+                    obligation,
+                    UnprovedCause::NoDerivation,
+                    reason.to_owned(),
+                );
             }
-            if prover.floor_only() {
-                let mut probe_activity = ProofSearchActivity::default();
-                let mut probe_prover =
-                    prove::Prover::new(context, assumptions, axioms, values, &mut probe_activity);
-                if let Ok(default_proof) = probe_prover.prove(goal)
-                    && proof_admission::accept_proof_evidence(
+            // Classified by the goal's form, not by which search path failed
+            // last, so the outcome does not depend on search order: the form as
+            // written, and the form of the operations that define the values it
+            // names (`prove::reach`).
+            if prover.steps_exhausted() {
+                return unproved(
+                    id,
+                    obligation,
+                    UnprovedCause::GoalStepsExhausted {
+                        limit: prover.step_limit(),
+                    },
+                    reason.to_owned(),
+                );
+            }
+            if prover.establishes_opposite_boolean(goal) {
+                return unproved(
+                    id,
+                    obligation,
+                    UnprovedCause::NoDerivation,
+                    "the established Boolean value is the opposite of the required value"
+                        .to_owned(),
+                );
+            }
+            if prover.proves_modular_offset(goal) {
+                return unproved(
+                    id,
+                    obligation,
+                    UnprovedCause::NoDerivation,
+                    "the two sides differ by a proved nonzero offset at the declared integer width"
+                        .to_owned(),
+                );
+            }
+            if let Some(conflict) = prover.known_bit_conflict(goal) {
+                return unproved(
+                    id,
+                    obligation,
+                    UnprovedCause::NoDerivation,
+                    conflict.to_string(),
+                );
+            }
+            if diagnose {
+                if let Some(counterexample) = prover.order_counterexample(goal) {
+                    let detail = match counterexamples {
+                        Some(out) => {
+                            record_counterexample(out, obligation, counterexample);
+                            "does not follow from the premises in scope".to_owned()
+                        }
+                        None => format!(
+                            "does not follow from the premises in scope (counterexample: {})",
+                            format_raw_counterexample(&counterexample)
+                        ),
+                    };
+                    return unproved(id, obligation, UnprovedCause::NoDerivation, detail);
+                }
+                if prover.floor_only() {
+                    let mut probe_activity = ProofSearchActivity::default();
+                    let mut probe_prover = prove::Prover::new(
                         context,
-                        goal,
                         assumptions,
                         axioms,
-                        &default_proof,
-                    )
-                    .is_ok()
-                {
-                    return unproved(
-                        id,
-                        obligation,
-                        UnprovedCause::NoDerivation,
-                        "requires automation beyond the required automatic discharge floor; \
-                         cite a lemma, branch, or strengthen premises"
-                            .to_owned(),
+                        values,
+                        &mut probe_activity,
                     );
+                    if let Ok(default_proof) = probe_prover.prove(goal)
+                        && proof_admission::accept_proof_evidence(
+                            context,
+                            goal,
+                            assumptions,
+                            axioms,
+                            &default_proof,
+                        )
+                        .is_ok()
+                    {
+                        return unproved(
+                            id,
+                            obligation,
+                            UnprovedCause::NoDerivation,
+                            "requires automation beyond the required automatic discharge floor; \
+                             cite a lemma, branch, or strengthen premises"
+                                .to_owned(),
+                        );
+                    }
                 }
             }
-        }
-        let cause = if prover.has_rules_for(goal) && !prover.beyond_rules(goal, unreached) {
-            UnprovedCause::NoDerivation
-        } else if prover.has_input_counterexample_with_calls(goal, unreached, call_witnesses) {
-            return unproved(
-                id,
-                obligation,
-                UnprovedCause::NoDerivation,
-                "an input allowed by the stated premises violates this obligation".to_owned(),
-            );
-        } else {
-            UnprovedCause::NoRuleForGoalForm
-        };
-        unproved(id, obligation, cause, reason.to_owned())
-    })?;
+            let cause = if prover.has_rules_for(goal) && !prover.beyond_rules(goal, unreached) {
+                UnprovedCause::NoDerivation
+            } else if prover.has_input_counterexample_with_calls(goal, unreached, call_witnesses) {
+                return unproved(
+                    id,
+                    obligation,
+                    UnprovedCause::NoDerivation,
+                    "an input allowed by the stated premises violates this obligation".to_owned(),
+                );
+            } else {
+                UnprovedCause::NoRuleForGoalForm
+            };
+            unproved(id, obligation, cause, reason.to_owned())
+        })?
+    };
     let identity = EvidenceIdentity::new(obligation.get()).ok_or_else(|| {
         refusal(
             RefusalReason::ForeignIdentity,
@@ -1682,4 +1695,242 @@ pub(crate) fn formed_observation_axioms<'a>(
         }
     });
     axioms
+}
+
+/// Zero-allocation fast path for obligations already satisfied directly by an
+/// assumption, semantic axiom, conjunction elimination, symmetric equality,
+/// `Truth`, or reflexive equality — avoiding `Prover`/`Known` setup and fact
+/// normalization completely when no proof search is needed.
+fn try_direct_proof(
+    context: &PropositionContext,
+    goal: &Proposition,
+    assumptions: &[Proposition],
+    axioms: &[Proposition],
+    depth: u8,
+) -> Option<ProofNode> {
+    if let Some(proof) = find_direct_premise(goal, assumptions, true)
+        .or_else(|| find_direct_premise(goal, axioms, false))
+    {
+        return Some(proof);
+    }
+    match goal {
+        Proposition::Truth => Some(ProofNode {
+            conclusion: Proposition::Truth,
+            rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
+        }),
+        Proposition::Equal(left, right) => {
+            if left == right
+                && decide_primitive(context, goal, PrimitiveJudgment::ReflexiveEquality).is_ok()
+            {
+                return Some(ProofNode {
+                    conclusion: goal.clone(),
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
+                });
+            }
+            if let Some(equality) = find_symmetric_equality(left, right, assumptions, true)
+                .or_else(|| find_symmetric_equality(left, right, axioms, false))
+            {
+                return Some(ProofNode {
+                    conclusion: goal.clone(),
+                    rule: ProofRule::EqualitySymmetry {
+                        equality: std::sync::Arc::new(equality),
+                    },
+                });
+            }
+            None
+        }
+        Proposition::IntegerMathEqual(left, right) if left == right => {
+            decide_primitive(context, goal, PrimitiveJudgment::ReflexiveEquality)
+                .ok()
+                .map(|()| ProofNode {
+                    conclusion: goal.clone(),
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
+                })
+        }
+        Proposition::Conjunction(parts) if depth < 8 && !parts.is_empty() => {
+            let mut subproofs = Vec::with_capacity(parts.len());
+            for part in parts {
+                subproofs.push(std::sync::Arc::new(try_direct_proof(
+                    context,
+                    part,
+                    assumptions,
+                    axioms,
+                    depth + 1,
+                )?));
+            }
+            Some(ProofNode {
+                conclusion: goal.clone(),
+                rule: ProofRule::ConjunctionIntroduction(subproofs),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn find_direct_premise(
+    goal: &Proposition,
+    premises: &[Proposition],
+    is_assumption: bool,
+) -> Option<ProofNode> {
+    for (index, premise) in premises.iter().enumerate() {
+        if premise == goal {
+            return Some(ProofNode {
+                conclusion: goal.clone(),
+                rule: if is_assumption {
+                    ProofRule::Assumption { index }
+                } else {
+                    ProofRule::SemanticAxiom { index }
+                },
+            });
+        }
+        if matches!(premise, Proposition::Conjunction(_))
+            && let Some(proof) = find_in_conjunction(
+                goal,
+                premise,
+                &|| ProofNode {
+                    conclusion: premise.clone(),
+                    rule: if is_assumption {
+                        ProofRule::Assumption { index }
+                    } else {
+                        ProofRule::SemanticAxiom { index }
+                    },
+                },
+                0,
+            )
+        {
+            return Some(proof);
+        }
+    }
+    None
+}
+
+fn find_in_conjunction(
+    goal: &Proposition,
+    current: &Proposition,
+    make_parent: &dyn Fn() -> ProofNode,
+    depth: u8,
+) -> Option<ProofNode> {
+    if depth >= 16 {
+        return None;
+    }
+    let Proposition::Conjunction(parts) = current else {
+        return None;
+    };
+    for (conjunct, part) in parts.iter().enumerate() {
+        if part == goal {
+            return Some(ProofNode {
+                conclusion: goal.clone(),
+                rule: ProofRule::ConjunctionElimination {
+                    conjunction: std::sync::Arc::new(make_parent()),
+                    conjunct,
+                },
+            });
+        }
+        if matches!(part, Proposition::Conjunction(_))
+            && let Some(proof) = find_in_conjunction(
+                goal,
+                part,
+                &|| ProofNode {
+                    conclusion: part.clone(),
+                    rule: ProofRule::ConjunctionElimination {
+                        conjunction: std::sync::Arc::new(make_parent()),
+                        conjunct,
+                    },
+                },
+                depth + 1,
+            )
+        {
+            return Some(proof);
+        }
+    }
+    None
+}
+
+fn find_symmetric_equality(
+    left: &ScalarTerm,
+    right: &ScalarTerm,
+    premises: &[Proposition],
+    is_assumption: bool,
+) -> Option<ProofNode> {
+    for (index, premise) in premises.iter().enumerate() {
+        if let Proposition::Equal(a, b) = premise
+            && a == right
+            && b == left
+        {
+            return Some(ProofNode {
+                conclusion: premise.clone(),
+                rule: if is_assumption {
+                    ProofRule::Assumption { index }
+                } else {
+                    ProofRule::SemanticAxiom { index }
+                },
+            });
+        }
+        if matches!(premise, Proposition::Conjunction(_))
+            && let Some(proof) = find_symmetric_in_conjunction(
+                left,
+                right,
+                premise,
+                &|| ProofNode {
+                    conclusion: premise.clone(),
+                    rule: if is_assumption {
+                        ProofRule::Assumption { index }
+                    } else {
+                        ProofRule::SemanticAxiom { index }
+                    },
+                },
+                0,
+            )
+        {
+            return Some(proof);
+        }
+    }
+    None
+}
+
+fn find_symmetric_in_conjunction(
+    left: &ScalarTerm,
+    right: &ScalarTerm,
+    current: &Proposition,
+    make_parent: &dyn Fn() -> ProofNode,
+    depth: u8,
+) -> Option<ProofNode> {
+    if depth >= 16 {
+        return None;
+    }
+    let Proposition::Conjunction(parts) = current else {
+        return None;
+    };
+    for (conjunct, part) in parts.iter().enumerate() {
+        if let Proposition::Equal(a, b) = part
+            && a == right
+            && b == left
+        {
+            return Some(ProofNode {
+                conclusion: part.clone(),
+                rule: ProofRule::ConjunctionElimination {
+                    conjunction: std::sync::Arc::new(make_parent()),
+                    conjunct,
+                },
+            });
+        }
+        if matches!(part, Proposition::Conjunction(_))
+            && let Some(proof) = find_symmetric_in_conjunction(
+                left,
+                right,
+                part,
+                &|| ProofNode {
+                    conclusion: part.clone(),
+                    rule: ProofRule::ConjunctionElimination {
+                        conjunction: std::sync::Arc::new(make_parent()),
+                        conjunct,
+                    },
+                },
+                depth + 1,
+            )
+        {
+            return Some(proof);
+        }
+    }
+    None
 }

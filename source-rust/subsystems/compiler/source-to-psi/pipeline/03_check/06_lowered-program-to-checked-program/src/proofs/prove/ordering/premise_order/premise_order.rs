@@ -575,7 +575,7 @@ impl Prover<'_> {
         }
 
         let active_subjects = self
-            .bound_facts
+            .bound_facts()
             .non_empty_member_values()
             .filter_map(|id| {
                 let ty = self.values.scalar_type(id)?.as_integer()?;
@@ -597,7 +597,7 @@ impl Prover<'_> {
         match goal {
             Proposition::IntegerMathLessThan(..) | Proposition::IntegerMathLessOrEqual(..) => {}
             Proposition::LessThan(l, r) | Proposition::LessOrEqual(l, r) => {
-                if !self.bound_facts.has_mixed_or_shifted_order
+                if !self.bound_facts().has_mixed_or_shifted_order
                     && matches!(
                         (l, r),
                         (

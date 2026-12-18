@@ -41,7 +41,7 @@ impl<'a> Prover<'a> {
             };
             let scalar = ScalarTerm::value(*value, ScalarType::Integer(*source_type));
             let mut cursor = BoundFactCursor::default();
-            while let Some(index) = self.bound_facts.next(*value, &mut cursor) {
+            while let Some(index) = self.bound_facts().next(*value, &mut cursor) {
                 let fact = &self.facts[index];
                 let Proposition::LessThan(low, high) = fact.proposition() else {
                     continue;
@@ -388,7 +388,7 @@ impl<'a> Prover<'a> {
             };
             let mut other_bound = None;
             let mut cursor = BoundFactCursor::default();
-            while let Some(index) = self.bound_facts.next(*value, &mut cursor) {
+            while let Some(index) = self.bound_facts().next(*value, &mut cursor) {
                 let premise = self.facts[index].proposition();
                 let Proposition::LessOrEqual(left, right) = premise else {
                     continue;
@@ -904,7 +904,7 @@ impl<'a> Prover<'a> {
             prover.mathematical_bound_order(low, high, false)
         };
 
-        if !self.bound_facts.has_mixed_or_shifted_order {
+        if !self.bound_facts().has_mixed_or_shifted_order {
             return None;
         }
         for index in 0..self.facts.len() {

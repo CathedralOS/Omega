@@ -78,13 +78,13 @@ impl<'a> Prover<'a> {
         // Facts stay fixed during this search. Build a candidate's proof
         // only after its opposite succeeds; a failed search cannot use it.
         // Keep orders, literal equalities and guards in the same order.
-        let non_axiom_count = self.bound_facts.non_axiom_facts().len();
+        let non_axiom_count = self.bound_facts().non_axiom_facts().len();
         let mut local_has_order = false;
         for pos in 0..non_axiom_count {
             if self.steps_exhausted {
                 return None;
             }
-            let index = self.bound_facts.non_axiom_facts()[pos];
+            let index = self.bound_facts().non_axiom_facts()[pos];
             let fact = &self.facts[index];
             if local_only && !self.is_local_fact(fact) {
                 continue;
@@ -122,7 +122,7 @@ impl<'a> Prover<'a> {
             if self.steps_exhausted {
                 return None;
             }
-            let index = self.bound_facts.non_axiom_facts()[pos];
+            let index = self.bound_facts().non_axiom_facts()[pos];
             let fact = &self.facts[index];
             if local_only && !self.is_local_fact(fact) {
                 continue;
@@ -162,7 +162,7 @@ impl<'a> Prover<'a> {
             if self.steps_exhausted {
                 return None;
             }
-            let index = self.bound_facts.non_axiom_facts()[pos];
+            let index = self.bound_facts().non_axiom_facts()[pos];
             let fact = &self.facts[index];
             if local_only && !self.is_local_fact(fact) {
                 continue;
@@ -193,9 +193,9 @@ impl<'a> Prover<'a> {
         goal: &Proposition,
         local_only: bool,
     ) -> Option<ProofNode> {
-        let non_axiom_count = self.bound_facts.non_axiom_facts().len();
+        let non_axiom_count = self.bound_facts().non_axiom_facts().len();
         for pos in 0..non_axiom_count {
-            let index = self.bound_facts.non_axiom_facts()[pos];
+            let index = self.bound_facts().non_axiom_facts()[pos];
             if local_only && !self.is_local_fact(&self.facts[index]) {
                 continue;
             }
@@ -612,12 +612,12 @@ impl<'a> Prover<'a> {
         let mut through_cut = None;
         let mut cut_subjects = None;
         let mut unrelated_refutable = Vec::new();
-        let disjunction_count = self.bound_facts.all_disjunctions().len();
+        let disjunction_count = self.bound_facts().all_disjunctions().len();
         for pos in 0..disjunction_count {
             if self.steps_exhausted {
                 break;
             }
-            let index = self.bound_facts.all_disjunctions()[pos];
+            let index = self.bound_facts().all_disjunctions()[pos];
             let fact = &self.facts[index];
             let Proposition::Disjunction(parts) = fact.proposition() else {
                 continue;
@@ -845,7 +845,7 @@ impl<'a> Prover<'a> {
         let mut connected = Vec::new();
         collect_proposition_values(goal, &mut connected);
         let mut choice_owner: Vec<(ValueId, usize)> = Vec::new();
-        for &index in self.bound_facts.all_disjunctions() {
+        for &index in self.bound_facts().all_disjunctions() {
             if let Proposition::Disjunction(parts) = self.facts[index].proposition()
                 && let Some(ids) = distinct_positive_boolean_choice(parts)
             {

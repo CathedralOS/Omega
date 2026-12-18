@@ -764,8 +764,8 @@ impl<'a> Prover<'a> {
         &mut self,
         goal: &Proposition,
     ) -> Option<ProofNode> {
-        for position in self.implications.candidates(goal) {
-            let index = self.implications.positions[position].1;
+        for position in self.implications().candidates(goal) {
+            let index = self.implications().positions[position].1;
             let Proposition::Implication {
                 premise,
                 conclusion,

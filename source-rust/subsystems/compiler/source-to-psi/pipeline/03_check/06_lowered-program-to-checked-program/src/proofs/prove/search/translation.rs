@@ -906,7 +906,7 @@ impl<'a> Prover<'a> {
                 _ => None,
             }
         }
-        let math_eq_indices = self.bound_facts.math_equalities();
+        let math_eq_indices = self.bound_facts().math_equalities();
         if math_eq_indices.is_empty() {
             return None;
         }
@@ -1154,9 +1154,9 @@ impl<'a> Prover<'a> {
             (IntegerMathTerm::IntegerLiteral(_), term) => (term, false),
             _ => return None,
         };
-        let math_eq_count = self.bound_facts.math_equalities().len();
+        let math_eq_count = self.bound_facts().math_equalities().len();
         for pos in 0..math_eq_count {
-            let index = self.bound_facts.math_equalities()[pos];
+            let index = self.bound_facts().math_equalities()[pos];
             let Proposition::IntegerMathEqual(first, second) = self.facts[index].proposition()
             else {
                 continue;

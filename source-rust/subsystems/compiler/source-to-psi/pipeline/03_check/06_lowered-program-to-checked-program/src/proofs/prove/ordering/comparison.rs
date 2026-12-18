@@ -568,7 +568,7 @@ impl<'a> Prover<'a> {
         // compound term. Reuse the prepared ordinal index, including its
         // opaque-term fallback, without changing which fact is tried first.
         let mut cursor = BoundFactCursor::default();
-        while let Some(index) = self.bound_facts.next(value, &mut cursor) {
+        while let Some(index) = self.bound_facts().next(value, &mut cursor) {
             let axiom = self.facts[index].axiom;
             // Classify while borrowing `self.facts[index].proposition()` so
             // non-matching facts and direct/equality steps never clone the
