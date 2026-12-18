@@ -47,15 +47,15 @@ public data LockfilePublishCheckResult [copy] {
     has_next_step: bool;
 }
 
-// End-to-end lockfile validation and recovery composing:
-// 1. `lockfile_target_validation::validate_package_lock`
+// End-to-end unbounded-slice lockfile validation and recovery composing:
+// 1. `lockfile_target_validation::validate_package_lock_in_slice`
 // 2. `lockfile_reader::recover_lock_targets_and_aggregate_limits`
-// 3. `lock_acceptance_and_budget::validate_acceptance_rows_stream`
-// 4. `compilation_text::validate_compilation_record`
-// 5. `historical_decisions::capture_policy_decisions`
+// 3. `lock_acceptance_and_budget::validate_acceptance_rows_stream_in_slice`
+// 4. `compilation_text::validate_compilation_record_in_slice`
+// 5. `historical_decisions::capture_policy_decisions_in_slice`
 // 6. `policy_membership::validate_policy_source_membership`
-public machine admit_package_lock_recovery(
-    target_summaries: @[|ltv|::LockTargetSummary; 16],
+public machine admit_package_lock_recovery_slice(
+    target_summaries: @[|ltv|::LockTargetSummary],
     target_count: u64,
     lock_limits: |ltv|::PackageLockLimits,
     reader_targets: @[|lfr|::LockTargetSectionInput],
@@ -63,7 +63,7 @@ public machine admit_package_lock_recovery(
     reader_limits: |lfr|::LockRecoveryLimits,
     acceptance_schema: u64,
     acceptance_text_len: u64,
-    acceptance_rows: @[|lab|::AcceptanceStreamRow; 16],
+    acceptance_rows: @[|lab|::AcceptanceStreamRow],
     acceptance_row_count: u64,
     acceptance_max_rows: u64,
     acceptance_max_owned: u64,
@@ -72,21 +72,20 @@ public machine admit_package_lock_recovery(
     compiler_lo: u64,
     parsed_coords: |ct|::CompCoordinates,
     expected_coords: |ct|::CompCoordinates,
-    comp_bindings: @[|ct|::SemanticBindingRow; 16],
+    comp_bindings: @[|ct|::SemanticBindingRow],
     comp_binding_count: u64,
-    comp_perms: @[|ct|::PermissionRow; 16],
+    comp_perms: @[|ct|::PermissionRow],
     has_native_row: bool,
-    native_hex: @[u8; 64],
-    native_hex_len: u64,
+    native_hex: @[u8],
     native_decoded_nonempty: bool,
-    native_out: @mutable [u8; 32],
+    native_out: @mutable [u8],
     comp_budget: @mutable |ct|::CompBudget,
     dec_source_fp: u64,
     dec_changes_cand_fp: u64,
     dec_changes_fp: u64,
     dec_res_cmp_fp: u64,
     dec_has_baseline: bool,
-    dec_supplied: @[|hd|::PolicyDecisionRow; 16],
+    dec_supplied: @[|hd|::PolicyDecisionRow],
     dec_supplied_count: u64,
     dec_limits: |hd|::PolicyLimits,
     sorted_pkg_ids: @[u64],
@@ -96,7 +95,7 @@ public machine admit_package_lock_recovery(
 ) -> LockfileRecoveryResult
     requires target_count <= reader_targets.length && pkg_id_count <= sorted_pkg_ids.length && baseline_count <= baselines.length
 {
-    let tgt_res: |ltv|::PackageLockValidationResult = |ltv|::validate_package_lock(target_summaries, target_count, lock_limits);
+    let tgt_res: |ltv|::PackageLockValidationResult = |ltv|::validate_package_lock_in_slice(target_summaries, target_count, lock_limits);
     match tgt_res.status != |oa|::LOCK_OK {
         true ->
             LockfileRecoveryResult {
@@ -127,7 +126,7 @@ public machine admit_package_lock_recovery(
                         decisions_captured: 0u64
                     },
                 false -> {
-                    let acc_res: |lab|::AcceptanceReadOutcome = |lab|::validate_acceptance_rows_stream(
+                    let acc_res: |lab|::AcceptanceReadOutcome = |lab|::validate_acceptance_rows_stream_in_slice(
                         acceptance_schema,
                         acceptance_text_len,
                         acceptance_rows,
@@ -145,7 +144,7 @@ public machine admit_package_lock_recovery(
                                 decisions_captured: 0u64
                             },
                         false -> {
-                            let comp_res: |ct|::CompReadOutcome = |ct|::validate_compilation_record(
+                            let comp_res: |ct|::CompReadOutcome = |ct|::validate_compilation_record_in_slice(
                                 comp_text_len,
                                 compiler_hi,
                                 compiler_lo,
@@ -156,7 +155,6 @@ public machine admit_package_lock_recovery(
                                 comp_perms,
                                 has_native_row,
                                 native_hex,
-                                native_hex_len,
                                 native_decoded_nonempty,
                                 native_out,
                                 comp_budget
@@ -171,7 +169,7 @@ public machine admit_package_lock_recovery(
                                         decisions_captured: 0u64
                                     },
                                 false -> {
-                                    let dec_res: |hd|::CapturePolicyOutcome = |hd|::capture_policy_decisions(
+                                    let dec_res: |hd|::CapturePolicyOutcome = |hd|::capture_policy_decisions_in_slice(
                                         dec_source_fp,
                                         dec_changes_cand_fp,
                                         dec_changes_fp,
@@ -228,6 +226,93 @@ public machine admit_package_lock_recovery(
             }
         }
     }
+}
+
+public machine admit_package_lock_recovery(
+    target_summaries: @[|ltv|::LockTargetSummary; 16],
+    target_count: u64,
+    lock_limits: |ltv|::PackageLockLimits,
+    reader_targets: @[|lfr|::LockTargetSectionInput],
+    reader_occurrences: @[|lfr|::LockOccurrenceInput],
+    reader_limits: |lfr|::LockRecoveryLimits,
+    acceptance_schema: u64,
+    acceptance_text_len: u64,
+    acceptance_rows: @[|lab|::AcceptanceStreamRow; 16],
+    acceptance_row_count: u64,
+    acceptance_max_rows: u64,
+    acceptance_max_owned: u64,
+    comp_text_len: u64,
+    compiler_hi: u64,
+    compiler_lo: u64,
+    parsed_coords: |ct|::CompCoordinates,
+    expected_coords: |ct|::CompCoordinates,
+    comp_bindings: @[|ct|::SemanticBindingRow; 16],
+    comp_binding_count: u64,
+    comp_perms: @[|ct|::PermissionRow; 16],
+    has_native_row: bool,
+    native_hex: @[u8; 64],
+    native_hex_len: u64,
+    native_decoded_nonempty: bool,
+    native_out: @mutable [u8; 32],
+    comp_budget: @mutable |ct|::CompBudget,
+    dec_source_fp: u64,
+    dec_changes_cand_fp: u64,
+    dec_changes_fp: u64,
+    dec_res_cmp_fp: u64,
+    dec_has_baseline: bool,
+    dec_supplied: @[|hd|::PolicyDecisionRow; 16],
+    dec_supplied_count: u64,
+    dec_limits: |hd|::PolicyLimits,
+    sorted_pkg_ids: @[u64],
+    pkg_id_count: u64,
+    baselines: @[|pm|::PolicyBaselineRow],
+    baseline_count: u64
+) -> LockfileRecoveryResult
+    requires target_count <= reader_targets.length && pkg_id_count <= sorted_pkg_ids.length && baseline_count <= baselines.length
+{
+    let safe_hex_len: u64 = match has_native_row && native_hex_len <= 64u64 {
+        true -> native_hex_len,
+        false -> 0u64
+    };
+    admit_package_lock_recovery_slice(
+        @target_summaries[..],
+        target_count,
+        lock_limits,
+        reader_targets,
+        reader_occurrences,
+        reader_limits,
+        acceptance_schema,
+        acceptance_text_len,
+        @acceptance_rows[..],
+        acceptance_row_count,
+        acceptance_max_rows,
+        acceptance_max_owned,
+        comp_text_len,
+        compiler_hi,
+        compiler_lo,
+        parsed_coords,
+        expected_coords,
+        @comp_bindings[..],
+        comp_binding_count,
+        @comp_perms[..],
+        has_native_row,
+        @native_hex[0u64..safe_hex_len],
+        native_decoded_nonempty,
+        @mutable native_out[..],
+        comp_budget,
+        dec_source_fp,
+        dec_changes_cand_fp,
+        dec_changes_fp,
+        dec_res_cmp_fp,
+        dec_has_baseline,
+        @dec_supplied[..],
+        dec_supplied_count,
+        dec_limits,
+        sorted_pkg_ids,
+        pkg_id_count,
+        baselines,
+        baseline_count
+    )
 }
 
 // Verify two-file publication transaction preconditions (`build.omg` + `omega.lock`)

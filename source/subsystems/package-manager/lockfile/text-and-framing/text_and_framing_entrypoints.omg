@@ -73,3 +73,85 @@ public machine writer_append_byte(
 ) -> u64 {
     |tf|::writer_append_byte(w, b)
 }
+
+public machine slice_writer_new(
+    maximum: u64,
+    section_terminator: bool
+) -> |tf|::FramedSliceWriter {
+    |tf|::slice_writer_new(maximum, section_terminator)
+}
+
+public machine slice_writer_row_bytes(
+    w: @mutable |tf|::FramedSliceWriter,
+    out: @mutable [u8],
+    label: @[u8],
+    val: @[u8]
+) -> u64 {
+    |tf|::slice_writer_row_bytes(w, out, label, val)
+}
+
+public machine slice_writer_row_u64(
+    w: @mutable |tf|::FramedSliceWriter,
+    out: @mutable [u8],
+    label: @[u8],
+    value: u64
+) -> u64 {
+    |tf|::slice_writer_row_u64(w, out, label, value)
+}
+
+public machine slice_writer_row_hex(
+    w: @mutable |tf|::FramedSliceWriter,
+    out: @mutable [u8],
+    label: @[u8],
+    raw: @[u8]
+) -> u64 {
+    |tf|::slice_writer_row_hex(w, out, label, raw)
+}
+
+public machine slice_writer_section(
+    w: @mutable |tf|::FramedSliceWriter,
+    out: @mutable [u8],
+    label: @[u8],
+    payload: @[u8]
+) -> u64 {
+    |tf|::slice_writer_section(w, out, label, payload)
+}
+
+public machine reader_line_slice(
+    r: @mutable |tf|::FramedReader,
+    buf: @[u8]
+) -> |tf|::SliceOutcome {
+    |tf|::reader_line_slice(r, buf)
+}
+
+public machine reader_field_slice(
+    r: @mutable |tf|::FramedReader,
+    buf: @[u8],
+    label: @[u8]
+) -> |tf|::SliceOutcome {
+    |tf|::reader_field_slice(r, buf, label)
+}
+
+public machine reader_count_slice(
+    r: @mutable |tf|::FramedReader,
+    buf: @[u8],
+    label: @[u8],
+    maximum: u64
+) -> |tf|::CountOutcome {
+    |tf|::reader_count_slice(r, buf, label, maximum)
+}
+
+public machine reader_section_slice(
+    r: @mutable |tf|::FramedReader,
+    buf: @[u8],
+    label: @[u8],
+    maximum: u64
+) -> |tf|::SliceOutcome {
+    |tf|::reader_section_slice(r, buf, label, maximum)
+}
+
+public machine reader_finish_slice(
+    r: |tf|::FramedReader
+) -> u64 {
+    |tf|::reader_finish_slice(r)
+}
