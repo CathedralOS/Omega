@@ -332,3 +332,30 @@ public machine test_equality_closed_eval_unbounded_slices()
     require_true(and_hi > 128u32);
     require_true(|ece|::classify_bitwise_and_closed_bound_slice(@h, @terms[..], true, and_hi, bound_hi) == |ece|::BW_BOUND_UPPER_COMMUTED);
 }
+
+machine verify_ece_bit_length_loop(
+    bit: u64
+)
+    requires bit <= 64u64
+    terminates by 64u64 - bit
+    crashes? Trap
+{
+    match bit < 64u64 {
+        false -> {},
+        true -> {
+            let expected: u32 = (bit + 1u64) as u32;
+            require_true(|ece|::bit_length_u64(1u64 << bit) == expected);
+            require_true(|ece|::bit_length_u64(18446744073709551615u64 >>(63u64 - bit)) == expected);
+            verify_ece_bit_length_loop(bit + 1u64)
+        }
+    }
+}
+
+public machine test_equality_closed_eval_binary_search_bit_length()
+    satisfies EqualityClosedEvalTests::run
+    crashes? Trap
+{
+    require_true(|ece|::bit_length_u64(0u64) == 0u32);
+    require_true(|ece|::bit_length_u64(18446744073709551615u64) == 64u32);
+    verify_ece_bit_length_loop(0u64);
+}

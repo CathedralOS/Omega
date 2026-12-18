@@ -64,52 +64,128 @@ machine select_i64(
     }
 }
 
-machine bit_length_u64_loop(
-    value: u64,
-    acc: u64
-) -> u64
-    requires acc <= 64u64
-    terminates by 64u64 - acc
-{
-    transition value == 0u64 {
-        true -> acc,
-        false -> {
-            transition acc < 64u64 {
-                true -> bit_length_u64_loop(value >> 1u64, acc + 1u64),
-                false -> acc
-            }
-        }
-    }
-}
-
 public machine bit_length_u64(
     value: u64
-) -> u64 {
-    bit_length_u64_loop(value, 0u64)
-}
-
-machine trailing_ones_u64_loop(
-    value: u64,
-    acc: u64
 ) -> u64
-    requires acc <= 64u64
-    terminates by 64u64 - acc
+    ensures result <= 64u64
 {
-    transition (value & 1u64) == 0u64 {
-        true -> acc,
+    transition value == 0u64 {
+        true -> 0u64,
         false -> {
-            transition acc < 64u64 {
-                true -> trailing_ones_u64_loop(value >> 1u64, acc + 1u64),
-                false -> acc
-            }
+            let hi32: bool = (value & 0xffffffff00000000u64) != 0u64;
+            let m1: u64 = match hi32 {
+                true -> value >> 32u64,
+                false -> value
+            };
+            let b1: u64 = match hi32 {
+                true -> 32u64,
+                false -> 0u64
+            };
+            let hi16: bool = (m1 & 0xffff0000u64) != 0u64;
+            let m2: u64 = match hi16 {
+                true -> m1 >> 16u64,
+                false -> m1
+            };
+            let b2: u64 = match hi16 {
+                true -> b1 + 16u64,
+                false -> b1
+            };
+            let hi8: bool = (m2 & 0xff00u64) != 0u64;
+            let m3: u64 = match hi8 {
+                true -> m2 >> 8u64,
+                false -> m2
+            };
+            let b3: u64 = match hi8 {
+                true -> b2 + 8u64,
+                false -> b2
+            };
+            let hi4: bool = (m3 & 0xf0u64) != 0u64;
+            let m4: u64 = match hi4 {
+                true -> m3 >> 4u64,
+                false -> m3
+            };
+            let b4: u64 = match hi4 {
+                true -> b3 + 4u64,
+                false -> b3
+            };
+            let hi2: bool = (m4 & 0xcu64) != 0u64;
+            let m5: u64 = match hi2 {
+                true -> m4 >> 2u64,
+                false -> m4
+            };
+            let b5: u64 = match hi2 {
+                true -> b4 + 2u64,
+                false -> b4
+            };
+            let hi1: u64 = match (m5 & 0x2u64) != 0u64 {
+                true -> b5 + 1u64,
+                false -> b5
+            };
+            hi1 + 1u64
         }
     }
 }
 
 public machine trailing_ones_u64(
     value: u64
-) -> u64 {
-    trailing_ones_u64_loop(value, 0u64)
+) -> u64
+    ensures result <= 64u64
+{
+    let inv: u64 = value ^ 18446744073709551615u64;
+    transition inv == 0u64 {
+        true -> 64u64,
+        false -> {
+            let z32: bool = (inv & 0xffffffffu64) == 0u64;
+            let m1: u64 = match z32 {
+                true -> inv >> 32u64,
+                false -> inv
+            };
+            let b1: u64 = match z32 {
+                true -> 32u64,
+                false -> 0u64
+            };
+            let z16: bool = (m1 & 0xffffu64) == 0u64;
+            let m2: u64 = match z16 {
+                true -> m1 >> 16u64,
+                false -> m1
+            };
+            let b2: u64 = match z16 {
+                true -> b1 + 16u64,
+                false -> b1
+            };
+            let z8: bool = (m2 & 0xffu64) == 0u64;
+            let m3: u64 = match z8 {
+                true -> m2 >> 8u64,
+                false -> m2
+            };
+            let b3: u64 = match z8 {
+                true -> b2 + 8u64,
+                false -> b2
+            };
+            let z4: bool = (m3 & 0xfu64) == 0u64;
+            let m4: u64 = match z4 {
+                true -> m3 >> 4u64,
+                false -> m3
+            };
+            let b4: u64 = match z4 {
+                true -> b3 + 4u64,
+                false -> b3
+            };
+            let z2: bool = (m4 & 0x3u64) == 0u64;
+            let m5: u64 = match z2 {
+                true -> m4 >> 2u64,
+                false -> m4
+            };
+            let b5: u64 = match z2 {
+                true -> b4 + 2u64,
+                false -> b4
+            };
+            match (m5 & 0x1u64) == 0u64 {
+                true -> b5 + 1u64,
+                false -> b5
+            }
+        }
+    }
 }
 
 machine naf_weight_u64_loop(

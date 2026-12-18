@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -76,4 +75,30 @@ public machine test_bitwise_or_prefix_image_and_fast_path()
     let split_hi: |abp|::BitwiseImageBound = |abp|::derive_bitwise_prefix_image(false, false, 53u64, 63u64, 26u64);
     assert_true(!split_hi.used_direct_or_fast_path);
     assert_true(split_hi.endpoint == 63u64);
+}
+
+machine verify_abp_bit_length_loop(
+    bit: u64
+)
+    requires bit <= 64u64
+    terminates by 64u64 - bit
+    crashes? Trap
+{
+    transition bit < 64u64 {
+        false -> {},
+        true -> {
+            assert_true(|abp|::bit_length_u64(1u64 << bit) == bit + 1u64);
+            assert_true(|abp|::bit_length_u64(18446744073709551615u64 >>(63u64 - bit)) == bit + 1u64);
+            verify_abp_bit_length_loop(bit + 1u64)
+        }
+    }
+}
+
+public machine test_bitwise_prefix_binary_search_bit_length()
+    satisfies BoundedArithmeticBitwisePrefixTests::run
+    crashes? Trap
+{
+    assert_true(|abp|::bit_length_u64(0u64) == 0u64);
+    assert_true(|abp|::bit_length_u64(18446744073709551615u64) == 64u64);
+    verify_abp_bit_length_loop(0u64);
 }

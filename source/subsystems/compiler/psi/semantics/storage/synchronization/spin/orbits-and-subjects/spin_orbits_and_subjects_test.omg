@@ -241,3 +241,34 @@ public machine test_wired_spin_orbits_and_subjects_entrypoints()
     assert_true(|ep|::spin_orbits_word_mask_for_width(8u64) == 255u64);
     assert_true(|ep|::spin_orbits_word_mask_for_width(0u64) == 0u64);
 }
+
+machine verify_msb_mask_low63_loop(
+    bit: u64
+)
+    requires bit <= 63u64
+    terminates by 63u64 - bit
+    crashes? Trap
+{
+    transition (bit < 63u64) {
+        false -> {},
+        true -> {
+            let expected: u64 = 1u64 << bit;
+            // Single bit, prefix of all lower bits, and high-bit-63 noise all resolve to `1 << bit`.
+            assert_true(|suo|::msb_mask_low63(expected) == expected);
+            let filled: u64 = 0x7fffffffffffffffu64 >>(62u64 - bit);
+            assert_true(|suo|::msb_mask_low63(filled) == expected);
+            assert_true(|suo|::msb_mask_low63(0x8000000000000000u64 | filled) == expected);
+            verify_msb_mask_low63_loop(bit + 1u64)
+        }
+    }
+}
+
+public machine test_spin_orbits_msb_mask_low63_bit_smear()
+    satisfies SpinOrbitsAndSubjectsTests::run
+    crashes? Trap
+{
+    assert_true(|suo|::msb_mask_low63(0u64) == 0u64);
+    assert_true(|suo|::msb_mask_low63(0x8000000000000000u64) == 0u64);
+    assert_true(|suo|::msb_mask_low63(0xffffffffffffffffu64) == 0x4000000000000000u64);
+    verify_msb_mask_low63_loop(0u64);
+}

@@ -293,3 +293,31 @@ public machine test_tail_conclusion_classification()
     assert_true(|bc|::classify_chain_tail(10i64, 7i64, true, true, true, false) == |bc|::TAIL_NONSTRICT_FROM_STRICT_TRANS);
     assert_true(|bc|::classify_chain_tail(10i64, 10i64, true, false, false, false) == |bc|::TAIL_REJECTED);
 }
+
+machine verify_chain_bitlen_and_pow2_loop(
+    k: u64
+)
+    requires k <= 63u64
+    terminates by 63u64 - k
+    crashes? Trap
+{
+    transition k < 63u64 {
+        false -> {},
+        true -> {
+            let p: i64 = |bc|::pow2_i64(k);
+            assert_true(p == ((1u64 << k) as i64));
+            assert_true(|bc|::bit_length_nonneg(p) == k + 1u64);
+            assert_true(|bc|::bit_length_nonneg(p - 1i64) == k);
+            verify_chain_bitlen_and_pow2_loop(k + 1u64)
+        }
+    }
+}
+
+public machine test_bounds_chain_binary_search_bit_length_and_pow2()
+    satisfies BoundedBoundsChainTests::run
+    crashes? Trap
+{
+    assert_true(|bc|::bit_length_nonneg(0i64) == 0u64);
+    assert_true(|bc|::bit_length_nonneg(9223372036854775807i64) == 63u64);
+    verify_chain_bitlen_and_pow2_loop(0u64);
+}
