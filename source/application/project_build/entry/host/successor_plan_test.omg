@@ -249,6 +249,37 @@ public machine test_nested_admission_requests_survive_the_return_to_an_ordinary_
     check(buffers.packages.requires_admission);
 }
 
+public machine test_returned_package_tests_are_separate_from_product_requests(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    |closure|::reset(@mutable buffers.packages);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+    |tickets|::begin(@mutable buffers.host.roots, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    buffers.host.roots.issued = 1;
+    buffers.host.roots.consumed = 1;
+    buffers.host.roots.group_sites = 1;
+    buffers.host.roots.group_count = 1;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+    check(|tickets|::finish(@mutable buffers.host.roots, owner, true) in |tickets|::Completion::Returned);
+    |closure|::reset(@mutable buffers.packages);
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(!buffers.packages.requires_admission && buffers.packages.pending_providers == 0);
+    buffers.host.registrations.owner.activation_id = 8;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+    |closure|::reset(@mutable buffers.packages);
+    buffers.host.registrations.owner.activation_id = 7;
+    buffers.host.roots.issued = 2;
+    buffers.host.roots.consumed = 2;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+}
+
 public machine test_successor_uses_the_normalized_dependency_alias_for_each_import(
     buffers: @mutable |staged|::Buffers
 )
