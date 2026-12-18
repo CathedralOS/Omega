@@ -732,31 +732,78 @@ machine evaluate_direct_call_for_formal(
 }
 
 // =========================================================================
-// In-place insertion sort for collected incoming call sites per callee
+// In-place binary heapsort for collected incoming call sites per callee
 // =========================================================================
 
-machine insert_site_down(
+machine build_site_inputs_max_heap(
     buf: @mutable [JoinSiteInput],
-    j: u64,
-    key: JoinSiteInput
+    heap_size: u64,
+    parent_index: u64
 )
-    requires j < buf.length
-    terminates by j
+    requires heap_size <= buf.length && parent_index < heap_size
+    terminates by parent_index
     reaches none
 {
-    match j == 0u64 {
-        true -> {
-            buf[0u64] = key;
-        },
+    sift_site_inputs_heap_down(buf, heap_size, parent_index);
+    match parent_index == 0u64 {
+        true -> {},
+        false -> build_site_inputs_max_heap(buf, heap_size, parent_index - 1u64)
+    }
+}
+
+machine drain_site_inputs_max_heap(
+    buf: @mutable [JoinSiteInput],
+    remaining_size: u64
+)
+    requires remaining_size <= buf.length
+    terminates by remaining_size
+    reaches none
+{
+    match remaining_size <= 1u64 {
+        true -> {},
         false -> {
-            let prev: JoinSiteInput = buf[j - 1u64];
-            match site_input_lt(key, prev) {
+            let swap_index: u64 = remaining_size - 1u64;
+            let largest_item: JoinSiteInput = buf[0u64];
+            buf[0u64] = buf[swap_index];
+            buf[swap_index] = largest_item;
+            sift_site_inputs_heap_down(buf, swap_index, 0u64);
+            drain_site_inputs_max_heap(buf, swap_index)
+        }
+    }
+}
+
+machine sift_site_inputs_heap_down(
+    buf: @mutable [JoinSiteInput],
+    heap_size: u64,
+    root_index: u64
+)
+    requires heap_size <= buf.length && root_index < heap_size
+    terminates by heap_size - root_index
+    reaches none
+{
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    match root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    buf[j] = prev;
-                    insert_site_down(buf, j - 1u64, key)
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match site_input_lt(buf[left_child], buf[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
                 },
-                false -> {
-                    buf[j] = key;
+                false -> left_child
+            };
+            match heap_size - largest_child < heap_size - root_index && site_input_lt(buf[root_index], buf[largest_child]) {
+                false -> {},
+                true -> {
+                    let root_item: JoinSiteInput = buf[root_index];
+                    buf[root_index] = buf[largest_child];
+                    buf[largest_child] = root_item;
+                    sift_site_inputs_heap_down(buf, heap_size, largest_child)
                 }
             }
         }
@@ -765,19 +812,17 @@ machine insert_site_down(
 
 machine sort_site_inputs(
     buf: @mutable [JoinSiteInput],
-    n: u64,
-    idx: u64
+    n: u64
 )
-    requires n <= buf.length && idx <= n
-    terminates by n - idx
+    requires n <= buf.length
     reaches none
 {
-    match idx >= n {
-        true -> {},
-        false -> {
-            let key: JoinSiteInput = buf[idx];
-            insert_site_down(buf, idx, key);
-            sort_site_inputs(buf, n, idx + 1u64)
+    match n > 1u64 {
+        false -> {},
+        true -> {
+            let last_parent: u64 = (n - 2u64) / 2u64;
+            build_site_inputs_max_heap(buf, n, last_parent);
+            drain_site_inputs_max_heap(buf, n);
         }
     }
 }
@@ -983,7 +1028,7 @@ machine plan_refinements_loop(
                                         true -> PlanUpdatesResult { ok: false, update_count: 0u64 },
                                         false -> {
                                             match collected.count > 1u64 {
-                                                true -> sort_site_inputs(site_scratch, collected.count, 1u64),
+                                                true -> sort_site_inputs(site_scratch, collected.count),
                                                 false -> {}
                                             };
                                             let joined: OptCallerRange = join_caller_inputs(expected, @site_scratch[0u64..collected.count]);
