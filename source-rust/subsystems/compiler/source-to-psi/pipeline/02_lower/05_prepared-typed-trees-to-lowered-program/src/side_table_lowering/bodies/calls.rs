@@ -262,7 +262,32 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
         } else if call.callee.is_valid() {
             // Dynamic callable / closure call (`callee(args)` where callee has Callable type).
-            let mut callable_expr = self.lower_expression(call.callee)?;
+            let mut callable_expr = self.lower_expression(call.callee).map_err(|mut error| {
+                // A resolved boundary member without a closed application is
+                // not a local callable. Retain its authored provider slot.
+                let resolved = self.context.resolved;
+                let member = resolved
+                    .expression_symbol(self.context.dense_index, handle)
+                    .or_else(|| resolved.expression_symbol(self.context.dense_index, call.callee));
+                if member.is_some_and(|symbol| {
+                    resolved
+                        .boundary_members
+                        .iter()
+                        .any(|&(_, candidate)| candidate == symbol)
+                }) {
+                    let name = self
+                        .context
+                        .syntax
+                        .expressions
+                        .expression(call.callee)
+                        .display_name(self.context.syntax);
+                    error.detail = format!(
+                        "cannot resolve boundary application `{name}` for provider selection: {}",
+                        error.detail
+                    );
+                }
+                error
+            })?;
             if let Some(ValueType::Record(record, _, _)) = callable_expr.result
                 && let Some((_, rows)) = self
                     .context
