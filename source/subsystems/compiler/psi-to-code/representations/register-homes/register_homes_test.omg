@@ -8,12 +8,11 @@ use {operation_evidence}/provenance.omg as prov;
 use {optimization_core}/budget.omg as bud;
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as dde;
-use constraints.omg as con;
+use manifest/constraints.omg as con;
 use literal_fold.omg as lf;
-use post_allocation_manifest.omg as man;
-use recovery.omg as rec;
+use manifest/post_allocation_manifest.omg as man;
+use manifest/recovery.omg as rec;
 use register_homes.omg as rh;
-use register_homes_entrypoints.omg as entry;
 
 public data RegisterHomesTestBufs {
     enc: |dde|::DomainDigestEncoder;
@@ -637,19 +636,19 @@ public machine test_wired_all_register_homes_entrypoints(
     crashes? Trap
 {
     mutable plan: |con|::AllocationLegalityPlan;
-    require_true(|entry|::register_homes_count_legality_virtual_registers(@plan, @bufs.legality_funcs[..0], 0u64) == 0u64);
+    require_true(|rh|::register_homes_count_legality_virtual_registers(@plan, @bufs.legality_funcs[..0], 0u64) == 0u64);
 
-    let empty_pol: |lf|::LiteralFoldPolicy = |entry|::register_homes_literal_fold_policy_empty();
-    let single_pol: |lf|::LiteralFoldPolicy = |entry|::register_homes_literal_fold_policy_single(1u32);
-    require_true(!|entry|::register_homes_literal_fold_policy_contains(empty_pol, single_pol));
-    require_true(|entry|::register_homes_literal_fold_policy_contains(single_pol, single_pol));
+    let empty_pol: |lf|::LiteralFoldPolicy = |rh|::register_homes_literal_fold_policy_empty();
+    let single_pol: |lf|::LiteralFoldPolicy = |rh|::register_homes_literal_fold_policy_single(1u32);
+    require_true(!|rh|::register_homes_literal_fold_policy_contains(empty_pol, single_pol));
+    require_true(|rh|::register_homes_literal_fold_policy_contains(single_pol, single_pol));
 
     mutable z: [u8; 32];
-    require_true(|entry|::register_homes_manifest_digest32_eq(@z, @z));
+    require_true(|rh|::register_homes_manifest_digest32_eq(@z, @z));
 
     mutable dest: |rec|::FixedViewCopyDestination;
-    require_true(|entry|::register_homes_fixed_view_copy_destination_eq(@dest, @dest));
+    require_true(|rh|::register_homes_fixed_view_copy_destination_eq(@dest, @dest));
 
-    let handle: |rh|::RegisterHomePlanHandle = |entry|::register_homes_plan_handle_of(7u64, true);
-    require_true(|entry|::register_homes_plan_handle_names(handle, 7u64, false));
+    let handle: |rh|::RegisterHomePlanHandle = |rh|::register_home_plan_handle_of(7u64, true);
+    require_true(|rh|::register_home_plan_handle_names(handle, 7u64, false));
 }

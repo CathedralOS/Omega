@@ -6,8 +6,8 @@
 use {backend_register_model}/register_vocabulary.omg as rv;
 use {operation_evidence}/provenance.omg as prov;
 use {optimization_core}/budget.omg as bud;
-use constraints.omg as con;
-use post_allocation_manifest.omg as man;
+use manifest/constraints.omg as con;
+use manifest/post_allocation_manifest.omg as man;
 
 // FixedPrecoloredSegmentHomePolicy / AllocatedCalleeSavedRequirementPolicy tags.
 public const SEGMENT_HOME_POLICY_MOST_CONSTRAINED_V1: u8 = 0u8;
