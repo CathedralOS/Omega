@@ -127,6 +127,13 @@ machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, express
     machine stable_call_ref(call: OmegaCallExpressionSyntax, idx: i32, arg: i32) {
         transition self.value_kinds[arg] {
             OmegaCheckedValueKind::ForwardedReference -> stable_call_fwd(call, idx, self.value_payloads[arg])
+            OmegaCheckedValueKind::Borrow -> stable_call_borrow(call, idx, self.parser.expressions[arg])
+            _ -> 0
+        }
+    }
+    machine stable_call_borrow(call: OmegaCallExpressionSyntax, idx: i32, row: OmegaExpressionSyntax) {
+        transition (row.payload1 == 0) && (row.payload0 >= 0) {
+            true -> stable_call_fwd(call, idx, self.place_roots[row.payload0])
             _ -> 0
         }
     }
