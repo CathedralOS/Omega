@@ -306,51 +306,166 @@ public data PrivateRefWriteOut [copy] {
     overflowed: bool;
 }
 
-machine insert_sorted_unique_slice_loop(
-    out_ids: @mutable [u64],
-    count: u64,
-    val: u64,
-    idx: u64
-) -> PrivateRefWriteOut
-    requires count <= out_ids.length && idx <= count
-    ensures result.count <= out_ids.length
-    terminates by count - idx
+data PrivateRefIngestState [copy] {
+    count: u64;
+    overflowed: bool;
+    strictly_sorted: bool;
+}
+
+machine binary_search_u64_exact(
+    sorted: @[u64],
+    low: u64,
+    span: u64,
+    needle: u64
+) -> bool
+    requires low <= sorted.length && span <= sorted.length - low
+    terminates by span
 {
-    transition idx < count {
-        false ->
-            match count < out_ids.length {
+    transition span > 0u64 {
+        false -> false,
+        true -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span_minus_one / 2u64;
+            transition half <= span_minus_one && half <= sorted.length - low {
+                false -> false,
                 true -> {
-                    out_ids[count] = val;
-                    PrivateRefWriteOut { count: count + 1u64, overflowed: false }
-                },
-                false -> PrivateRefWriteOut { count: count, overflowed: true }
-            },
-        true ->
-            match out_ids[idx] == val {
-                true -> PrivateRefWriteOut { count: count, overflowed: false },
-                false ->
-                    match out_ids[idx] > val {
-                        true ->
-                            match count < out_ids.length {
-                                false -> PrivateRefWriteOut { count: count, overflowed: true },
-                                true -> {
-                                    let prev: u64 = out_ids[idx];
-                                    out_ids[idx] = val;
-                                    insert_sorted_unique_slice_loop(out_ids, count, prev, idx + 1u64)
-                                }
-                            },
-                        false -> insert_sorted_unique_slice_loop(out_ids, count, val, idx + 1u64)
+                    let mid: u64 = low + half;
+                    let current: u64 = sorted[mid];
+                    transition current == needle {
+                        true -> true,
+                        false ->
+                            match current < needle {
+                                true -> binary_search_u64_exact(sorted, mid + 1u64, span_minus_one - half, needle),
+                                false -> binary_search_u64_exact(sorted, low, half, needle)
+                            }
                     }
+                }
             }
+        }
+    }
+}
+
+machine sift_u64_heap_down(
+    values: @mutable [u64],
+    heap_size: u64,
+    root_index: u64
+)
+    requires heap_size <= values.length && root_index < heap_size
+    terminates by heap_size - root_index
+{
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match values[left_child] < values[right_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
+                false -> {},
+                true -> {
+                    let root_value: u64 = values[root_index];
+                    values[root_index] = values[largest_child];
+                    values[largest_child] = root_value;
+                    sift_u64_heap_down(values, heap_size, largest_child)
+                }
+            }
+        }
+    }
+}
+
+machine build_u64_max_heap(
+    values: @mutable [u64],
+    heap_size: u64,
+    parent_index: u64
+)
+    requires heap_size <= values.length && parent_index < heap_size
+    terminates by parent_index
+{
+    sift_u64_heap_down(values, heap_size, parent_index);
+    transition parent_index == 0u64 {
+        true -> {},
+        false -> build_u64_max_heap(values, heap_size, parent_index - 1u64)
+    }
+}
+
+machine drain_u64_max_heap(
+    values: @mutable [u64],
+    remaining_size: u64
+)
+    requires remaining_size <= values.length
+    terminates by remaining_size
+{
+    transition remaining_size <= 1u64 {
+        true -> {},
+        false -> {
+            let swap_index: u64 = remaining_size - 1u64;
+            let largest_value: u64 = values[0u64];
+            values[0u64] = values[swap_index];
+            values[swap_index] = largest_value;
+            sift_u64_heap_down(values, swap_index, 0u64);
+            drain_u64_max_heap(values, swap_index)
+        }
+    }
+}
+
+machine dedup_sorted_u64_prefix(
+    values: @mutable [u64],
+    count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires count <= values.length && read_index <= count && write_index >= 1u64 && write_index <= read_index
+    ensures result <= count
+    terminates by count - read_index
+{
+    transition read_index < count {
+        false -> write_index,
+        true -> {
+            let candidate: u64 = values[read_index];
+            match candidate == values[write_index - 1u64] {
+                true -> dedup_sorted_u64_prefix(values, count, read_index + 1u64, write_index),
+                false -> {
+                    values[write_index] = candidate;
+                    dedup_sorted_u64_prefix(values, count, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_and_dedup_u64_prefix(
+    values: @mutable [u64],
+    count: u64
+) -> u64
+    requires count <= values.length
+    ensures result <= count
+{
+    transition count <= 1u64 {
+        true -> count,
+        false -> {
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_u64_max_heap(values, count, last_parent);
+            drain_u64_max_heap(values, count);
+            dedup_sorted_u64_prefix(values, count, 1u64, 1u64)
+        }
     }
 }
 
 machine collect_private_refs_slice_loop(
     raw: @[u64],
     out_ids: @mutable [u64],
-    acc: PrivateRefWriteOut,
+    acc: PrivateRefIngestState,
     idx: u64
-) -> PrivateRefWriteOut
+) -> PrivateRefIngestState
     requires acc.count <= out_ids.length && idx <= raw.length
     ensures result.count <= out_ids.length
     terminates by raw.length - idx
@@ -358,12 +473,78 @@ machine collect_private_refs_slice_loop(
     transition idx < raw.length {
         false -> acc,
         true -> {
-            let step: PrivateRefWriteOut = insert_sorted_unique_slice_loop(out_ids, acc.count, raw[idx], 0u64);
-            let next_acc: PrivateRefWriteOut = PrivateRefWriteOut {
-                count: step.count,
-                overflowed: acc.overflowed || step.overflowed
-            };
-            collect_private_refs_slice_loop(raw, out_ids, next_acc, idx + 1u64)
+            let value: u64 = raw[idx];
+            transition acc.count < out_ids.length {
+                true -> {
+                    let next_sorted: bool = match acc.count == 0u64 {
+                        true -> true,
+                        false -> acc.strictly_sorted && out_ids[acc.count - 1u64] < value
+                    };
+                    out_ids[acc.count] = value;
+                    collect_private_refs_slice_loop(
+                        raw,
+                        out_ids,
+                        PrivateRefIngestState {
+                            count: acc.count + 1u64,
+                            overflowed: acc.overflowed,
+                            strictly_sorted: next_sorted
+                        },
+                        idx + 1u64
+                    )
+                },
+                false -> {
+                    let compacted_count: u64 = match acc.strictly_sorted {
+                        true -> acc.count,
+                        false -> sort_and_dedup_u64_prefix(out_ids, acc.count)
+                    };
+                    let already_present: bool = binary_search_u64_exact(@out_ids[..], 0u64, compacted_count, value);
+                    match already_present {
+                        true ->
+                            collect_private_refs_slice_loop(
+                                raw,
+                                out_ids,
+                                PrivateRefIngestState {
+                                    count: compacted_count,
+                                    overflowed: acc.overflowed,
+                                    strictly_sorted: true
+                                },
+                                idx + 1u64
+                            ),
+                        false -> {
+                            transition compacted_count < out_ids.length {
+                                true -> {
+                                    let next_sorted: bool = match compacted_count == 0u64 {
+                                        true -> true,
+                                        false -> out_ids[compacted_count - 1u64] < value
+                                    };
+                                    out_ids[compacted_count] = value;
+                                    collect_private_refs_slice_loop(
+                                        raw,
+                                        out_ids,
+                                        PrivateRefIngestState {
+                                            count: compacted_count + 1u64,
+                                            overflowed: acc.overflowed,
+                                            strictly_sorted: next_sorted
+                                        },
+                                        idx + 1u64
+                                    )
+                                },
+                                false ->
+                                    collect_private_refs_slice_loop(
+                                        raw,
+                                        out_ids,
+                                        PrivateRefIngestState {
+                                            count: compacted_count,
+                                            overflowed: true,
+                                            strictly_sorted: true
+                                        },
+                                        idx + 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -375,13 +556,18 @@ public machine collect_retained_private_references_into(
 ) -> PrivateRefWriteOut
     ensures result.count <= out_ids.length
 {
-    let after_foreign: PrivateRefWriteOut = collect_private_refs_slice_loop(
+    let after_foreign: PrivateRefIngestState = collect_private_refs_slice_loop(
         foreign_callbacks,
         out_ids,
-        PrivateRefWriteOut { count: 0u64, overflowed: false },
+        PrivateRefIngestState { count: 0u64, overflowed: false, strictly_sorted: true },
         0u64
     );
-    collect_private_refs_slice_loop(installed_interrupt_callbacks, out_ids, after_foreign, 0u64)
+    let after_all: PrivateRefIngestState = collect_private_refs_slice_loop(installed_interrupt_callbacks, out_ids, after_foreign, 0u64);
+    let final_count: u64 = match after_all.strictly_sorted {
+        true -> after_all.count,
+        false -> sort_and_dedup_u64_prefix(out_ids, after_all.count)
+    };
+    PrivateRefWriteOut { count: final_count, overflowed: after_all.overflowed }
 }
 
 public machine collect_retained_private_references(

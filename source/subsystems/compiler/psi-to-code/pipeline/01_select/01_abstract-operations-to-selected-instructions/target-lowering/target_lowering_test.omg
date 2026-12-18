@@ -2817,3 +2817,84 @@ public machine test_dominance_and_transfers_swar_popcount64(
     require_ok(|dt|::popcount64(0x8000000000000001u64) == 2u64);
     verify_dt_popcount64_loop(0u64);
 }
+
+public machine test_collect_retained_private_references_large_reverse_and_compaction(
+    _bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+{
+    // 64 reverse-ordered foreign callbacks (163..100) + 64 reverse-ordered interrupt callbacks
+    // (195..132, 32 overlaps with foreign -> 96 distinct sorted unique IDs 100..195).
+    // Output slice has exact capacity 96 < 128 raw inputs, exercising on-the-fly heapsort compaction + binary search.
+    mutable foreign_cbs: [u64; 64];
+    mutable interrupt_cbs: [u64; 64];
+    fill_reverse_range(@mutable foreign_cbs[..], 100u64, 64u64, 0u64);
+    fill_reverse_range(@mutable interrupt_cbs[..], 132u64, 64u64, 0u64);
+
+    mutable exact_out: [u64; 96];
+    let exact_res: |tlo|::PrivateRefWriteOut = |tlep|::collect_retained_private_references_into(@foreign_cbs[..], @interrupt_cbs[..], @mutable exact_out[..]);
+    require_ok(!exact_res.overflowed && exact_res.count == 96u64);
+    verify_contiguous_u64(@exact_out[..], 100u64, 96u64, 0u64);
+
+    // Negative twin: undersized 95-slot buffer overflows cleanly with 95 sorted unique entries.
+    mutable short_out: [u64; 95];
+    let short_res: |tlo|::PrivateRefWriteOut = |tlep|::collect_retained_private_references_into(@foreign_cbs[..], @interrupt_cbs[..], @mutable short_out[..]);
+    require_ok(short_res.overflowed && short_res.count == 95u64);
+    verify_strictly_ascending_u64(@short_out[..], 95u64, 1u64);
+
+    machine fill_reverse_range(
+        dst: @mutable [u64],
+        base: u64,
+        count: u64,
+        index: u64
+    )
+        requires base <= 1000u64 && count <= 128u64 && count <= dst.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                dst[index] = base + ((count - 1u64) - index);
+                fill_reverse_range(dst, base, count, index + 1u64)
+            }
+        }
+    }
+
+    machine verify_contiguous_u64(
+        values: @[u64],
+        base: u64,
+        count: u64,
+        index: u64
+    )
+        requires base <= 1000u64 && count <= 128u64 && count <= values.length && index <= count
+        terminates by count - index
+        crashes? Trap
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                require_ok(values[index] == base + index);
+                verify_contiguous_u64(values, base, count, index + 1u64)
+            }
+        }
+    }
+
+    machine verify_strictly_ascending_u64(
+        values: @[u64],
+        count: u64,
+        index: u64
+    )
+        requires count <= values.length && index >= 1u64 && index <= count
+        terminates by count - index
+        crashes? Trap
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                require_ok(values[index - 1u64] < values[index]);
+                verify_strictly_ascending_u64(values, count, index + 1u64)
+            }
+        }
+    }
+}
