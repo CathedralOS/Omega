@@ -27,6 +27,62 @@ public machine require_lowering_context(
     |tlo|::require_lowering_context(spec)
 }
 
+public machine bind_provider_executions_from(
+    settlements: @[|tlo|::AdmittedSettlementSpec]
+) -> |tlo|::ProviderBindingOut {
+    |tlo|::bind_provider_executions_from(settlements)
+}
+
+public machine require_lowering_context_with_rules(
+    header: @|tlo|::FlatLoweringContextHeader,
+    rules: @[u8]
+) -> u16 {
+    |tlo|::require_lowering_context_with_rules(header, rules)
+}
+
+public machine collect_retained_private_references_into(
+    foreign_callbacks: @[u64],
+    installed_interrupt_callbacks: @[u64],
+    out_ids: @mutable [u64]
+) -> |tlo|::PrivateRefWriteOut
+    ensures result.count <= out_ids.length
+{
+    |tlo|::collect_retained_private_references_into(foreign_callbacks, installed_interrupt_callbacks, out_ids)
+}
+
+public machine coordinate_target_lowering_from(
+    header: @|tlo|::FlatCoordinationPlanHeader,
+    funcs: @[|tlo|::CoordinationFuncSpec]
+) -> |tlo|::CoordinationOut {
+    |tlo|::coordinate_target_lowering_from(header, funcs)
+}
+
+public machine project_emission_function_facts_from(
+    ops: @[|tlo|::EmissionOpSpec]
+) -> |tlo|::EmissionFactsSummary {
+    |tlo|::project_emission_function_facts_from(ops)
+}
+
+public machine lower_abstract_body_pipeline_from(
+    header: @|tlo|::FlatAbstractBodyPipelineHeader,
+    rules: @[u8],
+    settlements: @[|tlo|::AdmittedSettlementSpec],
+    funcs: @[|tlo|::CoordinationFuncSpec]
+) -> |tlo|::AbstractBodyPipelineOut {
+    |tlo|::lower_abstract_body_pipeline_from(header, rules, settlements, funcs)
+}
+
+public machine derive_function_roster_projection_from(
+    machine_id: u64,
+    geometry_found: bool,
+    rows: @[|tlo|::RosterRowSpec],
+    param_types_valid: @[bool],
+    terminator_ok: bool,
+    structural_contract_ok: bool
+) -> |tlo|::LegalizedRosterOut {
+    |tlo|::derive_function_roster_projection_from(machine_id, geometry_found, rows, param_types_valid, terminator_ok, structural_contract_ok)
+}
+
 public machine validate_native_callback_arguments(
     rows: @[|bc|::AdmittedCallbackRow],
     calls: @[|bc|::RegistrarCallSite]

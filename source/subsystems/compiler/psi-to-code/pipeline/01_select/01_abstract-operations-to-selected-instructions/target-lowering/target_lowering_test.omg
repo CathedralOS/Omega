@@ -2285,3 +2285,293 @@ public machine test_descriptor_input_guard_and_nested_coverage(
         @mutable frame_buf[..]
     ).status == |di|::GUARD_STATUS_ERR_OVERFLOW);
 }
+
+public machine test_unbounded_target_lowering_pipeline_orchestration(
+    _bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+{
+    // 1. Rules past MAX_RULES = 8 (12 rules) & Settlements past MAX_SETTLEMENTS = 16 (20 settlements).
+    mutable rules: [u8; 12];
+    init_rules(@mutable rules[..], 0u64);
+    let ctx_hdr: |tlo|::FlatLoweringContextHeader = |tlo|::FlatLoweringContextHeader {
+        plan_psi: 77u64,
+        native_callbacks_psi: 77u64,
+        installed_interrupts_psi: 77u64,
+        target_arch: |tlo|::ARCH_X86_64,
+        facts_context_ok: true,
+        runtime_evidence_ok: true
+    };
+    require_ok(|tlep|::require_lowering_context_with_rules(@ctx_hdr, @rules[..]) == |tlo|::LERR_OK);
+    // Negative twin: 12th rule is OPT_X86_SCALED_INDEXED_LOAD on AArch64 -> LERR_TARGET_OPT_ARCHITECTURE.
+    let arm_hdr: |tlo|::FlatLoweringContextHeader = |tlo|::FlatLoweringContextHeader {
+        plan_psi: 77u64,
+        native_callbacks_psi: 77u64,
+        installed_interrupts_psi: 77u64,
+        target_arch: |tlo|::ARCH_AARCH64,
+        facts_context_ok: true,
+        runtime_evidence_ok: true
+    };
+    require_ok(|tlep|::require_lowering_context_with_rules(@arm_hdr, @rules[..]) == |tlo|::LERR_TARGET_OPT_ARCHITECTURE);
+
+    mutable settlements: [|tlo|::AdmittedSettlementSpec; 20];
+    init_settlements(@mutable settlements[..], 0u64);
+    let bind_ok: |tlo|::ProviderBindingOut = |tlep|::bind_provider_executions_from(@settlements[..]);
+    require_ok(bind_ok.err == |tlo|::LERR_OK && bind_ok.bound_count == 20u64);
+    // Negative twin: 20th settlement missing provider_exec_fp -> LERR_PROVIDER_EXECUTION_BINDING at boundary 119.
+    settlements[19u64].provider_exec_fp = 0u64;
+    let bind_bad: |tlo|::ProviderBindingOut = |tlep|::bind_provider_executions_from(@settlements[..]);
+    require_ok(bind_bad.err == |tlo|::LERR_PROVIDER_EXECUTION_BINDING && bind_bad.failing_boundary == 119u64 && bind_bad.bound_count == 19u64);
+    settlements[19u64].provider_exec_fp = 500u64;
+
+    // 2. Retained private references past MAX_PRIV_REFS = 16 (12 foreign + 12 interrupt with 4 overlap -> 20 sorted unique).
+    mutable f_cbs: [u64; 12];
+    mutable i_cbs: [u64; 12];
+    init_priv_refs(@mutable f_cbs[..], @mutable i_cbs[..], 0u64);
+    mutable priv_out: [u64; 20];
+    let priv_ok: |tlo|::PrivateRefWriteOut = |tlep|::collect_retained_private_references_into(@f_cbs[..], @i_cbs[..], @mutable priv_out[..]);
+    require_ok(!priv_ok.overflowed && priv_ok.count == 20u64 && priv_out[0u64] == 100u64 && priv_out[19u64] == 119u64);
+    // Negative twin: undersized output slice (19 < 20) reports overflowed == true without writing out of bounds.
+    let priv_bad: |tlo|::PrivateRefWriteOut = |tlep|::collect_retained_private_references_into(@f_cbs[..], @i_cbs[..], @mutable priv_out[0u64..19u64]);
+    require_ok(priv_bad.overflowed && priv_bad.count == 19u64);
+
+    // 3. Coordination & full abstract-body pipeline past MAX_FUNCS = 16 (20 functions).
+    mutable funcs: [|tlo|::CoordinationFuncSpec; 20];
+    init_funcs(@mutable funcs[..], 0u64);
+    let coord_hdr: |tlo|::FlatCoordinationPlanHeader = |tlo|::FlatCoordinationPlanHeader {
+        entry_machine: 219u64,
+        unit_func_count: 20u64,
+        has_profile: true,
+        profile_known: true,
+        profile_matches_target: true,
+        borrowed_layouts_ok: true,
+        structural_types_dense: true,
+        settlement_roster_ok: true,
+        publication_ok: true,
+        contract_retain_ok: true,
+        call_origins_retain_ok: true
+    };
+    let coord_ok: |tlo|::CoordinationOut = |tlep|::coordinate_target_lowering_from(@coord_hdr, @funcs[..]);
+    require_ok(coord_ok.err == |tlo|::LERR_OK && coord_ok.lowered_func_count == 20u64);
+
+    let replay_ok: |tlo|::ReplaySealSpec = |tlo|::ReplaySealSpec {
+        facts_already_retain_inputs: false,
+        lowering_owns_emission_admission: true,
+        has_installation: true,
+        installation_psi: 77u64,
+        working_psi: 77u64,
+        working_target: 1u64,
+        working_entry: 219u64,
+        working_profile: 2u64,
+        facts_program_psi: 77u64,
+        facts_program_entry: 219u64,
+        facts_proj_selection: 3u64,
+        facts_proj_terminal: 4u64,
+        facts_proj_final_unit: 5u64,
+        opt_selection: 3u64,
+        opt_unit_psi: 4u64,
+        opt_unit_id: 5u64,
+        opt_unit_schedule: 6u64,
+        opt_plan_psi: 77u64,
+        closed_module_psi: 77u64,
+        prepared_psi: 77u64,
+        prepared_target: 1u64,
+        prepared_entry: 219u64,
+        prepared_profile: 2u64,
+        receipt_unit_id: 5u64,
+        receipt_schedule: 6u64,
+        issue_audit_ok: true
+    };
+    let pipe_hdr: |tlo|::FlatAbstractBodyPipelineHeader = |tlo|::FlatAbstractBodyPipelineHeader {
+        context_header: ctx_hdr,
+        coord_header: coord_hdr,
+        replay_spec: replay_ok,
+        admit_abstract_body_ok: true,
+        prepare_plan_ok: true,
+        retain_original: true
+    };
+    let pipe_ok: |tlo|::AbstractBodyPipelineOut = |tlep|::lower_abstract_body_pipeline_from(@pipe_hdr, @rules[..], @settlements[..], @funcs[..]);
+    require_ok(pipe_ok.err == |tlo|::LERR_OK && pipe_ok.retained_replay && pipe_ok.lowered_func_count == 20u64);
+
+    // Negative twin: 20th function carries an unsupported FMA op (id 42) -> LERR_UNSUPPORTED_FMA_REALIZATION.
+    funcs[19u64].has_fma_op = true;
+    funcs[19u64].min_fma_op_id = 42u64;
+    let fma_bad: |tlo|::CoordinationOut = |tlep|::coordinate_target_lowering_from(@coord_hdr, @funcs[..]);
+    require_ok(fma_bad.err == |tlo|::LERR_UNSUPPORTED_FMA_REALIZATION && fma_bad.failing_op_id == 42u64);
+    funcs[19u64].has_fma_op = false;
+
+    // 4. Emission facts past MAX_OPS = 32 (40 ops).
+    mutable e_ops: [|tlo|::EmissionOpSpec; 40];
+    init_emission_ops(@mutable e_ops[..], 0u64);
+    let ef: |tlo|::EmissionFactsSummary = |tlep|::project_emission_function_facts_from(@e_ops[..]);
+    require_ok(ef.occurrence_count == 40u64 && ef.boundary_site_count == 20u64 && ef.descriptor_count == 10u64 && ef.primitive_local_count == 10u64
+        && ef.scalar_call_result_count == 20u64 && ef.ram_obligation_count == 20u64);
+
+    // 5. Legalized function roster projection past MAX_OPS = 32 (40 rows) & MAX_ROSTER_PARAMS = 16 (20 params).
+    mutable r_rows: [|tlo|::RosterRowSpec; 40];
+    mutable r_params: [bool; 20];
+    init_roster_rows(@mutable r_rows[..], 0u64);
+    init_roster_params(@mutable r_params[..], 0u64);
+    let ros_ok: |tlo|::LegalizedRosterOut = |tlep|::derive_function_roster_projection_from(900u64, true, @r_rows[..], @r_params[..], true, true);
+    require_ok(ros_ok.diag.kind == |tlo|::LEG_OK && ros_ok.projected_instruction_count == 36u64 && ros_ok.projected_param_count == 20u64);
+    // Negative twin 1: 40th row fails projection -> attributed LEG_ERR_SOURCE_CUSTODY_MISMATCH on op 5039.
+    r_rows[39u64].project_ok = false;
+    let ros_bad_row: |tlo|::LegalizedRosterOut = |tlep|::derive_function_roster_projection_from(900u64, true, @r_rows[..], @r_params[..], true, true);
+    require_ok(ros_bad_row.diag.kind == |tlo|::LEG_ERR_SOURCE_CUSTODY_MISMATCH && ros_bad_row.diag.has_operation && ros_bad_row.diag.operation == 5039u64);
+    r_rows[39u64].project_ok = true;
+    // Negative twin 2: 20th param invalid -> LEG_ERR_SOURCE_CUSTODY_MISMATCH.
+    r_params[19u64] = false;
+    let ros_bad_param: |tlo|::LegalizedRosterOut = |tlep|::derive_function_roster_projection_from(900u64, true, @r_rows[..], @r_params[..], true, true);
+    require_ok(ros_bad_param.diag.kind == |tlo|::LEG_ERR_SOURCE_CUSTODY_MISMATCH && ros_bad_param.projected_param_count == 0u64);
+
+    machine init_rules(
+        arr: @mutable [u8],
+        i: u64
+    )
+        requires arr.length == 12u64 && i <= 12u64
+        terminates by 12u64 - i
+    {
+        transition i < 12u64 {
+            false -> {},
+            true -> {
+                arr[i] = match i == 11u64 {
+                    true -> |tlo|::OPT_X86_SCALED_INDEXED_LOAD,
+                    false -> |tlo|::OPT_UNSIGNED_POW2_REM_MASK
+                };
+                init_rules(arr, i + 1u64)
+            }
+        }
+    }
+
+    machine init_settlements(
+        arr: @mutable [|tlo|::AdmittedSettlementSpec],
+        i: u64
+    )
+        requires arr.length == 20u64 && i <= 20u64
+        terminates by 20u64 - i
+    {
+        transition i < 20u64 {
+            false -> {},
+            true -> {
+                arr[i] = |tlo|::AdmittedSettlementSpec {
+                    boundary_id: 100u64 + i,
+                    boundary_known_in_plan: true,
+                    execution_kind: |tlo|::BEXEC_PROVIDER,
+                    provider_plan_id: 10u64,
+                    provider_exec_id: 20u64,
+                    provider_exec_fp: 500u64,
+                    normalized_root_id: 30u64,
+                    boundary_contract_fp: 40u64
+                };
+                init_settlements(arr, i + 1u64)
+            }
+        }
+    }
+
+    machine init_priv_refs(
+        fc: @mutable [u64],
+        ic: @mutable [u64],
+        i: u64
+    )
+        requires fc.length == 12u64 && ic.length == 12u64 && i <= 12u64
+        terminates by 12u64 - i
+    {
+        transition i < 12u64 {
+            false -> {},
+            true -> {
+                fc[i] = 111u64 - i;
+                ic[i] = 119u64 - i;
+                init_priv_refs(fc, ic, i + 1u64)
+            }
+        }
+    }
+
+    machine init_funcs(
+        arr: @mutable [|tlo|::CoordinationFuncSpec],
+        i: u64
+    )
+        requires arr.length == 20u64 && i <= 20u64
+        terminates by 20u64 - i
+    {
+        transition i < 20u64 {
+            false -> {},
+            true -> {
+                arr[i] = |tlo|::CoordinationFuncSpec {
+                    machine_id: 200u64 + i,
+                    unit_machine_id: 200u64 + i,
+                    has_fma_op: false,
+                    min_fma_op_id: 0u64,
+                    has_unsupported_scalar_boundary_call: false,
+                    unsupported_scalar_op_id: 0u64,
+                    unsupported_scalar_boundary_id: 0u64,
+                    lower_ok: true
+                };
+                init_funcs(arr, i + 1u64)
+            }
+        }
+    }
+
+    machine init_emission_ops(
+        arr: @mutable [|tlo|::EmissionOpSpec],
+        i: u64
+    )
+        requires arr.length == 40u64 && i <= 40u64
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            false -> {},
+            true -> {
+                let rem: u64 = i % 4u64;
+                arr[i] = match rem == 0u64 || rem == 1u64 {
+                    true -> |tlo|::EmissionOpSpec { kind: |tlo|::EF_OP_BOUNDARY_CALL, has_scalar_result: true },
+                    false ->
+                        match rem == 2u64 {
+                            true -> |tlo|::EmissionOpSpec { kind: |tlo|::EF_OP_BYTE_SUBSLICE, has_scalar_result: false },
+                            false -> |tlo|::EmissionOpSpec {
+                                    kind: |tlo|::EF_OP_ESTABLISH_PRIMITIVE_LOCAL,
+                                    has_scalar_result: false
+                                }
+                        }
+                };
+                init_emission_ops(arr, i + 1u64)
+            }
+        }
+    }
+
+    machine init_roster_rows(
+        arr: @mutable [|tlo|::RosterRowSpec],
+        i: u64
+    )
+        requires arr.length == 40u64 && i <= 40u64
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            false -> {},
+            true -> {
+                arr[i] = |tlo|::RosterRowSpec {
+                    is_cleanup_call: (i % 10u64) == 0u64,
+                    project_ok: true,
+                    op_id: 5000u64 + i
+                };
+                init_roster_rows(arr, i + 1u64)
+            }
+        }
+    }
+
+    machine init_roster_params(
+        arr: @mutable [bool],
+        i: u64
+    )
+        requires arr.length == 20u64 && i <= 20u64
+        terminates by 20u64 - i
+    {
+        transition i < 20u64 {
+            false -> {},
+            true -> {
+                arr[i] = true;
+                init_roster_params(arr, i + 1u64)
+            }
+        }
+    }
+}
