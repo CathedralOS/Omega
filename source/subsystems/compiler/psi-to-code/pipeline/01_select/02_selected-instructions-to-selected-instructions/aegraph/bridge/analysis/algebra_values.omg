@@ -426,66 +426,95 @@ public machine interval128_product(
 // Bit utilities
 // =========================================================================
 
-machine trailing_zeros_u64_loop(
-    value: u64,
-    count: u64,
-    steps_left: u64
-) -> u64
-    terminates by steps_left
-{
-    transition steps_left == 0u64 || (value & 1u64) != 0u64 {
-        true -> count,
-        false -> trailing_zeros_u64_loop(value >> 1u64, count +% 1u64, steps_left - 1u64)
-    }
-}
-
 public machine trailing_zeros_u64(
     value: u64
-) -> u64 {
+) -> u64
+    ensures result <= 64u64
+{
     match value == 0u64 {
         true -> 64u64,
-        false -> trailing_zeros_u64_loop(value, 0u64, 64u64)
-    }
-}
-
-machine trailing_ones_u64_loop(
-    value: u64,
-    count: u64,
-    steps_left: u64
-) -> u64
-    terminates by steps_left
-{
-    transition steps_left == 0u64 || (value & 1u64) == 0u64 {
-        true -> count,
-        false -> trailing_ones_u64_loop(value >> 1u64, count +% 1u64, steps_left - 1u64)
+        false -> {
+            let b32: u64 = match (value & 0x00000000FFFFFFFFu64) == 0u64 {
+                true -> 32u64,
+                false -> 0u64
+            };
+            let w1: u64 = value >> b32;
+            let b16: u64 = match (w1 & 0xFFFFu64) == 0u64 {
+                true -> 16u64,
+                false -> 0u64
+            };
+            let w2: u64 = w1 >> b16;
+            let b8: u64 = match (w2 & 0xFFu64) == 0u64 {
+                true -> 8u64,
+                false -> 0u64
+            };
+            let w3: u64 = w2 >> b8;
+            let b4: u64 = match (w3 & 0xFu64) == 0u64 {
+                true -> 4u64,
+                false -> 0u64
+            };
+            let w4: u64 = w3 >> b4;
+            let b2: u64 = match (w4 & 0x3u64) == 0u64 {
+                true -> 2u64,
+                false -> 0u64
+            };
+            let w5: u64 = w4 >> b2;
+            let b1: u64 = match (w5 & 0x1u64) == 0u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            b32 + b16 + b8 + b4 + b2 + b1
+        }
     }
 }
 
 public machine trailing_ones_u64(
     value: u64
-) -> u64 {
-    trailing_ones_u64_loop(value, 0u64, 64u64)
-}
-
-machine leading_zeros_u64_loop(
-    value: u64,
-    count: u64,
-    steps_left: u64
 ) -> u64
-    terminates by steps_left
+    ensures result <= 64u64
 {
-    transition steps_left == 0u64 || (value >> 63u64) != 0u64 {
-        true -> count,
-        false -> leading_zeros_u64_loop(value <<% 1u64, count +% 1u64, steps_left - 1u64)
-    }
+    trailing_zeros_u64(value ^ 0xFFFFFFFFFFFFFFFFu64)
 }
 
 public machine leading_zeros_u64(
     value: u64
-) -> u64 {
+) -> u64
+    ensures result <= 64u64
+{
     match value == 0u64 {
         true -> 64u64,
-        false -> leading_zeros_u64_loop(value, 0u64, 64u64)
+        false -> {
+            let b32: u64 = match (value >> 32u64) == 0u64 {
+                true -> 32u64,
+                false -> 0u64
+            };
+            let w1: u64 = value <<% b32;
+            let b16: u64 = match (w1 >> 48u64) == 0u64 {
+                true -> 16u64,
+                false -> 0u64
+            };
+            let w2: u64 = w1 <<% b16;
+            let b8: u64 = match (w2 >> 56u64) == 0u64 {
+                true -> 8u64,
+                false -> 0u64
+            };
+            let w3: u64 = w2 <<% b8;
+            let b4: u64 = match (w3 >> 60u64) == 0u64 {
+                true -> 4u64,
+                false -> 0u64
+            };
+            let w4: u64 = w3 <<% b4;
+            let b2: u64 = match (w4 >> 62u64) == 0u64 {
+                true -> 2u64,
+                false -> 0u64
+            };
+            let w5: u64 = w4 <<% b2;
+            let b1: u64 = match (w5 >> 63u64) == 0u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            b32 + b16 + b8 + b4 + b2 + b1
+        }
     }
 }
 
@@ -856,60 +885,131 @@ machine sort_u32_outer(
     }
 }
 
-// Insertion sort for `ws.scratch_terms[0 .. count)` by `(symbols, coefficient)`.
-machine sort_scratch_terms_inner(
-    ws: @mutable AlgebraWorkspace,
-    pos: u64,
-    key: AlgebraTerm
-)
-    terminates by pos
+const ALG_HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
+
+machine is_scratch_terms_sorted_loop(
+    terms: @[AlgebraTerm],
+    syms: @[u32],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= terms.length && idx <= count
+    terminates by count - idx
 {
-    transition pos > 0u64 {
-        true -> {
-            let prev: u64 = pos - 1u64;
-            match prev < ALG_MAX_SCRATCH_TERMS && pos < ALG_MAX_SCRATCH_TERMS {
-                true -> {
-                    let prev_term: AlgebraTerm = ws.scratch_terms[prev];
-                    let ord: i8 = algebra_term_cmp_in_slices(@ws.scratch_syms[..], prev_term, @ws.scratch_syms[..], key);
-                    transition ord > 0i8 {
-                        true -> {
-                            ws.scratch_terms[pos] = prev_term;
-                            sort_scratch_terms_inner(ws, prev, key)
-                        },
-                        false -> {
-                            ws.scratch_terms[pos] = key;
-                        }
+    transition idx < count {
+        false -> true,
+        true ->
+            match idx > 0u64 {
+                false -> is_scratch_terms_sorted_loop(terms, syms, count, idx + 1u64),
+                true ->
+                    match algebra_term_cmp_in_slices(syms, terms[idx - 1u64], syms, terms[idx]) <= 0i8 {
+                        true -> is_scratch_terms_sorted_loop(terms, syms, count, idx + 1u64),
+                        false -> false
                     }
-                },
-                false -> {}
             }
-        },
-        false -> {
-            ws.scratch_terms[0u64] = key;
+    }
+}
+
+machine sift_down_scratch_terms(
+    terms: @mutable [AlgebraTerm],
+    syms: @[u32],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= terms.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel > 0u64 && root <= ALG_HEAPSORT_MAX_ROOT {
+        false -> {},
+        true -> {
+            let doubled: u64 = root + root;
+            let left: u64 = doubled + 1u64;
+            match left < heap_len {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let largest: u64 = match right < heap_len {
+                        true ->
+                            match algebra_term_cmp_in_slices(syms, terms[right], syms, terms[left]) > 0i8 {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match algebra_term_cmp_in_slices(syms, terms[largest], syms, terms[root]) > 0i8 {
+                        true -> {
+                            let tmp: AlgebraTerm = terms[root];
+                            terms[root] = terms[largest];
+                            terms[largest] = tmp;
+                            sift_down_scratch_terms(terms, syms, largest, heap_len, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
         }
     }
 }
 
-machine sort_scratch_terms_outer(
-    ws: @mutable AlgebraWorkspace,
+machine heapify_scratch_terms(
+    terms: @mutable [AlgebraTerm],
+    syms: @[u32],
     count: u64,
-    cursor: u64
+    remaining: u64
 )
-    requires cursor <= count
-    terminates by count - cursor
+    requires count <= terms.length && remaining <= count
+    terminates by remaining
 {
-    transition cursor < count {
+    transition remaining > 0u64 {
+        false -> {},
         true -> {
-            match cursor < ALG_MAX_SCRATCH_TERMS {
-                true -> {
-                    let key: AlgebraTerm = ws.scratch_terms[cursor];
-                    sort_scratch_terms_inner(ws, cursor, key);
-                },
-                false -> {}
-            };
-            sort_scratch_terms_outer(ws, count, cursor + 1u64)
-        },
-        false -> {}
+            let idx: u64 = remaining - 1u64;
+            sift_down_scratch_terms(terms, syms, idx, count, 64u64);
+            heapify_scratch_terms(terms, syms, count, idx)
+        }
+    }
+}
+
+machine extract_scratch_terms(
+    terms: @mutable [AlgebraTerm],
+    syms: @[u32],
+    end: u64
+)
+    requires end <= terms.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let max_term: AlgebraTerm = terms[0u64];
+            terms[0u64] = terms[last];
+            terms[last] = max_term;
+            sift_down_scratch_terms(terms, syms, 0u64, last, 64u64);
+            extract_scratch_terms(terms, syms, last)
+        }
+    }
+}
+
+// O(N log N) heapsort for `terms[0 .. count)` by `(symbols, coefficient)`.
+machine sort_scratch_terms(
+    terms: @mutable [AlgebraTerm],
+    syms: @[u32],
+    count: u64
+)
+    requires count <= terms.length
+{
+    match count > 1u64 {
+        false -> {},
+        true ->
+            match is_scratch_terms_sorted_loop(@terms[..], syms, count, 1u64) {
+                true -> {},
+                false -> {
+                    heapify_scratch_terms(terms, syms, count, count / 2u64);
+                    extract_scratch_terms(terms, syms, count)
+                }
+            }
     }
 }
 
@@ -1046,9 +1146,9 @@ machine reduce_scratch_to_value(
     ws: @mutable AlgebraWorkspace
 ) -> AlgebraValueResult {
     let count: u64 = ws.scratch_term_count;
-    match count > 1u64 {
+    match count > 1u64 && count <= ALG_MAX_SCRATCH_TERMS {
         true -> {
-            sort_scratch_terms_outer(ws, count, 1u64);
+            sort_scratch_terms(@mutable ws.scratch_terms[..], @ws.scratch_syms[..], count);
         },
         false -> {}
     };
@@ -2111,7 +2211,7 @@ machine copy_value_to_local_factor_loop(
                 false -> {
                     let term: AlgebraTerm = ws.terms[src_idx];
                     let len: u64 = term.symbol_len as u64;
-                    match $sym_cursor > dst_syms.length || $sym_cursor > 256u64 || len > dst_syms.length - $sym_cursor {
+                    match $sym_cursor > dst_syms.length || $sym_cursor > 4294967295u64 || len > dst_syms.length - $sym_cursor {
                         true -> {
                             $ok_flag = false;
                         },
@@ -2335,9 +2435,13 @@ machine peel_and_bound_full_loop(
     }
 }
 
-public machine algebra_bounds(
+// Unbounded slice-backed `algebra_bounds` allowing caller-sized factor scratch
+// beyond the legacy 64-term / 256-symbol stack limits.
+public machine algebra_bounds_slice(
     ws: @mutable AlgebraWorkspace,
-    value_id: u32
+    value_id: u32,
+    local_terms: @mutable [AlgebraTerm],
+    local_syms: @mutable [u32]
 ) -> Interval128 {
     let value_index: u64 = value_id as u64;
     match value_index >= ws.value_count || value_index >= ALG_MAX_VALUES {
@@ -2346,28 +2450,17 @@ public machine algebra_bounds(
             let span: AlgebraValueSpan = ws.values[value_index];
             let terms_start: u64 = span.terms_start as u64;
             let terms_len: u64 = span.terms_len as u64;
-            mutable local_terms: [AlgebraTerm; 64];
-            mutable local_syms: [u32; 256];
             mutable sym_cursor: u64 = 0u64;
             mutable ok_flag: bool = true;
-            copy_value_to_local_factor_loop(
-                ws,
-                terms_start,
-                terms_len,
-                0u64,
-                @mutable local_terms[..],
-                @mutable local_syms[..],
-                @mutable sym_cursor,
-                @mutable ok_flag
-            );
+            copy_value_to_local_factor_loop(ws, terms_start, terms_len, 0u64, local_terms, local_syms, @mutable sym_cursor, @mutable ok_flag);
             match !ok_flag {
                 true -> interval128_none(),
                 false -> {
                     let one: Signed128 = s128_from_u64(1u64);
                     peel_and_bound_full_loop(
                         ws,
-                        @mutable local_terms[..],
-                        @mutable local_syms[..],
+                        local_terms,
+                        local_syms,
                         terms_len,
                         Interval128 { valid: true, low: one, high: one },
                         ALG_BUDGET_MAX_MONOMIAL_FACTORS
@@ -2376,6 +2469,15 @@ public machine algebra_bounds(
             }
         }
     }
+}
+
+public machine algebra_bounds(
+    ws: @mutable AlgebraWorkspace,
+    value_id: u32
+) -> Interval128 {
+    mutable local_terms: [AlgebraTerm; 64];
+    mutable local_syms: [u32; 256];
+    algebra_bounds_slice(ws, value_id, @mutable local_terms[..], @mutable local_syms[..])
 }
 
 // =========================================================================
