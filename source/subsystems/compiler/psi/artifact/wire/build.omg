@@ -9,6 +9,7 @@ use codecs/sections/structure/structural_domain_catalog_test.omg as domain_catal
 use codecs/sections/structure/layout_catalog_test.omg as layout_catalog_tests;
 use codecs/sections/structure/machine_body_catalog_test.omg as machine_body_tests;
 use codecs/machines/scalar_machine_body_test.omg as scalar_body_tests;
+use codecs/machines/scalar_intervals_test.omg as interval_tests;
 use codecs/calls/call_validation_test.omg as cvtest;
 use codecs/proofs/proof_scope_test.omg as pstest;
 use codecs/layout/target_layouts_test.omg as tltest;
@@ -97,6 +98,7 @@ machine build(
     _ = builder.tests.group::<|machine_body_tests|::MachineBodyCatalogTests::run>();
     _ = builder.tests.group::<|prelude_tests|::PreludeAndProofScopeCatalogTests::run>();
     _ = builder.tests.group::<|scalar_body_tests|::ScalarMachineBodyTests::run>();
+    _ = builder.tests.group::<|interval_tests|::ScalarIntervalTests::run>();
     _ = builder.tests.group::<|cvtest|::CallValidationTests::run, |cvtest|::with_call_validation_bufs>();
     _ = builder.tests.group::<|pstest|::ProofScopeTests::run, |pstest|::with_proof_scope_bufs>();
     _ = builder.tests.group::<|tltest|::TargetLayoutsTests::run, |tltest|::with_target_layouts_bufs>();
