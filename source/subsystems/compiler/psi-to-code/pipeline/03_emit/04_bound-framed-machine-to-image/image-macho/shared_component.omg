@@ -693,67 +693,138 @@ public machine compute_shared_component_identity(
         exports: @[MachoComponentExportInput],
         order: @mutable [u64],
         n: u64,
-        i: u64
+        _i: u64
     )
-        requires n == exports.length && n <= order.length && i <= n
+        requires n == exports.length && n <= order.length
         reaches none
-        terminates by n - i
     {
-        transition i < n {
-            false -> {},
+        match n > 1u64 && !is_sorted(pool, exports, @order[..], n, 1u64) {
             true -> {
-                let key: u64 = order[i];
-                let needs_shift: bool = match i > 0u64 {
-                    true -> {
-                        let previous_idx: u64 = order[i - 1u64];
-                        match key < exports.length && previous_idx < exports.length {
-                            true -> span_lt(pool, exports[key].name, exports[previous_idx].name),
-                            false -> false
-                        }
-                    },
-                    false -> false
-                };
-                match needs_shift {
-                    true -> {
-                        insert_key(pool, exports, order, key, i);
-                    },
-                    false -> {}
-                };
-                sort_order(pool, exports, order, n, i + 1u64)
+                build_heap(pool, exports, order, n, n / 2u64);
+                drain_heap(pool, exports, order, n)
+            },
+            false -> {}
+        }
+
+        machine order_lt(
+            pool: @[u8],
+            exports: @[MachoComponentExportInput],
+            a_idx: u64,
+            b_idx: u64
+        ) -> bool
+            reaches none
+        {
+            match a_idx < exports.length && b_idx < exports.length {
+                true -> span_lt(pool, exports[a_idx].name, exports[b_idx].name) || (span_eq(pool, exports[a_idx].name, exports[b_idx].name) && a_idx < b_idx),
+                false -> a_idx < b_idx
             }
         }
-    }
 
-    machine insert_key(
-        pool: @[u8],
-        exports: @[MachoComponentExportInput],
-        order: @mutable [u64],
-        key: u64,
-        pos: u64
-    )
-        requires pos < order.length
-        reaches none
-        terminates by pos
-    {
-        transition pos > 0u64 {
-            false -> {
-                order[pos] = key;
-            },
-            true -> {
-                let prev_idx: u64 = order[pos - 1u64];
-                let should_shift: bool = match key < exports.length && prev_idx < exports.length {
-                    true -> span_lt(pool, exports[key].name, exports[prev_idx].name),
-                    false -> false
-                };
-                match should_shift {
-                    true -> {
-                        order[pos] = prev_idx;
-                        insert_key(pool, exports, order, key, pos - 1u64)
-                    },
-                    false -> {
-                        order[pos] = key;
+        machine is_sorted(
+            pool: @[u8],
+            exports: @[MachoComponentExportInput],
+            order: @[u64],
+            n: u64,
+            idx: u64
+        ) -> bool
+            requires n == exports.length && n <= order.length && idx >= 1u64 && idx <= n
+            reaches none
+            terminates by n - idx
+        {
+            transition idx < n {
+                false -> true,
+                true ->
+                    match order_lt(pool, exports, order[idx], order[idx - 1u64]) {
+                        true -> false,
+                        false -> is_sorted(pool, exports, order, n, idx + 1u64)
                     }
-                }
+            }
+        }
+
+        machine sift_down(
+            pool: @[u8],
+            exports: @[MachoComponentExportInput],
+            order: @mutable [u64],
+            heap_count: u64,
+            root_index: u64,
+            steps: u64
+        )
+            requires heap_count <= order.length
+            reaches none
+            terminates by steps
+        {
+            transition steps > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+                true -> {
+                    let left: u64 = root_index * 2u64 + 1u64;
+                    match left < heap_count && left < order.length {
+                        true -> {
+                            let right: u64 = left + 1u64;
+                            let best: u64 = match right < heap_count && right < order.length {
+                                true ->
+                                    match order_lt(pool, exports, order[left], order[right]) {
+                                        true -> right,
+                                        false -> left
+                                    },
+                                false -> left
+                            };
+                            match best < order.length && order_lt(pool, exports, order[root_index], order[best]) {
+                                true -> {
+                                    let tmp: u64 = order[root_index];
+                                    order[root_index] = order[best];
+                                    order[best] = tmp;
+                                    sift_down(pool, exports, order, heap_count, best, steps - 1u64)
+                                },
+                                false -> {}
+                            }
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        }
+
+        machine build_heap(
+            pool: @[u8],
+            exports: @[MachoComponentExportInput],
+            order: @mutable [u64],
+            heap_count: u64,
+            cursor: u64
+        )
+            requires heap_count <= order.length
+            reaches none
+            terminates by cursor
+        {
+            transition cursor > 0u64 {
+                true -> {
+                    let next_root: u64 = cursor - 1u64;
+                    sift_down(pool, exports, order, heap_count, next_root, 64u64);
+                    build_heap(pool, exports, order, heap_count, next_root)
+                },
+                false -> {}
+            }
+        }
+
+        machine drain_heap(
+            pool: @[u8],
+            exports: @[MachoComponentExportInput],
+            order: @mutable [u64],
+            remaining: u64
+        )
+            requires remaining <= order.length
+            reaches none
+            terminates by remaining
+        {
+            transition remaining > 1u64 {
+                true -> {
+                    let last: u64 = remaining - 1u64;
+                    let top: u64 = order[0u64];
+                    order[0u64] = order[last];
+                    order[last] = top;
+                    sift_down(pool, exports, order, last, 0u64, 64u64);
+                    drain_heap(pool, exports, order, last)
+                },
+                false -> {}
             }
         }
     }
