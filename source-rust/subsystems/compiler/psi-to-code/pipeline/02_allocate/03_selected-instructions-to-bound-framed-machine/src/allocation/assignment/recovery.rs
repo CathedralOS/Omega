@@ -40,7 +40,10 @@ pub(crate) fn assign_with_runtime_recovery(
     search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<StagedAllocation, RegisterAllocationError> {
     let mut home_reuse =
-        crate::allocation::assignment::home_assignment::compute::FunctionHomeReuse::default();
+        crate::allocation::assignment::home_assignment::compute::FunctionHomeReuse::with_options(
+            search.ipra,
+            search.post_coloring_coalescing,
+        );
     match crate::allocation::assignment::runtime_spill::assign_source_reusing(
         &legality,
         &mut home_reuse,

@@ -128,6 +128,7 @@ mod tests {
                 Optimization::X86ElideFallthroughJumps,
                 Optimization::PgoBlockLayout,
                 Optimization::PostAllocPeephole,
+                Optimization::TailCallTrampolineBypass,
             ]
         );
         let mut by_tag = catalog;

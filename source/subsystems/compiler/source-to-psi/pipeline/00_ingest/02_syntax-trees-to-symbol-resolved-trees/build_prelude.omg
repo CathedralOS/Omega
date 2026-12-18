@@ -401,6 +401,16 @@ machine seed_optimization_enum(
     seed_variant(resolved, optimization, "PgoBlockLayout");
     seed_variant(resolved, optimization, "PostAllocPeephole");
     seed_variant(resolved, optimization, "SelectedScalarCleanup");
+    seed_variant(resolved, optimization, "LoopLengthHoisting");
+    seed_variant(resolved, optimization, "InvariantBlockParameterElimination");
+    seed_variant(resolved, optimization, "TargetTailCallOptimization");
+    seed_variant(resolved, optimization, "TargetInstructionFusion");
+    seed_variant(resolved, optimization, "TargetScalarCleanup");
+    seed_variant(resolved, optimization, "WasmPostLoweringOptimizations");
+    seed_variant(resolved, optimization, "InterproceduralRegisterAllocation");
+    seed_variant(resolved, optimization, "ColdCallLiveRangeSplitting");
+    seed_variant(resolved, optimization, "PostColoringCoalescing");
+    seed_variant(resolved, optimization, "TailCallTrampolineBypass");
 }
 
 machine seed_prelude_target_constants(

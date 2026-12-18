@@ -1208,7 +1208,17 @@ mod tests {
         program: &SelectedProgram,
     ) -> crate::allocation::AssignedRegisterHomes {
         let (_, legality, ranges) = allocation_inputs(env, program);
-        assign_register_homes(&legality, &ranges, env).unwrap()
+        let mut reuse =
+            crate::allocation::home_assignment::compute::FunctionHomeReuse::with_options(
+                true, false,
+            );
+        crate::allocation::home_assignment::assign_register_homes_reusing(
+            &legality,
+            &ranges,
+            env,
+            Some(&mut reuse),
+        )
+        .unwrap()
     }
 
     fn allocation_inputs(
@@ -1522,6 +1532,22 @@ mod tests {
             );
             let leaf = make_leaf_fn(leaf_id, &env);
             let program = make_program(target, vec![caller, leaf]);
+
+            // Negative twin: with IPRA disabled (empty selection), `v_live` uses a
+            // callee-saved register across the leaf call.
+            let (_, legality, ranges) = allocation_inputs(&env, &program);
+            let baseline_homes = assign_register_homes(&legality, &ranges, &env).unwrap();
+            let baseline_v_live = baseline_homes.plan().functions[0]
+                .assignments
+                .iter()
+                .find(|a| a.virtual_register == VirtualRegisterId(0))
+                .unwrap()
+                .view;
+            assert!(
+                is_callee_saved_view(&env, baseline_v_live),
+                "{target:?}: expected callee-saved register without IPRA, got {:?}",
+                env.physical().model().views[usize::from(baseline_v_live.0)].name
+            );
 
             let homes = run_alloc(&env, &program);
             let caller_homes = &homes.plan().functions[0];

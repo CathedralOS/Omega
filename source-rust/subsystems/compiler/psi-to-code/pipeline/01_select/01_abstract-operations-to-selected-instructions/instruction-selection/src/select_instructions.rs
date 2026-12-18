@@ -38,15 +38,21 @@ pub fn select_instructions(
             .map_err(OptimizedSelectionPipelineError::RegisterEnvironment)?;
     let mut bound = BoundExecutionPlan::bind(&program.plan, installations.facts())
         .map_err(OptimizedSelectionPipelineError::Binding)?;
-    bound.remainder_mask = program
-        .target_rules
-        .selections()
+    let target_selections = program.target_rules.selections();
+    bound.remainder_mask = target_selections
         .contains(optimization_core::Optimization::UnsignedPowerOfTwoRemainderMask);
-    bound.allow_auto_vectorize = program
-        .target_rules
-        .selections()
-        .contains(optimization_core::Optimization::AutoVectorize);
-    bound.scaled_loads = true;
+    bound.target_instruction_fusion =
+        target_selections.contains(optimization_core::Optimization::TargetInstructionFusion);
+    bound.signed_power_of_two_remainder = bound.remainder_mask || bound.target_instruction_fusion;
+    bound.allow_auto_vectorize =
+        target_selections.contains(optimization_core::Optimization::AutoVectorize);
+    bound.scaled_loads = target_selections
+        .contains(optimization_core::Optimization::X86ScaledIndexedLoad)
+        || bound.target_instruction_fusion;
+    bound.target_tail_call_optimization =
+        target_selections.contains(optimization_core::Optimization::TargetTailCallOptimization);
+    bound.target_scalar_cleanup =
+        target_selections.contains(optimization_core::Optimization::TargetScalarCleanup);
     if target.target.architecture == target::Architecture::X86_64 {
         let features = semantic.admission.x86_features();
         bound.x86_deployment_features = features;

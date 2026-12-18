@@ -35,6 +35,16 @@ the ordinary result when a better legal plan cannot be established.
 | `PgoBlockLayout` | Always-on in framed fragment emission (Stage 09) | Reorder function basic blocks using profile or static loop/cold branch weights. |
 | `PostAllocPeephole` | Always-on in framed fragment emission (Stage 09) | Run post-allocation fragment peepholes (redundant move/store/copy cleanup and x86-64 carry/borrow folding). |
 | `SelectedScalarCleanup` | Always-on in Stage 06 (`normalize_baseline_addressing`) | Fold frame/indexed addressing modes, x86 scalar memory ALU operands, if-conversion diamonds, and scalar strength reductions before allocation. |
+| `LoopLengthHoisting` | Always-on in abstract lowering (Stage 00) | Hoist invariant loop-length loads out of counted loops during abstract lowering. |
+| `InvariantBlockParameterElimination` | Always-on in target-operation legalization (Stage 04) | Eliminate loop-invariant scalar block parameters during target-operation legalization. |
+| `TargetTailCallOptimization` | Always-on in instruction selection (Stage 05) | Promote eligible terminal calls to direct tail calls during instruction selection. |
+| `TargetInstructionFusion` | Always-on in instruction selection (Stage 05) | Fuse compare-zero branches, multiply-add, rotate-right, shifted ALU, scaled indexed loads, and signed power-of-two remainder masks during instruction selection. |
+| `TargetScalarCleanup` | Always-on in instruction selection (Stage 05) | Share block parameters, contract jumps, run view-descriptor LICM/GVN/forwarding/DSE/DCE/float-hoist cleanup, and forward fixed views after selection. |
+| `WasmPostLoweringOptimizations` | Always-on in Wasm lowering | Run post-lowering Wasm rotate selection, arithmetic exposure, and reduction lowering passes. |
+| `InterproceduralRegisterAllocation` | Always-on in register allocation (Stage 07) | Propagate callee register-clobber summaries bottom-up across the call graph to reduce caller spill and save traffic. |
+| `ColdCallLiveRangeSplitting` | Always-on in register allocation (Stage 07) | Split hot loop-carried live ranges around cold calls during runtime spill recovery. |
+| `PostColoringCoalescing` | Always-on in register allocation (Stage 07) | Run post-coloring copy coalescing and caller-scratch exchange cleanup after register home assignment. |
+| `TailCallTrampolineBypass` | Always-on in text placement (Stage 09) | Thread direct internal calls past pure one-instruction tail-call trampolines to their final targets during text placement. |
 
 An empty selection runs no optional optimization passes — including Stage 06
 SIMD normalization, addressing/scalar cleanup (`SelectedScalarCleanup`), graph
@@ -89,8 +99,12 @@ calls, at most 1,024 instructions and at most 4,096 instructions plus
 registers. The independent certificate runs before renumbering. A ready
 schedule alone may leave a reduction waiting for its last operand.
 
-The three recovery rules compose with each other. The two older specialized
-recovery procedures require exclusive selection. The search considers at
+The three frontier recovery rules (`AdvancedSpillRecovery`,
+`RematerializationAlternatives`, and `SimultaneousObstructionCoverage`) and the
+three allocator optimization rules (`InterproceduralRegisterAllocation`,
+`ColdCallLiveRangeSplitting`, and `PostColoringCoalescing`) compose with each
+other. The two older specialized recovery procedures require exclusive
+selection. The search considers at
 most eight failures, 64 peers, 2,048 registers and 32,768 interference edges.
 A clique supplies evidence of a shortage. It never authorizes a register
 assignment. For simultaneous coverage, the next eligible victim covers the

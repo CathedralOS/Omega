@@ -256,7 +256,14 @@ pub fn publish_function_body(
         &branches,
         contracts.check_installed_branches,
     ));
-    let section = text_placement::place_fixed_frame(&application.fragments).map_err(Placement)?;
+    let tail_call_trampoline_bypass = program
+        .context
+        .publication
+        .selections()
+        .contains(optimization_core::Optimization::TailCallTrampolineBypass);
+    let section =
+        text_placement::place_fixed_frame(&application.fragments, tail_call_trampoline_bypass)
+            .map_err(Placement)?;
     let native_layouts =
         code_layout::requested_native_code_layouts(&section, &application.functions);
     let text = PlacedFunctionText::from_placement(

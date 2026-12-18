@@ -15,16 +15,19 @@ pub(crate) fn lower_native_callable(
     Vec<Diagnostic>,
 > {
     let (proposal, execution, artifact, entry, checked_scope, coverage) = callable.into_parts();
-    let fuse_loops = proposal
+    let post_terminal = proposal
         .post_terminal_optimizations()
         .selections()
-        .selections()
-        .contains(optimization_core::Optimization::LoopFusion);
+        .selections();
+    let fuse_loops = post_terminal.contains(optimization_core::Optimization::LoopFusion);
+    let hoist_loop_lengths =
+        post_terminal.contains(optimization_core::Optimization::LoopLengthHoisting);
     let selection = crate::abstract_lowering::NativeExecutionSelection::checked(
         &checked_scope,
         &proposal.providers().selection,
         proposal.providers().x86_features,
         fuse_loops,
+        hoist_loop_lengths,
         scalar_applications,
     );
     let scope = crate::abstract_lowering::selected_input::NativeScopePreparation::prepare(
@@ -66,16 +69,19 @@ pub fn lower_native_execution(
     let artifact = authorization.artifact();
     let checked = execution.scope();
     checked.require_source(proposal.scope_source())?;
-    let fuse_loops = proposal
+    let post_terminal = proposal
         .post_terminal_optimizations()
         .selections()
-        .selections()
-        .contains(optimization_core::Optimization::LoopFusion);
+        .selections();
+    let fuse_loops = post_terminal.contains(optimization_core::Optimization::LoopFusion);
+    let hoist_loop_lengths =
+        post_terminal.contains(optimization_core::Optimization::LoopLengthHoisting);
     let selection = crate::abstract_lowering::NativeExecutionSelection::checked(
         checked,
         &proposal.providers().selection,
         proposal.providers().x86_features,
         fuse_loops,
+        hoist_loop_lengths,
         scalar_applications,
     );
     let scope = crate::abstract_lowering::selected_input::NativeScopePreparation::prepare(

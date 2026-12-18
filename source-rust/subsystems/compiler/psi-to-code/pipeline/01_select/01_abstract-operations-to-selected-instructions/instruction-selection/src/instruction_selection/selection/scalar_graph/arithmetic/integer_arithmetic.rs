@@ -126,6 +126,7 @@ impl<'a> ConstantTable<'a> {
 pub(crate) struct ImmediateConstants<'a> {
     constants: ConstantTable<'a>,
     add_i64_immediate: bool,
+    allow_signed_power_of_two_remainder: bool,
     scoped_ranges: super::scoped_ranges::ScopedValueRanges,
 }
 
@@ -249,6 +250,7 @@ impl<'a> ImmediateConstants<'a> {
             byte_slice_aliases,
             absorbed_branch_constants,
             super::scoped_ranges::ScopedValueRanges::analyze(source, proved_ranges, None),
+            true,
         )
     }
 
@@ -265,6 +267,7 @@ impl<'a> ImmediateConstants<'a> {
         >,
         absorbed_branch_constants: &[semantic_vocabulary::OperationId],
         scoped_ranges: super::scoped_ranges::ScopedValueRanges,
+        allow_signed_power_of_two_remainder: bool,
     ) -> Self {
         let mut entries = Vec::new();
         let mut subslice_byte_places = Vec::new();
@@ -386,6 +389,7 @@ impl<'a> ImmediateConstants<'a> {
                 capabilities,
                 is_branch_compare,
                 allow_static_compare,
+                allow_signed_power_of_two_remainder,
                 &subslice_byte_places,
                 &scoped_ranges,
             ) else {
@@ -398,6 +402,7 @@ impl<'a> ImmediateConstants<'a> {
         Self {
             constants,
             add_i64_immediate: capabilities.add_i64_immediate,
+            allow_signed_power_of_two_remainder,
             scoped_ranges,
         }
     }
@@ -582,6 +587,9 @@ impl<'a> ImmediateConstants<'a> {
         &self,
         operation: &legalized_operations::LegalizedScalarInstruction,
     ) -> Option<FoldedPowerOfTwoRemainder<'a>> {
+        if !self.allow_signed_power_of_two_remainder {
+            return None;
+        }
         let (dividend, constant, entry, shift) =
             match_power_of_two_remainder(operation, &self.constants, &self.scoped_ranges)?;
         Some(FoldedPowerOfTwoRemainder {
@@ -952,12 +960,14 @@ fn match_static_compare<'b, 'a>(
     Some((decided, folded_entry))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn selected_constant_for(
     instruction: &legalized_operations::LegalizedScalarInstruction,
     constants: &ConstantTable<'_>,
     capabilities: ImmediateCapabilities,
     is_branch_compare: bool,
     allow_static_compare: bool,
+    allow_signed_power_of_two_remainder: bool,
     subslice_byte_places: &[semantic_vocabulary::PlaceId],
     scoped_ranges: &super::scoped_ranges::ScopedValueRanges,
 ) -> Option<semantic_vocabulary::ValueId> {
@@ -969,8 +979,9 @@ fn selected_constant_for(
     {
         return Some(constant);
     }
-    if let Some((_, constant, _, _)) =
-        match_power_of_two_remainder(instruction, constants, scoped_ranges)
+    if allow_signed_power_of_two_remainder
+        && let Some((_, constant, _, _)) =
+            match_power_of_two_remainder(instruction, constants, scoped_ranges)
     {
         return Some(constant);
     }

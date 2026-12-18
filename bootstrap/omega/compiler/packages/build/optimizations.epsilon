@@ -97,6 +97,16 @@ machine OmegaScalarCompiler::build_optimization_tag(@mutable self, source: @[u8]
             64 -> candidate(tag, "PgoBlockLayout")
             65 -> candidate(tag, "PostAllocPeephole")
             66 -> candidate(tag, "SelectedScalarCleanup")
+            67 -> candidate(tag, "LoopLengthHoisting")
+            68 -> candidate(tag, "InvariantBlockParameterElimination")
+            69 -> candidate(tag, "TargetTailCallOptimization")
+            70 -> candidate(tag, "TargetInstructionFusion")
+            71 -> candidate(tag, "TargetScalarCleanup")
+            72 -> candidate(tag, "WasmPostLoweringOptimizations")
+            73 -> candidate(tag, "InterproceduralRegisterAllocation")
+            74 -> candidate(tag, "ColdCallLiveRangeSplitting")
+            75 -> candidate(tag, "PostColoringCoalescing")
+            76 -> candidate(tag, "TailCallTrampolineBypass")
             _ -> return -1
         }
     }

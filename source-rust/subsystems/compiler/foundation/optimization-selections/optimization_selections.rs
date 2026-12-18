@@ -143,7 +143,7 @@ macro_rules! optimization_vocabulary {
 }
 
 optimization_vocabulary! {
-    66;
+    76;
     ControlFlowCleanup = 1 => Psi,
     SparseConditionalConstantPropagation = 2 => Psi,
     CopyPropagation = 3 => Psi,
@@ -210,6 +210,16 @@ optimization_vocabulary! {
     PgoBlockLayout = 64 => FunctionRelativeLayout,
     PostAllocPeephole = 65 => FunctionRelativeLayout,
     SelectedScalarCleanup = 66 => SelectedLowering,
+    LoopLengthHoisting = 67 => TargetOperations,
+    InvariantBlockParameterElimination = 68 => TargetOperations,
+    TargetTailCallOptimization = 69 => TargetOperations,
+    TargetInstructionFusion = 70 => TargetOperations,
+    TargetScalarCleanup = 71 => TargetOperations,
+    WasmPostLoweringOptimizations = 72 => TargetOperations,
+    InterproceduralRegisterAllocation = 73 => AllocationRecovery,
+    ColdCallLiveRangeSplitting = 74 => AllocationRecovery,
+    PostColoringCoalescing = 75 => AllocationRecovery,
+    TailCallTrampolineBypass = 76 => FunctionRelativeLayout,
 }
 
 impl From<optimization::PsiOptimization> for Optimization {

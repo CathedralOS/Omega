@@ -332,6 +332,10 @@ impl OptimizedMachineLayout {
                 .selections
                 .selections()
                 .contains(optimization_core::Optimization::PostAllocPeephole),
+            tail_call_trampoline_bypass: self
+                .selections
+                .selections()
+                .contains(optimization_core::Optimization::TailCallTrampolineBypass),
         }
     }
 

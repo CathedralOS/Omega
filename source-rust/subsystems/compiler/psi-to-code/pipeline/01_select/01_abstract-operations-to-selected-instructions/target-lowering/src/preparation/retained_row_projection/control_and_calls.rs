@@ -269,6 +269,7 @@ fn retained_interrupt_geometry_does_not_authorize_an_unassociated_helper() {
         fixture_types(),
         optimization_core::OptimizationSelections::default().identity(),
         crate::test_support::standalone_budget(),
+        false,
     )
     .unwrap();
     // The selector-free helper has a representable operand. Only separately
@@ -306,6 +307,7 @@ fn retained_interrupt_geometry_does_not_authorize_an_unassociated_helper() {
         fixture_types(),
         optimization_core::OptimizationSelections::default().identity(),
         crate::test_support::standalone_budget(),
+        false,
     )
     .expect_err("operand geometry cannot invent an admitted helper association");
     assert!(

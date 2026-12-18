@@ -75,7 +75,17 @@ fn classification(rule: Optimization) -> (&'static str, &'static str) {
         | AutoVectorize
         | PgoBlockLayout
         | PostAllocPeephole
-        | SelectedScalarCleanup => ("Target-independent", "Experimental"),
+        | SelectedScalarCleanup
+        | LoopLengthHoisting
+        | InvariantBlockParameterElimination
+        | TargetTailCallOptimization
+        | TargetInstructionFusion
+        | TargetScalarCleanup
+        | WasmPostLoweringOptimizations
+        | InterproceduralRegisterAllocation
+        | ColdCallLiveRangeSplitting
+        | PostColoringCoalescing
+        | TailCallTrampolineBypass => ("Target-independent", "Experimental"),
         X86RelaxConditionalBranchesToRel8
         | X86SelectXorZeroI64Materialization
         | X86ScaledIndexedLoad

@@ -28,6 +28,7 @@ pub(crate) fn derive_target_function_rosters(
     target: &TargetOperationPlan,
     evidence: crate::preparation::PreparationEvidence<'_>,
     types: &crate::preparation::native_geometry::ModuleTypes,
+    eliminate_invariant_block_parameters: bool,
 ) -> Result<SourceFunctionRosters, LegalizationError> {
     let build_geometries = || {
         crate::preparation::native_geometry::NativeGeometries::new(
@@ -128,7 +129,11 @@ pub(crate) fn derive_target_function_rosters(
                 entry_block: function.graph.entry,
                 blocks,
             };
-            let eliminated = invariant_block_parameters::eliminate(&mut legalized);
+            let eliminated = if eliminate_invariant_block_parameters {
+                invariant_block_parameters::eliminate(&mut legalized)
+            } else {
+                Vec::new()
+            };
             Ok((legalized, eliminated))
         };
     let projected = if worker_budget::current_workers() > 1 && target.functions.len() >= 2 {
