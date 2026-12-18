@@ -2211,3 +2211,122 @@ public machine test_wired_all_isa_aarch64_entrypoints(
     assert_true(!|aarch64_entry|::aarch64_encode_packed_from_gpr64_pair(31u8, 2u8, 3u8, @mutable bufs.buf_a[..]).ok);
     assert_true(!|aarch64_entry|::aarch64_encode_packed_from_gpr64_pair(1u8, 2u8, 32u8, @mutable bufs.buf_a[..]).ok);
 }
+
+machine init_300_aarch64_plan(
+    plan: @mutable [|sfe|::PlanStep],
+    idx: u64
+)
+    requires plan.length == 300u64
+    requires idx <= 300u64
+    terminates by 300u64 - idx
+{
+    match idx >= 300u64 {
+        true -> {},
+        false -> {
+            plan[idx] = match idx == 0u64 {
+                true -> |sfe|::PlanStep {
+                        has_label: true,
+                        label: 0u8,
+                        kind: |sfe|::STEP_CBZ,
+                        r0: 1u8,
+                        r1: 0u8,
+                        r2_or_cond: 0u8,
+                        imm_or_target: 1u16
+                    },
+                false ->
+                    match idx == 1u64 {
+                        true ->
+                            |sfe|::PlanStep {
+                                has_label: false,
+                                label: 0u8,
+                                kind: |sfe|::STEP_B_COND,
+                                r0: 0u8,
+                                r1: 0u8,
+                                r2_or_cond: |sfe|::COND_EQ,
+                                imm_or_target: 1u16
+                            },
+                        false ->
+                            match idx == 2u64 {
+                                true ->
+                                    |sfe|::PlanStep {
+                                        has_label: false,
+                                        label: 0u8,
+                                        kind: |sfe|::STEP_TBNZ7,
+                                        r0: 2u8,
+                                        r1: 0u8,
+                                        r2_or_cond: 0u8,
+                                        imm_or_target: 1u16
+                                    },
+                                false ->
+                                    match idx == 298u64 {
+                                        true ->
+                                            |sfe|::PlanStep {
+                                                has_label: false,
+                                                label: 0u8,
+                                                kind: |sfe|::STEP_B,
+                                                r0: 0u8,
+                                                r1: 0u8,
+                                                r2_or_cond: 0u8,
+                                                imm_or_target: 0u16
+                                            },
+                                        false ->
+                                            match idx == 299u64 {
+                                                true ->
+                                                    |sfe|::PlanStep {
+                                                        has_label: true,
+                                                        label: 1u8,
+                                                        kind: |sfe|::STEP_ONE,
+                                                        r0: 0u8,
+                                                        r1: 0u8,
+                                                        r2_or_cond: 0u8,
+                                                        imm_or_target: 0u16
+                                                    },
+                                                false ->
+                                                    |sfe|::PlanStep {
+                                                        has_label: false,
+                                                        label: 0u8,
+                                                        kind: |sfe|::STEP_ADD_IMM,
+                                                        r0: 3u8,
+                                                        r1: 3u8,
+                                                        r2_or_cond: 0u8,
+                                                        imm_or_target: 1u16
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            };
+            init_300_aarch64_plan(plan, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_linear_assemble_plan_words(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+{
+    // 300-step plan (> 256 legacy cap) with forward CBZ (+299), B.EQ (+298), TBNZ7 (+297), and backward B (-298).
+    mutable plan: [|sfe|::PlanStep; 300];
+    init_300_aarch64_plan(@mutable plan[..], 0u64);
+    mutable out: [u8; 1200];
+    let res: |io|::AppendBytesResult = |aarch64_entry|::aarch64_assemble_plan_words(@plan[..], @mutable out[..]);
+    assert_true(res.ok && res.next_len == 1200u64);
+    assert_true(word_at(@out[..], 0u64) == |sfe|::word_cbz(1u8, 299i64));
+    assert_true(word_at(@out[..], 4u64) == |sfe|::word_b_cond(|sfe|::COND_EQ, 298i64));
+    assert_true(word_at(@out[..], 8u64) == (926416896u32 | (297u32 << 5u32) | 2u32));
+    assert_true(word_at(@out[..], 298u64 * 4u64) == |sfe|::word_b(-298i64));
+    assert_true(word_at(@out[..], 299u64 * 4u64) == |sfe|::word_movz(0u8, 1u16, 0u8));
+
+    // Negative twin 1: undersized output buffer (1199 < 1200) fails closed.
+    mutable short_out: [u8; 1199];
+    assert_true(!|aarch64_entry|::aarch64_assemble_plan_words(@plan[..], @mutable short_out[..]).ok);
+
+    // Negative twin 2: branch to missing label 99 fails closed.
+    plan[0u64].imm_or_target = 99u16;
+    assert_true(!|aarch64_entry|::aarch64_assemble_plan_words(@plan[..], @mutable out[..]).ok);
+
+    bufs.buf_a[0u64] = out[0u64];
+    assert_true(bufs.buf_a[0u64] == out[0u64]);
+}
