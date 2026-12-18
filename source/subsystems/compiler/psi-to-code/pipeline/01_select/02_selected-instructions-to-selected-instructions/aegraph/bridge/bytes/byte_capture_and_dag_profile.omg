@@ -390,35 +390,144 @@ machine capture_alt_less_than(
     }
 }
 
-machine insert_sorted_alt_loop(
+const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
+
+machine is_alts_sorted_loop(
+    nodes: @[CaptureNode],
+    alt_indices: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= alt_indices.length && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match idx > 0u64 {
+                false -> is_alts_sorted_loop(nodes, alt_indices, count, idx + 1u64),
+                true -> {
+                    let prev_i: u64 = alt_indices[idx - 1u64];
+                    let cur_i: u64 = alt_indices[idx];
+                    match prev_i < nodes.length && cur_i < nodes.length && !capture_alt_less_than(nodes[cur_i], nodes[prev_i]) {
+                        true -> is_alts_sorted_loop(nodes, alt_indices, count, idx + 1u64),
+                        false -> false
+                    }
+                }
+            }
+    }
+}
+
+machine alt_index_gt(
+    nodes: @[CaptureNode],
+    left_idx: u64,
+    right_idx: u64
+) -> bool {
+    match left_idx < nodes.length && right_idx < nodes.length {
+        true -> capture_alt_less_than(nodes[right_idx], nodes[left_idx]),
+        false -> left_idx > right_idx
+    }
+}
+
+machine sift_down_alts(
     nodes: @[CaptureNode],
     alt_indices: @mutable [u64],
-    pos: u64,
-    node_index: u64
-) -> u64
-    requires pos < alt_indices.length
-    requires node_index < nodes.length
-    terminates by pos
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= alt_indices.length && root < heap_len
+    terminates by fuel
 {
-    match pos == 0u64 {
+    match fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        false -> {},
         true -> {
-            alt_indices[0u64] = node_index;
-            0u64
-        },
-        false -> {
-            let prev_pos: u64 = pos - 1u64;
-            let prev_idx: u64 = alt_indices[prev_pos];
-            match prev_idx < nodes.length && capture_alt_less_than(nodes[node_index], nodes[prev_idx]) {
+            let doubled: u64 = root + root;
+            let left: u64 = doubled + 1u64;
+            match left < heap_len {
+                false -> {},
                 true -> {
-                    alt_indices[pos] = prev_idx;
-                    insert_sorted_alt_loop(nodes, alt_indices, prev_pos, node_index)
-                },
-                false -> {
-                    alt_indices[pos] = node_index;
-                    pos
+                    let right: u64 = left + 1u64;
+                    let largest: u64 = match right < heap_len {
+                        true ->
+                            match alt_index_gt(nodes, alt_indices[right], alt_indices[left]) {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match alt_index_gt(nodes, alt_indices[largest], alt_indices[root]) {
+                        true -> {
+                            let tmp: u64 = alt_indices[root];
+                            alt_indices[root] = alt_indices[largest];
+                            alt_indices[largest] = tmp;
+                            sift_down_alts(nodes, alt_indices, largest, heap_len, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
                 }
             }
         }
+    }
+}
+
+machine heapify_alts(
+    nodes: @[CaptureNode],
+    alt_indices: @mutable [u64],
+    count: u64,
+    remaining: u64
+)
+    requires count <= alt_indices.length && remaining <= count
+    terminates by remaining
+{
+    match remaining > 0u64 {
+        false -> {},
+        true -> {
+            let idx: u64 = remaining - 1u64;
+            sift_down_alts(nodes, alt_indices, idx, count, 64u64);
+            heapify_alts(nodes, alt_indices, count, idx)
+        }
+    }
+}
+
+machine extract_alts(
+    nodes: @[CaptureNode],
+    alt_indices: @mutable [u64],
+    end: u64
+)
+    requires end <= alt_indices.length
+    terminates by end
+{
+    match end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let max_idx: u64 = alt_indices[0u64];
+            alt_indices[0u64] = alt_indices[last];
+            alt_indices[last] = max_idx;
+            sift_down_alts(nodes, alt_indices, 0u64, last, 64u64);
+            extract_alts(nodes, alt_indices, last)
+        }
+    }
+}
+
+public machine sort_capture_alt_indices(
+    nodes: @[CaptureNode],
+    alt_indices: @mutable [u64],
+    count: u64
+)
+    requires count <= alt_indices.length
+{
+    match count > 1u64 {
+        false -> {},
+        true ->
+            match is_alts_sorted_loop(nodes, alt_indices, count, 1u64) {
+                true -> {},
+                false -> {
+                    heapify_alts(nodes, alt_indices, count, count / 2u64);
+                    extract_alts(nodes, alt_indices, count)
+                }
+            }
     }
 }
 
@@ -434,7 +543,16 @@ machine collect_class_alts_loop(
     terminates by nodes.length - node_cursor
 {
     match node_cursor >= nodes.length {
-        true -> CAPTURE_STATUS_OK,
+        true -> {
+            let final_count: u64 = $alt_count;
+            match final_count <= alt_indices.length {
+                true -> {
+                    sort_capture_alt_indices(nodes, alt_indices, final_count);
+                    CAPTURE_STATUS_OK
+                },
+                false -> CAPTURE_STATUS_CAPACITY_EXCEEDED
+            }
+        },
         false -> {
             let node: CaptureNode = nodes[node_cursor];
             let node_class: u32 = resolve_canonical_class(node.class_id, canon_map);
@@ -444,7 +562,7 @@ machine collect_class_alts_loop(
                     match cur_count < alt_indices.length {
                         false -> CAPTURE_STATUS_CAPACITY_EXCEEDED,
                         true -> {
-                            _ = insert_sorted_alt_loop(nodes, alt_indices, cur_count, node_cursor);
+                            alt_indices[cur_count] = node_cursor;
                             $alt_count = cur_count + 1u64;
                             collect_class_alts_loop(nodes, node_cursor + 1u64, canon_map, target_class, alt_indices, alt_count)
                         }

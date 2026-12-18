@@ -9273,3 +9273,130 @@ public machine test_aegraph_bridge_cases(
     with_bufs::<test_flow_dominance_unbounded_slices>();
     with_bufs::<test_wired_all_aegraph_bridge_entrypoints>();
 }
+
+public machine test_byte_capture_and_packed_zero_heapsorts(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    bufs.mix_ws.orig_zero_count = 0u64;
+
+    // 1. 48 reverse-interleaved CaptureNodes with ties on shape_sort_key (groups of 4)
+    //    and latency (pairs) broken by node_id: sort_capture_alt_indices heapsort.
+    mutable nodes: [|bcp|::CaptureNode; 48];
+    mutable alt_indices: [u64; 48];
+    fill_48_capture_nodes(@mutable nodes[..], @mutable alt_indices[..], 0u64);
+    |bcp|::sort_capture_alt_indices(@nodes[..], @mutable alt_indices[..], 48u64);
+    verify_48_capture_nodes(@nodes[..], @alt_indices[..], 0u64);
+
+    // Sorted fast-path re-sort leaves all 48 indices exact.
+    |bcp|::sort_capture_alt_indices(@nodes[..], @mutable alt_indices[..], 48u64);
+    verify_48_capture_nodes(@nodes[..], @alt_indices[..], 0u64);
+
+    // 2. 48 reverse-interleaved packed zero destination IDs sorted via sort_packed_zero_outputs
+    //    plus sorted fast path and prefix preservation (count < buf.length).
+    mutable zeros: [u32; 52];
+    fill_48_zeros(@mutable zeros[..], 0u64);
+    zeros[48u64] = 999u32;
+    zeros[49u64] = 1u32;
+    zeros[50u64] = 2u32;
+    zeros[51u64] = 3u32;
+    |pir|::sort_packed_zero_outputs(@mutable zeros[..], 48u64);
+    verify_48_zeros(@zeros[..], 0u64);
+    require_true(zeros[48u64] == 999u32 && zeros[49u64] == 1u32 && zeros[50u64] == 2u32 && zeros[51u64] == 3u32);
+
+    // Sorted fast-path re-sort leaves all 48 elements and tail unchanged.
+    |pir|::sort_packed_zero_outputs(@mutable zeros[..], 48u64);
+    verify_48_zeros(@zeros[..], 0u64);
+    require_true(zeros[48u64] == 999u32);
+
+    machine fill_48_capture_nodes(
+        nodes: @mutable [|bcp|::CaptureNode],
+        alt_indices: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= 48u64 && nodes.length == 48u64 && alt_indices.length == 48u64
+        terminates by 48u64 - idx
+    {
+        match idx < 48u64 {
+            false -> {},
+            true -> {
+                let rank: u64 = ((47u64 - idx) * 7u64 + 13u64) % 48u64;
+                nodes[idx] = |bcp|::CaptureNode {
+                    class_id: 0u32,
+                    node_id: (100u64 + rank) as u32,
+                    is_external: false,
+                    external_vreg: 0u32,
+                    emittable: true,
+                    shape_sort_key: rank / 4u64,
+                    latency: ((rank % 4u64) / 2u64) as u32,
+                    has_byte_cost: false,
+                    byte_cost: 0u32,
+                    child_count: 0u8,
+                    child0: 0u32,
+                    child1: 0u32,
+                    child2: 0u32
+                };
+                alt_indices[idx] = idx;
+                fill_48_capture_nodes(nodes, alt_indices, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_48_capture_nodes(
+        nodes: @[|bcp|::CaptureNode],
+        alt_indices: @[u64],
+        idx: u64
+    )
+        requires idx <= 48u64 && nodes.length == 48u64 && alt_indices.length == 48u64
+        terminates by 48u64 - idx
+        crashes? Trap
+    {
+        match idx < 48u64 {
+            false -> {},
+            true -> {
+                let ni: u64 = alt_indices[idx];
+                match ni < 48u64 {
+                    true -> require_true(nodes[ni].node_id == ((100u64 + idx) as u32)),
+                    false -> require_true(false)
+                };
+                verify_48_capture_nodes(nodes, alt_indices, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_48_zeros(
+        zeros: @mutable [u32],
+        idx: u64
+    )
+        requires idx <= 48u64 && zeros.length == 52u64
+        terminates by 48u64 - idx
+    {
+        match idx < 48u64 {
+            false -> {},
+            true -> {
+                let rank: u64 = ((47u64 - idx) * 7u64 + 11u64) % 48u64;
+                zeros[idx] = (500u64 + rank) as u32;
+                fill_48_zeros(zeros, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_48_zeros(
+        zeros: @[u32],
+        idx: u64
+    )
+        requires idx <= 48u64 && zeros.length == 52u64
+        terminates by 48u64 - idx
+        crashes? Trap
+    {
+        match idx < 48u64 {
+            false -> {},
+            true -> {
+                require_true(zeros[idx] == ((500u64 + idx) as u32));
+                verify_48_zeros(zeros, idx + 1u64)
+            }
+        }
+    }
+}
