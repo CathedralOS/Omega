@@ -150,7 +150,7 @@ fn fixture(input_bytes: u8, output_bytes: u8, kernel: Kernel) -> Fixture {
 }
 
 #[test]
-fn widening_products_share_one_scaled_index_and_restore_the_scalar_tail() {
+fn only_write_only_widening_products_may_repeat_a_group() {
     for (source_bytes, destination_bytes, kernel, expected) in [
         (2, 4, Kernel::Multiply, Kind::PackedWidenMulI16x4ToI32x4Reg),
         (
@@ -177,6 +177,28 @@ fn widening_products_share_one_scaled_index_and_restore_the_scalar_tail() {
         )
         .unwrap();
         assert_eq!(function.blocks[1], scalar_body);
+        // The same-width destination read distinguishes the two kernels.
+        // Only a pure product may reset the induction variable to end - W.
+        let rewinds: Vec<_> = function
+            .instructions()
+            .filter_map(|instruction| {
+                if let Kind::WrappingSubtractI64Immediate {
+                    immediate: IntegerValue::Unsigned(width),
+                } = instruction.kind
+                    && instruction.vreg_defs().eq([VirtualRegisterId(4)])
+                {
+                    Some(width)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if kernel == Kernel::Accumulate {
+            assert!(rewinds.is_empty());
+        } else {
+            let lanes = 16 / u128::from(destination_bytes);
+            assert_eq!(rewinds, [lanes, 4 * lanes]);
+        }
         assert!(
             function
                 .instructions()
@@ -537,7 +559,13 @@ fn four_vectors_share_narrow_inputs_and_pair_only_adjacent_transfers() {
             );
         }
         if kernel == Kernel::Copy {
-            assert_eq!(count(Kind::PackedLoad128 { byte_offset: 0 }), 1);
+            assert_eq!(
+                count(Kind::PackedLoad128Indexed {
+                    byte_offset: 0,
+                    scale: 1
+                }),
+                1
+            );
             assert_eq!(count(Kind::PackedWidenHighU8x16ToI16x8Reg), 1);
         } else {
             assert_eq!(
@@ -552,7 +580,7 @@ fn four_vectors_share_narrow_inputs_and_pair_only_adjacent_transfers() {
                 .iter()
                 .find(|access| access.instruction == instruction.id)
             {
-                let expected = if matches!(instruction.kind, Kind::PackedLoad128 { .. }) {
+                let expected = if matches!(instruction.kind, Kind::PackedLoad128Indexed { .. }) {
                     16
                 } else {
                     32

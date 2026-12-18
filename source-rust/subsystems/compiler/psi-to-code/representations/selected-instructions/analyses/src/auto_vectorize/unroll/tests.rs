@@ -161,7 +161,7 @@ fn neoverse_dot_products_forward_only_the_accumulator() {
 }
 
 #[test]
-fn selected_group_keeps_indexed_and_scalar_cleanup_and_exact_memory_widths() {
+fn selected_group_rewinds_one_full_group_and_keeps_exact_memory_widths() {
     for (load_pair, store_pair) in [(true, true), (false, true), (true, false)] {
         let (mut function, structural, mut constraints, catalog) =
             build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::I32Mul);
@@ -218,21 +218,13 @@ fn selected_group_keeps_indexed_and_scalar_cleanup_and_exact_memory_widths() {
         else {
             panic!("expected cleanup guard")
         };
+        let rewind = function.block(when_less.block).unwrap();
         assert!(
-            function
-                .block(when_less.block)
-                .unwrap()
-                .instructions
-                .iter()
-                .any(|instruction| matches!(
-                    instruction.kind,
-                    SelectedInstructionKind::PackedStore128Indexed { .. }
-                ))
+            matches!(rewind.instructions.as_slice(), [instruction] if matches!(instruction.kind,
+            SelectedInstructionKind::WrappingSubtractI64Immediate { immediate: IntegerValue::Unsigned(16) }))
         );
-        assert!(matches!(
-            function.block(when_not_less.block).unwrap().instructions[0].kind,
-            SelectedInstructionKind::ShiftRightU64Immediate { shift: 2 }
-        ));
+        assert!(matches!(rewind.terminator, SelectedTerminator::Jump { .. }));
+        assert_ne!(when_not_less.block, group.id);
         let paired = load_pair && store_pair;
         let mut reads = 0;
         let mut writes = 0;

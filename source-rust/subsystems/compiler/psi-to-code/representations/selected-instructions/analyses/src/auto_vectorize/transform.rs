@@ -133,7 +133,8 @@ pub(super) fn transform_loop(
     let scale_guard_id = SelectedBlockId(vec_guard_id.0 + u32::from(needs_remaining));
     let vec_preheader_id = SelectedBlockId(scale_guard_id.0 + u32::from(guard_scale));
     let vec_body_id = SelectedBlockId(vec_preheader_id.0 + 1);
-    let vector_exit = if scaled_counter || group_index || byte_sum {
+    let overlap = needs_remaining && (advance_bytes || lp.widening) && lp.can_repeat_stores();
+    let vector_exit = if scaled_counter || group_index || byte_sum || overlap {
         SelectedBlockId(vec_body_id.0 + 1)
     } else {
         scalar_header_id
@@ -414,6 +415,7 @@ pub(super) fn transform_loop(
                 remaining
             }
         };
+        remaining_register = Some(remaining);
         if batch {
             let mut emit = unroll::Emitter {
                 function,
@@ -1272,49 +1274,49 @@ pub(super) fn transform_loop(
         instructions: body_insts,
         terminator,
     });
-    if scaled_counter || group_index || byte_sum {
-        // Recover the first unprocessed element only on the vector exit.
-        // Skip edges still carry the original index, even for huge starts.
-        let mut recovery = Vec::new();
-        if group_index {
-            recovery.push(build_inst(
-                alloc_inst(next_inst_id),
-                SelectedInstructionKind::AddShiftedLeftI64 { shift: group_shift },
-                constraints.keys.add_i64,
-                &[lp.iv, counter, lp.iv],
-                catalog,
-                op_prov.clone(),
-            )?);
-        } else if shift != 0 {
-            recovery.push(build_inst(
-                alloc_inst(next_inst_id),
-                SelectedInstructionKind::ShiftRightU64Immediate { shift },
-                constraints.keys.extend_integer_word,
-                &[counter, lp.iv],
-                catalog,
-                op_prov.clone(),
-            )?);
+    if scaled_counter || group_index || byte_sum || overlap {
+        let mut emit = unroll::Emitter {
+            function,
+            constraints,
+            catalog,
+            next_id: next_inst_id,
+            provenance: op_prov.clone(),
+        };
+        let recovery = emit.recover_index(lp, counter, false)?;
+        if overlap {
+            // Re-enter the distance guard with exactly one vector left.
+            // This rebuilds biased bases from a possibly unaligned start.
+            unroll::finish_map(
+                &mut emit,
+                lp,
+                recovery,
+                vl,
+                op_cont_edge(vec_guard_id),
+                op_cont_edge(scalar_header_id),
+                op_origin,
+            )?;
+        } else {
+            function.blocks.push(SelectedBlock {
+                id: vector_exit,
+                origin: op_origin,
+                instructions: recovery,
+                terminator: SelectedTerminator::Jump {
+                    instruction: build_inst(
+                        alloc_inst(next_inst_id),
+                        SelectedInstructionKind::Jump,
+                        constraints.keys.jump,
+                        &[],
+                        catalog,
+                        op_prov.clone(),
+                    )?,
+                    successor: op_cont_edge(if batch {
+                        lp.header_block
+                    } else {
+                        scalar_header_id
+                    }),
+                },
+            });
         }
-        function.blocks.push(SelectedBlock {
-            id: vector_exit,
-            origin: op_origin,
-            instructions: recovery,
-            terminator: SelectedTerminator::Jump {
-                instruction: build_inst(
-                    alloc_inst(next_inst_id),
-                    SelectedInstructionKind::Jump,
-                    constraints.keys.jump,
-                    &[],
-                    catalog,
-                    op_prov.clone(),
-                )?,
-                successor: op_cont_edge(if batch {
-                    lp.header_block
-                } else {
-                    scalar_header_id
-                }),
-            },
-        });
     }
     // The group guard and the single-vector cleanup must use the same units.
     if advance_bytes || lp.widening || (memory.x86 && lp.narrow.is_none() && !single_vector) {
@@ -1331,6 +1333,8 @@ pub(super) fn transform_loop(
             tail: vec_body_id,
             tail_update,
             exit: vector_exit,
+            overlap_entry: overlap.then_some((vec_guard_id, scalar_header_id)),
+            remaining: remaining_register,
         }
         .prepend(function, constraints, catalog, next_inst_id, op_prov)?;
     }

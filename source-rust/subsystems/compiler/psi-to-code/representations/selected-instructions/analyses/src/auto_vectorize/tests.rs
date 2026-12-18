@@ -1345,7 +1345,7 @@ fn assert_byte_induction(function: &SelectedFunction, shift: u8) {
         }
     }
     let exit = function.block(when_not_less.block).unwrap();
-    let [restore] = exit.instructions.as_slice() else {
+    let [restore, ..] = exit.instructions.as_slice() else {
         panic!("convert to elements exactly once on the vector exit")
     };
     assert_eq!(
@@ -1354,8 +1354,20 @@ fn assert_byte_induction(function: &SelectedFunction, shift: u8) {
     );
     assert!(restore.vreg_uses().eq([offset]));
     assert!(restore.vreg_defs().eq([VirtualRegisterId(4)]));
-    let SelectedTerminator::Jump { successor, .. } = &exit.terminator else {
-        panic!("expected scalar cleanup")
+    let successor = match &exit.terminator {
+        SelectedTerminator::Jump { successor, .. } => successor,
+        SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+            when_not_less,
+            when_less,
+            ..
+        } => {
+            let rewind = function.block(when_less.block).unwrap();
+            assert!(
+                matches!(rewind.instructions[0].kind, SelectedInstructionKind::WrappingSubtractI64Immediate { immediate: IntegerValue::Unsigned(width) } if width == 16 >> shift)
+            );
+            when_not_less
+        }
+        _ => panic!("expected scalar or overlapping cleanup"),
     };
     let SelectedTerminator::ConditionalBranchU64GreaterOrEqual { when_not_less, .. } =
         &function.blocks[0].terminator
