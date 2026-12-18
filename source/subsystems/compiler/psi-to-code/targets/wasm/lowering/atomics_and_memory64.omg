@@ -251,6 +251,8 @@ public const OP_I32_LOAD16_U: u8 = 132u8;
 public const OP_F32_STORE: u8 = 133u8;
 public const OP_F64_STORE: u8 = 134u8;
 public const OP_F64_CONST: u8 = 135u8;
+public const OP_F32_LOAD: u8 = 136u8;
+public const OP_F64_LOAD: u8 = 137u8;
 
 public data AtomicsCapabilities [copy] {
     shared_memory: bool;

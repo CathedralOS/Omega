@@ -1,0 +1,107 @@
+use binary/leb128.omg as leb;
+use binary/module_codec.omg as mc;
+use lowering/atomics_and_memory64.omg as am;
+use lowering/coroutine_helpers.omg as ch;
+use lowering/lower_activation.omg as lact;
+use wasm_entrypoints.omg as entry;
+
+public data CoroHelpersTestBufs {
+    ops: [|am|::WasmOp; 64];
+    bytes: [u8; 64];
+    local_types: [u8; 8];
+}
+
+public data CoroHelpersTestFn = machine(bufs: @mutable CoroHelpersTestBufs) crashes? Trap;
+
+public machine with_coro_helpers_bufs<const Test: CoroHelpersTestFn>()
+    crashes? Trap
+{
+    mutable bufs: CoroHelpersTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait WasmCoroHelpersTests {
+    machine run(
+        bufs: @mutable CoroHelpersTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_wasm_f32_f64_load_codec_and_local_spill_restore(
+    bufs: @mutable CoroHelpersTestBufs
+)
+    satisfies WasmCoroHelpersTests::run
+    crashes? Trap
+{
+    // 1. Canonical binary encoding for OP_F32_LOAD (0x2A) and OP_F64_LOAD (0x2B).
+    let e_f32: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes[..], 0u64, |am|::wasm_op_mem(|am|::OP_F32_LOAD, 0u32, 8u64));
+    require_ok(e_f32.status == |leb|::CODEC_OK && e_f32.next_cursor == 3u64 && bufs.bytes[0u64] == 0x2Au8 && bufs.bytes[2u64] == 8u8);
+    let e_f64: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes[..], 0u64, |am|::wasm_op_mem(|am|::OP_F64_LOAD, 0u32, 16u64));
+    require_ok(e_f64.status == |leb|::CODEC_OK && e_f64.next_cursor == 3u64 && bufs.bytes[0u64] == 0x2Bu8 && bufs.bytes[2u64] == 16u8);
+
+    // 2. Spill/restore across [I32, V128(0x7B skipped!), F32, F64] emits exactly 3*3 = 9 ops without leaking stack values on V128.
+    bufs.local_types[0u64] = |am|::VALTYPE_I32;
+    bufs.local_types[1u64] = 0x7Bu8;
+    bufs.local_types[2u64] = |am|::VALTYPE_F32;
+    bufs.local_types[3u64] = |am|::VALTYPE_F64;
+
+    let r_sp: |am|::EmitStreamResult = |entry|::wasm_emit_local_spill_insns(@mutable bufs.ops[..], 0u64, 0u32, 128u64, @bufs.local_types[0u64..4u64]);
+    require_ok(r_sp.ok && r_sp.count == 9u64 && bufs.ops[2u64].kind == |am|::OP_I32_STORE && bufs.ops[2u64].mem_offset == 128u64 && bufs.ops[4u64].imm_u32 == 3u32
+        && bufs.ops[5u64].kind == |am|::OP_F32_STORE && bufs.ops[5u64].mem_offset == 144u64 && bufs.ops[8u64].kind == |am|::OP_F64_STORE && bufs.ops[8u64].mem_offset == 152u64);
+
+    let r_rs: |am|::EmitStreamResult = |entry|::wasm_emit_local_restore_insns(@mutable bufs.ops[..], 0u64, 0u32, 128u64, @bufs.local_types[0u64..4u64]);
+    require_ok(r_rs.ok && r_rs.count == 9u64 && bufs.ops[1u64].kind == |am|::OP_I32_LOAD && bufs.ops[2u64].imm_u32 == 1u32 && bufs.ops[4u64].kind == |am|::OP_F32_LOAD
+        && bufs.ops[5u64].imm_u32 == 3u32 && bufs.ops[7u64].kind == |am|::OP_F64_LOAD && bufs.ops[8u64].imm_u32 == 4u32);
+}
+
+public machine test_wasm_coro_park_header_and_nested_yield_resume(
+    bufs: @mutable CoroHelpersTestBufs
+)
+    satisfies WasmCoroHelpersTests::run
+    crashes? Trap
+{
+    // 1. Merged 64-bit mark_parked packs park_id=5 at +0 and OUTCOME_PARKED=1 at +4 in 3 ops.
+    let r_mk: |am|::EmitStreamResult = |entry|::wasm_emit_coro_mark_parked(@mutable bufs.ops[..], 0u64, 0u32, 5u32);
+    require_ok(r_mk.ok && r_mk.count == 3u64 && bufs.ops[1u64].imm_u64 == 0x0000000100000005u64 && bufs.ops[2u64].kind == |am|::OP_I64_STORE && bufs.ops[2u64].mem_offset == |lact|::STATE_TAG_OFFSET);
+
+    // 2. ParkLease header writes directly without anchor_i64/lp_i64 temps (wasm32 extends payload_ptr).
+    let park_spec: |ch|::CoroParkHeaderSpec = |ch|::CoroParkHeaderSpec {
+        ctrl_ptr_local: 0u32,
+        pub_ptr_local: 1u32,
+        anchor_offset: 8u64,
+        anchor_bytes: 4u32,
+        has_lease: true,
+        payload_ptr_local: 2u32,
+        lease_meta_u64: 0x0000000200000007u64,
+        reply_type_id: 9u64,
+        reply_bytes: 16u64,
+        park_id: 3u32,
+        is_memory64: false
+    };
+    // 1 get + 3 load_u32_to_i64 + 1 store + 4 lease_ptr + 9 meta/reply + 3 mark_parked = 21 ops.
+    let r_pk: |am|::EmitStreamResult = |entry|::wasm_emit_coro_park_header_writes(@mutable bufs.ops[..], 0u64, park_spec);
+    require_ok(r_pk.ok && r_pk.count == 21u64 && bufs.ops[4u64].mem_offset == |lact|::ANCHOR_OFFSET && bufs.ops[7u64].kind == |am|::OP_I64_EXTEND_I32_U
+        && bufs.ops[19u64].imm_u64 == 0x0000000100000003u64);
+
+    // 3. Nested coro yield forward copies 5 u64 header words (20 ops) + mark_parked (3 ops) = 23 ops.
+    let r_yf: |am|::EmitStreamResult = |entry|::wasm_emit_nested_coro_yield_forward(@mutable bufs.ops[..], 0u64, 0u32, 4u32, 2u32);
+    require_ok(r_yf.ok && r_yf.count == 23u64 && bufs.ops[21u64].imm_u64 == 0x0000000100000002u64);
+
+    // 4. Nested coro resume reply copy (wasm32 wraps i64->i32) + reset OUTCOME_TAG = 13 ops.
+    let r_rc: |am|::EmitStreamResult = |entry|::wasm_emit_nested_coro_resume_reply_copy(@mutable bufs.ops[..], 0u64, 0u32, 4u32, 112u64, 96u64, false);
+    require_ok(r_rc.ok && r_rc.count == 13u64 && bufs.ops[8u64].kind == |am|::OP_I32_WRAP_I64 && bufs.ops[9u64].kind == |am|::OP_MEMORY_COPY && bufs.ops[12u64].mem_offset == |lact|::OUTCOME_TAG_OFFSET);
+}
