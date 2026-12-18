@@ -484,8 +484,9 @@ machine retain_written_if_src(
     }
 }
 
-// 1:1 port of the backward per-block dead-store elimination scan (lines 1675-1852).
-public machine eliminate_dead_stores_in_block(
+// 1:1 port of the backward per-block dead-store elimination scan (lines 1675-1852)
+// using caller-owned `clipped_scratch` for range coverage checks.
+public machine eliminate_dead_stores_in_block_into(
     insts: @[DseInstruction],
     inst_count: u64,
     term_accepts_prov: bool,
@@ -498,6 +499,7 @@ public machine eliminate_dead_stores_in_block(
     slot_reads: @[ReadByteRange],
     has_protected_origin: @[bool],
     written_scratch: @mutable [|lsf|::WrittenByteRange],
+    clipped_scratch: @mutable [|lsf|::ClippedInterval],
     deleted_out: @mutable [bool]
 ) -> DseBlockResult
     requires inst_count <= insts.length
@@ -517,6 +519,7 @@ public machine eliminate_dead_stores_in_block(
         slot_reads,
         has_protected_origin,
         written_scratch,
+        clipped_scratch,
         deleted_out,
         inst_count,
         0u64,
@@ -586,6 +589,7 @@ public machine eliminate_dead_stores_in_block(
         slot_reads: @[ReadByteRange],
         has_protected_origin: @[bool],
         written: @mutable [|lsf|::WrittenByteRange],
+        clipped: @mutable [|lsf|::ClippedInterval],
         deleted_out: @mutable [bool],
         remaining: u64,
         written_count: u64,
@@ -623,6 +627,7 @@ public machine eliminate_dead_stores_in_block(
                             slot_reads,
                             has_protected_origin,
                             written,
+                            clipped,
                             deleted_out,
                             i_pos,
                             0u64,
@@ -662,6 +667,7 @@ public machine eliminate_dead_stores_in_block(
                                     slot_reads,
                                     has_protected_origin,
                                     written,
+                                    clipped,
                                     deleted_out,
                                     i_pos,
                                     next_written,
@@ -696,6 +702,7 @@ public machine eliminate_dead_stores_in_block(
                                             slot_reads,
                                             has_protected_origin,
                                             written,
+                                            clipped,
                                             deleted_out,
                                             i_pos,
                                             next_written,
@@ -723,6 +730,7 @@ public machine eliminate_dead_stores_in_block(
                                                     slot_reads,
                                                     has_protected_origin,
                                                     written,
+                                                    clipped,
                                                     deleted_out,
                                                     i_pos,
                                                     written_count,
@@ -751,6 +759,7 @@ public machine eliminate_dead_stores_in_block(
                                                             slot_reads,
                                                             has_protected_origin,
                                                             written,
+                                                            clipped,
                                                             deleted_out,
                                                             i_pos,
                                                             written_count,
@@ -766,11 +775,12 @@ public machine eliminate_dead_stores_in_block(
                                                             inst.end_offset,
                                                             0u64
                                                         );
-                                                        let dead_overwritten: bool = |lsf|::is_range_covered(
+                                                        let dead_overwritten: bool = |lsf|::is_range_covered_into(
                                                             @written[..written_count],
                                                             inst.slot_index,
                                                             inst.start_offset,
-                                                            inst.end_offset
+                                                            inst.end_offset,
+                                                            clipped
                                                         );
                                                         let is_zero_bytes: bool = inst.kind == DSE_INST_ZERO_BYTES;
                                                         let clobbers_ok: bool = !inst.has_clobbers || is_zero_bytes;
@@ -807,6 +817,7 @@ public machine eliminate_dead_stores_in_block(
                                                                     slot_reads,
                                                                     has_protected_origin,
                                                                     written,
+                                                                    clipped,
                                                                     deleted_out,
                                                                     i_pos,
                                                                     written_count,
@@ -837,6 +848,7 @@ public machine eliminate_dead_stores_in_block(
                                                                     slot_reads,
                                                                     has_protected_origin,
                                                                     written,
+                                                                    clipped,
                                                                     deleted_out,
                                                                     i_pos,
                                                                     next_written,
@@ -859,6 +871,42 @@ public machine eliminate_dead_stores_in_block(
             }
         }
     }
+}
+
+public machine eliminate_dead_stores_in_block(
+    insts: @[DseInstruction],
+    inst_count: u64,
+    term_accepts_prov: bool,
+    has_host_inst: bool,
+    is_entry_pre_escape_block: bool,
+    entry_first_escape: @[u64],
+    escaped: @[bool],
+    never_elide: @[bool],
+    addr_clean: @[bool],
+    slot_reads: @[ReadByteRange],
+    has_protected_origin: @[bool],
+    written_scratch: @mutable [|lsf|::WrittenByteRange],
+    deleted_out: @mutable [bool]
+) -> DseBlockResult
+    requires inst_count <= insts.length
+{
+    mutable clipped_scratch: [|lsf|::ClippedInterval; 16];
+    eliminate_dead_stores_in_block_into(
+        insts,
+        inst_count,
+        term_accepts_prov,
+        has_host_inst,
+        is_entry_pre_escape_block,
+        entry_first_escape,
+        escaped,
+        never_elide,
+        addr_clean,
+        slot_reads,
+        has_protected_origin,
+        written_scratch,
+        @mutable clipped_scratch[..],
+        deleted_out
+    )
 }
 
 // 1:1 port of the O(1) OriginAttachment table + backward pure-producer cleanup

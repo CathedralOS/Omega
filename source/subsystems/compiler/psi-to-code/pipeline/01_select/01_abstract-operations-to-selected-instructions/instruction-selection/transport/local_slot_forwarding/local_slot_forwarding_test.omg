@@ -571,3 +571,239 @@ public machine test_local_slot_forwarding_entrypoints()
     require_true(|lsfep|::zero_extended_width_for_constant(false, 200u64) == 1u8);
     require_true(|lsfep|::zero_extended_width_for_constant(true, 1u64) == 8u8);
 }
+
+machine init_24_reversed_writes(
+    writes: @mutable [|lsf|::WrittenByteRange],
+    idx: u64
+)
+    requires writes.length == 24u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        false -> {},
+        true -> {
+            let rev: u64 = 23u64 - idx;
+            let s: u32 = (rev * 4u64) as u32;
+            writes[idx] = |lsf|::WrittenByteRange { slot_id: 0u32, start_offset: s, end_offset: s + 4u32 };
+            init_24_reversed_writes(writes, idx + 1u64)
+        }
+    }
+}
+
+machine init_25_dse_insts(
+    insts: @mutable [|dse|::DseInstruction],
+    idx: u64
+)
+    requires insts.length == 25u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        false -> {},
+        true -> {
+            let rev: u64 = 23u64 - idx;
+            let s: u32 = (rev * 4u64) as u32;
+            mutable st: |dse|::DseInstruction = blank_dse_inst((idx + 1u64) as u32, |dse|::DSE_INST_LOCAL_STORE);
+            st.has_slot = true;
+            st.slot_index = 0u32;
+            st.start_offset = s;
+            st.end_offset = s + 4u32;
+            insts[idx + 1u64] = st;
+            init_25_dse_insts(insts, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_range_coverage_and_dse_into()
+    satisfies LocalSlotForwardingTests::run
+    crashes? Trap
+{
+    // 1. 24 out-of-order 4-byte writes covering [0..96) (> legacy 16-interval cap).
+    mutable writes24: [|lsf|::WrittenByteRange; 24];
+    init_24_reversed_writes(@mutable writes24[..], 0u64);
+    mutable clipped24: [|lsf|::ClippedInterval; 24];
+
+    require_true(|lsfep|::is_range_covered_into(@writes24[..], 0u32, 0u32, 96u32, @mutable clipped24[..]));
+    // Negative twins: undersized 16-entry scratch and legacy facade both fail closed to false.
+    require_true(!|lsfep|::is_range_covered_into(@writes24[..], 0u32, 0u32, 96u32, @mutable clipped24[0u64..16u64]));
+    require_true(!|lsf|::is_range_covered(@writes24[..], 0u32, 0u32, 96u32));
+
+    // 2. DSE block: ZeroBytes [0..96) followed by 24 separate 4-byte stores covering [0..96),
+    //    with a live read over [0..96) so deletion depends purely on dead_overwritten.
+    mutable insts25: [|dse|::DseInstruction; 25];
+    mutable z0: |dse|::DseInstruction = blank_dse_inst(0u32, |dse|::DSE_INST_ZERO_BYTES);
+    z0.has_slot = true;
+    z0.slot_index = 0u32;
+    z0.start_offset = 0u32;
+    z0.end_offset = 96u32;
+    insts25[0u64] = z0;
+    init_25_dse_insts(@mutable insts25[..], 0u64);
+
+    let entry_fe: [u64; 1] = [0u64];
+    let escaped_1: [bool; 1] = [false];
+    let never_elide_1: [bool; 1] = [false];
+    let addr_clean_1: [bool; 1] = [true];
+    let live_read: [|dse|::ReadByteRange; 1] = [|dse|::ReadByteRange { slot_index: 0u32, start_offset: 0u32, end_offset: 96u32 }];
+    let protected_25: [bool; 25] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable w_scratch32: [|lsf|::WrittenByteRange; 32];
+    mutable deleted_ok: [bool; 25] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+
+    let r_ok: |dse|::DseBlockResult = |lsfep|::eliminate_dead_stores_in_block_into(
+        @insts25[..],
+        25u64,
+        true,
+        false,
+        false,
+        @entry_fe[..],
+        @escaped_1[..],
+        @never_elide_1[..],
+        @addr_clean_1[..],
+        @live_read[..],
+        @protected_25[..],
+        @mutable w_scratch32[..],
+        @mutable clipped24[..],
+        @mutable deleted_ok[..]
+    );
+    require_true(r_ok.deleted_stores == 1u64 && deleted_ok[0u64]);
+
+    // Negative twins: undersized 16-entry clipped_scratch and legacy facade keep the ZeroBytes store.
+    mutable deleted_short: [bool; 25] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    let r_short: |dse|::DseBlockResult = |lsfep|::eliminate_dead_stores_in_block_into(
+        @insts25[..],
+        25u64,
+        true,
+        false,
+        false,
+        @entry_fe[..],
+        @escaped_1[..],
+        @never_elide_1[..],
+        @addr_clean_1[..],
+        @live_read[..],
+        @protected_25[..],
+        @mutable w_scratch32[..],
+        @mutable clipped24[0u64..16u64],
+        @mutable deleted_short[..]
+    );
+    require_true(r_short.deleted_stores == 0u64 && !deleted_short[0u64]);
+
+    mutable deleted_leg: [bool; 25] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    let r_leg: |dse|::DseBlockResult = |dse|::eliminate_dead_stores_in_block(
+        @insts25[..],
+        25u64,
+        true,
+        false,
+        false,
+        @entry_fe[..],
+        @escaped_1[..],
+        @never_elide_1[..],
+        @addr_clean_1[..],
+        @live_read[..],
+        @protected_25[..],
+        @mutable w_scratch32[..],
+        @mutable deleted_leg[..]
+    );
+    require_true(r_leg.deleted_stores == 0u64 && !deleted_leg[0u64]);
+}

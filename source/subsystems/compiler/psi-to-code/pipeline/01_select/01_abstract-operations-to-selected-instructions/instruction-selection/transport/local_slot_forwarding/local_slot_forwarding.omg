@@ -270,19 +270,18 @@ public machine lookup_forwardable_local_value(
     }
 }
 
-// Mirrors `is_range_covered`: fast single-write cover + clipped interval insertion sort + sweep.
-public machine is_range_covered(
+// Mirrors `is_range_covered`: fast single-write cover + clipped interval insertion sort + sweep
+// over caller-owned `clipped_scratch` (failing closed to `false` if scratch overflows).
+public machine is_range_covered_into(
     written: @[WrittenByteRange],
     slot_id: u32,
     start_offset: u32,
-    end_offset: u32
+    end_offset: u32,
+    clipped_scratch: @mutable [ClippedInterval]
 ) -> bool {
     match start_offset >= end_offset {
         true -> false,
-        false -> {
-            mutable clipped: [ClippedInterval; 16];
-            collect_and_check(written, slot_id, start_offset, end_offset, 0u64, @mutable clipped[..], 0u64)
-        }
+        false -> collect_and_check(written, slot_id, start_offset, end_offset, 0u64, clipped_scratch, 0u64)
     }
 
     machine insert_sorted(
@@ -402,6 +401,16 @@ public machine is_range_covered(
             }
         }
     }
+}
+
+public machine is_range_covered(
+    written: @[WrittenByteRange],
+    slot_id: u32,
+    start_offset: u32,
+    end_offset: u32
+) -> bool {
+    mutable clipped: [ClippedInterval; 16];
+    is_range_covered_into(written, slot_id, start_offset, end_offset, @mutable clipped[..])
 }
 
 public data LocalForwardingPrecheck [copy] {
