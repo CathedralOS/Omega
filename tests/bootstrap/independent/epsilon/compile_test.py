@@ -256,17 +256,28 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
         + (FIXTURES / 'programs/lineage_phase3_main.epsilon').read_bytes()
     )
     lineage_exe, _ = program(lineage_source, 'lineage-phase3-target')
+    # The whole-request validator also checks the graph and duplicate
+    # acquisition fields. Pin its first refusal separately from key ordering.
+    structure_failures = {
+        'changed-lineage-ordered': 304,           # unreachable package
+        'misordered-keys': 308,                   # root role mismatch
+        'duplicate-key-diff-resolution': 224,     # second framed name
+        'phase3-before-phase4-and-phase8': 324,   # dangling edge target
+    }
     for label, payload, failure, expected_key in ocreq_phase3_lineage_cases():
         reply = observe(lineage_exe, payload)
         assert reply[:5] == b'\0' + struct.pack('<i', 42), label
         fields = struct.unpack('<6i', reply[5:29])
         key = reply[29:61]
-        assert fields[:2] == (1, -1), (label, fields)
+        expected_structure = (0, structure_failures.pop(label)) if label in structure_failures else (1, -1)
+        assert fields[:2] == expected_structure, (label, fields)
         if failure is None:
             assert fields[2:] == (1, -1, -1, 0), (label, fields)
             assert key == expected_key, (label, key.hex(), expected_key.hex())
         else:
             assert fields[2:] == (0, failure, 1, failure), (label, fields, failure)
+
+    assert not structure_failures, structure_failures
 
     # Mutate one header byte at a time. Each failure points to its own
     # offset and clears both section spans before any contents are read.

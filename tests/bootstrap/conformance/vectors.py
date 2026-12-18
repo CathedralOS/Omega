@@ -739,6 +739,11 @@ def ocreq_phase3_lineage_cases():
     req_mis, offsets_mis = ocreq_multi_package_request(two_misordered)
     yield "misordered-keys", req_mis, offsets_mis[1], None
 
+    # Keep the same ordering failure with a connected graph and matching root role.
+    connected, offsets = ocreq_multi_package_request(
+        two_misordered, root_package=1, edges=[(1, 1, b"dep", 0)])
+    yield "misordered-connected", connected, offsets[1], None
+
     # Duplicate key (same name + lineage, different resolution): rejected at second row start.
     two_dup = [
         {"name": b"program", "lineage_payload": gh_payload, "revision": b"r1"},
