@@ -396,3 +396,26 @@ public machine execute_arena_extent_and_scalar_roundtrip(
         }
     }
 }
+
+// Exposes unbounded constructor claim binding over caller-owned scratch slices.
+public machine bind_constructor_claims_with_scratch(
+    origin: u32,
+    result_slot: u64,
+    transported: @[|rcon|::TransportedClaim],
+    result_claims: @[|rcon|::ResultClaimSpec],
+    has_nominal_root: bool,
+    nominal_root_id: u64,
+    out_bound: @mutable [|rcon|::BoundClaimRow],
+    consumed_scratch: @mutable [bool]
+) -> |rcon|::BindClaimsOutcome {
+    |rcon|::bind_constructor_claims_with_scratch(
+        origin,
+        result_slot,
+        transported,
+        result_claims,
+        has_nominal_root,
+        nominal_root_id,
+        out_bound,
+        consumed_scratch
+    )
+}
