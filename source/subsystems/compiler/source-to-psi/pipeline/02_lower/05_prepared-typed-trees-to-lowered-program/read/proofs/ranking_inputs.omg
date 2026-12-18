@@ -19,6 +19,16 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 
+data OffsetSplit [copy] {
+    inner_id: u64;
+    offset_val: u64;
+}
+
+data ScaleSplit [copy] {
+    inner_id: u64;
+    scale_val: u64;
+}
+
 // Keep the selected declaration identity through specialization. The
 // admitted slice view and the built-in length member rank the same local.
 public machine progress(
@@ -56,12 +66,184 @@ public machine progress(
                     }
             };
             transition index > 0 && index <= resolved.expr_syms.length && index <= tables.expressions.nodes.length && tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::Name {
-                false -> |lpir|::MachineProgress { .. },
+                false -> affine_difference_progress(tables, resolved, typed, declaration, program, first_local, id),
                 true -> {
                     let local: u32 = |lpir|::find_local_by_sym(program, first_local, declaration.parameters.count, resolved.expr_syms[index - 1]);
                     |lpir|::MachineProgress { rank_local: local, .. }
                 }
             }
+        }
+    }
+
+    machine integer_literal_u64(
+        tables: @|trees|::SyntaxTreeTables,
+        handle: |rel|::PageHandle
+    ) -> u64 {
+        let id: u64 = handle.arena_index as u64;
+        match id > 0 && id <= tables.expressions.nodes.length {
+            false -> 0u64,
+            true ->
+                match tables.expressions.nodes[id - 1] {
+                    |exprs|::ExpressionNode::Integer { value,.. } ->
+                        match !value.is_large && !value.negative {
+                            true -> value.magnitude,
+                            false -> 0u64
+                        },
+                    _ -> 0u64
+                }
+        }
+    }
+
+    machine is_integer_literal(
+        tables: @|trees|::SyntaxTreeTables,
+        handle: |rel|::PageHandle
+    ) -> bool {
+        let id: u64 = handle.arena_index as u64;
+        match id > 0 && id <= tables.expressions.nodes.length {
+            false -> false,
+            true ->
+                match tables.expressions.nodes[id - 1] {
+                    |exprs|::ExpressionNode::Integer { value,.. } -> !value.is_large && !value.negative,
+                    _ -> false
+                }
+        }
+    }
+
+    machine unwrap_offset(
+        tables: @|trees|::SyntaxTreeTables,
+        root_id: u64
+    ) -> OffsetSplit {
+        let slot: u64 = root_id -| 1u64;
+        transition root_id == 0u64 || slot >= tables.expressions.nodes.length {
+            true -> OffsetSplit { inner_id: root_id, offset_val: 0u64 },
+            false ->
+                match tables.expressions.nodes[slot] {
+                    |exprs|::ExpressionNode::Binary { expression } ->
+                        match expression.operator {
+                            |exprs|::BinaryOperator::Add ->
+                                match {
+                                    is_integer_literal(tables, expression.right) ->
+                                        OffsetSplit {
+                                            inner_id: expression.left.arena_index as u64,
+                                            offset_val: integer_literal_u64(tables, expression.right)
+                                        },
+                                    is_integer_literal(tables, expression.left) ->
+                                        OffsetSplit {
+                                            inner_id: expression.right.arena_index as u64,
+                                            offset_val: integer_literal_u64(tables, expression.left)
+                                        },
+                                    _ -> OffsetSplit { inner_id: root_id, offset_val: 0u64 }
+                                },
+                            _ -> OffsetSplit { inner_id: root_id, offset_val: 0u64 }
+                        },
+                    _ -> OffsetSplit { inner_id: root_id, offset_val: 0u64 }
+                }
+        }
+    }
+
+    machine unwrap_scale(
+        tables: @|trees|::SyntaxTreeTables,
+        root_id: u64
+    ) -> ScaleSplit {
+        let slot: u64 = root_id -| 1u64;
+        transition root_id == 0u64 || slot >= tables.expressions.nodes.length {
+            true -> ScaleSplit { inner_id: root_id, scale_val: 1u64 },
+            false ->
+                match tables.expressions.nodes[slot] {
+                    |exprs|::ExpressionNode::Binary { expression } ->
+                        match expression.operator {
+                            |exprs|::BinaryOperator::Multiply ->
+                                match {
+                                    is_integer_literal(tables, expression.left) && integer_literal_u64(tables, expression.left) > 0u64 ->
+                                        ScaleSplit {
+                                            inner_id: expression.right.arena_index as u64,
+                                            scale_val: integer_literal_u64(tables, expression.left)
+                                        },
+                                    is_integer_literal(tables, expression.right) && integer_literal_u64(tables, expression.right) > 0u64 ->
+                                        ScaleSplit {
+                                            inner_id: expression.left.arena_index as u64,
+                                            scale_val: integer_literal_u64(tables, expression.right)
+                                        },
+                                    _ -> ScaleSplit { inner_id: root_id, scale_val: 1u64 }
+                                },
+                            _ -> ScaleSplit { inner_id: root_id, scale_val: 1u64 }
+                        },
+                    _ -> ScaleSplit { inner_id: root_id, scale_val: 1u64 }
+                }
+        }
+    }
+
+    machine name_local(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        declaration: @|machines|::Machine,
+        program: @|lpir|::LoweredProgram,
+        first_local: u32,
+        node_id: u64
+    ) -> u32 {
+        let slot: u64 = node_id -| 1u64;
+        transition node_id > 0u64 && slot < resolved.expr_syms.length && slot < tables.expressions.nodes.length {
+            false -> 0u32,
+            true ->
+                match tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Name {
+                    true -> |lpir|::find_local_by_sym(program, first_local, declaration.parameters.count, resolved.expr_syms[slot]),
+                    false -> 0u32
+                }
+        }
+    }
+
+    machine affine_difference_progress(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        declaration: @|machines|::Machine,
+        program: @|lpir|::LoweredProgram,
+        first_local: u32,
+        root_id: u64
+    ) -> |lpir|::MachineProgress {
+        let off: OffsetSplit = unwrap_offset(tables, root_id);
+        let scl: ScaleSplit = unwrap_scale(tables, off.inner_id);
+        let diff_slot: u64 = scl.inner_id -| 1u64;
+        transition scl.inner_id == 0u64 || diff_slot >= tables.expressions.nodes.length {
+            true -> |lpir|::MachineProgress { .. },
+            false ->
+                match tables.expressions.nodes[diff_slot] {
+                    |exprs|::ExpressionNode::Binary { expression } ->
+                        match expression.operator {
+                            |exprs|::BinaryOperator::Subtract -> {
+                                let left_id: u64 = expression.left.arena_index as u64;
+                                let left_slot: u64 = left_id -| 1u64;
+                                let right_id: u64 = expression.right.arena_index as u64;
+                                let upper_is_length: bool = left_id > 0u64 && left_slot < tables.expressions.nodes.length && left_slot < typed.member_fields.length
+                                    && left_slot < typed.expr_types.length && typed.member_fields[left_slot] == 0 && typed.expr_types[left_slot] == |tside|::TYPE_U64
+                                    && (tables.expressions.nodes[left_slot] in |exprs|::ExpressionNode::Member);
+                                let upper_name_id: u64 = match upper_is_length && left_id > 0u64 && left_slot < tables.expressions.nodes.length {
+                                    true ->
+                                        match tables.expressions.nodes[left_slot] {
+                                            |exprs|::ExpressionNode::Member { value } -> value.receiver.arena_index as u64,
+                                            _ -> 0u64
+                                        },
+                                    false -> left_id
+                                };
+                                let upper_local: u32 = name_local(tables, resolved, declaration, program, first_local, upper_name_id);
+                                let cursor_local: u32 = name_local(tables, resolved, declaration, program, first_local, right_id);
+                                match upper_local != 0u32 && cursor_local != 0u32 && upper_local != cursor_local {
+                                    true ->
+                                        |lpir|::MachineProgress {
+                                            rank_local: cursor_local,
+                                            rank_upper_local: upper_local,
+                                            rank_upper_is_length: upper_is_length,
+                                            rank_scale: scl.scale_val,
+                                            rank_offset: off.offset_val,
+                                            ..
+                                        },
+                                    false -> |lpir|::MachineProgress { .. }
+                                }
+                            },
+                            _ -> |lpir|::MachineProgress { .. }
+                        },
+                    _ -> |lpir|::MachineProgress { .. }
+                }
         }
     }
 }

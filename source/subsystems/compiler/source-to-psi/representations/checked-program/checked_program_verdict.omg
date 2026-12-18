@@ -5,7 +5,7 @@
 // pipeline stages never import each other (`check-boundary`).
 // Each one-based lowered instruction ID has a verdict row. The Stage 06
 // capacity tests check the final ID across both representation packages.
-public const MAX_CHECKED_VALUES: u64 = 10240u64;
+public const MAX_CHECKED_VALUES: u64 = 20480u64;
 
 // Fail-closed Stage 06 lowered-form checker refusal kinds.
 public const CHECK_REFUSAL_NONE: u8 = 0u8;
@@ -84,8 +84,8 @@ public machine unsigned_interval(
 // One-based lowered machine IDs at a rank-compared direct call. Only an
 // edge in a proved recursive component receives a nonzero component ID.
 public data ProgressCall [copy] {
-    caller: u8;
-    callee: u8;
+    caller: u16;
+    callee: u16;
     component: u16;
 }
 

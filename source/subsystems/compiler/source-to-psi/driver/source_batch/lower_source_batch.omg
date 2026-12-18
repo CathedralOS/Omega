@@ -277,6 +277,7 @@ machine emit(
                     match {
                         |rside|::body_deferred(resolved, symbol) -> {},
                         !|pside|::body_prepared(resolved, prepared, symbol) -> {},
+                        is_compile_time_access_plan_machine(resolved, typed, symbol) -> {},
                         symbol == |rside|::SYMBOL_NONE -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
                         _ -> {
                             let before: u32 = program.machine_count;
@@ -616,9 +617,15 @@ machine emit(
                         match item {
                             |machine_decl|::ConformanceMember::Machine { declaration as member_decl,.. } -> {
                                 let member_symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_MACHINE);
+                                let ref_idx: u64 = declaration.trait_reference.arena_index as u64;
+                                let trait_sym: u32 = match ref_idx > 0u64 && ref_idx <= resolved.type_syms.length {
+                                    true -> resolved.type_syms[ref_idx - 1u64],
+                                    false -> |rside|::SYMBOL_NONE
+                                };
                                 match {
                                     |rside|::body_deferred(resolved, member_symbol) -> {},
                                     !|pside|::body_prepared(resolved, prepared, member_symbol) -> {},
+                                    |rside|::is_compile_time_policy_plan(resolved, trait_sym, member_symbol) -> {},
                                     member_symbol == |rside|::SYMBOL_NONE ->
                                         |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member_symbol),
                                     _ -> {
@@ -636,11 +643,9 @@ machine emit(
                                             member_symbol,
                                             program
                                         );
-                                        let ref_idx: u64 = declaration.trait_reference.arena_index as u64;
                                         let mem_slot: u64 = (member_symbol as u64) -| 1u64;
-                                        match ref_idx > 0u64 && ref_idx <= resolved.type_syms.length && member_symbol > 0u32 && mem_slot < resolved.symbol_name.length {
+                                        match trait_sym != |rside|::SYMBOL_NONE && member_symbol > 0u32 && mem_slot < resolved.symbol_name.length {
                                             true -> {
-                                                let trait_sym: u32 = resolved.type_syms[ref_idx - 1u64];
                                                 let req_sym: u32 = |rside|::find_child_by_name_and_kind(
                                                     resolved,
                                                     trait_sym,
@@ -1301,5 +1306,45 @@ public machine publish_imported_batch(
             }
         },
         _ -> PublishedBatchResult::LoweringFailed { result: lowered }
+    }
+}
+
+machine is_compile_time_access_plan_machine(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    let slot: u64 = (symbol as u64) -| 1u64;
+    match symbol != |rside|::SYMBOL_NONE && slot < typed.sym_types.length {
+        false -> false,
+        true -> {
+            let sig: u32 = typed.sym_types[slot];
+            match |tside|::type_kind(@typed.pool, sig) == |tside|::TY_KIND_MACHINE {
+                false -> false,
+                true -> {
+                    let ret_ty: u32 = |tside|::type_data_c(@typed.pool, sig);
+                    let param_start: u64 = |tside|::type_data_a(@typed.pool, sig) as u64;
+                    let param_count: u64 = |tside|::type_data_b(@typed.pool, sig) as u64;
+                    let first_param: u32 = match param_count > 0u64 && param_start < (typed.pool.args_count as u64) && param_start < typed.pool.args.length {
+                        true -> typed.pool.args[param_start],
+                        false -> |tside|::TYPE_NONE
+                    };
+                    is_access_plan_type(resolved, typed, ret_ty) || is_access_plan_type(resolved, typed, first_param)
+                }
+            }
+        }
+    }
+
+    machine is_access_plan_type(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        ty: u32
+    ) -> bool {
+        let base: u32 = |tside|::reference_carrier(@typed.pool, ty);
+        let kind: u8 = |tside|::type_kind(@typed.pool, base);
+        let sym: u32 = |tside|::type_data_a(@typed.pool, base);
+        let sslot: u64 = (sym as u64) -| 1u64;
+        (kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE) && sym != |rside|::SYMBOL_NONE && sslot < resolved.symbol_name.length
+            && |rside|::name_equals(@resolved.names, resolved.symbol_name[sslot], "AccessPlan")
     }
 }

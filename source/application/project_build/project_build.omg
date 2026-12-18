@@ -648,11 +648,40 @@ machine source_check_error(
         |frontend|::ParseThroughCheckResult::ParseFailed { .. } -> "omega: source parsing failed",
         |frontend|::ParseThroughCheckResult::ResolveRefused { .. } -> "omega: source name resolution failed",
         |frontend|::ParseThroughCheckResult::TypeRefused { .. } -> "omega: source type checking failed",
-        |frontend|::ParseThroughCheckResult::PrepareRefused { .. } -> "omega: source preparation failed",
+        |frontend|::ParseThroughCheckResult::PrepareRefused { refusal } ->
+            match refusal.kind {
+                |prep|::PREP_REFUSAL_NON_CONST_EXPR -> "omega: source preparation failed (PREP_REFUSAL_NON_CONST_EXPR)",
+                |prep|::PREP_REFUSAL_CONST_OVERFLOW -> "omega: source preparation failed (PREP_REFUSAL_CONST_OVERFLOW)",
+                |prep|::PREP_REFUSAL_DIV_BY_ZERO -> "omega: source preparation failed (PREP_REFUSAL_DIV_BY_ZERO)",
+                |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET -> "omega: source preparation failed (PREP_REFUSAL_UNRESOLVED_CALL_TARGET)",
+                |prep|::PREP_REFUSAL_CAPACITY -> "omega: source preparation failed (PREP_REFUSAL_CAPACITY)",
+                |prep|::PREP_REFUSAL_INVALID_HANDLE -> "omega: source preparation failed (PREP_REFUSAL_INVALID_HANDLE)",
+                |prep|::PREP_REFUSAL_CONST_CYCLE -> "omega: source preparation failed (PREP_REFUSAL_CONST_CYCLE)",
+                |prep|::PREP_REFUSAL_CALL_ARITY_MISMATCH -> "omega: source preparation failed (PREP_REFUSAL_CALL_ARITY_MISMATCH)",
+                |prep|::PREP_REFUSAL_STATIC_ARITY_MISMATCH -> "omega: source preparation failed (PREP_REFUSAL_STATIC_ARITY_MISMATCH)",
+                |prep|::PREP_REFUSAL_COPY_CONSTRAINT -> "omega: source preparation failed (PREP_REFUSAL_COPY_CONSTRAINT)",
+                |prep|::PREP_REFUSAL_CONFORMANCE_MISMATCH -> "omega: source preparation failed (PREP_REFUSAL_CONFORMANCE_MISMATCH)",
+                |prep|::PREP_REFUSAL_BINDER_CONTRACT -> "omega: source preparation failed (PREP_REFUSAL_BINDER_CONTRACT)",
+                |prep|::PREP_REFUSAL_DOMAIN_APPLICATION -> "omega: source preparation failed (PREP_REFUSAL_DOMAIN_APPLICATION)",
+                |prep|::PREP_REFUSAL_TEMPLATE_INVALID -> "omega: source preparation failed (PREP_REFUSAL_TEMPLATE_INVALID)",
+                |prep|::PREP_REFUSAL_UNSUPPORTED_MEASURE -> "omega: source preparation failed (PREP_REFUSAL_UNSUPPORTED_MEASURE)",
+                |prep|::PREP_REFUSAL_UNRESOLVED_PROVIDER_BINDING -> "omega: source preparation failed (PREP_REFUSAL_UNRESOLVED_PROVIDER_BINDING)",
+                |prep|::PREP_REFUSAL_SPECIALIZATION_DEPTH_LIMIT -> "omega: source preparation failed (PREP_REFUSAL_SPECIALIZATION_DEPTH_LIMIT)",
+                _ -> "omega: source preparation failed"
+            },
         |frontend|::ParseThroughCheckResult::LowerRefused { refusal } ->
             match refusal.kind {
                 |ir|::LOWER_REFUSAL_SUSPENSION_POSITION ->
                     "omega: a suspend-marked call must be a complete statement, simple let initializer, transition subject or terminal expression",
+                |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR -> "omega: source lowering failed (LOWER_REFUSAL_UNSUPPORTED_EXPR)",
+                |ir|::LOWER_REFUSAL_UNRESOLVED_LOCAL -> "omega: source lowering failed (LOWER_REFUSAL_UNRESOLVED_LOCAL)",
+                |ir|::LOWER_REFUSAL_UNRESOLVED_CALL -> "omega: source lowering failed (LOWER_REFUSAL_UNRESOLVED_CALL)",
+                |ir|::LOWER_REFUSAL_CAPACITY -> "omega: source lowering failed (LOWER_REFUSAL_CAPACITY)",
+                |ir|::LOWER_REFUSAL_INVALID_HANDLE -> "omega: source lowering failed (LOWER_REFUSAL_INVALID_HANDLE)",
+                |ir|::LOWER_REFUSAL_IMMUTABLE_WRITE -> "omega: source lowering failed (LOWER_REFUSAL_IMMUTABLE_WRITE)",
+                |ir|::LOWER_REFUSAL_INVALID_TRANSITION -> "omega: source lowering failed (LOWER_REFUSAL_INVALID_TRANSITION)",
+                |ir|::LOWER_REFUSAL_INVALID_POLICY -> "omega: source lowering failed (LOWER_REFUSAL_INVALID_POLICY)",
+                |ir|::LOWER_REFUSAL_MACHINE_SUPPLY -> "omega: source lowering failed (LOWER_REFUSAL_MACHINE_SUPPLY)",
                 _ -> "omega: source lowering failed"
             },
         |frontend|::ParseThroughCheckResult::CheckRefused { refusal } ->
@@ -726,7 +755,18 @@ machine report_check_failure(
                             false
                         },
                         |diagnostics|::report_operation(workspace, refusal, path, package_name, position) -> false,
-                        _ -> failure(fallback)
+                        _ -> {
+                            let name: @[u8] = |diagnostics|::machine_name(workspace, refusal.machine_index);
+                            match name.length > 0 {
+                                true -> {
+                                    |err|::ErrorConsole::write(fallback);
+                                    |err|::ErrorConsole::write(" (machine `");
+                                    |err|::ErrorConsole::write(name);
+                                    failure("`)")
+                                },
+                                false -> failure(fallback)
+                            }
+                        }
                     },
                 _ -> failure(fallback)
             },

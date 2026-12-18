@@ -100,8 +100,22 @@ public machine type_file_headers(
                                 |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, definition.requires_facts, typed),
                             _ -> {}
                         },
-                    |parser|::Root::Domain { declaration } ->
-                        |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed),
+                    |parser|::Root::Domain { declaration } -> {
+                        let domain_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DOMAIN, typed);
+                        match domain_sym > 0u32 && (domain_sym as u64) <= typed.domain_predicates.length {
+                            true -> {
+                                let mask: u8 = |byte_domains|::predicate(source, roots, declaration);
+                                match mask != 0u8 {
+                                    true -> {
+                                        typed.domain_predicates[(domain_sym - 1u32) as u64].byte_mask = mask;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                        |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed);
+                    },
                     _ -> {}
                 };
                 type_non_machine_bodies(source, roots, resolved, root_syms, root_index + 1u64, limit, typed)
@@ -776,8 +790,22 @@ machine type_bodies(
                             |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, definition.requires_facts, typed),
                         _ -> {}
                     },
-                |parser|::Root::Domain { declaration } ->
-                    |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed),
+                |parser|::Root::Domain { declaration } -> {
+                    let domain_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DOMAIN, typed);
+                    match domain_sym > 0u32 && (domain_sym as u64) <= typed.domain_predicates.length {
+                        true -> {
+                            let mask: u8 = |byte_domains|::predicate(source, roots, declaration);
+                            match mask != 0u8 {
+                                true -> {
+                                    typed.domain_predicates[(domain_sym - 1u32) as u64].byte_mask = mask;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed);
+                },
                 |parser|::Root::Trait { declaration } -> {
                     let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_TRAIT, typed);
                     match !headers_only && owner != |rside|::SYMBOL_NONE && |tside|::is_ok(typed) {
