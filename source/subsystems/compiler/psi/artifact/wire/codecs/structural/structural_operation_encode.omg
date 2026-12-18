@@ -646,9 +646,44 @@ public machine encode_boundary_call(
     completion_receipts: @[|operands|::ClaimTransfer],
     requirement_obligations: @[u64]
 ) -> u8 {
-    match boundary == 0u64 {
-        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
-        false -> {
+    match {
+        boundary == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        scalar_arguments.length == 0u64 && structural_arguments.length == 0u64 && completion_receipts.length == 0u64 && requirement_obligations.length == 0u64 ->
+            match writer.offset <= buf.length && buf.length - writer.offset >= 25u64 {
+                false -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                true -> {
+                    let base: u64 = writer.offset;
+                    let dst: @mutable [u8] = @mutable buf[base..base + 25u64];
+                    dst[0] = OP_BOUNDARY_CALL;
+                    dst[1] = (boundary & 255u64) as u8;
+                    dst[2] = ((boundary >> 8u64) & 255u64) as u8;
+                    dst[3] = ((boundary >> 16u64) & 255u64) as u8;
+                    dst[4] = ((boundary >> 24u64) & 255u64) as u8;
+                    dst[5] = ((boundary >> 32u64) & 255u64) as u8;
+                    dst[6] = ((boundary >> 40u64) & 255u64) as u8;
+                    dst[7] = ((boundary >> 48u64) & 255u64) as u8;
+                    dst[8] = ((boundary >> 56u64) & 255u64) as u8;
+                    dst[9] = 0u8;
+                    dst[10] = 0u8;
+                    dst[11] = 0u8;
+                    dst[12] = 0u8;
+                    dst[13] = 0u8;
+                    dst[14] = 0u8;
+                    dst[15] = 0u8;
+                    dst[16] = 0u8;
+                    dst[17] = 0u8;
+                    dst[18] = 0u8;
+                    dst[19] = 0u8;
+                    dst[20] = 0u8;
+                    dst[21] = 0u8;
+                    dst[22] = 0u8;
+                    dst[23] = 0u8;
+                    dst[24] = 0u8;
+                    writer.offset = base + 25u64;
+                    |codec|::CODEC_OK
+                }
+            },
+        _ -> {
             let sz_scalars: SizeCheck = validate_ids_size(scalar_arguments);
             let sz_structurals: SizeCheck = match sz_scalars.status == |codec|::CODEC_OK {
                 true -> validate_structural_args_size(structural_arguments),

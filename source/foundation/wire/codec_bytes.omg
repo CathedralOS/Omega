@@ -181,7 +181,7 @@ public machine write_bytes(
             match src.length == 0u64 {
                 true -> WriteResult { ok: true, next_pos: pos },
                 _ -> {
-                    copy_loop(out, pos, src, 0u64);
+                    copy_loop(@mutable out[pos..pos + src.length], src, 0u64);
                     WriteResult { ok: true, next_pos: pos + src.length }
                 }
             },
@@ -189,20 +189,36 @@ public machine write_bytes(
     }
 
     machine copy_loop(
-        out: @mutable [u8],
-        base: u64,
+        dst: @mutable [u8],
         src: @[u8],
         byte_index: u64
     )
-        requires byte_index <= src.length && base <= out.length && src.length <= out.length - base
+        requires byte_index <= src.length && dst.length == src.length
         terminates by src.length - byte_index
     {
-        transition byte_index < src.length {
+        transition src.length - byte_index >= 8u64 {
             true -> {
-                out[base + byte_index] = src[byte_index];
-                copy_loop(out, base, src, byte_index + 1u64)
+                let d: @mutable [u8] = @mutable dst[byte_index..byte_index + 8u64];
+                let s: @[u8] = @src[byte_index..byte_index + 8u64];
+                d[0] = s[0];
+                d[1] = s[1];
+                d[2] = s[2];
+                d[3] = s[3];
+                d[4] = s[4];
+                d[5] = s[5];
+                d[6] = s[6];
+                d[7] = s[7];
+                copy_loop(dst, src, byte_index + 8u64)
             },
-            _ -> {}
+            false -> {
+                transition byte_index < src.length {
+                    true -> {
+                        dst[byte_index] = src[byte_index];
+                        copy_loop(dst, src, byte_index + 1u64)
+                    },
+                    _ -> {}
+                }
+            }
         }
     }
 }

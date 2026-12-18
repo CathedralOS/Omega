@@ -5057,6 +5057,96 @@ machine contains_slice(
 
 // Reuse the same boundary declaration across a whole block of calls.
 // Each call has its own operation, result and structural payload.
+public machine test_boundary_dispatch_capacity(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    unit_program(bufs);
+    let n_svc_base: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::SvcBase");
+    let n_svc_child: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::SvcChild");
+    bufs.input.service_parents[0] = 1u64;
+    bufs.input.service_parent_count = 1u64;
+    bufs.input.services[0] = |canon|::PublishedServiceSpec {
+        id: 1u64,
+        name_start: n_svc_base,
+        name_len: 12u64,
+        first_parent: 0u64,
+        parent_count: 0u64
+    };
+    bufs.input.services[1] = |canon|::PublishedServiceSpec {
+        id: 2u64,
+        name_start: n_svc_child,
+        name_len: 13u64,
+        first_parent: 0u64,
+        parent_count: 1u64
+    };
+    bufs.input.service_count = 2u64;
+    let n_trait_owner: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::TraitSvc");
+    let n_bm_invoke: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::TraitSvc::invoke");
+    let wire_u32: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: 2u8,
+        width_bits: 32u16,
+        contract_id: 0u64
+    };
+    bufs.input.boundary_service_ids[0] = 1u64;
+    bufs.input.boundary_service_ids[1] = 2u64;
+    bufs.input.boundary_service_id_count = 2u64;
+    bufs.input.boundary_machines[0] = |canon|::PublishedBoundaryMachineSpec {
+        id: 2u64,
+        name_start: n_bm_invoke,
+        name_len: 21u64,
+        owner_start: n_trait_owner,
+        owner_len: 13u64,
+        role: |acall|::BOUNDARY_ROLE_CALLABLE,
+        kind: |acall|::BOUNDARY_REQUIREMENT_TRAIT,
+        completion: |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+        unconditional_termination: false,
+        has_attachment: false,
+        attachment: 0u64,
+        first_param_order: 0u64,
+        param_order_count: 0u64,
+        first_scalar_param: 0u64,
+        scalar_param_count: 0u64,
+        first_struct_param: 0u64,
+        struct_param_count: 0u64,
+        result: |acall|::BoundaryCallResultWire {
+            tag: |decl_tags|::CALL_RESULT_SCALAR,
+            scalar_type: wire_u32,
+            structural_type: 0u64,
+            multiplicity: 0u8
+        },
+        first_require: 0u64,
+        require_count: 0u64,
+        first_fixed_reach: 0u64,
+        fixed_reach_count: 0u64,
+        service_reach_is_installation_bound: true,
+        has_owning_service: true,
+        owning_service: 2u64,
+        first_service_ceiling: 0u64,
+        service_ceiling_count: 2u64,
+        first_sync_entry: 0u64,
+        sync_entry_count: 0u64
+    };
+    bufs.input.boundary_machine_count = 1u64;
+    bufs.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |sop_enc|::OP_BOUNDARY_CALL,
+        result_kind: |decl_tags|::CALL_RESULT_SCALAR,
+        id_a: 2,
+        ..
+    };
+    bufs.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        result: |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::unsigned_type(32) },
+        ..
+    };
+    mutable tables: |catalog|::ModuleCatalogTables;
+    check_boundary_dispatch_capacity(bufs, @mutable tables);
+}
+
 machine check_boundary_dispatch_capacity(
     bufs: @mutable PublishTestBufs,
     tables: @mutable |catalog|::ModuleCatalogTables
@@ -5487,7 +5577,6 @@ public machine test_canonical_publish_boundary_machines(
         @mutable tables
     );
     require_ok(invoked.status == 0 && invoked.counts.machine_count == 1 && !tables.machines[0].contract.has_published_writes);
-    check_boundary_dispatch_capacity(bufs, @mutable tables);
     bufs.input.struct_op_count = 0;
     bufs.input.op_count = 0;
     bufs.input.blocks.rows[0].op_count = 0;
