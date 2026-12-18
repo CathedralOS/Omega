@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "exit_contract" };
-    _ = builder.tests.group::<|test|::ExitContractTests::run>();
+    _ = builder.tests.group::<|test|::ExitContractTests::run, |test|::run_exit_contract_test>();
 }

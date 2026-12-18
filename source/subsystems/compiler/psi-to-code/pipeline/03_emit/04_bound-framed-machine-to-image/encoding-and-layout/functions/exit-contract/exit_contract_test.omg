@@ -5,6 +5,14 @@ public trait ExitContractTests {
         crashes? Trap;
 }
 
+public data ExitContractTestFn = machine() crashes? Trap;
+
+public machine run_exit_contract_test<const Test: ExitContractTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )
@@ -407,4 +415,28 @@ public machine test_duplicate_instruction_and_stack_write_rejected()
         3u64
     );
     require_ok(r_bad_arch.status == |ec|::EXIT_ERR_RETURN_EFFECTS_MISMATCH);
+}
+
+public machine test_exit_instruction_soa_positional_and_sorted_lookup()
+    satisfies ExitContractTests::run
+    crashes? Trap
+{
+    let strictly_inc: [u32; 6] = [2u32, 5u32, 9u32, 14u32, 22u32, 30u32];
+    require_ok(|ec|::exit_instruction_ids_strictly_increasing(@strictly_inc[..]));
+    // Positional hint hit (O(1)).
+    require_ok(|ec|::find_exit_instruction_index(@strictly_inc[..], 3u64, 14u32, true) == 3u64);
+    // Hint miss -> O(log I) binary search hit and miss.
+    require_ok(|ec|::find_exit_instruction_index(@strictly_inc[..], 0u64, 30u32, true) == 5u64);
+    require_ok(|ec|::find_exit_instruction_index(@strictly_inc[..], 99u64, 2u32, true) == 0u64);
+    require_ok(|ec|::find_exit_instruction_index(@strictly_inc[..], 1u64, 15u32, true) == 6u64);
+
+    // Duplicate or unsorted fails strict check and falls back to linear scan.
+    let dup: [u32; 3] = [1u32, 4u32, 4u32];
+    require_ok(!|ec|::exit_instruction_ids_strictly_increasing(@dup[..]));
+
+    let unsorted: [u32; 5] = [20u32, 5u32, 15u32, 30u32, 10u32];
+    require_ok(!|ec|::exit_instruction_ids_strictly_increasing(@unsorted[..]));
+    require_ok(|ec|::find_exit_instruction_index(@unsorted[..], 2u64, 15u32, false) == 2u64);
+    require_ok(|ec|::find_exit_instruction_index(@unsorted[..], 0u64, 10u32, false) == 4u64);
+    require_ok(|ec|::find_exit_instruction_index(@unsorted[..], 0u64, 77u32, false) == 5u64);
 }

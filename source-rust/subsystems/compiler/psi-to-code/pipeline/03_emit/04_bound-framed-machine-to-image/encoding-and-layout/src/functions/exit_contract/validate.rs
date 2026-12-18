@@ -143,7 +143,11 @@ pub(super) fn check_ordinary_exit_roster(
         return Err(WholeFunctionExitContractError::RootMismatch);
     }
     let encoded = &encoding.decoded;
-    let layout_rows = unique_layout_rows(layout)?;
+    let mut layout_rows = if layout_rows_strictly_increasing(layout) {
+        None
+    } else {
+        Some(unique_layout_rows(layout)?)
+    };
     let layout_functions = layout.functions();
     let mut layout_function_index: Option<Vec<(MachineId, usize)>> = None;
     let mut frame_function_index: Option<Vec<(MachineId, usize)>> = None;
@@ -264,7 +268,7 @@ pub(super) fn check_ordinary_exit_roster(
         let mut process_exits = claimed.process_exits.iter();
         let mut crashes = claimed.crashes.iter();
         let mut machine_block_index: Option<Vec<(SelectedBlockId, usize)>> = None;
-        let mut layout_block_ids: Option<Vec<SelectedBlockId>> = None;
+        let mut layout_block_index: Option<Vec<(SelectedBlockId, usize)>> = None;
         for (block_index, block) in function.blocks.iter().enumerate() {
             let machine_block = if let Some(row) = machine_function
                 .blocks
@@ -292,25 +296,41 @@ pub(super) fn check_ordinary_exit_roster(
                     .ok_or(BlockRosterMismatch(block.id))?;
                 &machine_function.blocks[row_index]
             };
-            let has_layout_block = layout_function
+            let layout_block = if let Some(row) = layout_function
                 .blocks
                 .get(block_index)
-                .is_some_and(|row| row.block == block.id)
-                || {
-                    let ids = layout_block_ids.get_or_insert_with(|| {
-                        let mut ids: Vec<SelectedBlockId> =
-                            layout_function.blocks.iter().map(|row| row.block).collect();
-                        if !ids.is_sorted() {
-                            ids.sort_unstable();
-                        }
-                        ids
-                    });
-                    ids.binary_search(&block.id).is_ok()
-                };
-            if !has_layout_block || machine_block.instructions.len() != block.instructions.len() {
+                .filter(|row| row.block == block.id)
+            {
+                row
+            } else {
+                let index = layout_block_index.get_or_insert_with(|| {
+                    let mut entries: Vec<(SelectedBlockId, usize)> = layout_function
+                        .blocks
+                        .iter()
+                        .enumerate()
+                        .map(|(row_index, row)| (row.block, row_index))
+                        .collect();
+                    if !entries.is_sorted_by_key(|&(block_id, _)| block_id) {
+                        entries.sort_by_key(|&(block_id, _)| block_id);
+                    }
+                    entries
+                });
+                let row_index = index
+                    .binary_search_by_key(&block.id, |&(block_id, _)| block_id)
+                    .ok()
+                    .map(|slot| index[slot].1)
+                    .ok_or(BlockRosterMismatch(block.id))?;
+                &layout_function.blocks[row_index]
+            };
+            if machine_block.instructions.len() != block.instructions.len() {
                 return Err(BlockRosterMismatch(block.id));
             }
-            for (origin, actual) in block.instructions.iter().zip(&machine_block.instructions) {
+            for (instruction_index, (origin, actual)) in block
+                .instructions
+                .iter()
+                .zip(&machine_block.instructions)
+                .enumerate()
+            {
                 let instruction = &actual.source;
                 let control = origin.control().map_err(|_| ArtifactMismatch)?;
                 let edge = match control {
@@ -323,10 +343,21 @@ pub(super) fn check_ordinary_exit_roster(
                 if instruction.id != actual.instruction {
                     return Err(InstructionRosterMismatch(instruction.id));
                 }
-                let key = (claimed.machine, instruction.id);
                 let encoding_row = &actual.encoding;
-                let &(resolved_block, resolved) =
-                    lookup_sorted(&layout_rows, key).ok_or(MissingInstruction(instruction.id))?;
+                let (resolved_block, resolved) = if let Some(candidate) = layout_block
+                    .instructions
+                    .get(instruction_index)
+                    .filter(|row| row.instruction == instruction.id)
+                {
+                    (layout_block, candidate)
+                } else {
+                    let rows = match &mut layout_rows {
+                        Some(rows) => rows,
+                        None => layout_rows.insert(unique_layout_rows(layout)?),
+                    };
+                    *lookup_sorted(rows, (claimed.machine, instruction.id))
+                        .ok_or(MissingInstruction(instruction.id))?
+                };
                 let relaxed_comparison = contract.layout_custody.relax_conditional_branches
                     && (instruction.comparison_branch() == Some(actual.alternative.key.family))
                     && actual.alternative.key.variant == 0

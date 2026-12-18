@@ -835,3 +835,124 @@ public machine verify_function_exit_contract(
         }
     }
 }
+
+// Dense SoA strict monotonicity check mirroring `exit_contract::instructions::layout_rows_strictly_increasing`.
+public machine exit_instruction_ids_strictly_increasing(
+    inst_ids: @[u32]
+) -> bool {
+    transition inst_ids.length <= 1u64 {
+        true -> true,
+        false -> scan_strictly_increasing(inst_ids, 1u64)
+    }
+
+    machine scan_strictly_increasing(
+        ids: @[u32],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= ids.length
+        terminates by ids.length - idx
+    {
+        transition idx < ids.length {
+            false -> true,
+            true -> {
+                let prev: u32 = ids[idx - 1u64];
+                let curr: u32 = ids[idx];
+                match prev < curr {
+                    false -> false,
+                    true -> scan_strictly_increasing(ids, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Dense SoA instruction lookup mirroring `exit_contract::{produce,validate}`:
+// O(1) positional hint probe -> O(log I) binary search when strictly increasing ->
+// linear fallback when unsorted. Returns `inst_ids.length` when absent.
+public machine find_exit_instruction_index(
+    inst_ids: @[u32],
+    hint_index: u64,
+    target_id: u32,
+    is_strictly_increasing: bool
+) -> u64
+    ensures result <= inst_ids.length
+{
+    match hint_index < inst_ids.length {
+        true ->
+            match inst_ids[hint_index] == target_id {
+                true -> hint_index,
+                false -> lookup_fallback(inst_ids, target_id, is_strictly_increasing)
+            },
+        false -> lookup_fallback(inst_ids, target_id, is_strictly_increasing)
+    }
+
+    machine lookup_fallback(
+        ids: @[u32],
+        target: u32,
+        sorted: bool
+    ) -> u64
+        ensures result <= ids.length
+    {
+        match sorted {
+            true -> {
+                let pos: u64 = lower_bound_u32(ids, target, 0u64, ids.length);
+                match pos < ids.length {
+                    true ->
+                        match ids[pos] == target {
+                            true -> pos,
+                            false -> ids.length
+                        },
+                    false -> ids.length
+                }
+            },
+            false -> scan_linear_u32(ids, target, 0u64)
+        }
+    }
+
+    machine lower_bound_u32(
+        ids: @[u32],
+        target: u32,
+        lo: u64,
+        len: u64
+    ) -> u64
+        requires lo <= ids.length && len <= ids.length - lo
+        ensures result <= ids.length
+        terminates by len
+    {
+        match len == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = len / 2u64;
+                match half < len && half < ids.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match ids[mid] < target {
+                            true -> lower_bound_u32(ids, target, mid + 1u64, len - half - 1u64),
+                            false -> lower_bound_u32(ids, target, lo, half)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_linear_u32(
+        ids: @[u32],
+        target: u32,
+        idx: u64
+    ) -> u64
+        requires idx <= ids.length
+        ensures result <= ids.length
+        terminates by ids.length - idx
+    {
+        transition idx < ids.length {
+            false -> ids.length,
+            true ->
+                match ids[idx] == target {
+                    true -> idx,
+                    false -> scan_linear_u32(ids, target, idx + 1u64)
+                }
+        }
+    }
+}
