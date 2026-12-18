@@ -1533,6 +1533,21 @@ public machine test_generic_payload_publication_needs_its_own_field_application(
     ));
     typed.field_applications[0].type_id = |typed_table|::TYPE_BOOL;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    let bytes: u32 = |typed_table|::intern_array(@mutable typed.pool, |typed_table|::TYPE_U8, |typed_table|::FixedArrayLength::Literal { value: 4 });
+    let start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, bytes));
+    let packet: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, owner, start, 1);
+    program.locals[0].type_id = packet;
+    typed.field_applications[0].receiver = packet;
+    typed.field_applications[0].type_id = bytes;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    let packet_row: |canonical_publish|::PublishedStructuralTypeSpec = bufs.workspace.input.structural_types[2];
+    require_ok(packet_row.name_start <= bufs.workspace.input.name_pool.length && packet_row.name_len <= bufs.workspace.input.name_pool.length - packet_row.name_start);
+    require_ok(slices_equal(
+        @bufs.workspace.input.name_pool[packet_row.name_start..packet_row.name_start + packet_row.name_len],
+        "generic(name(nominal\\(toolchain-owner\\,path\\(Setting\\)\\)),array(named(name(u8)),literal(4)))"
+    ));
 }
 
 // Repeated borrows share one source place but still require an operand
@@ -1919,6 +1934,25 @@ public machine test_shared_borrow_keeps_array_constructor_storage(
     require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     require_ok(bufs.workspace.input.struct_arg_count == 1 && bufs.workspace.input.struct_args[0].place_id == bufs.workspace.input.struct_op_results[0].place_id);
     require_ok(bufs.workspace.input.struct_args[0].access == |declaration|::ACCESS_SHARED_BORROW);
+    let produced: |canonical_publish|::PublishedStructOpResult = bufs.workspace.input.struct_op_results[0];
+    require_ok(|canonical_publish|::push_field_copy(
+        @mutable bufs.workspace.input,
+        7,
+        produced.structural_type,
+        produced.place_id,
+        0,
+        0,
+        |declaration|::ACCESS_SHARED_BORROW
+    ) == 0);
+    require_ok(|canonical_publish|::push_field_copy(
+        @mutable bufs.workspace.input,
+        7,
+        produced.structural_type,
+        produced.place_id,
+        0,
+        0,
+        |declaration|::ACCESS_OWNED
+    ) != 0);
     program.insts[4].type_id = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, array, |typed_table|::REF_ACCESS_MUTABLE, 0);
     program.insts[4].arg_b = |typed_table|::REF_ACCESS_MUTABLE;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);

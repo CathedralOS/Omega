@@ -35,6 +35,16 @@ public machine fixed_storage_scalar(
 }
 
 // A concrete type argument keeps its declared spelling in the identity.
+// Composite arguments already have a complete coordinate on their
+// storage declaration. The layout walk visits them before their parent.
+public machine stored_argument(
+    pool: @|types|::TypePool,
+    argument: u32
+) -> bool {
+    let kind: u8 = |types|::type_kind(pool, argument);
+    kind == |types|::TY_KIND_ARRAY || kind == |types|::TY_KIND_GENERIC_INSTANCE
+}
+
 public machine type_argument(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
@@ -50,7 +60,7 @@ public machine type_argument(
             let argument: u32 = typed.pool.args[first];
             let symbol: u64 = |types|::type_data_a(@typed.pool, argument) as u64;
             transition {
-                fixed_storage_scalar(argument) != |types|::TYPE_NONE -> argument,
+                fixed_storage_scalar(argument) != |types|::TYPE_NONE || stored_argument(@typed.pool, argument) -> argument,
                 |types|::type_kind(@typed.pool, argument) != |types|::TY_KIND_DATA || symbol == 0 || symbol >(resolved.symbol_count as u64) || symbol > |symbols|::MAX_SYMBOLS ->
                     0,
                 resolved.symbol_kind[symbol - 1] != |symbols|::KIND_DATA || resolved.type_parameters[symbol - 1].count != 0 || resolved.data_lifetime_count[symbol - 1] != 0 ->

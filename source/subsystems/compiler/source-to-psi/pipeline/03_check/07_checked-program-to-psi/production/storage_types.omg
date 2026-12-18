@@ -384,6 +384,7 @@ machine application_name(
     owner: u32,
     argument: u32,
     receiver: u32,
+    map: @TypeMap,
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Name {
     let start: u64 = input.name_len;
@@ -393,23 +394,16 @@ machine application_name(
         false -> "generic("
     };
     let symbol: u32 = |typed_table|::type_data_a(@typed.pool, argument);
+    let stored: bool = |applications|::stored_argument(@typed.pool, argument);
     transition {
-        argument != 0 && fixed_storage_scalar(argument) == 0 && !|applications|::known_owner(resolved, symbol) -> Name { .. },
+        argument != 0 && !stored && fixed_storage_scalar(argument) == 0 && !|applications|::known_owner(resolved, symbol) -> Name { .. },
         !append(input, prefix) || !nominal(resolved, owner, input) -> Name { full: true, .. },
-        argument != 0 && (!append(input, ",named(") || !argument_name(resolved, typed, argument, symbol, input) || !append(input, ")")) ->
+        stored && (!append(input, ",") || !append_stored(input, map, argument)) -> Name { full: true, .. },
+        argument != 0 && !stored && (!append(input, ",named(") || !argument_name(resolved, typed, argument, symbol, input) || !append(input, ")")) ->
             Name { full: true, .. },
         integers && !|constants|::append_arguments(@typed.pool, receiver, input) -> Name { full: true, .. },
         !append(input, ")") -> Name { full: true, .. },
         _ -> Name { start: start, len: input.name_len -| start, .. }
-    }
-
-    machine outer_name(
-        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-        symbol: u32,
-        source: |resolved_table|::ModuleFile,
-        input: @mutable |canonical_publish|::CanonicalPublishInput
-    ) -> Name {
-        file_name(resolved, symbol, source, input)
     }
 
     machine append(
@@ -429,6 +423,55 @@ machine application_name(
         transition fixed_storage_scalar(argument) != 0 {
             true -> append(input, "name(") && |canonical_publish|::push_scalar_spelling(input, scalar_type_for_type_id(typed, argument)) && append(input, ")"),
             false -> nominal(resolved, symbol, input)
+        }
+    }
+
+    machine append_stored(
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        map: @TypeMap,
+        argument: u32
+    ) -> bool {
+        let index: u64 = (argument as u64) -| 1;
+        transition {
+            argument == 0 || index >= map.ids.length -> false,
+            _ -> {
+                let id: u64 = map.ids[index];
+                transition {
+                    id == 0 || id > input.structural_type_count || id > input.structural_types.length -> false,
+                    _ -> {
+                        let row: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
+                        let end: u64 = input.name_len;
+                        transition {
+                            row.id != id || (!row.has_type_coordinate && row.shape_tag != |type_wire|::TAG_FIXED_ARRAY) -> false,
+                            row.name_len == 0 || row.name_start > end || row.name_len > end - row.name_start -> false,
+                            end > input.name_pool.length || row.name_len > input.name_pool.length - end -> false,
+                            !copy(@mutable input.name_pool[..], row.name_start, end, row.name_len) -> false,
+                            _ -> {
+                                input.name_len = end + row.name_len;
+                                true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine copy(
+            pool: @mutable [u8],
+            from: u64,
+            to: u64,
+            remaining: u64
+        ) -> bool
+            terminates by remaining
+        {
+            transition {
+                remaining == 0 -> true,
+                from >= pool.length || to >= pool.length -> false,
+                _ -> {
+                    pool[to] = pool[from];
+                    copy(pool, from + 1, to + 1, remaining - 1)
+                }
+            }
         }
     }
 
@@ -673,6 +716,10 @@ machine visit(
                 false -> layout(program, owner)
             };
             let i: u64 = row.start +| frame.next;
+            let argument: u32 = match !sequence && i == row.end {
+                true -> |applications|::type_argument(resolved, typed, frame.ty),
+                false -> 0
+            };
             transition {
                 ty == 0 || ty > map.ids.length -> Declaration::Unsupported,
                 map.ids[ty - 1] != 0 -> Declaration::Ready { id: map.ids[ty - 1] },
@@ -732,8 +779,11 @@ machine visit(
                     Declaration::Unsupported,
                 !row.valid || row.start > row.end || row.end > program.fields.length || row.end > program.field_count || row.case_start > row.case_end || row.case_end > program.cases.length ->
                     Declaration::Unsupported,
-                i < row.end && i < program.fields.length -> {
-                    let child: u32 = |typed_table|::applied_field_type(typed, frame.ty, program.fields[i].symbol);
+                i < row.end || |applications|::stored_argument(@typed.pool, argument) -> {
+                    let child: u32 = match i < row.end && i < program.fields.length {
+                        true -> |typed_table|::applied_field_type(typed, frame.ty, program.fields[i].symbol),
+                        false -> argument
+                    };
                     let key: u64 = (child as u64) -| 1;
                     transition {
                         child == 0 || key >= map.ids.length -> Declaration::Unsupported,
@@ -840,7 +890,7 @@ machine aggregate(
             let coordinate: bool = resolved.type_parameters[index].count != 0 || resolved.build_prelude_data[index] || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL
                 || |applications|::installed_record(resolved, owner);
             let name: Name = match coordinate {
-                true -> application_name(resolved, typed, owner, argument, receiver, input),
+                true -> application_name(resolved, typed, owner, argument, receiver, map, input),
                 false -> push_name(resolved, owner, "root::", input)
             };
             mutable spec: |canonical_publish|::PublishedStructuralTypeSpec = |canonical_publish|::PublishedStructuralTypeSpec {

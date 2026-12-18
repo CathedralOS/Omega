@@ -5206,9 +5206,8 @@ machine push_structural_home(
     }
 }
 
-// A shared descriptor retains its backing. A copyable record or sum
-// produces an owned value. An empty path copies an entire owned record
-// or sum. A descriptor field still requires a path to its leaf.
+// An owned copy can take the whole aggregate or one projected leaf.
+// Shared descriptors still require a field path to their backing.
 public machine push_field_copy(
     input: @mutable CanonicalPublishInput,
     producer: u64,
@@ -5228,7 +5227,8 @@ public machine push_field_copy(
             let valid: bool = match access {
                 |decl_tags|::ACCESS_SHARED_BORROW -> count != 0 && (shared_byte_view(row) || shared_byte_list(input, row)),
                 |decl_tags|::ACCESS_OWNED ->
-                    (row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_SUM) && !row.owns_linear_claim && row.descriptor_cleanup,
+                    (row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_SUM || row.shape_tag == |stype|::TAG_FIXED_ARRAY)
+                        && !row.owns_linear_claim && row.descriptor_cleanup,
                 _ -> false
             };
             transition row.id == storage && valid && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED {
