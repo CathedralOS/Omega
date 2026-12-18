@@ -9,7 +9,7 @@ use {build_planning_product}/checked_product.omg as checked;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
-use product/imported_member.omg as imported;
+use product/declarations/imported_member.omg as imported;
 use host/installed_requests.omg as installed;
 use host/dependency_requests.omg as requests;
 use host/staged_children.omg as children;

@@ -5,7 +5,7 @@ use {build_inputs}/dependency_graph.omg as graph;
 use {build_inputs_build_execution_inputs}/local_sources.omg as local;
 use {wire}/codec_bytes.omg as codec;
 use {wire}/record_views.omg as views;
-use product/provider_declarations.omg as providers;
+use product/declarations/provider_declarations.omg as providers;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;

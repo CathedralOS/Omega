@@ -1,7 +1,7 @@
 // Group and native declarations come from the same frozen Product pages.
 // Only native requests may select boundary traits. The parser, resolver
 // and typer must agree on the role and owner of the selected signature.
-use product/query_identities.omg as identities;
+use product/queries/query_identities.omg as identities;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;

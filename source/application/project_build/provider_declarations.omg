@@ -4,7 +4,7 @@ use project_build/build_sources.omg as sources;
 use {compiler_source_to_psi}/driver/source_batch/provider_members.omg as members;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {build_entry}/activation/returned_providers.omg as providers;
-use {build_entry}/product/provider_declarations.omg as declarations;
+use {build_entry}/product/declarations/provider_declarations.omg as declarations;
 use {build_entry}/product/local_product.omg as local;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
 use {lowered_program_names}/lowered_program_ir.omg as ir;

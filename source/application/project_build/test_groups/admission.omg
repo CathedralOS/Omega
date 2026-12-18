@@ -3,7 +3,7 @@
 // the author symbol from Build and the requirement symbol from Product.
 use {build_entry}/activation/returned_groups.omg as returned;
 use {build_entry}/host/installed_requests.omg as installed;
-use {build_entry}/product/group_declarations.omg as declarations;
+use {build_entry}/product/declarations/group_declarations.omg as declarations;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;

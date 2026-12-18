@@ -1,7 +1,7 @@
 // Continue the real receiver regression with two checked Product pages.
 // Reuse the symbol and type workspace when moving from trait to fixture.
 use host/installed_requests.omg as installed;
-use product/group_declarations.omg as declarations;
+use product/declarations/group_declarations.omg as declarations;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {stage01_data_and_domain_declarations}/imports.omg;

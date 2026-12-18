@@ -8,7 +8,7 @@ use commands/packages/toolchain.omg;
 use project_build/build_sources.omg as sources;
 use project_build/bundled_input.omg as bundle;
 use project_build/bundled_query.omg as query;
-use {build_entry}/product/native_requirements.omg as contracts;
+use {build_entry}/product/native/native_requirements.omg as contracts;
 use project_build/bundled_query_pages.omg as pages;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
 use {build_entry}/activation/returned_product.omg as returned;

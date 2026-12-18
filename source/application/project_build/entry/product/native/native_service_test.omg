@@ -1,6 +1,6 @@
 // Frame a small service with two distinct reach paths. These opaque
 // strings test the encoder independently of the declaration parser.
-use product/native_service.omg as service;
+use product/native/native_service.omg as service;
 use {psi_service_surface}/commitment.omg;
 use {wire}/hashes/digest_encoder.omg as dde;
 use {wire}/record_views.omg as views;

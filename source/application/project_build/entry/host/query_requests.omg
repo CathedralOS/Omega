@@ -9,7 +9,7 @@ use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {omega_interpreter}/engine.omg;
 use host/query_results.omg as results;
 use host/query_sites.omg as roster;
-use product/query_answers.omg as answers;
+use product/queries/query_answers.omg as answers;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {source_admission}/custody.omg;
 use {omega_interpreter}/memory/storage.omg;

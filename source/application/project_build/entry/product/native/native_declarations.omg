@@ -2,10 +2,10 @@
 // A returned native request names one boundary requirement in its selected
 // Product file. These symbols are valid only within that checked page.
 use host/installed_requests.omg as installed;
-use product/native_imports.omg as native;
+use product/native/native_imports.omg as native;
 use product/product_imports.omg as deferred;
-use product/query_answers.omg as lookup;
-use product/requirement_declarations.omg as requirements;
+use product/queries/query_answers.omg as lookup;
+use product/declarations/requirement_declarations.omg as requirements;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {source_admission}/custody.omg;
