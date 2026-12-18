@@ -9,7 +9,7 @@ use {frame_application}/frame_application.omg as frame_app;
 use {native_image_elf}/static_executable.omg as image_elf;
 use {image_pe}/emit_pe.omg as image_pe;
 use {image_pe}/headers.omg as pe_headers;
-use {image_pe}/imports.omg as pe_imports;
+use {image_pe}/imports/imports.omg as pe_imports;
 use {image_emission_structural_validation}/structural_validation.omg;
 use {native_artifact_emission_and_identity}/artifact_emission_and_identity.omg as artifact_emission;
 

@@ -3,13 +3,13 @@ use {backend_target}/target_profile.omg as tp;
 use {native_image}/imports_and_thunks.omg as thk;
 use headers.omg as hdr;
 use sections.omg as sec;
-use unwind.omg as unw;
-use imports.omg as imp;
+use unwind/unwind.omg as unw;
+use imports/imports.omg as imp;
 use shared_component.omg as sc;
-use unwind_records.omg as ur;
-use windows_provider.omg as wp;
+use unwind/records.omg as ur;
+use imports/windows_provider.omg as wp;
 use emit_pe.omg as epe;
-use image_pe_entrypoints.omg as pe_ep;
+use image_pe.omg as pe_ep;
 
 public trait ImagePeTests {
     machine run()

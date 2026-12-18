@@ -1,16 +1,24 @@
-// Package facade wiring all 8 canonical `backend_image_pe` modules:
-// `emit_pe`, `headers`, `imports`, `sections`, `shared_component`,
-// `unwind`, `unwind_records`, and `windows_provider`.
+// Entry point and directory map for `image_pe` (PE32+ Windows image emission):
+//
+// Root modules:
+//   - `emit_pe.omg`          : PE32+ executable container and import-enabled emission
+//   - `shared_component.omg` : PE32+ DLL shared-component emission and export patches
+//   - `headers.omg`          : DOS/PE/COFF header encoding and ISA constants
+//   - `sections.omg`         : PE section layout, alignment, and base relocations
+//
+// Sub-rooms:
+//   - `imports/` : DLL import tables, IAT/ILT, thunk patching, and Windows providers
+//   - `unwind/`  : Windows x64/ARM64 .pdata/.xdata unwind encoding and records
 
 use {native_image}/imports_and_thunks.omg as thk;
 use emit_pe.omg as epe;
 use headers.omg as hdr;
-use imports.omg as imp;
+use imports/imports.omg as imp;
 use sections.omg as sec;
 use shared_component.omg as sc;
-use unwind.omg as unw;
-use unwind_records.omg as ur;
-use windows_provider.omg as wp;
+use unwind/unwind.omg as unw;
+use unwind/records.omg as ur;
+use imports/windows_provider.omg as wp;
 
 public machine pe_emit_container(
     spec: |epe|::PeContainerSpec,
