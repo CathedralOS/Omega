@@ -1,3 +1,7 @@
+// Support for `search`: lazy exact-match, implication, and value-indexed CSR
+// fact tables (`ExactFacts`, `ImplicationConclusions`, `BoundFacts`), plus
+// `ProofSearchActivity` counters and parallel-continuation budget tracking.
+
 use super::super::*;
 
 #[inline]
@@ -164,8 +168,8 @@ impl ImplicationConclusions {
 /// answers that could cross a branch's premise context.
 pub(in crate::proofs::prove) struct ExactFacts<S = CandidateHash> {
     pub(in crate::proofs::prove) hash_builder: S,
-    pub(in crate::proofs::prove) positions: Vec<(ExactKey, usize)>,
-    first_falsehood: Option<usize>,
+    pub(in crate::proofs::prove) positions: Vec<(ExactKey, usize)>, // Sorted by `(ExactKey, fact_ordinal)` so collisions preserve earliest ordinal.
+    first_falsehood: Option<usize>, // Earliest `Proposition::Falsehood` fact ordinal, if any.
 }
 
 impl ExactFacts {
@@ -360,11 +364,11 @@ impl ExactFactWork {
 /// avoid per-value heap `Vec`s.
 #[derive(Default)]
 pub(in crate::proofs::prove) struct ValueFactCsr {
-    offsets: Vec<u32>,
-    facts: Vec<usize>,
-    overflow_keys: Vec<ValueId>,
-    overflow_offsets: Vec<u32>,
-    overflow_facts: Vec<usize>,
+    offsets: Vec<u32>, // Row offsets (`family.len() + 1`) into `facts`; empty if no member facts exist.
+    facts: Vec<usize>, // Strictly ascending `Prover::facts` ordinals per dense `ValueFamily` slot.
+    overflow_keys: Vec<ValueId>, // Sorted unique `ValueId`s outside dense family slots.
+    overflow_offsets: Vec<u32>, // Row offsets (`overflow_keys.len() + 1`) into `overflow_facts`.
+    overflow_facts: Vec<usize>, // Strictly ascending `Prover::facts` ordinals per overflow key.
 }
 
 impl ValueFactCsr {
@@ -484,30 +488,30 @@ pub(in crate::proofs::prove) fn is_integer_relation_proposition(proposition: &Pr
 /// ordinal so both passes retain their first proof when endpoints tie. Other
 /// searches, including contradiction, still read the complete fact context.
 pub(in crate::proofs::prove) struct BoundFacts {
-    pub(in crate::proofs::prove) has_mixed_or_shifted_order: bool,
-    has_scalar_order: bool,
-    has_integer_relation: bool,
-    has_math_composed_order: [bool; 2],
-    family: crate::known::ValueFamily,
-    by_value: ValueFactCsr,
-    disjunctions_by_value: ValueFactCsr,
-    all_disjunctions: Vec<usize>,
-    exact_cast_definitions: Vec<usize>,
-    ieee_float_facts: Vec<usize>,
+    pub(in crate::proofs::prove) has_mixed_or_shifted_order: bool, // Gates `premise_order` on bare value-to-value goals.
+    has_scalar_order: bool, // True if any `LessOrEqual` or `LessThan` fact exists.
+    has_integer_relation: bool, // True if any computational or mathematical integer relation exists.
+    has_math_composed_order: [bool; 2], // Indexed by `Direction::index()`; true if any math order has an `Add` on that side.
+    family: crate::known::ValueFamily,  // Dense value-ID mapping shared with `Prover::definitions`.
+    by_value: ValueFactCsr, // Order/equality facts mentioning each value, in ascending ordinal order.
+    disjunctions_by_value: ValueFactCsr, // Disjunctions whose arms unanimously bound each value on the same side.
+    all_disjunctions: Vec<usize>,        // All `Proposition::Disjunction` fact ordinals.
+    exact_cast_definitions: Vec<usize>,  // `Value == IntegerExactCast(..)` fact ordinals.
+    ieee_float_facts: Vec<usize>, // IEEE comparison facts and implications whose premise is one.
     /// 1-byte packed IEEE-754 float domain fact bitmasks indexed by dense
     /// `ValueFamily` slot (`finite`, `non_nan`, `non_zero`, `non_negative`).
     /// Empty when the fact roster carries no float facts (zero overhead for
     /// integer-only machines).
     float_fact_masks: Box<[terminal_semantics::FloatFactMask]>,
-    math_equalities: Vec<usize>,
-    non_axiom_facts: Vec<usize>,
-    pub(in crate::proofs::prove) fallback: Vec<usize>,
+    math_equalities: Vec<usize>, // `IntegerMathEqual` fact ordinals.
+    non_axiom_facts: Vec<usize>, // Fact ordinals with `axiom.is_none()` (assumptions and derived facts).
+    pub(in crate::proofs::prove) fallback: Vec<usize>, // Facts whose `visit_value_ids` was incomplete (opaque terms); merged in ordinal order.
 }
 
 #[derive(Default)]
 pub(in crate::proofs::prove) struct BoundFactCursor {
-    pub(in crate::proofs::prove) value_position: usize,
-    pub(in crate::proofs::prove) fallback_position: usize,
+    pub(in crate::proofs::prove) value_position: usize, // Next unread index in `by_value` slice.
+    pub(in crate::proofs::prove) fallback_position: usize, // Next unread index in `BoundFacts::fallback`.
 }
 
 impl BoundFacts {

@@ -1,76 +1,48 @@
-/*
-What a place holds when an operation uses it, answered once for reads, copies
-and the initialization judgment by one walk over three things: the stores the
-lowered operations make (`log`), the one overlap relation over the segments of
-two places (`overlap`), and the lowered graph.
+// Storage place analysis for one machine: we answer what a place holds when an
+// operation uses it — for read equations, copies, initialization, domain goals,
+// and invariant windows — with one backward reaching walk (`Storage::reaching`)
+// over three inputs: the store log we derive from lowered operations (`log`),
+// the single overlap relation over place segments (`lineage::overlap`), and the
+// control-flow graph (`Graph`).
+//
+// From the point before a use of one scalar leaf, the walk searches backward
+// until it meets the last overlapping store on each path. Three things can
+// supply a path:
+// - a store of value `v` into the exact leaf supplies `v`;
+// - a whole-storage transfer (whole copy, record operand, field store) supplies
+//   what the matching leaf of its source held just before the store, and the
+//   walk continues there (the exact declared call producing a root supplies its
+//   initial logical identity when retained; other overlapping stores supply
+//   contents without one);
+// - a path reaching machine entry with no intervening store is supplied by the
+//   place's entry content when its root is a formal (`fact_validity.md`), and
+//   by nothing otherwise.
+// A local declared without an initializer zero-constructs its scalar leaves and
+// establishes the first declared case of each sum; for a gated type, zeroing
+// opens an invariant window so observing a zeroed leaf while the window is open
+// refuses as `Unestablished` (`Storage::consumptions`).
+//
+// Read equations (`fact_validity.md`, `control_flow.md`) assert `read == v`
+// only when every arriving path supplies the same value `v`; disagreement or
+// missing identity yields no equation rather than a refusal. Initialization
+// (`Storage::uses`) requires every scalar leaf at or beneath a used place to be
+// established on every path. Invariant windows (`Storage::consumptions`) ask
+// the same walk which write a path meets last: the opening write leaves the
+// window open, while a restoring store or whole write closes it.
+//
+// `StoragePlan` holds the machine-wide derived tables (store log, CSR write
+// index, boundary snapshots, cleanup writes, and recorded reads) behind an
+// `Arc` so multiple checking phases share one immutable plan while each phase
+// keeps its own lazy per-view caches (`OnceCell`s and block-parameter arrivals)
+// on `Storage`.
 
-The stores are derived here from the operations and not read from
-elaboration's write log, because every goal over a field is stated over the
-value its leaf holds: a log that names another value would prove another
-goal. The tables' own log, place table and entry content values are checked
-against the lowered form before anything is asked of them (`log`).
-
-The walk (`Storage::reaching`). From the point before a use of one scalar
-leaf, go back over the graph. The last overlapping store met on a path is the
-one that reaches along it. Three things can supply a path:
-
-- a store of the value `v` into exactly the leaf supplies `v`;
-- a store into the leaf or a place above it that moves storage whole (a whole
-  copy, a record operand of a literal, a record stored into a field) supplies
-  what the matching leaf of its source held just before it, and the walk
-  continues from there. The exact declared call producing a root supplies
-  that leaf's initial logical identity when retained; other overlapping
-  stores supply contents without one;
-- a path that meets no store before the machine's entry is supplied by the
-  place's entry content when its root is a formal ("a valid initialized
-  ordinary storage place at entry may supply its exact reaching value
-  version", fact_validity.md), and by nothing otherwise.
-
-A local declared without an initializer is one more supplier: a data
-local's zero establishment stores a zero constant into each scalar leaf of
-the zero value and establishes the first declared case of each sum; a scalar
-local's establishment stores its zero constant into its home.
-
-Two judgments read the answer, and so do the goal of a data type's
-`requires` clause (`Storage::domain_goal`: what each field the clause names
-holds once the owing operation completes) and the clauses a read learns from
-its type (`Storage::read_premises`).
-
-The read equation. fact_validity.md: "A primitive read may introduce an
-equality between its copied SSA result and an exact reaching stored SSA
-value. Every actual predecessor must supply that same value". A read gets
-`read == v`, justified by the read operation's own semantics, exactly when
-every path supplies the one value `v`. Different values on different paths,
-or contents with no value identity, give no equation: the read is still well
-formed, it just says nothing. control_flow.md: "A fact from one arm does not
-survive the join."
-
-Initialization (`Storage::uses`). Every operation and terminator that reads
-storage (a field read, a whole copy, a record operand, a call argument, a
-return) gets one verdict: each scalar leaf at or beneath the place it uses
-must be supplied with an established value on every path. A path that
-supplies nothing is a refusal with reason `Unestablished`. A local declared
-without an initializer is zero-constructed (`local-without-initializer`), so
-its zeros supply every leaf. Zeroed storage of a gated type is not yet a
-value: its declaration opens an invariant window, and a use that observes a
-zeroed leaf while it is open is `Unestablished` (`Storage::consumptions`).
-dependent_values.md: "If zero satisfies the default domain, the value is
-zero-constructible. Otherwise the type is gated: construction or checked
-qualification must establish the domain before observation." This is a
-structural judgment, not a proposition: it has no obligation row and no
-proof_evidence.
-
-Invariant windows (`Storage::consumptions`). The same walk, asked which of
-three writes a path meets last: the one that opened the window, a store
-that proved the same clause of the same place, or a whole write to the
-place. The first leaves it open, the others close it. Each use of storage
-that consumes the place's domain and that the window reaches open is a
-consumption point, where the clause is stated again over what the place
-holds there.
-
-Knowledge names values only. No row here states a proposition about a place,
-and `semantic_vocabulary::Proposition`'s structural variants are not used.
-*/
+// Scope boundary: we derive stores directly from lowered operations instead of
+// trusting elaboration's write log, because every goal over a field names the
+// value its leaf holds — a mismatched log row would prove a different goal.
+// Elaboration's place table and entry/call snapshots are authenticated against
+// the lowered form before any query runs (`log`). Knowledge here names values
+// only: we never emit propositions about places, and initialization and
+// invariant-window checks are structural judgments with no proof evidence.
 
 use arena::NumericId;
 use semantic_vocabulary::{
@@ -427,8 +399,8 @@ pub(crate) struct Storage<'a> {
     /// and borrowed-storage checks when supplied by `ModuleAnalyses`.
     pub(crate) layout_properties: Option<&'a terminal_semantics::StructuralLayoutProperties>,
     graph: &'a Graph,
-    plan: std::sync::Arc<StoragePlan>,
-    arrival_offsets: Vec<u32>,
+    plan: std::sync::Arc<StoragePlan>, // Shared across phases; mutated only while `Arc::get_mut` succeeds during construction.
+    arrival_offsets: Vec<u32>, // Indexed by `block.id - 1`; empty when the machine has zero structural block parameters.
     arrivals: Vec<structure::arrivals::Arrival>,
 }
 
@@ -483,7 +455,7 @@ impl LastRootWrites {
 pub(crate) struct StoragePlan {
     field_overlaps: terminal_psi::OverlappingFields,
     boundaries: std::sync::Arc<StorageBoundaries>,
-    log: Vec<Logged>,
+    log: Vec<Logged>, // Ordered by `(block, position)` once `record_retained_mutable_loan_writes` finishes.
     /// Captured write selectors whose SSA definitions identify one fixed cell.
     fixed_write_indices: IdTable<ValueId, Option<u64>>,
     /// Per-block write indices grouped by physical root in a flat two-level CSR
@@ -495,8 +467,8 @@ pub(crate) struct StoragePlan {
     block_log_ranges: Vec<std::ops::Range<usize>>,
     /// Only the completed log can cache the last write to each logical root.
     last_root_writes: Option<std::sync::OnceLock<LastRootWrites>>,
-    cleanup_writes: Vec<crate::owned_cleanup::Write>,
-    observations: Vec<BlockObservations>,
+    cleanup_writes: Vec<crate::owned_cleanup::Write>, // Sorted by `(edge, action_ordinal)` for `partition_point` slices.
+    observations: Vec<BlockObservations>,             // Indexed by `block.id - 1`.
     default_operations: IdTable<
         OperationId,
         Vec<terminal_semantics::structural_qualifications::DefaultRequirement>,

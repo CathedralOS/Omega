@@ -1,3 +1,6 @@
+// Unit tests for `SymbolTable::is_generated_extension_of` and append-only
+// generated symbol extensions.
+
 use super::sourced_symbol_table;
 use crate::source_symbols::{SymbolKind, SymbolNameRef, SymbolTableBuilder};
 use source_admission::SourceOrigin;

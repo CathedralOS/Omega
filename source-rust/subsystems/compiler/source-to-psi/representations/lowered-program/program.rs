@@ -1,5 +1,7 @@
-//! Complete unsealed Terminal program and its source links.
-//! Source handles serve only publication and diagnostics, never proof facts.
+// Support module for `lowered-program`: defines `Elaboration` and the
+// per-machine source correspondence (`MachineSources`) linking lowered
+// identities back to authored spans for publication and diagnostics only.
+// Source handles never feed proof facts or execution authority.
 
 use crate::CheckTables;
 use crate::names::MachineNames;
@@ -106,10 +108,10 @@ pub enum EstablishedCondition {
 /// by that identity and minted in lockstep with it.
 #[derive(Debug, Clone, Default)]
 pub struct MachineSources {
-    pub blocks: IdTable<BlockId, SourceOrigin>,
-    pub operations: IdTable<OperationId, SourceOrigin>,
-    pub edges: IdTable<EdgeId, SourceOrigin>,
-    pub obligations: IdTable<ObligationId, SourceOrigin>,
+    pub blocks: IdTable<BlockId, SourceOrigin>, // Minted in lockstep with `TerminalMachine::blocks`.
+    pub operations: IdTable<OperationId, SourceOrigin>, // Minted in lockstep with lowered operations.
+    pub edges: IdTable<EdgeId, SourceOrigin>, // Minted in lockstep with `MachineTables::edges`.
+    pub obligations: IdTable<ObligationId, SourceOrigin>, // Minted in lockstep with `MachineTables::obligations`.
     /// The authored callee token for an emitted call or folded tail call.
     /// Operation and edge origins keep the entire call for other diagnostics.
     pub call_targets: Vec<(terminal_psi::CallSite, source_text::SourceSpan)>,
@@ -914,6 +916,9 @@ impl Elaboration {
         use crate::edges::Callee;
         use semantic_vocabulary::TargetMachineCallable;
         let module = &self.module;
+        // Indirect dispatch, callbacks, interrupts, and task activations can
+        // enter machines that no direct call edge names, so we fail closed to
+        // `None` and force callers to inspect the full module.
         if !module.interfaces.callback_applications.is_empty()
             || !module
                 .interfaces

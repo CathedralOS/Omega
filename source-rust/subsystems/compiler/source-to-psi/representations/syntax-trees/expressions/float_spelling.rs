@@ -1,3 +1,6 @@
+// Source-backed, owned, and bit-exact materialized representations of
+// floating-point literal spellings with cross-owner equality and relocation.
+
 use crate::{RetainedSource, SyntaxTextContext, SyntaxTextOwner};
 use arena::Handle;
 use source_text::SourceSpan;
@@ -17,9 +20,9 @@ impl crate::SyntaxRelocate for FloatSpelling {
 
 #[derive(Clone, record_storage::Record)]
 enum FloatSpellingText {
-    Owned(Box<str>),
-    SourceBacked(Handle<RetainedSource>),
-    Materialized(numeric_literals::FloatLiteral),
+    Owned(Box<str>),                      // Generated or negated spelling stored inline.
+    SourceBacked(Handle<RetainedSource>), // Zero-allocation slice into `SyntaxTextContext` using `source_span.span`.
+    Materialized(numeric_literals::FloatLiteral), // Bit-exact float (preserving NaN payloads and format landing across negation).
 }
 
 impl FloatSpelling {
@@ -86,9 +89,12 @@ impl crate::SyntaxEquivalent for FloatSpelling {
     fn same_syntax(&self, other: &Self, left: &SyntaxTextOwner, right: &SyntaxTextOwner) -> bool {
         match (&self.text, &other.text) {
             (FloatSpellingText::Materialized(l), FloatSpellingText::Materialized(r)) => l == r,
+            // Materialized floats carry exact bit patterns (including NaN payloads), so
+            // they never match an unmaterialized text spelling.
             (FloatSpellingText::Materialized(_), _) | (_, FloatSpellingText::Materialized(_)) => {
                 false
             }
+            // Same text owner, same source handle, and identical byte span guarantee equal slices.
             (FloatSpellingText::SourceBacked(ls), FloatSpellingText::SourceBacked(rs))
                 if std::ptr::eq(left, right)
                     && ls == rs

@@ -1,7 +1,6 @@
-//! Focused positive and negative twin tests for loan checking, runtime-indexed
-//! descriptor authorization, joined immutable-image reborrows, caller-storage
-//! retention violations, representation view violations, and malformed-IR
-//! `ForeignIdentity` classification.
+// Positive and negative twin tests for loan checking, runtime-indexed
+// descriptor authorization, joined immutable-image reborrows, caller-storage
+// retention, representation views, and malformed-IR `ForeignIdentity` refusals.
 
 use super::*;
 use crate::RouteVerdict;

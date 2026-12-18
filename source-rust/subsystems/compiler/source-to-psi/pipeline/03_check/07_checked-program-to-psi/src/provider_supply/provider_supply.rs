@@ -1,8 +1,34 @@
-//! Selects provider implementations and native bindings needed on a target.
-//!
-//! - [`validation`]: Build requirement roots, numeric checks, and unplanned checks.
-//! - [`demand`]: target provider demand publication.
-//! - [`package_review`]: package-review numeric-requirement publication.
+// Resolves the provider implementations, native bindings, and checked float
+// machines demanded by an accepted `TerminalModule` on a given deployment
+// target.
+//
+// `PreparedTargetSupply::prepare` (post-check) and `prepare_from_lowered`
+// (during discovery) run a fixed-point reachability walk over the module's
+// synchronous call graph starting from `roots`, admitted callback entries, and
+// explicit Build requirement selections. For each newly reached boundary:
+// 1. Direct compiler primitives and generated accessor boundaries are skipped
+//    as provider slots; on `SupplyPurpose::Product`, numeric intrinsics are
+//    checked against `NumericTargetCapabilities` and, if realized by a checked
+//    Omega float machine, linked to that machine's body.
+// 2. Ordinary boundary requirements gather all applicable supplies on `target`
+//    and pick a unique winner by `SupplyAuthority` precedence:
+//    `Build > NativeBinding > TargetDefault`.
+// 3. When the winner is a checked provider already present in `judged`, we add
+//    `(boundary, machine)` to the call graph and repeat the walk so transitive
+//    requirements inside the chosen provider body are discovered too. A native
+//    binding satisfies its requirement as a leaf and stops the walk there.
+//
+// Submodules:
+// - `validation`: explicit Build requirement roots, unplanned demand checks,
+//   numeric support validation, and `SideTableTargetSupplyContext`.
+// - `demand`: seals `SourceProviderDemand` onto a published
+//   `CanonicalTerminalArtifact` after verifying canonical module identity.
+
+// Scope boundary: this module decides *which* checked provider or native leaf
+// satisfies each reached boundary requirement and verifies target numeric
+// support. It never chooses registers, calling conventions, or native link
+// plans. Targetless checking (`target: None`) succeeds only when zero boundary
+// requirements are reached.
 
 mod validation;
 
@@ -93,8 +119,8 @@ pub struct DemandedNumericMachine {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedTargetSupply {
     target: Option<String>,
-    requirements: Vec<DemandedRequirement>,
-    numeric_machines: Vec<DemandedNumericMachine>,
+    requirements: Vec<DemandedRequirement>, // Sorted by `reached.boundary` regardless of walk discovery order.
+    numeric_machines: Vec<DemandedNumericMachine>, // Sorted by `boundary`.
 }
 
 /// Product builds also resolve explicit Build requirements and native primitives.
@@ -187,6 +213,9 @@ impl PreparedTargetSupply {
     pub fn prepare(request: TargetSupplyRequest<'_>) -> Result<Self, Vec<Diagnostic>> {
         let module = request.module;
         let candidates = &module.interfaces.provider_candidates;
+        // :SmallCandidateLinearScan
+        // Most modules have <= 4 provider candidates or conformance questions;
+        // scanning them inline avoids allocating and sorting a temporary key Vec.
         if candidates.len() <= 4 {
             return Self::prepare_with_applications(request, |boundary, machine, identity| {
                 candidates.iter().any(|candidate| {
@@ -226,6 +255,7 @@ impl PreparedTargetSupply {
     ) -> Result<Self, Vec<Diagnostic>> {
         use terminal_check_tables::contracts::StaticImplementation;
 
+        // :SmallCandidateLinearScan
         if questions.len() <= 4 {
             return Self::prepare_with_applications(request, |boundary, machine, identity| {
                 questions.iter().any(|question| {
@@ -375,6 +405,9 @@ impl PreparedTargetSupply {
                 applicable_native_bindings.sort_by_key(slot_key);
             }
         }
+        // Sort `judged` by `(provider.index, provider.gen, req.index, req.gen)`
+        // once before the fixed-point loop so each reached boundary probes via
+        // `partition_point` instead of scanning every judged provider per round.
         let mut judged_by_pair: Vec<((u32, u32, u32, u32), usize)> = judged
             .iter()
             .enumerate()
@@ -646,6 +679,9 @@ pub fn choose_supply(supplies: &[ProviderSupply]) -> Result<&ProviderSupply, Unc
         [single] => return Ok(single),
         _ => {}
     }
+    // Track the single highest-precedence winner in one pass; only allocate
+    // the `competing` Vec on the error path when two or more supplies tie at
+    // the winning authority level.
     let mut best_supply = &supplies[0];
     let mut best_count = 1usize;
     for supply in &supplies[1..] {

@@ -1,3 +1,5 @@
+// Proof-term construction for law scripts: case splits, structural/fuel/mutual induction, and quotient/set rules.
+
 use super::*;
 
 /// Where one step of a law's proof stands: the variables it is under and what
@@ -41,12 +43,12 @@ pub(super) enum Split {
 
 pub(super) struct Proving<'p> {
     pub(super) arena: &'p mut TermArena,
-    pub(super) closed: &'p Context,
+    pub(super) closed: &'p Context, // Empty local context pinned to the declaration prefix before `law.statement`.
     pub(super) definitions: &'p Definitions,
     pub(super) licenses: Licenses<'p>,
     pub(super) entries: &'p [SignatureEntry],
     pub(super) laws: &'p [Law],
-    pub(super) law: &'p Law,
+    pub(super) law: &'p Law, // The law currently being proved (replaced per member during mutual induction).
 }
 
 impl Proving<'_> {

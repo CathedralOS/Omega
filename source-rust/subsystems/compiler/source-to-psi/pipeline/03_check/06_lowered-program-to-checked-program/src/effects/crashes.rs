@@ -1,56 +1,4 @@
-/*
-The goal of a crash site's `CrashCoverage` obligation.
-
-`wiki/spec/terminal-psi/calls_and_outcomes.md`, "Crash": "The verifier proves
-every site guard from independent entry/CFG facts and checks same-cause
-coverage: the published route is `Truth`, or the guard set contains a
-canonical predicate from that route." `wiki/spec/language/effects.md`: "For
-each derived site guard `D`, the same-cause published guards `C_i` must
-satisfy `D implies OR_i(C_i)`."
-
-So the goal is the site guard's clauses together with the disjunction of the
-machine's published alternatives for that cause, proved from the knowledge
-available before the site, which includes the guard's own path decisions.
-Proving the disjunction from everything known at the site proves the
-implication from the guard. A machine that publishes no route for the cause
-owes `Falsehood`: the site must be shown unreachable, which this prover does
-not do, so such a site is unproved.
-
-At a call site (an `InvokeNoNormal` terminator, or a `Call` or `CallUnit`
-operation whose callee may return and crash) the guard is the callee's
-published route for the cause, restated over the call's actuals with the
-binding its `requires` clauses use (`at_call_actuals`), so a guard over a
-formal's field or element reads that storage of the actual when the call is
-made ("borrowed observations still use their appropriate storage
-revisions", fact_validity.md). The call
-crashes with that cause only when one of its alternatives holds ("Entry-only
-call-ceiling coverage proves the same-cause union of published
-alternatives", fact_validity.md). Unlike a `Crash` terminator's guard it is
-not a path decision, so it is not among the facts before the call, and the
-goal is the implication from that route to the caller's coverage. When the
-caller's own requirement contradicts the route (`requires d != 0` against a
-callee route `d == 0`), the implication holds however little the caller
-publishes, `crashes none` included: the call never crashes with that cause.
-An unconditional callee route is `Truth`, and the goal is the coverage
-itself.
-
-The coverage is the machine's own published route, a clause over its
-invocation entry, so it is restated over this machine's entry storage
-(`Storage::at_entry`) in the form its `requires` premises take
-(`entry_goal`): an element no operation reads keeps its form over the formal.
-The call's route is a premise and keeps plain `substitute`, which refuses
-what it cannot state: dropping one of its alternatives would assume the call
-crashes less often than its callee publishes.
-
-A Trapping operation (`TrappingInteger`) is its own `Trap` site
-(`wiki/spec/language/numeric_values.md`, "Overflow policies"): it crashes
-exactly where the Exact primitive it names is undefined. Its guard is that
-negated condition, which Terminal semantics states. The goal is the
-implication from the guard to the coverage, stated as "the primitive is
-defined, or the coverage holds": a machine that publishes no `Trap` route
-owes the definedness itself ("Path facts that disprove the predicate remove
-the route", "Policy operators"), and an unconditional route owes nothing.
-*/
+// Forms CrashCoverage goals for crash terminators, trapping ops, CPU-feature traps, and callee routes, and eliminates proved-impossible routes on undeclared wrappers.
 
 use arena::IdTable;
 use semantic_vocabulary::{
@@ -70,6 +18,12 @@ use terminal_semantics::descriptor_results::DescriptorAnalysis;
 /// The storage a crash goal reads, and the descriptor results it reads with.
 type Observed<'s, 'a> = (&'s Storage<'a>, &'s mut DescriptorAnalysis<'a>);
 
+// Restates the machine's published coverage over entry storage (`entry_goal`,
+// so unread elements keep their formal form) and combines it with the site's
+// guard: `Path` (path decisions already known before a Crash terminator),
+// `Route` (implication from a callee/fault predicate—kept strict via plain
+// `substitute` so dropping an alternative can never under-approximate a crash),
+// or `Unless` (definedness-or-coverage for a TrappingInteger operation).
 pub(crate) fn coverage_goal<'a>(
     module: &TerminalModule,
     lowered: &TerminalMachine,
@@ -577,15 +531,14 @@ fn callees_first_undeclared(
 
 #[derive(Default)]
 pub(crate) struct IncomingCalls {
-    called: bool,
-    sites: Vec<CallerSite>,
+    called: bool,           // True if any invocation row in the module targets this machine.
+    sites: Vec<CallerSite>, // Direct call/InvokeNoNormal sites whose crash_continuations mirror this machine's routes.
 }
 
 struct CallerSite {
-    machine: usize,
-    block: usize,
-    // `None` identifies the block's `InvokeNoNormal` terminator.
-    operation: Option<usize>,
+    machine: usize,           // Index into TerminalModule::machines.
+    block: usize,             // Index into caller.blocks.
+    operation: Option<usize>, // Some(op_idx) for a Call* operation, None for InvokeNoNormal terminator.
 }
 
 impl IncomingCalls {

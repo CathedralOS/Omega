@@ -1,3 +1,5 @@
+// Support module defining per-file parsed source associations and relocatable standalone `ParsedUnit` pages.
+
 use crate::item::ItemHandle;
 use arena::{Arena, HandleSpan};
 use source_files::{DependencyScope, SourceOrigin};
@@ -8,8 +10,8 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ParsedRootItems {
-    pub items: Vec<ItemHandle>,
-    pub import_range: Range<usize>,
+    pub items: Vec<ItemHandle>, // All root items parsed from one file, in authored order.
+    pub import_range: Range<usize>, // Slice into `items` covering leading `use`/import declarations.
 }
 
 impl ParsedRootItems {
@@ -33,8 +35,8 @@ pub struct ParsedSource {
     pub path: PathBuf,
     pub source: Arc<str>,
     pub origin: Option<SourceOrigin>,
-    pub root_items: Vec<ItemHandle>,
-    pub import_root_range: Range<usize>,
+    pub root_items: Vec<ItemHandle>, // Root declarations belonging to this file in the shared forest.
+    pub import_root_range: Range<usize>, // Slice into `root_items` covering this file's import declarations.
     pub scope: DependencyScope,
 }
 
@@ -63,10 +65,10 @@ pub struct ParsedSources {
 /// it instead of parsing again.
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct ParsedUnit {
-    pub syntax: crate::SyntaxTrees,
-    pub source: Arc<str>,
-    pub root_items: Vec<ItemHandle>,
-    pub import_root_range: Range<usize>,
+    pub syntax: crate::SyntaxTrees, // Must hold a single page so `relocate_unit` can rebase it cleanly.
+    pub source: Arc<str>, // Raw source bytes retained for downstream diagnostics and reuse checks.
+    pub root_items: Vec<ItemHandle>, // Root item handles in `syntax`'s private coordinates; relocated on admission.
+    pub import_root_range: Range<usize>, // Slice into `root_items` covering import declarations.
 }
 
 impl ParsedUnit {
@@ -77,6 +79,7 @@ impl ParsedUnit {
         generation: u32,
     ) -> Result<(crate::SyntaxTrees, Vec<ItemHandle>), &'static str> {
         use crate::SyntaxRelocate;
+        // Generation 0 is reserved for `Handle::invalid()` in `arena`.
         if generation == 0 {
             return Err("syntax page identity must be nonzero");
         }
@@ -94,6 +97,7 @@ impl ParsedUnit {
         generation: u32,
     ) -> Result<(crate::SyntaxTrees, Vec<ItemHandle>), &'static str> {
         use crate::SyntaxRelocate;
+        // Generation 0 is reserved for `Handle::invalid()` in `arena`.
         if generation == 0 {
             return Err("syntax page identity must be nonzero");
         }

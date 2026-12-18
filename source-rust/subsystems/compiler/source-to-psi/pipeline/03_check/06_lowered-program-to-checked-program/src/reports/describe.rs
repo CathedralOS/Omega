@@ -1,25 +1,4 @@
-/*
-What a rejection states: the condition that was not proved, with the authored
-names and arguments needed to locate and repair it. For example a call requirement
-reads "cannot prove requires contract for call halve from run: count > 1",
-where the lowered form alone could only say "requires clause 1 of the called
-machine".
-
-The obligation kind and the lowered form give the identities: the callee and
-clause of a `CallRequirement`, the operation of an `OperationSafety` and its
-carrier, the machine of a guarantee. Elaboration's names table
-(`crate::lowering::MachineNames`) gives what to call them: machine and
-state names, each clause's authored text, the binder an operation's value
-lands in, and a call's argument text, so a callee clause is stated over the
-caller's actuals. Without that table (bodies
-lowered without typed trees) a statement names the identities only.
-
-A statement says what was not proved, never inferring that it is false
-(`wiki/spec/build/compiler_request.md`, "Outcomes": "Failure to find a proof
-is not proof of falsehood"). An unproved condition is not described as
-"provably zero" or "structurally false" merely from failed search. A detail may
-report a closed comparison as false when the kernel proves its opposite.
-*/
+// Formats human-readable rejection statements, unreachable-branch premises, and order counterexamples from obligation kinds and elaboration name tables.
 
 use semantic_vocabulary::{
     CrashCause, IntegerCarrier, IntegerSign, InvocationSite, MachineId, ObligationId, OperationId,
@@ -36,6 +15,10 @@ use terminal_psi::{
     ArrayExtent, OperationKind, OperationResult, StructuralTypeShape, TerminalModule,
 };
 
+// State only what we failed to prove, never inferring falsehood from a failed
+// proof search (`wiki/spec/build/compiler_request.md`, "Outcomes"). When
+// `elaboration.names` is absent (bodies lowered without typed trees), fall back
+// to lowered identities.
 /// Describes one unproved check in `machine` at `site`.
 pub(crate) fn unproved(
     elaboration: &Elaboration,

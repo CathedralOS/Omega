@@ -1,6 +1,8 @@
-//! One keyword vocabulary generates classification and diagnostic spellings.
-//! A string match lets the compiler dispatch by length before comparing bytes.
+// Keyword vocabulary generating `KeywordKind`, `from_lexeme`, and diagnostic spellings
+// from one table so Rust's string match dispatches by length before comparing bytes.
 
+// @Volatile: keep the variant list in sync with `KEYWORDS`, `encode_keyword_offset`,
+// and the `PUNCT_BASE` / `INT_BASE` / `FLOAT_BASE` offsets in `compact.rs`.
 macro_rules! define_keywords {
     ($($spelling:literal => $kind:ident),* $(,)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,5 +1,5 @@
-//! Symbol snapshots share bounded pages from their first construction. Point
-//! writes copy only the selected page; appends retain earlier pages unchanged.
+// Bounded-page copy-on-write storage (`SymbolRows`, `SymbolHierarchy`) so
+// symbol-table forks share earlier pages and point writes copy at most one page.
 
 use arena::{Handle, HandleSpan, HierarchyArena, HierarchyNode, HierarchyStorage, RetainedArena};
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
@@ -11,7 +11,7 @@ const PAGE_ROWS: usize = 128;
 #[derive(Debug, Clone)]
 pub struct SymbolRows<T> {
     rows: RetainedArena<T>,
-    pending: usize,
+    pending: usize, // Rows inserted into the current open page; `PAGE_ROWS` forces a fresh private page on next insert.
 }
 
 impl<T: Default> Default for SymbolRows<T> {

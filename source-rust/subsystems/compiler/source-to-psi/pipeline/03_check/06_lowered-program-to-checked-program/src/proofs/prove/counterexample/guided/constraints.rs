@@ -1,5 +1,4 @@
-//! Bitfield constraints, tight integer ranges, join arithmetic solving,
-//! and collected guided search hints.
+// Bitfield constraints, tight integer ranges, join arithmetic inversion, and variable-order relaxation for guided hints.
 
 use super::*;
 
@@ -40,10 +39,10 @@ pub(super) fn scalar_from_raw(integer: IntegerType, raw: u128) -> Option<ScalarT
 #[derive(Clone)]
 pub(super) struct BitfieldConstraint {
     pub(super) integer: IntegerType,
-    pub(super) mask: u128,
-    pub(super) value: u128,
-    pub(super) nonzero_masks: Vec<u128>,
-    pub(super) not_equal: Vec<u128>,
+    pub(super) mask: u128,               // Bit positions fixed to `value`.
+    pub(super) value: u128,              // Required bit values under `mask` (`value & !mask == 0`).
+    pub(super) nonzero_masks: Vec<u128>, // Masks where at least one bit must be 1 (capped at 8).
+    pub(super) not_equal: Vec<u128>,     // Disallowed raw bit patterns (capped at 8).
 }
 
 impl BitfieldConstraint {
@@ -457,12 +456,12 @@ pub(super) struct GuidedHints {
     pub(super) forced: ValueRows<Option<ScalarTerm>>,
     pub(super) bitfields: ValueRows<Option<BitfieldConstraint>>,
     pub(super) intervals: ValueRows<Option<TightRange>>,
-    pub(super) join_outputs: ValueRows<bool>,
+    pub(super) join_outputs: ValueRows<bool>, // Values defined inside disjunction arms; left unset during arm selection.
     pub(super) join_arith: Vec<JoinArithmeticHint>,
     pub(super) equal_pairs: Vec<(ValueId, ValueId)>,
     pub(super) distinct_pairs: Vec<(ValueId, ValueId, IntegerType)>,
     pub(super) distinct_booleans: Vec<(ValueId, ValueId)>,
-    pub(super) var_orders: Vec<(ValueId, ValueId, IntegerType, u128)>,
+    pub(super) var_orders: Vec<(ValueId, ValueId, IntegerType, u128)>, // `(left, right, ty, min_gap)` encoding `left + min_gap <= right`.
 }
 
 impl GuidedHints {

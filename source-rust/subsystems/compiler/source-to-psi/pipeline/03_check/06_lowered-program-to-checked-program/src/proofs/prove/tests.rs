@@ -1,3 +1,6 @@
+// Support for `prove`: unit and regression tests for step/case budgets,
+// exact/bound fact indexes, IEEE floats, compound/linear arithmetic, and splits.
+
 use super::*;
 use arena::IdTable;
 use semantic_vocabulary::{IntegerSign, OperationId};

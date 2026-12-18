@@ -1,60 +1,40 @@
-/*
-The loans of one machine: which `Loan` rows the lowered form owes, and
-whether each loan may be formed where it is.
+// Loan formation, ancestry, and conflict checking for one machine: we recompute
+// every `Loan` obligation row the lowered form owes (`formed`), authenticate it
+// against `tables.obligations`, and judge whether each loan may be formed and
+// held without conflicting with concurrent loans or storage uses
+// (`loans_with_index_proof`).
+//
+// Loans come in three lifetimes:
+// - call-duration loans, formed for a call's borrowed structural arguments and
+//   released when the call returns (never live on an edge);
+// - terminal-transfer loans, formed for a no-normal call and consumed once on
+//   its outgoing edge (`state_contracts.md`);
+// - retained loans, kept live after formation by transported descriptors — a
+//   reference/view formation op, a successor-edge borrow, or a call result
+//   retaining a narrower region (which gets its own `Loan` row while the
+//   argument's own loan ends at call return).
+//
+// Each loan's provenance is normalized into `LoanRegion` (storage `Backing`,
+// sorted immutable program-image literals, and optional provider permission) so
+// coverage (`covered_by`) and conflict checks (`competing_borrows`) compose
+// uniformly across single-parent and branch-joined `Lender::Selected` loans.
+// In `loans_with_index_proof`, we trim dead address headers, authenticate
+// immediate parents (`parents`), check successor borrows and return completions,
+// extend lifetimes for projected runtime callables (`retain_projected_callables`),
+// propagate child lifetimes upward to ancestors (`retain_ancestors`), build
+// `PostRetentionLoanIndex` and `CleanupCohorts`, and finally check every loan
+// against concurrent earlier loans and retained-loan storage uses.
 
-A reference can keep a loan live after the operation that formed it. The
-existing descriptor flow supplies its transported homes and lifetime; all
-reads, writes and later loans resolve the same captured backing. Missing
-immediate-parent or returned-call correspondence remains unavailable rather
-than being treated as a call-duration loan. A checked call result retains the
-input storage its published origin names across every transported result
-descriptor: the argument's own loan when the origin is the whole argument,
-otherwise a second `Loan` row of the same call capturing the narrower source
-path, while the argument's own loan ends when the call returns.
-
-A call-duration loan is a call's structural argument with a borrowed access: the call lends
-the place the argument names, for the call's duration, and the place is the
-caller's again when the call returns (`wiki/spec/terminal-psi/loans.md`:
-"Loan resource | Exact occurrence, owner lineage, captured place, access,
-parent lifetime, and restoration obligation."). The occurrence is the call,
-the captured place is the argument's place, the access is the argument's,
-and the lineage is the root's: a borrowed formal's root reborrows the loan
-the invocation passed in (`Lender::Incoming`). A provider-established view
-keeps its provider permission (`Lender::Provider`); owned storage lends from
-its owner (`Lender::Owner`). A duration-only loan ends when the call returns,
-so it is live on no edge and no edge disposes of it. A loan formed
-for a call with no normal return is carried into that terminal transfer
-(`wiki/spec/language/state_contracts.md`: "A caller-local loan carried into
-a terminal machine call closes at the last use of that loan and of every
-loan derived from it, even when that use is inside the callee's terminal
-chain"): the transfer's edge consumes it, and nothing of this machine runs
-after to use the lent place again.
-
-The rows are recomputed from the lowered form, as every other row is
-(`minted`): one `Loan` per borrowed argument of each call, plus one per
-narrower region a returned reference retains, created at the point before the
-call, whose captured place is the invocation row's actual
-at that position and is the place the argument's storage path names. A row
-the lowered form does not owe, or owes elsewhere or of another kind, is a
-defect of the route (`ForeignIdentity`).
-
-Whether a loan may be formed is a resource judgment, not a proposition
-(loans.md: "Loan descent, access attenuation, temporal containment and
-restoration are resource judgments. Logical facts cannot create, amplify,
-transfer, extend, return, consume or duplicate authority."), so it has no
-proof evidence, as the initialization judgment has none. Two refusals, each
-`RefusalReason::Conflict`, a compile error of the program:
-
-- Two loans of one call whose places may share storage, when either is
-  exclusive. The places' overlap is the one relation of `places::overlap`:
-  two different fields of one record are disjoint, anything else beneath one
-  root may share storage. ownership.md, "Borrows and aliases": "exclusive
-  loans must not overlap incompatibly"; loans.md: "A live exclusive loan does
-  not prove projections disjoint."
-- An exclusive reborrow of a place beneath a borrowed formal declared
-  shared. loans.md, "Reborrow lineage and access": a `Read` parent rejects a
-  mutable child.
-*/
+// Scope boundary: loan descent, access attenuation, temporal containment, and
+// restoration are resource judgments, not propositions (`loans.md`), so they
+// emit no proof evidence. Missing immediate-parent or returned-call
+// correspondence fails closed rather than degrading to a call-duration loan,
+// and any `Loan` row in `tables` not owed by the lowered form (or owed
+// elsewhere) is refused as `ForeignIdentity`. Two compile-error conflicts
+// refuse as `RefusalReason::Conflict`: overlapping concurrent loans where
+// either is exclusive (`places::overlap`, unless proved distinct by
+// `IndexOracle`), and an exclusive reborrow of a shared parent without a
+// checked mutability upgrade.
 
 mod formation;
 
@@ -307,10 +287,10 @@ struct CleanupLoanSite {
 const _: () = assert!(std::mem::size_of::<CleanupLoanSite>() == 24);
 
 struct CleanupCohorts {
-    loan_offsets: Vec<u32>,
+    loan_offsets: Vec<u32>, // CSR offsets per loan index into `loan_entries`; empty when no loan reaches cleanup.
     loan_entries: Vec<CleanupLoanSite>,
-    action_keys: Vec<(EdgeId, u32)>,
-    action_offsets: Vec<u32>,
+    action_keys: Vec<(EdgeId, u32)>, // Sorted ascending `(edge, action_ordinal)` for binary search.
+    action_offsets: Vec<u32>,        // CSR offsets per action key into `action_entries`.
     action_entries: Vec<CleanupEntry>,
 }
 
@@ -423,7 +403,7 @@ pub(super) enum ExternalReferent {
 #[derive(Debug, Clone)]
 pub(super) struct LoanRegion {
     storage: Option<Backing>,
-    immutable_images: Box<[(MachineId, PlaceId)]>,
+    immutable_images: Box<[(MachineId, PlaceId)]>, // Sorted and deduplicated for binary search in `covered_by`.
     provider: Option<StructuralAccess>,
 }
 

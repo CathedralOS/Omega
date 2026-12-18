@@ -1,5 +1,4 @@
-//! Complete preparation output consumed by the Terminal checking stage.
-//! Every demanded generic and conformance module is present before judgment.
+// Defines formation failure/defect records, generic form bundles, `CompilationForPublication`, and `CallableArrivalWitness` for the `lowered_program` crate.
 
 use crate::{Checked, program::Elaboration};
 pub use crate::{PreparedCompilation, TerminalCompilation};
@@ -24,6 +23,8 @@ pub enum CallableFormationCause {
 }
 
 impl CallableFormationFailure {
+    // Keep diagnostic construction out-of-line so the lowering fast path does
+    // not pay code-size or register pressure for cold error formatting.
     #[cold]
     #[inline(never)]
     pub fn reject_diagnostic(&self) -> Diagnostic {

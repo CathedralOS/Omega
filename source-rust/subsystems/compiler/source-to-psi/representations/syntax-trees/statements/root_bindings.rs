@@ -1,6 +1,8 @@
 //! Read the authored operands of a potential Build root binding. The caller
 //! selects the owner before validating a call as a Build operation.
 
+// Support module recognizing `Build::bind` calls and extracting `RootBinding` operands.
+
 use crate::SyntaxTrees;
 use crate::expression::{ExpressionHandle, ExpressionNode};
 use source_text::SourceSpan;
@@ -86,6 +88,9 @@ pub fn root_binding_declaration(
             .to_vec()
             .into_boxed_slice())
     };
+    // Keep `implementation_operand` for non-name expressions and bare non-`self`
+    // identifiers (which may refer to a local description value); qualified or
+    // applied paths are carried in `implementation` instead.
     let described_operand = |handle: ExpressionHandle| {
         let ExpressionNode::Name {
             members: path,

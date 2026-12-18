@@ -1,3 +1,5 @@
+// Binds a machine's own entry `requires` clauses to its formal parameters, entry boundary snapshots, and symbolic shared-input reads.
+
 use super::super::*;
 
 /// See `Storage::at_entry`.
@@ -6,7 +8,7 @@ pub(crate) struct AtEntry<'s, 'a> {
     pub(in crate::storage::places) references: &'s mut DescriptorAnalysis<'a>,
     pub(in crate::storage::places) tables: &'s MachineTables,
     /// See `Storage::at_entry_over_shared_inputs`.
-    pub(in crate::storage::places) over_shared_inputs: bool,
+    pub(in crate::storage::places) over_shared_inputs: bool, // When true, keep shared-input indexed cells symbolic (`entry_read`) even if captured by an op.
 }
 
 impl AtEntry<'_, '_> {

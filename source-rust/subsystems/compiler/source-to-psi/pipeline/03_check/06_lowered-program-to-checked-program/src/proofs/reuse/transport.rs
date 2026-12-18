@@ -1,3 +1,5 @@
+// Re-verifies saved proof evidence against a consumer's own goal and hypotheses, and transports proof DAGs across value/hypothesis renamings.
+
 use super::*;
 
 /// Re-verifies saved evidence for `obligation` of `machine`: the goal and
@@ -276,20 +278,22 @@ pub(super) enum Cited {
 /// term or rule form this does not list, makes the whole move fail: a
 /// partial rename would leave the proof evidence naming the source's values.
 pub(super) struct Transport<'a> {
-    pub(super) scalar_type: &'a dyn Fn(ScalarType) -> Option<ScalarType>,
-    pub(super) value: &'a dyn Fn(ValueId, ScalarType) -> Option<Moved>,
+    pub(super) scalar_type: &'a dyn Fn(ScalarType) -> Option<ScalarType>, // Maps source scalar types; returning `None` aborts the whole transport.
+    pub(super) value: &'a dyn Fn(ValueId, ScalarType) -> Option<Moved>, // Maps each source value to a destination value or bound integer literal.
     /// A cited assumption's position at the source, with what it concludes
     /// once moved.
-    pub(super) assumption: &'a dyn Fn(usize, &Proposition) -> Checked<Cited>,
-    pub(super) axiom: &'a dyn Fn(usize) -> Checked<usize>,
+    pub(super) assumption: &'a dyn Fn(usize, &Proposition) -> Checked<Cited>, // Re-indexes or splices a subproof for each cited source assumption.
+    pub(super) axiom: &'a dyn Fn(usize) -> Checked<usize>, // Re-indexes each cited semantic axiom in the destination's axiom table.
 }
 
 const EMPTY_TRANSPORT_BUCKET: u32 = u32::MAX;
 
+// Open-addressed memo table keyed by source `Arc<ProofNode>` address so shared
+// subproofs stay shared in the transported DAG instead of expanding exponentially.
 #[derive(Default)]
 pub(super) struct TransportedProofIndex {
-    entries: Vec<(usize, std::sync::Arc<ProofNode>)>,
-    buckets: Vec<u32>,
+    entries: Vec<(usize, std::sync::Arc<ProofNode>)>, // Dense storage of `(source_ptr, transported_node)` pairs.
+    buckets: Vec<u32>, // Power-of-two linear-probing table of indices into `entries`, or `EMPTY_TRANSPORT_BUCKET`.
 }
 
 impl TransportedProofIndex {
@@ -320,6 +324,7 @@ impl TransportedProofIndex {
 
     fn insert(&mut self, node_address: usize, transported: std::sync::Arc<ProofNode>) {
         let next_entry_count = self.entries.len() + 1;
+        // Integer cross-multiplication checks the 70% load-factor ceiling without division or floats.
         if self.buckets.is_empty() || next_entry_count * 10 > self.buckets.len() * 7 {
             let next_capacity = if self.buckets.is_empty() {
                 16

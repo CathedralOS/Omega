@@ -1,11 +1,13 @@
+// Binds join-block arrival invariants and top-of-block entry reads (`AtJoin`, `EntryRead`) to the values and storage held on each incoming edge.
+
 use super::super::*;
 use super::call::AtCall;
 
 /// Block contracts use the same captured storage reads as call contracts. Their
 /// scalar names are canonical IDs in this machine, rather than a callee lane.
 pub(crate) struct AtJoin<'s, 'a> {
-    pub(in crate::storage::places) inputs: AtCall<'s, 'a>,
-    pub(in crate::storage::places) renaming: &'s [(ValueId, ValueId)],
+    pub(in crate::storage::places) inputs: AtCall<'s, 'a>, // Structural argument bindings for the destination block's header parameters.
+    pub(in crate::storage::places) renaming: &'s [(ValueId, ValueId)], // `(destination_param, incoming_actual)` scalar edge renaming pairs.
     /// The destination's entry reads, each standing on this edge for what
     /// its place holds here. Empty unless `reading` supplied them.
     pub(in crate::storage::places) entry_reads: &'s [EntryRead],

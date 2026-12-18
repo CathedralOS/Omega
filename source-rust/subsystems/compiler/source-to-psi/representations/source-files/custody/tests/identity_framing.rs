@@ -1,3 +1,6 @@
+// Pins the published byte framing and 32-byte digests for toolchain source
+// identities and entry contracts against accidental format drift.
+
 use source_admission::SourceFile;
 use source_admission::SourceOrigin;
 use source_admission::SourceResolutionStratum;

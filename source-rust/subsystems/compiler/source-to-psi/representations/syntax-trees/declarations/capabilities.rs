@@ -1,3 +1,6 @@
+// Syntax nodes for capability declarations, their fields and states, and
+// contract clauses (`requires`, `ensures`, `crashes`).
+
 use crate::item::*;
 
 #[derive(
@@ -65,8 +68,8 @@ pub struct CapabilityState {
 )]
 pub struct CapabilityContract {
     pub kind: CapabilityContractKind,
-    pub keyword_source_span: Option<source_text::SourceSpan>,
-    pub binding: Option<Identifier>,
+    pub keyword_source_span: Option<source_text::SourceSpan>, // Span of the `requires`/`ensures`/`crashes` keyword for diagnostics.
+    pub binding: Option<Identifier>, // Optional result binder on `ensures` clauses.
     pub facts: HandleSpan<ProofFact>,
 }
 

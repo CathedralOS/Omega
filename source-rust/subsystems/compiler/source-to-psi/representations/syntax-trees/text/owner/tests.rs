@@ -1,3 +1,6 @@
+// Unit tests for `SyntaxTextOwner` generation isolation, sorted deduplicating merges
+// (`retain_from` and `adopt`), and zero-reallocation subset merges.
+
 use crate::text_owner::{SyntaxTextContext, SyntaxTextOwner};
 use std::sync::Arc;
 

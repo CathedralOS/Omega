@@ -1,3 +1,5 @@
+// Integration tests for `SyntaxTrees` copying, page adoption, constant normalization custody, retained text, and contextual equality.
+
 use crate::SyntaxEquivalent;
 use crate::SyntaxTrees;
 use crate::expression::{

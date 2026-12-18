@@ -1,4 +1,4 @@
-//! Allocation-free fast scalar and proposition evaluation over concrete models.
+// Allocation-free scalar and proposition evaluation over concrete models with zero-clone lookup adapters.
 
 use super::*;
 

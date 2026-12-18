@@ -1,3 +1,6 @@
+// Support module for `declaration_selection`: records the immutable Build
+// activation, authoring machine, occurrence span, and optional event ordinal.
+
 use source_admission::RetainedDeclaration;
 use source_text::Span;
 use symbols::SymbolKind;
@@ -29,6 +32,8 @@ impl BuildSelectionOrigin {
         {
             return Err("Build selection has an invalid authored occurrence");
         }
+        // Re-wrap through `RetainedDeclaration::from_retained_parts` to scrub
+        // per-compilation SourceIds so the origin stays portable.
         let portable = |declaration: RetainedDeclaration| {
             RetainedDeclaration::from_retained_parts(
                 declaration.source().clone(),

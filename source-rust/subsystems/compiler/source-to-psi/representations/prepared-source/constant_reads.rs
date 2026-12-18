@@ -1,3 +1,7 @@
+// Support module for `prepared-source`: carries `ConstantRead` records so a
+// frontier typed later can rejoin an accepted module's constant declarations
+// and evaluated values.
+
 /// One constant the declarations of an accepted module name.
 ///
 /// `declaration` is where the constant is declared, kept as source so a
@@ -7,9 +11,9 @@
 /// for messages only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConstantRead {
-    pub name: String,
-    pub declaration: Option<source_admission::RetainedDeclaration>,
-    pub value: Option<numeric_literals::EvaluatedConstant>,
+    pub name: String, // Diagnostic display name only.
+    pub declaration: Option<source_admission::RetainedDeclaration>, // Source declaration to rejoin; `None` if synthetic.
+    pub value: Option<numeric_literals::EvaluatedConstant>, // Evaluated constant if a prior stage folded it.
 }
 
 impl ConstantRead {

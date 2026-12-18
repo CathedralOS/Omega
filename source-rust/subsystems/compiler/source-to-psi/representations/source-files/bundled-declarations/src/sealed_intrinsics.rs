@@ -1,3 +1,6 @@
+// Classifies toolchain declaration sites into `SealedIntrinsic` entries and
+// exposes canonical bundled bytes for float operations and hosted process exit.
+
 use language_core::bundled_files::BundledFile;
 use language_core::sealed_intrinsics::{SealedIntrinsic, SealedIntrinsicCatalog as Catalog};
 use std::path::Path;

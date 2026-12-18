@@ -1,6 +1,8 @@
 //! Visit executable expressions of one frozen machine, retaining authored handles.
 //! Pass a guard evaluator to prune statically unreachable transition arms.
 
+// Support module providing pre-order expression traversal over frozen machines, statements, and expressions.
+
 use crate::SyntaxTrees;
 use crate::expression::{ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern};
 use crate::item::{Machine, MachineBody};
@@ -81,6 +83,8 @@ fn visit_statement_expressions(
         }
         StatementNode::Dispatch(dispatch_handle) => {
             let dispatch = syntax.statements.dispatch(*dispatch_handle);
+            // Subjectless dispatches are ordered guard ladders: skip arms whose
+            // guard evaluates statically false, and stop after the first arm proven true.
             if dispatch.subjects.is_empty() {
                 for arm in &dispatch.arms {
                     let selected = match arm.guard {
@@ -183,6 +187,7 @@ pub fn visit_expression_tree(
             }
         }
         ExpressionNode::Block(block) => {
+            // Block statements do not inherit outer dispatch-guard pruning.
             for &statement in syntax.statements.block_statements(block.statements) {
                 visit_statement_expressions(syntax, statement, &|_| None, visit);
             }

@@ -1,28 +1,4 @@
-/*
-Block invariants and their arrivals.
-
-A call cycle is lowered as a loop: one head block per machine of the cycle,
-whose parameters are that machine's formals, and a jump to the head for each
-call (`prepared-typed-trees-to-lowered-program`, `lower`). The machine's `requires`, stated
-over the head's parameters, is the head's invariant, one row of the module's
-`scalar_block_invariants`, and it is the only thing known about those
-parameters inside the loop.
-
-`wiki/spec/terminal-psi/control_flow.md`: "Every arrival proves the predicate
-under simultaneous destination-parameter to actual-argument substitution,
-before destination hypotheses become available." and "At a cyclic scheduling
-cut, only checked invariant predicates enter as induction hypotheses; prefix
-facts are discarded." Knowledge on this route names values, and a head
-parameter is a value of its own on every arrival, so nothing known about an
-argument is known about the parameter: the predicate's row is all there is.
-
-The predicate is the producer's, never inferred here. This module admits a
-row (its scope, and that no edge into the head escapes it); the row then
-becomes the head's `BlockInvariant` knowledge, the same row an inferred join
-predicate is (`joins`), and `joins::arrival_goal` states each arrival's goal
-from it. The one prover decides that goal like any other, and a declared
-predicate is never weakened when an arrival fails it.
-*/
+// Admits producer-supplied scalar block invariants and checks that every incoming edge carries a matching arrival obligation.
 
 use semantic_vocabulary::{BlockId, MachineId};
 use terminal_check_tables::edges::Destination;
@@ -40,15 +16,12 @@ pub(crate) fn block(lowered: &TerminalMachine, id: BlockId) -> Option<&terminal_
         .filter(|block| block.id == id)
 }
 
-/// Admits one invariant row before its predicate is known anywhere.
-///
-/// Its predicate may name only the machine's formals and the head's own
-/// parameters (control_flow.md: "Predicate scope contains immutable scalar
-/// machine formals, destination scalar parameters"), and every edge into the
-/// head must be one of its arrivals with an `ArrivalInvariant` obligation
-/// (control_flow.md: "Missing or duplicate arrivals, wrong scope or carriers,
-/// and stale edge coordinates reject."). A row that fails either would make
-/// the predicate a hypothesis nobody proved, so the machine is refused.
+// Admits one producer-supplied invariant row before its predicate is exposed
+// as a BlockInvariant hypothesis. We never infer or weaken declared invariants:
+// the predicate may name only machine formals and the head block's own
+// parameters, and every incoming edge must appear exactly once with a matching
+// ArrivalInvariant obligation, otherwise an unproved hypothesis would enter
+// the loop (wiki/spec/terminal-psi/control_flow.md).
 pub(crate) fn admit(
     machine: MachineId,
     lowered: &TerminalMachine,

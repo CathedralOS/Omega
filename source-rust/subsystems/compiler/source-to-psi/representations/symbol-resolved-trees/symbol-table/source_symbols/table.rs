@@ -1,7 +1,30 @@
-/*
-    Start here. The symbol table: the hierarchy arena scoped lookup walks,
-    its builder, appender and extension.
-*/
+// Scoped declaration hierarchy (`SymbolTable`), its builder, append-only
+// extensions, and derived lookup indices.
+//
+// `SymbolTable` stores symbols and their names in bounded-page copy-on-write
+// `SymbolRows` arenas so snapshots and extensions share unchanged pages. A
+// parent's initial children occupy a single contiguous `HandleSpan<Symbol>`;
+// later additions (body locals, synthesized states, extension roots) attach
+// through `SupplementalChildren` linked batches so existing handles and child
+// ranges never relocate.
+//
+// To avoid O(N) root/module scans on every name lookup, the table eagerly
+// maintains five derived indices behind `Arc` (`root_names`, `module_children`,
+// `binding_source_index`, `module_path_index`, `module_scope_index`). When
+// `SymbolTableExtension` appends root children without changing existing
+// namespaces, those indices wrap the base table in a depth-1 overlay so forks
+// keep sharing the base maps. Equality and `Record` wire encoding cover only
+// the logical tables; `Record::read` rebuilds all derived indices on decode.
+//
+// Scope boundary: owns symbol storage, lexical/module/import name resolution,
+// and source-activation visibility. It does not perform type checking or
+// signature-based overload selection (it returns candidate rosters for typed
+// callers), and it never mutates syntax trees.
+//
+// Provenance: implementation is split by responsibility across `builtins.rs`,
+// `child_batches.rs`, `indices.rs`, `lookup.rs`, `modules.rs`, `mutation.rs`,
+// and `source_queries.rs`. Unit tests live in `table/tests.rs` and
+// `source_symbols/tests/`.
 
 use std::sync::Arc;
 
@@ -46,6 +69,7 @@ use child_batches::{SupplementalChildHandles, SupplementalChildren};
 
 #[derive(Clone)]
 pub struct SymbolTable {
+    // --- Logical symbol hierarchy and source custody (serialized & compared) ---
     symbols: SymbolHierarchy,
     names: SymbolRows<SymbolName>,
     sources: Option<Arc<SourceMap>>,
@@ -53,26 +77,21 @@ pub struct SymbolTable {
     root: SymbolHandle,
     supplemental_children: SupplementalChildren,
     module_symbols: SymbolRows<SymbolHandle>,
-    /*
-        Dense `SourceId`-indexed map from a source to its declared module:
-        a linear scan per lookup would cost `O(#sources)` on every
-        module-qualified name walk.
-    */
+    // Dense `SourceId`-indexed map from a source to its declared module, avoiding
+    // an O(#sources) scan on every module-qualified name walk.
     source_module_index: Arc<Vec<SymbolHandle>>,
-    /*
-        Declaration membership at the last activation frontier. Later allocations
-        belong to the new cohort. Selecting a source again does not resurrect
-        an older declaration that already left its predecessor's view.
-    */
+    // Declaration membership snapshot at the last activation frontier. Later
+    // allocations belong to the new cohort, so reselecting a source never
+    // resurrects an older declaration that already left its predecessor's view.
     inherited_symbols: Arc<Vec<bool>>,
+
+    // --- Derived lookup indices (omitted from wire encoding and `PartialEq`) ---
     root_names: Arc<RootNameRows>,
     module_children: Arc<ModuleChildRoster>,
     binding_source_index: Arc<BindingSourceIndex>,
     module_path_index: Arc<ModulePathIndex>,
     module_scope_index: Arc<ModuleScopeIndex>,
-    // Derived state only. Extensions may share the root and module indexes
-    // until a root, source spelling or namespace assignment changes.
-    namespace_indexes_current: bool,
+    namespace_indexes_current: bool, // False forces a full index rebuild on `SymbolTableExtension::finish`.
 }
 
 impl Default for SymbolTable {
@@ -255,13 +274,10 @@ pub struct SymbolTableBuilder {
     root: SymbolHandle,
 }
 
-/*
-    One compiler-owned top-level vocabulary binding for an exact source.
-
-    The authored spelling remains unchanged. Only references originating in
-    `reference_source` select the same-spelled declaration authored in
-    `declaration_source`; every other source retains ordinary lookup.
-*/
+// One compiler-owned top-level vocabulary binding for an exact source.
+// The authored spelling remains unchanged; only references originating in
+// `reference_source` select the same-spelled declaration authored in
+// `declaration_source`, while every other source retains ordinary lookup.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, record_storage::Record)]
 pub struct SourceScopedTopLevelBinding {
     reference_source: SourceId,
@@ -692,10 +708,8 @@ impl Iterator for SymbolChildHandles<'_> {
         )
     }
 
-    /*
-        Skip whole parts by length: builtin lookups index the root's children
-        by ordinal, and stepping through them one at a time was measurable.
-    */
+    // Skip whole slices by length: builtin lookups index the root's children by
+    // ordinal, and stepping through them one at a time was measurable.
     fn nth(&mut self, mut n: usize) -> Option<Self::Item> {
         if let Some(contiguous) = self.contiguous.as_mut() {
             let length = contiguous.len();
@@ -728,8 +742,8 @@ impl Iterator for SymbolChildHandles<'_> {
 
 pub struct SymbolTableExtension {
     table: SymbolTable,
-    appended_roots: Vec<HandleSpan<Symbol>>,
-    bindings_or_sources_changed: bool,
+    appended_roots: Vec<HandleSpan<Symbol>>, // Batches queued for incremental overlay update on `finish`.
+    bindings_or_sources_changed: bool, // Forces `rebuild_binding_source_index` when indices stay current.
 }
 
 impl SymbolTableExtension {

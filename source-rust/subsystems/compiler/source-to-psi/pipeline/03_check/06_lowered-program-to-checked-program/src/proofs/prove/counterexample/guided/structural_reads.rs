@@ -1,4 +1,4 @@
-//! Structural read path resolution and read-aware clause bindings.
+// Structural read path resolution and read-aware clause bindings for guided model evaluation.
 
 use super::*;
 
@@ -127,7 +127,7 @@ fn proposition_has_structural_read_bounded(prop: &Proposition, depth: u8) -> boo
 pub(super) struct ReadAwareBindings<'a, F> {
     pub(super) values: &'a F,
     pub(super) reads: &'a [(StructuralReadKey, ScalarTerm)],
-    pub(super) default_read_upper: Option<bool>,
+    pub(super) default_read_upper: Option<bool>, // Extremal fallback (`Some(true)` = max, `Some(false)` = min) for unbound reads.
 }
 
 impl<F> terminal_semantics::substitution::clauses::ClauseBindings for ReadAwareBindings<'_, F>

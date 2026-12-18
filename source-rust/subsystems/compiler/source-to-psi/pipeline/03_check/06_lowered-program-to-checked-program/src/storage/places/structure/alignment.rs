@@ -1,4 +1,4 @@
-//! Name an alignment observation by the storage whose address it measures.
+// Translates `align_of` observations, `fxsave` buffer alignment goals, and call-site reborrowed alignments into stable `ScalarTerm`s.
 
 use super::super::*;
 use semantic_vocabulary::{
@@ -91,6 +91,8 @@ impl<'a> Storage<'a> {
         if let Some(term) = self.alignment_term(tables, &actual, &[], scalar_u64)? {
             return Ok(Proposition::LessOrEqual(min_term, term));
         }
+        // Fail closed to 1-byte alignment when no static layout, known bound, or
+        // stable observation can prove the 16-byte `fxsave`/`fxrstor` requirement.
         let fallback_alignment =
             ScalarTerm::integer(u64_ty, semantic_vocabulary::IntegerValue::Unsigned(1))
                 .expect("1 fits in u64");

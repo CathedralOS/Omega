@@ -1,5 +1,5 @@
-//! Lexical, top-level, file-import, and source-visibility symbol lookup on
-//! `SymbolTable`.
+// Lexical, top-level, file-import, and source-visibility lookup methods on
+// `SymbolTable`, plus eager index construction and incremental overlay updates.
 
 use super::*;
 use semantic_vocabulary::{RequirementName, SourceLocator};

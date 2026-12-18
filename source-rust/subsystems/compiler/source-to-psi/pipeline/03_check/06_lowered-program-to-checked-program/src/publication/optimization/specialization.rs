@@ -1,6 +1,4 @@
-//! Specialize integer comparisons whose truth is fixed for a whole state or
-//! representation. The only change is to the comparison's defining operation.
-//! Leave calls, edges, scalar identities and any operand evaluation in place.
+// Specializes integer comparisons whose truth is fixed across a state's incoming literal ranges or an integer carrier's representation bounds.
 use super::{block_index, protected_values};
 use arena::{IdSet, IdTable};
 use semantic_vocabulary::{BlockId, IntegerType, IntegerValue, ScalarQualificationSetId, ValueId};
@@ -16,9 +14,9 @@ pub(super) enum Mode {
 
 #[derive(Clone, Copy)]
 struct Bounds {
-    carrier: IntegerType,
-    minimum: IntegerValue,
-    maximum: IntegerValue,
+    carrier: IntegerType, // Source integer type whose sign/width governs `minimum` and `maximum`.
+    minimum: IntegerValue, // Inclusive lower bound in `carrier`.
+    maximum: IntegerValue, // Inclusive upper bound in `carrier`.
 }
 
 fn integer(value: &ValueDeclaration) -> Option<IntegerType> {
@@ -202,6 +200,8 @@ pub(super) fn apply(
             let Some(result) = operation.result.scalar_ref() else {
                 continue;
             };
+            // Skip literal-vs-literal comparisons (already SCCP's job) and any
+            // comparison pinned by proof tables, qualifications, or call/suspension hooks.
             if (literals.contains(left) && literals.contains(right))
                 || result.qualifications != ScalarQualificationSetId::ZERO
                 || protected.contains(result.id)

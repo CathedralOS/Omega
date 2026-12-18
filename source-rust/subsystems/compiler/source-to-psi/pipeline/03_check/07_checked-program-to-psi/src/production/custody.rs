@@ -1,5 +1,4 @@
-//! Source-issued Build operations travel with the checked code.
-//! Portable publication seals the declaration owners and evidence into the artifact.
+// Owns `ProducedTerminalProgram` and `Section6InterfaceBundle`, sealing portable publications and emitting modular `.psi` artifacts for the `production` module.
 
 use crate::{TerminalBuildBindings, TerminalBuildFilesystem, TerminalBuildRequests};
 use psi_authorization::selection_questions::ProductSchemaCustody;
@@ -10,8 +9,8 @@ use terminal_codec::{CanonicalTerminalArtifact, CanonicalTerminalArtifactError};
 #[must_use = "Terminal production retains the published code and its Build companions"]
 pub struct ProducedTerminalProgram {
     pub(crate) program: terminal_codec::TerminalProgramProduct,
-    pub(crate) evidence: Option<Arc<terminal_codec::EvidenceSeals>>,
-    pub(crate) semantic_facts: Option<Arc<checked_program::CheckedSemanticFacts>>,
+    pub(crate) evidence: Option<Arc<terminal_codec::EvidenceSeals>>, // Present for checked publications; sealed into `PSIOEVD\0`.
+    pub(crate) semantic_facts: Option<Arc<checked_program::CheckedSemanticFacts>>, // Populated only when opt-in Stage 06->07 accounting is enabled.
     pub(crate) build_bindings: TerminalBuildBindings,
     pub(crate) build_requests: TerminalBuildRequests,
     pub(crate) build_filesystem: TerminalBuildFilesystem,
@@ -22,7 +21,7 @@ pub struct ProducedTerminalProgram {
     )>,
     pub(crate) exported_data: Vec<psi_publication_records::ExportedDataObject>,
     pub(crate) exported_machines: Vec<psi_publication_records::ExportedMachine>,
-    pub(crate) source_selections: Option<Arc<crate::TerminalSourceSelections>>,
+    pub(crate) source_selections: Option<Arc<crate::TerminalSourceSelections>>, // Authenticated against `program`'s custody identity before sealing entry metadata.
 }
 
 impl ProducedTerminalProgram {
@@ -137,6 +136,8 @@ impl ProducedTerminalProgram {
     > {
         let summary = self.derive_interface_summary()?;
         let summary_bytes = terminal_codec::encode_interface_summary(&summary)?;
+        // Reuse already-encoded `PSITERM\0` bytes on portable artifacts so we
+        // don't re-serialize the whole module just to prepend the summary.
         let modular_bytes = match self.program.portable() {
             Ok(artifact) => terminal_codec::pack_modular_psi_bytes(
                 Some(&summary_bytes),
@@ -162,6 +163,8 @@ impl ProducedTerminalProgram {
         &self,
     ) -> Result<(Vec<u8>, Section6InterfaceBundle), terminal_codec::InterfaceSummaryError> {
         let bundle = self.emit_section6_interface_bundle()?;
+        // Reuse already-encoded `PSITERM\0` bytes on portable artifacts so we
+        // don't re-serialize the whole module just to prepend the summary.
         let modular_bytes = match self.program.portable() {
             Ok(artifact) => terminal_codec::pack_modular_psi_bytes(
                 Some(&bundle.section6_bytes),
@@ -181,8 +184,8 @@ impl ProducedTerminalProgram {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section6InterfaceBundle {
     pub summary: terminal_codec::InterfaceSummarySection,
-    pub section6_bytes: Vec<u8>,
-    pub aligned_summaries: terminal_codec::AlignedMachineSummaryBuffer,
+    pub section6_bytes: Vec<u8>, // Canonical `PSISUM\0\0` encoding of `summary`.
+    pub aligned_summaries: terminal_codec::AlignedMachineSummaryBuffer, // 64-byte-aligned `PSIALN\0\0` table for zero-copy upstream reads.
 }
 
 impl Section6InterfaceBundle {

@@ -1,6 +1,4 @@
-//! The exact typed owner and the first accepted closure of its whole
-//! compilation. Source is retained before judgement; another source cannot
-//! be attached to an artifact after the route has decided it.
+// Prepares and publishes Stage 06 `CheckedProgram` values, extracts Build companions, and exposes `AcceptedTerminalSummary` for the `production` module.
 
 use checked_program::CheckedProgram;
 use diagnostics::Diagnostic;
@@ -54,6 +52,8 @@ fn map_build_binding_operation(
         Selection::SelectProviderOption => Action::SelectProviderOption,
         Selection::Exclude => Action::Exclude,
         Selection::DescribeParameter | Selection::DescribeField | Selection::DescribeCase => {
+            // Description queries are diverted into `companions.queries` during
+            // extraction and never enter the Build binding call list.
             return None;
         }
     })
@@ -453,10 +453,10 @@ fn extract_build_companions(
 pub struct PreparedTerminalPublication {
     kind: terminal_codec::TerminalPublication,
     module: checked_program::CheckedPublicationModule,
-    build_requests: Vec<crate::TerminalBuildRequestCall>,
+    build_requests: Vec<crate::TerminalBuildRequestCall>, // Module emission order; preserved for suspension-graph review.
     companions: ExtractedBuildCompanions,
     selections: Option<semantic_vocabulary::source_selections::SelectionQuestions>,
-    provenance: psi_publication_records::TerminalMachineProvenance,
+    provenance: psi_publication_records::TerminalMachineProvenance, // Machine names carry no `SourceId` spans so portable bytes stay load-order independent.
     calling_locations: Vec<(
         terminal_psi::TerminalIdentityIndex,
         psi_publication_records::CallingRelationshipLocation,
@@ -671,6 +671,9 @@ impl PreparedTerminalPublication {
                 source.logical_filename().map_err(|_| refused())?
             );
             let callable_identity = format!("{declaration_path}@{}", author.span.start);
+            // Hash the file's content digest, occurrence byte range, and
+            // package-relative callable identity instead of `SourceId`, which
+            // is an invocation-local capture number.
             let digest = files.content_digest(author.source_id).ok_or_else(refused)?;
             let mut bytes = Vec::from(b"omega-native-binding-occurrence-v1");
             bytes.extend_from_slice(&digest);
@@ -1145,6 +1148,8 @@ pub fn unsafe_services_from_identities(
     else {
         return Ok(Default::default());
     };
+    // `ServiceId` is 1-based; verify strict ascending order so `slots[raw - 1]`
+    // writes each slot at most once and never silently overwrites a duplicate.
     let mut slots = vec![None; max_id as usize];
     let mut previous = 0u64;
     for row in &module.interfaces.services {

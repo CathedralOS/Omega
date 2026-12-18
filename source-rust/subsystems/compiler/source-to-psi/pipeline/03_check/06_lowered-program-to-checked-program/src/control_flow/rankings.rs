@@ -1,5 +1,4 @@
-//! A loop that promises to finish must decrease on every cycle. Check the actual
-//! graph, the measure passed to each successor, and each required comparison.
+// Validates natural-ranking termination cycles, normalizes rank observations, forms lexicographic comparison goals, and settles preserving edges.
 
 use crate::control_flow::csr_scc::CsrGraph;
 use crate::storage::places::InlineBitset;
@@ -93,8 +92,8 @@ struct Binding {
 /// borrow the checked rows instead of hashing and searching the graph again.
 pub(crate) struct Bindings {
     machine: MachineId,
-    rows: Vec<(ObligationId, Binding)>,
-    contains_preserving_cycle: InlineBitset,
+    rows: Vec<(ObligationId, Binding)>, // Sorted by ObligationId (IdTable iteration order) for binary search.
+    contains_preserving_cycle: InlineBitset, // Set for each cycle_index whose Preserving-only subgraph still has a cycle.
 }
 
 impl Bindings {
@@ -147,8 +146,8 @@ struct DescriptorInterval {
 
 pub(crate) struct Plan {
     bindings: std::sync::Arc<Bindings>,
-    descriptors: Vec<DescriptorInterval>,
-    pure_callees: Vec<MachineId>,
+    descriptors: Vec<DescriptorInterval>, // Storage intervals that must stay unmodified between observation and use.
+    pure_callees: Vec<MachineId>, // Deduplicated callees invoked inside rank expressions; checked pure/terminating at admit time.
 }
 
 impl Plan {

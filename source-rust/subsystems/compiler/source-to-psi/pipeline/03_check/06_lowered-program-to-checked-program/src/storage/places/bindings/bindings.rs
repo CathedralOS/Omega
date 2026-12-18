@@ -1,5 +1,20 @@
-//! Bind storage place observations into entry, call, join, return, and
-//! domain-obligation views over a checked machine.
+// Entry point for `storage::places::bindings`. We adapt storage place
+// observations into the `crate::Bindings` views that substitute contract,
+// theorem, join, return, and data-domain clauses over a checked machine:
+//   - `AtEntry` (`entry.rs`) binds a machine's own entry `requires` clauses.
+//   - `AtCall` and `TheoremSubjects` (`call.rs`) bind callee `requires` and
+//     logical theorem applications at a call or edge.
+//   - `AtJoin` (`join.rs`) binds block-arrival invariants and join entry reads.
+//   - `Returned` (`returned.rs`) binds postconditions over returned storage and
+//     borrowed inputs at completion.
+//   - `Held`, `Named`, and `Observed` (`held.rs`) bind data-type `requires`
+//     clauses at construction, mutation, and scalar reads.
+//
+// Scope boundary: this module resolves clause subjects onto SSA values, entry
+// snapshots, or symbolic storage reads at a single program point and checks
+// preservation (`untouched`, `entry_borrow_is_current`, `unmodified_since`). It
+// does not build the write log, run proof search, or check loan conflicts; those
+// live in `reads`, `discharge`, and `loans`.
 
 use super::*;
 

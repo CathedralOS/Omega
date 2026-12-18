@@ -1,7 +1,4 @@
-/*
-    Fixtures shared by the symbol-table tests: entry, console and running
-    inventory symbol tables built from sourced declarations.
-*/
+// Shared fixtures and test module wiring for the `source_symbols` unit test suite.
 
 mod generated_extension;
 mod hierarchy;

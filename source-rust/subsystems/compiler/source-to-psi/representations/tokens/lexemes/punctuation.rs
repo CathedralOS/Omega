@@ -1,10 +1,12 @@
-//! Punctuation spellings stay ordered before their prefixes for longest-match scanning.
+// Punctuation vocabulary generating `PunctuationKind`, first-byte longest-match prefix
+// scanning, and diagnostic spellings from one table.
 
-// First-byte dispatch, the enum variants, and diagnostic spellings come from one table.
 // Policy operators (`+%`, `+|`, `+!`, etc.) are single tokens. Right shift has no token
 // of its own: the lexer emits two `>`, and the parser joins two that touch and reads any
 // suffix touching the second so nested static argument lists close one `>` at a time
 // (wiki/spec/language/expressions.md).
+// @Volatile: keep the variant list in sync with `PUNCTS`, `encode_punctuation_offset`,
+// and the `INT_BASE` / `FLOAT_BASE` offsets in `compact.rs`.
 macro_rules! define_punctuation {
     ($($first:literal => [$(($spelling:literal, $kind:ident)),* $(,)?]),* $(,)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]

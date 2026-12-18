@@ -2,6 +2,22 @@
 //! including their exact source declarations and the arguments fixed by each choice.
 #![forbid(unsafe_code)]
 
+// We capture Build's provider selections, operator family rosters, native
+// binding declarations, and closed static argument graphs using inert
+// `RetainedDeclaration` anchors so dependency packages can hand them across
+// compilation boundaries without carrying live symbol handles.
+//
+// `RetainedOperatorFamily::new` enforces that every coordinate roster is
+// non-empty, strictly ascending by `requirement_identity`, and restricted to
+// callable symbol kinds (`Machine`, `Operator`, `State`).
+// `RetainedProductApplication::declaration_spans` walks both spelled path names
+// and closed operands so declarations referenced without a written path still
+// surface their source spans.
+
+// Scope boundary: this crate stores inert retained declarations and operand
+// graphs for re-admission; it does not resolve symbols, validate type
+// signatures, or authorize semantic acceptance.
+
 use semantic_vocabulary::source_selections::{CompositionMode, ProductTarget};
 use source_admission::RetainedDeclaration;
 use source_declarations::declaration_selection::{
@@ -52,7 +68,7 @@ pub struct RetainedOperatorCoordinate {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetainedOperatorFamily {
     pub canonical_path: String,
-    coordinates: Vec<RetainedOperatorCoordinate>,
+    coordinates: Vec<RetainedOperatorCoordinate>, // Non-empty, strictly ascending by requirement_identity, callable kinds only.
 }
 
 impl RetainedOperatorFamily {

@@ -1,4 +1,4 @@
-//! Seal target provider demand against the accepted Stage 07 summary's published artifact.
+// Seals closed target provider demand against the accepted Stage 07 summary's published artifact for the `provider_supply` module.
 
 use super::{PublishedTargetProviders, SourceProviderDemand};
 use crate::AcceptedTerminalSummary;
@@ -23,6 +23,8 @@ impl AcceptedTerminalSummary {
                     .with_refusal_kind(PublicationRefusalKind::ForeignProviderDemand),
                 ]
             })?;
+        // Refuse to seal demand onto an artifact whose canonical `PSITERM\0`
+        // identity differs from this summary's checked module.
         if artifact.view().identity() != expected_identity {
             return Err(vec![
                 Diagnostic::error(

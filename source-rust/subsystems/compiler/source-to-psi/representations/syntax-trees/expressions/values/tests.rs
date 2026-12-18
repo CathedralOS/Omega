@@ -1,3 +1,5 @@
+// Unit tests for `ExpressionTable` copy isolation, match/struct/call preservation, and shared-page updates.
+
 use crate::expression::ExpressionNode;
 
 #[test]

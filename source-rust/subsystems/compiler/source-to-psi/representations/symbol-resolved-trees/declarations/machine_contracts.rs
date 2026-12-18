@@ -1,5 +1,8 @@
 //! Source supply, ranking and termination contracts carried by resolved declarations.
 
+// Support module for `source_declarations`: machine supply modes, termination
+// guarantees, and ranking witness records carried by resolved declarations.
+
 use semantic_vocabulary::RankingViewId;
 use semantic_vocabulary::{ExternalBindingId, ExternalBindingMechanism, SemanticDomainId};
 

@@ -1,3 +1,29 @@
+// Stage 07 (checked-program-to-psi) turns Stage 06's `CheckedProgram` into a
+// published `ProducedTerminalProgram` — either a portable `PSITERM\0` artifact
+// or an invocation-local executable program — and seals its Build companions,
+// Section 6 interface summaries, and target provider supply to the exact
+// custody identity of that program.
+//
+// The crate is organized around four private submodules:
+// - `production`: extracts Build companions from `Elaboration`, prepares and
+//   publishes `CheckedProgram`, authenticates generated invocation sites, and
+//   packages `ProducedTerminalProgram` and `Section6InterfaceBundle`.
+// - `build`: defines the Build companion record shapes (`TerminalBuildBindings`,
+//   requests, queries, filesystem calls), publishes lowered declaration
+//   operands, checks the host `BuildPlan` receiver, and recovers owned value
+//   shapes for native locators.
+// - `provider_supply`: walks the call graph to resolve reachable boundary
+//   requirements under `Build > NativeBinding > TargetDefault` precedence and
+//   seals target provider demand to the published artifact.
+// - `source`: attaches authenticated `TerminalSourceSelections` and issues
+//   per-declaration entry and calling-policy custody metadata.
+
+// Scope boundary: Stage 07 never manufactures checking authority and never
+// re-exports earlier representation crates (`provider-choice-inputs`,
+// `lowered-source-publication`, `prepared-source`, `published-source-invocation`).
+// Callers import those directly from their owning crates, as enforced by the
+// compile-fail doc-tests below, and Stage 07's internal modules stay private.
+
 //! Terminal production retains the new checker's actual accepted closure, its
 //! frozen typed owner and the exact artifact/evidence pair.
 //! [`AcceptedTerminalSource`] is the production entrance; invocation identity

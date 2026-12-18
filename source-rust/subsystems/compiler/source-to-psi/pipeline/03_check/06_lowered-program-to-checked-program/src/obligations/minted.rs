@@ -1,50 +1,38 @@
-/*
-The discharge decides the rows it is given, so a proof evidence for every row
-says nothing about a row that is missing, names the wrong subject or sits at
-the wrong point. This module closes that: before anything is decided it
-recomputes, from the lowered form alone, what each machine owes and where,
-and refuses tables that differ. The lowered form already carries every
-identity needed, so nothing is taken from elaboration's word:
-
-- An operation Terminal semantics gives a safety goal names its obligation
-  (`ProofBearingScalarLeafSemantics::obligation`).
-- A call names one obligation per `requires` clause of its callee
-  (`requirement_obligations`), and the callee's contract says how many there
-  are.
-- An `ensures` clause names its published identity (`ContractClause`), and
-  every normal return owes one guarantee per clause
-  (control_flow.md: "All normal returns, including returns after a cycle,
-  must establish the published guarantees.").
-- A crashing terminator owes coverage for its cause, and a no-normal call or
-  a call that may return and crash owes it per cause among its
-  continuations (calls_and_outcomes.md, "Crash"). An edge that passes scalar
-  or structural arguments owes its destination's predicate (control_flow.md: "one
-  obligation for every actual incoming edge").
-
-Each of those rows must have exactly the kind the lowered form owes and be
-created at the point of what owes it: before the operation, or on the return
-edge. The point decides which knowledge reaches the proof
-(fact_validity.md: "A premise must dominate its use and remain valid on every
-path to it."), so a row moved past a guard or past its own call would be
-proved from facts that do not hold where the obligation sits. A row of these
-kinds that nothing in the lowered form owes is refused too: it could only
-stand in for one that is owed.
-
-Two tables feed the proofs beside the obligation rows, and are checked the
-same way. The invocation table says which callee and which actuals a call
-requirement or a callee guarantee is stated over; the edge table says where
-each edge goes, which is what dominance is computed from. Both are restated
-by the lowered form's own call operations and terminators.
-
-`DataDomain` rows are counted by `Storage::owed_are_minted`, which needs the
-place walk to know which clauses a write owes; their point is checked here.
-The clauses they are goals of are the `requires` of the module's own type
-declarations (`StructuralTypeDeclaration::requires`).
-
-A disagreement is a defect of the route, not of the program, so it is a
-`ForeignIdentity` refusal: `judge` returns it as `Err` and nothing is
-accepted on it.
-*/
+// Recomputes from the lowered Terminal Psi form alone every obligation,
+// invocation, and edge row each machine owes and verifies that `MachineTables`
+// matches them one-to-one at the exact program point that owes each row.
+//
+// Discharge only decides the rows it is given, so proof evidence for every row
+// says nothing about a row that is missing, names the wrong subject, or sits at
+// the wrong point. Because the lowered form already carries every identity
+// needed, we take nothing on elaboration's word:
+//
+// - An operation that Terminal semantics gives a safety goal names its
+//   obligation (`ProofBearingScalarLeafSemantics::obligation`).
+// - A call names one obligation per `requires` clause of its callee
+//   (`requirement_obligations`), and the callee's contract says how many there
+//   are.
+// - An `ensures` clause names its published identity (`ContractClause`), and
+//   every normal return owes one guarantee per clause (control_flow.md: "All
+//   normal returns, including returns after a cycle, must establish the
+//   published guarantees.").
+// - A crashing terminator owes coverage for its cause, and a no-normal call or
+//   a call that may return and crash owes it per cause among its continuations
+//   (calls_and_outcomes.md, "Crash"). An edge that passes scalar or structural
+//   arguments owes its destination's predicate (control_flow.md: "one
+//   obligation for every actual incoming edge").
+//
+// Each row must have the exact kind owed and sit at the point of what owes it
+// (before the operation, or on the return edge). That point decides which
+// knowledge dominates the proof (fact_validity.md), so a row moved past a guard
+// or past its own call would be proved from facts that do not hold there. Extra
+// unowned rows of these kinds are refused too: they could stand in for owed
+// rows or inject unproven callee guarantees.
+//
+// `DataDomain` rows are counted by `Storage::owed_are_minted` (which needs the
+// place walk to know which clauses a write owes); their point is checked here.
+// Any disagreement is a route defect, not a program error, so we refuse with
+// `ForeignIdentity`.
 
 use arena::{IdTable, NumericId};
 use semantic_vocabulary::{
@@ -85,8 +73,8 @@ const EMPTY_OVERFLOW_VISITED_SLOT: u32 = u32::MAX;
 #[derive(Default)]
 struct OverflowVisitedIds {
     entries: Vec<StructuralTypeId>,
-    slots: Option<Box<[u32]>>,
-    dirty_slots: Vec<usize>,
+    slots: Option<Box<[u32]>>, // Open-addressed table allocated once entries exceed `OVERFLOW_VISITED_INLINE_THRESHOLD`.
+    dirty_slots: Vec<usize>, // Indices written in `slots` so `clear()` resets only touched entries instead of scanning the table.
 }
 
 impl OverflowVisitedIds {
@@ -193,8 +181,8 @@ struct ParameterExtentClassifier<'a> {
     module: &'a terminal_psi::TerminalModule,
     /// `0` = unchecked, `1` = no parameter extent, `2` = parameter extent or unknown non-opaque referent.
     outcomes: Vec<u8>,
-    visited_stamp: Vec<u32>,
-    stamp: u32,
+    visited_stamp: Vec<u32>, // Generation stamp per dense type slot; matches `stamp` when visited in the active query.
+    stamp: u32, // Monotonic query counter; wraps only at `u32::MAX`, avoiding O(types) zeroing per call.
     pending: Vec<StructuralTypeId>,
     overflow_visited: OverflowVisitedIds,
 }

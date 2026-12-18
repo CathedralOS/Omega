@@ -1,5 +1,5 @@
-//! Builtin function/type/integer-family queries and display paths on
-//! `SymbolTable`.
+// Builtin function, builtin type, integer-family, and display-path queries on
+// `SymbolTable`.
 
 use super::*;
 
@@ -246,12 +246,10 @@ impl SymbolTable {
             .find(|symbol| self.integer_family(*symbol) == Some(sign))
     }
 
-    /*
-        Ordinal of `symbol` among the `count` compiler-installed root slots
-        starting at root child `first`. The builder installs those slots as
-        the root's first contiguous children, so an ordinal is an arena
-        distance from the first child, confirmed by `nth` rather than a scan.
-    */
+    // Ordinal of `symbol` among the `count` compiler-installed root slots
+    // starting at root child `first`. The builder installs those slots as the
+    // root's first contiguous children, so an ordinal is an arena distance
+    // from the first child, confirmed by `nth` rather than a linear scan.
     fn root_slot_ordinal(&self, symbol: SymbolHandle, first: usize, count: usize) -> Option<usize> {
         let start = self.child_handles(self.root)?.next()?;
         let ordinal = symbol.arena_index().checked_sub(start.arena_index())? as usize;

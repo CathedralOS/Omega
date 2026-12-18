@@ -1,3 +1,7 @@
+// Recomputes formed loans from the lowered machine, authenticates immediate
+// parent ancestry and ancestor lifetime retention, and validates reference
+// returns and caller-storage retention.
+
 use super::site_effects::*;
 use super::*;
 use semantic_vocabulary::InvocationSite;

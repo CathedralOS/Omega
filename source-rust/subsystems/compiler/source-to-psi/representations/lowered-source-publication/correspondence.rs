@@ -1,4 +1,7 @@
-//! Source correspondence retained by the driver, outside Terminal judgments.
+// Support module for `lowered-source-publication`: defines the per-form source
+// correspondence tables (`SourceCorrespondence`, `SourceFormCorrespondence`)
+// retained by the driver outside Terminal judgments for Stage 07 publication
+// and package review.
 
 use arena::IdTable;
 use numerics::arithmetic::ArithmeticDomain;
@@ -13,7 +16,7 @@ pub struct SourceCorrespondence {
     pub used_mutable_stubs: bool,
     /// Callers requested as independent interfaces when lowering this compilation.
     pub entries: Vec<symbols::SymbolHandle>,
-    pub forms: Vec<Option<SourceFormCorrespondence>>,
+    pub forms: Vec<Option<SourceFormCorrespondence>>, // Aligned 1:1 with `TerminalCompilation` forms; `None` means reading failed.
 }
 
 #[derive(Debug, Clone, Default)]

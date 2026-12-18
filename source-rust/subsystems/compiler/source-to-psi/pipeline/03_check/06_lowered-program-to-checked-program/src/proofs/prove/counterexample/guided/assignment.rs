@@ -1,4 +1,4 @@
-//! Concrete scalar and structural-read assignment for guided counterexample search.
+// Concrete scalar and structural-read model construction and arm-equality assignment for guided counterexample search.
 
 use super::*;
 

@@ -1,3 +1,5 @@
+// Integration tests for `StaticMachineArgument::selected_name` and `Identifier::from_path` span retention.
+
 use source_text::{SourceId, SourceSpan, Span};
 use std::sync::Arc;
 use syntax_trees::expression::{StaticMachineArgument, StaticSymbolApplication};

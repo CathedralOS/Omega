@@ -1,3 +1,6 @@
+// Syntax nodes for `domain` and domain-alias declarations, including access
+// policies and predicate presence.
+
 use crate::item::*;
 
 #[derive(
@@ -15,7 +18,7 @@ pub struct DomainDefinition {
     pub target_type: crate::types::TypeReferenceHandle,
     pub index_arguments: HandleSpan<crate::types::TypeReferenceHandle>,
     pub is_public: bool,
-    pub alias: Option<Box<DomainAliasDefinition>>,
+    pub alias: Option<Box<DomainAliasDefinition>>, // `Some` for a union/alias domain combining constituent domains; `None` for a direct domain.
     pub cleanup_selection: Option<Box<crate::expression::StaticMachineArgument>>,
     /// The policy named after `access`: its plan states who may
     /// introduce the domain and who may read or write what it governs.

@@ -1,3 +1,7 @@
+// Classifies kernel signature declarations (`Definitions`), derives constructor
+// disjointness (`absurd`) and injectivity, and normalizes terms while keeping
+// unapplied functions-by-cases folded.
+
 use super::*;
 
 /// How a constant of the signature takes part in normalization.

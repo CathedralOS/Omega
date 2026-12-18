@@ -1,3 +1,7 @@
+// Derives scalar read equations, sum membership/dispatch equations, type and
+// domain read premises, representation-view read equations, and proof-gated
+// boolean-view goals from reaching-walk results.
+
 use super::super::*;
 
 /// A dispatch observes the discriminator and the selected payload fields together.

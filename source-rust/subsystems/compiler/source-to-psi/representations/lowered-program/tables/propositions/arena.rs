@@ -1,17 +1,19 @@
-//! Node numbers and slice offsets belong to one machine. An interner compares
-//! the complete row after a hash match, including when two hashes collide.
+// Support module for `propositions`: provides the machine-local hash-consed
+// `Rows<T>`, deduplicated `Slices<T>`, parallel `SharedColumn<T>`, and the
+// stack-safe `postorder` traversal backing `MachinePropositions`. Every
+// hash match is verified with full equality so collisions never alias rows.
 use std::hash::{BuildHasher, Hash};
 
-const EMPTY_SLOT: u32 = u32::MAX;
+const EMPTY_SLOT: u32 = u32::MAX; // Sentinel for an empty bucket or end of a collision chain; limits arena to `u32::MAX` rows.
 const INITIAL_BUCKETS: usize = 16;
-const HASH_TABLE_THRESHOLD: usize = 8;
-pub(super) const INLINE_RECURSION_DEPTH: u8 = 32;
+const HASH_TABLE_THRESHOLD: usize = 8; // Below 8 rows we scan `hashes` linearly instead of allocating `buckets`/`previous`.
+pub(super) const INLINE_RECURSION_DEPTH: u8 = 32; // Max call-stack depth before falling back to heap-backed `postorder`.
 
 #[derive(Debug, Clone, Default)]
 struct Index {
-    buckets: Vec<u32>,
-    previous: Vec<u32>,
-    hashes: Vec<u64>,
+    buckets: Vec<u32>, // Empty below `HASH_TABLE_THRESHOLD`; power-of-two head indices into `hashes` once promoted.
+    previous: Vec<u32>, // Intrusive singly-linked collision chain per slot (`EMPTY_SLOT` terminates).
+    hashes: Vec<u64>, // Cached 64-bit hashes parallel to the arena's values; avoids re-hashing on rehash.
 }
 
 impl Index {
@@ -51,6 +53,7 @@ impl Index {
 
     fn ensure_capacity_for_insert(&mut self) {
         let next_len = self.hashes.len() + 1;
+        // Keep load factor <= 75% using integer multiplication to avoid division.
         if next_len * 4 <= self.buckets.len() * 3 {
             return;
         }

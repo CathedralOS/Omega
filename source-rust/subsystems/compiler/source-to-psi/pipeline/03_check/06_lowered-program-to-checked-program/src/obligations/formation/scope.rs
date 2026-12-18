@@ -1,5 +1,5 @@
-//! Symbolic observation scope (`Scope`), logical facts, and local requirement
-//! proving used to form declaration clauses.
+// Owns the symbolic `Scope`, logical observation table, and open-addressed
+// `ProvedGoals` cache used while forming declaration clauses.
 
 use std::borrow::Cow;
 
@@ -19,8 +19,8 @@ pub(super) struct Root {
     pub(super) place: PlaceId,
     pub(super) ty: StructuralTypeId,
     pub(super) access: StructuralAccess,
-    pub(super) result: bool,
-    pub(super) parameter_position: Option<u32>,
+    pub(super) result: bool, // True only for the return root, which stays hidden until `completion` is set.
+    pub(super) parameter_position: Option<u32>, // `Some` for signature parameters; `None` for results and data-domain subjects.
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -82,6 +82,10 @@ fn place_proved_goal_slot(slots: &mut [u32], hash: u64, entry_index: usize) {
     }
 }
 
+// Small-set-optimized cache of proved goals: scans `entries` linearly up to
+// `PROVED_GOALS_INLINE_THRESHOLD` (16), then builds a power-of-two open-addressed
+// `slots` table using backward-shift deletion and `swap_remove` slot relocation
+// so removals never leave tombstones.
 #[derive(Clone, Default)]
 pub(super) struct ProvedGoals {
     entries: Vec<(u64, Proposition)>,
@@ -260,10 +264,10 @@ pub(super) struct Scope<'a, 'activity> {
     pub(super) inputs: Vec<ValueDeclaration>,
     pub(super) result: Option<ValueDeclaration>,
     pub(super) roots: Vec<Root>,
-    pub(super) subject_root: Option<(PlaceId, usize)>,
-    pub(super) subject_prefix: Vec<Segment>,
-    pub(super) completion: bool,
-    pub(super) connective_premises: bool,
+    pub(super) subject_root: Option<(PlaceId, usize)>, // Temporary alias mapping a domain predicate's subject place to a contract root index.
+    pub(super) subject_prefix: Vec<Segment>, // Path prefix prepended while forming nested inline carrier defaults.
+    pub(super) completion: bool, // False during entry/requires formation; true unlocks the result and completion-phase versions.
+    pub(super) connective_premises: bool, // False for pure predicate definitions so conjuncts cannot assume earlier conjuncts.
     pub(super) facts: Facts,
     pub(super) activity: &'activity mut crate::ProofSearchActivity,
 }

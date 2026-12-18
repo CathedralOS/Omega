@@ -1,4 +1,4 @@
-//! Whole-compilation verdict orchestration across laws, forms, witnesses, and roots.
+// Orchestrates whole-compilation verdicts across callable arrivals, mathematical laws, generic forms, conformance witnesses, root closures, and Pass 2 post-optimization rechecking.
 
 use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::{Checked, Refusal, RefusalReason};
@@ -24,8 +24,8 @@ pub enum CompilationRefusal {
 /// belonging to conformance witnesses (0-based into `PreparedCompilation::witnesses`).
 pub(crate) struct CompilationJudgment {
     pub(crate) verdicts: Vec<Result<RouteVerdict, CompilationRefusal>>,
-    pub(crate) witness_start: usize,
-    pub(crate) witness_count: usize,
+    pub(crate) witness_start: usize, // 0-based offset into `verdicts` where conformance witness verdicts begin.
+    pub(crate) witness_count: usize, // Matches `PreparedCompilation::witnesses.len()` when witnesses were examined.
 }
 
 impl CompilationJudgment {
@@ -52,7 +52,7 @@ pub(crate) struct PassOneReuse {
     pub(crate) form_templates: Vec<symbols::SymbolHandle>,
     pub(crate) laws: Vec<crate::laws::LawJudgment>,
     pub(crate) signature: Option<Box<crate::laws::SignatureJudgment>>,
-    pub(crate) post_forms_exhausted_steps: usize,
+    pub(crate) post_forms_exhausted_steps: usize, // Seeded into Pass 2 activity so optimization rechecking inherits the post-form budget floor.
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

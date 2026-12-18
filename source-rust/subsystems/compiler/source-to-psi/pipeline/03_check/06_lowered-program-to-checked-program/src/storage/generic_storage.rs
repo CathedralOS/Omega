@@ -1,6 +1,4 @@
-//! A generic type's storage keeps the binder that declared it. Its bounds
-//! and unknown contents cannot be replaced with copy or cleanup permission,
-//! even if a producer changes the storage declaration.
+// Verifies that every `TypeParameter` structural type in an elaboration matches its declared source generic binder and carries no fabricated copy, cleanup, or domain permissions.
 
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::{Checked, Construct, RefusalReason};
@@ -63,6 +61,7 @@ pub(crate) fn declared(elaboration: &crate::Elaboration) -> Checked<()> {
         {
             return Err(fault("symbolic storage changed its exact source binder"));
         }
+        // Probe the dense 1-based slot first; fall back to binary search only if type IDs have gaps.
         let direct_slot = (source.storage.get() as usize).wrapping_sub(1);
         let row = types
             .get(direct_slot)

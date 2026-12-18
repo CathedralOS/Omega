@@ -1,4 +1,4 @@
-//! Whole-module affine ownership verification and per-machine worker planning.
+// Runs whole-module affine ownership and reference-end verification across worker threads while preserving machine-order refusal semantics.
 
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::program::Elaboration;
@@ -252,6 +252,9 @@ fn plan_affine_machines(
     }
     use std::sync::atomic::{AtomicUsize, Ordering};
     use worker_budget::prelude::*;
+    // Record the earliest machine index with a deciding refusal so later
+    // worker jobs can bail out early; reading results in machine order still
+    // stops at that earliest refusal before reaching any skipped (`None`) slot.
     let first_decided = AtomicUsize::new(usize::MAX);
     machines
         .par_iter()

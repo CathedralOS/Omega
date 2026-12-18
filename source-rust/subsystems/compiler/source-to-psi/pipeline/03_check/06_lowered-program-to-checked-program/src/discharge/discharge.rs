@@ -1,12 +1,35 @@
-//! Whole-module proof checking and result structures.
-//!
-//! `discharge` checks a lowered module's machines after affine checking:
-//! - [`preparation`] builds shared replays, control-flow graphs, and storage models.
-//! - [`machine`] checks each prepared machine and records body and contract facts.
-//! - [`substitution`] binds call arguments, result equations, and storage or entry goals.
-//! - [`goals`] builds proof goals and routes proof, identity, and case checks.
-//! - [`knowledge_index`] indexes dominating facts and searches for proof evidence records.
-//! - [`verification`] collects hypotheses, compacts proof indices, and verifies with the kernel.
+// Whole-module proof discharge coordinator, verdict types, and evidence sealing.
+//
+// Checking a lowered module runs in two phases after affine checking:
+// 1. `prepare_discharge_collecting` forwards binder suppliers, validates
+//    boundary/provider reference outputs, operational rules, and nominal
+//    cleanup, prepares `Inhabitation` and `Unreached` tables, eliminates
+//    impossible undeclared crash routes, finalizes callable refinements, and
+//    admits law instances and generic identity tables.
+// 2. `finish_discharge` verifies that `analyses` belongs to this exact module,
+//    builds shared `ModuleCheckContext` summaries, and dispatches
+//    `machine::machine` across machines in parallel via
+//    `machine_batch::check_with_formed`. Under
+//    `DischargeRetention::ReleaseProofEvidence`, each clean machine eagerly
+//    seals `OperationSafety` and terminal `CollectionRequirement` obligations
+//    (projecting collection proofs to their canonical terminal bound and
+//    compacting unused premise rows before encoding), extracts boundary
+//    `CheckedSemanticFacts`, and drops heavy proof trees and check tables so
+//    peak memory stays bounded. `publish_rankings` writes settled `Preserving`
+//    rank comparisons back to `TerminalModule`.
+
+// Scope boundary: requirement machines (interface signatures with no body)
+// are refused with `Unsupported` rather than accepted vacuously. Individual
+// unproved obligations are recorded per-machine in `MachineDischarge::verdicts`;
+// top-level `Err` is reserved for module-level structural or identity defects.
+
+// Provenance: submodules divide the work into `preparation` (shared machine
+// structures, CFGs, storage models), `machine` (per-machine checking),
+// `substitution` (call/storage/entry bindings), `goals` (obligation goal
+// construction and arrival caching), `knowledge_index` (dominating-fact
+// indexing and variable-cone narrowing), `verification` (hypothesis collection,
+// premise compaction, kernel verification), `assembly_obligations` (x86-64
+// architectural proof goals), and `semantic_facts` (checked boundary facts).
 
 mod assembly_obligations;
 mod goals;
@@ -294,9 +317,9 @@ impl MachineDischarge {
 
 #[derive(Debug, Default)]
 pub struct Discharge {
-    pub machines: IdTable<MachineId, MachineDischarge>,
-    pub(crate) seals: Vec<ObligationEvidenceSeal>,
-    pub(crate) semantic_facts: Option<checked_program::CheckedSemanticFacts>,
+    pub machines: IdTable<MachineId, MachineDischarge>, // One discharge result per machine in the module.
+    pub(crate) seals: Vec<ObligationEvidenceSeal>, // Eagerly sealed operation/collection proofs when ReleaseProofEvidence::seal_operations is set.
+    pub(crate) semantic_facts: Option<checked_program::CheckedSemanticFacts>, // Populated when boundary fact accounting is enabled.
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -821,9 +844,9 @@ fn project_proof(
 /// Per-machine lookup tables built lazily when sealing `CollectionRequirement`
 /// obligations so each seal resolves its operation, block, and value types in O(1).
 struct CollectionSealLookup {
-    scalar_types: IdTable<ValueId, semantic_vocabulary::ScalarType>,
-    operation_locations: Vec<Option<(usize, usize)>>,
-    block_locations: Vec<Option<usize>>,
+    scalar_types: IdTable<ValueId, semantic_vocabulary::ScalarType>, // Dense value -> ScalarType mirror of tables.values.
+    operation_locations: Vec<Option<(usize, usize)>>, // OperationId - 1 -> (block_index, operation_index).
+    block_locations: Vec<Option<usize>>,              // BlockId - 1 -> block_index.
 }
 
 impl CollectionSealLookup {

@@ -1,19 +1,4 @@
-//! Stage 06 facts recorded for the opt-in Stage 06 -> Stage 07 accounting
-//! check (`FactAccountingMode::AccountPublicationBoundary`).
-//!
-//! Default compilation never builds these rows. When accounting is requested,
-//! Stage 06 records one flat row per accepted fact before it releases proof
-//! trees and checking tables, and Stage 07 checks every row against the
-//! published artifact. Each row states how it reaches Stage 07:
-//!
-//! - a `PSIOEVD\0` seal, which must arrive with the same fingerprint;
-//! - a published `ensures` clause, which must arrive in the machine contract
-//!   or be listed as withheld;
-//! - nothing, because the checker consumed it, in which case Stage 06 records
-//!   the discharge or invalidation that closes it at this boundary.
-//!
-//! Facts Stage 06 cannot name with a real coordinate or evidence witness are
-//! counted as unresolved instead of being given a substitute identity.
+// Records opt-in Stage 06 semantic facts and validates Stage 06 -> Stage 07 fact transport against a published `CanonicalTerminalArtifact` for the `checked_program` crate.
 
 use semantic_vocabulary::{
     BoundaryDisposition, CompilerImplementation, DischargeReason, FactBoundaryLedger, FactFamily,
@@ -78,9 +63,9 @@ pub struct WithheldGuaranteeFact {
 /// Flat Stage 06 fact table for one accepted closure, sorted by machine.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CheckedSemanticFacts {
-    pub facts: Vec<CheckedFact>,
-    pub unresolved: Vec<UnresolvedCheckedFact>,
-    pub withheld_guarantees: Vec<WithheldGuaranteeFact>,
+    pub facts: Vec<CheckedFact>, // Must be sorted by `(machine, obligation)` via `sort_by_machine` before accounting.
+    pub unresolved: Vec<UnresolvedCheckedFact>, // Sorted by `machine`; counted in the unresolved denominator rather than given substitute IDs.
+    pub withheld_guarantees: Vec<WithheldGuaranteeFact>, // Sorted and deduped for `binary_search` in `account_publication_boundary`.
 }
 
 /// One machine's Stage 06 -> Stage 07 ledger and its validated report.
@@ -206,6 +191,8 @@ impl CheckedSemanticFacts {
     }
 }
 
+// Caller must sort `rows` by `MachineId` (via `sort_by_machine`) so the two
+// `partition_point` probes isolate the exact contiguous slice for `machine`.
 fn machine_slice<Row>(
     rows: &[Row],
     machine: MachineId,

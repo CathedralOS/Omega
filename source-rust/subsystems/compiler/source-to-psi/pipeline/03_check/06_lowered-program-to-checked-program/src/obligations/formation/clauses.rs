@@ -1,4 +1,5 @@
-//! `ClauseBindings` implementation for symbolic declaration formation scopes.
+// Implements `ClauseBindings` for symbolic declaration formation scopes,
+// checking scalar reads, index bounds, byte predicates, and partial computations.
 
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment as Segment, ContentPlaceVersion as Version, PlaceId,
@@ -127,6 +128,9 @@ impl ClauseBindings for Scope<'_, '_> {
                 "contract field scalar type differs from its declaration",
             ));
         }
+        // Owned parameters without a referent hop cannot mutate across the call,
+        // so even at completion they refer to `Version::Entry`; borrowed or
+        // referent-reaching paths can change and use `Version::Current`.
         let live = root.access != StructuralAccess::Owned || path.contains(&Segment::Referent);
         let version = if root.parameter_position.is_some()
             && (!self.completion || !live || version == Version::Entry)
@@ -347,6 +351,9 @@ impl ClauseBindings for Scope<'_, '_> {
         // These are private logical observations, never a runtime read or a
         // grant of access. Actual storage availability remains independently
         // checked. Completion cannot reuse an entry predicate of live backing.
+        // Owned parameters without a referent hop cannot mutate across the call,
+        // so even at completion they refer to `Version::Entry`; borrowed or
+        // referent-reaching paths can change and use `Version::Current`.
         let live = root.access != StructuralAccess::Owned || path.contains(&Segment::Referent);
         let version = if root.parameter_position.is_some() && (!self.completion || !live) {
             Version::Entry
@@ -382,6 +389,9 @@ impl ClauseBindings for Scope<'_, '_> {
                 "contract case observation names an undeclared sum case",
             ));
         }
+        // Owned parameters without a referent hop cannot mutate across the call,
+        // so even at completion they refer to `Version::Entry`; borrowed or
+        // referent-reaching paths can change and use `Version::Current`.
         let live = root.access != StructuralAccess::Owned || path.contains(&Segment::Referent);
         let version = if root.parameter_position.is_some() && (!self.completion || !live) {
             Version::Entry
@@ -483,6 +493,9 @@ impl ClauseBindings for Scope<'_, '_> {
     fn pop_implication_premise(&mut self, count: usize) {
         let new_len = self.facts.premises.len().saturating_sub(count);
         self.facts.premises.truncate(new_len);
+        // Any cached goal proved while a now-popped premise was on the stack
+        // must be evicted so temporary branch/disjunction assumptions cannot
+        // leak into later sibling clauses.
         while self
             .facts
             .proved_log

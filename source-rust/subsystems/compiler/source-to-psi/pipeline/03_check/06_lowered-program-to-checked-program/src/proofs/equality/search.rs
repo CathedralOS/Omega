@@ -1,3 +1,7 @@
+// Runs bounded bidirectional equality rewrite search (with ground Knuth-Bendix
+// completion fallback and strict `Box`/`Squash` opening) to construct kernel
+// proof terms.
+
 use super::*;
 
 /// Shared arena, typing context, definitions, and conversion budget for equality search.
@@ -50,8 +54,8 @@ pub(crate) fn prove_under(
 }
 
 pub(super) struct ExpansionAttempts {
-    offsets: Vec<u32>,
-    laws: Vec<Distribution>,
+    offsets: Vec<u32>, // CSR offsets into `laws`; the first span is always `0..0` (no expansion).
+    laws: Vec<Distribution>, // Flat buffer of distribution-law sets tried in order.
 }
 
 impl ExpansionAttempts {
@@ -224,15 +228,10 @@ pub(crate) fn prove_licensed(
     result
 }
 
-/*
-    A proof of `Squash G`. A citation of that very type proves it. Otherwise
-    the first citation that is itself strict, a `Squash P` or a `Box S`, is
-    opened: its eliminator targets the strict goal, so the witness inside is
-    a citation only of the proof the goal is stated under, and no relevant
-    value leaves it. Opening one never loses a proof, so the citations are
-    opened in order, each once. With none left to open, a proof of `G` is
-    squashed.
-*/
+// Proves `Squash G`: a citation of that exact type proves it directly;
+// otherwise we open the first strict (`Squash P` or `Box S`) citation in order
+// so its witness stays under the strict goal and no relevant value escapes.
+// Once no strict citations remain, we prove `G` and squash the result.
 pub(super) fn squashed(
     env: &mut EqualitySearchEnv<'_>,
     goal: TermHandle,

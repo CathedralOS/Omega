@@ -6,6 +6,8 @@
 //! paged handles bijectively to `0..count` through [`DenseHandleIndex`] and
 //! [`DenseSyntaxIndex`] in O(1) without hash maps.
 
+// Support module implementing O(1) bijective `DenseHandleIndex`, `DenseSyntaxIndex`, `DenseSideTable`, and `DenseSentinelTable`.
+
 use crate::expression::{ExpressionHandle, ExpressionNode};
 use crate::item::{Item, ItemHandle};
 use crate::statement::{StatementHandle, StatementNode};
@@ -38,8 +40,8 @@ impl SyntaxTableCounts {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct PageDenseRange {
-    dense_base: u32,
-    slot_count: u32,
+    dense_base: u32, // Running start offset in `0..total_count`; stays monotonic even on empty gap pages.
+    slot_count: u32, // Populated 1-based slots on this page (`0` for unpopulated generation gaps).
 }
 
 /// O(1) bijective mapping from paged `Handle<Row>` coordinates to dense `0..len()` indices.
@@ -48,9 +50,9 @@ struct PageDenseRange {
 /// `[dense_base, dense_base + slot_count)` indexed directly by
 /// `generation - first_generation` (no `HashMap` or `BTreeMap`).
 pub struct DenseHandleIndex<Row> {
-    first_generation: u32,
-    page_ranges: Vec<PageDenseRange>,
-    total_count: usize,
+    first_generation: u32, // Lowest populated generation (`0` when empty).
+    page_ranges: Vec<PageDenseRange>, // Direct-indexed by `generation - first_generation`.
+    total_count: usize,    // Sum of `slot_count` across `page_ranges`.
     marker: PhantomData<fn() -> Row>,
 }
 
@@ -201,6 +203,9 @@ impl<Row> DenseHandleIndex<Row> {
         if dense_index >= self.total_count {
             return None;
         }
+        // `page_ranges` is monotonically non-decreasing in `dense_base + slot_count`
+        // (gap pages have `slot_count == 0` at the running `dense_base`), so
+        // `partition_point` skips empty gap pages and lands on the owning page.
         let page_offset = self.page_ranges.partition_point(|range| {
             (range.dense_base as usize) + (range.slot_count as usize) <= dense_index
         });
@@ -241,6 +246,9 @@ fn record_page_range(
 ) {
     let generation_offset = usize::try_from(generation - first_generation)
         .expect("dense syntax handle index generation offset exceeds usize");
+    // Fill any skipped generations with `slot_count: 0` at the current
+    // `dense_base` so `dense_index` rejects gaps via `zero_based_slot >= 0`
+    // while `handle_at`'s binary search stays monotonic.
     if page_ranges.len() <= generation_offset {
         page_ranges.resize(
             generation_offset + 1,

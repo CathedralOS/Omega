@@ -1,14 +1,14 @@
-//! A difference constraint relates two fixed integer values with unit
-//! coefficients. Keep the carrier with the value for proof evidence replay.
+// Support for `premise_order`: parses integer order and equality propositions
+// into unit-coefficient difference constraints (`subject + offset`) while
+// preserving each value's carrier type for proof reconstruction.
 use super::{IntegerMathTerm as Term, Proposition};
 use bignum::BigInt;
 use semantic_vocabulary::{IntegerType, ScalarTerm, ValueId};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Subject {
-    Value(ValueId, IntegerType),
-    /// All literal endpoints are offsets from the same mathematical zero.
-    Zero,
+    Value(ValueId, IntegerType), // Computational integer value paired with its carrier type.
+    Zero, // Shared mathematical zero; all literal endpoints are offsets from here.
 }
 
 impl Subject {
@@ -41,8 +41,8 @@ pub(super) enum Relation {
 }
 
 pub(super) struct Endpoint {
-    pub subject: Subject,
-    pub offset: BigInt,
+    pub subject: Subject, // Either a `Value` or `Subject::Zero` for a closed constant.
+    pub offset: BigInt,   // Exact mathematical constant added to `subject`.
 }
 
 impl Endpoint {
@@ -80,9 +80,9 @@ impl Endpoint {
 }
 
 pub(super) struct Edge {
-    pub left: Endpoint,
-    pub right: Endpoint,
-    pub relation: Relation,
+    pub left: Endpoint,     // Lower side (`left R right`).
+    pub right: Endpoint,    // Upper side (`left R right`).
+    pub relation: Relation, // `Equal`, `LessOrEqual`, or `LessThan`.
 }
 
 impl Edge {

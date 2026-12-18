@@ -1,4 +1,4 @@
-//! Dominating knowledge indexing, connectedness filtering and proof evidence search.
+// Indexes dominating knowledge rows for fast variable-component and cone-of-influence narrowing, and runs proof evidence search.
 
 use super::goals::concrete;
 use super::refusal;
@@ -163,14 +163,14 @@ pub(crate) struct SharedKnowledgeIndex {
 
 pub(crate) struct KnowledgeIndex {
     shared: std::sync::Arc<SharedKnowledgeIndex>,
-    visited_val: Vec<u32>,
-    visited_row: Vec<u32>,
-    val_stamp: u32,
-    row_stamp: u32,
-    last_kept_stamp: u32,
-    queue: Vec<u32>,
-    kept_rows: Vec<u32>,
-    goal_vals: Vec<ValueId>,
+    visited_val: Vec<u32>, // Stamp-indexed by dense value id; avoids clearing between queries.
+    visited_row: Vec<u32>, // Stamp-indexed by row_idx; visit_stamp = seen, kept_stamp = visit_stamp + 1 = kept.
+    val_stamp: u32,        // Monotonic stamp for visited_val; resets array on u32::MAX wrap.
+    row_stamp: u32,        // Advances by 2 per query so visit_stamp and kept_stamp never collide.
+    last_kept_stamp: u32, // Kept stamp from the most recent narrowed_with_adjacency call (read by disconnected_from_last_narrow).
+    queue: Vec<u32>,      // Reusable BFS worklist of dense value ids.
+    kept_rows: Vec<u32>,  // Reusable output buffer of dominating row indices.
+    goal_vals: Vec<ValueId>, // Reusable scratch buffer for ValueIds extracted from the goal.
 }
 
 /// Pool of reusable [`KnowledgeIndex`] scratch buffers sharing one immutable

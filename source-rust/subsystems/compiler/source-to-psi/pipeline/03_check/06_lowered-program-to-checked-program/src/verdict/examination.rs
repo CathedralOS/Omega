@@ -1,4 +1,4 @@
-//! Single-closure checking (affine check, proof checking, and verdict assembly).
+// Runs pre-checks, owned cleanup, affine verification, proof discharge, ceiling/synchronization checks, and final `RouteVerdict` assembly for a single closure.
 
 use semantic_vocabulary::{MachineId, ObligationId};
 use terminal_check_tables::RootPurpose;
@@ -21,11 +21,11 @@ use crate::{Discharge, describe, refusal};
 /// A lowered and proof-checked closure before building its verdict.
 pub(super) struct Examined {
     pub(super) elaboration: Elaboration,
-    opaque_storage: terminal_psi::OpaqueStorageShapes,
+    opaque_storage: terminal_psi::OpaqueStorageShapes, // Hidden during checking so `Carry` and proof checking see opaque shapes; restored right before returning `RouteVerdict::Accepted`.
     pub(super) discharged: Discharge,
     /// Uses of owned storage after move or consumption, found by the affine
     /// check before proof checking.
-    affine_unestablished: Vec<UnestablishedUse>,
+    affine_unestablished: Vec<UnestablishedUse>, // Preserved alongside early proof refusals so use-after-move errors are not masked.
 }
 
 /// Runs the affine check and proof checker on one closure. Returns `Err`

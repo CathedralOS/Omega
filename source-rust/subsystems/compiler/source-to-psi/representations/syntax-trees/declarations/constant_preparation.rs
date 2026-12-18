@@ -1,3 +1,6 @@
+// Post-parse preparation, normalization custody, and destination-qualification
+// records attached to `ConstDefinition`.
+
 use crate::item::*;
 
 /// Work produced after parsing. A fresh declaration reads the empty state
@@ -19,6 +22,8 @@ pub struct ConstPreparation {
 }
 
 impl ConstPreparation {
+    // Shared empty sentinel returned by `ConstDefinition::preparation()` so
+    // freshly parsed constants avoid allocating a `Box<ConstPreparation>`.
     pub(super) const EMPTY: Self = Self {
         materialized_initializer: None,
         pending_target_observation: false,

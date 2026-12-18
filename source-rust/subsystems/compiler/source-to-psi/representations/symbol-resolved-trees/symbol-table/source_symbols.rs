@@ -1,4 +1,26 @@
-//! Source-owned declaration lookup, construction and exact-source correspondence.
+// Source-owned symbol storage, scoped lookup, and toolchain custody gates.
+//
+// This module is the entry point for the symbol-table subsystem: it re-exports
+// the builtin inventories (`builtin`), cross-context declaration retention
+// (`retained_declaration`), paged copy-on-write arena storage (`storage`), and
+// the `SymbolTable` hierarchy and lookup indices (`table`). Directly in this
+// file live the file-level custody gates (`recognize_bundled_core_file`,
+// `recognize_build_companion_file`, `core_vocabulary_at`, `core_source_at`,
+// `is_build_protocol`) and the name-resolution handle records embedded in
+// resolved statements and expressions.
+//
+// Custody authentication checks origin, package absence/presence,
+// package-relative path, and exact source bytes against the compiled-in
+// bundled tables so a user file copying a core path and its bytes receives
+// neither compiler custody nor core-vocabulary recognition.
+//
+// Scope boundary: recognizing a bundled core file or vocabulary row here
+// grants no execution authority by itself; callers still check declaration
+// identity and checked dependency scope.
+//
+// Provenance: custody unit tests live inline in `mod installed_core_custody`;
+// the symbol-table test suite lives in `source_symbols/tests.rs`.
+
 mod builtin;
 mod retained_declaration;
 mod storage;
@@ -17,11 +39,9 @@ pub use table::{
     SymbolTableAppender, SymbolTableBuilder, SymbolTableExtension, UnresolvedName,
     with_omitted_symbol_table_sources,
 };
-/*
-    Authenticate a single source file against the bundled core library: only a
-    file the core supplied, outside any admitted package graph, whose
-    package-relative path and complete bytes match one bundled file passes.
-*/
+// Authenticate a single source file against the bundled core library: only a
+// file the core supplied, outside any admitted package graph, whose
+// package-relative path and complete bytes match one bundled file passes.
 pub fn recognize_bundled_core_file(
     file: &source_admission::SourceFile,
 ) -> Option<language_core::bundled_files::BundledFile> {
@@ -32,13 +52,11 @@ pub fn recognize_bundled_core_file(
     bundled_declarations::recognize_core_file(relative, file.source.as_bytes())
 }
 
-/*
-    Authenticate a single source file against the installed Build companions.
-    The installed Build library supplies the sandbox streams and launcher
-    outside any package graph; the installed system package supplies its
-    filesystem file as a package. A user file that copies a companion's path
-    and bytes from another supplier is not recognized.
-*/
+// Authenticate a single source file against the installed Build companions.
+// The installed Build library supplies the sandbox streams and launcher
+// outside any package graph; the installed system package supplies its
+// filesystem file as a package. A user file that copies a companion's path
+// and bytes from another supplier is not recognized.
 pub fn recognize_build_companion_file(
     file: &source_admission::SourceFile,
 ) -> Option<language_core::bundled_files::BuildCompanionFile> {
@@ -62,13 +80,11 @@ pub fn recognize_build_companion_file(
         .then_some(companion)
 }
 
-/*
-    The custody gate in front of the sealed intrinsic catalog: only a file the
-    core supplied, outside any admitted package graph, can be classified,
-    and its package-relative path, declaration path and exact source bytes
-    must then match one catalog row. A user package that copies a bundled file
-    and its names therefore receives no compiler custody.
-*/
+// Custody gate in front of the sealed intrinsic catalog: only a file the core
+// supplied, outside any admitted package graph, can be classified, and its
+// package-relative path, declaration path, and exact source bytes must then
+// match one catalog row. A user package that copies a bundled file and its
+// names therefore receives no compiler custody.
 #[cfg(test)]
 pub fn sealed_intrinsic_at(
     file: &source_admission::SourceFile,
@@ -80,11 +96,9 @@ pub fn sealed_intrinsic_at(
     )
 }
 
-/*
-    The same gate in front of the core vocabulary catalog. Recognizing a core
-    declaration by this route grants no custody: it only tells checking that
-    the declaration is the bundled one its rules are written against.
-*/
+// Same toolchain gate in front of the core vocabulary catalog. Recognizing a
+// core declaration here grants no custody: it only tells checking that the
+// declaration is the bundled one its rules are written against.
 pub fn core_vocabulary_at(
     file: &source_admission::SourceFile,
     declaration: &str,
@@ -95,10 +109,8 @@ pub fn core_vocabulary_at(
     )
 }
 
-/*
-    The bundled core source `file` is, behind the same toolchain gate. This is
-    recognition of the file only; the caller still checks which declaration.
-*/
+// Which bundled core source `file` is, behind the same toolchain gate. This
+// recognizes the file only; the caller still checks which declaration.
 pub fn core_source_at(
     file: &source_admission::SourceFile,
 ) -> Option<language_core::core_vocabulary::CoreSource> {

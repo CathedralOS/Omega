@@ -1,21 +1,20 @@
-/*
-Reusing a saved proof. A consumer re-decides a proof found elsewhere instead of
-searching for one. The compile reaches this module in one place: a machine
-stage 04 generated from a generic machine takes its proof evidence from that
-machine's check form (`Carried`, decided in `discharge`).
-
-A consumer never trusts a saved proof's statement of what it proves. It
-computes the goal and the hypotheses from its own lowered program and tables,
-exactly as `discharge` does, and takes from the saved evidence only the
-proof_evidence. The proof kernel then decides that proof evidence for that goal
-under those hypotheses (`verify`, the same acceptance path as `discharge`).
-Nothing here searches: this module cannot reach the prover.
-
-A stale proof (the goal changed), a proof whose assumption is gone, or a proof
-attached to the wrong obligation or machine fails because the kernel checks
-the proof evidence's conclusion against the consumer's goal and each cited
-hypothesis against the consumer's own.
-*/
+// Proof reuse for generic specializations (`Carried`, decided in `discharge`).
+// When stage 04 generates a specialized machine from a generic machine, we
+// carry the generic check form's proof evidence onto the specialization
+// (`carry.rs`), infer the concrete type/value/width/extent bindings from the
+// two lowered contracts (`specialization.rs`), rewrite value IDs and hypothesis
+// citations (`transport.rs`), and hand the moved proof tree straight to the
+// proof kernel (`crate::verify`).
+//
+// Scope boundary: a consumer never trusts a saved proof's statement of what it
+// proves, and this module cannot reach `Prover` or run any search. We compute
+// every goal and hypothesis list from the consumer's own lowered program and
+// tables, take only the proof tree from the saved evidence, and let the kernel
+// reject any stale goal, missing assumption, or mismatched machine.
+//
+// Provenance: unit tests covering type/width/IEEE/float-meaning/integer-float
+// transport live in `reuse/tests.rs`, with specialization refusal tests in
+// `reuse/specialization.rs`.
 
 mod carry;
 mod specialization;

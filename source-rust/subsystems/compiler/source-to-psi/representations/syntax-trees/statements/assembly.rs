@@ -1,3 +1,5 @@
+// Support module defining authored and lowered inline-assembly syntax records and `AssemblyTable`.
+
 use crate::expression::ExpressionHandle;
 use crate::identifier::Identifier;
 use crate::paged_roster::paged_roster;
@@ -15,10 +17,10 @@ use arena::{Handle, HandleSpan};
 )]
 pub struct AuthoredAssembly {
     pub source_span: source_text::SourceSpan,
-    pub requires: Box<[ExpressionHandle]>,
-    pub ensures: Box<[ExpressionHandle]>,
-    pub registers: Box<[(Identifier, ExpressionHandle)]>,
-    pub blocks: Box<[AuthoredAssemblyBlock]>,
+    pub requires: Box<[ExpressionHandle]>, // Entry contract expressions on the outer `asm` block.
+    pub ensures: Box<[ExpressionHandle]>,  // Exit contract expressions on the outer `asm` block.
+    pub registers: Box<[(Identifier, ExpressionHandle)]>, // Authored `(register_name, operand)` entry bindings.
+    pub blocks: Box<[AuthoredAssemblyBlock]>, // Labeled/nested blocks in lexical preorder.
 }
 
 impl AuthoredAssembly {
@@ -122,9 +124,9 @@ pub struct AssemblyControlFlow {
     /// Sorted register writes inferred from entry bindings and the instruction catalog.
     pub realized_clobbers: Box<[String]>,
     pub target_requirement: language_core::inline_assembly::AsmTargetApplicability,
-    pub primitives: HandleSpan<ExpressionHandle>,
-    pub scratch: [ExpressionHandle; language_core::inline_assembly::ASM_SCRATCH_SLOT_COUNT],
-    pub blocks: HandleSpan<AssemblyBlock>,
+    pub primitives: HandleSpan<ExpressionHandle>, // Lowered primitive operand expressions referenced by block instructions.
+    pub scratch: [ExpressionHandle; language_core::inline_assembly::ASM_SCRATCH_SLOT_COUNT], // Unused slots hold `ExpressionHandle::invalid()`.
+    pub blocks: HandleSpan<AssemblyBlock>, // Basic blocks of the lowered inline-assembly CFG.
 }
 impl Default for AssemblyControlFlow {
     fn default() -> Self {
@@ -153,8 +155,8 @@ pub struct AssemblyBlock {
     pub ensures: HandleSpan<ExpressionHandle>,
     /// Empty, or the one register `terminates by` ranks this block's loop by.
     pub ranking: HandleSpan<ExpressionHandle>,
-    pub instructions: HandleSpan<StatementHandle>,
-    pub exit: AssemblyExit,
+    pub instructions: HandleSpan<StatementHandle>, // Lowered instruction statements in execution order.
+    pub exit: AssemblyExit, // Terminator transferring control out of this block.
 }
 
 #[derive(

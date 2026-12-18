@@ -1,5 +1,4 @@
-//! Publish the storage of an authenticated declaration query. The Build host
-//! matches these exact field IDs and carriers to the selected description.
+// Validates and extracts flat record result shapes for Build declaration-description queries in the `production` module.
 
 use std::sync::Arc;
 
@@ -23,6 +22,9 @@ fn storage(
     let declaration = module
         .structural_type(id)
         .ok_or_else(|| refused("Build description lost its storage declaration"))?;
+    // Description query results are materialized directly by the Build host as
+    // plain data; linear claims, quotient storage, and scalar restrictions have
+    // no host-side representation and must be refused here.
     if declaration.owns_linear_claim
         || declaration.quotient_carrier.is_some()
         || declaration.scalar_restriction.is_some()

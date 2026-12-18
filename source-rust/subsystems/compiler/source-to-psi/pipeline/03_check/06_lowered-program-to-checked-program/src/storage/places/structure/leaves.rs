@@ -1,4 +1,4 @@
-//! The observable leaves of a structural place for initialization and open-window checks.
+// Walks the observable storage leaves beneath a `Lineage` for initialization and open-window checks, skipping erased fields and short-circuiting established inline aggregates.
 
 use super::super::*;
 
@@ -6,8 +6,8 @@ use super::super::*;
 /// bitmasks (zero heap allocation for `<= 64` structural types, transparent
 /// growable spill for `> 64`).
 struct InlineTypeState {
-    visited: InlineBitset,
-    inline: InlineBitset,
+    visited: InlineBitset, // Set on entry so cyclic inline types immediately observe `inline == 0` and terminate.
+    inline: InlineBitset,  // Set only after every relevant field of the type proves inline.
 }
 
 impl InlineTypeState {

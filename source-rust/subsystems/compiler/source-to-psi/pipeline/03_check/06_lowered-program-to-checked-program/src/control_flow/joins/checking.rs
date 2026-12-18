@@ -1,4 +1,4 @@
-//! Fixed-point arrival checking and weakening for inferred and declared join predicates.
+// Runs the wave-based fixed-point loop that checks arrival obligations and weakens failed inferred join predicates.
 
 use semantic_vocabulary::{BlockId, ObligationId, Proposition};
 use terminal_check_tables::obligations::ObligationKind;

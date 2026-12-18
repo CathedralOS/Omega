@@ -1,40 +1,15 @@
-/*
-Which goals the integer rules can decide at all.
-
-A bound goal is decided from the intervals of the values it names, and an
-interval comes from a value's defining operation and its operands' intervals
-(`Prover::definition`). For some operations the rules give the result no
-interval that says what the operation computes:
-
-- an exclusive or, a bitwise not and every wrapping or saturating operation
-  have no rule here at all;
-- a bitwise and or a bitwise or gets the hull of a mask, not its value:
-  `value & 63` for `value` in `112..=127` lies in `48..=63`, and the rules
-  say `0..=63`. It "needs the operation evaluated", and closed evaluation
-  covers add, subtract, multiply and left shift only;
-- a quotient or remainder without a proved nonzero sign or fixed divisor
-  can leave its result interval undecided.
-
-A goal that depends on such a value has no derivation in the rules whether
-or not the program is right, so failing to prove it says nothing about the
-program. `wiki/spec/build/compiler_request.md`, "Outcomes": an unsupported
-valid case is `Incomplete`, with "no claim that the unproved conclusion is
-false". The owner's ruling on `unproved-goal-form-outcome` draws the same
-line by the goal's form; this reads the form with each value replaced by the
-operation that defines it, which is what the goal says once its equations
-are substituted.
-
-An operation the rules bound (add, subtract, multiply, a cast, a shift, or
-a divide by a literal) is reached, and a goal that fails on those alone stays
-a rejection. For a wrapping sum, difference, or product, the interval rule
-first checks whether the operands' full ranges preclude wraparound.
-
-Two kinds of value have no defining operation in the machine that names them
-and can still stand for one the rules do not reach: a formal whose input
-condition was inferred from a caller's unreached actual, and the result of a
-call to a private helper whose body returns such a value. Those are passed
-in as `unreached` (`crate::Unreached`).
-*/
+// Support for `search`: decides whether an unproved goal depends on an
+// operation the integer rules cannot bound (`Incomplete` per
+// `wiki/spec/build/compiler_request.md` "Outcomes" and the
+// `unproved-goal-form-outcome` ruling) rather than an actual program error.
+//
+// Specifically, exclusive-or, bitwise-not, wrapping ops that can wrap,
+// saturating divide/remainder, non-exact bitwise masks (`value & 63` on
+// `112..=127` gives hull `0..=63`), and divide/remainder without a fixed or
+// constant-nonzero-sign divisor leave the result interval undecided. We follow
+// every defining equality reachable from the goal (plus caller-supplied
+// `unreached` formals/call results) so failing on those stays `Incomplete`
+// unless the value has already landed on a single literal.
 
 use std::cmp::Ordering;
 

@@ -1,5 +1,7 @@
-//! Recover the lender, access and borrowed region from a reference-producing
-//! operation before comparing its loan row with the descriptor lifetime.
+// Recovers the captured place, access, backing region, and lender from a
+// reference- or view-producing operation (including raw native-address borrows)
+// before matching its `Loan` obligation row.
+
 use super::super::{DescriptorAnalysis, Lineage, Shape};
 use super::*;
 use terminal_psi::{OperationKind, StructuralTypeShape};

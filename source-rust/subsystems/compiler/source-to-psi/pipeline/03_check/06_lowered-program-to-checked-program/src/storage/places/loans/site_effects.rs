@@ -1,12 +1,8 @@
+// Position-indexed loan CSRs and lazily prepared operation, terminator, and
+// cleanup storage effects shared across conflict checks in `loans`.
+
 use super::*;
 
-/// Whether a loan with `lifetime` is still held at `at`: while a carrier
-/// still holds it (until its release, even after its last observation), and
-/// wherever a later use still depends on it. A view whose origin is unknown,
-/// such as one an opaque boundary returned from its input, has no carrier
-/// that names the input's loan, yet the input stays borrowed until the view's
-/// last use (lifetimes.md, "Returned views": the source must "remain live for
-/// the result's use").
 /// How one effect touches storage a retained loan may cover.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Touch {
@@ -297,7 +293,7 @@ const EMPTY_CLEANUP_EFFECT_SLOT: u32 = u32::MAX;
 /// time without O(C^2) `Vec::insert` shifts.
 pub(super) struct CleanupEffectTable<T> {
     entries: Vec<(EdgeId, u32, T)>,
-    slots: Vec<u32>,
+    slots: Vec<u32>, // Power-of-two open-addressed table storing indices into `entries`, or `EMPTY_CLEANUP_EFFECT_SLOT`.
 }
 
 impl<T> Default for CleanupEffectTable<T> {
@@ -379,9 +375,9 @@ impl<T> CleanupEffectTable<T> {
 const EMPTY_BLOCK_SLOT: u32 = u32::MAX;
 
 pub(super) struct PreparedSiteEffects {
-    block_slot: Vec<u32>,
-    block_op_offsets: Vec<u32>,
-    pub(super) release_ops: Vec<PreparedReleaseOp>,
+    block_slot: Vec<u32>, // Indexed by `block.id - 1`; `EMPTY_BLOCK_SLOT` when absent.
+    block_op_offsets: Vec<u32>, // Base index into `op_effects` for each block's operations.
+    pub(super) release_ops: Vec<PreparedReleaseOp>, // Sorted by `(block_idx, pos)` in authored order for binary search.
     pub(super) op_effects: Vec<Option<PreparedOperationEffects>>,
     pub(super) term_effects: Vec<Option<PreparedOperationEffects>>,
     cleanup_effects: CleanupEffectTable<PreparedCleanupEffects>,
@@ -647,6 +643,13 @@ pub(super) fn resolve_effect<'a>(
     Ok((place, backing, touch))
 }
 
+/// Whether a loan with `lifetime` is still held at `at`: while a carrier
+/// still holds it (until its release, even after its last observation), and
+/// wherever a later use still depends on it. A view whose origin is unknown,
+/// such as one an opaque boundary returned from its input, has no carrier
+/// that names the input's loan, yet the input stays borrowed until the view's
+/// last use (lifetimes.md, "Returned views": the source must "remain live for
+/// the result's use").
 pub(super) fn holds(
     lifetime: &terminal_semantics::descriptor_lifetimes::DescriptorLifetime,
     at: &terminal_semantics::descriptor_lifetimes::DescriptorPosition,

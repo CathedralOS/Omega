@@ -1,3 +1,6 @@
+// Unit tests for build-prelude custody boundaries and source-scoped top-level
+// declaration bindings in `source_symbols`.
+
 use crate::source_inputs::SourceMap;
 use crate::source_symbols::{
     SourceScopedTopLevelBinding, SymbolKind, SymbolNameRef, SymbolTableBuilder,

@@ -1,4 +1,6 @@
-//! Static element counts come from the declaration selected by an array read.
+// Derives static fixed-array length equations and widens declared array extents
+// (`Literal`, `Parameter`, `Application`) to canonical `u64` scalar terms.
+
 use super::super::{Construct, MachineTables, Operation, Proposition, ScalarTerm, Storage};
 use terminal_check_tables::Checked;
 

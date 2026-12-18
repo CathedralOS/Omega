@@ -1,8 +1,5 @@
-/*
-    Static declaration owners keep their source identities. The Build prelude
-    supplies its admitted namespaces directly. Authored file aliases select
-    members of their exact source through the file-qualified lookup.
-*/
+// Module namespace registration, file-import binding, domain reachability, and
+// module-qualified candidate selection on `SymbolTable`.
 
 use std::sync::Arc;
 

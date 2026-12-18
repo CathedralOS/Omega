@@ -1,4 +1,4 @@
-//! The ignored driver retains the same input and query mix across producer builds.
+// Verifies Graph dominance and topology queries against an independent path-exclusion oracle and a retained scaling driver.
 use super::*;
 use semantic_vocabulary::{ContractId, EdgeId};
 use std::hint::black_box;

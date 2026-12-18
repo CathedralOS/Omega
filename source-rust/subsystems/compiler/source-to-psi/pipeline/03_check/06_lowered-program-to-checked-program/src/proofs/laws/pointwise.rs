@@ -1,27 +1,26 @@
+// Top-level law proving dispatch, pointwise theorem citation construction, and diagnostic term rendering.
+
 use super::*;
 
 /// What [`pointwise`] proves: `goal`, from `hypotheses` and the law `row`
 /// applied at the formals, which still takes `binders` values of the
 /// goal's arrow and then its own premises.
 pub(super) struct Pointwise {
-    pub(super) goal: TermHandle,
-    pub(super) hypotheses: Vec<TermHandle>,
-    pub(super) row: TermHandle,
-    pub(super) binders: u32,
+    pub(super) goal: TermHandle, // Target conclusion under the current context.
+    pub(super) hypotheses: Vec<TermHandle>, // Available proofs in scope; strict ones are opened only toward a squash.
+    pub(super) row: TermHandle, // Cited law partially applied to its fixed formal arguments.
+    pub(super) binders: u32, // Remaining trailing arrow binders to introduce before discharging premises.
 }
 
-/*
-    A pointwise theorem citation (`wiki/spec/proofs/mathematical_bindings.md`,
-    "Pointwise theorem citations"). The needed conclusion is introduced from
-    the outside in: a box from its strict content, a squash from a proof of
-    its proposition, once every strict hypothesis has been opened toward it,
-    and each binder of its arrow as an arbitrary value. Then the row is
-    applied at those values, and each of its premises is met by a hypothesis
-    of that type, or proved from the hypotheses. A strict hypothesis is
-    opened only toward a squash, so its witness meets the row's premises
-    and never leaves the squash. The kernel checks the result against the
-    needed statement.
-*/
+// Pointwise theorem citation (`wiki/spec/proofs/mathematical_bindings.md`,
+// "Pointwise theorem citations"). We introduce the needed conclusion from the
+// outside in: a box from its strict content, a squash from a proof of its
+// proposition once every strict hypothesis has been opened toward it, and each
+// binder of its arrow as an arbitrary value. Then we apply `row` at those
+// values and meet each of its premises from a matching hypothesis or equality
+// search. We open strict hypotheses only toward a squash so their witnesses
+// can satisfy the row's premises without ever escaping the squash; the kernel
+// checks the resulting term against the needed statement.
 pub(super) fn pointwise(
     arena: &mut TermArena,
     context: &Context,

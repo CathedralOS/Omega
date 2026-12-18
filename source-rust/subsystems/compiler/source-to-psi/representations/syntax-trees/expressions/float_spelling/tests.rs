@@ -1,3 +1,6 @@
+// Unit tests for cross-owner float-spelling equality, signed infinity parsing,
+// NaN-payload preservation on negation, and wrong-owner handle panics.
+
 use crate::SyntaxEquivalent;
 use crate::float_spelling::*;
 use source_text::{SourceId, Span};

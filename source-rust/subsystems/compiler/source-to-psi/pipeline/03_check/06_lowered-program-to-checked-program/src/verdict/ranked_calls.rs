@@ -1,3 +1,5 @@
+// Records Tarjan-SCC recursive call evidence in `ProofApplicationScope` for discharged, strictly ranked proof callables while preserving original call ordinals.
+
 /// Only discharged, strictly ranked bodies may supply new recursive evidence.
 /// A call leaving its SCC still owes the ordinary callee contract.
 pub(super) fn record_ranked_calls(

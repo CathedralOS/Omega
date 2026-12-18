@@ -1,3 +1,5 @@
+// Integration tests for page adoption of constant-extent probes, arena pre-sizing, and syntax node size ceilings.
+
 use numeric_literals::IntegerLiteral;
 use source_text::SourceId;
 use syntax_trees::{SyntaxTrees, expression::ExpressionNode};

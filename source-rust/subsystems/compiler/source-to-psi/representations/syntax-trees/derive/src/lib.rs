@@ -1,18 +1,19 @@
-/*
-We provide the `#[derive(SyntaxEquivalent)]` and
-`#[derive(PlainSyntaxEquivalent)]` procedural macros for structural equality of
-parsed syntax nodes across dual `SyntaxTextOwner` stores.
-*/
+// We provide three procedural derive macros for `syntax-trees`:
+// `#[derive(SyntaxEquivalent)]`, `#[derive(PlainSyntaxEquivalent)]`, and
+// `#[derive(SyntaxRelocate)]`. `SyntaxEquivalent` generates a field-by-field
+// structural walk passing `(left_text, right_text)` so `Identifier` and
+// `FloatSpelling` leaves compare against their owning `SyntaxTextOwner` stores
+// during Build continuation-sharing checks; `PlainSyntaxEquivalent` delegates
+// directly to `PartialEq` for handle-only or POD types with no text-backed
+// leaves; and `SyntaxRelocate` visits every field mutably with
+// `&PageRelocation` so rebinding a parsed unit page to admitted coordinates
+// cannot silently skip a newly added handle or `SourceSpan`.
 
-/*
-Deriving the structural walk guarantees that every struct field and enum variant
-in `syntax-trees` participates in Build continuation-sharing comparisons while
-delegating identifier and float-spelling leaves to their owning text contexts.
-*/
+// Scope boundary: unions are rejected at macro-expansion time because we cannot
+// know which variant is active for structural comparison or handle relocation.
 
-/*
-- Consumed by: `syntax-trees` (`SyntaxEquivalent` trait implementations).
-*/
+// Consumed by: `syntax-trees` (`SyntaxEquivalent` and `SyntaxRelocate`
+// implementations across declaration, expression, statement, and type nodes).
 
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};

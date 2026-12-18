@@ -1,5 +1,4 @@
-//! Inline 64-bit bitmask fast paths with transparent growable `Vec<u64>` spill
-//! (>64 entries, zero hard compile-time caps) and O(dirty) dirty-gated resets.
+// Provides `InlineBitset`, `CrossedEntries`, and `SumTagMask` with a 64-bit inline fast path, growable `Vec<u64>` spill, and dirty-gated resets.
 
 /// Compact bitset backed by a single inline `u64` word for indices `0..64`
 /// (single-instruction `&` / `|` / `tzcnt` operations, zero heap allocation)
@@ -9,9 +8,9 @@
 /// in O(1) without touching cold heap memory.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct InlineBitset {
-    inline: u64,
-    spill: Vec<u64>,
-    spill_dirty: bool,
+    inline: u64, // Bitmask for indices `0..64`; avoids heap allocation on the common path.
+    spill: Vec<u64>, // Overflow words for indices `>= 64` (word `w` holds bits `64 + 64*w .. 128 + 64*w`).
+    spill_dirty: bool, // True iff any bit `>= 64` has been set since construction or `clear_dirty`.
 }
 
 impl InlineBitset {
@@ -317,6 +316,7 @@ impl Iterator for InlineBitsetOnes<'_> {
             self.next_spill_word += 1;
         }
         let tz = self.current_word.trailing_zeros() as usize;
+        // Clear the lowest set bit (`x & (x - 1)`) so the next iteration advances in one instruction.
         self.current_word &= self.current_word - 1;
         Some(self.base_bit + tz)
     }
@@ -327,8 +327,8 @@ impl Iterator for InlineBitsetOnes<'_> {
 /// fail-closed semantics.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CrossedEntries {
-    bits: InlineBitset,
-    block_count: usize,
+    bits: InlineBitset, // Set of crossed 0-based block ordinals.
+    block_count: usize, // Active domain upper bound so out-of-range queries fail closed.
 }
 
 impl CrossedEntries {

@@ -1,21 +1,21 @@
-//! Follow an omitted value's unproved predicates into the actual mutable
-//! destination. Only a generated field default or the direct assignment of
-//! the fresh literal can transfer that responsibility.
+// Tracks unproved field-omission debt from fresh mutable aggregate literals
+// through direct field-default and whole-assignment transfers into their
+// destination places.
 
 use super::*;
 
 struct Transfer {
-    operand: OperationId,
-    consumer: OperationId,
+    operand: OperationId, // Constructor whose omission debt transfers; `OmissionTransfers` is sorted by this key.
+    consumer: OperationId, // Immediate store or enclosing constructor receiving the fresh operand.
     destination: Lineage,
 }
 
-pub(crate) struct OmissionTransfers(Vec<Transfer>);
+pub(crate) struct OmissionTransfers(Vec<Transfer>); // Sorted strictly ascending by `operand`.
 
 pub(super) struct InitializationDebt {
     opened_by: OperationId,
     place: Backing,
-    transferred_to: Option<OperationId>,
+    transferred_to: Option<OperationId>, // `Some` when debt moves into a consumer op, so that consumer and retirements do not trip the hole early.
 }
 
 impl OmissionTransfers {

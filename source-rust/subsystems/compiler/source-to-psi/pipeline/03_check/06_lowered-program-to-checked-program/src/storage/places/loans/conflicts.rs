@@ -1,3 +1,7 @@
+// Checks retained loans against operation, terminator, cleanup, and
+// successor-edge storage uses to detect conflicting observations, mutations,
+// and premature releases.
+
 use super::site_effects::*;
 use super::*;
 use semantic_vocabulary::StructuralPlaceKind;

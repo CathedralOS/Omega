@@ -1,11 +1,11 @@
-//! Cleanup actions use real edge epochs in the existing storage proof walk.
+// Binds `dropped by` cleanup call requirements (`AtCleanupCall`) and integrates edge cleanup writes into the storage reaching walk.
 use super::super::*;
 use terminal_check_tables::bindings::Content;
 
 pub(crate) struct AtCleanupCall<'s, 'a> {
-    inputs: AtCall<'s, 'a>,
-    edge: EdgeId,
-    action_ordinal: u32,
+    inputs: AtCall<'s, 'a>, // Call-site bindings positioned at `BeforeCleanup { edge, action_ordinal }`.
+    edge: EdgeId,           // Outgoing edge owning the cleanup roster.
+    action_ordinal: u32, // 0-based index of this cleanup action; earlier actions in the same roster may already have written storage.
 }
 
 impl<'a> Storage<'a> {

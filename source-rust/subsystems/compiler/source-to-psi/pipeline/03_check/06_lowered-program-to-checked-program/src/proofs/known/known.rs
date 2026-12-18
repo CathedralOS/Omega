@@ -1,15 +1,29 @@
-//! Equality transport (carrying facts across proved equalities) at one
-//! program point, shared by proof search and private-input description. A
-//! taken Boolean comparison can expose another Boolean's value, including a
-//! join parameter: `(b == true) == true` establishes `b == true` before a
-//! predicate about `b` crosses a call.
-//!
-//! Every derived form keeps its transport evidence and original premises.
-//! Definitions precede branch literals; a derived literal only fills an
-//! undefined value. Dense value users revisit affected predicates,
-//! and each value gains at most one definition. This computes no new domain,
-//! authority or assumption; final obligation discharge still checks the
-//! evidence with the kernel.
+// Equality transport and premise normalization at one program point, shared by
+// proof search and private-input description. A taken Boolean comparison can
+// expose another Boolean's value, including a join parameter: `(b == true) ==
+// true` establishes `b == true` before a predicate about `b` crosses a call.
+//
+// `Known::prepare` flattens assumptions and semantic axioms in postorder,
+// discharges implications whose premises are already known or hold by
+// reflexivity or closed constant evaluation, and builds an acyclic `definitions`
+// table (at most one definition per value, with operation definitions taking
+// precedence over branch literals) so equality transport always terminates. A
+// worklist (`normalize`) then applies `check_value_equality_denotation` and
+// uses sparse per-value user lists (`ValueRows`) to revisit only affected
+// predicates whenever a derived literal or integer alias appears. Every `Fact`
+// keeps its `Origin` and caches its materialized `Arc<ProofNode>` in a
+// `ProofCell` (inline for ordinary contexts, promoted to a shared `Arc` slab on
+// branch splits) so proof reconstruction stays linear even across diamond
+// transport chains.
+//
+// Submodules split the supporting storage: `value_rows` bounds per-context
+// tables to the active `ValueFamily`, and `normalization` caches parent-branch
+// simplified premises so child case splits reuse unchanged derivations.
+
+// Scope boundary: this module computes no new domain, authority, or assumption.
+// Every derived fact carries its exact transport or elimination recipe, and
+// final obligation discharge still verifies the reconstructed proof with the
+// proof kernel.
 
 mod normalization;
 mod value_rows;
@@ -529,12 +543,12 @@ pub(crate) struct Known<'source> {
 /// One context's reusable equation traversal. Queries clear only the preceding
 /// reachable family, rather than allocating and zeroing the full roster again.
 pub(crate) struct TransportInputs {
-    used: Vec<bool>,
-    pub(crate) selected: Vec<usize>,
-    matched: bool,
-    pending: Vec<usize>,
-    applications: Vec<(ScalarApplicationId, ScalarType, usize)>,
-    indexed_equations: usize,
+    used: Vec<bool>, // Per-equation visited flags; only indices drained from `selected` are reset between queries.
+    pub(crate) selected: Vec<usize>, // Sorted indices into `equations` transitively referenced by the current proposition.
+    matched: bool, // False when no equation matched and index `0` was pushed only to satisfy the transport rule.
+    pending: Vec<usize>, // DFS worklist of equation indices whose RHS terms still need scanning.
+    applications: Vec<(ScalarApplicationId, ScalarType, usize)>, // Sorted `(app, type) -> equation index` cache.
+    indexed_equations: usize, // High-water prefix of `equations` already scanned into `applications`.
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

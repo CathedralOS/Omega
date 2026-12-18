@@ -1,10 +1,7 @@
-/*
-Values and what is known about them. A value is one evaluated scalar with one
-identity; a write never changes it, it changes which value a place holds
-(`bindings`). Knowledge is a row over value identities that never becomes
-false. What changes is only where a row is available, which is a dominance
-question over `ProgramPoint`s.
-*/
+// Support module for `tables`: defines immutable scalar value rows (`ValueRow`)
+// and monotonic `KnowledgeRow`s over value identities. A write never mutates a
+// value — it updates what a place holds in `bindings` — so a knowledge row
+// never becomes false, only available from its `ProgramPoint` by dominance.
 
 use semantic_vocabulary::{
     BlockId, EdgeId, EvidenceTermId, OperationId, ScalarType, StructuralCaseId,
@@ -111,10 +108,10 @@ impl ValueOrigin {
 /// the crate README, "Open".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnowledgeRow {
-    pub proposition: super::FactId,
+    pub proposition: super::FactId, // Indexes `MachineTables::propositions`.
     pub available_from: ProgramPoint,
     pub justification: Justification,
-    pub premises: Vec<KnowledgeId>,
+    pub premises: Vec<KnowledgeId>, // Transitive closure down to non-`Derived` rows gives the assumption set.
 }
 
 /// Why a knowledge row holds. Every row has exactly one justification; there

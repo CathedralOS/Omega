@@ -1,3 +1,6 @@
+// Pins the embedded bundled core library files against the canonical
+// `core_revision` identity digests recorded in `language_core`.
+
 use bundled_declarations::bytes;
 use language_core::bundled_files::{BundledFile, core_revision};
 

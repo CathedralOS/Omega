@@ -1,9 +1,12 @@
+// Materialized `Token` value view (`TokenKind` + byte `Span`) returned by `TokenStream`
+// accessors and iterators.
+
 use crate::{FloatLiteralKind, IntegerLiteralKind, KeywordKind, PunctuationKind, Span, TokenKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Token {
     pub kind: TokenKind,
-    pub span: Span,
+    pub span: Span, // Half-open byte range into the owning `TokenStream`'s source text.
 }
 
 impl Token {

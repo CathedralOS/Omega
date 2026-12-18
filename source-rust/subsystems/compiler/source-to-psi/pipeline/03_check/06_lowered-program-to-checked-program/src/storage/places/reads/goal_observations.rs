@@ -1,7 +1,5 @@
-//! Sufficient scalar goals after an indexed store. A selected cell contains
-//! either its prior value or the stored operand. Requiring a predicate for
-//! both preserves it when the index is unknown. A captured constant index
-//! selects just the matching cell. Ordinary reads still require one exact identity.
+// Resolves constant write selectors and enumerates sufficient scalar value
+// alternatives after indexed or representation-view stores for goal checking.
 
 use super::super::*;
 

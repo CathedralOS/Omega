@@ -1,11 +1,4 @@
-//! Mathematical declarations for one compilation as a single kernel signature.
-//! Stage 05 builds it from typed declarations; stage 06 checks it once and
-//! verifies each law against earlier entries.
-//!
-//! Self-containing data has no runtime storage and lives only here: data types
-//! as inductive declarations with constructors and induction principles, case
-//! machines as definitions, and laws as statements proved in stage 06 (never
-//! using a law's own statement as evidence).
+// Defines `MathematicalSignature`, operand law classification, and proof-script records for one compilation's kernel signature in the `lowered_program` crate.
 
 use mathematical_kernel::{Declaration, PlainData, Term, TermArena, TermHandle};
 use source_text::SourceSpan;
@@ -167,7 +160,10 @@ pub fn operand_law(arena: &TermArena, statement: TermHandle) -> Option<(u32, Ope
         applied(term).is_some_and(|(head, a, b)| head == op && is(a, first) && is(b, second))
     };
     // A product of a formal and a sum of two formals, and the sum of the two
-    // products it expands to, under two different operations.
+    // products it expands to, under two different operations. De Bruijn indices
+    // count distance from the `Id` body: for 3 formals `(x, y, z)`, `x` is 2,
+    // `y` is 1, `z` is 0; `inner == outer` is rejected so self-distributivity
+    // is not misclassified as distribution over a second operation.
     let distribution = |product, sum| -> Option<(u32, u32, bool)> {
         let (outer, first, second) = applied(product)?;
         let (inner, x, y) = applied(sum)?;

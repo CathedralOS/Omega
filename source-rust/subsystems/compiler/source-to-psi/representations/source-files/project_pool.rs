@@ -4,6 +4,9 @@
 
 #![forbid(unsafe_code)]
 
+// Support module for `source_files`: sliding-window source stream pool with
+// persistent metadata and retained declaration bytes.
+
 use std::io::Read;
 
 use crate::FileSet;
@@ -64,7 +67,7 @@ pub struct RetainedDeclaration {
 pub struct ProjectPool {
     metadata: Vec<u8>,
     retained: Vec<u8>,
-    window: Vec<u8>,
+    window: Vec<u8>, // Always >= STREAM_READ_CHUNK_BYTES; invariant: window_consumed <= window_len <= window.len().
     window_len: usize,
     window_consumed: usize,
     active_file_index: Option<u32>,
@@ -75,13 +78,15 @@ pub struct ProjectPool {
     /// Lazy open-addressed linear-probing index mapping `(package_id, path)` to
     /// dense file index (`u32::MAX` = empty). Allocated only once `files.len()`
     /// exceeds `FILE_INDEX_LINEAR_THRESHOLD`.
-    file_buckets: Vec<u32>,
+    file_buckets: Vec<u32>, // Empty or a power of two so `hash & (len - 1)` indexes without modulo.
     retained_decls: Vec<RetainedDeclaration>,
 }
 
 const FILE_BUCKET_EMPTY: u32 = u32::MAX;
 const FILE_INDEX_LINEAR_THRESHOLD: usize = 8;
 
+// 64-bit FNV-1a over `(package_id, 0xff, path_bytes)`; the 0xff separator
+// keeps package ID bytes distinct from path bytes.
 #[inline]
 fn hash_file_key(package_id: u16, path_bytes: &[u8]) -> usize {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -164,6 +169,7 @@ impl ProjectPool {
             let candidate = self.file_buckets[slot];
             if candidate == FILE_BUCKET_EMPTY {
                 let index = self.push_file_entry(package_id, path_bytes, path_len);
+                // Rehash past 70% load factor using integer multiply to avoid division.
                 if self.files.len() * 10 > self.file_buckets.len() * 7 {
                     self.grow_file_buckets();
                 } else {

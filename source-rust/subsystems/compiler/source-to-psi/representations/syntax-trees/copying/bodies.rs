@@ -1,3 +1,6 @@
+// Recursive copying of states, signatures, statements, expressions, patterns,
+// and type references for `SyntaxCopy`.
+
 use crate::SyntaxTrees;
 use crate::expression::{
     ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern, MatchSubjectCapture,
@@ -74,8 +77,11 @@ macro_rules! copied_state_signature {
     }};
 }
 
-// Insert the first item directly and reserve the rest of the row before
-// recursive copies can append nested rows to the same page.
+// :ReserveRowBeforeRecurse
+// Arena `HandleSpan`s must be contiguous, but copying nested expressions or
+// statements can append inner rows to the exact same arena page. We copy the
+// first element, reserve the remaining slots in one contiguous allocation, and
+// fill them in place after each recursive call returns.
 fn row_slots<T: Copy + Default>(first: T, remaining: usize) -> impl Iterator<Item = T> {
     std::iter::once(first).chain(std::iter::repeat_n(T::default(), remaining))
 }
@@ -915,8 +921,7 @@ impl SyntaxCopy<'_> {
         )
     }
 
-    // Copy the first node before allocating its row. Reserve the remaining
-    // slots together so recursive copies cannot split the enclosing span.
+    // :ReserveRowBeforeRecurse
     fn copy_handle_row<T: Copy>(
         &mut self,
         other: &SyntaxTrees,
@@ -978,6 +983,8 @@ impl SyntaxCopy<'_> {
             return *copied;
         }
         let captured = other.expressions.match_subject(capture);
+        // Inside a `Dispatch` statement, bind directly to the already-copied
+        // dispatch subject slot so the arm's capture and subject stay paired.
         let subject = if dispatch_subject_slot.is_valid() {
             self.statements.expression_handle(dispatch_subject_slot)
         } else {
@@ -1009,8 +1016,9 @@ impl SyntaxCopy<'_> {
         if fields.is_empty() {
             return HandleSpan::empty();
         }
-        // An equality operand can itself copy a pattern. Append the whole row
-        // first and keep only handles across those recursive arena writes.
+        // :ReserveRowBeforeRecurse
+        // An equality operand can itself copy a pattern, so we append the whole
+        // row first and update equality handles after recursing.
         let source = other.expressions.match_fields(fields);
         let copied = self.expressions.insert_match_fields(source.iter().cloned());
         for (field, destination) in source.iter().zip(copied.handles()) {
@@ -1319,8 +1327,9 @@ impl SyntaxCopy<'_> {
             value: self.copy_expression_handle(other, first.value),
             ..first.clone()
         };
-        // A value can append another literal's fields. Reserve the outer row
-        // with its authored names before descending into the remaining values.
+        // :ReserveRowBeforeRecurse
+        // A field value can append another struct literal's fields, so we reserve
+        // the outer row with its authored names before descending into values.
         let pending = remaining.iter().map(|field| TableStructLiteralField {
             value: ExpressionHandle::invalid(),
             ..field.clone()

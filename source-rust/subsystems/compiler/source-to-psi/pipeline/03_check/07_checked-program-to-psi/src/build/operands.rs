@@ -1,5 +1,4 @@
-//! Publish the lowered names as declaration requests in the Build companion.
-//! No source lookup or syntax tree is needed at this boundary.
+// Publishes lowered Stage 05 Build declaration operands into `ProductDeclarationOperand` graphs for the `build` module without reading source text or syntax trees.
 use crate::declaration_selection::ProductDeclarationOperand;
 use crate::declaration_selection::product_operands::{
     ProductArrayLength, ProductOperandName, ProductOperandType, ProductStaticApplication,
@@ -69,6 +68,9 @@ fn capture_type(
             ProductOperandType::Slice(element_handle)
         }
         LoweredBuildType::ConstUnsigned(value) => {
+            // @Volatile: must match `application_identity`'s canonical unsigned
+            // integer wire tag (`integer3:u64<len>:<decimal>`) used when
+            // comparing applied declaration identities.
             let spelling = value.to_string();
             let encoding = format!("integer3:u64{}:{spelling}", spelling.len());
             ProductOperandType::CanonicalConst(
@@ -125,6 +127,9 @@ pub(crate) fn publish(operand: &LoweredBuildOperand) -> Result<ProductDeclaratio
         .path
         .first()
         .ok_or("empty Build declaration operand")?;
+    // Span starts as the path's first-to-last segment range; if the operand
+    // carries a generic/member application, we widen it to cover the authored
+    // application arguments recorded in the graph.
     let mut source_span = *source_span;
     source_span.span.end = operand.path.last().ok_or("empty Build operand")?.1.span.end;
     let path = operand

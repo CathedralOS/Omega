@@ -1,3 +1,6 @@
+// Syntax nodes for `machine`, `state`, `trait`, `MachineBody`, and
+// `StateSignature` declarations.
+
 use crate::item::*;
 
 #[derive(
@@ -15,8 +18,8 @@ pub struct Machine {
     pub attached_data: Option<Identifier>,
     pub spelling: Option<OperatorSpelling>,
     pub is_public: bool,
-    pub bodyless: bool,
-    pub boundary: bool,
+    pub bodyless: bool, // True for external/contract-only machines that declare no states.
+    pub boundary: bool, // True for `boundary` machines crossing an external ABI or FFI edge.
     pub lifetime_parameters: Vec<Identifier>,
     pub type_parameters: HandleSpan<TypeParameter>,
     pub satisfies: HandleSpan<SatisfiesClause>,

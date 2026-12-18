@@ -1,3 +1,6 @@
+// Support module for `propositions`: hash-conses `ScalarTerm` expression trees
+// into dense `TermId` rows backed by `arena::Rows` and `arena::Slices`.
+
 use super::arena::{INLINE_RECURSION_DEPTH, Rows, Slices, Span, postorder};
 use semantic_vocabulary::{
     ByteSequencePredicate, CanonicalStructuralPathSegment as Segment, ClauseDeclaration,
@@ -26,9 +29,9 @@ struct Node {
 #[derive(Debug, Default, Clone)]
 pub(super) struct Terms {
     rows: Rows<Node>,
-    children: Slices<TermId>,
-    paths: Slices<Segment>,
-    reads: Slices<ReadStep>,
+    children: Slices<TermId>, // Child `TermId`s in operand order (for `StructuralRead`, only the dynamic `Index` operands).
+    paths: Slices<Segment>, // Static field/case/index path segments shared by field and extent terms.
+    reads: Slices<ReadStep>, // Structural read step templates whose `ReadStep::Index` entries consume `children` in order.
     wide_integers: Rows<bignum::BigInt>,
 }
 

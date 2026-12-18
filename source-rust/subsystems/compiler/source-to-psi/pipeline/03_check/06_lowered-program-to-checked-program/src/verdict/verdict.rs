@@ -1,71 +1,48 @@
-/*
-The route's verdict on one program: the one result a whole-compilation router
-takes from the lowered-form route, and the only way it should take one.
+// The lowered-form checker's single verdict boundary (`RouteVerdict`).
+//
+// Whole-compilation routing takes its answer from this module and nowhere else.
+// For a single closure, `examination` runs pre-checks, owned cleanup, affine
+// verification (`affine`), proof discharge, ceiling checks, and synchronization
+// progress checks, then assembles one `RouteVerdict`. For a full compilation,
+// `compilation` sequences callable arrivals, compilation-wide laws, generic
+// check forms and conformance witnesses (`witnesses`), the root closure, and
+// Pass 2 post-optimization rechecking. Accepted closures flow into `accepted`
+// (advisories, publication handoff, and proof-callable acceptance via
+// `ranked_calls`), while `diagnostics` locates refusals via `Roster` and
+// formats rejection messages.
+//
+// Verdict precedence is strict:
+// - `Unsupported` (`RouteVerdict::FallBack`) wins over `Unproved`, because we
+//   have not judged a closure we cannot lower whole and must report the
+//   unsupported construct rather than a partial failure list.
+// - `Rejected` wins over `Incomplete` whenever any obligation failed a rule the
+//   prover owns, or when any structural failure (`Unestablished`, `Violation`,
+//   `ConflictingLoan`, `ExceededCeiling`, or formation failure) occurred.
+// - Only when every remaining failure is a missing prover rule or exhausted
+//   budget do we return `RouteVerdict::Incomplete`.
+// - Any other refusal (such as `ForeignIdentity`) is an internal route defect
+//   returned as `Err`; a router must never accept a program on it.
 
-`wiki/drafts/designs/check_on_lowered_form.md` ("Route one", Build): "An
-obligation the prover cannot discharge is a compile error for the program,
-never a slower guarded form." Omega 00 trusts every obligation of the module
-it is given and fills evidence only where a seal arrives, so a module with an
-undischarged obligation must never reach it: Omega 00 would accept that
-obligation with no evidence. A complete closure is accepted only after the
-kernel has discharged every obligation and established every use of storage.
-Suspension leaves the complete checked code in place. A program can also be
-rejected for an unproved obligation or unestablished use, left incomplete
-because the prover has no rule for a goal's form, or refused whole because
-the route does not serve some construct in it
-(`RefusalReason::Unsupported`). The variant is still named `FallBack`, but
-nothing falls back since the owner's ruling of 2026-11-12: the router refuses
-the compilation with an error naming the construct, and no other checker
-judges it.
+// An undischarged obligation is always a compile error, never a runtime guard
+// or fallback. Omega 00 trusts every obligation in the module it receives and
+// attaches evidence only where a seal arrives, so a module with an undischarged
+// obligation must never leave this boundary.
+//
+// `RouteVerdict::FallBack` keeps its historical name, but since the owner's
+// ruling of 2026-11-12 nothing falls back to another checker: the router
+// refuses the compilation naming the unsupported construct. `Incomplete`
+// intentionally has no `Diagnostic` constructor here because the closed
+// `Incomplete` resource table has no entry for proof goal forms yet, and an
+// ordinary error diagnostic would misclassify it as `Reject`.
 
-The specification says the same: `wiki/spec/packages/review.md`, "Unproved
-source contracts reject in Psi checking"; `wiki/spec/build/configuration.md`,
-an unproved obligation "grants no equality, inequality, implementation
-selection or runtime fallback". A rejection names what was not proved and
-why, and never claims the obligation is false
-(`wiki/spec/build/compiler_request.md`, "Outcomes": "Failure to find a proof
-is not proof of falsehood"; `wiki/spec/terminal-psi/fact_validity.md`: "The
-false premise must be proved, not inferred from search failure"). The
-diagnostic is an ordinary `Reject` error; no new outcome tag or exit code.
-
-The two unproved outcomes, by the owner's ruling on
-`unproved-goal-form-outcome`: a goal whose form the prover has rules for but
-cannot establish from what the program states is `Reject`; a goal whose form
-it has no rule for is `Incomplete`, the outcome table's "unsupported valid
-case", with "no claim that the unproved conclusion is false"
-(`wiki/spec/build/compiler_request.md`, "Outcomes"). Neither publishes an
-artifact or a runtime fallback. `Reject` wins when both occur: the program
-fails a checking rule whatever the other obligations hold. `Incomplete` has
-no `Diagnostic` constructor here, because the closed `Incomplete` resource
-table has no provision for a proof goal form yet, and a plain error would
-publish it as `Reject`.
-
-`Unsupported` wins over `Unproved`: the route has not judged a closure it
-cannot lower whole, so it reports what it does not support rather than a
-partial list of failures. Either way the program is not accepted. Any other
-refusal is a defect of the route itself (an identity that does not resolve)
-and is returned as `Err`; a router must not accept the program on it.
-
-A use of storage that some path reaches with nothing established in it
-(`RefusalReason::Unestablished`) is a compile error of the same standing as an
-unproved obligation, but it is a structural judgment with no obligation row,
-so a rejection carries the two lists side by side. One such use makes the
-verdict `Rejected` even when every unproved obligation is merely incomplete:
-the program fails a checking rule whatever the prover could or could not do.
-
-A rule of the language that the source form breaks
-(`RefusalReason::Violation`: a value whose type carries other domains than its
-destination declares, a cast that adds a routed domain outside its routes) is
-found by the reader of the typed trees, which refuses the closure with it.
-`fall_back_or_defect` is the one place a refusal becomes a verdict, so that
-refusal is a rejection with its own list, `violations`, and the same standing
-as the others; only `RefusalReason::Unsupported` says "not supported yet".
-
-A loan that may not be formed (`RefusalReason::Conflict`: two loans of one
-call that may share storage with one of them exclusive, or an exclusive
-reborrow of storage held shared) has the same standing, and is listed beside
-the other two as a `ConflictingUse`.
-*/
+// Governing specifications and rulings:
+// - `wiki/drafts/designs/check_on_lowered_form.md` ("Route one", Build)
+// - `wiki/spec/packages/review.md` ("Unproved source contracts reject in Psi checking")
+// - `wiki/spec/build/configuration.md` (unproved obligations grant no runtime fallback)
+// - `wiki/spec/build/compiler_request.md` ("Outcomes": `Reject` vs `Incomplete`,
+//   and failure to prove is not proof of falsehood)
+// - `wiki/spec/terminal-psi/fact_validity.md` (falsehood must be proved, not
+//   inferred from search failure)
 
 mod accepted;
 mod affine;

@@ -1,3 +1,5 @@
+// Result types, search budgets, diagnostic formatting, and carrier-key encoding for mathematical law judgments.
+
 use super::*;
 
 /// How many rewrite attempts one case of one law may make.
@@ -68,6 +70,9 @@ pub(super) fn carriers(
             .get(position)
             .map(|declaration| &declaration.kind)
         {
+            // A mutual inductive block lays out its type declarations,
+            // recursors, and constructors contiguously; include the whole block
+            // so the carrier key's signature prefix is self-contained.
             Some(proof_admission::DeclarationKind::Inductive {
                 num_mutual,
                 mutual_index,

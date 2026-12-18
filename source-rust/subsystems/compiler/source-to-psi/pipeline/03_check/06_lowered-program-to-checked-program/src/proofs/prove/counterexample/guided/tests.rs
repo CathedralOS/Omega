@@ -1,3 +1,5 @@
+// Unit tests for equation-graph slotting, tight-range preservation, and guided counterexample search.
+
 use super::*;
 use arena::IdTable;
 use semantic_vocabulary::{

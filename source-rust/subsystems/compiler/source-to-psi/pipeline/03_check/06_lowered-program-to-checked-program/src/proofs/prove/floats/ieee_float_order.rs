@@ -1,7 +1,5 @@
-//! Search only positive IEEE order edges and kernel-decided literal bridges.
-//! Parent links retain the actual premise recipes; only the selected path is
-//! expanded into a proof evidence record. Ordered and NaN-inclusive complements remain
-//! different predicates throughout this search.
+// Support for `floats`: searches positive IEEE-754 order and equality chains
+// over a flat CSR graph and refutes exact complements or impossible literal cycles.
 
 use super::super::{
     PrimitiveJudgment, ProofNode, ProofRule, Proposition, Prover, ScalarTerm, decide_primitive,
@@ -114,20 +112,19 @@ enum Step {
 }
 
 struct DenseOrderEdge {
-    target_node: usize,
-    strict: bool,
-    step: Step,
+    target_node: usize, // Dense index into `OrderGraph::nodes`.
+    strict: bool,       // True for `<`, false for `<=` (and `==` edges).
+    step: Step,         // Premise recipe; only materialized if this edge lands on the winning path.
 }
 
-/// Flat dense-node CSR adjacency graph for positive IEEE order search.
-/// Mirrors `proofs/floats/ieee_float_order.omg` so graph construction avoids
-/// O(V^2) `Vec::insert` shifts and per-node heap vectors, and BFS tracks
-/// `(node, strict)` reachability in a flat `2 * node_count` bool table with
-/// zero term clones or binary searches inside the traversal loop.
+// Flat dense-node CSR adjacency graph for positive IEEE order search. Mirrors
+// `proofs/floats/ieee_float_order.omg` so graph construction avoids per-node
+// heap vectors, and BFS tracks `(node, strict)` reachability in a flat
+// `2 * node_count` bool table without cloning terms or binary-searching per hop.
 struct OrderGraph<'a> {
-    nodes: Vec<&'a ScalarTerm>,
-    edge_offsets: Vec<usize>,
-    edges: Vec<DenseOrderEdge>,
+    nodes: Vec<&'a ScalarTerm>, // Strictly sorted unique endpoints; lookup is `binary_search`.
+    edge_offsets: Vec<usize>,   // CSR row offsets (`nodes.len() + 1`) into `edges`.
+    edges: Vec<DenseOrderEdge>, // Outgoing edges grouped by source node in insertion order.
 }
 
 impl<'a> OrderGraph<'a> {
@@ -198,10 +195,10 @@ impl<'a> OrderGraph<'a> {
 }
 
 struct DenseReached {
-    node: usize,
-    strict: bool,
-    previous: Option<usize>,
-    edge_index: usize,
+    node: usize,             // Dense index into `OrderGraph::nodes`.
+    strict: bool,            // Whether any edge on the path from `start_node` was strict (`<`).
+    previous: Option<usize>, // Parent index in `reached` (`None` at the root).
+    edge_index: usize,       // Index into `OrderGraph::edges` that reached this state.
 }
 
 impl Prover<'_> {
@@ -755,14 +752,17 @@ fn attempted_cycle_hash(key: AttemptedCycleKey) -> usize {
     mixed as usize
 }
 
+// Small inline set of `(format, literal)` cycle probes already tested during
+// `refute_ieee_relations`, spilling to a power-of-two open-addressed table at
+// 70% load once more than `INLINE_ATTEMPTED_CYCLE_LIMIT` literals appear.
 enum AttemptedCycleSet {
     Inline {
         entries: [AttemptedCycleKey; INLINE_ATTEMPTED_CYCLE_LIMIT],
-        count: usize,
+        count: usize, // Active prefix in `entries[..count]`.
     },
     Spilled {
-        slots: Vec<Option<AttemptedCycleKey>>,
-        occupied_count: usize,
+        slots: Vec<Option<AttemptedCycleKey>>, // Power-of-two length for bitmask probing.
+        occupied_count: usize,                 // Maintained under 70% load (`* 10 < len * 7`).
     },
 }
 

@@ -1,3 +1,7 @@
+// Support test module for `side_table`: exercises `PreparedSideTable` 1-based
+// sentinel invariants, constant pools, specialization deduplication, dense
+// per-spec slices, closed calls, provider bindings, and fail-closed refusals.
+
 use numeric_literals::{EvaluatedConstant, FloatFormat};
 
 use super::{

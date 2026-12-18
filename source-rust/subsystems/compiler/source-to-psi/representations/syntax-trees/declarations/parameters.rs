@@ -1,3 +1,6 @@
+// Syntax nodes for declaration telescope parameters (`TypeParameter`,
+// `TypeParameterKind`, `MachineParameterContract`, and `PropositionParameterSignature`).
+
 use crate::item::*;
 
 #[derive(

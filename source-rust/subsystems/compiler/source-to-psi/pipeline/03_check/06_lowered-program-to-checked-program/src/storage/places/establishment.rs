@@ -1,5 +1,4 @@
-//! Storage initialization, zero-establishment, minted obligation verification,
-//! and entry-read resolution.
+// Resolves storage initialization, zero-establishment values, minted `DataDomain` obligation coverage, and symbolic entry reads.
 
 use super::*;
 
@@ -15,7 +14,7 @@ enum StepMatch {
 /// Adapts a domain predicate whose subject is `subject` to bindings that expect
 /// `terminal_check_tables::program::self_place()`.
 pub(super) struct SubjectBindings<'b, B> {
-    pub(super) subject: PlaceId,
+    pub(super) subject: PlaceId, // Predicate's declared subject place, remapped to `self_place()` for `inner`.
     pub(super) inner: &'b mut B,
 }
 
@@ -108,8 +107,8 @@ impl<B: crate::Bindings<Error = crate::Unbound>> crate::Bindings for SubjectBind
 
 /// An input's cell under the name `Storage::entry_read` gives it.
 struct EntryCell {
-    path: Vec<semantic_vocabulary::ScalarReadProjection>,
-    ty: ScalarType,
+    path: Vec<semantic_vocabulary::ScalarReadProjection>, // Rebased projection from the formal root to this scalar cell.
+    ty: ScalarType,                                       // Scalar type at the tip of `path`.
     /// No write in the machine can change the cell: the input is shared, or
     /// each runtime extent on the path lies behind a shared stored reference.
     frozen: bool,

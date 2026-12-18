@@ -1,6 +1,10 @@
+// Proves laws over indexed data families (`prove_family`) and pure integer laws
+// (`prove_integers`) via source-integer search and rewrite fallback, plus
+// induction frame and variable-renaming helpers.
+
 use super::*;
 
-/// value.
+/// Proves a law over an indexed data family by induction on the indexed value.
 ///
 /// Each case of the data is a goal about integers: for arbitrary indices
 /// and payload values of the case, from what the data's declaration

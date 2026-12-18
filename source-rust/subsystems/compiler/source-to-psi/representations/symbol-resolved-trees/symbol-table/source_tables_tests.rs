@@ -1,3 +1,6 @@
+// Unit tests for structural interning, prefix stability, abstract service-reach
+// bounds, and seeded domain lookup in `source_tables`.
+
 mod external_bindings {
     use super::super::{ExternalBindingId, ExternalBindingIdentity, ExternalBindingTable};
 

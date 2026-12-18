@@ -1,4 +1,27 @@
-//! Source map, file activation, visibility rules, and source catalogue.
+// Source admission map, selection masks, visibility predicates, and the
+// append-only `SourceCatalogue` shared across compilation views.
+//
+// Each admitted file is wrapped in `Arc<AdmittedSource>` so clones and
+// snapshots share source bytes and precomputed metadata (`root_hash`,
+// `bundled`, `logical_filename`, `content_digest`, `digest`) without copying
+// or rehashing. `SourceCatalogue` owns an append-only backing `SourceMap` plus
+// an open-addressed `CheckedInstanceIndex` so repeated admissions of the same
+// checked instance reuse its exact `SourceId`. Individual compilations take a
+// `SourceMap` view over that prefix with a `SourceSelection` (`All` or
+// `Explicit(Vec<bool>)`) and a sorted `selected_ids` mirror so iteration visits
+// only active files instead of scanning the whole catalogue. `verified_catalogue`
+// records a `(catalogue_id, prefix_len)` watermark so `retains_selection` can
+// confirm coordinate stability in O(1) unless an in-place edit cleared it.
+//
+// Scope boundary: owns source admission, coordinate stability, package/stratum
+// visibility rules, and relocation-invariant canonical encoding for core reuse.
+// It does not parse files, allocate symbols, or grant execution authority
+// (`InvocationSourceConsent` only governs private source access inside a
+// captured Build invocation).
+//
+// Provenance: unit tests live in inline `mod tests` and `mod identity_tests`
+// at the bottom of this file.
+
 use language_core::bundled_files::{BuildCompanionFile, BundledFile};
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use source_admission::SourceFile;
@@ -196,12 +219,11 @@ pub trait InvocationSourceConsent: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AdmittedSource {
     file: SourceFile,
-    // A lookup hint only. Always compare the full root on a collision.
-    root_hash: u64,
-    bundled: Option<AdmittedBundledFile>,
+    root_hash: u64, // Lookup hint only; always compare the full `package_root` on a collision.
+    bundled: Option<AdmittedBundledFile>, // Authenticated against installed bytes at admission/decode.
     logical_filename: Result<String, String>,
-    content_digest: [u8; 32],
-    digest: Result<[u8; 32], String>,
+    content_digest: [u8; 32], // BLAKE3 digest of `file.source` bytes.
+    digest: Result<[u8; 32], String>, // Toolchain identity digest for toolchain files, else `Ok(content_digest)`.
 }
 
 impl AdmittedSource {
@@ -253,15 +275,14 @@ fn insert_selected_id_sorted(ids: &mut Vec<SourceId>, id: SourceId) {
 
 #[derive(Debug, Clone)]
 pub struct SourceMap {
+    // --- Admitted files, active selection, and derived caches ---
     files: Vec<Arc<AdmittedSource>>,
-    selected_toolchain_identities: Result<Vec<(SourceId, [u8; 32])>, String>, // Selected toolchain identities in `SourceId` order.
+    selected_toolchain_identities: Result<Vec<(SourceId, [u8; 32])>, String>, // Selected toolchain identities in `SourceId` order (rebuilt on decode).
     selection: SourceSelection,
-    // Sorted selected `SourceId`s when `selection` is `Explicit`, so iteration visits
-    // only selected files instead of scanning the entire catalogue backing prefix.
-    selected_ids: Option<Vec<SourceId>>,
-    // Proven `(catalogue_id, prefix_len)` watermark when `self.files` was extended
-    // monotonically from a `SourceCatalogue` without in-place row edits.
-    verified_catalogue: Option<(u64, usize)>,
+    selected_ids: Option<Vec<SourceId>>, // Sorted active IDs when `selection` is `Explicit`, avoiding full-prefix scans.
+    verified_catalogue: Option<(u64, usize)>, // Proven `(catalogue_id, prefix_len)` watermark; cleared on any in-place row edit.
+
+    // --- Scope routing and Build/Product provenance (serialized) ---
     source_rejoins: Vec<(SourceId, SourceId)>, // Producer-issued correspondence when an anonymous Build capture becomes a Product instance.
     product_dependencies: ProductDependencies, // Authorized `DependencyPurpose::Product` alias edges by requester.
     query_dependencies: Option<(PathBuf, DependencyEdges)>, // Invocation-local routing before Build has a final declaration owner.
@@ -444,10 +465,13 @@ fn hash_checked_instance(
     mixed ^ (mixed >> 32)
 }
 
+// Open-addressed deduplication index over `SourceCatalogue::backing.files`.
+// Buckets store 1-based `SourceId`s (`NonZeroU32`) with power-of-two capacity
+// kept at <= 50% load (`next_entries * 2`).
 #[derive(Debug, Default, Clone)]
 struct CheckedInstanceIndex {
-    buckets: Vec<Option<NonZeroU32>>,
-    hashes: Vec<u64>,
+    buckets: Vec<Option<NonZeroU32>>, // Power-of-two table; `Some(n)` refers to `SourceId(n - 1)`.
+    hashes: Vec<u64>,                 // Parallel to `backing.files`, indexed by `SourceId.0`.
 }
 
 impl CheckedInstanceIndex {
@@ -600,9 +624,9 @@ impl CheckedInstanceIndex {
 
 #[derive(Debug)]
 pub struct SourceCatalogue {
-    id: u64,
-    backing: SourceMap,
-    checked_index: CheckedInstanceIndex,
+    id: u64,            // Monotonic process-local ID paired with `SourceMap::verified_catalogue`.
+    backing: SourceMap, // Append-only coordinate prefix shared across derived selections.
+    checked_index: CheckedInstanceIndex, // O(1) lookup for reusable checked instances.
 }
 
 impl Default for SourceCatalogue {

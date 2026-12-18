@@ -1,45 +1,35 @@
-/*
-What each operation stores, derived from the lowered form, and the checks
-that elaboration's tables say the same.
+// Store-log derivation and indexing for one machine: we derive every storage
+// write directly from the lowered operations (`Storage::stores`), fold in
+// retained-mutable-loan invalidations (`record_retained_mutable_loan_writes`),
+// and pack the completed log into a two-level `(block, root) -> &[log_index]`
+// CSR (`BlockWriteIndex`) so `reaching_writes_rev` scans only writes sharing a
+// physical root in reverse authored order.
+//
+// Each lowered operation emits its stores with whole-root writes before field
+// writes:
+// - record and case literals store each scalar or moved structural operand
+//   (with `Stored::Case` preceding payload fields and `Stored::ErasedScalar`
+//   for erased field terms);
+// - zero establishments write `Stored::Zeroed` once on the fresh root so reads
+//   derive typed zeros and first-declared sum cases on demand;
+// - copies, field stores, and view field stores emit `Stored::Moved`, while
+//   scalar stores emit `Stored::Value`;
+// - calls emit `Stored::Established` for their result and writable borrows,
+//   plus `Stored::IdentityTransfer` where checked `ensures` prove pure value
+//   identity with an owned or shared argument;
+// - retained mutable loans emit `Stored::MayChange(RetainedMutableLoan)` where
+//   the loan leaves `live` so pre-completion value facts cannot survive past
+//   the holder's mutation window.
+//
+// Before any reaching walk queries the log, we authenticate the two tables
+// elaboration still supplies: `places_are_interned` verifies one unique place
+// row per `(parent, segment)` path, and `Storage::initial_contents_are_declared`
+// verifies every storage snapshot against its owner's entry or call return.
 
-Every goal over a field is stated over the value its leaf holds: a read
-equation, a data type's `requires` clause, a requirement over a field of a
-record actual. If the answer came from elaboration's write log, one row
-logged with another value would prove another goal and nothing would notice.
-So the walk reads the stores from the operations themselves
-(`Storage::stores`), which state the same thing:
-
-- A record literal stores each operand into its field of the fresh root: a
-  scalar operand as that value, a record operand as what its source held.
-- A case literal establishes its fresh root as `result_case`, then stores
-  each payload operand the same way.
-- A zero establishment writes its fresh root once. Each checked read derives
-  the typed zero for its selected leaf from that store.
-- A whole copy stores what its source held into its fresh root, and a record
-  stored into a field stores what its source held into that field.
-- A scalar store stores its value into exactly the leaf it names, and a view
-  store puts what its source descriptor held into exactly the field it names.
-- A call's record result holds what the callee returned, and a place the
-  call borrows exclusively holds what the callee left there.
-- A scalar local declared without an initializer is zero-constructed
-  (`local-without-initializer`): `EstablishPrimitiveLocal` stores its
-  operand into the fresh home.
-
-An operation that is none of these, reads no storage and has no scalar
-semantics is refused as `ForeignIdentity`: it may store somewhere, and an
-operation left out here would be a store nothing reaches.
-
-The walk reads only this derived log; nothing else states what storage
-holds. Two tables elaboration still hands over are checked, and a difference
-is a `ForeignIdentity` refusal, which `judge` returns as `Err`:
-
-- the place table must hold one place per path, since a place identity
-  stands for its path wherever a table names one
-  (`places_are_interned`);
-- a storage snapshot must name a scalar leaf at its owner's entry or the
-  normal return of its exact establishing call, with the leaf's type
-  (`Storage::initial_contents_are_declared`).
-*/
+// Scope boundary: we never read elaboration's write log, because every field
+// goal is stated over the value its leaf holds — a mismatched log row would
+// prove another goal. Any operation not accounted for here that produces
+// storage or lacks scalar semantics fails closed as `ForeignIdentity`.
 
 use arena::IdTable;
 use semantic_vocabulary::{
@@ -1758,10 +1748,10 @@ impl<'a> Storage<'a> {
 /// `Vec::insert` shifts, and `reaching_writes_rev` probes contiguous slices.
 #[derive(Default)]
 pub(super) struct BlockWriteIndex {
-    block_root_offsets: Vec<u32>,
-    roots: Vec<PlaceId>,
-    root_write_offsets: Vec<u32>,
-    writes: Vec<usize>,
+    block_root_offsets: Vec<u32>, // Length `block_count + 1`; slices `roots` per block slot.
+    roots: Vec<PlaceId>, // Sorted strictly ascending within each block's slice for binary search.
+    root_write_offsets: Vec<u32>, // Length `roots.len() + 1`; slices `writes` per `(block, root)`.
+    writes: Vec<usize>,  // Ascending indices into `StoragePlan::log`.
 }
 
 impl BlockWriteIndex {

@@ -1,6 +1,18 @@
 //! Source-issued provider choices and completed Build bindings for one Psi publication and target.
 #![forbid(unsafe_code)]
 
+// We seal a target's `SourceProviderDemand` inside `PublishedTargetProviders`
+// alongside the manifest identity of the `CanonicalTerminalArtifact` and the
+// deployment target name it was computed for. Downstream consumers unpack the
+// demand through `receive`, which verifies both the artifact manifest identity
+// and the target string and refuses with `ForeignProviderDemand` if either
+// differs—even when two artifacts share the same semantic identity but differ
+// in their manifest (such as attached debug maps).
+
+// Scope boundary: this crate carries already-closed provider reach and
+// materialized Build bindings for one publication; it does not resolve
+// providers, run Build evaluations, or inspect source trees.
+
 use build_model::receipts::NativeBindingMaterialization;
 use diagnostics::{Diagnostic, PublicationRefusalKind};
 use psi_provider_selections::logical_reach::ClosedLogicalProviderReach;
@@ -66,7 +78,7 @@ impl SourceProviderDemand {
 /// One publication's selected deployment. Receiving it requires the same program and target.
 #[derive(Clone)]
 pub struct PublishedTargetProviders {
-    manifest: TerminalArtifactIdentity,
+    manifest: TerminalArtifactIdentity, // Manifest-level digest, not just semantic identity, so debug/manifest drift is caught.
     target: String,
     demand: SourceProviderDemand,
 }
@@ -102,6 +114,8 @@ impl PublishedTargetProviders {
                     == semantic_vocabulary::source_selections::CompositionMode::Independent
             })
             .map(|provider| {
+                // Independent composition compiles the supplier separately, so
+                // an unowned (non-package) provider cannot be linked as one.
                 provider.choice.provider_package.ok_or_else(|| {
                     "separately compiled supplier needs a package-owned provider".to_owned()
                 })

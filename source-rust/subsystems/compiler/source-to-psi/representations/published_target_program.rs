@@ -1,5 +1,9 @@
 //! The published Psi and source-issued declarations that belong to one deployment.
 
+// Bundles a deployment's `PublishedPsi`, target provider choices, behavior
+// exclusions, and compact `RuntimePermissionDeclarations` extracted without
+// retaining `TypedTrees`.
+
 use crate::PublishedPsi;
 use checked_program_to_psi::PublishedTargetProviders;
 use diagnostics::{Diagnostic, PublicationRefusalKind};
@@ -76,7 +80,7 @@ impl RuntimeServiceDeclaration {
 /// summarized so native emission does not retain the full typed trees.
 #[derive(Clone)]
 pub struct RuntimePermissionDeclarations {
-    root_grants: Arc<[symbols::root_grants::AuthoredRootGrant]>,
+    root_grants: Arc<[symbols::root_grants::AuthoredRootGrant]>, // Parallel to `root_grant_packages`; same length and index order.
     root_grant_packages: Arc<[Option<semantic_vocabulary::PackageKeyIdentity>]>,
     services: Arc<[RuntimeServiceDeclaration]>,
 }
@@ -120,6 +124,8 @@ impl RuntimePermissionDeclarations {
                 .with_refusal_kind(PublicationRefusalKind::RuntimePermissionDeclarationInvalid),
             ]
         };
+        // Memoize toolchain identity digests per SourceId slot so multiple
+        // boundary traits declared in the same toolchain file hash it once.
         let mut toolchain_digests: Vec<Option<Result<[u8; 32], String>>> = Vec::new();
         let mut services = Vec::new();
 
@@ -134,6 +140,8 @@ impl RuntimePermissionDeclarations {
             let Some(file) = sources.get(span.source_id) else {
                 continue;
             };
+            // Exclude Build-scoped boundary traits so they cannot leak into
+            // Product runtime consent checks.
             if file.dependency_scope != source_provenance::DependencyScope::Product {
                 continue;
             }

@@ -1,3 +1,5 @@
+// Mathematical integer interval and correlated affine image search for arithmetic bounds and landing.
+
 use super::super::*;
 
 impl<'a> Prover<'a> {
@@ -484,6 +486,8 @@ impl<'a> Prover<'a> {
                 let mut checked_roots: CandidateMap<&ScalarTerm, Option<usize>> =
                     CandidateMap::default();
                 let mut witnesses: Vec<(IntegerAffineWitness, _)> = Vec::new();
+                // Pass 0 checks `target` as written; pass 1 commutes `Add`/`Multiply`
+                // operands so the affine checker can root at either side.
                 for pass in 0..2 {
                     let exchanged;
                     let active_target = if pass == 0 {

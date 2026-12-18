@@ -1,15 +1,14 @@
-//! Equalities that follow from the equations among the facts by a linear
-//! combination over mathematical integers.
-//!
-//! The floor leaves out general linear combinations
-//! (`wiki/drafts/designs/required_automatic_discharge.md`, "Left out"), and a
-//! checker may prove more than the floor. These proofs use only existing
-//! proof evidence rules, so the kernel re-checks every step. Each equation
-//! `a == b` used with coefficient `+1` rewrites the current endpoint `T` of an
-//! order chain to `b + (T - a)`: the closed-relation primitive orders `T` and
-//! `a + (T - a)`, whose ring normal forms agree, and
-//! `IntegerMathOrderTranslation` carries `a <= b` to `a + t <= b + t`.
-//! Antisymmetry joins the two directions of the goal.
+// Integer Gaussian-elimination linear solver and order-chain proof builder over mathematical and scalar equations.
+//
+// The floor leaves out general linear combinations
+// (`wiki/drafts/designs/required_automatic_discharge.md`, "Left out"), and a
+// checker may prove more than the floor. These proofs use only existing proof
+// evidence rules, so the kernel re-checks every step. Each equation `a == b`
+// used with coefficient `+1` rewrites the current endpoint `T` of an order
+// chain to `b + (T - a)`: the closed-relation primitive orders `T` and
+// `a + (T - a)`, whose ring normal forms agree, and
+// `IntegerMathOrderTranslation` carries `a <= b` to `a + t <= b + t`.
+// Antisymmetry joins the two directions of the goal.
 
 use super::super::*;
 use semantic_vocabulary::IntegerMathLiteral;
@@ -27,8 +26,8 @@ const EMPTY_ATOM_SLOT: u32 = u32::MAX;
 /// `Form` arithmetic and Gaussian elimination never clone `IntegerMathTerm`s.
 #[derive(Default)]
 struct AtomInterner {
-    atoms: Vec<IntegerMathTerm>,
-    slots: Vec<u32>,
+    atoms: Vec<IntegerMathTerm>, // Dense table indexed by `AtomId.0`.
+    slots: Vec<u32>, // Power-of-two open-addressing table; `EMPTY_ATOM_SLOT` marks empty.
 }
 
 impl AtomInterner {
@@ -52,6 +51,7 @@ impl AtomInterner {
 
     fn insert_slot(&mut self, id: AtomId) {
         debug_assert_ne!(id.0, EMPTY_ATOM_SLOT);
+        // Keep load factor <= 70% using integer multiplication instead of float division.
         if self.slots.is_empty() || self.atoms.len() * 10 >= self.slots.len() * 7 {
             self.grow();
             return;
@@ -185,7 +185,7 @@ impl AtomTable for OverlayInterner<'_> {
 /// `AtomId` with strictly nonzero coefficients.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Form {
-    atoms: Vec<(AtomId, i128)>,
+    atoms: Vec<(AtomId, i128)>, // Sorted by `AtomId`; every stored coefficient is nonzero.
     constant: i128,
 }
 
@@ -702,7 +702,7 @@ fn literal_term(value: i128) -> Option<IntegerMathTerm> {
 /// equations. Cross multiplication eliminates a pivot without fractions.
 struct Row {
     form: Form,
-    uses: Vec<i128>,
+    uses: Vec<i128>, // Integer multiplier for each input equation in `CachedLinearSystem::equations`.
 }
 
 impl Row {

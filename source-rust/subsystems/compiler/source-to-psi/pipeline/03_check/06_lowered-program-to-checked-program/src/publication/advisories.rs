@@ -1,4 +1,4 @@
-//! Warnings about a compilation the checker accepted, computed on first read.
+// Defers advisory warning searches for an accepted compilation until first read, then caches and releases the retained inputs.
 use crate::Discharge;
 use crate::verdict::AcceptedProgram;
 use checked_program::CheckedProgram;
@@ -15,19 +15,19 @@ use terminal_check_tables::program::Elaboration;
 /// proof searches just to discard the diagnostics. Keep every accepted part
 /// until the first read, then release the parts after aggregation.
 pub struct AcceptedAdvisories {
-    pending: Mutex<AdvisoryParts>,
-    cached: OnceLock<Vec<Diagnostic>>,
+    pending: Mutex<AdvisoryParts>, // Retained accepted parts; cleared to empty once `cached` is populated.
+    cached: OnceLock<Vec<Diagnostic>>, // Materialized deduplicated warnings in judgment order.
 }
 
 #[derive(Default)]
 struct AdvisoryParts {
     /// The root closure, whose program publication also holds, with the
     /// discharge that accepted it. Absent when `original_advisories` reports instead.
-    root: Option<(Arc<CheckedProgram>, Discharge)>,
+    root: Option<(Arc<CheckedProgram>, Discharge)>, // `None` when Pass 1 already materialized warnings before optimization.
     // A transformation may expose new constants. Source warnings must still
     // describe the program as written, from its first judgment.
-    original_advisories: Option<Vec<Diagnostic>>,
-    additional: Vec<(Arc<Elaboration>, Discharge)>,
+    original_advisories: Option<Vec<Diagnostic>>, // Pre-optimization warnings captured before Pass 1's closure is dropped.
+    additional: Vec<(Arc<Elaboration>, Discharge)>, // Generic check forms and witnesses, kept in judgment order.
 }
 
 impl std::fmt::Debug for AcceptedAdvisories {

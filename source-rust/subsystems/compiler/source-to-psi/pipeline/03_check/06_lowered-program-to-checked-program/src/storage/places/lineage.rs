@@ -1,3 +1,6 @@
+// Place lineages, conservative address-family overlap, and immutable
+// entry/call storage boundary indices shared across checking phases.
+
 use super::*;
 
 /// A place as its root and the segments from the root down to it. A place
@@ -379,13 +382,13 @@ pub(in crate::storage::places) fn asked_root(asked: Asked<'_>) -> PlaceId {
 /// Lowering fixes the snapshot names and control-flow shape before inference
 /// can publish contracts. Each proof phase reads the same boundary indices.
 pub(crate) struct StorageBoundaries {
-    pub(in crate::storage::places) entry: Vec<Option<ValueId>>,
-    call_offsets: Vec<u32>,
-    call_entries: Vec<(ExactPlaceId, ValueId)>,
-    pub(in crate::storage::places) entry_cases: Vec<CaseName>,
-    call_case_offsets: Vec<u32>,
-    call_case_entries: Vec<CaseName>,
-    pub(in crate::storage::places) reaching_budget: usize,
+    pub(in crate::storage::places) entry: Vec<Option<ValueId>>, // Indexed by `ExactPlaceId - 1`; `Some` holds the entry snapshot value.
+    call_offsets: Vec<u32>, // CSR offsets per operation slot into `call_entries`; empty when no call publishes snapshots.
+    call_entries: Vec<(ExactPlaceId, ValueId)>, // Sorted by `ExactPlaceId` within each call slot for binary search.
+    pub(in crate::storage::places) entry_cases: Vec<CaseName>, // Sorted by `(place, case)` at machine entry.
+    call_case_offsets: Vec<u32>, // CSR offsets per operation slot into `call_case_entries`.
+    call_case_entries: Vec<CaseName>, // Sorted by `(place, case)` within each call slot.
+    pub(in crate::storage::places) reaching_budget: usize, // Upper bound on copy-chain depth (`ops + block_args + 1`).
 }
 
 impl StorageBoundaries {
@@ -577,6 +580,9 @@ impl StorageBoundaries {
 
 #[cfg(test)]
 mod tests {
+    // Place lineages, conservative address-family overlap, and immutable
+    // entry/call storage boundary indices shared across checking phases.
+
     use super::*;
     use semantic_vocabulary::StructuralFieldId;
 

@@ -1,11 +1,12 @@
-//! A child proof keeps the same context and axioms and appends one assumption.
-//! It can reuse the parent's simplified premise if its equations still match.
+// Caches parent-branch normalized premises (`NormalizedPremises`) so child
+// case splits reuse identically-derived facts and share their `ProofCell` slots.
+
 use super::{Fact, Proposition, ValueFamily};
 use std::ops::Range;
 
 struct ResultRow {
-    equations: Range<usize>,
-    result: usize,
+    equations: Range<usize>, // Slice into `NormalizedPremises::equation_facts` for the equations that derived `result`.
+    result: usize, // Parent fact index of the normalized outcome (equals the input index when unchanged).
 }
 
 #[derive(Default)]

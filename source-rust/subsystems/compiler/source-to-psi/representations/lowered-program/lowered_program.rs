@@ -1,5 +1,21 @@
-//! Stage 05 supplies one lowered program to stage 06. The root closure, generic
-//! forms, and conformance witnesses are checked together before publication.
+// Defines Stage 05's complete handoff to Stage 06 (`TerminalCompilation` and
+// `PreparedCompilation`).
+//
+// `TerminalCompilation` either short-circuits with callable formation failures
+// or a formation defect, or delivers a `PreparedCompilation` containing:
+// - `closure`: the root lowered `Elaboration` (plus `further` refusal readings
+//   collected after the first refusal so one run reports every unreadable machine).
+// - `arrivals`: proof-only symbolic calls from installed arrivals to their
+//   continuations.
+// - `forms` and `witnesses`: demanded generic check forms and conformance
+//   modules, linked to root selections via `selection_witnesses`.
+// - `mathematics`: all mathematical declarations, inductive data, and laws for
+//   the compilation assembled into one kernel signature.
+
+// Scope boundary: this crate carries lowered forms, proof obligations, and
+// source-to-machine correspondence only; it carries no Stage 06 checking
+// verdict or publication authority.
+
 #![forbid(unsafe_code)]
 
 pub mod compilation;
@@ -32,7 +48,7 @@ pub enum RootPurpose {
 
 #[derive(Debug, Clone)]
 pub struct PreparedCompilation {
-    pub root_purpose: RootPurpose,
+    pub root_purpose: RootPurpose, // `Inspection` preserves incoming obligations for supplier composition.
     /// Exact fused Build provider bodies available to synchronization checking.
     /// Other providers remain pending until their installation is verified.
     pub synchronization_providers: Vec<(

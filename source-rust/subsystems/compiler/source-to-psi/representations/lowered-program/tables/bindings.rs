@@ -1,24 +1,9 @@
-/*
-Places and what a write leaves in them. A place is one dense identity whose row
-names its origin (a root, or a parent plus one typed segment), so "this place"
-has exactly one representation. Elaboration mints at most one row per root and
-per (parent, segment) pair, so two occurrences of the same path are the same
-identity: equal identities are equal places.
-
-The converse does not hold. Different identities are not disjoint places: a
-root overlaps every projection beneath it, and `FixedIndex(3)` and
-`RuntimeIndex { selector }` with a selector known to equal 3 are two rows for
-one storage cell. Overlap is a question the checker answers from parent links
-and knowledge about selector values. Nothing may treat unequal identities as
-disjoint.
-
-The checker derives its own write log from the lowered operations: in program
-order, what each place holds after each write (`Content`). The binding at a
-point is the last reaching write to the place or to any place that overlaps it.
-
-Elaboration indexes roots by `PlaceId` (`MachineTables::roots`) and children
-by their projection segment (`PlaceRow::children`).
-*/
+// Support module for `tables`: represents exact projected storage places
+// (`PlaceRow`) and write outcomes (`Content`), interned by `(parent, segment)`
+// so equal paths share one `ExactPlaceId`. Note that unequal IDs are not
+// necessarily disjoint — overlap (root vs. child, or `FixedIndex(3)` vs. a
+// `RuntimeIndex` whose selector equals 3) is decided by the checker from
+// parent links and value knowledge.
 
 use arena::IdTable;
 use semantic_vocabulary::{MachineId, PlaceId, ValueId};
@@ -151,6 +136,8 @@ impl PlaceRow {
             Some(PlaceOrigin::Projection { segment, .. }) => Some(segment),
             _ => None,
         };
+        // Fast path for sequential projections (e.g. array elements `0..N` or
+        // fields in declaration order): check the tail before binary searching.
         match last_segment.cmp(&Some(segment)) {
             std::cmp::Ordering::Less => return Err(slice.len()),
             std::cmp::Ordering::Equal => return Ok(slice.len() - 1),

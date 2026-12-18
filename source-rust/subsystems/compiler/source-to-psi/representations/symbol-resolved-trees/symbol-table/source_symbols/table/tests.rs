@@ -1,7 +1,5 @@
-/*
-    Symbol-table unit tests, extracted from `table` so the storage and
-    lookup machinery stays the file's headline.
-*/
+// Unit tests for `SymbolTable` module rosters, builtin slot identity,
+// source-name borrowing, overlay extensions, and projected source activation.
 
 use super::*;
 

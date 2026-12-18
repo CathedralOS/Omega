@@ -1,4 +1,4 @@
-//! Builds proof goals, dispatches identity and case checks, and caches verified arrivals.
+// Forms concrete proof goals for each obligation kind, dispatches identity and storage/case checks, and caches verified join arrivals.
 
 use super::knowledge_index::{
     KnowledgeIndex, NarrowedKnowledge, search_proof_evidence, search_proof_evidence_with_witnesses,
@@ -447,8 +447,8 @@ pub(crate) fn split_mixed_identity_conjunction(
 }
 
 pub(crate) struct VerifiedArrivalEvidence {
-    used_assumptions: Vec<Proposition>,
-    used_axioms: Vec<Proposition>,
+    used_assumptions: Vec<Proposition>, // Compacted assumption propositions required for cache hit.
+    used_axioms: Vec<Proposition>,      // Compacted axiom propositions required for cache hit.
     proof: ArrivalProof,
 }
 
@@ -1025,8 +1025,8 @@ pub(super) fn decide_storage_predicate(
 const EMPTY_ORACLE_BUCKET: u32 = u32::MAX;
 
 struct FlatOracleTable<Key, Value> {
-    entries: Vec<(Key, Value)>,
-    buckets: Vec<u32>,
+    entries: Vec<(Key, Value)>, // Dense key-value store indexed by buckets.
+    buckets: Vec<u32>, // Power-of-two open-addressed index table (EMPTY_ORACLE_BUCKET when vacant); resized at >70% load.
 }
 
 impl<Key, Value> Default for FlatOracleTable<Key, Value> {

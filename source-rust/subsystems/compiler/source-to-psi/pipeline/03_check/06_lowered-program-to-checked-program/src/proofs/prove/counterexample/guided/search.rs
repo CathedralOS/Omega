@@ -1,5 +1,4 @@
-//! Top-level guided scalar counterexample search, endpoint model filling,
-//! and disjunction branch selection.
+// Top-level guided counterexample driver, endpoint model filling, and failure-directed disjunction arm repair.
 
 use super::*;
 

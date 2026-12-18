@@ -1,3 +1,6 @@
+// Integration tests verifying `TokenStream` scratch recycling, escaped `SourceBytes`
+// isolation, retained `Arc<str>` ownership, packed literal boundary rollback, and equality.
+
 use std::sync::Arc;
 use tokens::*;
 

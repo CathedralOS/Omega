@@ -1,16 +1,4 @@
-//! Live and post-check slow-machine diagnostics for Stage 06 (`Psi 06`).
-//!
-//! When `--timings` is active (default threshold 5,000 ms) or `OMEGA_SLOW_CHECK_MS`
-//! is set to a positive millisecond value, `ClosureMonitor` watches the current
-//! closure check on a single lightweight waiter thread. If any closure phase or
-//! per-machine check stays in flight past the threshold, the waiter prints a
-//! live `[psi-06 slow]` line to stderr so a stall or memory blowup immediately
-//! identifies the active phase and Omega machine before termination. Finished
-//! phases and machines that exceed the threshold are also reported, followed by
-//! a top-N summary when the closure itself exceeds the threshold.
-//!
-//! Setting `OMEGA_SLOW_CHECK_MS=0` disables reporting even under `--timings`.
-//! When disabled, no watcher thread is spawned and no locks are taken.
+// Watches in-flight Stage 06 closure phases and per-machine checks on a background thread when `--timings` or `OMEGA_SLOW_CHECK_MS` is active, printing live stall lines and a top-5 summary to stderr.
 
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -99,21 +87,21 @@ struct CompletedMachine {
 }
 
 struct ActiveState {
-    finished: bool,
-    next_token: u64,
-    phase: &'static str,
+    finished: bool, // Set true on `ClosureMonitor::drop` to wake and terminate `watch_loop`.
+    next_token: u64, // Monotonic non-zero token identifying each `MachineGuard` in `in_flight`.
+    phase: &'static str, // Active top-level closure phase name.
     phase_started: Instant,
-    phase_last_reported: Option<Instant>,
-    in_flight: Vec<InFlightMachine>,
-    completed: Vec<CompletedMachine>,
+    phase_last_reported: Option<Instant>, // Rate-limits repeat in-flight phase lines to once per `threshold`.
+    in_flight: Vec<InFlightMachine>, // Machines currently executing under a live `MachineGuard`.
+    completed: Vec<CompletedMachine>, // All finished machines for the drop-time top-5 summary.
 }
 
 struct MonitorInner {
-    threshold: Duration,
+    threshold: Duration, // Minimum duration (>= 1 ms) before reporting; also bounds `watch_loop` poll cadence.
     closure_started: Instant,
-    machines: Vec<MachineMeta>,
+    machines: Vec<MachineMeta>, // Dense 0-based metadata table indexed by `MachineId.get() - 1`.
     state: Mutex<ActiveState>,
-    wake: Condvar,
+    wake: Condvar, // Signaled on drop so the watcher exits immediately instead of waiting for `poll`.
 }
 
 impl MonitorInner {
@@ -579,6 +567,8 @@ fn watch_loop(inner: &MonitorInner) {
             }
         }
         if !lines.is_empty() {
+            // Release the state lock before locking stderr so worker threads
+            // entering or leaving phases never block behind terminal I/O.
             drop(state);
             {
                 let mut stderr = std::io::stderr().lock();

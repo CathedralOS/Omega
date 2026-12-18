@@ -1,4 +1,6 @@
-//! Exercise the public source compilation boundary with independently acquired inputs.
+// Integration tests exercising the public `StageSource` compilation boundary (`compile`
+// and `check`) across postconditions, borrow lifetimes, static callbacks, generic/nested
+// machines, and direct-dependency scoping.
 use declaration_scope::ProductDeclarationScope;
 use semantic_vocabulary::{PackageKeyIdentity, source_selections::ProductTarget};
 use source_admission::{SourceOrigin, SourceResolutionStratum};

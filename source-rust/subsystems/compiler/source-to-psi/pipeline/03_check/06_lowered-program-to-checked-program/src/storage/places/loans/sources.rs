@@ -1,3 +1,7 @@
+// Resolves loan source lenders, backing regions (storage, provider, immutable
+// image), call-argument and reference-formation loan rows, and stored-view
+// mediation rules.
+
 use super::super::lineage;
 use super::*;
 use semantic_vocabulary::StructuralPlaceKind;

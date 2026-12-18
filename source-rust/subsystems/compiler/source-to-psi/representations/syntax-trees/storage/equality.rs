@@ -1,3 +1,5 @@
+// Support module implementing context-aware `SyntaxEquivalent` and `PartialEq` for `SyntaxTrees`.
+
 use crate::{SyntaxTextOwner, SyntaxTrees};
 use arena::{Arena, Handle, HandleSpan, PagedArenaSet};
 use std::sync::Arc;
@@ -11,6 +13,8 @@ pub trait SyntaxEquivalent {
     ) -> bool;
 }
 
+// Compare resolved identifier spelling rather than `RetainedSource` handles so
+// independently parsed or synthesized trees with identical text compare equal.
 impl SyntaxEquivalent for crate::identifier::Identifier {
     fn same_syntax(
         &self,
@@ -82,6 +86,8 @@ impl<T: SyntaxEquivalent + ?Sized> SyntaxEquivalent for Box<T> {
 }
 impl<T: SyntaxEquivalent + ?Sized> SyntaxEquivalent for Arc<T> {
     fn same_syntax(&self, other: &Self, left: &SyntaxTextOwner, right: &SyntaxTextOwner) -> bool {
+        // Pointer equality is only sound when both sides interpret any nested
+        // `RetainedSource` handles against the exact same `SyntaxTextOwner`.
         (std::ptr::eq(left, right) && Arc::ptr_eq(self, other))
             || (**self).same_syntax(&**other, left, right)
     }

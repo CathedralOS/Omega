@@ -1,9 +1,4 @@
-//! Additive side-table test pipeline helpers for Stage 06 unit tests.
-//!
-//! Lowers Omega source text through frozen `SyntaxTrees` and Stages 02 -> 05
-//! (`resolve_to_side_table` -> `type_resolved_syntax_program` ->
-//! `prepare_syntax_side_table` -> `lower_from_side_tables*`) and drops all
-//! frontend tables at the Stage 05 translation cliff before Stage 06 runs.
+// Lowers Omega source fixtures through frozen `SyntaxTrees` and Stages 02 -> 05 side-tables, dropping frontend tables at the Stage 05 cliff before Stage 06 checking runs.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

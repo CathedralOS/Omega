@@ -1,12 +1,4 @@
-/*
-    Source-issued Build companions retained beside a Terminal Psi program:
-    Build bindings, native locators and formations, Build requests, product
-    queries, filesystem protocol calls, and standalone Build providers.
-
-    Each companion is bound to the exact custody identity of its Terminal
-    program. These are the record shapes; `build_companions` fills them from
-    the accepted elaboration.
-*/
+// Defines custody-gated Build companion records (bindings, native locators, queries, requests, filesystem calls, and standalone providers) for the `build` module.
 
 mod native_locator {
     use semantic_vocabulary::{ScalarType, StructuralCaseId, StructuralFieldId, StructuralTypeId};
@@ -120,14 +112,20 @@ pub struct TerminalBuildBindingCall {
     pub site: BuildCallSite,
     pub action: TerminalBuildBindingOperation,
     pub request: TerminalBuildSelectionRequest,
-    pub selecting_machine: Option<source_text::SourceSpan>,
+    pub selecting_machine: Option<source_text::SourceSpan>, // Authoring machine span; required for `BindNative` formations.
     pub static_environment: Option<Arc<ProductStaticEnvironment>>,
     pub operand: Option<TerminalBuildBindingOperand>,
 }
 
+// :CustodyIdentityGate
+// Companion tables are keyed to the exact `TerminalExecutionIdentity` of the
+// published program that emitted them. Every accessor checks the caller's
+// `TerminalExecutionView` against `identity` and returns `None` on mismatch so
+// a Build host cannot accidentally pair one program's protocol calls with
+// another program's code.
 #[derive(Debug, PartialEq, Eq)]
 pub struct TerminalBuildBindings {
-    identity: terminal_codec::TerminalExecutionIdentity,
+    identity: terminal_codec::TerminalExecutionIdentity, // :CustodyIdentityGate
     calls: Arc<[TerminalBuildBindingCall]>,
     queries: Arc<[TerminalBuildQueryCall]>,
     declarations: Arc<[Arc<ProductDeclarationRequest>]>,
@@ -182,7 +180,7 @@ impl TerminalBuildBindings {
 /// Build hosts can read protocol calls only for the program that emitted them.
 #[derive(Debug, PartialEq, Eq)]
 pub struct BuildProtocolCalls<Call> {
-    identity: terminal_codec::TerminalExecutionIdentity,
+    identity: terminal_codec::TerminalExecutionIdentity, // :CustodyIdentityGate
     calls: Arc<[Call]>,
 }
 

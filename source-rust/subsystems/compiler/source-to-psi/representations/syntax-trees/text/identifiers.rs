@@ -1,3 +1,5 @@
+// Support module defining `Identifier`, source-backed path joining, and `JoinedSyntaxPath`.
+
 use crate::text_owner::{RetainedSource, SyntaxTextContext};
 use arena::Handle;
 use std::fmt;
@@ -7,19 +9,20 @@ use source_text::SourceSpan;
 #[derive(Clone, Default, record_storage::Record)]
 pub struct Identifier {
     text: IdentifierText,
-    source_span: SourceSpan,
+    source_span: SourceSpan, // For `SourceBacked`, `span` slices directly into `RetainedSource::text`.
 }
 
 #[derive(Clone, Default, record_storage::Record)]
 enum IdentifierText {
     #[default]
     Missing,
-    Owned(Box<str>),
+    Owned(Box<str>), // Synthesized or normalized spelling decoupled from raw source bytes.
     SourceBacked {
-        source: Handle<RetainedSource>,
+        source: Handle<RetainedSource>, // :RetainedTextGeneration
     },
 }
 
+// :RetainedTextGeneration
 // Retained text handles name process-wide text generations, not the
 // syntax page, so only the identifier's source span moves.
 impl crate::SyntaxRelocate for Identifier {

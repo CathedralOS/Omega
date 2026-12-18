@@ -1,3 +1,6 @@
+// Syntax nodes for `const` declarations and lazy boxed access to their
+// `ConstPreparation` state.
+
 use crate::item::*;
 use std::ops::Deref;
 
@@ -30,7 +33,7 @@ pub struct ConstSyntax {
 )]
 pub struct ConstDefinition {
     pub declaration: ConstSyntax,
-    pub(crate) preparation: Option<Box<ConstPreparation>>,
+    pub(crate) preparation: Option<Box<ConstPreparation>>, // Boxed and `None` at parse time so unprepared constants pay one pointer slot.
 }
 
 impl From<ConstSyntax> for ConstDefinition {

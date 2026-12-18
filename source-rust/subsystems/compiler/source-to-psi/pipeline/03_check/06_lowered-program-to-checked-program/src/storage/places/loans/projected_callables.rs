@@ -1,13 +1,6 @@
-//! Retain borrowed-provider loans across projected runtime callables.
-//!
-//! Reading a callable field from a borrowed operation record (such as
-//! `let write: Console::write_line = Provider::get(@preview).write_line;`)
-//! produces a scalar `ScalarType::Callable` value. That callable depends on
-//! the owner's installed code, so the borrow of `preview` must remain live
-//! until the callable's last use — even when extracted into a local, stored
-//! in a field, joined across branches, passed to a helper, or returned from
-//! a helper (`wiki/spec/build/component_publication.md#owned-runtime-providers`,
-//! `wiki/spec/language/machine_values.md#invocation-storage-and-evidence`).
+// Extends borrowed-provider loan lifetimes across projected runtime callables
+// (scalar `ScalarType::Callable` values) and flags local loans that would
+// escape through a returned callable.
 
 use super::site_effects::ActiveLoanIndex;
 use super::*;
@@ -1065,11 +1058,11 @@ fn operation_used_scalars_and_places(op: &Operation) -> (Vec<ValueId>, Vec<Place
 struct BackwardLivenessIndex {
     block_slot_by_id: DenseTable<usize>,
     block_ids: Vec<BlockId>,
-    block_term_pos: Vec<u32>,
-    block_flat_offsets: Vec<usize>,
-    pred_offsets: Vec<usize>,
+    block_term_pos: Vec<u32>, // Terminator position (`block.operations.len()`) per dense block slot.
+    block_flat_offsets: Vec<usize>, // Base offset into `visited_stamp` for each block's `[0..=term_pos]` slots.
+    pred_offsets: Vec<usize>,       // CSR offsets into `pred_blocks` for CFG predecessor lookup.
     pred_blocks: Vec<usize>,
-    visited_stamp: Vec<u32>,
+    visited_stamp: Vec<u32>, // Generation-stamped visited array; avoids clearing between loans until `u32::MAX` wraps.
     current_stamp: u32,
 }
 

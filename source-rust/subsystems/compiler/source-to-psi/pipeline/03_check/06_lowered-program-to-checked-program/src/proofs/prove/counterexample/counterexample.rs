@@ -1,5 +1,21 @@
-//! A concrete counterexample can stop an unsuccessful proof search. It
-//! supplies no evidence for a contract or for an unreachable-arm warning.
+// Concrete counterexample search that prunes hopeless proof searches and
+// disproves impossible bound candidates. We build a sparse value-to-rule CSR
+// (`EquationRuleGraph`) over `counterexample_equations()` so both Horn
+// reachability (`propagate_determined`) and concrete value evaluation
+// (`propagate_values`) visit only equations watching a newly-resolved value
+// instead of rescanning every equation per fixpoint round. Search escalates in
+// layers: all-lower/all-upper extremal probes, tightened interval seeds
+// (`ranges`) and mixed-corner flips, goal-violating endpoint probes, and
+// finally the disjunction-/bitfield-/structural-read-guided solver (`guided`).
+// `known_bits` provides separate forward/backward bit-level conflict detection
+// for bitwise equalities.
+
+// Scope boundary: a concrete counterexample only stops an unsuccessful proof
+// search or filters optional bound candidates; it never supplies proof evidence
+// for a contract or an unreachable-arm warning. Every proposed assignment is
+// validated strictly against all original assumptions and axioms before being
+// accepted, and any uninterpretable top-level premise makes the search decline
+// rather than guess.
 
 mod guided;
 mod known_bits;
@@ -90,11 +106,11 @@ struct DirectedEquationRule {
 /// equations watching a newly-resolved value instead of rescanning every
 /// equation on every fixpoint round.
 pub(super) struct EquationRuleGraph {
-    slot_of: ValueRows<usize>,
-    slot_count: usize,
+    slot_of: ValueRows<usize>, // Dense slot per referenced value; `usize::MAX` means unreferenced.
+    slot_count: usize,         // Number of assigned slots (only equation subjects and inputs).
     rules: Vec<DirectedEquationRule>,
-    watcher_offsets: Vec<usize>,
-    watcher_rules: Vec<usize>,
+    watcher_offsets: Vec<usize>, // CSR prefix sums indexed by `input_slot`, length `slot_count + 1`.
+    watcher_rules: Vec<usize>,   // Rule indices watching each `input_slot`.
 }
 
 impl EquationRuleGraph {
@@ -342,10 +358,10 @@ impl EquationRuleGraph {
 }
 
 pub(super) struct AssignmentPrep {
-    pub(super) is_defined: ValueRows<bool>,
-    pub(super) base_values: ValueRows<Option<ScalarTerm>>,
+    pub(super) is_defined: ValueRows<bool>, // Values computed by SSA/storage equations (must not fall back to extremal).
+    pub(super) base_values: ValueRows<Option<ScalarTerm>>, // Exact literal equalities already established by facts.
     pub(super) equation_graph: EquationRuleGraph,
-    pub(super) boolean_choice_offsets: Vec<u32>,
+    pub(super) boolean_choice_offsets: Vec<u32>, // CSR offsets into `boolean_choice_values` for sum-case disjunctions.
     pub(super) boolean_choice_values: Vec<ValueId>,
 }
 

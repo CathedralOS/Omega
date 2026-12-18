@@ -1,15 +1,20 @@
-//! Additive zero-copy Stage 03 typed side-table over pure dense `u32` slot indices.
-//!
-//! Mirrors `source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices/typed_syntax_side_table.omg`
-//! and `symbol-resolved-trees/side_table.rs`:
-//! - Dense per-slot type assignments (`expr_types`, `type_ref_types`, `item_types`,
-//!   `local_types`, `symbol_types`) live in flat [`DenseU32Table`] arrays (`0 = NONE`).
-//! - Canonical interned types live in [`TypePool`] with pre-seeded builtins `1..=18`.
-//! - Sparse typing metadata (`coercions`, `member_fields`, `call_targets`,
-//!   `field_applications`) lives in flat vectors backed by O(1) open-addressed `u32`
-//!   bucket indices with zero `HashMap`/`BTreeMap` and zero `Vec::insert` shifts.
-//! - Keeps zero Cargo dependency on `syntax-trees` or `symbol-resolved-trees` so downstream
-//!   publication stages stay source-free and `check-boundary` stays green.
+// Additive zero-copy Stage 03 typed side-table over pure dense `u32` slot indices.
+// Dense per-slot type assignments (`expr_types`, `type_ref_types`, `item_types`,
+// `local_types`, `symbol_types`) live in pre-sized `DenseU32Table` arrays (`0 = NONE`).
+// Canonical interned types live in `TypePool` (`rows`, shared variable-arity `arguments`,
+// and `array_extents`), with builtins `1..=18` pre-seeded so `intern` hits a zero-allocation
+// fast path before allocating hash buckets. Sparse tables (`coercions`, `member_fields`,
+// `call_targets`, `field_applications`, etc.) pair flat `Vec` storage with `#[record(skip)]`
+// derived indices (`SparseEntryIndex` or direct-mapped `ExpressionEntryIndex`) that detect
+// decoded or externally mutated vectors via length mismatch and heal on the next write.
+
+// Scope boundary: stores canonical types and per-slot typing, dispatch, and refusal facts
+// only — no syntax trees, symbol tables, or source text, keeping downstream publication
+// stages source-free.
+
+// Provenance: mirrors `source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices/typed_syntax_side_table.omg`
+// and `symbol-resolved-trees/side_table.rs`. Tests live in `side_table/tests.rs` and the
+// `intern_index_tests` module at the bottom of this file.
 
 use source_text::SourceSpan;
 
@@ -33,7 +38,8 @@ impl TypeId {
     /// Sentinel value marking an unassigned or absent type in dense tables.
     pub const NONE: u32 = DenseU32Table::NONE;
 
-    // Pre-seeded canonical builtin TypeIds (1..=18), matching `typed_syntax_side_table.omg`.
+    // @Volatile: pre-seeded canonical builtin TypeIds (1..=18) must match `typed_syntax_side_table.omg`
+    // and `TypePool::seed_builtins` in exact order.
     pub const UNIT: Self = Self(1);
     pub const BOOL: Self = Self(2);
     pub const NEVER: Self = Self(3);
@@ -161,6 +167,7 @@ impl DenseU32Table {
 }
 
 /// Canonical [`TypePool`] node kind tags (mirrors `TY_KIND_*` in `typed_syntax_side_table.omg`).
+// @Volatile: keep discriminant values in sync with `TY_KIND_*` in `typed_syntax_side_table.omg`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 #[repr(u8)]
 pub enum TypeKind {
@@ -308,6 +315,10 @@ pub struct TypePool {
     pub rows: Vec<TypeRow>,
     pub arguments: Vec<u32>,
     pub array_extents: Vec<FixedArrayExtent>,
+    // :DerivedIndexInvalidation All `#[record(skip)]` indices in this file compare their
+    // `indexed_*` count against the backing `Vec::len()`. After `record_storage::decode` or
+    // a direct external `push`, the mismatch forces a linear fallback on read and a full
+    // rebuild on the next write.
     #[record(skip)]
     intern_index: TypeRowIndex,
     #[record(skip)]
@@ -607,6 +618,7 @@ impl TypePool {
             let target_cap = self.rows.len().saturating_mul(2).max(64);
             self.rebuild_intern_index(target_cap);
         } else if (self.rows.len() + 1) * 10 >= self.intern_index.buckets.len() * 7 {
+            // Integer 70% load-factor check avoids float math and division on the intern hot path.
             let target_cap = self
                 .intern_index
                 .buckets
@@ -668,6 +680,8 @@ impl TypePool {
         data_second: u32,
         data_third: u32,
     ) -> TypeId {
+        // Fast-path seeded builtins without allocating `intern_index`; we still check the
+        // actual row so a hand-built pool with non-standard row order falls back safely.
         if (kind as u8) <= (TypeKind::UntypedFloat as u8)
             && let Some(builtin_id) =
                 Self::seeded_builtin_id(kind, data_first, data_second, data_third)
@@ -817,6 +831,7 @@ impl TypePool {
         let hash = hash_type_ids_u32(hash_row_header(TypeKind::Tuple, element_count, 0), elements);
         let mask = self.intern_index.buckets.len() - 1;
         let mut bucket = (hash as usize) & mask;
+        // Probe before appending to `self.arguments` so duplicate tuple hits never grow the buffer.
         loop {
             let (entry_hash, entry_id) = self.intern_index.buckets[bucket];
             if entry_id == 0 {
@@ -1015,6 +1030,7 @@ impl TypePool {
     }
 
     fn peel_references_loop(&self, mut current: TypeId) -> TypeId {
+        // Bound iterations by total pool rows so malformed cyclic reference chains still terminate.
         let max_steps = self.rows.len();
         for _ in 0..max_steps {
             let Some(row) = self.row(current) else {
@@ -1158,6 +1174,7 @@ pub struct FieldApplicationEntry {
 }
 
 /// Fail-closed Stage 03 typing refusal kinds (mirrors `TYPE_REFUSAL_*` in `typed_syntax_side_table.omg`).
+// @Volatile: keep discriminant values in sync with `TYPE_REFUSAL_*` in `typed_syntax_side_table.omg`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 #[repr(u8)]
 pub enum TypeRefusalKind {
@@ -1234,6 +1251,7 @@ pub struct TypedSideTableCounts {
 /// Flat power-of-two open-addressed index (`(_, 0) = empty`, `(hash, 1..=N) = 1-based entry index`)
 /// backing sparse side-table vectors in O(1) amortized time without `HashMap`/`BTreeMap`
 /// or `Vec::insert` shifts.
+// :DerivedIndexInvalidation
 #[derive(Debug, Clone, Default)]
 struct SparseEntryIndex {
     buckets: Vec<(u32, u32)>,
@@ -1381,6 +1399,7 @@ impl SparseEntryIndex {
 /// Direct-mapped index for expression-keyed side-table vectors (`call_targets`,
 /// `member_fields`), avoiding hashing and bucket growth whenever slots lie within
 /// `expr_types.len()` and falling back to [`SparseEntryIndex`] otherwise.
+// :DerivedIndexInvalidation
 #[derive(Debug, Clone, Default)]
 enum ExpressionEntryIndex {
     #[default]

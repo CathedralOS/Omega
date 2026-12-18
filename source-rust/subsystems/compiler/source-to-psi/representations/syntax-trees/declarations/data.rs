@@ -1,3 +1,6 @@
+// Syntax nodes for `data` declarations, quotient specifications, fields,
+// variants, and retired member identities.
+
 use crate::item::*;
 
 #[derive(
@@ -79,7 +82,7 @@ pub struct DataProperties {
 pub enum DataMember {
     Field(DataField),
     Variant(DataVariant),
-    Retired(u64),
+    Retired(u64), // Tombstone preserving a retired field/variant identity number against reuse.
 }
 
 impl Default for DataMember {
@@ -97,11 +100,11 @@ impl Default for DataMember {
     record_storage::Record,
 )]
 pub struct DataField {
-    pub identity: Option<u64>,
+    pub identity: Option<u64>, // Explicit wire/evolution identity number when authored.
     pub name: Identifier,
     pub relevance: language_core::BindingRelevance,
     pub type_reference: crate::types::TypeReferenceHandle,
-    pub mathematical_type: Option<crate::item::MathematicalTypeHandle>,
+    pub mathematical_type: Option<crate::item::MathematicalTypeHandle>, // Present for erased/mathematical field types outside ordinary runtime types.
 }
 
 #[derive(

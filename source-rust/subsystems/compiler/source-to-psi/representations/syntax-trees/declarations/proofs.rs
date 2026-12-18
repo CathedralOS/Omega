@@ -1,3 +1,6 @@
+// Syntax nodes for propositions, mathematical definitions and types,
+// termination measures, proof facts, `satisfies` clauses, and generic conformance bounds.
+
 use crate::item::*;
 
 #[derive(
@@ -164,8 +167,8 @@ pub struct SatisfiesClause {
     pub arguments: HandleSpan<TypeReferenceHandle>,
     pub requirement: Option<Identifier>,
     pub alias: Option<Identifier>,
-    pub via: Option<ExternalBinding>,
-    pub via_expression: ExpressionHandle,
+    pub via: Option<ExternalBinding>, // Parsed static external binding (`syscall`/`intrinsic`); mutually exclusive with `via_expression`.
+    pub via_expression: ExpressionHandle, // Authored expression form when `via` is resolved dynamically at compile time.
     pub via_keyword_source_span: Option<source_text::SourceSpan>,
 }
 

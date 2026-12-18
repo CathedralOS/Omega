@@ -1,5 +1,4 @@
-//! Prover rules for mathematical integer quotient/remainder bounds and
-//! scalar-to-math order lifting.
+// Scalar-to-math order lifting/lowering and dividend-bounded quotient/remainder order rules.
 
 use semantic_vocabulary::{IntegerMathTerm, Proposition};
 

@@ -1,10 +1,20 @@
-//! Compact Structure-of-Arrays (SoA) token storage (`5 bytes/token`: `1B kind + 4B start`).
-//!
-//! Omega's token stream partitions every source file into contiguous, non-overlapping spans
-//! (`token[i].span.end == token[i + 1].span.start`, with `token[last].span.end == source.len()`).
-//! Storing `kinds: Vec<u8>` (length `N`) and `starts: Vec<u32>` (length `N + 1`, terminated by
-//! `source.len() as u32`) represents every token's exact `TokenKind` and `Span` in 5 bytes/token
-//! while sharing decoded quoted-literal bytes via `Arc<Vec<u8>>`.
+// Compact Structure-of-Arrays (SoA) token stream (`5 bytes/token`: 1B `CompactTokenKind`
+// in `kinds` plus 4B byte offset in `starts`). Omega's lexer partitions every source file
+// into contiguous, non-overlapping spans (`token[i].span.end == token[i + 1].span.start`),
+// so `finish()` appends a single sentinel `source.len() as u32` to `starts` (`starts.len()
+// == kinds.len() + 1`) and every span is recovered as `starts[i]..starts[i + 1]` without
+// storing end offsets. Quoted string literals pack their decoded bytes into one shared
+// `Arc<Vec<u8>>` indexed by sorted `(token_index, byte_end)` entries, so `literal_bytes`
+// hands out zero-copy `SourceBytes` slices and `recycle` reuses backing buffers across
+// files via `TokenScratch` unless a downstream consumer still holds a reference to
+// `decoded_bytes`.
+
+// Scope boundary: this crate stores exact lexical partitions and decoded quoted-literal
+// bytes only — no trivia filtering, line/column index, or mutable token editing. Callers
+// that need non-contiguous spans or in-place token edits should materialize `Vec<Token>`.
+
+// Provenance: the 1-byte kind codec and keyword/punctuation tables live in `lexemes/`;
+// buffer-recycling, escape-isolation, and boundary-rollback tests live in `tests/storage.rs`.
 
 #![forbid(unsafe_code)]
 
@@ -22,8 +32,8 @@ use std::sync::Arc;
 /// (or zero for the first entry) is its start. Empty literals repeat the end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DecodedLiteralEntry {
-    pub token_index: u32,
-    pub byte_end: u32,
+    pub token_index: u32, // Strictly ascending token index in `TokenStream::kinds` for binary search.
+    pub byte_end: u32, // Exclusive end offset in `decoded_bytes`; previous entry's `byte_end` (or 0) is start.
 }
 
 /// Compact Structure-of-Arrays token stream (`1B kind + 4B start` per token).
@@ -33,10 +43,10 @@ pub struct DecodedLiteralEntry {
 #[derive(Debug, Clone)]
 pub struct TokenStream<'source> {
     source: SourceBacking<'source>,
-    kinds: Vec<u8>,
-    starts: Vec<u32>,
-    decoded_entries: Vec<DecodedLiteralEntry>,
-    decoded_bytes: Option<Arc<Vec<u8>>>,
+    kinds: Vec<u8>,   // 1-byte `CompactTokenKind` tag per token.
+    starts: Vec<u32>, // Byte start per token, plus trailing `source.len() as u32` after `finish()`.
+    decoded_entries: Vec<DecodedLiteralEntry>, // Sorted by `token_index`; one entry per `StringLiteral` token.
+    decoded_bytes: Option<Arc<Vec<u8>>>, // Packed decoded bytes shared with escaped `SourceBytes` views.
 }
 
 /// Reusable backing storage for [`TokenStream`] to avoid repeated allocations across files.
@@ -131,6 +141,8 @@ impl<'source> TokenStream<'source> {
         kinds.clear();
         starts.clear();
         decoded_entries.clear();
+        // Only reuse `decoded_bytes` when we hold the sole `Arc` reference; if any
+        // `SourceBytes` escaped into a syntax tree, drop our handle so we never overwrite it.
         if let Some(bytes) = decoded_bytes.as_mut().and_then(Arc::get_mut) {
             bytes.clear();
         } else {
@@ -204,6 +216,7 @@ impl<'source> TokenStream<'source> {
                 Ok(())
             }
             Err(error) => {
+                // Roll back partial decoded bytes so a failed literal leaves the packed buffer clean.
                 bytes.truncate(byte_start);
                 Err(error)
             }
@@ -408,6 +421,7 @@ impl PartialEq for TokenStream<'_> {
     fn eq(&self, other: &Self) -> bool {
         let left_source = self.source_text();
         let right_source = other.source_text();
+        // Fast-path identical backing pointers before comparing full source text.
         if !(std::ptr::eq(left_source, right_source) || left_source == right_source) {
             return false;
         }

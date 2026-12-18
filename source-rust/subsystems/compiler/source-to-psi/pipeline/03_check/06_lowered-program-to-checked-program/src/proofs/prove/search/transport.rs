@@ -1,3 +1,6 @@
+// Support for `search`: runs `ValueEqualityTransport` (normal, arrival, and
+// landed-literal definitions) and primitive closed/reflexive/antisymmetry rules.
+
 use super::super::*;
 
 impl<'a> Prover<'a> {
@@ -238,6 +241,9 @@ impl<'a> Prover<'a> {
         goal: &Proposition,
         arrivals: bool,
     ) -> Option<ProofNode> {
+        // Bit 1 guards normal equations; bit 2 guards arrival equations. Recording
+        // `(depth + 1, mode_bit)` prevents `prove_direct_subgoal(&target)` from
+        // immediately re-running the same transport mode on the unfolded target.
         let mode_bit = if arrivals { 2u8 } else { 1u8 };
         if self
             .in_transport_at

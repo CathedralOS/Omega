@@ -1,6 +1,17 @@
 //! Authored declaration selections carried from resolved source through typing and lowering.
 #![forbid(unsafe_code)]
 
+// We anchor the `source_declarations` crate here, grouping authored
+// declaration selection targets (`declaration_selection`), mutable
+// resolution/typing selection ledgers (`source_selections`), domain
+// establishment routes (`domain_contracts`), and machine supply and
+// termination contracts (`machine_contracts`).
+
+// Scope boundary: these types carry source-resolution facts into typing and
+// lowering. Mutable occurrence coordinates and copy partitions in
+// `source_selections` remain internal to source compilation and never cross
+// into published products.
+
 pub mod declaration_selection;
 mod domain_contracts;
 mod machine_contracts;

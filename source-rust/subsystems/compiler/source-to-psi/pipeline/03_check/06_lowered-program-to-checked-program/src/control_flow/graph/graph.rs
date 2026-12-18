@@ -1,9 +1,31 @@
-/*
-Premises must dominate their uses on every path (fact_validity.md). Prepare
-the table-edge topology once, retain a linear-size dominance forest, and keep
-operation positions for ordering within a block. Extra table edges participate
-even when no terminator owns them: they conservatively remove availability.
-*/
+// Control-flow topology, dominance forest, and program-point ordering for one
+// lowered machine (fact_validity.md).
+//
+// `Graph::new` builds a flat CSR representation of both incoming and outgoing
+// table edges in two linear passes (degree count -> prefix sum -> scatter),
+// validates dense 1-based block identities and unique operation placements, and
+// delegates to `roots::virtual_entries` plus `dominance_forest_csr` to produce
+// a linear-size interval dominance forest (`DominanceInterval` per block).
+// Cyclic blocks are precomputed once via `csr_scc::cyclic_blocks_csr`.
+//
+// `dominates(available, used)` compares two `ProgramPoint`s in O(1):
+// - Within a block: `BlockEntry` is position 0, `AfterOperation` is
+//   `operation_index + 1`, cleanup points sit at `block_end` and order among
+//   themselves by `(action_ordinal, is_after)` only on the same edge, and
+//   `Edge` sits at `usize::MAX`.
+// - Across blocks: an `Edge` (or cleanup on that edge) dominates a downstream
+//   point only when its target block has a single incoming edge and is not a
+//   virtual entry root (`depth() != 1`); otherwise a backedge could invent a
+//   premise on the first visit to the machine or a disconnected source SCC.
+
+// Scope boundary: `Graph` intentionally builds from `tables.edges`, not only
+// from edges owned by block terminators. Extra table edges still participate
+// and conservatively remove dominance/availability so unowned paths cannot
+// slip past proof checks.
+
+// Provenance: exhaustive 4-block verification against an independent
+// transitive-closure path-exclusion oracle, randomized larger-graph checks,
+// and an ignored scaling driver live in `tests.rs`.
 
 use crate::storage::places::InlineBitset;
 use semantic_vocabulary::{BlockId, EdgeId, MachineId};
@@ -20,8 +42,8 @@ mod tests;
 
 #[derive(Clone, Copy)]
 struct OperationLocation {
-    block_raw: u32,
-    position: u32,
+    block_raw: u32, // 1-based BlockId; 0 is the EMPTY sentinel to keep this 8 bytes without an Option tag.
+    position: u32,  // 0-based index within the owning block's operations slice.
 }
 
 impl OperationLocation {
@@ -46,21 +68,17 @@ const _: () = assert!(std::mem::size_of::<OperationLocation>() == 8);
 
 pub(crate) struct Graph {
     machine: MachineId,
-    dominance: Vec<DominanceInterval>,
-    /// Block and index of each operation, indexed by `OperationId - 1`.
-    operations: Vec<OperationLocation>,
-    /// CSR offsets for both `predecessor_blocks` and `incoming_edges` (length `block_count + 1`).
-    incoming_offsets: Vec<usize>,
-    /// Every incoming source block in table order, including repeated sources.
-    predecessor_blocks: Vec<BlockId>,
-    /// Every incoming edge in table order, aligned 1:1 with `predecessor_blocks`.
-    incoming_edges: Vec<EdgeId>,
-    ordered: Vec<BlockId>,
+    dominance: Vec<DominanceInterval>, // Indexed by dense block slot (BlockId - 1); depth 1 marks virtual roots.
+    operations: Vec<OperationLocation>, // Indexed by OperationId - 1; EMPTY if that id is absent.
+    incoming_offsets: Vec<usize>, // CSR offsets for predecessor_blocks and incoming_edges (length block_count + 1).
+    predecessor_blocks: Vec<BlockId>, // Every incoming source block in table order, including repeated sources.
+    incoming_edges: Vec<EdgeId>,      // Aligned 1:1 with predecessor_blocks.
+    ordered: Vec<BlockId>,            // Entry-first DFS reverse postorder for consumer walks.
     entry: BlockId,
-    tables_edges: Vec<(BlockId, Destination)>,
-    cleanup_counts: Vec<u32>,
-    block_ends: Vec<u32>,
-    cyclic_blocks: InlineBitset,
+    tables_edges: Vec<(BlockId, Destination)>, // Indexed by EdgeId - 1; mirrors tables.edges for O(1) lookup.
+    cleanup_counts: Vec<u32>, // Indexed by EdgeId - 1; number of cleanup actions attached to that edge.
+    block_ends: Vec<u32>, // Indexed by dense block slot; operation count (position of cleanup points).
+    cyclic_blocks: InlineBitset, // Dense block slots participating in any control-flow cycle.
 }
 
 fn index(raw: u64) -> usize {

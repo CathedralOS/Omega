@@ -1,6 +1,7 @@
-//! Keep the interfaces a program must satisfy with the program being judged.
-//! Abstract interfaces have no executable body. These rows retain their full
-//! logical namespace and operational bounds without reopening typed source.
+// Support module for `tables`: retains abstract interface ceilings, static
+// callable signatures, provider/conformance checking questions, and core
+// collection operation contracts alongside the lowered program so the checker
+// can judge them without reopening typed source.
 
 use arena::IdTable;
 use semantic_vocabulary::{
@@ -179,8 +180,8 @@ pub struct StaticBorrowed {
 #[derive(Debug, Clone)]
 pub struct StaticSignature {
     pub parameters: Vec<StaticValueType>,
-    pub erased: Vec<usize>,
-    pub borrowed: Vec<StaticBorrowed>,
+    pub erased: Vec<usize>, // Sorted parameter positions; searched via `binary_search`.
+    pub borrowed: Vec<StaticBorrowed>, // Sorted by `StaticBorrowed::position`; searched via `binary_search_by_key`.
     pub result: Option<StaticValueType>,
     pub requires: Vec<Proposition>,
     pub ensures: Vec<Proposition>,

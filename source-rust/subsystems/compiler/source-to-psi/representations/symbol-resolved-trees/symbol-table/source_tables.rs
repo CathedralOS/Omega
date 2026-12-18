@@ -1,6 +1,5 @@
-//! Mutable declaration and reach tables belong to source settlement. IDs and
-//! completed semantic records remain in their representation vocabulary; these
-//! interners and seeded language choices never enter native compilation.
+// Mutable interning tables for external bindings, semantic domains, and service
+// reaches used during source settlement (never crossing into native compilation).
 
 use semantic_vocabulary::ExternalBindingId;
 use semantic_vocabulary::ExternalBindingIdentity;
@@ -13,8 +12,8 @@ use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Clone)]
 struct FlatIndexMap<K, V> {
-    slots: Vec<Option<(K, V)>>,
-    len: usize,
+    slots: Vec<Option<(K, V)>>, // Power-of-two open-addressed table probed linearly.
+    len: usize,                 // Occupied entries; grows once load exceeds 70%.
 }
 
 impl<K, V> Default for FlatIndexMap<K, V> {
@@ -68,6 +67,7 @@ impl<K, V> FlatIndexMap<K, V> {
     where
         K: Hash + Eq,
     {
+        // Keep load <= 70% with integer cross-multiplication so we avoid division or floats.
         if (self.len + 1) * 10 > self.slots.len() * 7 {
             self.grow();
         }
@@ -156,8 +156,8 @@ impl<K, V> FlatIndexMap<K, V> {
 
 #[derive(Debug, Clone)]
 pub struct ExternalBindingTable {
-    identities: arena::RetainedRows<ExternalBindingIdentity>,
-    by_identity: Arc<FlatIndexMap<ExternalBindingIdentity, ExternalBindingId>>,
+    identities: arena::RetainedRows<ExternalBindingIdentity>, // 1-based rows; ExternalBindingId(0) is null.
+    by_identity: Arc<FlatIndexMap<ExternalBindingIdentity, ExternalBindingId>>, // Shared across clones until mutated via Arc::make_mut.
 }
 
 impl Default for ExternalBindingTable {
@@ -236,8 +236,8 @@ impl ExternalBindingTable {
 
 #[derive(Debug, Clone)]
 pub struct SemanticDomainTable {
-    names: arena::RetainedRows<String>,
-    by_name: Arc<FlatIndexMap<Arc<str>, SemanticDomainId>>,
+    names: arena::RetainedRows<String>, // 1-based rows; IDs 1..=3 are pre-seeded (Wrapping, Saturating, Trapping).
+    by_name: Arc<FlatIndexMap<Arc<str>, SemanticDomainId>>, // Copy-on-write reverse index shared with the OnceLock seed.
 }
 
 impl PartialEq for SemanticDomainTable {
@@ -352,8 +352,8 @@ struct ServiceReachRowIndex {
 
 #[derive(Debug, Clone)]
 pub struct ServiceReachRowTable {
-    pub(crate) rows: arena::RetainedRows<ServiceReachRow>,
-    index: Arc<ServiceReachRowIndex>,
+    pub(crate) rows: arena::RetainedRows<ServiceReachRow>, // 1-based rows; row 1 (EMPTY_ROW) is inserted lazily on first intern.
+    index: Arc<ServiceReachRowIndex>, // Copy-on-write dedup index shared across retained snapshots.
 }
 
 impl Default for ServiceReachRowTable {
@@ -440,6 +440,7 @@ impl ServiceReachRowTable {
         if services.is_empty() {
             return Self::EMPTY_ROW;
         }
+        // Canonicalize to strictly ascending unique IDs only when the caller's slice is out of order or has duplicates.
         if services.len() > 1 && !services.windows(2).all(|pair| pair[0].0 < pair[1].0) {
             services.sort_unstable_by_key(|service| service.0);
             services.dedup();
@@ -548,11 +549,11 @@ impl ServiceReachIndex {
 
 #[derive(Debug, Clone)]
 pub struct ServiceReachTable<A = ()> {
-    definitions: arena::RetainedRows<ServiceReachDefinition<A>>,
+    definitions: arena::RetainedRows<ServiceReachDefinition<A>>, // 1-based source-declared services; prefix-stable across cohorts.
     // Source IDs remain stable when a later cohort appends more declarations.
-    // Applied copies created by substitution occupy a disjoint ID range.
-    derived: arena::RetainedRows<ServiceReachDefinition<A>>,
-    index: Arc<ServiceReachIndex>,
+    // Applied copies created by substitution occupy a disjoint ID range tagged with `DERIVED`.
+    derived: arena::RetainedRows<ServiceReachDefinition<A>>, // 0-based substitution-applied rows indexed with `DERIVED | i`.
+    index: Arc<ServiceReachIndex>, // Lookup index over `definitions` only, shared copy-on-write.
 }
 
 impl<A: PartialEq> PartialEq for ServiceReachTable<A> {
@@ -658,6 +659,8 @@ impl<A: Clone + PartialEq> ServiceReachTable<A> {
         self.index.unapplied_by_name.get(name).copied()
     }
 
+    // High bit partitions 0-based `derived` IDs from 1-based `definitions` IDs
+    // so appending later source cohorts never shifts derived handles.
     const DERIVED: u32 = 1 << 31;
 
     pub fn definition(&self, id: ServiceReachId) -> Option<&ServiceReachDefinition<A>> {

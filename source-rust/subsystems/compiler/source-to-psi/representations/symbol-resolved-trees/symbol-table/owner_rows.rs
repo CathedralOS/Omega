@@ -1,11 +1,5 @@
-//! Side rows owned by one declaration each, sorted by owner.
-//!
-//! Passes ask for one machine's rows many times per compilation, so the rows
-//! stay sorted by their owner's symbol and a query is a binary search, not a
-//! scan of every row. Rows are only ever added through `push`, which inserts
-//! after the rows of equal owner, so one owner keeps its rows in insertion
-//! order. A decoded roster that is out of order is refused rather than trusted,
-//! because a search over it would silently miss rows.
+// Owner-sorted side-row container (`OwnerSortedRows`) backing O(log N)
+// per-declaration queries while preserving insertion order within each owner.
 
 use std::ops::{Index, IndexMut};
 use symbols::SymbolHandle;
@@ -21,7 +15,7 @@ fn owner_key(owner: SymbolHandle) -> (u32, u32) {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct OwnerSortedRows<T> {
-    rows: arena::RetainedRows<T>,
+    rows: arena::RetainedRows<T>, // Always sorted non-decreasingly by `owner_key(row.row_owner())`.
 }
 
 impl<T> Default for OwnerSortedRows<T> {
@@ -84,6 +78,7 @@ impl<T: OwnedRow> OwnerSortedRows<T> {
         let start = self
             .rows
             .partition_point(|row| owner_key(row.row_owner()) < key);
+        // Fast-path 0 and 1 matching rows (the common case) before binary-searching the upper bound.
         if start == len || owner_key(self.rows[start].row_owner()) != key {
             return start..start;
         }
@@ -177,6 +172,7 @@ impl<T: OwnedRow + record_storage::Record> record_storage::Record for OwnerSorte
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
         let rows = arena::RetainedRows::<T>::read(input)?;
+        // Refuse out-of-order wire data; trusting it would make binary search silently miss rows.
         let sorted = rows
             .iter()
             .zip(rows.iter().skip(1))

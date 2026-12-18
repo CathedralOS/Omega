@@ -1,5 +1,5 @@
-//! Whole-module contract formation (`ContractCheckingScope`) and borrowed formed-module
-//! views (`FormedModule`) shared across inference and discharge.
+// Orchestrates whole-module contract formation (`ContractCheckingScope`) and
+// exposes immutable formed-module views (`FormedModule`) to inference and discharge.
 
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
@@ -11,8 +11,8 @@ use super::clause_applications;
 /// Contract formation may search for proofs. Checking existing evidence uses
 /// only scratch space while this scope holds the declarations exclusively.
 pub struct ContractCheckingScope<'a> {
-    structures: Option<crate::MachineStructures>,
-    elaboration: &'a mut terminal_check_tables::program::Elaboration,
+    structures: Option<crate::MachineStructures>, // Precomputed per-machine structures; cleared only by test-support `checking()`.
+    elaboration: &'a mut terminal_check_tables::program::Elaboration, // Exclusive borrow ensures no unsynchronized edits while a `FormedModule` view is live.
 }
 
 fn denied_domain_cast(
@@ -393,7 +393,7 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
 /// while a view is borrowed.
 #[derive(Clone, Copy)]
 pub(crate) struct FormedModule<'a> {
-    pub(crate) structures: Option<&'a crate::MachineStructures>,
+    pub(crate) structures: Option<&'a crate::MachineStructures>, // Present when formed via `ContractCheckingScope`; `None` for ad-hoc test views.
     module: &'a TerminalModule,
     nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
     pub(crate) schemas: &'a [terminal_check_tables::contracts::StaticSchemaQuestion],
@@ -427,6 +427,9 @@ impl<'a> FormedModule<'a> {
 }
 
 impl ContractCheckingScope<'_> {
+    // Publishing crash routes or theorem citations updates contract facts
+    // without changing the CFG or storage paths, so we drop only cached inputs
+    // and checked join plans while keeping `structure` intact.
     fn discard_contract_facts_for_machine(&mut self, id: MachineId) {
         if let Some(structures) = &mut self.structures
             && let Some(Ok(row)) = structures.get_mut(id)

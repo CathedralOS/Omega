@@ -1,7 +1,29 @@
-//! A condition cannot justify arithmetic needed to state that condition.
-//! Form declarations before their clauses enter proof knowledge. These local
-//! logical observations have no runtime representation or transferable receipt;
-//! every partial computation uses the ordinary scalar goal and proof kernel.
+// Declaration formation checking ensures every partial computation, indexed
+// read, byte predicate, and unfolded call inside a contract or domain clause
+// is justified by the premises that precede it — a condition cannot justify
+// arithmetic needed to state that condition.
+//
+// We run formation before a declaration's clauses enter proof knowledge. For
+// a machine contract (`contract_indexed`), we first seed default-domain
+// invariants for readable structural parameters, check `requires` in order,
+// then check `source_checked_requires` and each crash guard against cloned
+// entry snapshots so independent interfaces and guards cannot leak assumptions
+// into one another. Flipping `scope.completion = true` unlocks the result and
+// completion-phase storage versions before we check `ensures` and each
+// outcome-specific ensure clause.
+//
+// Submodules split the work: `scope` owns symbolic observation tables and
+// proof caching, `clauses` implements `ClauseBindings` over `Scope`, `checking`
+// walks whole-module declarations and inline carrier defaults,
+// `content_projections` checks content-projection predicates,
+// `clause_applications` checks unfolded clause calls with prefix checkpointing,
+// and `contract_checking` packages formed module artifacts for Stage 06.
+
+// Scope boundary: formation judges purely symbolic local logical observations
+// with no runtime representation or transferable receipt. Every partial
+// computation goes through the ordinary scalar goal and proof kernel; actual
+// storage availability, loans, and call-site argument substitution are checked
+// later during discharge.
 
 mod checking;
 mod clause_applications;
