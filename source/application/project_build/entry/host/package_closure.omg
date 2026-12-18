@@ -82,11 +82,17 @@ public machine retain_requests(
     // child request would lose its issuer when its workspace is reused.
     let providers: u64 = host.roots.provider_count;
     let consumed: u64 = host.roots.consumed;
-    let pending: bool = application && committed != 0 && providers != 0 && providers <= host.roots.providers.length && host.roots.owner.invocation != 0
-        && host.roots.owner.invocation == host.registrations.owner.activation_id && |tickets|::returned_to(@host.roots, host.roots.owner);
+    // The receiver already checked each group against the returning
+    // Build's companion. Its ticket belongs to test discovery alone.
+    let groups: u64 = host.roots.group_count;
+    let returned: bool = host.roots.owner.invocation != 0 && host.roots.owner.invocation == host.registrations.owner.activation_id && |tickets|::returned_to(
+        @host.roots,
+        host.roots.owner
+    );
+    let pending: bool = application && committed != 0 && providers != 0 && providers <= host.roots.providers.length && returned;
     result.requires_admission = result.requires_admission || result.pending_providers != 0 || (!application && committed != 0) || (providers != 0 && !pending)
-        || host.roots.issued != consumed || consumed < committed || consumed -| committed != providers || host.roots.service_count != 0 || host.roots.deferred_count != 0
-        || host.roots.option_count != 0 || host.roots.native_count != 0 || host.roots.group_count != 0 || host.roots.enabled_unsafe_atoms.bits != 0
+        || (groups != 0 && (!returned || groups > host.roots.groups.length)) || host.roots.issued != consumed || consumed < committed || consumed -| committed != providers +| groups
+        || host.roots.service_count != 0 || host.roots.deferred_count != 0 || host.roots.option_count != 0 || host.roots.native_count != 0 || host.roots.enabled_unsafe_atoms.bits != 0
         || count > host.dependencies.length || !ordinary(@host.dependencies[..count], 0);
 
     match pending && !result.requires_admission {

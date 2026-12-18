@@ -754,6 +754,29 @@ machine build(builder: @mutable BuildPlan) {{
                 failures += calls(&app, cli, "build.omg", wrong);
             }
         }
+        // A dependency may register tests. Import its ordinary machine
+        // and make accidental execution of the test observable.
+        fs::write(
+            case.join("leaf/build.omg"),
+            r#"use checks.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "leaf" };
+    _ = builder.tests.group::<|checks|::Tests::run>();
+}"#,
+        )
+        .unwrap();
+        fs::write(
+            case.join("leaf/checks.omg"),
+            "public trait Tests { machine run() crashes? Trap; }
+public machine test_trap() satisfies Tests::run crashes? Trap { crash Trap; }",
+        )
+        .unwrap();
+        for (index, cli) in compilers.iter().enumerate() {
+            let app = case.join(format!("registered-{index}"));
+            write_nested_application(&case, &app, false);
+            total += 1;
+            failures += calls(&app, cli, "build.omg", false);
+        }
         println!("{}/{total} closed package checks passed", total - failures);
         failures
     }
