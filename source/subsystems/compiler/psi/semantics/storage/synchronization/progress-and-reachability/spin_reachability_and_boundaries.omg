@@ -52,6 +52,28 @@ public data CallEdge [copy] {
     callee_slot: u64;
 }
 
+public data SpinBoolResult [copy] {
+    ok: bool;
+    value: bool;
+}
+
+public data BoundarySliceDecl [copy] {
+    boundary_id: u64;
+    exec_kind: u64;
+    has_abi: bool;
+    has_callbacks_or_sync: bool;
+    attachment_type: u64;
+    result_type: u64;
+    params_start: u64;
+    params_len: u64;
+}
+
+public data BoundaryAtomicParamsResult [copy] {
+    ok: bool;
+    failed_closed: bool;
+    atomic_count: u64;
+}
+
 machine find_type_index(
     types: @[TypeNode],
     idx: u64,
@@ -701,6 +723,1016 @@ machine any_observing_callee(
                 callee >= machines.length -> true,
                 observes_directly(machines[callee]) -> true,
                 _ -> any_observing_callee(machines, edges, index + 1u64)
+            }
+        }
+    }
+}
+
+// ---- Unbounded Caller-Scratch APIs (lifts 32-type, 3-param, 64-endpoint, and 4096-slot caps) ----
+
+machine clear_bools_n(
+    buf: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = false;
+            clear_bools_n(buf, count, idx + 1u64)
+        }
+    }
+}
+
+machine find_boundary_slice_index(
+    boundaries: @[BoundarySliceDecl],
+    idx: u64,
+    boundary_id: u64
+) -> u64
+    requires idx <= boundaries.length
+    terminates by boundaries.length - idx
+{
+    transition idx < boundaries.length {
+        false -> boundaries.length,
+        true ->
+            match boundaries[idx].boundary_id == boundary_id {
+                true -> idx,
+                false -> find_boundary_slice_index(boundaries, idx + 1u64, boundary_id)
+            }
+    }
+}
+
+data EnqueueChildResult [copy] {
+    ok: bool;
+    missing: bool;
+    tail: u64;
+}
+
+data InitScan [copy] {
+    has_atomic: bool;
+    has_callback: bool;
+    direct_spin: bool;
+}
+
+data QueueStep [copy] {
+    ok: bool;
+    tail: u64;
+}
+
+data KahnSeed [copy] {
+    tail: u64;
+    total_observers: u64;
+}
+
+data KahnOutcome [copy] {
+    ok: bool;
+    popped: u64;
+}
+
+data ObsStep [copy] {
+    ok: bool;
+    observed: bool;
+    tail: u64;
+}
+
+/// Unbounded caller-scratch version of `structural_type_may_contain_atomic`:
+/// lifts the 32-type bitmask cap to arbitrary `types.length`. Fails closed
+/// (`ok: false, value: true`) when `seen.length < types.length` or
+/// `queue.length < types.length`.
+public machine structural_type_may_contain_atomic_into(
+    types: @[TypeNode],
+    root_id: u64,
+    seen: @mutable [bool],
+    queue: @mutable [u64]
+) -> SpinBoolResult {
+    let n: u64 = types.length;
+    let slot: u64 = find_type_index(types, 0u64, root_id);
+    match slot >= n {
+        true -> SpinBoolResult { ok: true, value: true },
+        false ->
+            match types[slot].shape == SHAPE_SCALAR {
+                true -> SpinBoolResult {
+                        ok: true,
+                        value: types[slot].has_erased_lifetimes || types[slot].has_atomic_field
+                    },
+                false ->
+                    match seen.length < n || queue.length < n {
+                        true -> SpinBoolResult { ok: false, value: true },
+                        false -> {
+                            clear_bools_n(seen, n, 0u64);
+                            seen[slot] = true;
+                            queue[0u64] = slot;
+                            bfs_types(types, seen, queue, 0u64, 1u64)
+                        }
+                    }
+            }
+    }
+
+    machine enqueue_child(
+        types: @[TypeNode],
+        child_id: u64,
+        seen: @mutable [bool],
+        queue: @mutable [u64],
+        tail: u64
+    ) -> EnqueueChildResult
+        requires types.length <= seen.length && types.length <= queue.length
+        requires tail <= types.length
+        ensures result.tail >= tail && result.tail <= types.length
+    {
+        match child_id == 0u64 {
+            true -> EnqueueChildResult { ok: true, missing: false, tail: tail },
+            false -> {
+                let cslot: u64 = find_type_index(types, 0u64, child_id);
+                match cslot >= types.length {
+                    true -> EnqueueChildResult { ok: true, missing: true, tail: tail },
+                    false ->
+                        match seen[cslot] {
+                            true -> EnqueueChildResult { ok: true, missing: false, tail: tail },
+                            false ->
+                                match tail >= types.length {
+                                    true -> EnqueueChildResult { ok: false, missing: false, tail: tail },
+                                    false -> {
+                                        seen[cslot] = true;
+                                        queue[tail] = cslot;
+                                        EnqueueChildResult { ok: true, missing: false, tail: tail + 1u64 }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine bfs_types(
+        types: @[TypeNode],
+        seen: @mutable [bool],
+        queue: @mutable [u64],
+        head: u64,
+        tail: u64
+    ) -> SpinBoolResult
+        requires types.length <= seen.length && types.length <= queue.length
+        requires head <= tail && tail <= types.length
+        terminates by types.length - head
+    {
+        transition head < tail {
+            false -> SpinBoolResult { ok: true, value: false },
+            true -> {
+                let cur: u64 = queue[head];
+                match cur >= types.length {
+                    true -> SpinBoolResult { ok: false, value: true },
+                    false -> {
+                        let node: TypeNode = types[cur];
+                        match node.has_erased_lifetimes || node.has_atomic_field || (node.shape != SHAPE_SCALAR && node.shape != SHAPE_REFERENCE
+                                && node.shape != SHAPE_RECORD) {
+                            true -> SpinBoolResult { ok: true, value: true },
+                            false -> {
+                                let r1: EnqueueChildResult = enqueue_child(types, node.child_a, seen, queue, tail);
+                                match !r1.ok {
+                                    true -> SpinBoolResult { ok: false, value: true },
+                                    false ->
+                                        match r1.missing {
+                                            true -> SpinBoolResult { ok: true, value: true },
+                                            false -> {
+                                                let r2: EnqueueChildResult = enqueue_child(types, node.child_b, seen, queue, r1.tail);
+                                                match !r2.ok {
+                                                    true -> SpinBoolResult { ok: false, value: true },
+                                                    false ->
+                                                        match r2.missing {
+                                                            true -> SpinBoolResult { ok: true, value: true },
+                                                            false -> bfs_types(types, seen, queue, head + 1u64, r2.tail)
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Unbounded external-boundary atomic parameter classifier: lifts BOTH the
+/// 3-parameter cap (`param_0..2`) and the 32-type cap, writing one boolean per
+/// parameter into `out_atomic_flags[0..boundary.params_len]`.
+public machine pure_external_boundary_atomic_params_into(
+    types: @[TypeNode],
+    boundaries: @[BoundarySliceDecl],
+    param_types_pool: @[u64],
+    boundary_id: u64,
+    seen: @mutable [bool],
+    queue: @mutable [u64],
+    out_atomic_flags: @mutable [bool]
+) -> BoundaryAtomicParamsResult {
+    let idx: u64 = find_boundary_slice_index(boundaries, 0u64, boundary_id);
+    match idx >= boundaries.length {
+        true -> BoundaryAtomicParamsResult { ok: true, failed_closed: true, atomic_count: 0u64 },
+        false -> {
+            let b: BoundarySliceDecl = boundaries[idx];
+            match b.params_start <= param_types_pool.length && b.params_len <= param_types_pool.length - b.params_start {
+                false -> BoundaryAtomicParamsResult { ok: true, failed_closed: true, atomic_count: 0u64 },
+                true ->
+                    match out_atomic_flags.length < b.params_len {
+                        true -> BoundaryAtomicParamsResult { ok: false, failed_closed: true, atomic_count: 0u64 },
+                        false ->
+                            match b.exec_kind == EXEC_HOSTED_OR_NUMERIC {
+                                true -> {
+                                    clear_bools_n(out_atomic_flags, b.params_len, 0u64);
+                                    BoundaryAtomicParamsResult { ok: true, failed_closed: false, atomic_count: 0u64 }
+                                },
+                                false ->
+                                    match !b.has_abi || b.has_callbacks_or_sync {
+                                        true -> BoundaryAtomicParamsResult { ok: true, failed_closed: true, atomic_count: 0u64 },
+                                        false -> {
+                                            let att: SpinBoolResult = match b.attachment_type == 0u64 {
+                                                true -> SpinBoolResult { ok: true, value: false },
+                                                false -> structural_type_may_contain_atomic_into(types, b.attachment_type, seen, queue)
+                                            };
+                                            match !att.ok {
+                                                true -> BoundaryAtomicParamsResult { ok: false, failed_closed: true, atomic_count: 0u64 },
+                                                false ->
+                                                    match att.value {
+                                                        true -> BoundaryAtomicParamsResult { ok: true, failed_closed: true, atomic_count: 0u64 },
+                                                        false -> {
+                                                            let res: SpinBoolResult = match b.result_type == 0u64 {
+                                                                true -> SpinBoolResult { ok: true, value: false },
+                                                                false -> structural_type_may_contain_atomic_into(types, b.result_type, seen, queue)
+                                                            };
+                                                            match !res.ok {
+                                                                true -> BoundaryAtomicParamsResult { ok: false, failed_closed: true, atomic_count: 0u64 },
+                                                                false ->
+                                                                    match res.value {
+                                                                        true -> BoundaryAtomicParamsResult { ok: true, failed_closed: true, atomic_count: 0u64 },
+                                                                        false ->
+                                                                            scan_params_into(
+                                                                                types,
+                                                                                param_types_pool,
+                                                                                b.params_start,
+                                                                                b.params_len,
+                                                                                seen,
+                                                                                queue,
+                                                                                out_atomic_flags,
+                                                                                0u64,
+                                                                                0u64
+                                                                            )
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine scan_params_into(
+        types: @[TypeNode],
+        pool: @[u64],
+        start: u64,
+        len: u64,
+        seen: @mutable [bool],
+        queue: @mutable [u64],
+        out_flags: @mutable [bool],
+        i: u64,
+        atomic_count: u64
+    ) -> BoundaryAtomicParamsResult
+        requires start <= pool.length && len <= pool.length - start
+        requires len <= out_flags.length
+        requires i <= len && atomic_count <= i
+        terminates by len - i
+    {
+        transition i < len {
+            false -> BoundaryAtomicParamsResult { ok: true, failed_closed: false, atomic_count: atomic_count },
+            true -> {
+                let pty: u64 = pool[start + i];
+                match pty == 0u64 {
+                    true -> BoundaryAtomicParamsResult { ok: true, failed_closed: true, atomic_count: 0u64 },
+                    false -> {
+                        let obs: SpinBoolResult = structural_type_may_contain_atomic_into(types, pty, seen, queue);
+                        match !obs.ok {
+                            true -> BoundaryAtomicParamsResult { ok: false, failed_closed: true, atomic_count: 0u64 },
+                            false -> {
+                                out_flags[i] = obs.value;
+                                let next_cnt: u64 = match obs.value {
+                                    true -> atomic_count + 1u64,
+                                    false -> atomic_count
+                                };
+                                scan_params_into(types, pool, start, len, seen, queue, out_flags, i + 1u64, next_cnt)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Unbounded check for whether an external boundary has zero atomic-carrying
+/// parameters (lifts both the 3-parameter cap and 32-type cap).
+public machine is_non_atomic_external_boundary_into(
+    types: @[TypeNode],
+    boundaries: @[BoundarySliceDecl],
+    param_types_pool: @[u64],
+    boundary_id: u64,
+    seen: @mutable [bool],
+    queue: @mutable [u64]
+) -> SpinBoolResult {
+    let idx: u64 = find_boundary_slice_index(boundaries, 0u64, boundary_id);
+    match idx >= boundaries.length {
+        true -> SpinBoolResult { ok: true, value: false },
+        false -> {
+            let b: BoundarySliceDecl = boundaries[idx];
+            match b.params_start <= param_types_pool.length && b.params_len <= param_types_pool.length - b.params_start {
+                false -> SpinBoolResult { ok: true, value: false },
+                true ->
+                    match b.exec_kind == EXEC_HOSTED_OR_NUMERIC {
+                        true -> SpinBoolResult { ok: true, value: true },
+                        false ->
+                            match !b.has_abi || b.has_callbacks_or_sync {
+                                true -> SpinBoolResult { ok: true, value: false },
+                                false -> {
+                                    let att: SpinBoolResult = match b.attachment_type == 0u64 {
+                                        true -> SpinBoolResult { ok: true, value: false },
+                                        false -> structural_type_may_contain_atomic_into(types, b.attachment_type, seen, queue)
+                                    };
+                                    match !att.ok {
+                                        true -> SpinBoolResult { ok: false, value: false },
+                                        false ->
+                                            match att.value {
+                                                true -> SpinBoolResult { ok: true, value: false },
+                                                false -> {
+                                                    let res: SpinBoolResult = match b.result_type == 0u64 {
+                                                        true -> SpinBoolResult { ok: true, value: false },
+                                                        false -> structural_type_may_contain_atomic_into(types, b.result_type, seen, queue)
+                                                    };
+                                                    match !res.ok {
+                                                        true -> SpinBoolResult { ok: false, value: false },
+                                                        false ->
+                                                            match res.value {
+                                                                true -> SpinBoolResult { ok: true, value: false },
+                                                                false ->
+                                                                    check_params_non_atomic(
+                                                                        types,
+                                                                        param_types_pool,
+                                                                        b.params_start,
+                                                                        b.params_len,
+                                                                        seen,
+                                                                        queue,
+                                                                        0u64
+                                                                    )
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine check_params_non_atomic(
+        types: @[TypeNode],
+        pool: @[u64],
+        start: u64,
+        len: u64,
+        seen: @mutable [bool],
+        queue: @mutable [u64],
+        i: u64
+    ) -> SpinBoolResult
+        requires start <= pool.length && len <= pool.length - start
+        requires i <= len
+        terminates by len - i
+    {
+        transition i < len {
+            false -> SpinBoolResult { ok: true, value: true },
+            true -> {
+                let pty: u64 = pool[start + i];
+                match pty == 0u64 {
+                    true -> SpinBoolResult { ok: true, value: false },
+                    false -> {
+                        let obs: SpinBoolResult = structural_type_may_contain_atomic_into(types, pty, seen, queue);
+                        match !obs.ok {
+                            true -> SpinBoolResult { ok: false, value: false },
+                            false ->
+                                match obs.value {
+                                    true -> SpinBoolResult { ok: true, value: false },
+                                    false -> check_params_non_atomic(types, pool, start, len, seen, queue, i + 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Unbounded caller-scratch version of `may_any_machine_spin`: lifts the
+/// 64-machine / 64-endpoint bitmask cap to arbitrary `machines.length` using
+/// backward/forward BFS and Kahn's topological cycle test on the induced
+/// observer subgraph. Fails closed (`ok: false, value: true`) when any scratch
+/// slice has length `< machines.length`.
+public machine may_any_machine_spin_into(
+    machines: @[MachineNode],
+    edges: @[CallEdge],
+    observer_flags: @mutable [bool],
+    reached_flags: @mutable [bool],
+    indegree: @mutable [u64],
+    queue: @mutable [u64]
+) -> SpinBoolResult {
+    let n: u64 = machines.length;
+    match observer_flags.length < n || reached_flags.length < n || indegree.length < n || queue.length < n {
+        true -> SpinBoolResult { ok: false, value: true },
+        false -> {
+            let init: InitScan = scan_init(machines, observer_flags, reached_flags, indegree, 0u64, false, false, false);
+            match !init.has_atomic {
+                true -> SpinBoolResult { ok: true, value: false },
+                false ->
+                    match init.direct_spin || init.has_callback || !edges_valid(edges, n, 0u64) {
+                        true -> SpinBoolResult { ok: true, value: true },
+                        false ->
+                            match edges.length == 0u64 {
+                                true -> SpinBoolResult { ok: true, value: false },
+                                false -> {
+                                    // Step 1: Backward BFS along callee -> caller to mark all transitive observers.
+                                    let bwd_seed: u64 = seed_queue_from_flags(observer_flags, n, queue, 0u64, 0u64);
+                                    let bwd_ok: bool = bfs_backward(edges, n, observer_flags, queue, 0u64, bwd_seed);
+                                    match !bwd_ok {
+                                        true -> SpinBoolResult { ok: false, value: true },
+                                        false ->
+                                            match any_observer_backedge(machines, observer_flags, 0u64) {
+                                                true -> SpinBoolResult { ok: true, value: true },
+                                                false -> {
+                                                    // Step 2: Forward BFS from observers along caller -> callee into reached_flags.
+                                                    let fwd_seed: u64 = seed_forward_from_observers(observer_flags, reached_flags, n, queue, 0u64, 0u64);
+                                                    let fwd_ok: bool = bfs_forward(edges, n, reached_flags, queue, 0u64, fwd_seed);
+                                                    match !fwd_ok {
+                                                        true -> SpinBoolResult { ok: false, value: true },
+                                                        false ->
+                                                            match any_reached_unproved_loop(machines, reached_flags, 0u64) {
+                                                                true -> SpinBoolResult { ok: true, value: true },
+                                                                false -> {
+                                                                    // Step 3: Kahn's topological sort on the induced observer subgraph.
+                                                                    match count_observer_indegrees(edges, n, observer_flags, indegree, 0u64) {
+                                                                        false -> SpinBoolResult { ok: false, value: true },
+                                                                        true -> {
+                                                                            let seed: KahnSeed = seed_kahn_roots(
+                                                                                observer_flags,
+                                                                                indegree,
+                                                                                n,
+                                                                                queue,
+                                                                                0u64,
+                                                                                0u64,
+                                                                                0u64
+                                                                            );
+                                                                            let kahn: KahnOutcome = run_kahn(
+                                                                                edges,
+                                                                                n,
+                                                                                observer_flags,
+                                                                                indegree,
+                                                                                queue,
+                                                                                0u64,
+                                                                                seed.tail
+                                                                            );
+                                                                            match !kahn.ok {
+                                                                                true -> SpinBoolResult { ok: false, value: true },
+                                                                                false -> SpinBoolResult { ok: true, value: kahn.popped < seed.total_observers }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine scan_init(
+        machines: @[MachineNode],
+        observer_flags: @mutable [bool],
+        reached_flags: @mutable [bool],
+        indegree: @mutable [u64],
+        i: u64,
+        has_atomic: bool,
+        has_callback: bool,
+        direct_spin: bool
+    ) -> InitScan
+        requires machines.length <= observer_flags.length && machines.length <= reached_flags.length && machines.length <= indegree.length
+        requires i <= machines.length
+        terminates by machines.length - i
+    {
+        transition i < machines.length {
+            false -> InitScan {
+                    has_atomic: has_atomic,
+                    has_callback: has_callback,
+                    direct_spin: direct_spin
+                },
+            true -> {
+                let m: MachineNode = machines[i];
+                let atomic: bool = m.direct_atomic || m.calls_non_local_atomic_boundary;
+                let callback: bool = m.has_callback || m.calls_non_local_atomic_boundary;
+                observer_flags[i] = atomic || callback;
+                reached_flags[i] = false;
+                indegree[i] = 0u64;
+                scan_init(
+                    machines,
+                    observer_flags,
+                    reached_flags,
+                    indegree,
+                    i + 1u64,
+                    has_atomic || atomic,
+                    has_callback || callback,
+                    direct_spin || (atomic && m.has_backedge)
+                )
+            }
+        }
+    }
+
+    machine edges_valid(
+        edges: @[CallEdge],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires i <= edges.length
+        terminates by edges.length - i
+    {
+        transition i < edges.length {
+            false -> true,
+            true ->
+                match edges[i].caller_slot < n && edges[i].callee_slot < n {
+                    false -> false,
+                    true -> edges_valid(edges, n, i + 1u64)
+                }
+        }
+    }
+
+    machine seed_queue_from_flags(
+        flags: @mutable [bool],
+        n: u64,
+        queue: @mutable [u64],
+        i: u64,
+        tail: u64
+    ) -> u64
+        requires n <= flags.length && n <= queue.length
+        requires i <= n && tail <= i
+        ensures result <= n
+        terminates by n - i
+    {
+        transition i < n {
+            false -> tail,
+            true ->
+                match flags[i] {
+                    true -> {
+                        queue[tail] = i;
+                        seed_queue_from_flags(flags, n, queue, i + 1u64, tail + 1u64)
+                    },
+                    false -> seed_queue_from_flags(flags, n, queue, i + 1u64, tail)
+                }
+        }
+    }
+
+    machine expand_backward(
+        edges: @[CallEdge],
+        n: u64,
+        cur: u64,
+        observer_flags: @mutable [bool],
+        queue: @mutable [u64],
+        tail: u64,
+        ei: u64
+    ) -> QueueStep
+        requires n <= observer_flags.length && n <= queue.length
+        requires tail <= n && ei <= edges.length
+        ensures result.tail >= tail && result.tail <= n
+        terminates by edges.length - ei
+    {
+        transition ei < edges.length {
+            false -> QueueStep { ok: true, tail: tail },
+            true -> {
+                let e: CallEdge = edges[ei];
+                match e.callee_slot == cur && e.caller_slot < n {
+                    false -> expand_backward(edges, n, cur, observer_flags, queue, tail, ei + 1u64),
+                    true ->
+                        match observer_flags[e.caller_slot] {
+                            true -> expand_backward(edges, n, cur, observer_flags, queue, tail, ei + 1u64),
+                            false ->
+                                match tail >= n {
+                                    true -> QueueStep { ok: false, tail: tail },
+                                    false -> {
+                                        observer_flags[e.caller_slot] = true;
+                                        queue[tail] = e.caller_slot;
+                                        expand_backward(edges, n, cur, observer_flags, queue, tail + 1u64, ei + 1u64)
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine bfs_backward(
+        edges: @[CallEdge],
+        n: u64,
+        observer_flags: @mutable [bool],
+        queue: @mutable [u64],
+        head: u64,
+        tail: u64
+    ) -> bool
+        requires n <= observer_flags.length && n <= queue.length
+        requires head <= tail && tail <= n
+        terminates by n - head
+    {
+        transition head < tail {
+            false -> true,
+            true -> {
+                let cur: u64 = queue[head];
+                let step: QueueStep = expand_backward(edges, n, cur, observer_flags, queue, tail, 0u64);
+                match !step.ok {
+                    true -> false,
+                    false -> bfs_backward(edges, n, observer_flags, queue, head + 1u64, step.tail)
+                }
+            }
+        }
+    }
+
+    machine any_observer_backedge(
+        machines: @[MachineNode],
+        observer_flags: @mutable [bool],
+        i: u64
+    ) -> bool
+        requires machines.length <= observer_flags.length && i <= machines.length
+        terminates by machines.length - i
+    {
+        transition i < machines.length {
+            false -> false,
+            true ->
+                match observer_flags[i] && machines[i].has_backedge {
+                    true -> true,
+                    false -> any_observer_backedge(machines, observer_flags, i + 1u64)
+                }
+        }
+    }
+
+    machine seed_forward_from_observers(
+        observer_flags: @mutable [bool],
+        reached_flags: @mutable [bool],
+        n: u64,
+        queue: @mutable [u64],
+        i: u64,
+        tail: u64
+    ) -> u64
+        requires n <= observer_flags.length && n <= reached_flags.length && n <= queue.length
+        requires i <= n && tail <= i
+        ensures result <= n
+        terminates by n - i
+    {
+        transition i < n {
+            false -> tail,
+            true ->
+                match observer_flags[i] {
+                    true -> {
+                        reached_flags[i] = true;
+                        queue[tail] = i;
+                        seed_forward_from_observers(observer_flags, reached_flags, n, queue, i + 1u64, tail + 1u64)
+                    },
+                    false -> seed_forward_from_observers(observer_flags, reached_flags, n, queue, i + 1u64, tail)
+                }
+        }
+    }
+
+    machine expand_forward(
+        edges: @[CallEdge],
+        n: u64,
+        cur: u64,
+        reached_flags: @mutable [bool],
+        queue: @mutable [u64],
+        tail: u64,
+        ei: u64
+    ) -> QueueStep
+        requires n <= reached_flags.length && n <= queue.length
+        requires tail <= n && ei <= edges.length
+        ensures result.tail >= tail && result.tail <= n
+        terminates by edges.length - ei
+    {
+        transition ei < edges.length {
+            false -> QueueStep { ok: true, tail: tail },
+            true -> {
+                let e: CallEdge = edges[ei];
+                match e.caller_slot == cur && e.callee_slot < n {
+                    false -> expand_forward(edges, n, cur, reached_flags, queue, tail, ei + 1u64),
+                    true ->
+                        match reached_flags[e.callee_slot] {
+                            true -> expand_forward(edges, n, cur, reached_flags, queue, tail, ei + 1u64),
+                            false ->
+                                match tail >= n {
+                                    true -> QueueStep { ok: false, tail: tail },
+                                    false -> {
+                                        reached_flags[e.callee_slot] = true;
+                                        queue[tail] = e.callee_slot;
+                                        expand_forward(edges, n, cur, reached_flags, queue, tail + 1u64, ei + 1u64)
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine bfs_forward(
+        edges: @[CallEdge],
+        n: u64,
+        reached_flags: @mutable [bool],
+        queue: @mutable [u64],
+        head: u64,
+        tail: u64
+    ) -> bool
+        requires n <= reached_flags.length && n <= queue.length
+        requires head <= tail && tail <= n
+        terminates by n - head
+    {
+        transition head < tail {
+            false -> true,
+            true -> {
+                let cur: u64 = queue[head];
+                let step: QueueStep = expand_forward(edges, n, cur, reached_flags, queue, tail, 0u64);
+                match !step.ok {
+                    true -> false,
+                    false -> bfs_forward(edges, n, reached_flags, queue, head + 1u64, step.tail)
+                }
+            }
+        }
+    }
+
+    machine any_reached_unproved_loop(
+        machines: @[MachineNode],
+        reached_flags: @mutable [bool],
+        i: u64
+    ) -> bool
+        requires machines.length <= reached_flags.length && i <= machines.length
+        terminates by machines.length - i
+    {
+        transition i < machines.length {
+            false -> false,
+            true ->
+                match reached_flags[i] && machines[i].has_backedge && !machines[i].terminates {
+                    true -> true,
+                    false -> any_reached_unproved_loop(machines, reached_flags, i + 1u64)
+                }
+        }
+    }
+
+    machine count_observer_indegrees(
+        edges: @[CallEdge],
+        n: u64,
+        observer_flags: @mutable [bool],
+        indegree: @mutable [u64],
+        ei: u64
+    ) -> bool
+        requires n <= observer_flags.length && n <= indegree.length
+        requires ei <= edges.length
+        terminates by edges.length - ei
+    {
+        transition ei < edges.length {
+            false -> true,
+            true -> {
+                let e: CallEdge = edges[ei];
+                match e.caller_slot < n && e.callee_slot < n && observer_flags[e.caller_slot] && observer_flags[e.callee_slot] {
+                    false -> count_observer_indegrees(edges, n, observer_flags, indegree, ei + 1u64),
+                    true -> {
+                        let cur_deg: u64 = indegree[e.callee_slot];
+                        match cur_deg == 18446744073709551615u64 {
+                            true -> false,
+                            false -> {
+                                indegree[e.callee_slot] = cur_deg + 1u64;
+                                count_observer_indegrees(edges, n, observer_flags, indegree, ei + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine seed_kahn_roots(
+        observer_flags: @mutable [bool],
+        indegree: @mutable [u64],
+        n: u64,
+        queue: @mutable [u64],
+        i: u64,
+        tail: u64,
+        total_observers: u64
+    ) -> KahnSeed
+        requires n <= observer_flags.length && n <= indegree.length && n <= queue.length
+        requires i <= n && tail <= i && total_observers <= i
+        ensures result.tail <= n
+        terminates by n - i
+    {
+        transition i < n {
+            false -> KahnSeed { tail: tail, total_observers: total_observers },
+            true ->
+                match observer_flags[i] {
+                    false -> seed_kahn_roots(observer_flags, indegree, n, queue, i + 1u64, tail, total_observers),
+                    true ->
+                        match indegree[i] == 0u64 {
+                            true -> {
+                                queue[tail] = i;
+                                seed_kahn_roots(observer_flags, indegree, n, queue, i + 1u64, tail + 1u64, total_observers + 1u64)
+                            },
+                            false -> seed_kahn_roots(observer_flags, indegree, n, queue, i + 1u64, tail, total_observers + 1u64)
+                        }
+                }
+        }
+    }
+
+    machine relax_kahn_edges(
+        edges: @[CallEdge],
+        n: u64,
+        cur: u64,
+        observer_flags: @mutable [bool],
+        indegree: @mutable [u64],
+        queue: @mutable [u64],
+        tail: u64,
+        ei: u64
+    ) -> QueueStep
+        requires n <= observer_flags.length && n <= indegree.length && n <= queue.length
+        requires tail <= n && ei <= edges.length
+        ensures result.tail >= tail && result.tail <= n
+        terminates by edges.length - ei
+    {
+        transition ei < edges.length {
+            false -> QueueStep { ok: true, tail: tail },
+            true -> {
+                let e: CallEdge = edges[ei];
+                match e.caller_slot == cur && e.callee_slot < n && observer_flags[e.callee_slot] {
+                    false -> relax_kahn_edges(edges, n, cur, observer_flags, indegree, queue, tail, ei + 1u64),
+                    true -> {
+                        let cur_deg: u64 = indegree[e.callee_slot];
+                        match cur_deg == 0u64 {
+                            true -> QueueStep { ok: false, tail: tail },
+                            false -> {
+                                let next_deg: u64 = cur_deg - 1u64;
+                                indegree[e.callee_slot] = next_deg;
+                                match next_deg == 0u64 {
+                                    false -> relax_kahn_edges(edges, n, cur, observer_flags, indegree, queue, tail, ei + 1u64),
+                                    true ->
+                                        match tail >= n {
+                                            true -> QueueStep { ok: false, tail: tail },
+                                            false -> {
+                                                queue[tail] = e.callee_slot;
+                                                relax_kahn_edges(edges, n, cur, observer_flags, indegree, queue, tail + 1u64, ei + 1u64)
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_kahn(
+        edges: @[CallEdge],
+        n: u64,
+        observer_flags: @mutable [bool],
+        indegree: @mutable [u64],
+        queue: @mutable [u64],
+        head: u64,
+        tail: u64
+    ) -> KahnOutcome
+        requires n <= observer_flags.length && n <= indegree.length && n <= queue.length
+        requires head <= tail && tail <= n
+        terminates by n - head
+    {
+        transition head < tail {
+            false -> KahnOutcome { ok: true, popped: head },
+            true -> {
+                let cur: u64 = queue[head];
+                let step: QueueStep = relax_kahn_edges(edges, n, cur, observer_flags, indegree, queue, tail, 0u64);
+                match !step.ok {
+                    true -> KahnOutcome { ok: false, popped: head },
+                    false -> run_kahn(edges, n, observer_flags, indegree, queue, head + 1u64, step.tail)
+                }
+            }
+        }
+    }
+}
+
+/// Unbounded caller-scratch version of `may_observe_from`: lifts the
+/// 64-endpoint and 64-page (4096-slot) caps to arbitrary `machines.length`.
+/// Fails closed (`ok: false, value: true`) when `seen.length < machines.length`
+/// or `queue.length < machines.length`.
+public machine may_observe_from_into(
+    machines: @[MachineNode],
+    edges: @[CallEdge],
+    start_slot: u64,
+    seen: @mutable [bool],
+    queue: @mutable [u64]
+) -> SpinBoolResult {
+    let n: u64 = machines.length;
+    match start_slot >= n {
+        true -> SpinBoolResult { ok: true, value: false },
+        false ->
+            match observes_directly(machines[start_slot]) {
+                true -> SpinBoolResult { ok: true, value: true },
+                false ->
+                    match edges.length == 0u64 {
+                        true -> SpinBoolResult { ok: true, value: false },
+                        false ->
+                            match seen.length < n || queue.length < n {
+                                true -> SpinBoolResult { ok: false, value: true },
+                                false -> {
+                                    clear_bools_n(seen, n, 0u64);
+                                    seen[start_slot] = true;
+                                    queue[0u64] = start_slot;
+                                    bfs_observe(machines, edges, seen, queue, 0u64, 1u64)
+                                }
+                            }
+                    }
+            }
+    }
+
+    machine expand_obs(
+        machines: @[MachineNode],
+        edges: @[CallEdge],
+        cur: u64,
+        seen: @mutable [bool],
+        queue: @mutable [u64],
+        tail: u64,
+        ei: u64
+    ) -> ObsStep
+        requires machines.length <= seen.length && machines.length <= queue.length
+        requires tail <= machines.length && ei <= edges.length
+        ensures result.tail >= tail && result.tail <= machines.length
+        terminates by edges.length - ei
+    {
+        transition ei < edges.length {
+            false -> ObsStep { ok: true, observed: false, tail: tail },
+            true -> {
+                let e: CallEdge = edges[ei];
+                match e.caller_slot == cur {
+                    false -> expand_obs(machines, edges, cur, seen, queue, tail, ei + 1u64),
+                    true ->
+                        match e.callee_slot >= machines.length || observes_directly(machines[e.callee_slot]) {
+                            true -> ObsStep { ok: true, observed: true, tail: tail },
+                            false ->
+                                match seen[e.callee_slot] {
+                                    true -> expand_obs(machines, edges, cur, seen, queue, tail, ei + 1u64),
+                                    false ->
+                                        match tail >= machines.length {
+                                            true -> ObsStep { ok: false, observed: true, tail: tail },
+                                            false -> {
+                                                seen[e.callee_slot] = true;
+                                                queue[tail] = e.callee_slot;
+                                                expand_obs(machines, edges, cur, seen, queue, tail + 1u64, ei + 1u64)
+                                            }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine bfs_observe(
+        machines: @[MachineNode],
+        edges: @[CallEdge],
+        seen: @mutable [bool],
+        queue: @mutable [u64],
+        head: u64,
+        tail: u64
+    ) -> SpinBoolResult
+        requires machines.length <= seen.length && machines.length <= queue.length
+        requires head <= tail && tail <= machines.length
+        terminates by machines.length - head
+    {
+        transition head < tail {
+            false -> SpinBoolResult { ok: true, value: false },
+            true -> {
+                let cur: u64 = queue[head];
+                let step: ObsStep = expand_obs(machines, edges, cur, seen, queue, tail, 0u64);
+                match !step.ok {
+                    true -> SpinBoolResult { ok: false, value: true },
+                    false ->
+                        match step.observed {
+                            true -> SpinBoolResult { ok: true, value: true },
+                            false -> bfs_observe(machines, edges, seen, queue, head + 1u64, step.tail)
+                        }
+                }
             }
         }
     }
