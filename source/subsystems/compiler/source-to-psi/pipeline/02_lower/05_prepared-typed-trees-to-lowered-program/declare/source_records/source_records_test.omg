@@ -507,3 +507,117 @@ public machine test_source_records_entrypoints_wiring()
     assert_eq_u64(prep.status, |op|::OPAQUE_OK);
     assert_eq_u64(prep.carrier_count, 1u64);
 }
+
+public machine test_opaque_carrier_sort_dedup_and_native_layout_remap()
+    satisfies Stage05SourceRecordsTests::run
+    crashes? Trap
+{
+    // Unsorted + duplicate opaque selections: (3 -> 4), (1 -> 2), (1 -> 99).
+    mutable carriers: [|op|::OpaqueCarrierEntry; 3] = [
+        |op|::OpaqueCarrierEntry { opaque_type_id: 3u64, carrier_type_id: 4u64 },
+        |op|::OpaqueCarrierEntry { opaque_type_id: 1u64, carrier_type_id: 2u64 },
+        |op|::OpaqueCarrierEntry { opaque_type_id: 1u64, carrier_type_id: 99u64 }
+    ];
+    let unique_count: u64 = |entry|::sort_and_dedup_opaque_carriers(@mutable carriers[..], 3u64);
+    assert_eq_u64(unique_count, 2u64);
+    assert_eq_u64(carriers[0u64].opaque_type_id, 1u64);
+    assert_eq_u64(carriers[0u64].carrier_type_id, 2u64);
+    assert_eq_u64(carriers[1u64].opaque_type_id, 3u64);
+    assert_eq_u64(carriers[1u64].carrier_type_id, 4u64);
+
+    // Carrier 2 has a native layout (not TargetLayout); carrier 4 has neither.
+    let demand: [u64; 2] = [1u64, 3u64];
+    mutable types: [|op|::OpaqueTypeDeclRow; 4] = [
+        |op|::OpaqueTypeDeclRow {
+            type_id: 1u64,
+            is_opaque_shape: true,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_count: 0u64,
+            is_target_layout: false,
+            identity_id: 201u64
+        },
+        |op|::OpaqueTypeDeclRow {
+            type_id: 2u64,
+            is_opaque_shape: false,
+            field_start: 0u64,
+            field_count: 2u64,
+            case_count: 0u64,
+            is_target_layout: false,
+            identity_id: 202u64
+        },
+        |op|::OpaqueTypeDeclRow {
+            type_id: 3u64,
+            is_opaque_shape: true,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_count: 0u64,
+            is_target_layout: false,
+            identity_id: 203u64
+        },
+        |op|::OpaqueTypeDeclRow {
+            type_id: 4u64,
+            is_opaque_shape: false,
+            field_start: 2u64,
+            field_count: 1u64,
+            case_count: 0u64,
+            is_target_layout: false,
+            identity_id: 204u64
+        }
+    ];
+    let has_native_layout: [bool; 4] = [false, true, false, false];
+    let field_ids: [u64; 3] = [30u64, 31u64, 40u64];
+    mutable rebase: [|op|::FieldRebasePair; 4] = [
+        |op|::FieldRebasePair { old_field_id: 0u64, new_field_id: 0u64 },
+        |op|::FieldRebasePair { old_field_id: 0u64, new_field_id: 0u64 },
+        |op|::FieldRebasePair { old_field_id: 0u64, new_field_id: 0u64 },
+        |op|::FieldRebasePair { old_field_id: 0u64, new_field_id: 0u64 }
+    ];
+    mutable published: [|op|::PublishedOpaqueRow; 4] = [
+        |op|::PublishedOpaqueRow {
+            opaque_type_id: 0u64,
+            carrier_type_id: 0u64,
+            opaque_identity_id: 0u64,
+            carrier_identity_id: 0u64
+        },
+        |op|::PublishedOpaqueRow {
+            opaque_type_id: 0u64,
+            carrier_type_id: 0u64,
+            opaque_identity_id: 0u64,
+            carrier_identity_id: 0u64
+        },
+        |op|::PublishedOpaqueRow {
+            opaque_type_id: 0u64,
+            carrier_type_id: 0u64,
+            opaque_identity_id: 0u64,
+            carrier_identity_id: 0u64
+        },
+        |op|::PublishedOpaqueRow {
+            opaque_type_id: 0u64,
+            carrier_type_id: 0u64,
+            opaque_identity_id: 0u64,
+            carrier_identity_id: 0u64
+        }
+    ];
+
+    let outcome: |op|::PublishOpaqueOutcome = |entry|::publish_opaque_carriers_with_native_layouts(
+        @carriers[0u64..unique_count],
+        @demand[..],
+        @mutable types[..],
+        @has_native_layout[..],
+        @field_ids[..],
+        500u64,
+        10u64,
+        @mutable rebase[..],
+        @mutable published[..]
+    );
+    assert_eq_u64(outcome.status, |op|::OPAQUE_OK);
+    assert_eq_u64(outcome.published_count, 2u64);
+    assert_eq_u64(outcome.next_field_id, 503u64);
+    // Native-layout carrier 2 emits 2 rebase pairs (30->501, 31->502); plain carrier 4 emits none.
+    assert_eq_u64(outcome.rebase_pair_count, 2u64);
+    assert_eq_u64(rebase[0u64].old_field_id, 30u64);
+    assert_eq_u64(rebase[0u64].new_field_id, 501u64);
+    assert_eq_u64(rebase[1u64].old_field_id, 31u64);
+    assert_eq_u64(rebase[1u64].new_field_id, 502u64);
+}

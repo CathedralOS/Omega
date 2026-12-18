@@ -536,3 +536,322 @@ public machine publish_opaque_carriers(
             )
     }
 }
+
+machine insert_opaque_carrier_down(
+    carriers: @mutable [OpaqueCarrierEntry],
+    entry: OpaqueCarrierEntry,
+    insert_index: u64
+)
+    requires insert_index < carriers.length
+    terminates by insert_index
+{
+    match insert_index == 0u64 {
+        true -> {
+            carriers[0u64] = entry;
+        },
+        false -> {
+            let prev_index: u64 = insert_index - 1u64;
+            let prev_entry: OpaqueCarrierEntry = carriers[prev_index];
+            match prev_entry.opaque_type_id <= entry.opaque_type_id {
+                true -> {
+                    carriers[insert_index] = entry;
+                },
+                false -> {
+                    carriers[insert_index] = prev_entry;
+                    insert_opaque_carrier_down(carriers, entry, prev_index)
+                }
+            }
+        }
+    }
+}
+
+machine sort_opaque_carriers_loop(
+    carriers: @mutable [OpaqueCarrierEntry],
+    count: u64,
+    cursor: u64
+)
+    requires count <= carriers.length
+    requires cursor <= count
+    terminates by count - cursor
+{
+    match cursor >= count {
+        true -> {},
+        false -> {
+            let entry: OpaqueCarrierEntry = carriers[cursor];
+            insert_opaque_carrier_down(carriers, entry, cursor);
+            sort_opaque_carriers_loop(carriers, count, cursor + 1u64)
+        }
+    }
+}
+
+machine dedup_sorted_opaque_carriers_loop(
+    carriers: @mutable [OpaqueCarrierEntry],
+    count: u64,
+    read_index: u64,
+    write_count: u64
+) -> u64
+    requires count <= carriers.length
+    requires read_index <= count
+    requires write_count <= read_index
+    ensures result <= count
+    terminates by count - read_index
+{
+    match read_index >= count {
+        true -> write_count,
+        false -> {
+            let entry: OpaqueCarrierEntry = carriers[read_index];
+            let is_duplicate: bool = match write_count > 0u64 {
+                true -> carriers[write_count - 1u64].opaque_type_id == entry.opaque_type_id,
+                false -> false
+            };
+            match is_duplicate {
+                true -> dedup_sorted_opaque_carriers_loop(carriers, count, read_index + 1u64, write_count),
+                false -> {
+                    carriers[write_count] = entry;
+                    dedup_sorted_opaque_carriers_loop(carriers, count, read_index + 1u64, write_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Sorts opaque carrier entries by `opaque_type_id` and deduplicates repeated
+// opaque declarations in place, matching `pairs.sort_by_key` + `dedup_by_key`
+// in `side_table_lowering.rs`.
+public machine sort_and_dedup_opaque_carriers(
+    carriers: @mutable [OpaqueCarrierEntry],
+    count: u64
+) -> u64
+    requires count <= carriers.length
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            sort_opaque_carriers_loop(carriers, count, 1u64);
+            dedup_sorted_opaque_carriers_loop(carriers, count, 0u64, 0u64)
+        }
+    }
+}
+
+machine publish_opaque_with_native_loop(
+    carriers: @[OpaqueCarrierEntry],
+    pos: u64,
+    sorted_demand: @[u64],
+    structural_types: @mutable [OpaqueTypeDeclRow],
+    carrier_has_native_layout: @[bool],
+    carrier_field_ids: @[u64],
+    next_field_id: u64,
+    next_case_id: u64,
+    rebase_out: @mutable [FieldRebasePair],
+    rebase_len: u64,
+    published_out: @mutable [PublishedOpaqueRow],
+    pub_len: u64
+) -> PublishOpaqueOutcome
+    requires pos <= carriers.length
+    requires carrier_has_native_layout.length == structural_types.length
+    requires rebase_len <= rebase_out.length
+    requires pub_len <= published_out.length
+    terminates by carriers.length - pos
+{
+    match pos == carriers.length {
+        true ->
+            PublishOpaqueOutcome {
+                status: OPAQUE_OK,
+                published_count: pub_len,
+                next_field_id: next_field_id,
+                next_case_id: next_case_id,
+                rebase_pair_count: rebase_len
+            },
+        false -> {
+            let entry: OpaqueCarrierEntry = carriers[pos];
+            match bsearch_u64_loop(sorted_demand, entry.opaque_type_id, 0u64, sorted_demand.length, sorted_demand.length) {
+                false ->
+                    publish_opaque_with_native_loop(
+                        carriers,
+                        pos + 1u64,
+                        sorted_demand,
+                        structural_types,
+                        carrier_has_native_layout,
+                        carrier_field_ids,
+                        next_field_id,
+                        next_case_id,
+                        rebase_out,
+                        rebase_len,
+                        published_out,
+                        pub_len
+                    ),
+                true -> {
+                    let c_lookup: FoundIdx = find_type_decl_idx(structural_types, entry.carrier_type_id);
+                    match c_lookup.found {
+                        false ->
+                            PublishOpaqueOutcome {
+                                status: OPAQUE_ERR_MISSING_CARRIER_STORAGE,
+                                published_count: pub_len,
+                                next_field_id: next_field_id,
+                                next_case_id: next_case_id,
+                                rebase_pair_count: rebase_len
+                            },
+                        true -> {
+                            let c_decl: OpaqueTypeDeclRow = structural_types[c_lookup.index];
+                            let needs_rebase: bool = c_decl.is_target_layout || carrier_has_native_layout[c_lookup.index];
+                            let o_lookup: FoundIdx = find_type_decl_idx(structural_types, entry.opaque_type_id);
+                            match o_lookup.found {
+                                false ->
+                                    PublishOpaqueOutcome {
+                                        status: OPAQUE_ERR_MISSING_OPAQUE_STORAGE,
+                                        published_count: pub_len,
+                                        next_field_id: next_field_id,
+                                        next_case_id: next_case_id,
+                                        rebase_pair_count: rebase_len
+                                    },
+                                true -> {
+                                    let o_decl: OpaqueTypeDeclRow = structural_types[o_lookup.index];
+                                    match o_decl.is_opaque_shape {
+                                        false ->
+                                            PublishOpaqueOutcome {
+                                                status: OPAQUE_ERR_VISIBLE_CONTENTS,
+                                                published_count: pub_len,
+                                                next_field_id: next_field_id,
+                                                next_case_id: next_case_id,
+                                                rebase_pair_count: rebase_len
+                                            },
+                                        true ->
+                                            match c_decl.field_start <= carrier_field_ids.length && c_decl.field_count <= carrier_field_ids.length - c_decl.field_start {
+                                                false ->
+                                                    PublishOpaqueOutcome {
+                                                        status: OPAQUE_ERR_CAPACITY,
+                                                        published_count: pub_len,
+                                                        next_field_id: next_field_id,
+                                                        next_case_id: next_case_id,
+                                                        rebase_pair_count: rebase_len
+                                                    },
+                                                true -> {
+                                                    let minted_fields: MintFieldsOutcome = mint_fields_and_rebase_loop(
+                                                        carrier_field_ids,
+                                                        c_decl.field_start,
+                                                        c_decl.field_count,
+                                                        0u64,
+                                                        needs_rebase,
+                                                        next_field_id,
+                                                        rebase_out,
+                                                        rebase_len
+                                                    );
+                                                    match minted_fields.status == OPAQUE_OK {
+                                                        false ->
+                                                            PublishOpaqueOutcome {
+                                                                status: minted_fields.status,
+                                                                published_count: pub_len,
+                                                                next_field_id: minted_fields.next_field_id,
+                                                                next_case_id: next_case_id,
+                                                                rebase_pair_count: minted_fields.rebase_len
+                                                            },
+                                                        true ->
+                                                            match c_decl.case_count <= 18446744073709551615u64 - next_case_id {
+                                                                false ->
+                                                                    PublishOpaqueOutcome {
+                                                                        status: OPAQUE_ERR_OVERFLOW,
+                                                                        published_count: pub_len,
+                                                                        next_field_id: minted_fields.next_field_id,
+                                                                        next_case_id: next_case_id,
+                                                                        rebase_pair_count: minted_fields.rebase_len
+                                                                    },
+                                                                true ->
+                                                                    match pub_len < published_out.length {
+                                                                        false ->
+                                                                            PublishOpaqueOutcome {
+                                                                                status: OPAQUE_ERR_CAPACITY,
+                                                                                published_count: pub_len,
+                                                                                next_field_id: minted_fields.next_field_id,
+                                                                                next_case_id: next_case_id,
+                                                                                rebase_pair_count: minted_fields.rebase_len
+                                                                            },
+                                                                        true -> {
+                                                                            structural_types[o_lookup.index] = OpaqueTypeDeclRow {
+                                                                                type_id: o_decl.type_id,
+                                                                                is_opaque_shape: false,
+                                                                                field_start: c_decl.field_start,
+                                                                                field_count: c_decl.field_count,
+                                                                                case_count: c_decl.case_count,
+                                                                                is_target_layout: c_decl.is_target_layout,
+                                                                                identity_id: o_decl.identity_id
+                                                                            };
+                                                                            published_out[pub_len] = PublishedOpaqueRow {
+                                                                                opaque_type_id: entry.opaque_type_id,
+                                                                                carrier_type_id: entry.carrier_type_id,
+                                                                                opaque_identity_id: o_decl.identity_id,
+                                                                                carrier_identity_id: c_decl.identity_id
+                                                                            };
+                                                                            publish_opaque_with_native_loop(
+                                                                                carriers,
+                                                                                pos + 1u64,
+                                                                                sorted_demand,
+                                                                                structural_types,
+                                                                                carrier_has_native_layout,
+                                                                                carrier_field_ids,
+                                                                                minted_fields.next_field_id,
+                                                                                next_case_id + c_decl.case_count,
+                                                                                rebase_out,
+                                                                                minted_fields.rebase_len,
+                                                                                published_out,
+                                                                                pub_len + 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Publishes demanded opaque representations and records field remapping pairs
+// for both TargetLayout carriers and carriers with native layouts
+// (mirrors `side_table_lowering.rs` carrier_native_layout field remapping).
+public machine publish_opaque_carriers_with_native_layouts(
+    carriers: @[OpaqueCarrierEntry],
+    sorted_demand: @[u64],
+    structural_types: @mutable [OpaqueTypeDeclRow],
+    carrier_has_native_layout: @[bool],
+    carrier_field_ids: @[u64],
+    fields_minted: u64,
+    cases_minted: u64,
+    rebase_out: @mutable [FieldRebasePair],
+    published_out: @mutable [PublishedOpaqueRow]
+) -> PublishOpaqueOutcome
+    requires carrier_has_native_layout.length == structural_types.length
+{
+    match carriers.length == 0u64 {
+        true ->
+            PublishOpaqueOutcome {
+                status: OPAQUE_OK,
+                published_count: 0u64,
+                next_field_id: fields_minted,
+                next_case_id: cases_minted,
+                rebase_pair_count: 0u64
+            },
+        false ->
+            publish_opaque_with_native_loop(
+                carriers,
+                0u64,
+                sorted_demand,
+                structural_types,
+                carrier_has_native_layout,
+                carrier_field_ids,
+                fields_minted,
+                cases_minted,
+                rebase_out,
+                0u64,
+                published_out,
+                0u64
+            )
+    }
+}

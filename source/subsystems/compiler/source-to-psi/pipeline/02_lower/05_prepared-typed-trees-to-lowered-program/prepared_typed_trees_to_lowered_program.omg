@@ -47,6 +47,7 @@ use {stage05_mathematics_and_predicates}/predicates.omg as s5_45;
 use {stage05_place_overlap_and_waves}/specialization_waves.omg as s5_46;
 use {stage05_projections_and_identity}/identity.omg as s5_47;
 use {stage05_publication}/proof_scope.omg as s5_48;
+use {stage05_publication}/reach.omg as s5_48_reach;
 use {stage05_qualifications}/catalog.omg as s5_49;
 use {stage05_rankings_and_theorems}/rankings.omg as s5_50;
 use {stage05_references}/ends.omg as s5_51;
@@ -59,8 +60,10 @@ use {stage05_signature_expressions_and_place_records}/expressions.omg as s5_57;
 use {stage05_signature_families_and_functions}/functions.omg as s5_58;
 use {stage05_signature_fuel_and_lifted}/lifted_operations.omg as s5_59;
 use {stage05_source_layouts}/correspondence.omg as s5_60;
+use {stage05_source_layouts}/layouts.omg as s5_60_layouts;
 use {stage05_source_record_realization}/source_records.omg as s5_61;
 use {stage05_source_records}/application_regions.omg as s5_62;
+use {stage05_source_records}/opaque.omg as s5_62_opaque;
 use {stage05_statements_and_transitions}/statements.omg as s5_63;
 use {stage05_storage_patterns_and_record_params}/patterns.omg as s5_64;
 use {stage05_storage_places_members_and_indices}/members.omg as s5_65;
@@ -221,12 +224,22 @@ public machine verify_phase1_storage_and_layouts(
     let build_index_large: bool = |s5_68|::should_build_boundary_lookup_index(2u64, 9u64);
     let acc_read: u64 = |s5_69|::access_read();
     let acc_replace: u64 = |s5_69|::access_replace();
+    let layout_storage_abi_ok: bool = |s5_60_layouts|::layout_storage_schema_abi_version(0u64) == |s5_60_layouts|::SCHEMA_ABI_VERSION_BASE && |s5_60_layouts|::layout_storage_schema_abi_version(1u64) == |s5_60_layouts|::SCHEMA_ABI_VERSION_OVERLAY;
+    let layout_storage_mult_ok: bool = |s5_60_layouts|::layout_storage_multiplicity(2u64, |s5_60_layouts|::VALUE_KIND_REF_MUTABLE, false, 0u64).multiplicity == |s5_60_layouts|::MULTIPLICITY_AFFINE;
+    mutable opaque_pair: [|s5_62_opaque|::OpaqueCarrierEntry; 2] = [
+        |s5_62_opaque|::OpaqueCarrierEntry { opaque_type_id: 2u64, carrier_type_id: 4u64 },
+        |s5_62_opaque|::OpaqueCarrierEntry { opaque_type_id: 1u64, carrier_type_id: 3u64 }
+    ];
+    let opaque_sorted_count: u64 = |s5_62_opaque|::sort_and_dedup_opaque_carriers(@mutable opaque_pair[..], 2u64);
+    let invokes_service_ok: bool = |s5_48_reach|::validate_boundary_invokes_entry(true, true, true, false, false) == |s5_48_reach|::INVOKES_ENTRY_SERVICE
+        && |s5_48_reach|::validate_boundary_invokes_entry(false, true, true, false, false) == |s5_48_reach|::INVOKES_ENTRY_INVALID;
 
     life_res.status == |s5_00|::PUB_OK && extent_ok && !byte_conflict && byte_subj_status == |s5_07|::STATUS_VIOLATION && id_map.entry_count == 0u64
         && !id_map.spilled && ref_bitset.member_count == 0u64 && backing_cache.len == 0u64 && reg_param != reg_fixed && layout_lookup == |s5_60|::NOT_FOUND
         && sym_set.inline_count == 0u64 && !sym_set.using_open_slots && regions_out.status == |s5_62|::REG_ERR_OUT_OF_RANGE && regions_out.region_count == 0u64
         && pat_ok_code != pat_err_code && mem_ok_code != mem_err_code && shape_status == 0u64 && carrier_tbl.entry_count == 0u64 && !carrier_tbl.use_slots
-        && !build_index_small && build_index_large && acc_read != acc_replace
+        && !build_index_small && build_index_large && acc_read != acc_replace && layout_storage_abi_ok && layout_storage_mult_ok && opaque_sorted_count == 2u64
+        && opaque_pair[0u64].opaque_type_id == 1u64 && invokes_service_ok
 }
 
 // Phase 2: Calls, Callables, Boundaries & Primitives (17 subpackages:
