@@ -152,40 +152,97 @@ machine machine_entries_sorted_loop(
     }
 }
 
-machine insert_machine_entry_step(
+machine machine_entries_sift_down(
     entries: @mutable [MachineIndexEntry],
-    shift_index: u64,
-    key_entry: MachineIndexEntry
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
 )
-    requires shift_index < entries.length
-    terminates by shift_index
+    requires heap_len <= entries.length && root < heap_len
+    terminates by steps_remaining
 {
-    transition shift_index > 0 && machine_entry_less(key_entry, entries[shift_index - 1]) {
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
         true -> {
-            entries[shift_index] = entries[shift_index - 1];
-            insert_machine_entry_step(entries, shift_index - 1, key_entry)
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match machine_entry_less(entries[root], entries[left]) {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match machine_entry_less(entries[best_left], entries[right]) {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
+                true -> {
+                    let tmp: MachineIndexEntry = entries[root];
+                    entries[root] = entries[best];
+                    entries[best] = tmp;
+                    machine_entries_sift_down(entries, best, heap_len, steps_remaining - 1u64)
+                },
+                false -> {}
+            }
         },
-        _ -> {
-            entries[shift_index] = key_entry;
-        }
+        false -> {}
     }
 }
 
-machine sort_machine_entries_loop(
+machine machine_entries_heapify_loop(
     entries: @mutable [MachineIndexEntry],
-    outer_index: u64,
+    idx: u64,
     entry_count: u64
 )
-    requires outer_index <= entry_count && entry_count <= entries.length
-    terminates by entry_count - outer_index
+    requires entry_count <= entries.length && idx <= entry_count
+    terminates by idx
 {
-    transition outer_index < entry_count {
+    transition idx > 0u64 {
         true -> {
-            let key_entry: MachineIndexEntry = entries[outer_index];
-            insert_machine_entry_step(entries, outer_index, key_entry);
-            sort_machine_entries_loop(entries, outer_index + 1, entry_count)
+            let parent: u64 = idx - 1u64;
+            machine_entries_sift_down(entries, parent, entry_count, 64u64);
+            machine_entries_heapify_loop(entries, parent, entry_count)
         },
-        _ -> {}
+        false -> {}
+    }
+}
+
+machine machine_entries_extract_loop(
+    entries: @mutable [MachineIndexEntry],
+    end: u64
+)
+    requires end <= entries.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: MachineIndexEntry = entries[0u64];
+            entries[0u64] = entries[last];
+            entries[last] = tmp;
+            machine_entries_sift_down(entries, 0u64, last, 64u64);
+            machine_entries_extract_loop(entries, last)
+        },
+        false -> {}
+    }
+}
+
+machine sort_machine_entries_heapsort(
+    entries: @mutable [MachineIndexEntry],
+    entry_count: u64
+)
+    requires entry_count <= entries.length
+{
+    match entry_count > 1u64 {
+        true -> {
+            machine_entries_heapify_loop(entries, entry_count / 2u64, entry_count);
+            machine_entries_extract_loop(entries, entry_count);
+        },
+        false -> {}
     }
 }
 
@@ -240,7 +297,7 @@ public machine build_machine_index_flat_into(
     populate_machine_index_flat_loop(functions, 0u64, entries);
     match count > 1u64 && !machine_entries_sorted_loop(entries, 0u64, count) {
         true -> {
-            sort_machine_entries_loop(entries, 1u64, count);
+            sort_machine_entries_heapsort(entries, count);
         },
         _ -> {}
     };
@@ -258,7 +315,7 @@ public machine build_machine_index_into(
     populate_machine_index_loop(functions, 0, entries);
     match count > 1 && !machine_entries_sorted_loop(entries, 0, count) {
         true -> {
-            sort_machine_entries_loop(entries, 1, count);
+            sort_machine_entries_heapsort(entries, count);
         },
         _ -> {}
     };
