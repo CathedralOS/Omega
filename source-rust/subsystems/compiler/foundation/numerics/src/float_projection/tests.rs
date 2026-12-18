@@ -1,19 +1,21 @@
 // Support test module for `numerics::float_projection`: verifies format-exact
 // projection rules, closed source identities, sign preservation, and NaN payload erasure.
 
-use super::{
-    FLOAT_PROJECTION_CATALOG_VERSION, FloatFormat, FloatMeaning, FloatProjectionOperation,
-};
+use super::{FLOAT_PROJECTION_CATALOG_VERSION, FloatMeaning, FloatProjectionOperation};
 
 #[test]
 fn projection_rows_are_format_exact() {
     assert_eq!(
-        FloatProjectionOperation::Meaning32.rule().source_format,
-        FloatFormat::BINARY32
+        FloatProjectionOperation::Meaning32
+            .contract_identity()
+            .format,
+        32
     );
     assert_eq!(
-        FloatProjectionOperation::Meaning64.rule().source_format,
-        FloatFormat::BINARY64
+        FloatProjectionOperation::Meaning64
+            .contract_identity()
+            .format,
+        64
     );
     assert!(
         FloatProjectionOperation::Meaning32
