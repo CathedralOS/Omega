@@ -11,6 +11,7 @@ public const MAX_CLEANUP: u64 = 128u64;
 public const MAX_RT_BINDINGS: u64 = 256u64;
 public const MAX_APPS: u64 = 256u64;
 public const MAX_EDGES: u64 = 256u64;
+const NO_VISITED_NODE: u32 = 4294967295u32;
 
 public data SymSpan [copy] {
     start: u32;
@@ -1121,6 +1122,9 @@ public data WalkWorkspace {
     pending_len: u64;
     visited: [Application; 256];
     visited_len: u64;
+    visited_empty_mask: u64;
+    visited_bound_head: [u32; 64];
+    visited_next: [u32; 256];
     machines: [u32; 256];
     machine_len: u64;
     calls: [u32; 256];
@@ -1138,11 +1142,29 @@ public machine walk_init(
     ws.rt_binding_count = 0u64;
     ws.pending_len = 0u64;
     ws.visited_len = 0u64;
+    ws.visited_empty_mask = 0u64;
+    clear_bound_heads(ws, 0u64);
     ws.machine_len = 0u64;
     ws.call_len = 0u64;
     ws.invocation_len = 0u64;
     ws.decl_len = 0u64;
     ws.overflow = false;
+
+    machine clear_bound_heads(
+        ws: @mutable WalkWorkspace,
+        idx: u64
+    )
+        requires idx <= MAX_MACHINES
+        terminates by MAX_MACHINES - idx
+    {
+        transition idx < MAX_MACHINES {
+            false -> {},
+            true -> {
+                ws.visited_bound_head[idx] = NO_VISITED_NODE;
+                clear_bound_heads(ws, idx + 1u64)
+            }
+        }
+    }
 }
 
 data CompareLevelResult [copy] {
@@ -1265,34 +1287,41 @@ machine bindings_equal(
     }
 }
 
-machine app_visited(
+machine app_visited_for_slot(
     ws: @WalkWorkspace,
+    machine_index: u64,
     app: Application
-) -> bool {
-    let visited_count: u64 = ws.visited_len;
-    match visited_count <= MAX_APPS {
-        true -> scan(ws, app, visited_count, 0u64),
-        _ -> false
+) -> bool
+    requires machine_index < MAX_MACHINES
+{
+    match app.bindings.len == 0u32 {
+        true -> (ws.visited_empty_mask & (1u64 << machine_index)) != 0u64,
+        false -> scan_bucket(ws, app, ws.visited_bound_head[machine_index], MAX_APPS)
     }
 
-    machine scan(
+    machine scan_bucket(
         ws: @WalkWorkspace,
         app: Application,
-        visited_count: u64,
-        visited_index: u64
+        node: u32,
+        remaining_steps: u64
     ) -> bool
-        requires visited_count <= MAX_APPS && visited_index <= visited_count
-        terminates by visited_count - visited_index
+        terminates by remaining_steps
     {
-        transition visited_index < visited_count {
-            true -> {
-                let existing: Application = ws.visited[visited_index];
-                match existing.machine_id == app.machine_id && bindings_equal(ws, existing.bindings, app.bindings) {
-                    true -> true,
-                    _ -> scan(ws, app, visited_count, visited_index + 1u64)
+        transition node == NO_VISITED_NODE || remaining_steps == 0u64 {
+            true -> false,
+            false -> {
+                let node_index: u64 = node as u64;
+                transition node_index < ws.visited_len && node_index < MAX_APPS {
+                    false -> false,
+                    true -> {
+                        let existing: Application = ws.visited[node_index];
+                        match existing.machine_id == app.machine_id && bindings_equal(ws, existing.bindings, app.bindings) {
+                            true -> true,
+                            false -> scan_bucket(ws, app, ws.visited_next[node_index], remaining_steps - 1u64)
+                        }
+                    }
                 }
-            },
-            _ -> false
+            }
         }
     }
 }
@@ -2048,12 +2077,23 @@ public machine walk_applications_with_mode(
                                     machine_id: machine_row.machine_id,
                                     bindings: raw_app.bindings
                                 };
-                                match !app_visited(ws, app) {
+                                match !app_visited_for_slot(ws, machine_index, app) {
                                     true ->
                                         match remaining_visits > 0u64 && ws.visited_len < MAX_APPS {
                                             true -> {
-                                                ws.visited[ws.visited_len] = app;
-                                                ws.visited_len = ws.visited_len + 1u64;
+                                                let slot_idx: u64 = ws.visited_len;
+                                                ws.visited[slot_idx] = app;
+                                                ws.visited_len = slot_idx + 1u64;
+                                                match app.bindings.len == 0u32 {
+                                                    true -> {
+                                                        ws.visited_empty_mask = ws.visited_empty_mask | (1u64 << machine_index);
+                                                        ws.visited_next[slot_idx] = NO_VISITED_NODE;
+                                                    },
+                                                    false -> {
+                                                        ws.visited_next[slot_idx] = ws.visited_bound_head[machine_index];
+                                                        ws.visited_bound_head[machine_index] = slot_idx as u32;
+                                                    }
+                                                };
                                                 let machine_bit: u64 = 1u64 << machine_index;
                                                 let next_seen_machines_mask: u64 = match (seen_machines_mask & machine_bit) == 0u64 {
                                                     true -> {

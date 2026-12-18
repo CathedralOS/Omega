@@ -367,3 +367,93 @@ public machine test_incremental_invocation_walk_reuses_visited_set(
     |pa|::invocation_walk_step(@bufs.plan, @bufs.graph, @mutable bufs.ws, @no_prov[0u64..0u64], @batch4[..]);
     require_true(bufs.ws.overflow);
 }
+
+public machine test_visited_empty_fast_path_and_intrusive_bound_buckets(
+    bufs: @mutable ProofAppsTestBufs
+)
+    satisfies ProofAppsTests::run
+    crashes? Trap
+{
+    // Machine 1 invokes machine 2 three ways: once with empty bindings, twice with binding 10->4 (duplicate),
+    // and once with binding 10->5 (distinct). Machine 2 invokes binder 10.
+    |pa|::plan_init(@mutable bufs.plan);
+    |pa|::graph_init(@mutable bufs.graph);
+    add_selected_machine(@mutable bufs.plan, 1u32);
+    let b_arr: [u32; 1] = [10u32];
+    let binders: |pa|::SymSpan = |pa|::plan_push_symbols(@mutable bufs.plan, @b_arr[..]);
+    _ = |pa|::plan_add_machine(
+        @mutable bufs.plan,
+        |pa|::ProofApplicationMachine {
+            machine_id: 2u32,
+            states: |pa|::span_empty(),
+            binders: binders,
+            dynamic_realizations: |pa|::span_empty(),
+            product_selected: true
+        }
+    );
+    add_selected_machine(@mutable bufs.plan, 4u32);
+    add_selected_machine(@mutable bufs.plan, 5u32);
+
+    let b4_arr: [|pa|::ProofStaticBinding; 1] = [|pa|::ProofStaticBinding { parameter: 10u32, selected: 4u32, arguments: |pa|::span_empty() }];
+    let b5_arr: [|pa|::ProofStaticBinding; 1] = [|pa|::ProofStaticBinding { parameter: 10u32, selected: 5u32, arguments: |pa|::span_empty() }];
+    let s4: |pa|::SymSpan = |pa|::graph_push_bindings(@mutable bufs.graph, @b4_arr[..]);
+    let s5: |pa|::SymSpan = |pa|::graph_push_bindings(@mutable bufs.graph, @b5_arr[..]);
+
+    let c1_arr: [|pa|::ProofApplicationCall; 5] = [
+        |pa|::ProofApplicationCall {
+            binder: 0u32,
+            callee: 2u32,
+            state: 0u32,
+            operator: 0u32,
+            arguments: |pa|::span_empty()
+        },
+        |pa|::ProofApplicationCall {
+            binder: 0u32,
+            callee: 2u32,
+            state: 0u32,
+            operator: 0u32,
+            arguments: |pa|::span_empty()
+        },
+        |pa|::ProofApplicationCall {
+            binder: 0u32,
+            callee: 2u32,
+            state: 0u32,
+            operator: 0u32,
+            arguments: s4
+        },
+        |pa|::ProofApplicationCall {
+            binder: 0u32,
+            callee: 2u32,
+            state: 0u32,
+            operator: 0u32,
+            arguments: s4
+        },
+        |pa|::ProofApplicationCall {
+            binder: 0u32,
+            callee: 2u32,
+            state: 0u32,
+            operator: 0u32,
+            arguments: s5
+        }
+    ];
+    let c2_arr: [|pa|::ProofApplicationCall; 1] = [|pa|::ProofApplicationCall { binder: 10u32, callee: 0u32, state: 0u32, operator: 0u32, arguments: |pa|::span_empty() }];
+    let calls1: |pa|::SymSpan = |pa|::graph_push_calls(@mutable bufs.graph, @c1_arr[..]);
+    let calls2: |pa|::SymSpan = |pa|::graph_push_calls(@mutable bufs.graph, @c2_arr[..]);
+    require_true(|pa|::graph_add_machine(@mutable bufs.graph, |pa|::ProofCallMachine { machine_id: 1u32, calls: calls1, cleanup: |pa|::span_empty() }));
+    require_true(|pa|::graph_add_machine(@mutable bufs.graph, |pa|::ProofCallMachine { machine_id: 2u32, calls: calls2, cleanup: |pa|::span_empty() }));
+
+    let no_prov: [|pa|::ProviderEdge; 1] = [|pa|::ProviderEdge { requirement: 0u32, realization: 0u32 }];
+    let roots: [u32; 1] = [1u32];
+    |pa|::reachability_run(@bufs.plan, @bufs.graph, @mutable bufs.ws, false, @no_prov[0u64..0u64], true, @roots[..]);
+
+    // Visited apps: (1, []), (2, []), (2, [10->4]), (2, [10->5]), (4, []), (5, []) => 6 unique visits (duplicates skipped).
+    require_true(!bufs.ws.overflow);
+    require_true(bufs.ws.visited_len == 6u64);
+    require_true(bufs.ws.machine_len == 4u64);
+    require_true(u32_list_contains(@bufs.ws.machines[..], bufs.ws.machine_len, 1u32));
+    require_true(u32_list_contains(@bufs.ws.machines[..], bufs.ws.machine_len, 2u32));
+    require_true(u32_list_contains(@bufs.ws.machines[..], bufs.ws.machine_len, 4u32));
+    require_true(u32_list_contains(@bufs.ws.machines[..], bufs.ws.machine_len, 5u32));
+    // All 4 machines were visited with empty bindings -> lower 4 bits set in visited_empty_mask.
+    require_true(bufs.ws.visited_empty_mask == 15u64);
+}
