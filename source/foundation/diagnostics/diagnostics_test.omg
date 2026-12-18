@@ -356,7 +356,7 @@ public machine test_line_cursor_lf_crlf_utf8_and_batch(
     bufs.out[0u64] = 0u8;
     // "ab\ncd\r\nef" ->
     // 0:'a'(1,1), 1:'b'(1,2), 2:'\n'(1,3), 3:'c'(2,1), 4:'d'(2,2),
-    // 5:'\r'(2,3), 6:'\n'(2,3), 7:'e'(3,1), 8:'f'(3,2), 9:EOF(3,3)
+    // 5:'\r'(2,3), 6:'\n'(2,4), 7:'e'(3,1), 8:'f'(3,2), 9:EOF(3,3)
     let src: [u8; 9] = [97u8, 98u8, 10u8, 99u8, 100u8, 13u8, 10u8, 101u8, 102u8];
     mutable cursor: |lc|::LineCursor = |lc|::line_cursor_new();
     let p0: |st|::SourcePosition = |lc|::line_cursor_position(@cursor);
@@ -370,8 +370,8 @@ public machine test_line_cursor_lf_crlf_utf8_and_batch(
     require_true(out_pos[1].line == 1u64 && out_pos[1].column == 3u64);
     require_true(out_pos[2].line == 2u64 && out_pos[2].column == 1u64);
     require_true(out_pos[3].line == 2u64 && out_pos[3].column == 3u64);
-    // Landing between \r and \n stays at end of line 2 without counting \r as a column.
-    require_true(out_pos[4].line == 2u64 && out_pos[4].column == 3u64);
+    // The full scan counts CR until LF resets the column.
+    require_true(out_pos[4].line == 2u64 && out_pos[4].column == 4u64);
     require_true(out_pos[5].line == 3u64 && out_pos[5].column == 1u64);
     // Past-EOF offset clamps to EOF (3, 3).
     require_true(out_pos[6].line == 3u64 && out_pos[6].column == 3u64);
@@ -424,4 +424,105 @@ public machine test_unified_diagnostics_entrypoints(
     let bad_fmt: |txt|::FormatOut = |entry|::write_escaped_literal_bytes("hello", 0u64, 5u64, @mutable tiny[..], 0u64);
     require_true(ok_fmt.ok && ok_fmt.next_pos > 0u64);
     require_true(!bad_fmt.ok);
+}
+
+machine pending_diagnostic(
+    source_index: u64,
+    start: u64,
+    end: u64
+) -> |diag|::Diagnostic {
+    |diag|::diagnostic_with_source_span(
+        |diag|::diagnostic_error(|st|::span_new(0, 1)),
+        |st|::source_span_new(|st|::source_id_new(source_index), |st|::span_new(start, end))
+    )
+}
+
+machine require_full_scan_location(
+    source: @[u8],
+    diagnostic: |diag|::Diagnostic
+)
+    crashes? Trap
+{
+    let expected: |st|::SourcePosition = |st|::source_position_of(source, diagnostic.source_span.span.start);
+    require_true(diagnostic.has_resolved_location);
+    require_true((diagnostic.resolved_location.line as u64) == expected.line);
+    require_true((diagnostic.resolved_location.column as u64) == expected.column);
+}
+
+public machine test_sorted_span_locations_match_every_full_scan(
+    bufs: @mutable DiagTestBufs
+)
+    satisfies DiagnosticsTests::run
+    crashes? Trap
+{
+    bufs.out[0] = 0u8;
+    // Include every byte boundary, even inside UTF-8 and CRLF, plus a tied start.
+    let source: [u8; 7] = [0xC3u8, 0xA9u8, 13u8, 10u8, 10u8, 13u8, 97u8];
+    mutable diagnostics: [|diag|::Diagnostic; 9] = [
+        pending_diagnostic(7, 0, 7),
+        pending_diagnostic(7, 1, 2),
+        pending_diagnostic(7, 2, 4),
+        pending_diagnostic(7, 3, 4),
+        pending_diagnostic(7, 3, 3),
+        pending_diagnostic(7, 4, 5),
+        pending_diagnostic(7, 5, 6),
+        pending_diagnostic(7, 6, 7),
+        pending_diagnostic(7, 7, 7)
+    ];
+    mutable location: |diag|::ResolvedLocation = diagnostics[0].resolved_location;
+    location.path_span = |st|::span_new(2, 6);
+    |entry|::resolve_diagnostic_locations(@mutable diagnostics[..], |st|::source_id_new(7), @source[..], location);
+    check_positions(@source[..], @diagnostics[..], 0u64);
+
+    machine check_positions(
+        source: @[u8],
+        diagnostics: @[|diag|::Diagnostic],
+        diagnostic_index: u64
+    )
+        requires diagnostic_index <= diagnostics.length
+        terminates by diagnostics.length - diagnostic_index
+        crashes? Trap
+    {
+        transition diagnostic_index < diagnostics.length {
+            true -> {
+                require_full_scan_location(source, diagnostics[diagnostic_index]);
+                require_true(|st|::span_eq(diagnostics[diagnostic_index].resolved_location.path_span, |st|::span_new(2, 6)));
+                check_positions(source, diagnostics, diagnostic_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine test_invalid_spans_stay_unresolved_and_backward_lookup_matches_scan(
+    bufs: @mutable DiagTestBufs
+)
+    satisfies DiagnosticsTests::run
+    crashes? Trap
+{
+    bufs.out[0] = 0u8;
+    let existing: |diag|::ResolvedLocation = |diag|::ResolvedLocation {
+        has_package: false,
+        package_span: |st|::span_new(0, 0),
+        path_span: |st|::span_new(0, 2),
+        line: 99u32,
+        column: 8u32
+    };
+    mutable diagnostics: [|diag|::Diagnostic; 7] = [
+        pending_diagnostic(0, 4, 4),
+        pending_diagnostic(1, 1, 2),
+        pending_diagnostic(0, 2, 1),
+        pending_diagnostic(0, 3, 5),
+        |diag|::diagnostic_warning(|st|::span_new(0, 1)),
+        |diag|::diagnostic_with_resolved_location(pending_diagnostic(0, 0, 1), existing),
+        pending_diagnostic(0, 1, 2)
+    ];
+    |entry|::resolve_diagnostic_locations(@mutable diagnostics[..], |st|::source_id_new(0), "a\nbc", existing);
+    require_full_scan_location("a\nbc", diagnostics[0]);
+    require_true(!diagnostics[1].has_resolved_location);
+    require_true(!diagnostics[2].has_resolved_location);
+    require_true(!diagnostics[3].has_resolved_location);
+    require_true(!diagnostics[4].has_resolved_location);
+    require_true(diagnostics[5].has_resolved_location && diagnostics[5].resolved_location.line == 99u32 && diagnostics[5].resolved_location.column == 8u32);
+    require_full_scan_location("a\nbc", diagnostics[6]);
 }
