@@ -1494,7 +1494,8 @@ public machine record_offset(
         _ -> {
             let row: Place = locals.slots[source - 1];
             transition {
-                !row.live || row.count == 0 || row.case_count != 0 -> locals.scalars.length,
+                !row.live || row.count == 0 -> locals.scalars.length,
+                row.case_count != 0 && !live_sum(locals, source) -> locals.scalars.length,
                 row.extent == 0 && path.len == 0 -> 0,
                 path.len != 1 || path.segments[0].tag != |places|::SEG_FIXED_INDEX -> locals.scalars.length,
                 _ -> element_offset(row, path.segments[0].u64_a, locals.scalars.length)
@@ -1543,14 +1544,15 @@ public machine read_record_elements(
 // A whole-record copy reads a live unrestricted place and establishes
 // a distinct place of the same declared type. The caller checks the
 // source path before asking about the selected record type.
-public machine can_copy_record(
-    locals: @Locals,
+public machine bind_copy(
+    locals: @mutable Locals,
     source: u64,
     destination: u64,
     home: Place
 ) -> bool {
     transition {
-        !home.live || home.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || home.count == 0 || home.case_count != 0 || home.extent != 0 -> false,
+        !home.live || home.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || home.count == 0 || home.extent != 0 -> false,
+        destination == 0 || destination > locals.count || destination > locals.slots.length -> false,
         source == 0 || source == destination || source > locals.count || source > locals.slots.length -> false,
         _ -> {
             let value: Place = locals.slots[source - 1];
@@ -1558,7 +1560,21 @@ public machine can_copy_record(
                 true -> value.record_element,
                 false -> value.storage
             };
-            value.live && selected == home.storage && value.multiplicity == home.multiplicity && value.count == home.count
+            transition {
+                !value.live || selected != home.storage || value.multiplicity != home.multiplicity || value.count != home.count || value.case_count != home.case_count ->
+                    false,
+                home.case_count == 0 -> true,
+                !live_sum(locals, source) -> false,
+                value.selected_case != 0 -> bind_case(locals, destination, value.selected_case),
+                _ -> {
+                    // A copied parameter has its own case rows. Transfer
+                    // exclusions by declaration order only within the same type.
+                    let excluded: u64 = (locals.excluded & case_mask(value)) >>% value.first_case;
+                    locals.excluded = locals.excluded | ((excluded <<% home.first_case) & case_mask(home));
+                    locals.copies = |sets|::set(locals.copies, destination, true);
+                    true
+                }
+            }
         }
     }
 }

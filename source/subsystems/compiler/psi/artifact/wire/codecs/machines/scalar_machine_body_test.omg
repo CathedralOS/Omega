@@ -546,6 +546,45 @@ public machine test_sum_payload_needs_one_surviving_case_on_every_incoming_edge(
     require_true(!|homes|::record_arrival(@mutable locals, 5, empty));
 }
 
+public machine test_copy_retains_the_selected_sum_and_keeps_distinct_case_rows()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 3;
+    locals.case_count = 6;
+    locals.cases[0] = |homes|::CaseFields { case_id: 7, bit: 1, .. };
+    locals.cases[1] = |homes|::CaseFields { case_id: 9, bit: 2, .. };
+    locals.cases[2] = |homes|::CaseFields { case_id: 7, bit: 4, .. };
+    locals.cases[3] = |homes|::CaseFields { case_id: 9, bit: 8, .. };
+    locals.cases[4] = |homes|::CaseFields { case_id: 7, bit: 16, .. };
+    locals.cases[5] = |homes|::CaseFields { case_id: 9, bit: 32, .. };
+    let source: |homes|::Place = |homes|::Place {
+        live: true,
+        storage: 2,
+        count: 1,
+        case_count: 2,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[0] = source;
+    locals.slots[1] = source;
+    locals.slots[1].first_case = 2;
+    locals.slots[2] = source;
+    locals.slots[2].first_case = 4;
+    let target: |homes|::Place = locals.slots[1];
+    let last: |homes|::Place = locals.slots[2];
+    require_true(!|homes|::bind_copy(@mutable locals, 1, 2, target));
+    locals.copies = |sets|::single(1);
+    |homes|::refine_cases(@mutable locals, 1, 7, false);
+    require_true(|homes|::bind_copy(@mutable locals, 1, 2, target));
+    require_true(locals.excluded == 5 && |homes|::live_sum(@locals, 2));
+    require_true(!|homes|::bind_copy(@mutable locals, 2, 2, target));
+    require_true(|homes|::bind_case(@mutable locals, 1, 9));
+    require_true(|homes|::bind_copy(@mutable locals, 1, 3, last));
+    require_true(|homes|::active_case(@locals, 3) == 9 && |homes|::active_case(@locals, 1) == 9);
+}
+
 public machine test_record_availability_at_sibling_returns_and_joins()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap

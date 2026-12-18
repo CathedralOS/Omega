@@ -1959,7 +1959,7 @@ machine read_operands(
                     op.right = source_id;
                     op.constant = home.count;
                     op.constant_high = offset;
-                    |local_records|::can_copy_record(locals, source_id, produced.prefix.slot_id, home)
+                    |local_records|::bind_copy(locals, source_id, produced.prefix.slot_id, home)
                 }
             }
         },
