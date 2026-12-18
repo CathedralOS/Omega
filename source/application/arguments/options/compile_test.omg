@@ -348,3 +348,127 @@ public machine test_check_after_root_discovery()
     options.check_only = false;
     assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::Refused);
 }
+
+public machine test_wired_build_flags_and_refusal_twins()
+    satisfies ProjectBuildAndCompileFlagsTests::run
+    crashes? Trap
+{
+    // Exact validator lookup.
+    assert_true(|pb|::validator_flag_bit("TargetOperationCorrespondence") == 1u8);
+    assert_true(|pb|::validator_flag_bit("FixedFrameCorrespondence") == 2u8);
+    assert_true(|pb|::validator_flag_bit("FactTransportAccounting") == 4u8);
+    assert_true(|pb|::validator_flag_bit("UnknownValidator") == 0u8);
+
+    // Positive: all newly wired build flags propagate into ProjectBuildRequest.
+    mutable options: |pb|::BuildOptions = |pb|::BuildOptions {
+        root_arg_index: 2,
+        timings: true,
+        timings_tsv: true,
+        stats: true,
+        no_opt: true,
+        dump_psi: true,
+        dump_checked: true,
+        dump_psi_opt: true,
+        dump_published: true,
+        validator_mask: 5u8,
+        every_validator: true,
+        profile_arg_index: 4,
+        tests: true,
+        group_count: 1,
+        tag_count: 2,
+        exclude_tag_count: 1,
+        has_psi_work_budget: true,
+        psi_work_budget: 5000u64,
+        build_dir_mapping_count: 1,
+        grants: |pb|::BuildGrantState {
+            allow_network: true,
+            allow_program_launch: true,
+            has_peer: true,
+            peer_arg_index: 6,
+            has_max_datagram: true,
+            max_datagram: 1024u64,
+            program_count: 1,
+            has_program_timeout: true
+        },
+        bootstrap_assumptions_arg_index: 8,
+        interrupt_delivery_assumptions_arg_index: 10,
+        ..
+    };
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Build { request } -> {
+            assert_true(request.timings && request.timings_tsv && request.stats && request.no_opt);
+            assert_true(request.dump_psi && request.dump_checked && request.dump_psi_opt && request.dump_published);
+            assert_true(request.validator_mask == 5u8 && request.every_validator && request.profile_arg_index == 4);
+            assert_true(request.group_count == 1 && request.tag_count == 2 && request.exclude_tag_count == 1);
+            assert_true(request.has_psi_work_budget && request.psi_work_budget == 5000u64);
+            assert_true(request.build_dir_mapping_count == 1 && request.grants.allow_network && request.grants.program_count == 1);
+            assert_true(request.bootstrap_assumptions_arg_index == 8 && request.interrupt_delivery_assumptions_arg_index == 10);
+        },
+        _ -> assert_true(false)
+    };
+
+    // Negative twin: --no-opt combined with --disable-optimization.
+    options.disabled_opt_count = 1;
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::NoOptWithDisableOptimization),
+        _ -> assert_true(false)
+    };
+    options.disabled_opt_count = 0;
+
+    // Negative twin: test selectors and work budget require --tests or --compare-tests.
+    mutable no_tests: |pb|::BuildOptions = |pb|::BuildOptions { root_arg_index: 2, group_count: 1, .. };
+    match |pb|::finish_build_arguments(@no_tests) {
+        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::TestSelectorsRequireTests),
+        _ -> assert_true(false)
+    };
+    no_tests.group_count = 0;
+    no_tests.has_psi_work_budget = true;
+    no_tests.psi_work_budget = 100u64;
+    match |pb|::finish_build_arguments(@no_tests) {
+        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::WorkBudgetRequiresTests),
+        _ -> assert_true(false)
+    };
+
+    // Negative twin: --network-peer without --allow Network.
+    mutable bad_grants: |pb|::BuildOptions = |pb|::BuildOptions {
+        root_arg_index: 2,
+        grants: |pb|::BuildGrantState { has_peer: true, peer_arg_index: 3, .. },
+        ..
+    };
+    match |pb|::finish_build_arguments(@bad_grants) {
+        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::InvalidGrantCombination),
+        _ -> assert_true(false)
+    };
+
+    // Negative twin: installation assumptions refused with --check and --emit-psi.
+    mutable check_assumptions: |pb|::BuildOptions = |pb|::BuildOptions {
+        bare: true,
+        check_only: true,
+        root_arg_index: 2,
+        bootstrap_assumptions_arg_index: 4,
+        ..
+    };
+    match |pb|::finish_build_arguments(@check_assumptions) {
+        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::AssumptionsWithCheckOnly),
+        _ -> assert_true(false)
+    };
+    check_assumptions.check_only = false;
+    check_assumptions.psi.path_index = 6;
+    match |pb|::finish_build_arguments(@check_assumptions) {
+        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::PsiWithCheck),
+        _ -> assert_true(false)
+    };
+
+    // Negative twin: newly wired build flags refused on saved .psi input.
+    mutable saved_timings: |pb|::BuildOptions = |pb|::BuildOptions {
+        bare: true,
+        root_arg_index: 2,
+        timings_tsv: true,
+        input: |pb|::PsiInput { saved: true, trusted: true, .. },
+        ..
+    };
+    match |pb|::finish_build_arguments(@saved_timings) {
+        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::SavedFlags),
+        _ -> assert_true(false)
+    };
+}

@@ -24,7 +24,7 @@ public machine parse_build(
     terminates?
 {
     mutable options: |compile|::BuildOptions = |compile|::BuildOptions { bare: bare, .. };
-    blocks? build_arguments(args, output, names, inputs, @mutable options)
+    blocks? build_arguments(args, output, names, inputs, @mutable options, !bare)
 }
 
 machine finish_build(
@@ -68,12 +68,96 @@ machine finish_build(
     }
 }
 
+machine parse_list_profiles(
+    args: @mutable |cursor|::Arguments,
+    output: @mutable [u8]
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    let value_index: u64 = args.index;
+    transition |cursor|::next_value(args, output) {
+        |argv|::ArgumentRead::End -> |request|::Invocation::ListProfilesUsage,
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= output.length {
+                false -> |request|::Invocation::ReadError,
+                true ->
+                    match |policies|::take_value_admissible(@output[..length]) {
+                        false -> |request|::Invocation::ListProfilesUsage,
+                        true ->
+                            match |cursor|::next_argument(args, output, false) {
+                                |argv|::ArgumentRead::End -> |request|::Invocation::ListProfiles { root_arg_index: value_index },
+                                |argv|::ArgumentRead::Ok { length as _ } -> |request|::Invocation::ListProfilesUsage,
+                                _ -> |request|::Invocation::ReadError
+                            }
+                    }
+            }
+        },
+        _ -> |request|::Invocation::ReadError
+    }
+}
+
+machine parse_program_binding(
+    args: @mutable |cursor|::Arguments,
+    output: @mutable [u8],
+    options: @mutable |compile|::BuildOptions
+) -> BuildStep
+    reaches |process|::ProcessArguments
+{
+    transition |cursor|::next_value(args, output) {
+        |argv|::ArgumentRead::End -> BuildStep::Stop {
+                command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingGrantValue }
+            },
+        |argv|::ArgumentRead::Ok { length as first_len } -> {
+            transition first_len <= output.length {
+                false -> BuildStep::Stop { command: |request|::Invocation::ReadError },
+                true -> {
+                    transition |policies|::take_value_admissible(@output[..first_len]) {
+                        false -> BuildStep::Stop {
+                                command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingGrantValue }
+                            },
+                        true -> {
+                            transition |cursor|::next_value(args, output) {
+                                |argv|::ArgumentRead::End ->
+                                    BuildStep::Stop {
+                                        command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingGrantValue }
+                                    },
+                                |argv|::ArgumentRead::Ok { length as second_len } -> {
+                                    transition second_len <= output.length {
+                                        false -> BuildStep::Stop { command: |request|::Invocation::ReadError },
+                                        true -> {
+                                            transition |policies|::take_value_admissible(@output[..second_len]) {
+                                                false ->
+                                                    BuildStep::Stop {
+                                                        command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingGrantValue }
+                                                    },
+                                                true -> {
+                                                    options.grants.program_count = options.grants.program_count +| 1u64;
+                                                    options.grants.has_program_timeout = false;
+                                                    BuildStep::Next
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> BuildStep::Stop { command: |request|::Invocation::ReadError }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> BuildStep::Stop { command: |request|::Invocation::ReadError }
+    }
+}
+
 machine build_arguments(
     args: @mutable |cursor|::Arguments,
     output: @mutable [u8],
     names: @mutable |compile|::TargetNames,
     inputs: @mutable |capture|::Inventory,
-    options: @mutable |compile|::BuildOptions
+    options: @mutable |compile|::BuildOptions,
+    first_token: bool
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
     blocks?
@@ -85,41 +169,54 @@ machine build_arguments(
             transition length <= output.length && args.index > 0 {
                 false -> |request|::Invocation::ReadError,
                 true -> {
-                    let step: BuildStep = build_option(@output[..length], args.index - 1, options);
-                    transition step {
-                        BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options),
-                        BuildStep::Stop { command } -> command,
-                        BuildStep::Section { short } -> {
-                            transition {
-                                options.root_arg_index == 0 ->
-                                    |request|::Invocation::SectionUsage {
-                                        issue: |section|::Issue::BeforeRoot { short: short },
-                                        run: false
-                                    },
-                                _ ->
-                                    match |cursor|::take_section(args, output, @mutable inputs.arguments, false) {
-                                        |cursor|::SectionRead::Failed { command } -> command,
-                                        |cursor|::SectionRead::Complete { guest_first as _ } -> blocks? finish_build(args.verbose, output, inputs, options)
-                                    }
-                            }
-                        },
-                        BuildStep::Value { kind } -> {
-                            let value_index: u64 = args.index;
-                            transition |cursor|::next_value(args, output) {
-                                |argv|::ArgumentRead::End -> missing_build_value(kind, false),
-                                |argv|::ArgumentRead::Ok { length as n } -> {
-                                    transition n <= output.length {
-                                        false -> |request|::Invocation::ReadError,
-                                        true -> {
-                                            transition accept_build_value(kind, @output[..n], value_index, options, names, inputs) {
-                                                BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options),
-                                                BuildStep::Stop { command } -> command,
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        }
+                    transition first_token && |tokens|::bytes_equal(@output[..length], "--list-profiles") {
+                        true -> parse_list_profiles(args, output),
+                        false -> {
+                            let step: BuildStep = build_option(@output[..length], args.index - 1, options);
+                            transition step {
+                                BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options, false),
+                                BuildStep::Stop { command } -> command,
+                                BuildStep::Program -> {
+                                    transition parse_program_binding(args, output, options) {
+                                        BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options, false),
+                                        BuildStep::Stop { command } -> command,
+                                        _ -> |request|::Invocation::ReadError
                                     }
                                 },
-                                _ -> |request|::Invocation::ReadError
+                                BuildStep::Section { short } -> {
+                                    transition {
+                                        options.root_arg_index == 0 ->
+                                            |request|::Invocation::SectionUsage {
+                                                issue: |section|::Issue::BeforeRoot { short: short },
+                                                run: false
+                                            },
+                                        _ ->
+                                            match |cursor|::take_section(args, output, @mutable inputs.arguments, false) {
+                                                |cursor|::SectionRead::Failed { command } -> command,
+                                                |cursor|::SectionRead::Complete { guest_first as _ } ->
+                                                    blocks? finish_build(args.verbose, output, inputs, options)
+                                            }
+                                    }
+                                },
+                                BuildStep::Value { kind } -> {
+                                    let value_index: u64 = args.index;
+                                    transition |cursor|::next_value(args, output) {
+                                        |argv|::ArgumentRead::End -> missing_build_value(kind, false),
+                                        |argv|::ArgumentRead::Ok { length as n } -> {
+                                            transition n <= output.length {
+                                                false -> |request|::Invocation::ReadError,
+                                                true -> {
+                                                    transition accept_build_value(kind, @output[..n], value_index, options, names, inputs) {
+                                                        BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options, false),
+                                                        BuildStep::Stop { command } -> command,
+                                                        _ -> |request|::Invocation::ReadError
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> |request|::Invocation::ReadError
+                                    }
+                                }
                             }
                         }
                     }
@@ -139,6 +236,22 @@ data BuildValue [copy] {
     case Input(optional: bool);
     case InputLimit;
     case Trust;
+    case DisableOptimization;
+    case Validator;
+    case Profile;
+    case Group;
+    case Tag;
+    case ExcludeTag;
+    case WorkBudget;
+    case BuildDirectoryMapping;
+    case AllowService;
+    case NetworkPeer;
+    case NetworkMaxDatagram;
+    case ProgramRead;
+    case ProgramWrite;
+    case ProgramTimeout;
+    case BootstrapAssumptions;
+    case InterruptDeliveryAssumptions;
 }
 
 machine missing_build_value(
@@ -178,6 +291,42 @@ machine missing_build_value(
                             true -> |compile|::BuildRefusal::InvalidQuota,
                             false -> |compile|::BuildRefusal::MissingQuota
                         },
+                    BuildValue::DisableOptimization ->
+                        match invalid {
+                            true -> |compile|::BuildRefusal::InvalidDisableOptimization,
+                            false -> |compile|::BuildRefusal::MissingDisableOptimization
+                        },
+                    BuildValue::Validator ->
+                        match invalid {
+                            true -> |compile|::BuildRefusal::InvalidValidator,
+                            false -> |compile|::BuildRefusal::MissingValidator
+                        },
+                    BuildValue::Profile ->
+                        match invalid {
+                            true -> |compile|::BuildRefusal::InvalidProfile,
+                            false -> |compile|::BuildRefusal::MissingProfile
+                        },
+                    BuildValue::Group -> |compile|::BuildRefusal::MissingTestSelector,
+                    BuildValue::Tag -> |compile|::BuildRefusal::MissingTestSelector,
+                    BuildValue::ExcludeTag -> |compile|::BuildRefusal::MissingTestSelector,
+                    BuildValue::WorkBudget ->
+                        match invalid {
+                            true -> |compile|::BuildRefusal::InvalidWorkBudget,
+                            false -> |compile|::BuildRefusal::MissingWorkBudget
+                        },
+                    BuildValue::BuildDirectoryMapping ->
+                        match invalid {
+                            true -> |compile|::BuildRefusal::InvalidBuildDirectoryMapping,
+                            false -> |compile|::BuildRefusal::MissingBuildDirectoryMapping
+                        },
+                    BuildValue::AllowService -> |compile|::BuildRefusal::MissingGrantValue,
+                    BuildValue::NetworkPeer -> |compile|::BuildRefusal::MissingGrantValue,
+                    BuildValue::NetworkMaxDatagram -> |compile|::BuildRefusal::MissingGrantValue,
+                    BuildValue::ProgramRead -> |compile|::BuildRefusal::MissingGrantValue,
+                    BuildValue::ProgramWrite -> |compile|::BuildRefusal::MissingGrantValue,
+                    BuildValue::ProgramTimeout -> |compile|::BuildRefusal::MissingGrantValue,
+                    BuildValue::BootstrapAssumptions -> |compile|::BuildRefusal::MissingAssumptionPath,
+                    BuildValue::InterruptDeliveryAssumptions -> |compile|::BuildRefusal::MissingAssumptionPath,
                     BuildValue::Report -> |compile|::BuildRefusal::MissingReport,
                     _ -> |compile|::BuildRefusal::MissingDirectory
                 }
@@ -197,6 +346,14 @@ machine accept_build_value(
         BuildValue::Input { .. } -> |policies|::option_value_admissible(value),
         BuildValue::Directory -> |policies|::option_value_admissible(value),
         BuildValue::Report -> |policies|::option_value_admissible(value),
+        BuildValue::Profile -> |policies|::option_value_admissible(value) && |tokens|::is_trimmed_non_empty(value),
+        BuildValue::Group -> |policies|::option_value_admissible(value),
+        BuildValue::Tag -> |policies|::option_value_admissible(value),
+        BuildValue::ExcludeTag -> |policies|::option_value_admissible(value),
+        BuildValue::WorkBudget -> |policies|::option_value_admissible(value),
+        BuildValue::BuildDirectoryMapping -> |policies|::option_value_admissible(value),
+        BuildValue::BootstrapAssumptions -> |policies|::option_value_admissible(value),
+        BuildValue::InterruptDeliveryAssumptions -> |policies|::option_value_admissible(value),
         _ -> |policies|::take_value_admissible(value)
     };
     transition {
@@ -246,6 +403,103 @@ machine accept_build_value(
                 }
             }
         },
+        kind in BuildValue::Validator -> {
+            let bit: u8 = |compile|::validator_flag_bit(value);
+            transition bit == 0u8 {
+                true ->
+                    BuildStep::Stop {
+                        command: |request|::Invocation::BuildUsage {
+                            reason: |compile|::BuildRefusal::UnknownValidator { length: value.length }
+                        }
+                    },
+                false -> {
+                    options.validator_mask = options.validator_mask | bit;
+                    BuildStep::Next
+                }
+            }
+        },
+        kind in BuildValue::WorkBudget -> {
+            let parsed: |policies|::OptionalU64 = |cursor|::parse_u64_decimal(value);
+            transition |tokens|::is_positive_u64_decimal(value) && parsed.found && parsed.value > 0u64 {
+                false -> BuildStep::Stop {
+                        command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::InvalidWorkBudget }
+                    },
+                true -> {
+                    options.has_psi_work_budget = true;
+                    options.psi_work_budget = parsed.value;
+                    BuildStep::Next
+                }
+            }
+        },
+        kind in BuildValue::BuildDirectoryMapping -> {
+            let sep: |policies|::OptionalU64 = |policies|::find_directory_mapping_separator(value);
+            transition sep.found {
+                false -> BuildStep::Stop {
+                        command: |request|::Invocation::BuildUsage {
+                            reason: |compile|::BuildRefusal::InvalidBuildDirectoryMapping
+                        }
+                    },
+                true -> {
+                    options.build_dir_mapping_count = options.build_dir_mapping_count +| 1u64;
+                    BuildStep::Next
+                }
+            }
+        },
+        kind in BuildValue::AllowService -> {
+            match |tokens|::classify_grant_service(|tokens|::GrantScope::RootBuild, value) {
+                |tokens|::GrantService::Network -> set_build_switch(@mutable options.grants.allow_network, value.length),
+                |tokens|::GrantService::ProgramLaunch -> set_build_switch(@mutable options.grants.allow_program_launch, value.length),
+                |tokens|::GrantService::Unsupported ->
+                    BuildStep::Stop {
+                        command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::InvalidGrantService }
+                    }
+            }
+        },
+        kind in BuildValue::NetworkMaxDatagram -> {
+            let parsed: |policies|::OptionalU64 = |cursor|::parse_u64_decimal(value);
+            transition parsed.found && parsed.value <= |policies|::MAX_NETWORK_DATAGRAM_BYTES {
+                false -> BuildStep::Stop {
+                        command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::InvalidNetworkMaxDatagram }
+                    },
+                true -> {
+                    options.grants.has_max_datagram = true;
+                    options.grants.max_datagram = parsed.value;
+                    BuildStep::Next
+                }
+            }
+        },
+        kind in BuildValue::ProgramRead || kind in BuildValue::ProgramWrite || kind in BuildValue::ProgramTimeout -> {
+            let is_timeout: bool = kind in BuildValue::ProgramTimeout;
+            let timeout_valid: bool = match is_timeout {
+                true -> |tokens|::is_positive_u64_decimal(value),
+                false -> true
+            };
+            match |tokens|::validate_program_modifier(
+                    options.grants.program_count > 0,
+                    false,
+                    false,
+                    is_timeout,
+                    options.grants.has_program_timeout,
+                    timeout_valid
+                ) {
+                |tokens|::ProgramModifierStatus::Valid -> {
+                    match is_timeout {
+                        true -> {
+                            options.grants.has_program_timeout = true;
+                        },
+                        false -> {}
+                    };
+                    BuildStep::Next
+                },
+                |tokens|::ProgramModifierStatus::InvalidTimeoutMs ->
+                    BuildStep::Stop {
+                        command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::InvalidProgramTimeout }
+                    },
+                _ -> BuildStep::Stop {
+                        command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::InvalidGrantCombination }
+                    }
+            }
+        },
         _ -> {
             match kind {
                 BuildValue::Input { optional } -> |capture|::add(inputs, value, optional),
@@ -259,6 +513,31 @@ machine accept_build_value(
                 BuildValue::Psi -> {
                     options.psi.path_index = index;
                 },
+                BuildValue::DisableOptimization -> {
+                    options.disabled_opt_count = options.disabled_opt_count +| 1u64;
+                },
+                BuildValue::Profile -> {
+                    options.profile_arg_index = index;
+                },
+                BuildValue::Group -> {
+                    options.group_count = options.group_count +| 1u64;
+                },
+                BuildValue::Tag -> {
+                    options.tag_count = options.tag_count +| 1u64;
+                },
+                BuildValue::ExcludeTag -> {
+                    options.exclude_tag_count = options.exclude_tag_count +| 1u64;
+                },
+                BuildValue::NetworkPeer -> {
+                    options.grants.has_peer = true;
+                    options.grants.peer_arg_index = index;
+                },
+                BuildValue::BootstrapAssumptions -> {
+                    options.bootstrap_assumptions_arg_index = index;
+                },
+                BuildValue::InterruptDeliveryAssumptions -> {
+                    options.interrupt_delivery_assumptions_arg_index = index;
+                },
                 _ -> {}
             };
             BuildStep::Next
@@ -269,6 +548,7 @@ machine accept_build_value(
 data BuildStep [copy] {
     case Next;
     case Value(kind: BuildValue);
+    case Program;
     case Section(short: bool);
     case Stop(command: |request|::Invocation);
 }
@@ -318,6 +598,35 @@ machine build_option(
         |tokens|::bytes_equal(token, "--verify") -> set_build_switch(@mutable options.verify, token.length),
         |tokens|::bytes_equal(token, "--tests") -> set_build_switch(@mutable options.tests, token.length),
         |tokens|::bytes_equal(token, "--compare-tests") -> set_build_switch(@mutable options.compare_tests, token.length),
+        |tokens|::bytes_equal(token, "--timings") -> set_build_switch(@mutable options.timings, token.length),
+        |tokens|::bytes_equal(token, "--timings-tsv") -> set_build_switch(@mutable options.timings_tsv, token.length),
+        |tokens|::bytes_equal(token, "--stats") -> set_build_switch(@mutable options.stats, token.length),
+        |tokens|::bytes_equal(token, "--no-opt") -> set_build_switch(@mutable options.no_opt, token.length),
+        |tokens|::bytes_equal(token, "--dump-psi") -> set_build_switch(@mutable options.dump_psi, token.length),
+        |tokens|::bytes_equal(token, "--dump-checked") -> set_build_switch(@mutable options.dump_checked, token.length),
+        |tokens|::bytes_equal(token, "--dump-psi-opt") -> set_build_switch(@mutable options.dump_psi_opt, token.length),
+        |tokens|::bytes_equal(token, "--dump-published") -> set_build_switch(@mutable options.dump_published, token.length),
+        |tokens|::bytes_equal(token, "--every-validator") -> set_build_switch(@mutable options.every_validator, token.length),
+        |tokens|::bytes_equal(token, "--disable-optimization") -> BuildStep::Value { kind: BuildValue::DisableOptimization },
+        |tokens|::bytes_equal(token, "--validator") -> BuildStep::Value { kind: BuildValue::Validator },
+        !options.bare && |tokens|::bytes_equal(token, "--profile") -> build_value(BuildValue::Profile, options.profile_arg_index != 0, token.length),
+        |tokens|::bytes_equal(token, "--group") -> BuildStep::Value { kind: BuildValue::Group },
+        |tokens|::bytes_equal(token, "--tag") -> BuildStep::Value { kind: BuildValue::Tag },
+        |tokens|::bytes_equal(token, "--exclude-tag") -> BuildStep::Value { kind: BuildValue::ExcludeTag },
+        |tokens|::bytes_equal(token, "--psi-work-budget") -> build_value(BuildValue::WorkBudget, options.has_psi_work_budget, token.length),
+        |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(token, "--build-directories-readwrite") ->
+            BuildStep::Value { kind: BuildValue::BuildDirectoryMapping },
+        |tokens|::bytes_equal(token, "--allow") -> BuildStep::Value { kind: BuildValue::AllowService },
+        |tokens|::bytes_equal(token, "--network-peer") -> build_value(BuildValue::NetworkPeer, options.grants.has_peer, token.length),
+        |tokens|::bytes_equal(token, "--network-max-datagram") -> build_value(BuildValue::NetworkMaxDatagram, options.grants.has_max_datagram, token.length),
+        |tokens|::bytes_equal(token, "--program") -> BuildStep::Program,
+        |tokens|::bytes_equal(token, "--program-read") -> BuildStep::Value { kind: BuildValue::ProgramRead },
+        |tokens|::bytes_equal(token, "--program-write") -> BuildStep::Value { kind: BuildValue::ProgramWrite },
+        |tokens|::bytes_equal(token, "--program-timeout") -> BuildStep::Value { kind: BuildValue::ProgramTimeout },
+        |tokens|::bytes_equal(token, "--bootstrap-assumptions") ->
+            build_value(BuildValue::BootstrapAssumptions, options.bootstrap_assumptions_arg_index != 0, token.length),
+        |tokens|::bytes_equal(token, "--interrupt-delivery-assumptions") ->
+            build_value(BuildValue::InterruptDeliveryAssumptions, options.interrupt_delivery_assumptions_arg_index != 0, token.length),
         |tokens|::bytes_equal(token, "--build-input") -> BuildStep::Value { kind: BuildValue::Input { optional: false } },
         |tokens|::bytes_equal(token, "--optional-build-input") -> BuildStep::Value { kind: BuildValue::Input { optional: true } },
         |tokens|::bytes_equal(token, "--target") -> BuildStep::Value { kind: BuildValue::Target },
@@ -329,7 +638,12 @@ machine build_option(
         |tokens|::bytes_equal(token, "--max-psi-output-bytes") -> build_value(BuildValue::Quota, options.psi.limited, token.length),
         !options.bare && |tokens|::bytes_equal(token, "--build-args") -> BuildStep::Section { short: false },
         !options.bare && |tokens|::bytes_equal(token, "--") -> BuildStep::Section { short: true },
-        token.length > 0 && token[0] == 45u8 -> BuildStep::Stop { command: |request|::Invocation::Unavailable },
+        token.length > 0 && token[0] == 45u8 ->
+            BuildStep::Stop {
+                command: |request|::Invocation::BuildUsage {
+                    reason: |compile|::BuildRefusal::UnknownOption { length: token.length }
+                }
+            },
         options.root_arg_index != 0 ->
             BuildStep::Stop {
                 command: |request|::Invocation::BuildUsage {
