@@ -142,8 +142,10 @@ fn validate_frame_protocol_application(
         None,
         true,
         false,
+        false,
         candidate,
     )
+    .map(|_| ())
 }
 
 fn fixture_controls(

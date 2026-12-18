@@ -325,7 +325,12 @@ fn check_calls(bytes: &[u8]) {
     let artifact = CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
     assert!(artifact.publication_metadata().is_some());
     let selections = PostTerminalOptimizationSelections::new(
-        OptimizationSelections::new([Optimization::SelectedAcyclicCallInlining]).unwrap(),
+        // The equal arguments share a materialization but keep distinct call-site identities.
+        OptimizationSelections::new([
+            Optimization::SelectedAcyclicCallInlining,
+            Optimization::TargetScalarCleanup,
+        ])
+        .unwrap(),
     )
     .unwrap();
     use TargetProfile::*;

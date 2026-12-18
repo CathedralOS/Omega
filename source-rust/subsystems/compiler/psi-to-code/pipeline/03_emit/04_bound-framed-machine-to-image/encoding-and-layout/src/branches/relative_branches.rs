@@ -272,7 +272,12 @@ pub(super) fn validate_branch_row(
     if bytes.is_empty() != source_elided {
         return Err(RelativeBranchError::BranchBytes(candidate.instruction));
     }
-    if source_elided {
+    let guard_elided = architecture == Architecture::Aarch64
+        && controls.is_fallthrough_guard(candidate.instruction);
+    if guard_elided && (!source_elided || !matches!(branch, Branch::Conditional(_))) {
+        return Err(RelativeBranchError::ArtifactMismatch);
+    }
+    if source_elided && !guard_elided {
         let (Branch::Jump(source), Branch::Jump(placed)) = (source_branch, branch) else {
             return Err(RelativeBranchError::BranchBytes(candidate.instruction));
         };
@@ -305,13 +310,26 @@ pub(super) fn validate_branch_row(
             ))
         };
     }
-    let form = controls
+    let forms = controls
         .get(candidate.instruction)
-        .and_then(|forms| forms.matching(candidate.alternative, bytes.len()))
         .ok_or(RelativeBranchError::BranchBytes(candidate.instruction))?;
-    let decoded_target = form
-        .read_target(bytes, candidate.offset, architecture)
-        .ok_or(RelativeBranchError::BranchBytes(candidate.instruction))?;
+    // An elided guard has no branch word to decode. Check the original
+    // alternative, both edge identities, both coordinates and physical
+    // fallthrough against the independently replayed decision.
+    let (form, decoded_target) = if guard_elided {
+        if candidate.alternative != forms.baseline.alternative {
+            return Err(RelativeBranchError::BranchBytes(candidate.instruction));
+        }
+        (&forms.baseline, None)
+    } else {
+        let form = forms
+            .matching(candidate.alternative, bytes.len())
+            .ok_or(RelativeBranchError::BranchBytes(candidate.instruction))?;
+        let target = form
+            .read_target(bytes, candidate.offset, architecture)
+            .ok_or(RelativeBranchError::BranchBytes(candidate.instruction))?;
+        (form, Some(target))
+    };
     if let (Branch::Jump(source_branch), Branch::Jump(branch)) = (source_branch, branch) {
         if source_branch.source_block != branch.source_block
             || source_branch.target_edge != branch.target_edge
@@ -337,7 +355,9 @@ pub(super) fn validate_branch_row(
         if branch.target_offset != target || branch.byte_displacement != displacement {
             return Err(RelativeBranchError::ArtifactMismatch);
         }
-        if decoded_target != target || form.alternative.family != MachineAlternativeFamily::Jump {
+        if decoded_target != Some(target)
+            || form.alternative.family != MachineAlternativeFamily::Jump
+        {
             return Err(RelativeBranchError::BranchBytes(candidate.instruction));
         }
         return if form.footprint.encoded == branch.decoded_effects {
@@ -398,7 +418,7 @@ pub(super) fn validate_branch_row(
     {
         return Err(RelativeBranchError::ArtifactMismatch);
     }
-    if decoded_target != taken
+    if (!guard_elided && decoded_target != Some(taken))
         || form.alternative.family != conditional_branch_family(branch.predicate)
     {
         return Err(RelativeBranchError::BranchBytes(candidate.instruction));

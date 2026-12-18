@@ -133,6 +133,18 @@ pub(crate) fn place_fixed_frame(
                     if callee != fixup.callee {
                         return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
                     }
+                    if instruction.bytes.is_empty()
+                        && (!matches!(
+                            instruction.control,
+                            FunctionFragmentControlProvenance::TailCall { .. }
+                        ) || fragments
+                            .functions
+                            .get(source_function_index + 1)
+                            .map(|next| next.machine)
+                            != Some(callee))
+                    {
+                        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+                    }
                     match owner {
                         target_vocabulary::CallSiteOwner::Operation(operation)
                             if instruction.provenance.operations.contains(&operation) => {}
@@ -418,6 +430,21 @@ fn resolve(
         }
         (
             Architecture::Aarch64,
+            kind @ FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1,
+        ) if instruction_bytes.is_empty() => {
+            if instruction_offset == 0
+                || usize_to_u64(function_bytes.len())? != instruction_offset
+                || call_section_offset != callee_section_offset
+                || fixup.patch_function_offset != instruction_offset
+                || fixup.reference_function_offset != instruction_offset
+                || fixup.patch_byte_width != 0
+            {
+                return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+            }
+            (kind, 0, [0; 4])
+        }
+        (
+            Architecture::Aarch64,
             kind @ (FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1
             | FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1),
         ) => {
@@ -471,7 +498,7 @@ fn resolve(
     function_bytes
         .get_mut(patch_start..patch_end)
         .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?
-        .copy_from_slice(&patch_bytes);
+        .copy_from_slice(&patch_bytes[..usize::from(fixup.patch_byte_width)]);
 
     Ok(PlacedInternalMachineCallResolution {
         kind,

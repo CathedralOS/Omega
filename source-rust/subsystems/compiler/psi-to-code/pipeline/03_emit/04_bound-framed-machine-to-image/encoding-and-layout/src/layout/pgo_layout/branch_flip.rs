@@ -14,11 +14,12 @@ use machine_code::{
 use selected_instructions::{MachineAlternativeFamily as Family, SelectedInstructionId};
 use target::Architecture;
 
-/// Control-alternative lookup that layers PGO-inverted conditional branch forms
+/// Control-alternative lookup that layers inverted guards and rotated backedges
 /// over the immutable `EncodedControlIndex` issued by stage 11.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResolvedControls {
     base: EncodedControlIndex,
+    fallthrough_guards: Vec<SelectedInstructionId>,
     overrides: Vec<(SelectedInstructionId, EncodedControlAlternatives)>,
 }
 
@@ -27,6 +28,7 @@ impl ResolvedControls {
         Self {
             base,
             overrides: Vec::new(),
+            fallthrough_guards: Vec::new(),
         }
     }
 
@@ -35,7 +37,35 @@ impl ResolvedControls {
         mut overrides: Vec<(SelectedInstructionId, EncodedControlAlternatives)>,
     ) -> Self {
         overrides.sort_unstable_by_key(|(id, _)| *id);
-        Self { base, overrides }
+        Self {
+            base,
+            overrides,
+            fallthrough_guards: Vec::new(),
+        }
+    }
+
+    /// Layout only flips conditionals. A rotated backedge replaces a distinct
+    /// unconditional jump, so its instruction cannot already have an override.
+    pub(crate) fn extend_backedges(
+        &mut self,
+        backedges: Vec<(SelectedInstructionId, EncodedControlAlternatives)>,
+    ) {
+        if !backedges.is_empty() {
+            self.overrides.extend(backedges);
+            self.overrides
+                .sort_unstable_by_key(|(instruction, _)| *instruction);
+            debug_assert!(self.overrides.windows(2).all(|pair| pair[0].0 != pair[1].0));
+        }
+    }
+
+    /// A zero-width conditional needs the proof produced by the bounds
+    /// pass, independently re-established during frame validation.
+    pub(crate) fn record_fallthrough_guard(&mut self, instruction: SelectedInstructionId) {
+        self.fallthrough_guards.push(instruction);
+    }
+
+    pub(crate) fn is_fallthrough_guard(&self, instruction: SelectedInstructionId) -> bool {
+        self.fallthrough_guards.contains(&instruction)
     }
 
     pub(crate) fn get(

@@ -5,6 +5,9 @@
 //! fixups automatically track tighter block layouts, and is replayed
 //! deterministically by `frame_application::validate` under `--every-validator`.
 
+mod aarch64_arguments;
+mod aarch64_bounds;
+mod aarch64_control;
 mod aarch64_decode;
 mod aarch64_ldpstp;
 pub(crate) mod cost;
@@ -44,15 +47,21 @@ fn trace_spans(fragment: &FunctionFragment, stage: &str) {
     }
 }
 
-/// Optimize a framed `FunctionFragment` in place (AArch64 `ldp`/`stp` pairing +
-/// post-index addressing, or x86-64 peepholes, fallthrough jump elision, short
-/// conditional branch relaxation, and local basic-block latency scheduling).
+pub(crate) struct PlacementContext<'a> {
+    pub controls: &'a mut crate::pgo_layout::ResolvedControls,
+    pub contracts: Option<&'a selected_instructions::SelectedProgramContracts>,
+    pub next_machine: Option<semantic_vocabulary::MachineId>,
+}
+
+/// Optimize a framed `FunctionFragment` in place. Both targets elide fallthrough
+/// jumps. AArch64 also folds loop tests and pairs transfers. x86-64 relaxes
+/// conditional branches and schedules instructions within basic blocks.
 /// Update fragment bytes, offsets, fixups, and epilogues when the layout changes.
 pub(crate) fn optimize_function_fragment(
     fragment: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
     architecture: Architecture,
-    controls: Option<&crate::pgo_layout::ResolvedControls>,
+    mut placement: Option<PlacementContext<'_>>,
     frame_layout: Option<&FunctionTargetFrameLayout>,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     if !matches!(architecture, Architecture::Aarch64 | Architecture::X86_64) {
@@ -61,9 +70,11 @@ pub(crate) fn optimize_function_fragment(
 
     #[cfg(feature = "recovery-trace")]
     trace_spans(fragment, "framed");
-    let mut changed = false;
-    changed |=
-        spill_reload::eliminate_redundant_spill_reloads(fragment, architecture, frame_layout);
+    let Some(successors) = spill_reload::build_successors(fragment) else {
+        return Ok(());
+    };
+    let mut changed =
+        spill_reload::forward_reloads(fragment, architecture, frame_layout, &successors);
     #[cfg(feature = "recovery-trace")]
     trace_spans(fragment, "forwarded");
     let live_out = if architecture == Architecture::X86_64 {
@@ -88,14 +99,35 @@ pub(crate) fn optimize_function_fragment(
             &mut aarch64_words,
         );
     }
-    if architecture == Architecture::X86_64 {
-        changed |= elide_x86_64_fallthrough_jumps(fragment);
-        if let Some(controls) = controls {
-            changed |= shorten_x86_64_conditional_branches(fragment, controls);
+    changed |= elide_fallthrough_jumps(fragment);
+    if architecture == Architecture::Aarch64 {
+        changed |= aarch64_control::fold_tests(fragment, &successors);
+        if let Some(context) = placement.as_mut() {
+            if let Some(abi) = context
+                .contracts
+                .and_then(|contracts| contracts.function_abi(fragment.machine))
+            {
+                let scratch = aarch64_arguments::return_scratch(&abi.call_plan);
+                changed |= aarch64_bounds::prune_redundant_bounds(
+                    fragment,
+                    &successors,
+                    context.controls,
+                    scratch,
+                );
+            }
+            changed |= aarch64_control::rotate_loop_tests(fragment, context.controls, &successors);
+            if let Some(contracts) = context.contracts {
+                changed |= aarch64_arguments::shorten_tail_copies(fragment, contracts);
+            }
         }
+    } else if let Some(context) = placement.as_ref() {
+        changed |= shorten_x86_64_conditional_branches(fragment, context.controls);
     }
     if changed {
         rebuild_fragment_layout(fragment, epilogues)?;
+    }
+    if let Some(context) = placement {
+        crate::text_placement::elide_adjacent_tail(fragment, architecture, context.next_machine);
     }
     #[cfg(feature = "recovery-trace")]
     trace_spans(fragment, "layout");
@@ -107,7 +139,7 @@ pub(crate) fn optimize_function_fragment(
 pub(crate) fn replay_optimized_source(
     source: &FunctionFragment,
     architecture: Architecture,
-    controls: Option<&crate::pgo_layout::ResolvedControls>,
+    placement: Option<PlacementContext<'_>>,
     frame_layout: Option<&FunctionTargetFrameLayout>,
 ) -> Result<FunctionFragment, FunctionFragmentFrameApplicationError> {
     let mut optimized = source.clone();
@@ -115,7 +147,7 @@ pub(crate) fn replay_optimized_source(
         &mut optimized,
         &mut [],
         architecture,
-        controls,
+        placement,
         frame_layout,
     )?;
     Ok(optimized)
@@ -450,11 +482,11 @@ fn step_backward_x86_64_liveness(row: &FunctionFragmentInstructionSpan, live: &m
     *live = (*live & keep) | use_mask;
 }
 
-/// Elide trailing unconditional `jmp` instructions whose destination is the
+/// Elide trailing unconditional jumps whose destination is the
 /// immediately following block. `frame_application::patch_branches` and
 /// `frame_application::validate` already preserve and verify zero-byte
 /// fallthrough jumps.
-fn elide_x86_64_fallthrough_jumps(fragment: &mut FunctionFragment) -> bool {
+fn elide_fallthrough_jumps(fragment: &mut FunctionFragment) -> bool {
     let mut changed = false;
     for i in 0..fragment.blocks.len().saturating_sub(1) {
         let next_block = fragment.blocks[i + 1].block;
@@ -569,18 +601,24 @@ impl ForeignSiteSet {
     }
 }
 
-fn is_region_eligible(
+fn has_instruction_boundary(
     row: &FunctionFragmentInstructionSpan,
-    architecture: Architecture,
     foreign_sites: &ForeignSiteSet,
 ) -> bool {
-    if row.branch.is_some()
+    row.branch.is_some()
         || row.internal_machine_fixup.is_some()
         || row.normalized_foreign_call_fixup.is_some()
         || row.image_address_fixup.is_some()
         || !matches!(row.control, FunctionFragmentControlProvenance::None)
         || (!foreign_sites.is_empty() && foreign_sites.matches_row(row))
-    {
+}
+
+fn is_region_eligible(
+    row: &FunctionFragmentInstructionSpan,
+    architecture: Architecture,
+    foreign_sites: &ForeignSiteSet,
+) -> bool {
+    if has_instruction_boundary(row, foreign_sites) {
         return false;
     }
     match architecture {

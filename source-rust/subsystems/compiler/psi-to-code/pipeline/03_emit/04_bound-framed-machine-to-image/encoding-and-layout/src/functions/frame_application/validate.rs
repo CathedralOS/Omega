@@ -9,8 +9,9 @@ pub(crate) fn validate_frame_protocol_application(
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
     run_pgo_layout: bool,
     run_post_alloc_peephole: bool,
+    adjacent_tails: bool,
     candidate: &FunctionFragmentFrameApplication,
-) -> Result<(), FunctionFragmentFrameApplicationError> {
+) -> Result<Vec<FunctionFrameBranchOrigins>, FunctionFragmentFrameApplicationError> {
     if source.target != protocol.target {
         return Err(FunctionFragmentFrameApplicationError::RootMismatch);
     }
@@ -46,12 +47,14 @@ pub(crate) fn validate_frame_protocol_application(
     if !protocol_by_machine.is_sorted_by_key(|(machine, _)| *machine) {
         protocol_by_machine.sort_unstable_by_key(|(machine, _)| *machine);
     }
-    for (((source_function, candidate_function), application), controls) in source
+    let mut origins = Vec::with_capacity(source.functions.len());
+    for (index, (((source_function, candidate_function), application), controls)) in source
         .functions
         .iter()
         .zip(&candidate.fragments.functions)
         .zip(&candidate.functions)
         .zip(controls)
+        .enumerate()
     {
         let protocol_row = lookup_unique_protocol(&protocol_by_machine, source_function.machine)?;
         let prologue = protocol_row.prologue.bytes(&protocol.bytes).ok_or(
@@ -69,7 +72,7 @@ pub(crate) fn validate_frame_protocol_application(
             .is_some_and(|abi| {
                 abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
             });
-        validate_function(
+        origins.push(validate_function(
             source_function,
             candidate_function,
             application,
@@ -82,12 +85,18 @@ pub(crate) fn validate_frame_protocol_application(
             is_checked_assembly,
             run_pgo_layout,
             run_post_alloc_peephole,
-        )?;
+            contracts,
+            source
+                .functions
+                .get(index + 1)
+                .filter(|_| adjacent_tails)
+                .map(|next| next.machine),
+        )?);
     }
     if protocol.functions.len() != source.functions.len() {
         return Err(FunctionFragmentFrameApplicationError::FunctionRosterMismatch);
     }
-    Ok(())
+    Ok(origins)
 }
 
 fn same_plan_roots(
@@ -150,8 +159,10 @@ fn validate_function(
     is_checked_assembly: bool,
     run_pgo_layout: bool,
     run_post_alloc_peephole: bool,
-) -> Result<(), FunctionFragmentFrameApplicationError> {
-    let (reordered, resolved_controls) = if run_pgo_layout {
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+    next_machine: Option<MachineId>,
+) -> Result<FunctionFrameBranchOrigins, FunctionFragmentFrameApplicationError> {
+    let (reordered, mut resolved_controls) = if run_pgo_layout {
         crate::pgo_layout::replay_reordered_source(source, architecture, controls, pgo_profile)?
     } else {
         (
@@ -165,7 +176,11 @@ fn validate_function(
         crate::post_alloc_opt::replay_optimized_source(
             &reordered,
             architecture,
-            Some(&resolved_controls),
+            Some(crate::post_alloc_opt::PlacementContext {
+                controls: &mut resolved_controls,
+                contracts,
+                next_machine,
+            }),
             frame_layout,
         )?
     };
@@ -344,7 +359,7 @@ fn validate_function(
     if application.epilogues != expected_epilogues || cursor != candidate.byte_count {
         return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
     }
-    Ok(())
+    Ok(branch_origins(source, controls))
 }
 
 fn validate_shifted_fixup<F>(

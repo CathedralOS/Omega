@@ -75,6 +75,28 @@ fn instruction(word: u32, offset: u32) -> Result<(Effects, Control), String> {
         if sets_flags {
             effects.clobber_state(State::Flags);
         }
+    } else if source == 31
+        && matches!(
+            word & 0xffe0_0000,
+            0xa900_0000 | 0xa940_0000 | 0x6d00_0000 | 0x6d40_0000
+        )
+    {
+        // Frame STP/LDP uses SP without writeback. The mask includes the
+        // sign bit of imm7 so only offsets from 0 through 504 are admitted.
+        let vector = word & (1 << 26) != 0;
+        let load = word & (1 << 22) != 0;
+        let second = ((word >> 10) & 31) as u8;
+        if load && destination == second {
+            return Err("generated AArch64 load pair has overlapping destinations".into());
+        }
+        effects.read(source, true, false);
+        for register in [destination, second] {
+            if load {
+                effects.write(register, false, vector);
+            } else {
+                effects.read(register, false, vector);
+            }
+        }
     } else if matches!(
         word & 0xffc0_0000,
         0x3900_0000
@@ -198,6 +220,59 @@ mod tests {
                 .machine_state()
                 .contains_all(MachineStateSet::new([State::StackPointer]))
         );
+    }
+
+    #[test]
+    fn frame_pairs_transfer_both_registers_without_changing_sp() {
+        let stack = MachineStateSet::new([State::StackPointer]);
+        for (store, load, registers) in [
+            (
+                0xa900_53f3u32,
+                0xa940_53f3u32,
+                [Register::Aarch64X(19), Register::Aarch64X(20)],
+            ),
+            (
+                0x6d03_a7e8,
+                0x6d43_a7e8,
+                [Register::Aarch64V(8), Register::Aarch64V(9)],
+            ),
+            (
+                0xa91f_fbfd,
+                0xa95f_fbfd,
+                [Register::Aarch64X(29), Register::Aarch64X(30)],
+            ),
+        ] {
+            let save = decode_aarch64_generated_entry(&store.to_le_bytes(), None).unwrap();
+            let restore = decode_aarch64_generated_entry(&load.to_le_bytes(), None).unwrap();
+            assert_eq!(save.effects.registers_read().as_slice(), registers);
+            assert!(save.effects.registers().as_slice().is_empty());
+            assert_eq!(restore.effects.registers().as_slice(), registers);
+            assert!(restore.effects.registers_read().as_slice().is_empty());
+            for entry in [save, restore] {
+                assert_eq!(entry.instructions[0].control, Control::FallThrough);
+                assert!(entry.effects.machine_state().contains_all(stack));
+                assert!(!entry.effects.clobbered_state().contains_all(stack));
+            }
+        }
+    }
+
+    #[test]
+    fn frame_pairs_reject_other_addressing_modes_widths_and_overlapping_loads() {
+        for word in [
+            0xa900_5013u32, // base x0
+            0xa93f_d3f3,    // negative offset
+            0xa981_53f3,    // pre-indexed store
+            0xa8c1_53f3,    // post-indexed load
+            0x2900_53f3,    // W pair
+            0xad00_27e8,    // Q pair
+            0xa940_4ff3,    // ldp x19, x19, [sp]
+            0x6d40_23e8,    // ldp d8, d8, [sp]
+        ] {
+            assert!(
+                decode_aarch64_generated_entry(&word.to_le_bytes(), None).is_err(),
+                "{word:08x}"
+            );
+        }
     }
 
     #[test]
