@@ -626,7 +626,6 @@ fn emit_cold_reload(
 /// Returns `Some((split_register, rewritten_program))` when a sound cold-call
 /// split unlocks caller-saved registers for `split_register` without inserting
 /// any spill/reload into the hot loop path.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn try_split_cold_call_register(
     source: &impl ValidatedSelectedAnalysis,
     function_index: usize,

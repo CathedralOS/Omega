@@ -114,7 +114,6 @@ fn reanalyze_unsealed(
         .map_err(map_reanalysis_error)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn seal_recovery_facts(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     availability: &ValidatedAllocatorAvailability,

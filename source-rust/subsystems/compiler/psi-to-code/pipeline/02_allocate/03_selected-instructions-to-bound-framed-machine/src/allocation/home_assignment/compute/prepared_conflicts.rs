@@ -384,7 +384,6 @@ impl PreparedConflicts {
         Ok(prepared)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn reset(
         &mut self,
         function: usize,

@@ -506,7 +506,6 @@ fn direct_float_frame_rows_fit(
 /// operand) or indirect `FrameAddress` + `PackedLoad*`/`PackedStore*`. Every
 /// allocatable view of the victim's class must be exactly `expected_bits` wide,
 /// so the spill covers the whole register without truncation.
-#[allow(clippy::too_many_arguments)]
 fn packed_rows_fit(
     environment: &ValidatedTargetRegisterEnvironment,
     victim: &VirtualRegister,

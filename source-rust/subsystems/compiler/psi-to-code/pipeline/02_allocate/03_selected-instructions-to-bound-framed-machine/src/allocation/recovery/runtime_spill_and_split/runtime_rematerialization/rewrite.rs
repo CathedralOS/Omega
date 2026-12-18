@@ -273,7 +273,6 @@ pub(crate) fn rematerialize_local_batch(
 /// candidates are admitted, also admits up to `max_headroom` cold interfering
 /// operation-backed local addresses in the same pass so surviving locals do not
 /// fill every physical register and trigger follow-up reanalysis rounds.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn rematerialize_local_batch_with_headroom(
     source: &impl ValidatedSelectedAnalysis,
     function_index: usize,

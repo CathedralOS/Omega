@@ -382,7 +382,6 @@ fn score(recovered: &SingleFunctionRecovered) -> Option<(usize, usize)> {
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn compare(
     mode: Mode,
     scope: RewriteScope,
