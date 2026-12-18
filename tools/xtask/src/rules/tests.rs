@@ -669,6 +669,24 @@ public machine demo(x: @[u8]) -> u64 requires x.length > 0 terminates? {
 }
 
 #[test]
+fn bootstrap_subset_checks_packages_named_target() {
+    use super::bootstrap_subset::{SELF_HOST_SUBSET_ROOTS, bootstrap_subset_violations};
+
+    let repository = ScratchRepository::new();
+    for directory in SELF_HOST_SUBSET_ROOTS {
+        fs::create_dir_all(repository.root.join(directory)).unwrap();
+    }
+    let package = "source/subsystems/compiler/psi-to-code/targets/target";
+    fs::create_dir_all(repository.root.join(package)).unwrap();
+    let source = format!("{package}/target_profile.omg");
+    fs::write(repository.root.join(&source), "public trait Profile {}").unwrap();
+
+    let violations = bootstrap_subset_violations(&repository.root);
+    assert_eq!(violations.len(), 1, "{violations:?}");
+    assert!(violations[0].starts_with(&source), "{violations:?}");
+}
+
+#[test]
 fn ratchet_monotonicity_blocks_increases_and_allows_renames_and_decreases() {
     use super::ratchets::ratchet_baseline_increase_violations;
     use std::collections::BTreeMap;
