@@ -167,43 +167,36 @@ machine claims_non_decreasing_loop(
 
 machine sift_down_claims_loop(
     claims: @mutable [ActivationClaim],
-    root: u64,
-    end: u64,
-    fuel: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires end <= claims.length
-    requires root < end
-    terminates by fuel
+    requires heap_size <= claims.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel == 0u64 || root >= 9223372036854775807u64 {
-        true -> {},
-        false -> {
-            let left: u64 = root * 2u64 + 1u64;
-            transition left < end {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match claim_precedes(claims[left_child], claims[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && claim_precedes(claims[root_index], claims[largest_child]) {
                 false -> {},
                 true -> {
-                    let best_l: u64 = match claim_precedes(claims[root], claims[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < end && best_l < end {
-                        true ->
-                            match claim_precedes(claims[best_l], claims[right]) {
-                                true -> right,
-                                false -> best_l
-                            },
-                        false -> best_l
-                    };
-                    transition best != root && best < end {
-                        false -> {},
-                        true -> {
-                            let tmp: ActivationClaim = claims[root];
-                            claims[root] = claims[best];
-                            claims[best] = tmp;
-                            sift_down_claims_loop(claims, best, end, fuel - 1u64)
-                        }
-                    }
+                    let saved_claim: ActivationClaim = claims[root_index];
+                    claims[root_index] = claims[largest_child];
+                    claims[largest_child] = saved_claim;
+                    sift_down_claims_loop(claims, largest_child, heap_size)
                 }
             }
         }
@@ -222,29 +215,29 @@ machine build_claims_heap_loop(
     transition next_start == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = next_start - 1u64;
-            sift_down_claims_loop(claims, root, claim_count, 64u64);
-            build_claims_heap_loop(claims, claim_count, root)
+            let root_index: u64 = next_start - 1u64;
+            sift_down_claims_loop(claims, root_index, claim_count);
+            build_claims_heap_loop(claims, claim_count, root_index)
         }
     }
 }
 
 machine drain_claims_heap_loop(
     claims: @mutable [ActivationClaim],
-    end: u64
+    heap_size: u64
 )
-    requires end <= claims.length
-    terminates by end
+    requires heap_size <= claims.length
+    terminates by heap_size
 {
-    transition end <= 1u64 {
+    transition heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = end - 1u64;
-            let top: ActivationClaim = claims[0u64];
-            claims[0u64] = claims[last];
-            claims[last] = top;
-            sift_down_claims_loop(claims, 0u64, last, 64u64);
-            drain_claims_heap_loop(claims, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_claim: ActivationClaim = claims[0u64];
+            claims[0u64] = claims[last_index];
+            claims[last_index] = top_claim;
+            sift_down_claims_loop(claims, 0u64, last_index);
+            drain_claims_heap_loop(claims, last_index)
         }
     }
 }

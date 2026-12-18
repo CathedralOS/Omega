@@ -547,43 +547,36 @@ machine accesses_non_decreasing_loop(
 
 machine sift_down_accesses_loop(
     accesses: @mutable [DirectAccess],
-    root: u64,
-    end: u64,
-    fuel: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires end <= accesses.length
-    requires root < end
-    terminates by fuel
+    requires heap_size <= accesses.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel == 0u64 || root >= 9223372036854775807u64 {
-        true -> {},
-        false -> {
-            let left: u64 = root * 2u64 + 1u64;
-            transition left < end {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match accesses[left_child].element_type_id < accesses[right_child].element_type_id {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && accesses[root_index].element_type_id < accesses[largest_child].element_type_id {
                 false -> {},
                 true -> {
-                    let best_l: u64 = match accesses[root].element_type_id < accesses[left].element_type_id {
-                        true -> left,
-                        false -> root
-                    };
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < end && best_l < end {
-                        true ->
-                            match accesses[best_l].element_type_id < accesses[right].element_type_id {
-                                true -> right,
-                                false -> best_l
-                            },
-                        false -> best_l
-                    };
-                    transition best != root && best < end {
-                        false -> {},
-                        true -> {
-                            let tmp: DirectAccess = accesses[root];
-                            accesses[root] = accesses[best];
-                            accesses[best] = tmp;
-                            sift_down_accesses_loop(accesses, best, end, fuel - 1u64)
-                        }
-                    }
+                    let saved_access: DirectAccess = accesses[root_index];
+                    accesses[root_index] = accesses[largest_child];
+                    accesses[largest_child] = saved_access;
+                    sift_down_accesses_loop(accesses, largest_child, heap_size)
                 }
             }
         }
@@ -602,29 +595,29 @@ machine build_accesses_heap_loop(
     transition next_start == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = next_start - 1u64;
-            sift_down_accesses_loop(accesses, root, count, 64u64);
-            build_accesses_heap_loop(accesses, count, root)
+            let root_index: u64 = next_start - 1u64;
+            sift_down_accesses_loop(accesses, root_index, count);
+            build_accesses_heap_loop(accesses, count, root_index)
         }
     }
 }
 
 machine drain_accesses_heap_loop(
     accesses: @mutable [DirectAccess],
-    end: u64
+    heap_size: u64
 )
-    requires end <= accesses.length
-    terminates by end
+    requires heap_size <= accesses.length
+    terminates by heap_size
 {
-    transition end <= 1u64 {
+    transition heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = end - 1u64;
-            let top: DirectAccess = accesses[0u64];
-            accesses[0u64] = accesses[last];
-            accesses[last] = top;
-            sift_down_accesses_loop(accesses, 0u64, last, 64u64);
-            drain_accesses_heap_loop(accesses, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_access: DirectAccess = accesses[0u64];
+            accesses[0u64] = accesses[last_index];
+            accesses[last_index] = top_access;
+            sift_down_accesses_loop(accesses, 0u64, last_index);
+            drain_accesses_heap_loop(accesses, last_index)
         }
     }
 }

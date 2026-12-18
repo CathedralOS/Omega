@@ -246,57 +246,50 @@ machine sift_down_findings_loop(
     padding_orders: @[u32],
     sparse_fields: @[|model|::TextSlice],
     findings: @mutable [|model|::Finding],
-    root: u64,
-    end: u64,
-    fuel: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires end <= findings.length
-    requires root < end
-    terminates by fuel
+    requires heap_size <= findings.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel == 0u64 || root >= 9223372036854775807u64 {
-        true -> {},
-        false -> {
-            let left: u64 = root * 2u64 + 1u64;
-            transition left < end {
-                false -> {},
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
                 true -> {
-                    let best_l: u64 = match |model|::compare_findings_display_order(
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match |model|::compare_findings_display_order(
                             text_pool,
                             padding_fields,
                             padding_orders,
                             sparse_fields,
-                            findings[root],
-                            findings[left]
+                            findings[left_child],
+                            findings[right_child]
                         ) == |model|::ORDER_LESS {
-                        true -> left,
-                        false -> root
-                    };
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < end && best_l < end {
-                        true ->
-                            match |model|::compare_findings_display_order(
-                                    text_pool,
-                                    padding_fields,
-                                    padding_orders,
-                                    sparse_fields,
-                                    findings[best_l],
-                                    findings[right]
-                                ) == |model|::ORDER_LESS {
-                                true -> right,
-                                false -> best_l
-                            },
-                        false -> best_l
-                    };
-                    transition best != root && best < end {
-                        false -> {},
-                        true -> {
-                            let tmp: |model|::Finding = findings[root];
-                            findings[root] = findings[best];
-                            findings[best] = tmp;
-                            sift_down_findings_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, best, end, fuel - 1u64)
-                        }
+                        true -> right_child,
+                        false -> left_child
                     }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && |model|::compare_findings_display_order(
+                    text_pool,
+                    padding_fields,
+                    padding_orders,
+                    sparse_fields,
+                    findings[root_index],
+                    findings[largest_child]
+                ) == |model|::ORDER_LESS {
+                false -> {},
+                true -> {
+                    let saved_finding: |model|::Finding = findings[root_index];
+                    findings[root_index] = findings[largest_child];
+                    findings[largest_child] = saved_finding;
+                    sift_down_findings_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, largest_child, heap_size)
                 }
             }
         }
@@ -319,9 +312,9 @@ machine build_findings_heap_loop(
     transition next_start == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = next_start - 1u64;
-            sift_down_findings_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, root, finding_count, 64u64);
-            build_findings_heap_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, finding_count, root)
+            let root_index: u64 = next_start - 1u64;
+            sift_down_findings_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, root_index, finding_count);
+            build_findings_heap_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, finding_count, root_index)
         }
     }
 }
@@ -332,20 +325,20 @@ machine drain_findings_heap_loop(
     padding_orders: @[u32],
     sparse_fields: @[|model|::TextSlice],
     findings: @mutable [|model|::Finding],
-    end: u64
+    heap_size: u64
 )
-    requires end <= findings.length
-    terminates by end
+    requires heap_size <= findings.length
+    terminates by heap_size
 {
-    transition end <= 1u64 {
+    transition heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = end - 1u64;
-            let top: |model|::Finding = findings[0u64];
-            findings[0u64] = findings[last];
-            findings[last] = top;
-            sift_down_findings_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, 0u64, last, 64u64);
-            drain_findings_heap_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_finding: |model|::Finding = findings[0u64];
+            findings[0u64] = findings[last_index];
+            findings[last_index] = top_finding;
+            sift_down_findings_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, 0u64, last_index);
+            drain_findings_heap_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, last_index)
         }
     }
 }

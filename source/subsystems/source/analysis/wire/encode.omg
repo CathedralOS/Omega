@@ -391,43 +391,41 @@ machine strings_non_decreasing_loop(
 machine sift_down_strings_loop(
     text_pool: @[u8],
     strings: @mutable [|model|::TextSlice],
-    root: u64,
-    end: u64,
-    fuel: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires end <= strings.length
-    requires root < end
-    terminates by fuel
+    requires heap_size <= strings.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel == 0u64 || root >= 9223372036854775807u64 {
-        true -> {},
-        false -> {
-            let left: u64 = root * 2u64 + 1u64;
-            transition left < end {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match |model|::compare_text_slices(text_pool, strings[left_child], text_pool, strings[right_child]) == |model|::ORDER_LESS {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && |model|::compare_text_slices(
+                    text_pool,
+                    strings[root_index],
+                    text_pool,
+                    strings[largest_child]
+                ) == |model|::ORDER_LESS {
                 false -> {},
                 true -> {
-                    let best_l: u64 = match |model|::compare_text_slices(text_pool, strings[root], text_pool, strings[left]) == |model|::ORDER_LESS {
-                        true -> left,
-                        false -> root
-                    };
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < end && best_l < end {
-                        true ->
-                            match |model|::compare_text_slices(text_pool, strings[best_l], text_pool, strings[right]) == |model|::ORDER_LESS {
-                                true -> right,
-                                false -> best_l
-                            },
-                        false -> best_l
-                    };
-                    transition best != root && best < end {
-                        false -> {},
-                        true -> {
-                            let tmp: |model|::TextSlice = strings[root];
-                            strings[root] = strings[best];
-                            strings[best] = tmp;
-                            sift_down_strings_loop(text_pool, strings, best, end, fuel - 1u64)
-                        }
-                    }
+                    let saved_slice: |model|::TextSlice = strings[root_index];
+                    strings[root_index] = strings[largest_child];
+                    strings[largest_child] = saved_slice;
+                    sift_down_strings_loop(text_pool, strings, largest_child, heap_size)
                 }
             }
         }
@@ -447,9 +445,9 @@ machine build_strings_heap_loop(
     transition next_start == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = next_start - 1u64;
-            sift_down_strings_loop(text_pool, strings, root, count, 64u64);
-            build_strings_heap_loop(text_pool, strings, count, root)
+            let root_index: u64 = next_start - 1u64;
+            sift_down_strings_loop(text_pool, strings, root_index, count);
+            build_strings_heap_loop(text_pool, strings, count, root_index)
         }
     }
 }
@@ -457,20 +455,20 @@ machine build_strings_heap_loop(
 machine drain_strings_heap_loop(
     text_pool: @[u8],
     strings: @mutable [|model|::TextSlice],
-    end: u64
+    heap_size: u64
 )
-    requires end <= strings.length
-    terminates by end
+    requires heap_size <= strings.length
+    terminates by heap_size
 {
-    transition end <= 1u64 {
+    transition heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = end - 1u64;
-            let top: |model|::TextSlice = strings[0u64];
-            strings[0u64] = strings[last];
-            strings[last] = top;
-            sift_down_strings_loop(text_pool, strings, 0u64, last, 64u64);
-            drain_strings_heap_loop(text_pool, strings, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_slice: |model|::TextSlice = strings[0u64];
+            strings[0u64] = strings[last_index];
+            strings[last_index] = top_slice;
+            sift_down_strings_loop(text_pool, strings, 0u64, last_index);
+            drain_strings_heap_loop(text_pool, strings, last_index)
         }
     }
 }
@@ -565,43 +563,36 @@ machine identities_non_decreasing_loop(
 machine sift_down_identities_loop(
     text_pool: @[u8],
     identities: @mutable [|wire|::WireIdentityEntry],
-    root: u64,
-    end: u64,
-    fuel: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires end <= identities.length
-    requires root < end
-    terminates by fuel
+    requires heap_size <= identities.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel == 0u64 || root >= 9223372036854775807u64 {
-        true -> {},
-        false -> {
-            let left: u64 = root * 2u64 + 1u64;
-            transition left < end {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match compare_identities(text_pool, identities[left_child], identities[right_child]) == |model|::ORDER_LESS {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && compare_identities(text_pool, identities[root_index], identities[largest_child]) == |model|::ORDER_LESS {
                 false -> {},
                 true -> {
-                    let best_l: u64 = match compare_identities(text_pool, identities[root], identities[left]) == |model|::ORDER_LESS {
-                        true -> left,
-                        false -> root
-                    };
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < end && best_l < end {
-                        true ->
-                            match compare_identities(text_pool, identities[best_l], identities[right]) == |model|::ORDER_LESS {
-                                true -> right,
-                                false -> best_l
-                            },
-                        false -> best_l
-                    };
-                    transition best != root && best < end {
-                        false -> {},
-                        true -> {
-                            let tmp: |wire|::WireIdentityEntry = identities[root];
-                            identities[root] = identities[best];
-                            identities[best] = tmp;
-                            sift_down_identities_loop(text_pool, identities, best, end, fuel - 1u64)
-                        }
-                    }
+                    let saved_identity: |wire|::WireIdentityEntry = identities[root_index];
+                    identities[root_index] = identities[largest_child];
+                    identities[largest_child] = saved_identity;
+                    sift_down_identities_loop(text_pool, identities, largest_child, heap_size)
                 }
             }
         }
@@ -621,9 +612,9 @@ machine build_identities_heap_loop(
     transition next_start == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = next_start - 1u64;
-            sift_down_identities_loop(text_pool, identities, root, count, 64u64);
-            build_identities_heap_loop(text_pool, identities, count, root)
+            let root_index: u64 = next_start - 1u64;
+            sift_down_identities_loop(text_pool, identities, root_index, count);
+            build_identities_heap_loop(text_pool, identities, count, root_index)
         }
     }
 }
@@ -631,20 +622,20 @@ machine build_identities_heap_loop(
 machine drain_identities_heap_loop(
     text_pool: @[u8],
     identities: @mutable [|wire|::WireIdentityEntry],
-    end: u64
+    heap_size: u64
 )
-    requires end <= identities.length
-    terminates by end
+    requires heap_size <= identities.length
+    terminates by heap_size
 {
-    transition end <= 1u64 {
+    transition heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = end - 1u64;
-            let top: |wire|::WireIdentityEntry = identities[0u64];
-            identities[0u64] = identities[last];
-            identities[last] = top;
-            sift_down_identities_loop(text_pool, identities, 0u64, last, 64u64);
-            drain_identities_heap_loop(text_pool, identities, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_identity: |wire|::WireIdentityEntry = identities[0u64];
+            identities[0u64] = identities[last_index];
+            identities[last_index] = top_identity;
+            sift_down_identities_loop(text_pool, identities, 0u64, last_index);
+            drain_identities_heap_loop(text_pool, identities, last_index)
         }
     }
 }
