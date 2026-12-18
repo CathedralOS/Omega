@@ -1526,6 +1526,8 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
         owning_service: 0u64
     };
 
+    mutable no_source: |catalog|::BoundarySource;
+    mutable empty_types: [u32; 0];
     mutable buffer: [u8; 1024];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
@@ -1533,6 +1535,8 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
         @mutable writer,
         @mutable buffer[..],
         @hdr_0,
+        @no_source,
+        @empty_types[..],
         @param_order_0[..],
         @scalar_params_0[..],
         @struct_params_0[..],
@@ -1545,6 +1549,8 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
         @mutable writer,
         @mutable buffer[..],
         @hdr_1,
+        @no_source,
+        @empty_types[..],
         empty_u8,
         empty_scalars,
         empty_structs,
@@ -1557,6 +1563,8 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
         @mutable writer,
         @mutable buffer[..],
         @hdr_2,
+        @no_source,
+        @empty_types[..],
         empty_u8,
         empty_scalars,
         empty_structs,
@@ -1586,6 +1594,8 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
         @mutable writer,
         @mutable buffer[..],
         @bad_hdr,
+        @no_source,
+        @empty_types[..],
         empty_u8,
         empty_scalars,
         empty_structs,
@@ -1603,6 +1613,8 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
         @mutable writer,
         @mutable buffer[..],
         @bad_hdr,
+        @no_source,
+        @empty_types[..],
         empty_u8,
         empty_scalars,
         empty_structs,
@@ -1619,6 +1631,8 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
         @mutable writer,
         @mutable buffer[..],
         @hdr_2,
+        @no_source,
+        @empty_types[..],
         @bad_order[..],
         empty_scalars,
         empty_structs,
@@ -1635,6 +1649,8 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
         @mutable writer,
         @mutable buffer[..],
         @hdr_2,
+        @no_source,
+        @empty_types[..],
         empty_u8,
         empty_scalars,
         @bad_pos_params[..],
@@ -1651,6 +1667,8 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
         @mutable writer,
         @mutable buffer[..],
         @hdr_2,
+        @no_source,
+        @empty_types[..],
         empty_u8,
         empty_scalars,
         empty_structs,
@@ -1668,6 +1686,8 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
         @mutable writer,
         @mutable buffer[..],
         @bad_hdr,
+        @no_source,
+        @empty_types[..],
         empty_u8,
         empty_scalars,
         empty_structs,
@@ -1685,6 +1705,8 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
         @mutable short_writer,
         @mutable short_buf[..],
         @hdr_0,
+        @no_source,
+        @empty_types[..],
         @param_order_0[..],
         @scalar_params_0[..],
         @struct_params_0[..],

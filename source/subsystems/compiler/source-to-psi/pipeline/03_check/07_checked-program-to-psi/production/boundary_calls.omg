@@ -477,6 +477,7 @@ machine declare(
                 false -> 0,
                 true -> {
                     input.boundary_machines[at] = |codec|::PublishedBoundaryMachineSpec {
+                        source: |codec|::PublishedBoundarySource { package_key: package, .. },
                         id: at + 1,
                         name_start: name,
                         name_len: input.name_len -| name,

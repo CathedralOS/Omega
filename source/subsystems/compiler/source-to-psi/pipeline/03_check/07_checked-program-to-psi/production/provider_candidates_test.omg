@@ -142,6 +142,11 @@ machine check_selection(
     |fixtures|::require_ok(bufs.workspace.input.candidate_count == 1 && bufs.workspace.input.boundary_machine_count == 1);
     |fixtures|::require_ok(bufs.workspace.reopen.tables.provider_candidates[0].boundary == 1 && bufs.workspace.reopen.tables.provider_candidates[0].candidate == 3);
     |fixtures|::require_ok(|closed|::closed_requires_host_trust(@published.closed_module) && !published.closed_module.prep_ok);
+    // Both calls share a single checked requirement. The provider body
+    // remains a distinct machine with its own proof declaration.
+    |fixtures|::require_ok(bufs.workspace.scratch.checked_boundary_count == 1);
+    |fixtures|::require_ok(bufs.workspace.reopen.tables.boundary_machines[0].has_declaration);
+    |fixtures|::require_ok(bufs.workspace.reopen.tables.boundary_envelopes[0].present && bufs.workspace.reopen.tables.boundary_envelopes[0].owner_id == 1);
     let written: u64 = published.result.written;
     |fixtures|::require_ok(written > 0 && written <= bufs.out_bytes.length);
     let bytes: @[u8] = @bufs.out_bytes[..written];

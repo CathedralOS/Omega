@@ -22,6 +22,7 @@ use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
 use publication/calling_policy_requests.omg as policies;
 use {psi_application_identity}/encoding.omg as identity;
 use {wire}/hashes/digest_encoder.omg as digest;
+use publication/boundary_contract.omg;
 use {omega_record_storage}/limits.omg as record_limits;
 use {omega_record_storage}/writer.omg as record_writer;
 use {omega_source_text}/source_text.omg;
@@ -169,7 +170,20 @@ public data PublishedBoundaryDomainReq [copy] {
     domain: u64;
 }
 
+// A checked method retains its declaration types independently of its
+// lowered parameter lanes. Accessors and compiler primitives omit it.
+public data PublishedBoundarySource [copy] {
+    present: bool;
+    package_key: [u8; 32];
+    path: |entry_wire|::ByteSpan;
+    requirement: |entry_wire|::ByteSpan;
+    result: |entry_wire|::ByteSpan;
+    may_suspend: bool;
+    may_block: bool;
+}
+
 public data PublishedBoundaryMachineSpec [copy] {
+    source: PublishedBoundarySource;
     id: u64;
     name_start: u64;
     name_len: u64;
@@ -640,6 +654,7 @@ public data CanonicalPublishInput {
     boundary_machine_count: u64;
     boundary_machines: [PublishedBoundaryMachineSpec; CANONICAL_MAX_BOUNDARY_MACHINES];
     boundary_param_order_count: u64;
+    boundary_parameter_types: [|entry_wire|::ByteSpan; CANONICAL_MAX_BOUNDARY_PARAM_ORDER];
     boundary_param_order: [u8; CANONICAL_MAX_BOUNDARY_PARAM_ORDER];
     boundary_scalar_param_count: u64;
     boundary_scalar_params: [|places|::ScalarTypeWire; CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS];
@@ -1646,6 +1661,10 @@ public data CanonicalPublishScratch {
     domain_route_decl_idx: [u32; 64];
     domain_route_target_idx: [u32; 64];
     service_id_idx: [u32; 32];
+    boundary_sources: [|acall|::BoundarySource; CANONICAL_MAX_BOUNDARY_MACHINES];
+    boundary_parameter_types: [u32; CANONICAL_MAX_BOUNDARY_PARAM_ORDER];
+    checked_boundaries: [u64; CANONICAL_MAX_BOUNDARY_MACHINES];
+    checked_boundary_count: u64;
     boundary_id_idx: [u32; CANONICAL_MAX_BOUNDARY_MACHINES];
     boundary_owner_idx: [u32; CANONICAL_MAX_BOUNDARY_MACHINES];
     root_reach_dep_id_idx: [u32; 32];
@@ -6107,6 +6126,180 @@ machine intern_span(
     }
 }
 
+// Rust's proof declaration and the checked boundary catalog carry the
+// same source. Intern that record once, with the original method types.
+machine intern_boundary(
+    input: @CanonicalPublishInput,
+    scratch: @mutable CanonicalPublishScratch,
+    spec: PublishedBoundaryMachineSpec,
+    slot: u64
+) -> bool {
+    let row: PublishedBoundarySource = spec.source;
+    let at: u64 = scratch.checked_boundary_count;
+    let start: u64 = row.requirement.start;
+    let size: u64 = row.requirement.len;
+    let result: u64 = row.result.start;
+    let length: u64 = row.result.len;
+    let first: u64 = spec.first_param_order;
+    let count: u64 = spec.param_order_count;
+    let ceiling: u64 = spec.first_service_ceiling;
+    let reach: u64 = spec.service_ceiling_count;
+    let entries: u64 = spec.first_sync_entry;
+    let n: u64 = spec.sync_entry_count;
+    let used: u64 = input.boundary_service_id_count;
+    transition {
+        slot >= CANONICAL_MAX_BOUNDARY_MACHINES || at >= CANONICAL_MAX_BOUNDARY_MACHINES -> false,
+        spec.role != |acall|::BOUNDARY_ROLE_CALLABLE || spec.kind != |acall|::BOUNDARY_REQUIREMENT_TRAIT || spec.completion != |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN || spec.require_count != 0 ->
+            false,
+        |machine_decl|::is_zero_digest(@row.package_key) -> false,
+        input.name_len > input.name_pool.length || size == 0 || start > input.name_len || size > input.name_len - start -> false,
+        length == 0 || result > input.name_len || length > input.name_len - result -> false,
+        first > CANONICAL_MAX_BOUNDARY_PARAM_ORDER || count > CANONICAL_MAX_BOUNDARY_PARAM_ORDER - first -> false,
+        used > input.boundary_service_ids.length || ceiling > used || reach > used - ceiling || entries > used || n > used - entries -> false,
+        _ -> {
+            let requirement: @[u8] = @input.name_pool[start..start + size];
+            let output: @[u8] = @input.name_pool[result..result + length];
+            let types: bool = formals(@input.name_pool[..input.name_len], @input.boundary_parameter_types[first..first + count], scratch, first, 0);
+            let state: u32 = entry(@input.name_pool[..input.name_len], scratch, row);
+            let semantic: u32 = coordinate(scratch, "side_table::boundary::", requirement, "");
+            let result_id: u32 = intern_identity(scratch, output);
+            mutable enc: |digest|::DomainDigestEncoder;
+            |boundary_contract|::begin(@mutable enc, requirement, output, spec.unconditional_termination);
+            let services: bool = service_names(input, scratch, @input.boundary_service_ids[ceiling..ceiling + reach], false, @mutable enc, 0);
+            |digest|::dde_byte(@mutable enc, 255);
+            transition {
+                !types || state == 0 || semantic == 0 || result_id == 0 || !services -> false,
+                !service_names(input, scratch, @input.boundary_service_ids[entries..entries + n], true, @mutable enc, 0) -> false,
+                _ -> {
+                    scratch.boundary_sources[slot].present = true;
+                    scratch.boundary_sources[slot].source.
+                    machine = scratch.boundary_owner_idx[slot];
+                    scratch.boundary_sources[slot].source.state = state;
+                    scratch.boundary_sources[slot].source.semantic_declaration = semantic;
+                    scratch.boundary_sources[slot].source.parameter_count = count;
+                    scratch.boundary_sources[slot].source.callable = scratch.boundary_id_idx[slot];
+                    scratch.boundary_sources[slot].source.result_type = result_id;
+                    scratch.boundary_sources[slot].source.contract = |boundary_contract|::finish(
+                        @mutable enc,
+                        row.may_suspend,
+                        row.may_block,
+                        spec.unconditional_termination
+                    );
+                    scratch.boundary_sources[slot].source.published_may_suspend = row.may_suspend;
+                    scratch.boundary_sources[slot].source.published_may_block = row.may_block;
+                    scratch.boundary_sources[slot].source.has_specialization = false;
+                    scratch.boundary_sources[slot].source.crypto_round = |machine_decl|::CRYPTO_ROUND_NONE;
+                    scratch.checked_boundaries[at] = slot;
+                    scratch.checked_boundary_count = at + 1;
+                    true
+                }
+            }
+        }
+    }
+
+    machine entry(
+        pool: @[u8],
+        scratch: @mutable CanonicalPublishScratch,
+        row: PublishedBoundarySource
+    ) -> u32 {
+        let start: u64 = row.path.start;
+        let size: u64 = row.path.len;
+        transition {
+            size == 0 || start > pool.length || size > pool.length - start -> 0,
+            _ -> {
+                mutable path: [u8; 8192];
+                mutable writer: |identity|::Writer = |identity|::start();
+                |identity|::append(@mutable path[..], @mutable writer, @pool[start..start + size]);
+                |identity|::append(@mutable path[..], @mutable writer, "::entry");
+                transition writer.ok && writer.length <= path.length {
+                    false -> 0,
+                    true -> {
+                        mutable text: [u8; 8192];
+                        mutable state: |identity|::Writer = |identity|::start();
+                        |identity|::nominal(@mutable text[..], @mutable state, @row.package_key, @path[..writer.length]);
+                        transition state.ok && state.length <= text.length {
+                            true -> intern_identity(scratch, @text[..state.length]),
+                            false -> 0
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine coordinate(
+        scratch: @mutable CanonicalPublishScratch,
+        before: @[u8],
+        name: @[u8],
+        after: @[u8]
+    ) -> u32 {
+        mutable text: [u8; 8192];
+        mutable writer: |identity|::Writer = |identity|::start();
+        |identity|::append(@mutable text[..], @mutable writer, before);
+        |identity|::append(@mutable text[..], @mutable writer, name);
+        |identity|::append(@mutable text[..], @mutable writer, after);
+        transition writer.ok && writer.length <= text.length {
+            true -> intern_identity(scratch, @text[..writer.length]),
+            false -> 0
+        }
+    }
+
+    machine formals(
+        pool: @[u8],
+        types: @[|entry_wire|::ByteSpan],
+        scratch: @mutable CanonicalPublishScratch,
+        first: u64,
+        index: u64
+    ) -> bool
+        requires index <= types.length
+        terminates by types.length - index
+    {
+        transition index == types.length {
+            true -> true,
+            false -> {
+                let id: u32 = intern_span(pool, scratch, types[index]);
+                let slot: u64 = first +| index;
+                transition {
+                    id == 0 || slot >= CANONICAL_MAX_BOUNDARY_PARAM_ORDER -> false,
+                    _ -> {
+                        scratch.boundary_parameter_types[slot] = id;
+                        formals(pool, types, scratch, first, index + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine service_names(
+        input: @CanonicalPublishInput,
+        scratch: @CanonicalPublishScratch,
+        services: @[u64],
+        invoked: bool,
+        enc: @mutable |digest|::DomainDigestEncoder,
+        index: u64
+    ) -> bool
+        requires index <= services.length
+        terminates by services.length - index
+    {
+        transition {
+            index == services.length -> true,
+            input.service_count > CANONICAL_MAX_SERVICES -> false,
+            _ -> {
+                let slot: u64 = find_service_by_id_top(input, services[index], 0);
+                match invoked {
+                    true -> |digest|::dde_byte(enc, 1),
+                    false -> {}
+                };
+                transition {
+                    slot >= input.service_count || slot >= scratch.service_id_idx.length -> false,
+                    !commit_identity(scratch, scratch.service_id_idx[slot], enc) -> false,
+                    _ -> service_names(input, scratch, services, invoked, enc, index + 1)
+                }
+            }
+        }
+    }
+}
+
 machine intern_calling_policies(
     input: @CanonicalPublishInput,
     scratch: @mutable CanonicalPublishScratch
@@ -6409,6 +6602,7 @@ machine build_identities(
     mutable empty: [u32; CANONICAL_MAX_IDENTITIES];
     scratch.identity_heads = empty;
     scratch.identity_count = 0u64;
+    scratch.checked_boundary_count = 0;
     scratch.identity_text_len = 0u64;
     scratch.structural_record_count = 0u64;
     let d1_pools_ok: bool = input.machine_param_order_count <= CANONICAL_MAX_MACHINE_PARAM_ORDER && input.structural_place_count <= CANONICAL_MAX_STRUCTURAL_PLACES
@@ -7650,13 +7844,19 @@ machine build_identities(
                                 let name_id: u32 = intern_identity(scratch, @input.name_pool[ns..ns + nl]);
                                 let owner_id: u32 = intern_identity(scratch, @input.name_pool[os..os + ol]);
                                 let dup: bool = has_duplicate_u32(@scratch.boundary_id_idx[..], 0u64, bm_index, name_id);
+                                scratch.boundary_sources[bm_index].present = false;
                                 scratch.boundary_id_idx[bm_index] = name_id;
                                 scratch.boundary_owner_idx[bm_index] = owner_id;
                                 transition name_id != 0u32 && owner_id != 0u32 && !dup && validate_boundary_params_and_requires(input, spec) && validate_boundary_service_reach(
                                         input,
                                         spec
                                     ) {
-                                    true -> walk_boundary_machines(input, scratch, bm_index + 1u64, spec.id),
+                                    true -> {
+                                        transition !spec.source.present || intern_boundary(input, scratch, spec, bm_index) {
+                                            true -> walk_boundary_machines(input, scratch, bm_index + 1u64, spec.id),
+                                            false -> false
+                                        }
+                                    },
                                     _ -> false
                                 }
                             }
@@ -10956,22 +11156,22 @@ machine scalar_contract_digest(
             }
         }
     }
+}
 
-    machine commit_identity(
-        scratch: @CanonicalPublishScratch,
-        id: u32,
-        enc: @mutable |digest|::DomainDigestEncoder
-    ) -> bool {
-        let slot: |prefix|::IdentitySlot = identity_slot(scratch, id);
-        transition slot.start < slot.end && slot.end <= CANONICAL_MAX_ID_TEXT {
-            true -> {
-                // Rust Hash for str terminates UTF-8 with 0xff.
-                |digest|::dde_raw(enc, @scratch.identity_text[slot.start..slot.end]);
-                |digest|::dde_byte(enc, 255);
-                true
-            },
-            _ -> false
-        }
+machine commit_identity(
+    scratch: @CanonicalPublishScratch,
+    id: u32,
+    enc: @mutable |digest|::DomainDigestEncoder
+) -> bool {
+    let slot: |prefix|::IdentitySlot = identity_slot(scratch, id);
+    transition slot.start < slot.end && slot.end <= CANONICAL_MAX_ID_TEXT {
+        true -> {
+            // Rust Hash for str terminates UTF-8 with 0xff.
+            |digest|::dde_raw(enc, @scratch.identity_text[slot.start..slot.end]);
+            |digest|::dde_byte(enc, 255);
+            true
+        },
+        _ -> false
     }
 }
 
@@ -10983,6 +11183,59 @@ machine identity_slot(
     transition key > 0 && key <= scratch.identity_count && key <= CANONICAL_MAX_IDENTITIES {
         true -> scratch.identity_slots[key - 1],
         _ -> |prefix|::IdentitySlot { start: 0, end: 0 }
+    }
+}
+
+// Machines form the proof-plan prefix. A checked boundary contributes
+// a declaration and a callable header, but never a body or plan entry.
+data ProofCallable [copy] {
+    identity: u32;
+    package_key: [u8; 32];
+    supplies_body: bool;
+    may_suspend: bool;
+    may_block: bool;
+    local_terminates: bool;
+    entry_requires: bool;
+}
+
+machine proof_callable(
+    input: @CanonicalPublishInput,
+    scratch: @CanonicalPublishScratch,
+    ordinal: u64
+) -> ProofCallable {
+    let at: u64 = ordinal -| input.machine_count;
+    transition {
+        ordinal < input.machine_count && ordinal < CANONICAL_MAX_MACHINES -> {
+            let spec: PublishedMachineSpec = input.machines[ordinal];
+            let flow: |scalar|::ControlFlow = classify_machine_cfg(input, spec);
+            ProofCallable {
+                identity: scratch.callable_id_idx[ordinal],
+                package_key: spec.package_key,
+                supplies_body: true,
+                may_suspend: spec.may_suspend,
+                may_block: spec.may_block,
+                local_terminates: flow.valid && (!flow.cyclic || spec.ranked_component_count > 0),
+                entry_requires: spec.contract_require_count != 0
+            }
+        },
+        at >= scratch.checked_boundary_count || at >= scratch.checked_boundaries.length -> ProofCallable { .. },
+        _ -> {
+            let slot: u64 = scratch.checked_boundaries[at];
+            transition slot < input.boundary_machine_count && slot < CANONICAL_MAX_BOUNDARY_MACHINES {
+                false -> ProofCallable { .. },
+                true -> {
+                    let boundary: PublishedBoundaryMachineSpec = input.boundary_machines[slot];
+                    ProofCallable {
+                        identity: scratch.boundary_sources[slot].source.callable,
+                        package_key: boundary.source.package_key,
+                        may_suspend: boundary.source.may_suspend,
+                        may_block: boundary.source.may_block,
+                        local_terminates: boundary.unconditional_termination,
+                        ..
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -11026,36 +11279,85 @@ machine encode_semantic_module(
             _ -> w1
         };
         // Checked declarations count + rows.
-        let w3: |codec_bytes|::WriteResult = match w2.ok {
-            true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w2.next_pos, input.machine_count as u32),
-            _ -> w2
-        };
-        let w4: |codec_bytes|::WriteResult = match w3.ok {
-            true -> write_checked_decls(input, scratch, w3.next_pos, 0u64),
-            _ -> w3
-        };
-        // Proof-scope callable headers.
-        let w5: |codec_bytes|::WriteResult = match w4.ok {
-            true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w4.next_pos, input.machine_count as u32),
-            _ -> w4
-        };
-        let w6: |codec_bytes|::WriteResult = match w5.ok {
-            true -> write_callable_headers(input, scratch, w5.next_pos, 0u64),
-            _ -> w5
-        };
-        // Proof-scope associations.
-        let w7: |codec_bytes|::WriteResult = match w6.ok {
-            true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w6.next_pos, input.machine_count as u32),
-            _ -> w6
-        };
-        let w8: |codec_bytes|::WriteResult = match w7.ok {
-            true -> write_associations(input, @mutable scratch.semantic_bytes[..], w7.next_pos, 0u64),
-            _ -> w7
-        };
-        // Plans, ordinals, summaries, catalogs, behaviors, envelopes, bodies, tail.
-        transition w8.ok {
-            true -> write_scope_rest(input, scratch, w8.next_pos),
-            _ -> w8
+        let total: u64 = input.machine_count +| scratch.checked_boundary_count;
+        transition total <= 4294967295 && scratch.checked_boundary_count <= CANONICAL_MAX_BOUNDARY_MACHINES {
+            false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+            true -> {
+                let w3: |codec_bytes|::WriteResult = match w2.ok {
+                    true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w2.next_pos, total as u32),
+                    _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                };
+                let w4: |codec_bytes|::WriteResult = match w3.ok {
+                    true -> write_checked_decls(input, scratch, w3.next_pos, 0u64),
+                    _ -> w3
+                };
+                // Proof-scope callable headers.
+                let w5: |codec_bytes|::WriteResult = match w4.ok {
+                    true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w4.next_pos, total as u32),
+                    _ -> w4
+                };
+                let w6: |codec_bytes|::WriteResult = match w5.ok {
+                    true -> write_callable_headers(input, scratch, w5.next_pos, total, 0u64),
+                    _ -> w5
+                };
+                // Proof-scope associations.
+                let w7: |codec_bytes|::WriteResult = match w6.ok {
+                    true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w6.next_pos, total as u32),
+                    _ -> w6
+                };
+                let w8: |codec_bytes|::WriteResult = match w7.ok {
+                    true -> write_associations(input, @scratch.checked_boundaries[..], @mutable scratch.semantic_bytes[..], w7.next_pos, total, 0u64),
+                    _ -> w7
+                };
+                // Plans, ordinals, summaries, catalogs, behaviors, envelopes, bodies, tail.
+                transition w8.ok {
+                    true -> write_scope_rest(input, scratch, w8.next_pos),
+                    _ -> w8
+                }
+            }
+        }
+    }
+    machine write_boundary_decls(
+        input: @CanonicalPublishInput,
+        scratch: @mutable CanonicalPublishScratch,
+        offset: u64,
+        index: u64,
+        remaining: u64
+    ) -> |codec_bytes|::WriteResult
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+            index >= scratch.checked_boundaries.length -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+            _ -> {
+                let slot: u64 = scratch.checked_boundaries[index];
+                transition {
+                    slot >= input.boundary_machine_count || slot >= CANONICAL_MAX_BOUNDARY_MACHINES ->
+                        |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                    _ -> {
+                        let spec: PublishedBoundaryMachineSpec = input.boundary_machines[slot];
+                        let first: u64 = spec.first_param_order;
+                        let count: u64 = spec.param_order_count;
+                        let tag: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(@mutable scratch.semantic_bytes[..], offset, 2);
+                        transition {
+                            !tag.ok || first > CANONICAL_MAX_BOUNDARY_PARAM_ORDER || count > CANONICAL_MAX_BOUNDARY_PARAM_ORDER - first ->
+                                |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                            _ -> {
+                                let body: |machine_decl|::EncodeResult = |machine_decl|::encode_machine_declaration(
+                                    @mutable scratch.semantic_bytes[..],
+                                    tag.next_pos,
+                                    @scratch.boundary_sources[slot].source,
+                                    @scratch.boundary_parameter_types[first..first + count]
+                                );
+                                transition body.status == |machine_decl|::CALLABLE_OK {
+                                    false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                                    true -> write_boundary_decls(input, scratch, body.next_offset, index +| 1, remaining - 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -11069,7 +11371,10 @@ machine encode_semantic_module(
         terminates by input.machine_count - machine_index
     {
         transition machine_index == input.machine_count {
-            true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+            true -> {
+                let remaining: u64 = scratch.checked_boundary_count;
+                write_boundary_decls(input, scratch, offset, 0, remaining)
+            },
             _ -> {
                 let spec: PublishedMachineSpec = input.machines[machine_index];
                 let w_tag: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(@mutable scratch.semantic_bytes[..], offset, 2u8);
@@ -11289,34 +11594,32 @@ machine encode_semantic_module(
         input: @CanonicalPublishInput,
         scratch: @mutable CanonicalPublishScratch,
         offset: u64,
-        machine_index: u64
+        total: u64,
+        ordinal: u64
     ) -> |codec_bytes|::WriteResult
-        requires machine_index <= input.machine_count, input.machine_count <= CANONICAL_MAX_MACHINES
-        terminates by input.machine_count - machine_index
+        requires ordinal <= total, total <= 4294967295
+        terminates by total - ordinal
     {
-        transition machine_index == input.machine_count {
+        transition ordinal == total {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
-                let slot: |prefix|::IdentitySlot = identity_slot(scratch, scratch.callable_id_idx[machine_index]);
+                let row: ProofCallable = proof_callable(input, scratch, ordinal);
+                let slot: |prefix|::IdentitySlot = identity_slot(scratch, row.identity);
                 transition slot.start >= slot.end || slot.end > CANONICAL_MAX_ID_TEXT {
                     true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     _ -> {
                         let name: @[u8] = @scratch.identity_text[slot.start..slot.end];
-                        let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(
-                            @mutable scratch.semantic_bytes[..],
-                            offset,
-                            (machine_index + 1u64) as u32
-                        );
+                        let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], offset, (ordinal + 1u64) as u32);
                         let w1: |codec_bytes|::WriteResult = match w0.ok {
                             true -> |codec_bytes|::write_byte(@mutable scratch.semantic_bytes[..], w0.next_pos, 1u8),
                             _ -> w0
                         };
                         let w2: |codec_bytes|::WriteResult = match w1.ok {
-                            true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w1.next_pos, scratch.callable_id_idx[machine_index]),
+                            true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w1.next_pos, row.identity),
                             _ -> w1
                         };
                         let count: u64 = input.interfaces.entry_count;
-                        let installed: bool = |interfaces|::policy_member(@input.interfaces, machine_index + 1, count);
+                        let installed: bool = row.supplies_body && |interfaces|::policy_member(@input.interfaces, ordinal + 1, count);
                         let package: u8 = match installed {
                             true -> 0,
                             false -> 1
@@ -11326,10 +11629,21 @@ machine encode_semantic_module(
                             _ -> w2
                         };
                         let w4: |codec_bytes|::WriteResult = match w3.ok && !installed {
-                            true -> |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w3.next_pos, @input.machines[machine_index].package_key[..]),
+                            true -> |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w3.next_pos, @row.package_key[..]),
                             _ -> w3
                         };
-                        let header_flags: [u8; 7] = [1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 1u8];
+                        let header_flags: [u8; 7] = [
+                            1u8,
+                            match row.supplies_body {
+                                true -> 1u8,
+                                false -> 0u8
+                            },
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            1u8
+                        ];
                         let w5: |codec_bytes|::WriteResult = match w4.ok {
                             true -> |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w4.next_pos, @header_flags[..]),
                             _ -> w4
@@ -11349,30 +11663,30 @@ machine encode_semantic_module(
                             _ -> w7
                         };
                         let w9: |codec_bytes|::WriteResult = match w8.ok && !installed {
-                            true -> |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w8.next_pos, @input.machines[machine_index].package_key[..]),
+                            true -> |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w8.next_pos, @row.package_key[..]),
                             _ -> w8
                         };
-                        let spec: PublishedMachineSpec = input.machines[machine_index];
-                        let w9b: |codec_bytes|::WriteResult = match w9.ok {
-                            true -> write_machine_service_strings(input, scratch, w9.next_pos, spec),
-                            _ -> w9
+                        let w9b: |codec_bytes|::WriteResult = match {
+                            !w9.ok -> w9,
+                            !row.supplies_body -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w9.next_pos, 0),
+                            ordinal < CANONICAL_MAX_MACHINES -> write_machine_service_strings(input, scratch, w9.next_pos, input.machines[ordinal]),
+                            _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                         };
-                        let flow: |scalar|::ControlFlow = classify_machine_cfg(input, spec);
-                        let local_terminates: u8 = match flow.valid && (!flow.cyclic || spec.ranked_component_count > 0u64) {
-                            true -> 1u8,
-                            _ -> 0u8
+                        let local_terminates: u8 = match row.local_terminates {
+                            true -> 1,
+                            false -> 0
                         };
                         let eval_tail: [u8; 16] = [
-                            match spec.may_suspend {
+                            match row.may_suspend {
                                 true -> 1u8,
                                 false -> 0u8
                             },
-                            match spec.may_block {
+                            match row.may_block {
                                 true -> 1u8,
                                 false -> 0u8
                             },
                             local_terminates,
-                            match spec.contract_require_count != 0 {
+                            match row.entry_requires {
                                 true -> 1u8,
                                 false -> 0u8
                             },
@@ -11394,7 +11708,7 @@ machine encode_semantic_module(
                             _ -> w9b
                         };
                         transition w10.ok {
-                            true -> write_callable_headers(input, scratch, w10.next_pos, machine_index + 1u64),
+                            true -> write_callable_headers(input, scratch, w10.next_pos, total, ordinal + 1u64),
                             _ -> w10
                         }
                     }
@@ -11405,27 +11719,45 @@ machine encode_semantic_module(
 
     machine write_associations(
         input: @CanonicalPublishInput,
+        boundaries: @[u64],
         out: @mutable [u8],
         offset: u64,
-        machine_index: u64
+        total: u64,
+        ordinal: u64
     ) -> |codec_bytes|::WriteResult
-        requires machine_index <= input.machine_count, input.machine_count <= CANONICAL_MAX_MACHINES
-        terminates by input.machine_count - machine_index
+        requires ordinal <= total, total <= 4294967295
+        terminates by total - ordinal
     {
-        transition machine_index == input.machine_count {
+        transition ordinal == total {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
-                let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, (machine_index + 1u64) as u32);
+                let at: u64 = ordinal -| input.machine_count;
+                let tag: u8 = match ordinal < input.machine_count {
+                    true -> 1,
+                    false -> 2
+                };
+                let target: u64 = match {
+                    tag == 1 -> ordinal + 1,
+                    at >= boundaries.length -> 0,
+                    _ -> {
+                        let slot: u64 = boundaries[at];
+                        match slot < input.boundary_machine_count && slot < input.boundary_machines.length {
+                            true -> input.boundary_machines[slot].id,
+                            false -> 0
+                        }
+                    }
+                };
+                let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, (ordinal + 1u64) as u32);
                 let w1: |codec_bytes|::WriteResult = match w0.ok {
-                    true -> |codec_bytes|::write_byte(out, w0.next_pos, 1u8),
+                    true -> |codec_bytes|::write_byte(out, w0.next_pos, tag),
                     _ -> w0
                 };
                 let w2: |codec_bytes|::WriteResult = match w1.ok {
-                    true -> |codec_bytes|::write_u64(out, w1.next_pos, machine_index + 1u64),
+                    true -> |codec_bytes|::write_u64(out, w1.next_pos, target),
                     _ -> w1
                 };
                 transition w2.ok {
-                    true -> write_associations(input, out, w2.next_pos, machine_index + 1u64),
+                    true -> write_associations(input, boundaries, out, w2.next_pos, total, ordinal + 1u64),
                     _ -> w2
                 }
             }
@@ -11519,9 +11851,15 @@ machine encode_semantic_module(
             true -> write_envelopes(input, @mutable scratch.semantic_bytes[..], w13.next_pos, 0u64),
             _ -> w13
         };
-        let w15: |codec_bytes|::WriteResult = match w14.ok {
-            true -> write_zero_u32s(@mutable scratch.semantic_bytes[..], w14.next_pos, 18u64),
-            _ -> w14
+        let boundary_count: u64 = scratch.checked_boundary_count;
+        let envelopes: |codec_bytes|::WriteResult = match {
+            !w14.ok -> w14,
+            boundary_count > scratch.checked_boundaries.length -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+            _ -> write_boundary_envelopes(input, @scratch.checked_boundaries[..boundary_count], @mutable scratch.semantic_bytes[..], w14.next_pos)
+        };
+        let w15: |codec_bytes|::WriteResult = match envelopes.ok {
+            true -> write_zero_u32s(@mutable scratch.semantic_bytes[..], envelopes.next_pos, 17u64),
+            false -> envelopes
         };
         let w16: |codec_bytes|::WriteResult = match w15.ok {
             true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w15.next_pos, input.machine_count as u32),
@@ -12293,6 +12631,8 @@ machine encode_semantic_module(
                                                 writer,
                                                 @mutable scratch.semantic_bytes[..],
                                                 @hdr,
+                                                @scratch.boundary_sources[bm_index],
+                                                @scratch.boundary_parameter_types[fpo..fpo + poc],
                                                 @input.boundary_param_order[fpo..fpo + poc],
                                                 @input.boundary_scalar_params[fsc..fsc + scc],
                                                 @wire_structs[0u64..stc],
@@ -12691,6 +13031,138 @@ machine encode_semantic_module(
         }
     }
 
+    machine write_envelope(
+        out: @mutable [u8],
+        offset: u64,
+        owner: u64,
+        reach: @[u64],
+        synchronous: @[u64],
+        suspends: bool,
+        blocks: bool,
+        guaranteed: bool
+    ) -> |codec_bytes|::WriteResult {
+        let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, 1u8);
+        let w1: |codec_bytes|::WriteResult = match w0.ok {
+            true -> |codec_bytes|::write_u64(out, w0.next_pos, owner),
+            _ -> w0
+        };
+        let w2: |codec_bytes|::WriteResult = match w1.ok {
+            true -> write_u64_list(out, w1.next_pos, reach),
+            _ -> w1
+        };
+        let entries: |codec_bytes|::WriteResult = match w2.ok {
+            true -> write_id_list(out, w2.next_pos, synchronous, true),
+            false -> w2
+        };
+        // Suspension, blocking and termination with an empty premise list.
+        mutable tail: [u8; 7];
+        tail[0] = match suspends {
+            true -> 1u8,
+            false -> 0u8
+        };
+        tail[1] = match blocks {
+            true -> 1u8,
+            false -> 0u8
+        };
+        let length: u64 = match guaranteed {
+            true -> {
+                tail[2] = 1u8;
+                7u64
+            },
+            _ -> 3u64
+        };
+        match entries.ok {
+            true -> |codec_bytes|::write_bytes(out, entries.next_pos, @tail[0..length]),
+            _ -> entries
+        }
+    }
+
+    // Optional boundary envelopes use boundary ID minus one, including
+    // holes for declarations that have no checked source.
+    machine write_boundary_envelopes(
+        input: @CanonicalPublishInput,
+        checked: @[u64],
+        out: @mutable [u8],
+        offset: u64
+    ) -> |codec_bytes|::WriteResult {
+        transition checked.length == 0 {
+            true -> |codec_bytes|::write_u32(out, offset, 0),
+            false -> {
+                let slot: u64 = checked[checked.length - 1];
+                transition slot < input.boundary_machine_count && slot < input.boundary_machines.length {
+                    false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                    true -> {
+                        let size: u64 = input.boundary_machines[slot].id;
+                        let head: |codec_bytes|::WriteResult = match size <= CANONICAL_MAX_BOUNDARY_MACHINES {
+                            true -> |codec_bytes|::write_u32(out, offset, size as u32),
+                            false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                        };
+                        transition head.ok {
+                            false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                            true -> walk(input, checked, out, head.next_pos, 0, 1, size)
+                        }
+                    }
+                }
+            }
+        }
+
+        machine walk(
+            input: @CanonicalPublishInput,
+            checked: @[u64],
+            out: @mutable [u8],
+            offset: u64,
+            index: u64,
+            id: u64,
+            remaining: u64
+        ) -> |codec_bytes|::WriteResult
+            terminates by remaining
+        {
+            let failure: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: offset };
+            transition {
+                remaining == 0 -> |codec_bytes|::WriteResult { ok: index == checked.length, next_pos: offset },
+                index >= checked.length -> failure,
+                _ -> {
+                    let slot: u64 = checked[index];
+                    transition {
+                        slot >= input.boundary_machine_count || slot >= input.boundary_machines.length -> failure,
+                        _ -> {
+                            let row: PublishedBoundaryMachineSpec = input.boundary_machines[slot];
+                            let first: u64 = row.first_service_ceiling;
+                            let n: u64 = row.service_ceiling_count;
+                            let start: u64 = row.first_sync_entry;
+                            let count: u64 = row.sync_entry_count;
+                            let used: u64 = input.boundary_service_id_count;
+                            let result: |codec_bytes|::WriteResult = match {
+                                row.id < id || !row.source.present -> failure,
+                                row.id != id -> |codec_bytes|::write_byte(out, offset, 0),
+                                used > input.boundary_service_ids.length || first > used || n > used - first || start > used || count > used - start -> failure,
+                                _ ->
+                                    write_envelope(
+                                        out,
+                                        offset,
+                                        id,
+                                        @input.boundary_service_ids[first..first + n],
+                                        @input.boundary_service_ids[start..start + count],
+                                        row.source.may_suspend,
+                                        row.source.may_block,
+                                        row.unconditional_termination
+                                    )
+                            };
+                            let next: u64 = match row.id == id {
+                                true -> index + 1,
+                                false -> index
+                            };
+                            transition result.ok {
+                                false -> result,
+                                true -> walk(input, checked, out, result.next_pos, next, id +| 1, remaining - 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine write_envelopes(
         input: @CanonicalPublishInput,
         out: @mutable [u8],
@@ -12712,40 +13184,16 @@ machine encode_semantic_module(
                         && fsr <= input.machine_service_id_count && src <= input.machine_service_id_count - fsr {
                     false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     _ -> {
-                        let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, 1u8);
-                        let w1: |codec_bytes|::WriteResult = match w0.ok {
-                            true -> |codec_bytes|::write_u64(out, w0.next_pos, row_index + 1u64),
-                            _ -> w0
-                        };
-                        let w2: |codec_bytes|::WriteResult = match w1.ok {
-                            true -> write_u64_list(out, w1.next_pos, @input.machine_service_ids[fsr..fsr + src]),
-                            _ -> w1
-                        };
-                        let entries: |codec_bytes|::WriteResult = match w2.ok {
-                            true -> write_id_list(out, w2.next_pos, @input.machine_service_ids[first..first + count], true),
-                            false -> w2
-                        };
-                        // Suspension, blocking and termination with an empty premise list.
-                        mutable tail: [u8; 7];
-                        tail[0] = match spec.may_suspend {
-                            true -> 1u8,
-                            false -> 0u8
-                        };
-                        tail[1] = match spec.may_block {
-                            true -> 1u8,
-                            false -> 0u8
-                        };
-                        let length: u64 = match spec.promises.termination || spec.derived_termination {
-                            true -> {
-                                tail[2] = 1u8;
-                                7u64
-                            },
-                            _ -> 3u64
-                        };
-                        let w3: |codec_bytes|::WriteResult = match entries.ok {
-                            true -> |codec_bytes|::write_bytes(out, entries.next_pos, @tail[0..length]),
-                            _ -> entries
-                        };
+                        let w3: |codec_bytes|::WriteResult = write_envelope(
+                            out,
+                            offset,
+                            row_index + 1,
+                            @input.machine_service_ids[fsr..fsr + src],
+                            @input.machine_service_ids[first..first + count],
+                            spec.may_suspend,
+                            spec.may_block,
+                            spec.promises.termination || spec.derived_termination
+                        );
                         transition w3.ok {
                             true -> write_envelopes(input, out, w3.next_pos, row_index + 1u64),
                             _ -> w3
