@@ -441,7 +441,11 @@ impl<'input> SideTableTyper<'input> {
                 }
             } else if expected == Some(TypeId::BOOL)
                 && (argument.const_literal.is_some()
-                    || matches!(argument.path.as_ref(), [name] if builtin_type_from_name(&mut self.typed.type_pool, name.as_str(self.ast)).is_some()))
+                    || matches!(argument.path.as_ref(), [name] if !self
+                        .active_generic_params
+                        .iter()
+                        .any(|param| param.param_name == name.as_str(self.ast))
+                        && builtin_type_from_name(&mut self.typed.type_pool, name.as_str(self.ast)).is_some()))
             {
                 self.record_refusal(TypeRefusalKind::TypeMismatch, span, expected, None);
             }
@@ -543,9 +547,6 @@ impl<'input> SideTableTyper<'input> {
         }
         if let Some(ident) = argument.path.last() {
             let text = ident.as_str(self.ast);
-            if let Some(builtin) = builtin_type_from_name(&mut self.typed.type_pool, text) {
-                return Some(builtin);
-            }
             if let Some(active) = self
                 .active_generic_params
                 .iter()
@@ -585,6 +586,15 @@ impl<'input> SideTableTyper<'input> {
                     active.param_index,
                     0,
                 ));
+            }
+            let shadowed_by_user = argument.path.len() == 1
+                && self
+                    .lookup_data_symbol_by_name_in(text, span.source_id)
+                    .is_some();
+            if !shadowed_by_user
+                && let Some(builtin) = builtin_type_from_name(&mut self.typed.type_pool, text)
+            {
+                return Some(builtin);
             }
             if let Some(symbol) = self
                 .resolved

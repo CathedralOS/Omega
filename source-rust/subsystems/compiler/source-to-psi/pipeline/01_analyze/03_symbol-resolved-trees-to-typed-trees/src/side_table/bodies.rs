@@ -456,16 +456,21 @@ impl<'input> SideTableTyper<'input> {
             } => {
                 let idents = self.ast.expressions.identifier_path_members(*members);
                 let leaf = idents.last().map(|ident| ident.as_str(self.ast))?;
+                let resolved_sym = self
+                    .resolved
+                    .expression_symbol(self.dense_index, expr)
+                    .map(SymbolId::raw)
+                    .or_else(|| self.lookup_data_symbol_by_name_in(leaf, span.source_id));
+                let shadowed_by_user = resolved_sym.is_some_and(|sym| {
+                    self.find_alias(sym).is_some() || self.data_names.contains_key(sym)
+                });
                 if application.is_none()
+                    && !shadowed_by_user
                     && let Some(builtin) = builtin_type_from_name(&mut self.typed.type_pool, leaf)
                 {
                     return Some(builtin);
                 }
-                let sym_raw = self
-                    .resolved
-                    .expression_symbol(self.dense_index, expr)
-                    .map(SymbolId::raw)
-                    .or_else(|| self.lookup_data_symbol_by_name_in(leaf, span.source_id))?;
+                let sym_raw = resolved_sym?;
                 if let Some(app) = application
                     && !app.arguments.is_empty()
                 {

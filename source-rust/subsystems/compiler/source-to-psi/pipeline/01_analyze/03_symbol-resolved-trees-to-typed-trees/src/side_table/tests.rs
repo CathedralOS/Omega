@@ -4628,3 +4628,63 @@ fn conformance_bodies_bind_each_methods_own_parameters() {
             .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch)
     );
 }
+
+#[test]
+fn user_declared_unit_data_and_const_generic_shadow_builtin_unit_name() {
+    let data_source = "
+        data Unit {
+            offset: u64;
+            length: u64;
+        }
+        machine make_unit(offset: u64, length: u64) -> Unit {
+            Unit { offset: offset, length: length }
+        }
+        machine read_length(unit_record: Unit) -> u64 {
+            unit_record.length
+        }
+        machine main() -> u64 {
+            let entry: Unit = make_unit(4u64, 12u64);
+            read_length(entry)
+        }";
+    let typed_data = parse_resolve_and_type(data_source);
+    assert!(
+        typed_data.is_ok(),
+        "user-declared `data Unit` must not be shadowed by builtin Unit, got {:?}",
+        typed_data.typing_diagnostics()
+    );
+    let wrong_data =
+        parse_resolve_and_type(&data_source.replace("read_length(entry)", "read_length(0u64)"));
+    assert!(
+        wrong_data
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
+        "passing () where user `data Unit` is expected must refuse with TypeMismatch"
+    );
+
+    let const_source = "
+        machine leaf<const Unit: bool>() -> u64 {
+            match Unit { true -> 1u64, false -> 0u64 }
+        }
+        machine forward<const Unit: bool>() -> u64 {
+            leaf::<Unit>()
+        }
+        machine main() -> u64 {
+            forward::<true>()
+        }";
+    let typed_const = parse_resolve_and_type(const_source);
+    assert!(
+        typed_const.is_ok(),
+        "const generic `const Unit: bool` must not be shadowed by builtin Unit, got {:?}",
+        typed_const.typing_diagnostics()
+    );
+    let wrong_const =
+        parse_resolve_and_type(&const_source.replace("forward::<true>()", "forward::<u64>()"));
+    assert!(
+        wrong_const
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
+        "passing type u64 for `const Unit: bool` must refuse with TypeMismatch"
+    );
+}
