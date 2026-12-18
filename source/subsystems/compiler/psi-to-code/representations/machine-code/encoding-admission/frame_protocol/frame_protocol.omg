@@ -356,3 +356,86 @@ public machine validate_target_frame_protocol_encoding(
             }
     }
 }
+
+public const PROTOCOL_LOOKUP_MISSING: u64 = 0u64;
+public const PROTOCOL_LOOKUP_OK: u64 = 1u64;
+public const PROTOCOL_LOOKUP_AMBIGUOUS: u64 = 2u64;
+
+public data ProtocolLookupResult [copy] {
+    status: u64;
+    row_index: u64;
+}
+
+machine protocol_machines_sorted_loop(
+    machine_ids: @[u64],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= machine_ids.length
+    terminates by machine_ids.length - idx
+{
+    match idx < machine_ids.length {
+        false -> true,
+        true ->
+            match machine_ids[idx - 1u64] <= machine_ids[idx] {
+                false -> false,
+                true -> protocol_machines_sorted_loop(machine_ids, idx + 1u64)
+            }
+    }
+}
+
+public machine protocol_machines_sorted(
+    machine_ids: @[u64]
+) -> bool {
+    match machine_ids.length <= 1u64 {
+        true -> true,
+        false -> protocol_machines_sorted_loop(machine_ids, 1u64)
+    }
+}
+
+machine lower_bound_protocol_machine(
+    machine_ids: @[u64],
+    machine_id: u64,
+    lo: u64,
+    len: u64
+) -> u64
+    requires lo <= machine_ids.length
+    requires len <= machine_ids.length - lo
+    ensures result <= machine_ids.length
+    terminates by len
+{
+    match len == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = len / 2u64;
+            match half < len && half < machine_ids.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match machine_ids[mid] < machine_id {
+                        true -> lower_bound_protocol_machine(machine_ids, machine_id, mid + 1u64, len - half - 1u64),
+                        false -> lower_bound_protocol_machine(machine_ids, machine_id, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors zero-alloc sorted unique protocol lookup in frame_application/validate.rs
+// over a dense SoA `machine_ids` column (8 bytes/entry vs 160-byte FunctionProtocolRow).
+public machine lookup_unique_protocol_machine_sorted(
+    machine_ids: @[u64],
+    machine_id: u64
+) -> ProtocolLookupResult {
+    let pos: u64 = lower_bound_protocol_machine(machine_ids, machine_id, 0u64, machine_ids.length);
+    match pos < machine_ids.length && machine_ids[pos] == machine_id {
+        false -> ProtocolLookupResult { status: PROTOCOL_LOOKUP_MISSING, row_index: 0u64 },
+        true -> {
+            let next: u64 = pos + 1u64;
+            match next < machine_ids.length && machine_ids[next] == machine_id {
+                true -> ProtocolLookupResult { status: PROTOCOL_LOOKUP_AMBIGUOUS, row_index: 0u64 },
+                false -> ProtocolLookupResult { status: PROTOCOL_LOOKUP_OK, row_index: pos }
+            }
+        }
+    }
+}
