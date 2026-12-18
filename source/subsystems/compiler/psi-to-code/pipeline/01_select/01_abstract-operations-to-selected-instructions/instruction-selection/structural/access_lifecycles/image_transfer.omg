@@ -179,57 +179,146 @@ public machine validate_scalar_image_codec_placement(
     }
 }
 
-machine insert_sorted_u32_shift(
-    buf: @mutable [u32],
-    pos: u64,
-    val: u32
-) -> bool
-    requires pos < buf.length
-    terminates by pos
-    reaches none
-{
-    match pos == 0u64 {
-        true -> {
-            buf[0u64] = val;
-            true
-        },
-        false -> {
-            let prev: u32 = buf[pos - 1u64];
-            match prev > val {
-                true -> {
-                    buf[pos] = prev;
-                    insert_sorted_u32_shift(buf, pos - 1u64, val)
-                },
-                false -> {
-                    buf[pos] = val;
-                    true
-                }
-            }
-        }
-    }
+const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
+
+data CopyAtOffsetsResult [copy] {
+    ok: bool;
+    already_sorted: bool;
 }
 
-machine collect_sorted_at_offsets(
+machine copy_at_offsets(
     placements: @[LayoutPlacementSpec],
     offsets_out: @mutable [u32],
-    idx: u64
-) -> bool
+    idx: u64,
+    prev_val: u32,
+    already_sorted: bool
+) -> CopyAtOffsetsResult
     requires placements.length <= offsets_out.length
     requires idx <= placements.length
     terminates by placements.length - idx
     reaches none
 {
     match idx == placements.length {
-        true -> true,
+        true -> CopyAtOffsetsResult { ok: true, already_sorted: already_sorted },
         false -> {
             let p: LayoutPlacementSpec = placements[idx];
             match p.kind == PLACEMENT_AT && p.byte_offset <= |al|::U32_MAX_U64 {
-                false -> false,
+                false -> CopyAtOffsetsResult { ok: false, already_sorted: false },
                 true -> {
-                    _ = insert_sorted_u32_shift(offsets_out, idx, p.byte_offset as u32);
-                    collect_sorted_at_offsets(placements, offsets_out, idx + 1u64)
+                    let cur_val: u32 = p.byte_offset as u32;
+                    offsets_out[idx] = cur_val;
+                    let next_sorted: bool = already_sorted && (idx == 0u64 || prev_val <= cur_val);
+                    copy_at_offsets(placements, offsets_out, idx + 1u64, cur_val, next_sorted)
                 }
             }
+        }
+    }
+}
+
+machine sift_down_u32(
+    buf: @mutable [u32],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= buf.length
+    requires root < heap_len
+    terminates by fuel
+    reaches none
+{
+    match fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        true -> {
+            let doubled: u64 = root + root;
+            let left: u64 = doubled + 1u64;
+            match left < heap_len {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let largest: u64 = match right < heap_len {
+                        true ->
+                            match buf[right] > buf[left] {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match buf[largest] > buf[root] {
+                        true -> {
+                            let tmp: u32 = buf[root];
+                            buf[root] = buf[largest];
+                            buf[largest] = tmp;
+                            sift_down_u32(buf, largest, heap_len, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine heapify_u32(
+    buf: @mutable [u32],
+    count: u64,
+    remaining: u64
+)
+    requires count <= buf.length
+    requires remaining <= count
+    terminates by remaining
+    reaches none
+{
+    match remaining > 0u64 {
+        true -> {
+            let idx: u64 = remaining - 1u64;
+            sift_down_u32(buf, idx, count, 64u64);
+            heapify_u32(buf, count, idx)
+        },
+        false -> {}
+    }
+}
+
+machine extract_u32(
+    buf: @mutable [u32],
+    end: u64
+)
+    requires end <= buf.length
+    terminates by end
+    reaches none
+{
+    match end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let max_val: u32 = buf[0u64];
+            buf[0u64] = buf[last];
+            buf[last] = max_val;
+            sift_down_u32(buf, 0u64, last, 64u64);
+            extract_u32(buf, last)
+        },
+        false -> {}
+    }
+}
+
+machine collect_sorted_at_offsets(
+    placements: @[LayoutPlacementSpec],
+    offsets_out: @mutable [u32]
+) -> bool
+    requires placements.length <= offsets_out.length
+    reaches none
+{
+    let copied: CopyAtOffsetsResult = copy_at_offsets(placements, offsets_out, 0u64, 0u32, true);
+    match copied.ok {
+        false -> false,
+        true -> {
+            let n: u64 = placements.length;
+            match !copied.already_sorted && n > 1u64 {
+                true -> {
+                    heapify_u32(offsets_out, n, n / 2u64);
+                    extract_u32(offsets_out, n);
+                },
+                false -> {}
+            };
+            true
         }
     }
 }
@@ -304,7 +393,7 @@ public machine plan_aggregate_chunks(
     match placements.length <= sorted_offsets.length {
         false -> AggregateChunksResult { ok: false, count: 0u64 },
         true ->
-            match collect_sorted_at_offsets(placements, sorted_offsets, 0u64) {
+            match collect_sorted_at_offsets(placements, sorted_offsets) {
                 false -> AggregateChunksResult { ok: false, count: 0u64 },
                 true ->
                     match is_fixed_array {
