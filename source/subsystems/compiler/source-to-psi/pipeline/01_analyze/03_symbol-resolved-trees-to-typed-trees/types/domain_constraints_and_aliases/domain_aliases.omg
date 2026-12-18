@@ -373,46 +373,116 @@ machine indexed_member_key_less(
     }
 }
 
-machine shift_indexed_member_key_down(
-    idx: u64,
-    entry: IndexedMemberKey,
-    indexed_keys: @mutable [IndexedMemberKey]
-)
-    requires idx < indexed_keys.length
-    terminates by idx
+machine indexed_member_keys_is_sorted_loop(
+    indexed_keys: @[IndexedMemberKey],
+    key_count: u64,
+    idx: u64
+) -> bool
+    requires key_count <= indexed_keys.length && idx <= key_count
+    terminates by key_count - idx
 {
-    match idx == 0u64 {
-        true -> {
-            indexed_keys[0u64] = entry;
-        },
+    transition idx >= key_count {
+        true -> true,
         false ->
-            match indexed_member_key_less(entry, indexed_keys[idx - 1u64]) {
-                true -> {
-                    indexed_keys[idx] = indexed_keys[idx - 1u64];
-                    shift_indexed_member_key_down(idx - 1u64, entry, indexed_keys)
-                },
-                false -> {
-                    indexed_keys[idx] = entry;
-                }
+            match idx > 0u64 && indexed_member_key_less(indexed_keys[idx], indexed_keys[idx - 1u64]) {
+                true -> false,
+                false -> indexed_member_keys_is_sorted_loop(indexed_keys, key_count, idx + 1u64)
             }
     }
 }
 
+machine indexed_member_keys_sift_down(
+    indexed_keys: @mutable [IndexedMemberKey],
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= indexed_keys.length && root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match indexed_member_key_less(indexed_keys[root], indexed_keys[left]) {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match indexed_member_key_less(indexed_keys[best_left], indexed_keys[right]) {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
+                true -> {
+                    let tmp: IndexedMemberKey = indexed_keys[root];
+                    indexed_keys[root] = indexed_keys[best];
+                    indexed_keys[best] = tmp;
+                    indexed_member_keys_sift_down(indexed_keys, best, heap_len, steps_remaining - 1u64)
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine indexed_member_keys_heapify_loop(
+    indexed_keys: @mutable [IndexedMemberKey],
+    idx: u64,
+    key_count: u64
+)
+    requires key_count <= indexed_keys.length && idx <= key_count
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            indexed_member_keys_sift_down(indexed_keys, parent, key_count, 64u64);
+            indexed_member_keys_heapify_loop(indexed_keys, parent, key_count)
+        },
+        false -> {}
+    }
+}
+
+machine indexed_member_keys_extract_loop(
+    indexed_keys: @mutable [IndexedMemberKey],
+    end: u64
+)
+    requires end <= indexed_keys.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: IndexedMemberKey = indexed_keys[0u64];
+            indexed_keys[0u64] = indexed_keys[last];
+            indexed_keys[last] = tmp;
+            indexed_member_keys_sift_down(indexed_keys, 0u64, last, 64u64);
+            indexed_member_keys_extract_loop(indexed_keys, last)
+        },
+        false -> {}
+    }
+}
+
 machine sort_indexed_member_keys(
-    i: u64,
+    _i: u64,
     key_count: u64,
     indexed_keys: @mutable [IndexedMemberKey]
 )
-    requires i <= key_count && key_count <= indexed_keys.length
-    terminates by key_count - i
+    requires _i <= key_count && key_count <= indexed_keys.length
 {
-    match i >= key_count {
-        true -> {},
-        false -> {
-            let entry: IndexedMemberKey = indexed_keys[i];
-            shift_indexed_member_key_down(i, entry, indexed_keys);
-            sort_indexed_member_keys(i + 1u64, key_count, indexed_keys)
-        }
+    match key_count > 1u64 && !indexed_member_keys_is_sorted_loop(indexed_keys, key_count, 1u64) {
+        true -> {
+            indexed_member_keys_heapify_loop(indexed_keys, key_count / 2u64, key_count);
+            indexed_member_keys_extract_loop(indexed_keys, key_count);
+        },
+        false -> {}
     }
 }
 
