@@ -24,11 +24,12 @@ public const IMPLICATION: u8 = 8;
 public const DISJUNCTION: u8 = 10;
 
 // Left and right are the term starts in a binary relation. The right
-// term ends at Statement.end. The scalar carrier is present only for
-// two integer terms with the same sign class and width.
+// term ends at Statement.end. Only equal integer types have a packed
+// order carrier. Boolean equality has no integer order carrier.
 public data Operands [copy] {
     left: u64;
     right: u64;
+    boolean: bool;
     carrier: u32;
     address: bool;
 }
@@ -262,7 +263,10 @@ machine decode_scalar_term_row(
                         false -> record_integer(result, |places|::decode_scalar_type_wire(reader, bytes))
                     }
                 },
-                row_tag == 2u8 -> |wire|::read_bool(reader, bytes).status,
+                row_tag == 2u8 -> {
+                    result.tag = |places|::SCALAR_BOOLEAN;
+                    |wire|::read_bool(reader, bytes).status
+                },
                 row_tag == 3u8 -> {
                     let integer_type: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
                     transition record_integer(result, integer_type) == |codec|::CODEC_OK {
@@ -327,7 +331,10 @@ machine decode_scalar_term_row(
                         }
                     }
                 },
-                row_tag == 34u8 || row_tag == 42u8 -> decode_canonical_structural_field_stream(reader, bytes),
+                row_tag == 34u8 || row_tag == 42u8 -> {
+                    result.tag = |places|::SCALAR_BOOLEAN;
+                    decode_canonical_structural_field_stream(reader, bytes)
+                },
                 row_tag == 35u8 || row_tag == 36u8 || row_tag == 43u8 -> {
                     let field_status: u8 = decode_canonical_structural_field_stream(reader, bytes);
                     match field_status != |codec|::CODEC_OK {
@@ -914,6 +921,7 @@ public machine decode_proposition_row(
                         false -> {
                             operands.right = reader.offset;
                             let end_status: u8 = read_scalar_term(reader, bytes, @mutable right);
+                            operands.boolean = left.tag == |places|::SCALAR_BOOLEAN && right.tag == left.tag;
                             match left.tag == |places|::SCALAR_INTEGER && right.tag == left.tag && right.sub_tag == left.sub_tag && right.width_bits == left.width_bits {
                                 true -> {
                                     operands.carrier = ((left.sub_tag as u32) << 16) | (left.width_bits as u32);

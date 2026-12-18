@@ -3406,13 +3406,12 @@ machine normal_clauses(
         };
         transition {
             row.rows == 1 && (row.tag == |proposition|::FALSEHOOD || row.tag == |proposition|::TRUTH) -> no_return,
-            result.id == 0 || !bound.range.valid || prop.relation == 0 || prop.width != result.scalar_type.width || prop.signed != result.scalar_type.signed ->
-                false,
+            result.id == 0 || !bound.range.valid || prop.relation == 0 || !same_type(prop.ty, result.scalar_type) -> false,
             !upper && |conditions|::value_id(prop.right) != result.id -> false,
             _ ->
                 match other {
                     |conditions|::Term::Constant { bits } -> {
-                        bound.range = |ranges|::constrain(bound.range, prop.relation, upper, integer_literal(bits, prop.signed));
+                        bound.range = |ranges|::constrain(bound.range, prop.relation, upper, integer_literal(bits, prop.ty.signed));
                         bound.range.valid && bound.range.lo <= bound.range.hi
                     },
                     |conditions|::Term::Value { id } -> {
@@ -3577,10 +3576,7 @@ machine requirements(
             _ -> {
                 let start: u64 = pos.offset;
                 let c: |conditions|::Comparison = |conditions|::read(bytes, locals, formals, pos);
-                let ty: ScalarType = match c.signed {
-                    true -> signed_type(c.width),
-                    false -> unsigned_type(c.width)
-                };
+                let ty: ScalarType = c.ty;
                 let left: u64 = |conditions|::value_id(c.left);
                 let right: u64 = |conditions|::value_id(c.right);
                 transition {
@@ -6285,14 +6281,11 @@ machine narrow(
                 true -> fact.right,
                 false -> fact.left
             };
-            let next: |ranges|::ScalarInterval = match fact.width == range.ty.width && fact.signed == range.ty.signed && (upper || |conditions|::same(
-                    fact.right,
-                    subject
-                )) {
+            let next: |ranges|::ScalarInterval = match same_type(fact.ty, range.ty) && (upper || |conditions|::same(fact.right, subject)) {
                 false -> range,
                 true ->
                     match other {
-                        |conditions|::Term::Constant { bits } -> |ranges|::constrain(range, fact.relation, upper, integer_literal(bits, fact.signed)),
+                        |conditions|::Term::Constant { bits } -> |ranges|::constrain(range, fact.relation, upper, integer_literal(bits, fact.ty.signed)),
                         _ -> range
                     }
             };
@@ -6469,10 +6462,7 @@ machine satisfies_range(
     prior: @[ScalarOperation],
     goal: |conditions|::Comparison
 ) -> bool {
-    let ty: ScalarType = match goal.signed {
-        true -> signed_type(goal.width),
-        false -> unsigned_type(goal.width)
-    };
+    let ty: ScalarType = goal.ty;
     let left: |ranges|::ScalarInterval = term_range(goal.left, ty, table, caller, arguments, params, prior);
     let right: |ranges|::ScalarInterval = term_range(goal.right, ty, table, caller, arguments, params, prior);
     let same: bool = |conditions|::same(goal.left, goal.right);
@@ -6542,7 +6532,7 @@ machine proves_call(
                     _ -> {
                         let value: u64 = args[index];
                         let source: u64 = producer(prior, prior.length, value);
-                        transition source < prior.length && prior[source].kind == INTEGER_CONSTANT {
+                        transition source < prior.length && (prior[source].kind == INTEGER_CONSTANT || prior[source].kind == BOOLEAN_CONSTANT) {
                             true -> |conditions|::Term::Constant { bits: prior[source].constant },
                             false -> |conditions|::Term::Value { id: value }
                         }

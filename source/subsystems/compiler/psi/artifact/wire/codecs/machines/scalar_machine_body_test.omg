@@ -4258,7 +4258,7 @@ public machine test_field_terms_follow_the_parameter_declaration()
     };
     locals.members[2] = |homes|::Member { id: 1, width: 1, next: 3, .. };
     let goal: |conditions|::Comparison = read(@wire[..], @locals);
-    require_true(goal.relation == 6 && goal.width == 64 && !goal.signed);
+    require_true(goal.relation == 6 && |body|::same_type(goal.ty, |body|::unsigned_type(64)));
     require_true(|conditions|::same(goal.left, |conditions|::Term::Constant { bits: 40 }));
     require_true(|conditions|::same(goal.right, |conditions|::Term::Field { place: 1, slot: 0 }));
     require_true(!|conditions|::same(goal.right, |conditions|::Term::Value { id: 1 }));
@@ -4347,4 +4347,226 @@ public machine test_field_sources_follow_nested_inputs_at_copy_time()
     require_true(|conditions|::same(forwarded, |conditions|::Term::Field { place: 1, slot: 1 }));
     ops[1].kind = |body|::UNIT_CALL;
     require_true(|sources|::source(@table, @caller, @args[..], @ops[..3], 4, 0, 0) in |conditions|::Term::Invalid);
+}
+
+// Rust Psi from projection_call_premise. Boolean equality is canonical
+// with the value before a literal, but a literal before a field.
+public machine test_boolean_contracts_keep_the_declared_carrier()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable wire: [u8; 25] = [
+        1,
+        0,
+        0,
+        0,
+        4,
+        1,
+        0,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        2,
+        1
+    ];
+    mutable locals: |homes|::Locals;
+    let goal: |conditions|::Comparison = read(@wire[..], @locals);
+    require_true(goal.relation == 4 && |body|::is_boolean(goal.ty) && |conditions|::value_id(goal.left) == 1);
+    require_true(|conditions|::same(goal.right, |conditions|::Term::Constant { bits: 1 }));
+    mutable facts: |conditions|::Conditions;
+    facts.count = 1;
+    facts.rows[0] = goal;
+    require_true(|conditions|::proved(@facts, goal));
+    facts.rows[0].ty = |body|::unsigned_type(1);
+    require_true(!|conditions|::proved(@facts, goal));
+    facts.rows[0] = goal;
+    wire[24] = 0;
+    require_true(!|conditions|::proved(@facts, read(@wire[..], @locals)));
+    wire[24] = 2;
+    require_true(read(@wire[..], @locals).relation == 0);
+    wire[24] = 1;
+    wire[4] = 5;
+    require_true(read(@wire[..], @locals).relation == 0);
+    wire[4] = 4;
+    wire[10] = 0;
+    require_true(read(@wire[..], @locals).relation == 0);
+
+    let field: [u8; 37] = [
+        1,
+        0,
+        0,
+        0,
+        4,
+        1,
+        0,
+        0,
+        0,
+        2,
+        1,
+        1,
+        0,
+        0,
+        0,
+        34,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ];
+    locals.count = 1;
+    locals.parameter_fields = 1;
+    locals.slots[0] = |homes|::Place { count: 1, .. };
+    locals.member_count = 1;
+    locals.members[0] = |homes|::Member { id: 1, width: 1, next: 1, .. };
+    locals.scalars[0] = |body|::scalar_type_to_wire(|body|::boolean_type());
+    let premise: |conditions|::Comparison = read(@field[..], @locals);
+    require_true(premise.relation == 4 && |body|::is_boolean(premise.ty));
+    require_true(|conditions|::same(premise.right, |conditions|::Term::Field { place: 1, slot: 0 }));
+    locals.scalars[0] = |body|::scalar_type_to_wire(|body|::unsigned_type(1));
+    require_true(read(@field[..], @locals).relation == 0);
+
+    machine read(
+        bytes: @[u8],
+        locals: @|homes|::Locals
+    ) -> |conditions|::Comparison {
+        mutable pos: |cursor|::Cursor;
+        |conditions|::read(bytes, locals, 1, @mutable pos)
+    }
+}
+
+// Both jumps supply a value at the join. Only the first is 17. A proved
+// condition on the predecessor decides which arm can reach the return.
+public machine test_match_argument_needs_a_proved_boolean_to_exclude_an_arm()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    let word: |body|::ScalarType = |body|::signed_type(64);
+    let flag: |body|::ScalarType = |body|::boolean_type();
+    mutable ops: [|body|::ScalarOperation; 3];
+    ops[0] = |body|::ScalarOperation {
+        id: 1,
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 17,
+        result: |body|::ScalarValue { id: 2, scalar_type: word },
+        result_interval: |ranges|::ScalarInterval { valid: true, ty: word, lo: 17, hi: 17, .. },
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        id: 2,
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 5,
+        result: |body|::ScalarValue { id: 3, scalar_type: word },
+        result_interval: |ranges|::ScalarInterval { valid: true, ty: word, lo: 5, hi: 5, .. },
+        ..
+    };
+    ops[2] = |body|::ScalarOperation {
+        id: 3,
+        kind: |body|::SCALAR_CALL,
+        result: |body|::ScalarValue { id: 4, scalar_type: flag },
+        result_interval: |ranges|::full_range(flag),
+        ..
+    };
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 4;
+    table.param_count = 1;
+    table.params[0] = |body|::ScalarValue { id: 5, scalar_type: word };
+    table.rows[0] = |body|::ScalarBlock {
+        id: 7,
+        op_count: 3,
+        exit: |body|::ScalarExit::Conditional {
+            condition: 4,
+            when_true: |body|::ScalarSuccessor { edge: 1, target: 10, .. },
+            when_false: |body|::ScalarSuccessor { edge: 2, target: 20, .. }
+        },
+        ..
+    };
+    let yes: |body|::ScalarSuccessor = |body|::ScalarSuccessor { edge: 3, target: 30, argument_start: 0, argument_count: 1 };
+    let no: |body|::ScalarSuccessor = |body|::ScalarSuccessor { edge: 4, target: 30, argument_start: 1, argument_count: 1 };
+    table.rows[1] = |body|::ScalarBlock {
+        id: 10,
+        first_op: 3,
+        exit: |body|::ScalarExit::Jump { successor: yes },
+        ..
+    };
+    table.rows[2] = |body|::ScalarBlock {
+        id: 20,
+        first_op: 3,
+        exit: |body|::ScalarExit::Jump { successor: no },
+        ..
+    };
+    table.rows[3] = |body|::ScalarBlock {
+        id: 30,
+        first_op: 3,
+        param_count: 1,
+        exit: |body|::ScalarExit::Return { edge: 5, value: 5 },
+        ..
+    };
+    mutable row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        entry_block: 7,
+        block_count: 4,
+        operation_count: 3,
+        result: |body|::ScalarValue { id: 1, scalar_type: word },
+        result_bound: |body|::ResultBound { present: true, count: 1, range: ops[0].result_interval, .. },
+        ..
+    };
+    require_true(!proves(@row, @table, @ops[..]));
+    ops[2].result_interval.lo = 1;
+    require_true(proves(@row, @table, @ops[..]));
+    ops[2].result_interval.ty = |body|::unsigned_type(1);
+    require_true(!proves(@row, @table, @ops[..]));
+    ops[2].result_interval.ty = flag;
+    ops[2].result_interval.lo = 0;
+    ops[2].result_interval.hi = 0;
+    require_true(!proves(@row, @table, @ops[..]));
+    row.result_bound.range = ops[1].result_interval;
+    require_true(proves(@row, @table, @ops[..]));
+
+    // Both conditional edges can also name the join directly.
+    table.rows[0].exit = |body|::ScalarExit::Conditional { condition: 4, when_true: yes, when_false: no };
+    table.rows[1] = table.rows[3];
+    row.block_count = 2;
+    require_true(proves(@row, @table, @ops[..]));
+    ops[2].result_interval.hi = 1;
+    require_true(!proves(@row, @table, @ops[..]));
+
+    machine proves(
+        row: @|body|::ScalarBodyResult,
+        table: @|body|::ScalarBlocks,
+        ops: @[|body|::ScalarOperation]
+    ) -> bool {
+        mutable params: [|body|::ScalarValue; 0];
+        let args: [u64; 2] = [2, 3];
+        |body|::proves_normal_bound("", row, table, @params[..], ops, @args[..])
+    }
 }

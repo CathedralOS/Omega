@@ -109,3 +109,24 @@ public machine test_divisibility_survives_exact_arithmetic_and_joins()
         }
     }
 }
+
+public machine test_boolean_intervals_preserve_truth_and_carrier()
+    satisfies ScalarIntervalTests::run
+    crashes? Trap
+{
+    let flag: |scalar|::ScalarType = |scalar|::boolean_type();
+    check(|scalar|::BOOLEAN_NOT, flag, 0, 0, 0, 0, 1, 1);
+    check(|scalar|::BOOLEAN_NOT, flag, 1, 1, 0, 0, 0, 0);
+    check(|scalar|::BOOLEAN_NOT, flag, 0, 1, 0, 0, 0, 1);
+    check(|scalar|::BOOLEAN_EQUAL, flag, 1, 1, 0, 0, 0, 0);
+    check(|scalar|::BOOLEAN_EQUAL, flag, 0, 0, 0, 0, 1, 1);
+    check(|scalar|::BOOLEAN_EQUAL, flag, 1, 1, 0, 1, 0, 1);
+    let full: |ranges|::ScalarInterval = |ranges|::full_range(flag);
+    let integer: |ranges|::ScalarInterval = |ranges|::full_range(|scalar|::unsigned_type(1));
+    transition full.valid && full.lo == 0 && full.hi == 1 && !|ranges|::hull(full, integer).valid {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
