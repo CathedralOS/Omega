@@ -1566,42 +1566,39 @@ machine mp_carrier_id_sorted(
 machine mp_carrier_sift_down(
     rows: @mutable [MpCarrierRow],
     heap_count: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     reaches none
     requires heap_count <= rows.length
     requires root_index < heap_count
-    terminates by steps_remaining
+    terminates by heap_count - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
-        false -> {},
+    let tail_count: u64 = heap_count - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < rows.length {
-                false -> {},
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
-                        true ->
-                            match rows[left_child].type_identity < rows[right_child].type_identity {
-                                true -> right_child,
-                                false -> left_child
-                            },
+                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    match rows[left_child].type_identity < rows[right_child].type_identity {
+                        true -> right_child,
                         false -> left_child
-                    };
-                    match rows[root_index].type_identity < rows[best_child].type_identity {
-                        true -> {
-                            let saved: MpCarrierRow = rows[root_index];
-                            rows[root_index] = rows[best_child];
-                            rows[best_child] = saved;
-                            mp_carrier_sift_down(rows, heap_count, best_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
-                }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_count - best_child < heap_count - root_index && rows[root_index].type_identity < rows[best_child].type_identity {
+                true -> {
+                    let saved: MpCarrierRow = rows[root_index];
+                    rows[root_index] = rows[best_child];
+                    rows[best_child] = saved;
+                    mp_carrier_sift_down(rows, heap_count, best_child)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -1619,7 +1616,7 @@ machine mp_carrier_heapify(
         true -> {},
         false -> {
             let root_index: u64 = next_cursor - 1u64;
-            mp_carrier_sift_down(rows, row_count, root_index, 64u64);
+            mp_carrier_sift_down(rows, row_count, root_index);
             mp_carrier_heapify(rows, row_count, root_index)
         }
     }
@@ -1640,7 +1637,7 @@ machine mp_carrier_extract(
             let saved: MpCarrierRow = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = saved;
-            mp_carrier_sift_down(rows, last_index, 0u64, 64u64);
+            mp_carrier_sift_down(rows, last_index, 0u64);
             mp_carrier_extract(rows, last_index)
         }
     }
@@ -1830,42 +1827,39 @@ machine mp_theorems_sorted(
 machine mp_theorem_sift_down(
     rows: @mutable [MpIndexedTheoremRow],
     heap_count: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     reaches none
     requires heap_count <= rows.length
     requires root_index < heap_count
-    terminates by steps_remaining
+    terminates by heap_count - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
-        false -> {},
+    let tail_count: u64 = heap_count - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < rows.length {
-                false -> {},
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
-                        true ->
-                            match mp_theorem_key_cmp(rows[left_child], rows[right_child]) < 0i8 {
-                                true -> right_child,
-                                false -> left_child
-                            },
+                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    match mp_theorem_key_cmp(rows[left_child], rows[right_child]) < 0i8 {
+                        true -> right_child,
                         false -> left_child
-                    };
-                    match mp_theorem_key_cmp(rows[root_index], rows[best_child]) < 0i8 {
-                        true -> {
-                            let saved: MpIndexedTheoremRow = rows[root_index];
-                            rows[root_index] = rows[best_child];
-                            rows[best_child] = saved;
-                            mp_theorem_sift_down(rows, heap_count, best_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
-                }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_count - best_child < heap_count - root_index && mp_theorem_key_cmp(rows[root_index], rows[best_child]) < 0i8 {
+                true -> {
+                    let saved: MpIndexedTheoremRow = rows[root_index];
+                    rows[root_index] = rows[best_child];
+                    rows[best_child] = saved;
+                    mp_theorem_sift_down(rows, heap_count, best_child)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -1883,7 +1877,7 @@ machine mp_theorem_heapify(
         true -> {},
         false -> {
             let root_index: u64 = next_cursor - 1u64;
-            mp_theorem_sift_down(rows, row_count, root_index, 64u64);
+            mp_theorem_sift_down(rows, row_count, root_index);
             mp_theorem_heapify(rows, row_count, root_index)
         }
     }
@@ -1904,7 +1898,7 @@ machine mp_theorem_extract(
             let saved: MpIndexedTheoremRow = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = saved;
-            mp_theorem_sift_down(rows, last_index, 0u64, 64u64);
+            mp_theorem_sift_down(rows, last_index, 0u64);
             mp_theorem_extract(rows, last_index)
         }
     }

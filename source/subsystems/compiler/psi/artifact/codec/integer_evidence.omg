@@ -2240,45 +2240,47 @@ machine sift_down_prop_order(
     order: @mutable [u64],
     n: u64,
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires n <= starts.length && n <= lens.length && n <= order.length
     requires heap_len <= n && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
-        false -> {},
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len {
-                false -> {},
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let left_slot: u64 = order[left_child];
+            let largest_child: u64 = match rem_after_left > 1u64 {
+                false -> left_child,
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let left_slot: u64 = order[left_child];
-                    let largest_child: u64 = match right_child < heap_len {
-                        false -> left_child,
-                        true -> {
-                            let right_slot: u64 = order[right_child];
-                            match left_slot < n && right_slot < n && compare_prop_slots(pool, starts, lens, left_slot, right_slot) < 0i8 {
-                                true -> right_child,
-                                false -> left_child
-                            }
-                        }
-                    };
-                    let root_slot: u64 = order[root_index];
-                    let child_slot: u64 = order[largest_child];
-                    match root_slot < n && child_slot < n && compare_prop_slots(pool, starts, lens, root_slot, child_slot) < 0i8 {
-                        false -> {},
-                        true -> {
-                            order[root_index] = child_slot;
-                            order[largest_child] = root_slot;
-                            sift_down_prop_order(pool, starts, lens, order, n, heap_len, largest_child, steps_remaining - 1u64)
-                        }
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_slot: u64 = order[right_child];
+                    match left_slot < n && right_slot < n && compare_prop_slots(pool, starts, lens, left_slot, right_slot) < 0i8 {
+                        true -> right_child,
+                        false -> left_child
                     }
                 }
+            };
+            let root_slot: u64 = order[root_index];
+            let child_slot: u64 = order[largest_child];
+            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && root_slot < n && child_slot < n && compare_prop_slots(
+                    pool,
+                    starts,
+                    lens,
+                    root_slot,
+                    child_slot
+                ) < 0i8 {
+                true -> {
+                    order[root_index] = child_slot;
+                    order[largest_child] = root_slot;
+                    sift_down_prop_order(pool, starts, lens, order, n, heap_len, largest_child)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -2297,7 +2299,7 @@ machine build_prop_heap(
         false -> {},
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_prop_order(pool, starts, lens, order, n, n, node_index, n);
+            sift_down_prop_order(pool, starts, lens, order, n, n, node_index);
             build_prop_heap(pool, starts, lens, order, n, node_index)
         }
     }
@@ -2321,7 +2323,7 @@ machine extract_prop_heap(
             let top_slot: u64 = order[0u64];
             order[0u64] = order[last_index];
             order[last_index] = top_slot;
-            sift_down_prop_order(pool, starts, lens, order, n, last_index, 0u64, last_index);
+            sift_down_prop_order(pool, starts, lens, order, n, last_index, 0u64);
             extract_prop_heap(pool, starts, lens, order, n, last_index)
         }
     }
@@ -2481,15 +2483,7 @@ public machine write_contract_requires_list(
             mutable starts: [u64; 32];
             mutable lens: [u64; 32];
             mutable order: [u64; 32];
-            write_contract_requires_list_with_scratch(
-                out,
-                offset,
-                props,
-                @mutable pool[..],
-                @mutable starts[..],
-                @mutable lens[..],
-                @mutable order[..]
-            )
+            write_contract_requires_list_with_scratch(out, offset, props, @mutable pool[..], @mutable starts[..], @mutable lens[..], @mutable order[..])
         }
     }
 }
