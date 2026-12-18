@@ -561,3 +561,236 @@ public machine test_held_join_all_subsets()
         }
     }
 }
+
+public machine test_lock_order_transfer_unbounded_slices()
+    satisfies LockOrderTransferTests::run
+    crashes? Trap
+{
+    // 1. structural_type_is_purely_owned_into over 72 types (> 32 MAX_TYPES and > 64 bitset bits):
+    // Type 1: OwnedLeaf; Types 2..71: Record chain i -> i-1; Type 72: FixedArray of Type 71.
+    mutable types: [|lot|::OwnedType; 72] = zero_value::<[|lot|::OwnedType; 72]>();
+    mutable fields: [|lot|::OwnedField; 70] = zero_value::<[|lot|::OwnedField; 70]>();
+    init_owned_chain(@mutable types[..], @mutable fields[..], 0u64);
+
+    // Legacy 32-type bitmask rejects id 72 at index 71.
+    require_true(!|lot|::structural_type_is_purely_owned(@types[..], @fields[..], 72u64));
+
+    mutable seen: [bool; 72] = zero_value::<[bool; 72]>();
+    mutable work: [u64; 72] = zero_value::<[u64; 72]>();
+    let owned_ok: |lot|::PurelyOwnedResult = |lot|::structural_type_is_purely_owned_into(@types[..], @fields[..], 72u64, @mutable seen[..], @mutable work[..]);
+    require_true(owned_ok.ok && owned_ok.purely_owned);
+
+    // Flip Type 1 to BorrowOrOpaque and reuse dirty buffers -> ok && !purely_owned.
+    types[0u64].shape = |lot|::SHAPE_BORROW_OR_OPAQUE;
+    let owned_no: |lot|::PurelyOwnedResult = |lot|::structural_type_is_purely_owned_into(@types[..], @fields[..], 72u64, @mutable seen[..], @mutable work[..]);
+    require_true(owned_no.ok && !owned_no.purely_owned);
+
+    // Undersized seen slice (32 < 72) fails closed (!ok).
+    mutable tiny_seen: [bool; 32] = zero_value::<[bool; 32]>();
+    let owned_oom: |lot|::PurelyOwnedResult = |lot|::structural_type_is_purely_owned_into(
+        @types[..],
+        @fields[..],
+        72u64,
+        @mutable tiny_seen[..],
+        @mutable work[..]
+    );
+    require_true(!owned_oom.ok && !owned_oom.purely_owned);
+
+    // 2. compute_must_execute_without_crash_into & compute_rpo_reachable_blocks_into over 32 blocks (> 16 MAX_BLOCKS):
+    // 0 -> 1 -> ... -> 19 -> {20, 21} -> 22 -> 23 -> ... -> 31 (bypass_exit=true)
+    mutable blocks: [|lot|::BlockSpec; 32] = zero_value::<[|lot|::BlockSpec; 32]>();
+    mutable succs: [u64; 32] = zero_value::<[u64; 32]>();
+    init_32_blocks(@mutable blocks[..], @mutable succs[..], 0u64);
+
+    mutable must: [bool; 32] = zero_value::<[bool; 32]>();
+    mutable color: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable stack: [|lot|::DfsFrame; 32] = zero_value::<[|lot|::DfsFrame; 32]>();
+    mutable out_rpo: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable visited: [bool; 32] = zero_value::<[bool; 32]>();
+
+    // Legacy 16-block wrappers reject 32-block CFG.
+    require_true(|lot|::compute_must_execute_without_crash(@blocks[..], @succs[..], 0u64, false, @mutable must[..]) == 0u64);
+    require_true(|lot|::compute_rpo_reachable_blocks(@blocks[..], @succs[..], 0u64, @mutable out_rpo[..]) == 0u64);
+
+    // Unbounded must-execute: 30 of 32 blocks (all except diamond arms 20 and 21).
+    let m_res: |lot|::MustExecuteResult = |lot|::compute_must_execute_without_crash_into(
+        @blocks[..],
+        @succs[..],
+        0u64,
+        false,
+        @mutable must[..],
+        @mutable color[..],
+        @mutable stack[..]
+    );
+    require_true(m_res.ok && m_res.count == 30u64);
+    require_true(must[0u64] && must[19u64] && !must[20u64] && !must[21u64] && must[22u64] && must[31u64]);
+
+    // Unbounded RPO: all 32 blocks reachable, entry 0 first, exit 31 last, 19 before {20, 21} before 22.
+    let r_res: |lot|::RpoResult = |lot|::compute_rpo_reachable_blocks_into(
+        @blocks[..],
+        @succs[..],
+        0u64,
+        @mutable out_rpo[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    );
+    require_true(r_res.ok && r_res.count == 32u64);
+    require_true(out_rpo[0u64] == 0u64 && out_rpo[19u64] == 19u64 && out_rpo[22u64] == 22u64 && out_rpo[31u64] == 31u64);
+    require_true((out_rpo[20u64] == 20u64 && out_rpo[21u64] == 21u64) || (out_rpo[20u64] == 21u64 && out_rpo[21u64] == 20u64));
+
+    // Fail-closed checks on undersized color/visited scratch (16 < 32).
+    mutable tiny_color: [u8; 16] = zero_value::<[u8; 16]>();
+    let m_oom: |lot|::MustExecuteResult = |lot|::compute_must_execute_without_crash_into(
+        @blocks[..],
+        @succs[..],
+        0u64,
+        false,
+        @mutable must[..],
+        @mutable tiny_color[..],
+        @mutable stack[..]
+    );
+    require_true(!m_oom.ok && m_oom.count == 0u64);
+
+    mutable tiny_vis: [bool; 16] = zero_value::<[bool; 16]>();
+    let r_oom: |lot|::RpoResult = |lot|::compute_rpo_reachable_blocks_into(
+        @blocks[..],
+        @succs[..],
+        0u64,
+        @mutable out_rpo[..],
+        @mutable tiny_vis[..],
+        @mutable stack[..]
+    );
+    require_true(!r_oom.ok && r_oom.count == 0u64);
+
+    machine init_owned_chain(
+        types: @mutable [|lot|::OwnedType],
+        fields: @mutable [|lot|::OwnedField],
+        idx: u64
+    )
+        requires types.length == 72u64 && fields.length == 70u64 && idx <= 72u64
+        terminates by 72u64 - idx
+    {
+        transition idx < 72u64 {
+            true -> {
+                match idx == 0u64 {
+                    true -> {
+                        types[0u64] = |lot|::OwnedType {
+                            id: 1u64,
+                            shape: |lot|::SHAPE_OWNED_LEAF,
+                            has_erased_lifetimes: false,
+                            element_type: 0u64,
+                            fields_start: 0u64,
+                            fields_len: 0u64
+                        };
+                    },
+                    false ->
+                        match idx < 71u64 {
+                            true -> {
+                                let fidx: u64 = idx - 1u64;
+                                fields[fidx] = |lot|::OwnedField {
+                                    kind: |lot|::FIELD_STRUCTURAL,
+                                    target_type: idx,
+                                    is_erased: false
+                                };
+                                types[idx] = |lot|::OwnedType {
+                                    id: idx + 1u64,
+                                    shape: |lot|::SHAPE_RECORD,
+                                    has_erased_lifetimes: false,
+                                    element_type: 0u64,
+                                    fields_start: fidx,
+                                    fields_len: 1u64
+                                };
+                            },
+                            false -> {
+                                types[71u64] = |lot|::OwnedType {
+                                    id: 72u64,
+                                    shape: |lot|::SHAPE_FIXED_ARRAY,
+                                    has_erased_lifetimes: false,
+                                    element_type: 71u64,
+                                    fields_start: 0u64,
+                                    fields_len: 0u64
+                                };
+                            }
+                        }
+                };
+                init_owned_chain(types, fields, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_32_blocks(
+        blocks: @mutable [|lot|::BlockSpec],
+        succs: @mutable [u64],
+        idx: u64
+    )
+        requires
+        blocks.length == 32u64 && succs.length == 32u64 && idx <= 32u64
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            true -> {
+                match idx < 19u64 {
+                    true -> {
+                        succs[idx] = idx + 1u64;
+                        blocks[idx] = |lot|::BlockSpec {
+                            reachable: true,
+                            bypass_exit: false,
+                            succ_start: idx,
+                            succ_len: 1u64
+                        };
+                    },
+                    false ->
+                        match idx == 19u64 {
+                            true -> {
+                                succs[19u64] = 20u64;
+                                succs[20u64] = 21u64;
+                                blocks[19u64] = |lot|::BlockSpec {
+                                    reachable: true,
+                                    bypass_exit: false,
+                                    succ_start: 19u64,
+                                    succ_len: 2u64
+                                };
+                            },
+                            false ->
+                                match idx == 20u64 || idx == 21u64 {
+                                    true -> {
+                                        let slot: u64 = idx + 1u64;
+                                        succs[slot] = 22u64;
+                                        blocks[idx] = |lot|::BlockSpec {
+                                            reachable: true,
+                                            bypass_exit: false,
+                                            succ_start: slot,
+                                            succ_len: 1u64
+                                        };
+                                    },
+                                    false ->
+                                        match idx < 31u64 {
+                                            true -> {
+                                                let slot: u64 = idx + 1u64;
+                                                succs[slot] = idx + 1u64;
+                                                blocks[idx] = |lot|::BlockSpec {
+                                                    reachable: true,
+                                                    bypass_exit: false,
+                                                    succ_start: slot,
+                                                    succ_len: 1u64
+                                                };
+                                            },
+                                            false -> {
+                                                blocks[31u64] = |lot|::BlockSpec {
+                                                    reachable: true,
+                                                    bypass_exit: true,
+                                                    succ_start: 0u64,
+                                                    succ_len: 0u64
+                                                };
+                                            }
+                                        }
+                                }
+                        }
+                };
+                init_32_blocks(blocks, succs, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
