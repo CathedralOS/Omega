@@ -448,83 +448,88 @@ public machine encode_boundary_occurrence_identity(
 }
 
 // First-wins flat sorted provider seal table mirroring `component_description.rs`.
-machine copy_seals_check_strict_loop(
+public data SealedTableBuildResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine copy_seals_check_strict_slice_loop(
     src: @[SealedProviderEntry],
     n: u64,
     i: u64,
     prev_hash: u64,
     strict: bool,
-    table: @mutable SealedProviderTable
+    dst: @mutable [SealedProviderEntry]
 ) -> bool
-    requires n <= MAX_SEALED_REQS && n == src.length && i <= n
+    requires n <= dst.length && n == src.length && i <= n
     terminates by n - i
 {
     transition i < n {
         true -> {
             let cur: SealedProviderEntry = src[i];
-            table.entries[i] = cur;
+            dst[i] = cur;
             let next_strict: bool = strict && (i == 0u64 || prev_hash < cur.req_hash);
-            copy_seals_check_strict_loop(src, n, i + 1u64, cur.req_hash, next_strict, table)
+            copy_seals_check_strict_slice_loop(src, n, i + 1u64, cur.req_hash, next_strict, dst)
         },
         _ -> strict
     }
 }
 
-machine insert_seal_shift(
-    table: @mutable SealedProviderTable,
+machine insert_seal_shift_slice(
+    dst: @mutable [SealedProviderEntry],
     item: SealedProviderEntry,
     j: u64
 ) -> u64
-    requires j < MAX_SEALED_REQS
-    ensures result < MAX_SEALED_REQS
+    requires j < dst.length
+    ensures result < dst.length
     terminates by j
 {
-    transition j > 0u64 && item.req_hash < table.entries[j - 1u64].req_hash {
+    transition j > 0u64 && item.req_hash < dst[j - 1u64].req_hash {
         true -> {
-            table.entries[j] = table.entries[j - 1u64];
-            insert_seal_shift(table, item, j - 1u64)
+            dst[j] = dst[j - 1u64];
+            insert_seal_shift_slice(dst, item, j - 1u64)
         },
         _ -> j
     }
 }
 
-machine sort_seals_loop(
-    table: @mutable SealedProviderTable,
+machine sort_seals_slice_loop(
+    dst: @mutable [SealedProviderEntry],
     s: u64,
     n: u64
 )
-    requires n <= MAX_SEALED_REQS && s <= n
+    requires n <= dst.length && s <= n
     terminates by n - s
 {
     transition s < n {
         true -> {
-            let item: SealedProviderEntry = table.entries[s];
-            let pos: u64 = insert_seal_shift(table, item, s);
-            table.entries[pos] = item;
-            sort_seals_loop(table, s + 1u64, n)
+            let item: SealedProviderEntry = dst[s];
+            let pos: u64 = insert_seal_shift_slice(dst, item, s);
+            dst[pos] = item;
+            sort_seals_slice_loop(dst, s + 1u64, n)
         },
         _ -> {}
     }
 }
 
-machine dedup_seals_first_wins(
-    table: @mutable SealedProviderTable,
+machine dedup_seals_first_wins_slice(
+    dst: @mutable [SealedProviderEntry],
     r: u64,
     w: u64,
     n: u64
 ) -> u64
-    requires n <= MAX_SEALED_REQS && r <= n && w <= r
+    requires n <= dst.length && r <= n && w <= r
     ensures result <= n
     terminates by n - r
 {
     transition r < n {
         true -> {
-            let cur: SealedProviderEntry = table.entries[r];
-            match w > 0u64 && table.entries[w - 1u64].req_hash == cur.req_hash {
-                true -> dedup_seals_first_wins(table, r + 1u64, w, n),
+            let cur: SealedProviderEntry = dst[r];
+            match w > 0u64 && dst[w - 1u64].req_hash == cur.req_hash {
+                true -> dedup_seals_first_wins_slice(dst, r + 1u64, w, n),
                 _ -> {
-                    table.entries[w] = cur;
-                    dedup_seals_first_wins(table, r + 1u64, w + 1u64, n)
+                    dst[w] = cur;
+                    dedup_seals_first_wins_slice(dst, r + 1u64, w + 1u64, n)
                 }
             }
         },
@@ -532,48 +537,64 @@ machine dedup_seals_first_wins(
     }
 }
 
+// Builds a first-wins sorted sealed-provider table in a caller-owned slice with
+// no fixed entry cap, failing closed when `src.length > dst.length`.
+public machine build_sealed_provider_table_slice(
+    src: @[SealedProviderEntry],
+    dst: @mutable [SealedProviderEntry]
+) -> SealedTableBuildResult
+    ensures result.count <= dst.length
+{
+    let n: u64 = src.length;
+    match n <= dst.length {
+        true -> {
+            let already_strict: bool = copy_seals_check_strict_slice_loop(src, n, 0u64, 0u64, true, dst);
+            let final_count: u64 = match n > 1u64 && !already_strict {
+                true -> {
+                    sort_seals_slice_loop(dst, 1u64, n);
+                    dedup_seals_first_wins_slice(dst, 0u64, 0u64, n)
+                },
+                _ -> n
+            };
+            SealedTableBuildResult { ok: true, count: final_count }
+        },
+        _ -> SealedTableBuildResult { ok: false, count: 0u64 }
+    }
+}
+
 public machine build_sealed_provider_table(
     src: @[SealedProviderEntry],
     table: @mutable SealedProviderTable
 ) -> bool {
-    let n: u64 = src.length;
-    match n <= MAX_SEALED_REQS {
+    let res: SealedTableBuildResult = build_sealed_provider_table_slice(src, @mutable table.entries[..]);
+    match res.ok {
         true -> {
-            let already_strict: bool = copy_seals_check_strict_loop(src, n, 0u64, 0u64, true, table);
-            match n > 1u64 && !already_strict {
-                true -> {
-                    sort_seals_loop(table, 1u64, n);
-                    table.count = dedup_seals_first_wins(table, 0u64, 0u64, n);
-                },
-                _ -> {
-                    table.count = n;
-                }
-            };
+            table.count = res.count;
             true
         },
         _ -> false
     }
 }
 
-machine lookup_seal_loop(
-    table: @SealedProviderTable,
+machine lookup_seal_slice_loop(
+    entries: @[SealedProviderEntry],
     req_hash: u64,
     lo: u64,
     span: u64
 ) -> SealLookup
-    requires lo <= MAX_SEALED_REQS && span <= MAX_SEALED_REQS - lo
+    requires lo <= entries.length && span <= entries.length - lo
     terminates by span
 {
     transition span > 0u64 {
         true -> {
             let half: u64 = span >> 1u64;
-            match half < span && half < MAX_SEALED_REQS - lo {
+            match half < span && half < entries.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
                     let rem: u64 = span - half;
-                    match mid < MAX_SEALED_REQS && rem >= 1u64 {
+                    match mid < entries.length && rem >= 1u64 {
                         true -> {
-                            let row: SealedProviderEntry = table.entries[mid];
+                            let row: SealedProviderEntry = entries[mid];
                             match row.req_hash == req_hash {
                                 true -> SealLookup { found: true, plan_digest: row.plan_digest },
                                 _ ->
@@ -581,15 +602,15 @@ machine lookup_seal_loop(
                                         true -> {
                                             let right_lo: u64 = mid + 1u64;
                                             let right_span: u64 = rem - 1u64;
-                                            match right_lo <= MAX_SEALED_REQS && right_span <= MAX_SEALED_REQS - right_lo && right_span < span {
-                                                true -> lookup_seal_loop(table, req_hash, right_lo, right_span),
+                                            match right_lo <= entries.length && right_span <= entries.length - right_lo && right_span < span {
+                                                true -> lookup_seal_slice_loop(entries, req_hash, right_lo, right_span),
                                                 _ -> {
                                                     mutable zero: [u8; 32];
                                                     SealLookup { found: false, plan_digest: zero }
                                                 }
                                             }
                                         },
-                                        _ -> lookup_seal_loop(table, req_hash, lo, half)
+                                        _ -> lookup_seal_slice_loop(entries, req_hash, lo, half)
                                     }
                             }
                         },
@@ -612,15 +633,24 @@ machine lookup_seal_loop(
     }
 }
 
-public machine lookup_sealed_provider(
-    table: @SealedProviderTable,
+// Binary-searches a caller-owned sorted sealed-provider slice of active length `count`.
+public machine lookup_sealed_provider_slice(
+    entries: @[SealedProviderEntry],
+    count: u64,
     req_hash: u64
 ) -> SealLookup {
-    match table.count <= MAX_SEALED_REQS {
-        true -> lookup_seal_loop(table, req_hash, 0u64, table.count),
+    match count <= entries.length {
+        true -> lookup_seal_slice_loop(entries, req_hash, 0u64, count),
         _ -> {
             mutable zero: [u8; 32];
             SealLookup { found: false, plan_digest: zero }
         }
     }
+}
+
+public machine lookup_sealed_provider(
+    table: @SealedProviderTable,
+    req_hash: u64
+) -> SealLookup {
+    lookup_sealed_provider_slice(@table.entries[..], table.count, req_hash)
 }

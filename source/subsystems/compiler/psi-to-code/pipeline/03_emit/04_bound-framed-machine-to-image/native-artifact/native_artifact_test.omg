@@ -3644,3 +3644,154 @@ public machine test_native_artifact_entrypoints_facade(
     require_ok(|naep|::validate_unique_root_descriptors(@uniq_roots[..]));
     require_ok(!|naep|::validate_unique_root_descriptors(@dup_roots[..]));
 }
+
+machine encode_unbounded_layout_regions(
+    buf: @mutable [u8],
+    i: u64
+)
+    requires buf.length == 408u64 && i <= 24u64
+    terminates by 24u64 - i
+{
+    transition i < 24u64 {
+        true -> {
+            // Non-overlapping 0x20-byte regions spaced by 0x40 starting at 0x10000.
+            let base: u64 = 65536u64 + i * 64u64;
+            let off: u64 = 24u64 + i * 16u64;
+            put_u64_le(buf, off, base);
+            put_u64_le(buf, off + 8u64, 32u64);
+            encode_unbounded_layout_regions(buf, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_seal_entries(
+    src: @mutable [|pi|::SealedProviderEntry],
+    i: u64
+)
+    requires src.length == 48u64 && i <= 48u64
+    terminates by 48u64 - i
+{
+    transition i < 48u64 {
+        true -> {
+            mutable dig: [u8; 32];
+            dig[0u64] = (i + 1u64) as u8;
+            // First 40 entries: reverse-sorted distinct hashes 4000, 3900, ..., 100.
+            // Last 8 entries: duplicates of hashes 4000, 3900, ..., 3300 with higher dig[0] (must lose to first-wins!).
+            let req_hash: u64 = match i < 40u64 {
+                true -> (40u64 - i) * 100u64,
+                _ -> (40u64 - (i - 40u64)) * 100u64
+            };
+            src[i] = |pi|::SealedProviderEntry { req_hash: req_hash, plan_digest: dig };
+            fill_unbounded_seal_entries(src, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_runtime_layout_and_sealed_provider_slices(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    // 1. Runtime code layout with 24 regions (> MAX_LAYOUT_REGIONS = 16).
+    // Header at offset 0 (24 bytes) + 24 * 16 = 408 bytes total.
+    // Text at [0x10000, 0x11000), Data at 0x20000, entry inside region #20 (0x10508).
+    mutable desc: [u8; 408];
+    let entry_addr: u64 = 65536u64 + 20u64 * 64u64 + 8u64;
+    put_u64_le(@mutable desc[..], 0u64, entry_addr);
+    put_u64_le(@mutable desc[..], 8u64, 131072u64 + 24u64);
+    put_u64_le(@mutable desc[..], 16u64, 24u64);
+    encode_unbounded_layout_regions(@mutable desc[..], 0u64);
+
+    // Fixed-16 wrapper fails closed for 24 regions.
+    require_ok(!|rl|::read_runtime_code_layout(65536u64, 4096u64, 131072u64, @desc[..], 9u64, 0u64, @mutable bufs.layout));
+
+    mutable hdr: |rl|::RuntimeCodeLayoutHeader;
+    mutable bases: [u64; 24];
+    mutable lengths: [u64; 24];
+
+    // Negative twin: bases or lengths slice too small (23 < 24) fails closed.
+    require_ok(!|naep|::read_runtime_code_layout_slices(
+        65536u64,
+        4096u64,
+        131072u64,
+        @desc[..],
+        9u64,
+        0u64,
+        @mutable hdr,
+        @mutable bases[0u64..23u64],
+        @mutable lengths[..]
+    ));
+    require_ok(!|naep|::read_runtime_code_layout_slices(
+        65536u64,
+        4096u64,
+        131072u64,
+        @desc[..],
+        9u64,
+        0u64,
+        @mutable hdr,
+        @mutable bases[..],
+        @mutable lengths[0u64..23u64]
+    ));
+
+    // Positive: unbounded slice decode succeeds for 24 regions.
+    require_ok(|naep|::read_runtime_code_layout_slices(
+        65536u64,
+        4096u64,
+        131072u64,
+        @desc[..],
+        9u64,
+        0u64,
+        @mutable hdr,
+        @mutable bases[..],
+        @mutable lengths[..]
+    ));
+    require_ok(hdr.machine_id == 9u64 && hdr.entry == entry_addr && hdr.region_count == 24u64);
+    require_ok(bases[0u64] == 65536u64 && lengths[0u64] == 32u64);
+    require_ok(bases[23u64] == 65536u64 + 23u64 * 64u64 && lengths[23u64] == 32u64);
+
+    // Negative twin: touching/overlapping region at index 23 (past old 16 cap) fails closed.
+    put_u64_le(@mutable desc[..], 24u64 + 23u64 * 16u64, 65536u64 + 22u64 * 64u64 + 32u64);
+    require_ok(!|naep|::read_runtime_code_layout_slices(
+        65536u64,
+        4096u64,
+        131072u64,
+        @desc[..],
+        9u64,
+        0u64,
+        @mutable hdr,
+        @mutable bases[..],
+        @mutable lengths[..]
+    ));
+
+    // 2. Sealed provider table with 48 input entries (40 distinct + 8 duplicates, > MAX_SEALED_REQS = 32).
+    mutable seal_src: [|pi|::SealedProviderEntry; 48];
+    fill_unbounded_seal_entries(@mutable seal_src[..], 0u64);
+
+    // Fixed-32 wrapper fails closed for 48 entries.
+    require_ok(!|pi|::build_sealed_provider_table(@seal_src[..], @mutable bufs.seals));
+
+    mutable seal_dst: [|pi|::SealedProviderEntry; 48];
+    // Negative twin: caller slice too small (47 < 48) fails closed.
+    let small_res: |pi|::SealedTableBuildResult = |naep|::build_sealed_provider_table_slice(@seal_src[..], @mutable seal_dst[0u64..47u64]);
+    require_ok(!small_res.ok && small_res.count == 0u64);
+
+    // Positive: slice build sorts, deduplicates first-wins to 40 unique entries, and binary search finds all bounds.
+    let built: |pi|::SealedTableBuildResult = |naep|::build_sealed_provider_table_slice(@seal_src[..], @mutable seal_dst[..]);
+    require_ok(built.ok && built.count == 40u64);
+
+    // Lowest key (100 -> original index 39 -> dig[0] == 40).
+    let lk_min: |pi|::SealLookup = |naep|::lookup_sealed_provider_slice(@seal_dst[..], built.count, 100u64);
+    require_ok(lk_min.found && lk_min.plan_digest[0u64] == 40u8);
+    // Highest key (4000 -> duplicated at index 0 with dig[0]==1 and index 40 with dig[0]==41; first-wins keeps 1).
+    let lk_max: |pi|::SealLookup = |naep|::lookup_sealed_provider_slice(@seal_dst[..], built.count, 4000u64);
+    require_ok(lk_max.found && lk_max.plan_digest[0u64] == 1u8);
+    // Mid duplicated key (3300 -> index 7 with dig[0]==8 vs index 47 with dig[0]==48; first-wins keeps 8).
+    let lk_mid: |pi|::SealLookup = |naep|::lookup_sealed_provider_slice(@seal_dst[..], built.count, 3300u64);
+    require_ok(lk_mid.found && lk_mid.plan_digest[0u64] == 8u8);
+    // Negative twins: missing key and out-of-bounds count both fail closed.
+    require_ok(!|naep|::lookup_sealed_provider_slice(@seal_dst[..], built.count, 4100u64).found);
+    require_ok(!|naep|::lookup_sealed_provider_slice(@seal_dst[..], 49u64, 4000u64).found);
+}

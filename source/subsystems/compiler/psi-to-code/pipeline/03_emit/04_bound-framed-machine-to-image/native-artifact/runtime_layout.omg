@@ -6,6 +6,12 @@ use {wire}/codec_bytes.omg as cb;
 public const MAX_LAYOUT_REGIONS: u64 = 16u64;
 public const MAX_ROOT_DESCRIPTORS: u64 = 32u64;
 
+public data RuntimeCodeLayoutHeader [copy] {
+    machine_id: u64;
+    entry: u64;
+    region_count: u64;
+}
+
 public data RuntimeCodeLayout {
     machine_id: u64;
     entry: u64;
@@ -30,7 +36,7 @@ machine read_u64_le_at(
     (lo as u64) | ((hi as u64) << 32u64)
 }
 
-machine decode_regions_loop(
+machine decode_regions_slice_loop(
     data: @[u8],
     off: u64,
     count: u64,
@@ -41,9 +47,10 @@ machine decode_regions_loop(
     has_prev: bool,
     prev_end: u64,
     includes_entry: bool,
-    out: @mutable RuntimeCodeLayout
+    out_region_bases: @mutable [u64],
+    out_region_lengths: @mutable [u64]
 ) -> bool
-    requires count <= MAX_LAYOUT_REGIONS && i <= count
+    requires count <= out_region_bases.length && count <= out_region_lengths.length && i <= count
     terminates by count - i
 {
     transition i < count {
@@ -57,10 +64,23 @@ machine decode_regions_loop(
                             let end: u64 = base + length;
                             match !has_prev || base > prev_end {
                                 true -> {
-                                    out.region_bases[i] = base;
-                                    out.region_lengths[i] = length;
+                                    out_region_bases[i] = base;
+                                    out_region_lengths[i] = length;
                                     let next_inc: bool = includes_entry || (entry >= base && entry < end);
-                                    decode_regions_loop(data, off + 16u64, count, i + 1u64, text_address, text_end, entry, true, end, next_inc, out)
+                                    decode_regions_slice_loop(
+                                        data,
+                                        off + 16u64,
+                                        count,
+                                        i + 1u64,
+                                        text_address,
+                                        text_end,
+                                        entry,
+                                        true,
+                                        end,
+                                        next_inc,
+                                        out_region_bases,
+                                        out_region_lengths
+                                    )
                                 },
                                 _ -> false
                             }
@@ -74,15 +94,19 @@ machine decode_regions_loop(
     }
 }
 
+// Decodes a runtime code layout descriptor into caller-owned unbounded region
+// slices, failing closed if the descriptor is malformed or exceeds caller capacity.
 // Mirrors `runtime_image.rs::RuntimeImageSections::read_descriptor`.
-public machine read_runtime_code_layout(
+public machine read_runtime_code_layout_slices(
     text_address: u64,
     text_len: u64,
     data_address: u64,
     data: @[u8],
     machine_id: u64,
     offset: u64,
-    out: @mutable RuntimeCodeLayout
+    out_header: @mutable RuntimeCodeLayoutHeader,
+    out_region_bases: @mutable [u64],
+    out_region_lengths: @mutable [u64]
 ) -> bool {
     match (offset % 8u64) == 0u64 && text_len <= 18446744073709551615u64 - text_address && data.length >= 24u64 && offset <= data.length - 24u64
             && offset <= 18446744073709551615u64 - data_address {
@@ -96,19 +120,66 @@ public machine read_runtime_code_layout(
                     let region_addr: u64 = read_u64_le_at(data, offset + 8u64);
                     let count: u64 = read_u64_le_at(data, offset + 16u64);
                     let regions_off: u64 = offset + 24u64;
-                    match region_addr == expected_region_addr && entry > 0u64 && entry >= text_address && entry < text_end && count <= MAX_LAYOUT_REGIONS
-                            && count * 16u64 <= data.length - regions_off {
+                    let max_regions_in_data: u64 = (data.length - regions_off) / 16u64;
+                    match region_addr == expected_region_addr && entry > 0u64 && entry >= text_address && entry < text_end && count <= out_region_bases.length
+                            && count <= out_region_lengths.length && count <= max_regions_in_data {
                         true -> {
-                            out.machine_id = machine_id;
-                            out.entry = entry;
-                            out.region_count = count;
-                            decode_regions_loop(data, regions_off, count, 0u64, text_address, text_end, entry, false, 0u64, false, out)
+                            out_header.machine_id = machine_id;
+                            out_header.entry = entry;
+                            out_header.region_count = count;
+                            decode_regions_slice_loop(
+                                data,
+                                regions_off,
+                                count,
+                                0u64,
+                                text_address,
+                                text_end,
+                                entry,
+                                false,
+                                0u64,
+                                false,
+                                out_region_bases,
+                                out_region_lengths
+                            )
                         },
                         _ -> false
                     }
                 },
                 _ -> false
             }
+        },
+        _ -> false
+    }
+}
+
+// Mirrors `runtime_image.rs::RuntimeImageSections::read_descriptor`.
+public machine read_runtime_code_layout(
+    text_address: u64,
+    text_len: u64,
+    data_address: u64,
+    data: @[u8],
+    machine_id: u64,
+    offset: u64,
+    out: @mutable RuntimeCodeLayout
+) -> bool {
+    mutable header: RuntimeCodeLayoutHeader;
+    let ok: bool = read_runtime_code_layout_slices(
+        text_address,
+        text_len,
+        data_address,
+        data,
+        machine_id,
+        offset,
+        @mutable header,
+        @mutable out.region_bases[..],
+        @mutable out.region_lengths[..]
+    );
+    match ok {
+        true -> {
+            out.machine_id = header.machine_id;
+            out.entry = header.entry;
+            out.region_count = header.region_count;
+            true
         },
         _ -> false
     }
