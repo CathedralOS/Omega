@@ -68,6 +68,52 @@ public data SpinTerminationVerdict [copy] {
     synthesized_wait_positive: bool;
 }
 
+public data SpinConditionsObservationsOrbitsConfig [copy] {
+    // 1. Spin condition & atomic cell update transition.
+    spin_pivot: u64;
+    spin_order: u8;
+    spin_positive: bool;
+    spin_observed_value: u64;
+    update_replacement_value: u64;
+    // 2. Retry observation region entry & scalar helper gate.
+    obs_entry_block: u64;
+    obs_has_retry_region: bool;
+    helper_is_local_machine: bool;
+    helper_structural_arg_count: u64;
+    // 3. Spin subject index forwarding & additive/XOR RMW orbit progress.
+    subject_index_value: u64;
+    subject_index_extent: u64;
+    orbit_rmw_op: u64;
+    orbit_step: u64;
+    orbit_initial_value: u64;
+}
+
+public data SpinStage1To3Result [copy] {
+    admitted: bool;
+    refusal_code: u32;
+    next_cell_value: u64;
+    helper_eval_value: u64;
+    orbit_post_value: u64;
+    dag_visited_count: u64;
+}
+
+public data SpinPredicatesCustodyCyclesConfig [copy] {
+    // 4. Observation predicate DAG reduction & stable-word decision.
+    retry_guard: |pred_dag|::Guard;
+    stable_min_value: u64;
+    stable_max_value: u64;
+    // 5. Resident custody exposure & operation authorization.
+    expose_target_owner: u64;
+    expose_target_path_id: u64;
+    expose_target_exact: bool;
+    resident_op_spec: |resident_custody|::ResidentOpSpec;
+    // 6. Control-cycle classification & single-cell wait synthesis.
+    cycle_machine_terminates: bool;
+    equal_trace: |spin_cycles|::TraceOutcome;
+    different_trace: |spin_cycles|::TraceOutcome;
+    uncommitted_trace: |spin_cycles|::TraceOutcome;
+}
+
 machine refused_spin(
     code: u32
 ) -> SpinTerminationVerdict {
@@ -83,25 +129,50 @@ machine refused_spin(
     }
 }
 
-public machine verify_spin_termination_and_custody(
-    request: @SpinTerminationRequest
-) -> SpinTerminationVerdict {
+machine refused_spin_stage1_to_3(
+    code: u32
+) -> SpinStage1To3Result {
+    SpinStage1To3Result {
+        admitted: false,
+        refusal_code: code,
+        next_cell_value: 0u64,
+        helper_eval_value: 0u64,
+        orbit_post_value: 0u64,
+        dag_visited_count: 0u64
+    }
+}
+
+/// Unbounded caller-slice verifier for Stages 1-3 (spin condition and atomic cell
+/// update, caller-slice retry observation DAG topological validation and scalar
+/// expression evaluation, and subject index bounds plus additive/XOR orbit progress).
+public machine verify_spin_conditions_observations_and_orbits_slices(
+    config: @SpinConditionsObservationsOrbitsConfig,
+    obs_blocks: @[|retry_region|::ObsBlockRow],
+    retry_region_flags: @[bool],
+    dag_indeg_scratch: @mutable [u64],
+    dag_reachable_scratch: @mutable [bool],
+    dag_worklist_scratch: @mutable [u64],
+    expr_steps: @[|spin_expr|::ExprStep],
+    cell_readings: @[|spin_expr|::CellReading],
+    param_readings: @[|spin_expr|::CellReading],
+    expr_results_scratch: @mutable [|spin_expr|::CellReading]
+) -> SpinStage1To3Result {
     // Stage 1: Spin condition well-formedness, non-tautological blocking, and cell update transition.
     let condition: |spin_cond|::SpinCondition = |spin_cond|::SpinCondition {
-        pivot: request.spin_pivot,
-        order: request.spin_order,
+        pivot: config.spin_pivot,
+        order: config.spin_order,
         has_mask: false,
         mask: 0u64,
-        positive: request.spin_positive,
+        positive: config.spin_positive,
         width: 8u64,
         is_signed: false,
         is_bool: false
     };
     let excludes_all: bool = |spin_cond|::spin_excludes_every_word(condition);
-    let blocks_observed: bool = |spin_cond|::spin_matches(condition, request.spin_observed_value);
+    let blocks_observed: bool = |spin_cond|::spin_matches(condition, config.spin_observed_value);
     let prior_operand: |spin_cond|::Operand = |spin_cond|::Operand {
         kind: |spin_cond|::OPERAND_LITERAL,
-        val: request.spin_observed_value,
+        val: config.spin_observed_value,
         width: 8u64
     };
     let cell_update: |spin_cond|::CellUpdate = |spin_cond|::CellUpdate {
@@ -109,7 +180,7 @@ public machine verify_spin_termination_and_custody(
         operand: prior_operand,
         replacement: |spin_cond|::Operand {
             kind: |spin_cond|::OPERAND_LITERAL,
-            val: request.update_replacement_value,
+            val: config.update_replacement_value,
             width: 8u64
         }
     };
@@ -118,229 +189,294 @@ public machine verify_spin_termination_and_custody(
     let stage1_ok: bool = !excludes_all && blocks_observed && next_exits_spin;
 
     transition stage1_ok {
-        false -> refused_spin(SPIN_REFUSED_CONDITION_OR_CELL_UPDATE),
-        true -> verify_observation_and_orbits(request, next_operand.operand.val)
-    }
-}
-
-machine verify_observation_and_orbits(
-    request: @SpinTerminationRequest,
-    next_cell_value: u64
-) -> SpinTerminationVerdict {
-    // Stage 2: Retry observation region DAG validation & scalar helper expression evaluation.
-    let empty_block: |retry_region|::ObsBlockRow = |retry_region|::ObsBlockRow {
-        present: false,
-        ops_empty: true,
-        has_atomic_load: false,
-        term_kind: |retry_region|::TERM_OTHER,
-        cleanup_empty: true,
-        succ0: 0u64,
-        succ1: 0u64
-    };
-    mutable obs_blocks: [|retry_region|::ObsBlockRow; 16] = [
-        empty_block,
-        empty_block,
-        empty_block,
-        empty_block,
-        empty_block,
-        empty_block,
-        empty_block,
-        empty_block,
-        empty_block,
-        empty_block,
-        empty_block,
-        empty_block,
-        empty_block,
-        empty_block,
-        empty_block,
-        empty_block
-    ];
-    obs_blocks[0u64] = |retry_region|::ObsBlockRow {
-        present: true,
-        ops_empty: false,
-        has_atomic_load: true,
-        term_kind: request.obs_entry_term_kind,
-        cleanup_empty: request.obs_entry_cleanup_empty,
-        succ0: 0u64,
-        succ1: 1u64
-    };
-    let dag_check: |retry_region|::DagCheckResult = |retry_region|::validate_retry_dag_topological(@obs_blocks[..], 0u64, true, 1u64);
-    let empty_step: |spin_expr|::ExprStep = |spin_expr|::ExprStep {
-        kind: |spin_expr|::STEP_LOAD,
-        cell_slot: 0u64,
-        op: |spin_expr|::APPLY_ADD,
-        can_trap: false,
-        lhs: |spin_expr|::ExprInput { kind: |spin_expr|::INPUT_SUPPLIED_LITERAL, val: 0u64 },
-        rhs: |spin_expr|::ExprInput { kind: |spin_expr|::INPUT_SUPPLIED_LITERAL, val: 0u64 },
-        reads_cell: false
-    };
-    mutable expr_steps: [|spin_expr|::ExprStep; 16] = [
-        empty_step,
-        empty_step,
-        empty_step,
-        empty_step,
-        empty_step,
-        empty_step,
-        empty_step,
-        empty_step,
-        empty_step,
-        empty_step,
-        empty_step,
-        empty_step,
-        empty_step,
-        empty_step,
-        empty_step,
-        empty_step
-    ];
-    expr_steps[0u64] = |spin_expr|::ExprStep {
-        kind: |spin_expr|::STEP_LOAD,
-        cell_slot: 0u64,
-        op: |spin_expr|::APPLY_ADD,
-        can_trap: false,
-        lhs: |spin_expr|::ExprInput { kind: |spin_expr|::INPUT_SUPPLIED_LITERAL, val: 0u64 },
-        rhs: |spin_expr|::ExprInput { kind: |spin_expr|::INPUT_SUPPLIED_LITERAL, val: 0u64 },
-        reads_cell: true
-    };
-    expr_steps[1u64] = |spin_expr|::ExprStep {
-        kind: |spin_expr|::STEP_APPLY,
-        cell_slot: 0u64,
-        op: match request.expr_apply_can_trap {
-            true -> |spin_expr|::APPLY_DIV_TRAP,
-            false -> |spin_expr|::APPLY_ADD
-        },
-        can_trap: request.expr_apply_can_trap,
-        lhs: |spin_expr|::ExprInput { kind: |spin_expr|::INPUT_PREVIOUS, val: 0u64 },
-        rhs: |spin_expr|::ExprInput {
-            kind: |spin_expr|::INPUT_SUPPLIED_LITERAL,
-            val: match request.expr_apply_can_trap {
-                true -> 0u64,
-                false -> 1u64
-            }
-        },
-        reads_cell: true
-    };
-    let empty_reading: |spin_expr|::CellReading = |spin_expr|::CellReading { status: |spin_expr|::RES_OK, value: 0u64 };
-    mutable cell_readings: [|spin_expr|::CellReading; 8] = [
-        empty_reading,
-        empty_reading,
-        empty_reading,
-        empty_reading,
-        empty_reading,
-        empty_reading,
-        empty_reading,
-        empty_reading
-    ];
-    cell_readings[0u64] = |spin_expr|::CellReading {
-        status: |spin_expr|::RES_OK,
-        value: request.spin_observed_value
-    };
-    let param_readings: [|spin_expr|::CellReading; 8] = [
-        empty_reading,
-        empty_reading,
-        empty_reading,
-        empty_reading,
-        empty_reading,
-        empty_reading,
-        empty_reading,
-        empty_reading
-    ];
-    let expr_eval: |spin_expr|::EvalOutcome = |spin_expr|::evaluate_expressions(@expr_steps[..], 2u64, @cell_readings[..], @param_readings[..]);
-    let helper_allowed: bool = |spin_expr|::is_direct_helper_call(|spin_expr|::HelperCallGate {
-        is_local_machine: request.helper_is_local_machine,
-        target_machine: 1u64,
-        structural_arg_count: request.helper_structural_arg_count,
-        claim_transfer_count: 0u64,
-        completion_receipt_count: 0u64
-    });
-    let stage2_ok: bool = dag_check.ok && dag_check.saw_return && !expr_eval.failed && expr_eval.last_status == |spin_expr|::RES_OK && helper_allowed;
-
-    transition stage2_ok {
-        false -> refused_spin(SPIN_REFUSED_OBSERVATION_DAG_OR_HELPER),
+        false -> refused_spin_stage1_to_3(SPIN_REFUSED_CONDITION_OR_CELL_UPDATE),
         true -> {
-            // Stage 3: Spin subject index bounds & additive/XOR RMW orbit termination progress.
-            let index_step: |spin_subjects|::IndexStepResult = |spin_subjects|::subject_index_step(
-                true,
-                request.subject_index_value,
-                request.subject_index_extent
+            // Stage 2: Unbounded retry observation region DAG validation & scalar expression evaluation.
+            let dag_check: |retry_region|::DagCheckResult = |retry_region|::validate_retry_dag_topological_slice(
+                obs_blocks,
+                config.obs_entry_block,
+                config.obs_has_retry_region,
+                retry_region_flags,
+                dag_indeg_scratch,
+                dag_reachable_scratch,
+                dag_worklist_scratch
             );
-            let orbit_condition: |spin_orbits|::OrbitCondition = |spin_orbits|::OrbitCondition {
-                width: 8u64,
-                signed: false,
-                pivot: request.spin_pivot,
-                mask: 255u64,
-                order: |spin_orbits|::ORD_EQUAL,
-                positive: true
-            };
-            let trip_outcome: |spin_orbits|::TripResult = |spin_orbits|::orbit_trip(
-                request.orbit_rmw_op,
-                orbit_condition,
-                request.orbit_step,
-                true,
-                request.orbit_initial_value
+            let expr_eval: |spin_expr|::EvalOutcome = |spin_expr|::evaluate_expressions_slice(
+                expr_steps,
+                expr_steps.length,
+                cell_readings,
+                param_readings,
+                expr_results_scratch
             );
-            let orbit_progresses: bool = trip_outcome.kind == |spin_orbits|::TRIP_RETURNS_VALUE || trip_outcome.kind == |spin_orbits|::TRIP_RETURNS_UNKNOWN;
-            let stage3_ok: bool = index_step.ok && orbit_progresses;
+            let helper_allowed: bool = |spin_expr|::is_direct_helper_call(|spin_expr|::HelperCallGate {
+                is_local_machine: config.helper_is_local_machine,
+                target_machine: 1u64,
+                structural_arg_count: config.helper_structural_arg_count,
+                claim_transfer_count: 0u64,
+                completion_receipt_count: 0u64
+            });
+            let stage2_ok: bool = dag_check.ok && dag_check.saw_return && !expr_eval.failed && expr_eval.last_status == |spin_expr|::RES_OK && helper_allowed;
 
-            transition stage3_ok {
-                false -> refused_spin(SPIN_REFUSED_ORBIT_STALLED_OR_SUBJECT),
-                true -> verify_predicates_custody_and_cycles(request, next_cell_value, expr_eval.last_value, trip_outcome.post_value)
+            transition stage2_ok {
+                false -> refused_spin_stage1_to_3(SPIN_REFUSED_OBSERVATION_DAG_OR_HELPER),
+                true -> {
+                    // Stage 3: Spin subject index bounds & additive/XOR RMW orbit termination progress.
+                    let index_step: |spin_subjects|::IndexStepResult = |spin_subjects|::subject_index_step(
+                        true,
+                        config.subject_index_value,
+                        config.subject_index_extent
+                    );
+                    let orbit_condition: |spin_orbits|::OrbitCondition = |spin_orbits|::OrbitCondition {
+                        width: 8u64,
+                        signed: false,
+                        pivot: config.spin_pivot,
+                        mask: 255u64,
+                        order: |spin_orbits|::ORD_EQUAL,
+                        positive: true
+                    };
+                    let trip_outcome: |spin_orbits|::TripResult = |spin_orbits|::orbit_trip(
+                        config.orbit_rmw_op,
+                        orbit_condition,
+                        config.orbit_step,
+                        true,
+                        config.orbit_initial_value
+                    );
+                    let orbit_progresses: bool = trip_outcome.kind == |spin_orbits|::TRIP_RETURNS_VALUE || trip_outcome.kind == |spin_orbits|::TRIP_RETURNS_UNKNOWN;
+                    let stage3_ok: bool = index_step.ok && orbit_progresses;
+
+                    transition stage3_ok {
+                        false -> refused_spin_stage1_to_3(SPIN_REFUSED_ORBIT_STALLED_OR_SUBJECT),
+                        true ->
+                            SpinStage1To3Result {
+                                admitted: true,
+                                refusal_code: SPIN_ADMITTED,
+                                next_cell_value: next_operand.operand.val,
+                                helper_eval_value: expr_eval.last_value,
+                                orbit_post_value: trip_outcome.post_value,
+                                dag_visited_count: dag_check.visited_count
+                            }
+                    }
+                }
             }
         }
     }
 }
 
-machine verify_predicates_custody_and_cycles(
-    request: @SpinTerminationRequest,
+/// Unbounded caller-slice verifier for Stages 4-6 (caller-slice observation
+/// predicate DAG reduction and stable-word decider, resident custody exposure
+/// and operation authorization, and unbounded control-cycle classification plus
+/// single-cell wait synthesis).
+public machine verify_spin_predicates_custody_and_cycles_slices(
+    config: @SpinPredicatesCustodyCyclesConfig,
     next_cell_value: u64,
     helper_eval_value: u64,
-    orbit_post_value: u64
+    orbit_post_value: u64,
+    pred_nodes: @[|pred_dag|::PredNode],
+    stable_tests: @[|pred_dag|::StableTest],
+    pred_answers_scratch: @mutable [u64],
+    resident_entries: @[|resident_custody|::ResidentEntry],
+    cycle_blocks: @[|spin_cycles|::BlockSpec],
+    cycle_case_targets: @[u64],
+    cycle_tainted_branches: @[|spin_cycles|::TaintedBranchSpec],
+    cycle_visited_scratch: @mutable [bool],
+    cycle_worklist_scratch: @mutable [u64]
 ) -> SpinTerminationVerdict {
-    // Stage 4: Observation predicate DAG reduction & stable-word decider (node 1 maps to pred_nodes[0]).
-    let retry_guard: |pred_dag|::Guard = |pred_dag|::Guard { node: 1u64, inverted: false };
-    let pred_nodes: [|pred_dag|::PredNode; 2] = [
-        |pred_dag|::PredNode {
-            kind: |pred_dag|::NODE_LEAF,
-            a: |pred_dag|::guard_never(),
-            b: |pred_dag|::guard_never(),
-            c: |pred_dag|::guard_never(),
-            leaf_obs: request.predicate_leaf_obs
-        },
-        |pred_dag|::PredNode {
-            kind: |pred_dag|::NODE_LEAF,
-            a: |pred_dag|::guard_never(),
-            b: |pred_dag|::guard_never(),
-            c: |pred_dag|::guard_never(),
-            leaf_obs: |pred_dag|::OBS_FALSE
-        }
-    ];
-    let reduced_status: u64 = |pred_dag|::reduce_predicate_dag(@pred_nodes[..], retry_guard);
-    let stable_tests: [|pred_dag|::StableTest; 2] = [
-        |pred_dag|::StableTest {
-            node_idx: 0u64,
-            order: |pred_dag|::ORDER_LESS,
-            positive: true,
-            pivot: 5u64
-        },
-        |pred_dag|::StableTest {
-            node_idx: 1u64,
-            order: |pred_dag|::ORDER_GREATER,
-            positive: true,
-            pivot: 10u64
-        }
-    ];
-    let stable_decision: u64 = |pred_dag|::decide_stable_word(
-        @pred_nodes[..],
-        retry_guard,
-        @stable_tests[..],
-        request.stable_min_value,
-        request.stable_max_value
+    // Stage 4: Unbounded observation predicate DAG reduction & stable-word decider.
+    let reduced_res: |pred_dag|::PredEvalResult = |pred_dag|::reduce_predicate_dag_slice(pred_nodes, config.retry_guard, pred_answers_scratch);
+    let stable_res: |pred_dag|::PredEvalResult = |pred_dag|::decide_stable_word_slice(
+        pred_nodes,
+        config.retry_guard,
+        stable_tests,
+        config.stable_min_value,
+        config.stable_max_value,
+        pred_answers_scratch
     );
-    let stage4_ok: bool = reduced_status == |pred_dag|::OBS_FALSE && stable_decision == |pred_dag|::OBS_FALSE;
+    let stage4_ok: bool = reduced_res.status == |pred_dag|::PRED_OK && reduced_res.obs == |pred_dag|::OBS_FALSE && stable_res.status == |pred_dag|::PRED_OK
+        && stable_res.obs == |pred_dag|::OBS_FALSE;
 
     transition stage4_ok {
         false -> refused_spin(SPIN_REFUSED_PREDICATE_DAG_UNPROVED),
         true -> {
             // Stage 5: Resident custody exposure and operation authorization.
+            let expose_status: u64 = |resident_custody|::resident_expose_check(
+                resident_entries,
+                config.expose_target_owner,
+                config.expose_target_path_id,
+                config.expose_target_exact
+            );
+            let op_status: u64 = |resident_custody|::check_resident_operation(config.resident_op_spec);
+            let stage5_ok: bool = expose_status == |resident_custody|::RES_OK && op_status == |resident_custody|::RES_OK;
+
+            transition stage5_ok {
+                false -> refused_spin(SPIN_REFUSED_RESIDENT_CUSTODY_VIOLATION),
+                true -> {
+                    // Stage 6: Control-cycle classification & single-cell wait synthesis.
+                    transition cycle_blocks.length <= cycle_visited_scratch.length && cycle_blocks.length <= cycle_worklist_scratch.length {
+                        false -> refused_spin(SPIN_REFUSED_UNPROVED_CYCLE_OR_TRACE),
+                        true -> {
+                            let cycle_status: |spin_cycles|::CycleStatusResult = |spin_cycles|::classify_atomic_cycles(
+                                config.cycle_machine_terminates,
+                                cycle_blocks,
+                                cycle_case_targets,
+                                cycle_tainted_branches,
+                                cycle_visited_scratch,
+                                cycle_worklist_scratch
+                            );
+                            let wait_synthesis: |spin_cycles|::SingleCellWaitDecision = |spin_cycles|::synthesize_single_cell_wait(
+                                config.equal_trace,
+                                config.different_trace,
+                                config.uncommitted_trace
+                            );
+                            let cycle_admitted: bool = cycle_status.kind != |spin_cycles|::CYCLE_PRIVATE_OR_UNRESOLVED;
+                            let stage6_ok: bool = cycle_admitted && wait_synthesis.derived;
+
+                            transition stage6_ok {
+                                false -> refused_spin(SPIN_REFUSED_UNPROVED_CYCLE_OR_TRACE),
+                                true ->
+                                    SpinTerminationVerdict {
+                                        admitted: true,
+                                        refusal_code: SPIN_ADMITTED,
+                                        next_cell_value: next_cell_value,
+                                        helper_eval_value: helper_eval_value,
+                                        orbit_post_value: orbit_post_value,
+                                        predicate_status: reduced_res.obs,
+                                        cycle_kind: cycle_status.kind,
+                                        synthesized_wait_positive: wait_synthesis.positive
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_spin_termination_and_custody(
+    request: @SpinTerminationRequest
+) -> SpinTerminationVerdict {
+    // Stage 1-3: Delegate through the unbounded slice stage verifier.
+    let obs_blocks: [|retry_region|::ObsBlockRow; 2] = [
+        |retry_region|::ObsBlockRow {
+            present: true,
+            ops_empty: false,
+            has_atomic_load: true,
+            term_kind: request.obs_entry_term_kind,
+            cleanup_empty: request.obs_entry_cleanup_empty,
+            succ0: 0u64,
+            succ1: 1u64
+        },
+        |retry_region|::ObsBlockRow {
+            present: false,
+            ops_empty: true,
+            has_atomic_load: false,
+            term_kind: |retry_region|::TERM_OTHER,
+            cleanup_empty: true,
+            succ0: 0u64,
+            succ1: 0u64
+        }
+    ];
+    let retry_region_flags: [bool; 2] = [true, false];
+    mutable dag_indeg_scratch: [u64; 2];
+    mutable dag_reachable_scratch: [bool; 2];
+    mutable dag_worklist_scratch: [u64; 2];
+    let expr_steps: [|spin_expr|::ExprStep; 2] = [
+        |spin_expr|::ExprStep {
+            kind: |spin_expr|::STEP_LOAD,
+            cell_slot: 0u64,
+            op: |spin_expr|::APPLY_ADD,
+            can_trap: false,
+            lhs: |spin_expr|::ExprInput { kind: |spin_expr|::INPUT_SUPPLIED_LITERAL, val: 0u64 },
+            rhs: |spin_expr|::ExprInput { kind: |spin_expr|::INPUT_SUPPLIED_LITERAL, val: 0u64 },
+            reads_cell: true
+        },
+        |spin_expr|::ExprStep {
+            kind: |spin_expr|::STEP_APPLY,
+            cell_slot: 0u64,
+            op: match request.expr_apply_can_trap {
+                true -> |spin_expr|::APPLY_DIV_TRAP,
+                false -> |spin_expr|::APPLY_ADD
+            },
+            can_trap: request.expr_apply_can_trap,
+            lhs: |spin_expr|::ExprInput { kind: |spin_expr|::INPUT_PREVIOUS, val: 0u64 },
+            rhs: |spin_expr|::ExprInput {
+                kind: |spin_expr|::INPUT_SUPPLIED_LITERAL,
+                val: match request.expr_apply_can_trap {
+                    true -> 0u64,
+                    false -> 1u64
+                }
+            },
+            reads_cell: true
+        }
+    ];
+    let cell_readings: [|spin_expr|::CellReading; 1] = [|spin_expr|::CellReading { status: |spin_expr|::RES_OK, value: request.spin_observed_value }];
+    let param_readings: [|spin_expr|::CellReading; 1] = [|spin_expr|::CellReading { status: |spin_expr|::RES_OK, value: 0u64 }];
+    mutable expr_results_scratch: [|spin_expr|::CellReading; 2];
+    let stage1_3_cfg: SpinConditionsObservationsOrbitsConfig = SpinConditionsObservationsOrbitsConfig {
+        spin_pivot: request.spin_pivot,
+        spin_order: request.spin_order,
+        spin_positive: request.spin_positive,
+        spin_observed_value: request.spin_observed_value,
+        update_replacement_value: request.update_replacement_value,
+        obs_entry_block: 0u64,
+        obs_has_retry_region: true,
+        helper_is_local_machine: request.helper_is_local_machine,
+        helper_structural_arg_count: request.helper_structural_arg_count,
+        subject_index_value: request.subject_index_value,
+        subject_index_extent: request.subject_index_extent,
+        orbit_rmw_op: request.orbit_rmw_op,
+        orbit_step: request.orbit_step,
+        orbit_initial_value: request.orbit_initial_value
+    };
+    let stage1_3_res: SpinStage1To3Result = verify_spin_conditions_observations_and_orbits_slices(
+        @stage1_3_cfg,
+        @obs_blocks[..],
+        @retry_region_flags[..],
+        @mutable dag_indeg_scratch[..],
+        @mutable dag_reachable_scratch[..],
+        @mutable dag_worklist_scratch[..],
+        @expr_steps[..],
+        @cell_readings[..],
+        @param_readings[..],
+        @mutable expr_results_scratch[..]
+    );
+
+    transition stage1_3_res.admitted {
+        false -> refused_spin(stage1_3_res.refusal_code),
+        true -> {
+            // Stage 4-6: Delegate through the unbounded slice stage verifier.
+            let retry_guard: |pred_dag|::Guard = |pred_dag|::Guard { node: 1u64, inverted: false };
+            let pred_nodes: [|pred_dag|::PredNode; 2] = [
+                |pred_dag|::PredNode {
+                    kind: |pred_dag|::NODE_LEAF,
+                    a: |pred_dag|::guard_never(),
+                    b: |pred_dag|::guard_never(),
+                    c: |pred_dag|::guard_never(),
+                    leaf_obs: request.predicate_leaf_obs
+                },
+                |pred_dag|::PredNode {
+                    kind: |pred_dag|::NODE_LEAF,
+                    a: |pred_dag|::guard_never(),
+                    b: |pred_dag|::guard_never(),
+                    c: |pred_dag|::guard_never(),
+                    leaf_obs: |pred_dag|::OBS_FALSE
+                }
+            ];
+            let stable_tests: [|pred_dag|::StableTest; 2] = [
+                |pred_dag|::StableTest {
+                    node_idx: 0u64,
+                    order: |pred_dag|::ORDER_LESS,
+                    positive: true,
+                    pivot: 5u64
+                },
+                |pred_dag|::StableTest {
+                    node_idx: 1u64,
+                    order: |pred_dag|::ORDER_GREATER,
+                    positive: true,
+                    pivot: 10u64
+                }
+            ];
+            mutable pred_answers_scratch: [u64; 3];
             let resident_slot: |resident_custody|::ResidentSlot = |resident_custody|::ResidentSlot {
                 owner_place: 1u64,
                 owner_path_id: 10u64,
@@ -350,117 +486,102 @@ machine verify_predicates_custody_and_cycles(
                 field_exact: true
             };
             let resident_entries: [|resident_custody|::ResidentEntry; 1] = [|resident_custody|::ResidentEntry { slot: resident_slot, is_vacant: request.resident_expose_vacant }];
-            let expose_status: u64 = |resident_custody|::resident_expose_check(@resident_entries[..], 1u64, 10u64, true);
-            let op_status: u64 = |resident_custody|::check_resident_operation(|resident_custody|::ResidentOpSpec {
-                slot_carrier: 3u64,
-                accessor_carrier: 3u64,
-                first_field_matches: true,
-                tail_indices_only: true,
-                access_kind: |resident_custody|::ACCESS_WRITE,
-                target_exclusive: request.resident_target_exclusive,
-                slot_vacant: request.resident_slot_vacant,
-                value_copyable: request.resident_value_copyable,
-                settled: request.resident_settled,
-                value_is_linear: false,
-                value_discardable: true,
-                nominal_ancestors_ok: request.resident_nominal_ancestors_ok
-            });
-            let stage5_ok: bool = expose_status == |resident_custody|::RES_OK && op_status == |resident_custody|::RES_OK;
-
-            transition stage5_ok {
-                false -> refused_spin(SPIN_REFUSED_RESIDENT_CUSTODY_VIOLATION),
-                true -> {
-                    // Stage 6: Control-cycle classification & single-cell wait synthesis.
-                    let second_block_term: u8 = match request.cycle_has_backedge {
-                        true -> |spin_cycles|::TERM_JUMP,
-                        false -> |spin_cycles|::TERM_RETURN
-                    };
-                    let blocks: [|spin_cycles|::BlockSpec; 2] = [
-                        |spin_cycles|::BlockSpec {
-                            block_id: 0u64,
-                            term_kind: |spin_cycles|::TERM_CONDITIONAL,
-                            target_a: 1u64,
-                            target_b: 0u64,
-                            case_start: 0u64,
-                            case_count: 0u64,
-                            defers_to_pending_provider: false
-                        },
-                        |spin_cycles|::BlockSpec {
-                            block_id: 1u64,
-                            term_kind: second_block_term,
-                            target_a: 0u64,
-                            target_b: 0u64,
-                            case_start: 0u64,
-                            case_count: 0u64,
-                            defers_to_pending_provider: false
-                        }
-                    ];
-                    let case_targets: [u64; 1] = [0u64];
-                    let tainted_branches: [|spin_cycles|::TaintedBranchSpec; 1] = [|spin_cycles|::TaintedBranchSpec { block_slot: 0u64, origin: |spin_cycles|::OriginMask { is_private: request.cycle_tainted_is_private, param_mask: 1u64, root_mask: 1u64 } }];
-                    mutable visited_flags: [bool; 2] = [false, false];
-                    mutable bfs_worklist: [u64; 2] = [0u64, 0u64];
-                    let cycle_status: |spin_cycles|::CycleStatusResult = |spin_cycles|::classify_atomic_cycles(
-                        request.cycle_machine_terminates,
-                        @blocks[..],
-                        @case_targets[..],
-                        @tainted_branches[..],
-                        @mutable visited_flags[..],
-                        @mutable bfs_worklist[..]
-                    );
-                    let equal_trace: |spin_cycles|::TraceOutcome = |spin_cycles|::TraceOutcome {
-                        valid: true,
-                        has_forwarded: false,
-                        has_read: true,
-                        read_cell_id: 7u64,
-                        single_attempt: false,
-                        has_tested: true,
-                        tested_id: 3u64,
-                        completion: request.trace_equal_completion
-                    };
-                    let different_trace: |spin_cycles|::TraceOutcome = |spin_cycles|::TraceOutcome {
-                        valid: true,
-                        has_forwarded: false,
-                        has_read: true,
-                        read_cell_id: 7u64,
-                        single_attempt: false,
-                        has_tested: true,
-                        tested_id: 3u64,
-                        completion: request.trace_different_completion
-                    };
-                    let uncommitted_trace: |spin_cycles|::TraceOutcome = |spin_cycles|::TraceOutcome {
-                        valid: false,
-                        has_forwarded: false,
-                        has_read: false,
-                        read_cell_id: 0u64,
-                        single_attempt: false,
-                        has_tested: false,
-                        tested_id: 0u64,
-                        completion: |spin_cycles|::COMPLETION_RETRIES
-                    };
-                    let wait_synthesis: |spin_cycles|::SingleCellWaitDecision = |spin_cycles|::synthesize_single_cell_wait(
-                        equal_trace,
-                        different_trace,
-                        uncommitted_trace
-                    );
-                    let cycle_admitted: bool = cycle_status.kind != |spin_cycles|::CYCLE_PRIVATE_OR_UNRESOLVED;
-                    let stage6_ok: bool = cycle_admitted && wait_synthesis.derived;
-
-                    transition stage6_ok {
-                        false -> refused_spin(SPIN_REFUSED_UNPROVED_CYCLE_OR_TRACE),
-                        true ->
-                            SpinTerminationVerdict {
-                                admitted: true,
-                                refusal_code: SPIN_ADMITTED,
-                                next_cell_value: next_cell_value,
-                                helper_eval_value: helper_eval_value,
-                                orbit_post_value: orbit_post_value,
-                                predicate_status: reduced_status,
-                                cycle_kind: cycle_status.kind,
-                                synthesized_wait_positive: wait_synthesis.positive
-                            }
-                    }
+            let second_block_term: u8 = match request.cycle_has_backedge {
+                true -> |spin_cycles|::TERM_JUMP,
+                false -> |spin_cycles|::TERM_RETURN
+            };
+            let blocks: [|spin_cycles|::BlockSpec; 2] = [
+                |spin_cycles|::BlockSpec {
+                    block_id: 0u64,
+                    term_kind: |spin_cycles|::TERM_CONDITIONAL,
+                    target_a: 1u64,
+                    target_b: 0u64,
+                    case_start: 0u64,
+                    case_count: 0u64,
+                    defers_to_pending_provider: false
+                },
+                |spin_cycles|::BlockSpec {
+                    block_id: 1u64,
+                    term_kind: second_block_term,
+                    target_a: 0u64,
+                    target_b: 0u64,
+                    case_start: 0u64,
+                    case_count: 0u64,
+                    defers_to_pending_provider: false
                 }
-            }
+            ];
+            let case_targets: [u64; 1] = [0u64];
+            let tainted_branches: [|spin_cycles|::TaintedBranchSpec; 1] = [|spin_cycles|::TaintedBranchSpec { block_slot: 0u64, origin: |spin_cycles|::OriginMask { is_private: request.cycle_tainted_is_private, param_mask: 1u64, root_mask: 1u64 } }];
+            mutable visited_flags: [bool; 2];
+            mutable bfs_worklist: [u64; 2];
+            let stage4_6_cfg: SpinPredicatesCustodyCyclesConfig = SpinPredicatesCustodyCyclesConfig {
+                retry_guard: retry_guard,
+                stable_min_value: request.stable_min_value,
+                stable_max_value: request.stable_max_value,
+                expose_target_owner: 1u64,
+                expose_target_path_id: 10u64,
+                expose_target_exact: true,
+                resident_op_spec: |resident_custody|::ResidentOpSpec {
+                    slot_carrier: 3u64,
+                    accessor_carrier: 3u64,
+                    first_field_matches: true,
+                    tail_indices_only: true,
+                    access_kind: |resident_custody|::ACCESS_WRITE,
+                    target_exclusive: request.resident_target_exclusive,
+                    slot_vacant: request.resident_slot_vacant,
+                    value_copyable: request.resident_value_copyable,
+                    settled: request.resident_settled,
+                    value_is_linear: false,
+                    value_discardable: true,
+                    nominal_ancestors_ok: request.resident_nominal_ancestors_ok
+                },
+                cycle_machine_terminates: request.cycle_machine_terminates,
+                equal_trace: |spin_cycles|::TraceOutcome {
+                    valid: true,
+                    has_forwarded: false,
+                    has_read: true,
+                    read_cell_id: 7u64,
+                    single_attempt: false,
+                    has_tested: true,
+                    tested_id: 3u64,
+                    completion: request.trace_equal_completion
+                },
+                different_trace: |spin_cycles|::TraceOutcome {
+                    valid: true,
+                    has_forwarded: false,
+                    has_read: true,
+                    read_cell_id: 7u64,
+                    single_attempt: false,
+                    has_tested: true,
+                    tested_id: 3u64,
+                    completion: request.trace_different_completion
+                },
+                uncommitted_trace: |spin_cycles|::TraceOutcome {
+                    valid: false,
+                    has_forwarded: false,
+                    has_read: false,
+                    read_cell_id: 0u64,
+                    single_attempt: false,
+                    has_tested: false,
+                    tested_id: 0u64,
+                    completion: |spin_cycles|::COMPLETION_RETRIES
+                }
+            };
+            verify_spin_predicates_custody_and_cycles_slices(
+                @stage4_6_cfg,
+                stage1_3_res.next_cell_value,
+                stage1_3_res.helper_eval_value,
+                stage1_3_res.orbit_post_value,
+                @pred_nodes[..],
+                @stable_tests[..],
+                @mutable pred_answers_scratch[..],
+                @resident_entries[..],
+                @blocks[..],
+                @case_targets[..],
+                @tainted_branches[..],
+                @mutable visited_flags[..],
+                @mutable bfs_worklist[..]
+            )
         }
     }
 }

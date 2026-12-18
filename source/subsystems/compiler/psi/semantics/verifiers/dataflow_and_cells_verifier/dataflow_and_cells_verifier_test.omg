@@ -31,8 +31,10 @@ use {psi_semantics_private_storage_locations_and_lock_checks}/branch_conditions_
 use {psi_semantics_private_storage_locations_and_lock_checks}/storage_locations.omg as storage_locs;
 use {spin_conditions}/spin_conditions.omg as spin_cond;
 use {psi_semantics_spin_observations_and_helpers}/retry_observation_region.omg as retry_region;
+use {psi_semantics_spin_observations_and_helpers}/scalar_expressions_and_helpers.omg as spin_expr;
 use {psi_semantics_spin_orbits_and_subjects}/spin_updates_and_orbits.omg as spin_orbits;
 use {psi_semantics_spin_predicates_and_resident_custody}/observation_predicate_dag.omg as pred_dag;
+use {psi_semantics_spin_predicates_and_resident_custody}/resident_custody.omg;
 use {spin_trace_and_cycles}/spin_trace_and_cycles.omg as spin_cycles;
 
 public trait DataflowAndCellsVerifierTests {
@@ -1821,4 +1823,595 @@ public machine test_private_cells_stage8_10_unbounded_slices()
     );
     assert_true(!bad_lock.admitted);
     assert_true(bad_lock.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_LOCK_CONDITION_OR_HOME);
+}
+
+// ---------- Spin Termination Unbounded Slice-Stage Helpers & Tests ----------
+
+machine init_retry_obs_dag_chain(
+    blocks: @mutable [|retry_region|::ObsBlockRow],
+    region_flags: @mutable [bool],
+    active_count: u64,
+    idx: u64
+)
+    requires active_count >= 2u64
+    requires active_count <
+    blocks.length
+    requires
+    blocks.length == region_flags.length
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    transition idx == blocks.length {
+        true -> {},
+        false -> {
+            match idx < active_count {
+                true -> {
+                    region_flags[idx] = true;
+                    match idx + 1u64 == active_count {
+                        true -> {
+                            blocks[idx] = |retry_region|::ObsBlockRow {
+                                present: true,
+                                ops_empty: true,
+                                has_atomic_load: false,
+                                term_kind: |retry_region|::TERM_COND,
+                                cleanup_empty: true,
+                                succ0: 0u64,
+                                succ1: active_count
+                            };
+                        },
+                        false -> {
+                            blocks[idx] = |retry_region|::ObsBlockRow {
+                                present: true,
+                                ops_empty: idx > 0u64,
+                                has_atomic_load: idx == 0u64,
+                                term_kind: |retry_region|::TERM_JUMP,
+                                cleanup_empty: true,
+                                succ0: idx + 1u64,
+                                succ1: 0u64
+                            };
+                        }
+                    };
+                },
+                false -> {
+                    region_flags[idx] = false;
+                    blocks[idx] = |retry_region|::ObsBlockRow {
+                        present: false,
+                        ops_empty: true,
+                        has_atomic_load: false,
+                        term_kind: |retry_region|::TERM_OTHER,
+                        cleanup_empty: true,
+                        succ0: 0u64,
+                        succ1: 0u64
+                    };
+                }
+            };
+            init_retry_obs_dag_chain(blocks, region_flags, active_count, idx + 1u64)
+        }
+    }
+}
+
+machine init_dirty_bool_slice(
+    buf: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx == buf.length {
+        true -> {},
+        false -> {
+            buf[idx] = val;
+            init_dirty_bool_slice(buf, val, idx + 1u64)
+        }
+    }
+}
+
+machine init_expr_add_chain(
+    steps: @mutable [|spin_expr|::ExprStep],
+    cell_slot: u64,
+    idx: u64
+)
+    requires steps.length >= 2u64
+    requires idx <= steps.length
+    terminates by steps.length - idx
+{
+    transition idx == steps.length {
+        true -> {},
+        false -> {
+            match idx == 0u64 {
+                true -> {
+                    steps[idx] = |spin_expr|::ExprStep {
+                        kind: |spin_expr|::STEP_LOAD,
+                        cell_slot: cell_slot,
+                        op: |spin_expr|::APPLY_ADD,
+                        can_trap: false,
+                        lhs: |spin_expr|::ExprInput { kind: |spin_expr|::INPUT_SUPPLIED_LITERAL, val: 0u64 },
+                        rhs: |spin_expr|::ExprInput { kind: |spin_expr|::INPUT_SUPPLIED_LITERAL, val: 0u64 },
+                        reads_cell: true
+                    };
+                },
+                false -> {
+                    steps[idx] = |spin_expr|::ExprStep {
+                        kind: |spin_expr|::STEP_APPLY,
+                        cell_slot: 0u64,
+                        op: |spin_expr|::APPLY_ADD,
+                        can_trap: false,
+                        lhs: |spin_expr|::ExprInput { kind: |spin_expr|::INPUT_PREVIOUS, val: idx - 1u64 },
+                        rhs: |spin_expr|::ExprInput { kind: |spin_expr|::INPUT_SUPPLIED_LITERAL, val: 1u64 },
+                        reads_cell: true
+                    };
+                }
+            };
+            init_expr_add_chain(steps, cell_slot, idx + 1u64)
+        }
+    }
+}
+
+machine init_pred_dag_and_chain(
+    nodes: @mutable [|pred_dag|::PredNode],
+    idx: u64
+)
+    requires nodes.length >= 3u64
+    requires nodes.length <= 1024u64
+    requires idx <= nodes.length
+    terminates by nodes.length - idx
+{
+    transition idx == nodes.length {
+        true -> {},
+        false -> {
+            match idx < 2u64 {
+                true -> {
+                    nodes[idx] = |pred_dag|::PredNode {
+                        kind: |pred_dag|::NODE_LEAF,
+                        a: |pred_dag|::guard_never(),
+                        b: |pred_dag|::guard_never(),
+                        c: |pred_dag|::guard_never(),
+                        leaf_obs: |pred_dag|::OBS_FALSE
+                    };
+                },
+                false ->
+                    match idx == 2u64 {
+                        true -> {
+                            nodes[idx] = |pred_dag|::PredNode {
+                                kind: |pred_dag|::NODE_BOTH,
+                                a: |pred_dag|::Guard { node: 1u64, inverted: false },
+                                b: |pred_dag|::Guard { node: 2u64, inverted: false },
+                                c: |pred_dag|::guard_never(),
+                                leaf_obs: |pred_dag|::OBS_FALSE
+                            };
+                        },
+                        false -> {
+                            nodes[idx] = |pred_dag|::PredNode {
+                                kind: |pred_dag|::NODE_BOTH,
+                                a: |pred_dag|::Guard { node: idx, inverted: false },
+                                b: |pred_dag|::Guard { node: idx, inverted: false },
+                                c: |pred_dag|::guard_never(),
+                                leaf_obs: |pred_dag|::OBS_FALSE
+                            };
+                        }
+                    }
+            };
+            init_pred_dag_and_chain(nodes, idx + 1u64)
+        }
+    }
+}
+
+machine init_resident_entries_tail_match(
+    entries: @mutable [|resident_custody|::ResidentEntry],
+    idx: u64
+)
+    requires entries.length >= 1u64
+    requires entries.length <= 1024u64
+    requires idx <= entries.length
+    terminates by entries.length - idx
+{
+    transition idx == entries.length {
+        true -> {},
+        false -> {
+            let is_last: bool = idx + 1u64 == entries.length;
+            entries[idx] = |resident_custody|::ResidentEntry {
+                slot: |resident_custody|::ResidentSlot {
+                    owner_place: match is_last {
+                        true -> 1u64,
+                        false -> 100u64 + idx
+                    },
+                    owner_path_id: 10u64,
+                    owner_exact: true,
+                    carrier: 3u64,
+                    field_path_id: 20u64,
+                    field_exact: true
+                },
+                is_vacant: false
+            };
+            init_resident_entries_tail_match(entries, idx + 1u64)
+        }
+    }
+}
+
+machine init_cycle_block_ring(
+    blocks: @mutable [|spin_cycles|::BlockSpec],
+    idx: u64
+)
+    requires
+    blocks.length >= 2u64
+    requires
+    blocks.length <= 1024u64
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    transition idx == blocks.length {
+        true -> {},
+        false -> {
+            match idx + 1u64 == blocks.length {
+                true -> {
+                    blocks[idx] = |spin_cycles|::BlockSpec {
+                        block_id: idx,
+                        term_kind: |spin_cycles|::TERM_CONDITIONAL,
+                        target_a: 0u64,
+                        target_b: idx,
+                        case_start: 0u64,
+                        case_count: 0u64,
+                        defers_to_pending_provider: false
+                    };
+                },
+                false -> {
+                    blocks[idx] = |spin_cycles|::BlockSpec {
+                        block_id: idx,
+                        term_kind: |spin_cycles|::TERM_JUMP,
+                        target_a: idx + 1u64,
+                        target_b: 0u64,
+                        case_start: 0u64,
+                        case_count: 0u64,
+                        defers_to_pending_provider: false
+                    };
+                }
+            };
+            init_cycle_block_ring(blocks, idx + 1u64)
+        }
+    }
+}
+
+public machine test_spin_stage1_3_unbounded_slices()
+    satisfies DataflowAndCellsVerifierTests::run
+    crashes? Trap
+{
+    // 20-block retry DAG (18 active retry blocks, > 16 legacy cap), 20-step expression chain
+    // (> 16 legacy cap), and 10 cell readings (> 8 legacy cap) with dirty scratch buffers.
+    mutable obs_blocks: [|retry_region|::ObsBlockRow; 20];
+    mutable retry_flags: [bool; 20];
+    init_retry_obs_dag_chain(@mutable obs_blocks[..], @mutable retry_flags[..], 18u64, 0u64);
+    mutable dag_indeg: [u64; 20];
+    mutable dag_reach: [bool; 20];
+    mutable dag_work: [u64; 20];
+    init_dirty_u64_slice(@mutable dag_indeg[..], 777u64, 0u64);
+    init_dirty_bool_slice(@mutable dag_reach[..], true, 0u64);
+    init_dirty_u64_slice(@mutable dag_work[..], 888u64, 0u64);
+
+    mutable expr_steps: [|spin_expr|::ExprStep; 20];
+    init_expr_add_chain(@mutable expr_steps[..], 9u64, 0u64);
+    let zero_read: |spin_expr|::CellReading = |spin_expr|::CellReading { status: |spin_expr|::RES_OK, value: 0u64 };
+    let cell_reads: [|spin_expr|::CellReading; 10] = [
+        zero_read,
+        zero_read,
+        zero_read,
+        zero_read,
+        zero_read,
+        zero_read,
+        zero_read,
+        zero_read,
+        zero_read,
+        |spin_expr|::CellReading { status: |spin_expr|::RES_OK, value: 3u64 }
+    ];
+    let param_reads: [|spin_expr|::CellReading; 2] = [zero_read, zero_read];
+    mutable expr_results: [|spin_expr|::CellReading; 20];
+
+    let cfg: |spin_verifier|::SpinConditionsObservationsOrbitsConfig = |spin_verifier|::SpinConditionsObservationsOrbitsConfig {
+        spin_pivot: 3u64,
+        spin_order: |spin_cond|::ORDER_EQUAL,
+        spin_positive: true,
+        spin_observed_value: 3u64,
+        update_replacement_value: 4u64,
+        obs_entry_block: 0u64,
+        obs_has_retry_region: true,
+        helper_is_local_machine: true,
+        helper_structural_arg_count: 0u64,
+        subject_index_value: 2u64,
+        subject_index_extent: 8u64,
+        orbit_rmw_op: |spin_orbits|::RMW_ADD,
+        orbit_step: 1u64,
+        orbit_initial_value: 3u64
+    };
+
+    let ok_res: |spin_verifier|::SpinStage1To3Result = |spin_verifier|::verify_spin_conditions_observations_and_orbits_slices(
+        @cfg,
+        @obs_blocks[..],
+        @retry_flags[..],
+        @mutable dag_indeg[..],
+        @mutable dag_reach[..],
+        @mutable dag_work[..],
+        @expr_steps[..],
+        @cell_reads[..],
+        @param_reads[..],
+        @mutable expr_results[..]
+    );
+    assert_true(ok_res.admitted);
+    assert_true(ok_res.next_cell_value == 4u64);
+    assert_true(ok_res.helper_eval_value == 22u64);
+    assert_true(ok_res.dag_visited_count == 18u64);
+
+    // Negative twin: undersized dag_worklist_scratch (10 < 20) fails closed.
+    let small_work: |spin_verifier|::SpinStage1To3Result = |spin_verifier|::verify_spin_conditions_observations_and_orbits_slices(
+        @cfg,
+        @obs_blocks[..],
+        @retry_flags[..],
+        @mutable dag_indeg[..],
+        @mutable dag_reach[..],
+        @mutable dag_work[0u64..10u64],
+        @expr_steps[..],
+        @cell_reads[..],
+        @param_reads[..],
+        @mutable expr_results[..]
+    );
+    assert_true(!small_work.admitted);
+    assert_true(small_work.refusal_code == |spin_verifier|::SPIN_REFUSED_OBSERVATION_DAG_OR_HELPER);
+
+    // Negative twin: internal cycle inside 20-block retry DAG (block 17 jumps to block 1) fails closed.
+    obs_blocks[17u64].succ0 = 1u64;
+    let cyc_dag: |spin_verifier|::SpinStage1To3Result = |spin_verifier|::verify_spin_conditions_observations_and_orbits_slices(
+        @cfg,
+        @obs_blocks[..],
+        @retry_flags[..],
+        @mutable dag_indeg[..],
+        @mutable dag_reach[..],
+        @mutable dag_work[..],
+        @expr_steps[..],
+        @cell_reads[..],
+        @param_reads[..],
+        @mutable expr_results[..]
+    );
+    assert_true(!cyc_dag.admitted);
+    assert_true(cyc_dag.refusal_code == |spin_verifier|::SPIN_REFUSED_OBSERVATION_DAG_OR_HELPER);
+    obs_blocks[17u64].succ0 = 0u64;
+
+    // Negative twin: undersized expr_results_scratch (16 < 20) fails closed.
+    let small_expr: |spin_verifier|::SpinStage1To3Result = |spin_verifier|::verify_spin_conditions_observations_and_orbits_slices(
+        @cfg,
+        @obs_blocks[..],
+        @retry_flags[..],
+        @mutable dag_indeg[..],
+        @mutable dag_reach[..],
+        @mutable dag_work[..],
+        @expr_steps[..],
+        @cell_reads[..],
+        @param_reads[..],
+        @mutable expr_results[0u64..16u64]
+    );
+    assert_true(!small_expr.admitted);
+    assert_true(small_expr.refusal_code == |spin_verifier|::SPIN_REFUSED_OBSERVATION_DAG_OR_HELPER);
+
+    // Negative twin: trapping division at step 19 (beyond legacy 16-step cap) fails closed.
+    expr_steps[19u64].op = |spin_expr|::APPLY_DIV_TRAP;
+    expr_steps[19u64].can_trap = true;
+    expr_steps[19u64].rhs = |spin_expr|::ExprInput { kind: |spin_expr|::INPUT_SUPPLIED_LITERAL, val: 0u64 };
+    let trap_expr: |spin_verifier|::SpinStage1To3Result = |spin_verifier|::verify_spin_conditions_observations_and_orbits_slices(
+        @cfg,
+        @obs_blocks[..],
+        @retry_flags[..],
+        @mutable dag_indeg[..],
+        @mutable dag_reach[..],
+        @mutable dag_work[..],
+        @expr_steps[..],
+        @cell_reads[..],
+        @param_reads[..],
+        @mutable expr_results[..]
+    );
+    assert_true(!trap_expr.admitted);
+    assert_true(trap_expr.refusal_code == |spin_verifier|::SPIN_REFUSED_OBSERVATION_DAG_OR_HELPER);
+}
+
+public machine test_spin_stage4_6_unbounded_slices()
+    satisfies DataflowAndCellsVerifierTests::run
+    crashes? Trap
+{
+    // 20-node predicate DAG (> 15 legacy stack cap), 8 resident entries (> 1 legacy cap),
+    // and 12-block cycle graph (> 2 legacy cap) with dirty scratch buffers.
+    mutable pred_nodes: [|pred_dag|::PredNode; 20];
+    init_pred_dag_and_chain(@mutable pred_nodes[..], 0u64);
+    let stable_tests: [|pred_dag|::StableTest; 4] = [
+        |pred_dag|::StableTest {
+            node_idx: 0u64,
+            order: |pred_dag|::ORDER_LESS,
+            positive: true,
+            pivot: 5u64
+        },
+        |pred_dag|::StableTest {
+            node_idx: 1u64,
+            order: |pred_dag|::ORDER_GREATER,
+            positive: true,
+            pivot: 10u64
+        },
+        |pred_dag|::StableTest {
+            node_idx: 0u64,
+            order: |pred_dag|::ORDER_LESS,
+            positive: true,
+            pivot: 4u64
+        },
+        |pred_dag|::StableTest {
+            node_idx: 1u64,
+            order: |pred_dag|::ORDER_GREATER,
+            positive: true,
+            pivot: 12u64
+        }
+    ];
+    mutable pred_answers: [u64; 21];
+    init_dirty_u64_slice(@mutable pred_answers[..], 99u64, 0u64);
+
+    mutable resident_entries: [|resident_custody|::ResidentEntry; 8];
+    init_resident_entries_tail_match(@mutable resident_entries[..], 0u64);
+
+    mutable cycle_blocks: [|spin_cycles|::BlockSpec; 12];
+    init_cycle_block_ring(@mutable cycle_blocks[..], 0u64);
+    let case_targets: [u64; 1] = [0u64];
+    mutable tainted_branches: [|spin_cycles|::TaintedBranchSpec; 1] = [|spin_cycles|::TaintedBranchSpec { block_slot: 11u64, origin: |spin_cycles|::OriginMask { is_private: false, param_mask: 1u64, root_mask: 1u64 } }];
+    mutable cycle_visited: [bool; 12];
+    mutable cycle_worklist: [u64; 12];
+    init_dirty_bool_slice(@mutable cycle_visited[..], true, 0u64);
+    init_dirty_u64_slice(@mutable cycle_worklist[..], 555u64, 0u64);
+
+    let cfg: |spin_verifier|::SpinPredicatesCustodyCyclesConfig = |spin_verifier|::SpinPredicatesCustodyCyclesConfig {
+        retry_guard: |pred_dag|::Guard { node: 20u64, inverted: false },
+        stable_min_value: 0u64,
+        stable_max_value: 20u64,
+        expose_target_owner: 1u64,
+        expose_target_path_id: 10u64,
+        expose_target_exact: true,
+        resident_op_spec: |resident_custody|::ResidentOpSpec {
+            slot_carrier: 3u64,
+            accessor_carrier: 3u64,
+            first_field_matches: true,
+            tail_indices_only: true,
+            access_kind: |resident_custody|::ACCESS_WRITE,
+            target_exclusive: true,
+            slot_vacant: false,
+            value_copyable: true,
+            settled: true,
+            value_is_linear: false,
+            value_discardable: true,
+            nominal_ancestors_ok: true
+        },
+        cycle_machine_terminates: false,
+        equal_trace: |spin_cycles|::TraceOutcome {
+            valid: true,
+            has_forwarded: false,
+            has_read: true,
+            read_cell_id: 7u64,
+            single_attempt: false,
+            has_tested: true,
+            tested_id: 3u64,
+            completion: |spin_cycles|::COMPLETION_RETRIES
+        },
+        different_trace: |spin_cycles|::TraceOutcome {
+            valid: true,
+            has_forwarded: false,
+            has_read: true,
+            read_cell_id: 7u64,
+            single_attempt: false,
+            has_tested: true,
+            tested_id: 3u64,
+            completion: |spin_cycles|::COMPLETION_RETURNS
+        },
+        uncommitted_trace: |spin_cycles|::TraceOutcome {
+            valid: false,
+            has_forwarded: false,
+            has_read: false,
+            read_cell_id: 0u64,
+            single_attempt: false,
+            has_tested: false,
+            tested_id: 0u64,
+            completion: |spin_cycles|::COMPLETION_RETRIES
+        }
+    };
+
+    let ok_res: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_predicates_custody_and_cycles_slices(
+        @cfg,
+        4u64,
+        22u64,
+        4u64,
+        @pred_nodes[..],
+        @stable_tests[..],
+        @mutable pred_answers[..],
+        @resident_entries[..],
+        @cycle_blocks[..],
+        @case_targets[..],
+        @tainted_branches[..],
+        @mutable cycle_visited[..],
+        @mutable cycle_worklist[..]
+    );
+    assert_true(ok_res.admitted);
+    assert_true(ok_res.predicate_status == |pred_dag|::OBS_FALSE);
+    assert_true(ok_res.synthesized_wait_positive);
+
+    // Negative twin: undersized pred_answers_scratch (16 <= 20 nodes) fails closed.
+    let small_pred: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_predicates_custody_and_cycles_slices(
+        @cfg,
+        4u64,
+        22u64,
+        4u64,
+        @pred_nodes[..],
+        @stable_tests[..],
+        @mutable pred_answers[0u64..16u64],
+        @resident_entries[..],
+        @cycle_blocks[..],
+        @case_targets[..],
+        @tainted_branches[..],
+        @mutable cycle_visited[..],
+        @mutable cycle_worklist[..]
+    );
+    assert_true(!small_pred.admitted);
+    assert_true(small_pred.refusal_code == |spin_verifier|::SPIN_REFUSED_PREDICATE_DAG_UNPROVED);
+
+    // Negative twin: vacant resident entry at index 7 (beyond slot 0) fails closed.
+    resident_entries[7u64].is_vacant = true;
+    let vacant_res: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_predicates_custody_and_cycles_slices(
+        @cfg,
+        4u64,
+        22u64,
+        4u64,
+        @pred_nodes[..],
+        @stable_tests[..],
+        @mutable pred_answers[..],
+        @resident_entries[..],
+        @cycle_blocks[..],
+        @case_targets[..],
+        @tainted_branches[..],
+        @mutable cycle_visited[..],
+        @mutable cycle_worklist[..]
+    );
+    assert_true(!vacant_res.admitted);
+    assert_true(vacant_res.refusal_code == |spin_verifier|::SPIN_REFUSED_RESIDENT_CUSTODY_VIOLATION);
+    resident_entries[7u64].is_vacant = false;
+
+    // Negative twin: undersized cycle_visited_scratch (8 < 12 blocks) fails closed.
+    let small_cyc: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_predicates_custody_and_cycles_slices(
+        @cfg,
+        4u64,
+        22u64,
+        4u64,
+        @pred_nodes[..],
+        @stable_tests[..],
+        @mutable pred_answers[..],
+        @resident_entries[..],
+        @cycle_blocks[..],
+        @case_targets[..],
+        @tainted_branches[..],
+        @mutable cycle_visited[0u64..8u64],
+        @mutable cycle_worklist[..]
+    );
+    assert_true(!small_cyc.admitted);
+    assert_true(small_cyc.refusal_code == |spin_verifier|::SPIN_REFUSED_UNPROVED_CYCLE_OR_TRACE);
+
+    // Negative twin: private tainted branch at block 11 in 12-block cycle fails closed.
+    tainted_branches[0u64].origin.is_private = true;
+    let priv_cyc: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_predicates_custody_and_cycles_slices(
+        @cfg,
+        4u64,
+        22u64,
+        4u64,
+        @pred_nodes[..],
+        @stable_tests[..],
+        @mutable pred_answers[..],
+        @resident_entries[..],
+        @cycle_blocks[..],
+        @case_targets[..],
+        @tainted_branches[..],
+        @mutable cycle_visited[..],
+        @mutable cycle_worklist[..]
+    );
+    assert_true(!priv_cyc.admitted);
+    assert_true(priv_cyc.refusal_code == |spin_verifier|::SPIN_REFUSED_UNPROVED_CYCLE_OR_TRACE);
 }
