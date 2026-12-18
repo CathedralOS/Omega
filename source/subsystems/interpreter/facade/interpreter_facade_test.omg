@@ -1321,3 +1321,152 @@ public machine test_wired_all_interpreter_facade_entrypoints()
     let mem_out: |memrec|::MemoryExtentAndHomeOutcome = |ife|::facade_admit_memory_extent_and_home(@mem_req);
     assert_true(mem_out.status != |memrec|::MEMORY_OK);
 }
+
+machine make_valid_component_slice_record(
+    component_id: u64,
+    identity: u64,
+    child_start: u64,
+    child_count: u64
+) -> |comp|::RuntimeComponentSliceRecord
+    requires component_id <= 10000u64
+{
+    let artifact: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(identity, 1u64, 0u64, 0u64, 3u64);
+    |comp|::RuntimeComponentSliceRecord {
+        component_id: component_id,
+        artifact: artifact,
+        runtime_identity: identity,
+        runtime_entry: 1u64,
+        selection_candidate: 1u64,
+        authority_subject: identity,
+        target_id: 1u64,
+        target_layout_supported: true,
+        has_scalar_applications: true,
+        primary_provider_id: 500u64 + component_id,
+        host_provision_provider_id: 900u64,
+        cpu_features_admitted: true,
+        child_start: child_start,
+        child_count: child_count,
+        required_import_count: 2u64,
+        host_satisfied_import_count: 2u64,
+        active: true
+    }
+}
+
+machine populate_chain_components(
+    components: @mutable [|comp|::RuntimeComponentSliceRecord],
+    child_ids: @mutable [u64],
+    step_index: u64,
+    chain_count: u64
+)
+    requires step_index <= chain_count
+    requires chain_count == 8u64
+    requires components.length >= 15u64
+    requires child_ids.length >= 14u64
+    terminates by chain_count - step_index
+{
+    transition step_index < chain_count {
+        false -> {},
+        true -> {
+            let component_slot: u64 = 6u64 + step_index;
+            let component_id: u64 = 106u64 + step_index;
+            let child_slot: u64 = 6u64 + step_index;
+            let has_next: bool = step_index + 1u64 < chain_count;
+            let child_count: u64 = match has_next {
+                true -> 1u64,
+                false -> 0u64
+            };
+            child_ids[child_slot] = component_id + 1u64;
+            components[component_slot] = make_valid_component_slice_record(component_id, 2000u64 + component_id, child_slot, child_count);
+            populate_chain_components(components, child_ids, step_index + 1u64, chain_count)
+        }
+    }
+}
+
+public machine test_component_preparation_unbounded_slices()
+    satisfies InterpreterFacadeTests::run
+    crashes? Trap
+{
+    // 15 components (> legacy MAX_RUNTIME_COMPONENTS = 8):
+    // Root 100 has 6 direct children (> legacy MAX_COMPONENT_CHILDREN = 4): 101..106.
+    // Child 106 extends into a chain 106 -> 107 -> ... -> 114 (depth 9 > legacy MAX_COMPONENT_RECURSION_DEPTH = 8).
+    mutable components: [|comp|::RuntimeComponentSliceRecord; 15];
+    mutable child_ids: [u64; 14];
+    child_ids[0u64] = 101u64;
+    child_ids[1u64] = 102u64;
+    child_ids[2u64] = 103u64;
+    child_ids[3u64] = 104u64;
+    child_ids[4u64] = 105u64;
+    child_ids[5u64] = 106u64;
+    components[0u64] = make_valid_component_slice_record(100u64, 2100u64, 0u64, 6u64);
+    components[1u64] = make_valid_component_slice_record(101u64, 2101u64, 0u64, 0u64);
+    components[2u64] = make_valid_component_slice_record(102u64, 2102u64, 0u64, 0u64);
+    components[3u64] = make_valid_component_slice_record(103u64, 2103u64, 0u64, 0u64);
+    components[4u64] = make_valid_component_slice_record(104u64, 2104u64, 0u64, 0u64);
+    components[5u64] = make_valid_component_slice_record(105u64, 2105u64, 0u64, 0u64);
+    populate_chain_components(@mutable components[..], @mutable child_ids[..], 0u64, 8u64);
+    // Attach final hop 113 -> 114 so chain reaches depth 9 (100 -> 106 -> 107 -> ... -> 114).
+    child_ids[13u64] = 114u64;
+    components[13u64] = make_valid_component_slice_record(113u64, 2113u64, 13u64, 1u64);
+    components[14u64] = make_valid_component_slice_record(114u64, 2114u64, 0u64, 0u64);
+
+    mutable work_stack: [|comp|::ComponentWorkEntry; 24];
+    mutable bound_children: [u64; 6];
+    let ok: |comp|::PrepareComponentSliceOutcome = |ife|::facade_prepare_component_binding_slices(
+        @components[..],
+        15u64,
+        @child_ids[..],
+        100u64,
+        true,
+        12u64,
+        32u64,
+        @mutable work_stack[..],
+        @mutable bound_children[..]
+    );
+    assert_true(ok.error_code == |hb|::RUNTIME_ERR_OK);
+    assert_true(ok.visited_component_count == 15u64);
+    assert_true(ok.binding.bound_child_count == 6u64 && ok.binding.installed_provider_id == 600u64);
+    assert_true(bound_children[0u64] == 101u64 && bound_children[5u64] == 106u64);
+
+    // Negative twin 1: depth cap 8 rejects depth-9 leaf 114.
+    let too_deep: |comp|::PrepareComponentSliceOutcome = |ife|::facade_prepare_component_binding_slices(
+        @components[..],
+        15u64,
+        @child_ids[..],
+        100u64,
+        true,
+        8u64,
+        32u64,
+        @mutable work_stack[..],
+        @mutable bound_children[..]
+    );
+    assert_true(too_deep.error_code == |hb|::RUNTIME_ERR_COMPONENT_BINDING);
+
+    // Negative twin 2: undersized bound_children slice (4 < 6 direct children) fails closed.
+    let short_bound: |comp|::PrepareComponentSliceOutcome = |ife|::facade_prepare_component_binding_slices(
+        @components[..],
+        15u64,
+        @child_ids[..],
+        100u64,
+        true,
+        12u64,
+        32u64,
+        @mutable work_stack[..],
+        @mutable bound_children[0u64..4u64]
+    );
+    assert_true(short_bound.error_code == |hb|::RUNTIME_ERR_COMPONENT_BINDING);
+
+    // Negative twin 3: companion mismatch at depth-9 leaf 114 is caught during traversal.
+    components[14u64].authority_subject = 999999u64;
+    let bad_leaf: |comp|::PrepareComponentSliceOutcome = |ife|::facade_prepare_component_binding_slices(
+        @components[..],
+        15u64,
+        @child_ids[..],
+        100u64,
+        true,
+        12u64,
+        32u64,
+        @mutable work_stack[..],
+        @mutable bound_children[..]
+    );
+    assert_true(bad_leaf.error_code == |hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION);
+}
