@@ -17,7 +17,33 @@ import gamma
 sys.setrecursionlimit(4096)
 
 
+def tape_capacity_control(work, seconds):
+    # Call across the entire seed hole. The last legal byte must execute
+    # as ret (falling into zero-filled memory would halt with register 0).
+    tape = gamma.Tape()
+    tape.emit("call", "last")
+    tape.emit("halt", 255)
+    tape.data.extend(bytes(16_777_212 - len(tape.data) - 13))
+    tape.mark("last")
+    tape.emit("imm", 0, 65)
+    tape.emit("write", 0)
+    tape.emit("ret")
+    try:
+        tape.emit("ret")
+    except gamma.Invalid as error:
+        assert "seed hole" in str(error)
+    else:
+        raise AssertionError("accepted one byte beyond the seed hole")
+    artifact = work / "capacity.tape"
+    artifact.write_bytes(tape.finish())
+    executable = work / "capacity"
+    compiled.stamp(artifact, executable)
+    assert compiled.execute(executable, b"", seconds) == (0, b"A")
+    print("controls: full seed hole executed through final ret and refused one extra byte")
+
+
 def host_compiler_controls(work, seconds=None):
+    tape_capacity_control(work, seconds)
     (work / "invalid.gamma").write_bytes(compiled.INVALID_GAMMA[0])
     (work / "existing.tape").write_bytes(b"previous artifact")
     refused = subprocess.run([sys.executable, str(compiled.ROOT / "tests/bootstrap/compiled_vm/gamma.py"),

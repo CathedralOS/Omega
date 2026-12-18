@@ -15,6 +15,7 @@ import sys
 import tempfile
 
 
+TAPE_CAPACITY = 16_777_212  # 16 MiB seed hole minus the length word.
 MASK = (1 << 64) - 1
 STACK, STACK_END = 0x02000000, 0x08000000
 INPUT, INPUT_END = 0x10000000, 0x18300000
@@ -159,6 +160,10 @@ class Tape:
     def emit(self, op, *args):
         opcode, widths = OPS[op]
         assert len(args) == len(widths)
+        # Refuse before growing either the instruction stream or its fixups.
+        width = 1 + len(widths) + 7 * widths.count("i")
+        if len(self.data) + width > TAPE_CAPACITY:
+            raise Invalid("compiled tape exceeds the Alpha seed hole")
         self.data.append(opcode)
         for width, arg in zip(widths, args):
             if width == "r":
@@ -200,7 +205,7 @@ class Tape:
         self.emit("store" if store else "load", 10 if store else 1, 1 if store else 10)
 
     def finish(self):
-        if len(self.data) > 16777212:
+        if len(self.data) > TAPE_CAPACITY:
             raise Invalid("compiled tape exceeds the Alpha seed hole")
         for offset, label in self.fixups:
             if label not in self.labels:
