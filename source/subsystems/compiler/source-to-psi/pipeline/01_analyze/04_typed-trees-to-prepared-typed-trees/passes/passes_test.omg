@@ -2727,3 +2727,98 @@ public machine test_wired_stage04_sibling_pass_modules()
     let rfr_bad: |rfr|::RecordClosePlan = |entrypoints|::pass_plan_record_close_emission(|rfr|::RECORD_OP_INSPECT, 1u64, 1u64, false, true, 3u64);
     require_true(rfr_bad.err_kind == |rfr|::CLOSE_ERR_WRONG_STATIC_ARITY);
 }
+
+machine fill_80_deep_symbols(
+    symbols: @mutable [|darg|::SymbolInfo],
+    i: u64
+)
+    requires symbols.length == 82u64 && i <= 82u64
+    terminates by 82u64 - i
+{
+    transition i < 82u64 {
+        false -> {},
+        true -> {
+            let parent_sym: u32 = match i <= 1u64 {
+                true -> 0u32,
+                false -> (i - 1u64) as u32
+            };
+            symbols[i] = |darg|::SymbolInfo {
+                parent: parent_sym,
+                has_owned_row: i == 1u64,
+                owned_row_index: 0u32,
+                ..
+            };
+            fill_80_deep_symbols(symbols, i + 1u64)
+        }
+    }
+}
+
+machine fill_48_deep_parent_edges(
+    parents: @mutable [|qp|::DefaultParentEdge],
+    i: u64
+)
+    requires parents.length == 50u64 && i <= 50u64
+    terminates by 50u64 - i
+{
+    transition i < 50u64 {
+        false -> {},
+        true -> {
+            let parent_sym: u32 = match i <= 1u64 {
+                true -> 0u32,
+                false -> (i - 1u64) as u32
+            };
+            parents[i] = |qp|::DefaultParentEdge {
+                parent_symbol: parent_sym,
+                is_trait_default: i == 1u64,
+                declaring_trait: match i == 1u64 {
+                    true -> 77u32,
+                    false -> 0u32
+                },
+                requirement: match i == 1u64 {
+                    true -> 88u32,
+                    false -> 0u32
+                }
+            };
+            fill_48_deep_parent_edges(parents, i + 1u64)
+        }
+    }
+}
+
+public machine test_floyd_cycle_safe_deep_enclosing_default_walks()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    // 1. `find_enclosing_default` resolves an 80-deep parent chain (exceeding old 64-depth cap).
+    mutable symbols: [|darg|::SymbolInfo; 82];
+    fill_80_deep_symbols(@mutable symbols[..], 0u64);
+    let rows: [|darg|::ConformanceRowEntry; 1] = [|darg|::ConformanceRowEntry { source_kind: |darg|::CONFORMANCE_SOURCE_TRAIT_DEFAULT, declaring_trait: 55u32, requirement: 66u32,.. }];
+    let ok_default: |darg|::EnclosingLookup = |darg|::find_enclosing_default(@symbols[..], @rows[..], 81u32, 55u32);
+    require_true(ok_default.found && ok_default.member.machine_sym == 1u32 && ok_default.member.requirement_sym == 66u32);
+
+    // Negative twin: lollipop cycle 81 -> ... -> 40 -> 45 -> ... -> 40 terminates via Floyd and returns found=false.
+    symbols[40u64] = |darg|::SymbolInfo {
+        parent: 45u32,
+        has_owned_row: false,
+        owned_row_index: 0u32,
+        ..
+    };
+    let cyc_default: |darg|::EnclosingLookup = |darg|::find_enclosing_default(@symbols[..], @rows[..], 81u32, 55u32);
+    require_true(!cyc_default.found);
+
+    // 2. `resolve_default_owner` resolves a 48-deep parent chain (exceeding old 32-depth cap).
+    mutable parents: [|qp|::DefaultParentEdge; 50];
+    fill_48_deep_parent_edges(@mutable parents[..], 0u64);
+    let owners: [u32; 1] = [49u32];
+    let ok_owner: |qp|::DefaultOwnerResult = |qp|::resolve_default_owner(@parents[..], @owners[..], 77u32, 0u64, false);
+    require_true(ok_owner.status == |qp|::SPEC_OK && ok_owner.found && ok_owner.machine_symbol == 1u32 && ok_owner.requirement == 88u32);
+
+    // Negative twin: lollipop cycle 49 -> ... -> 20 -> 25 -> ... -> 20 terminates via Floyd and returns found=false.
+    parents[20u64] = |qp|::DefaultParentEdge {
+        parent_symbol: 25u32,
+        is_trait_default: false,
+        declaring_trait: 0u32,
+        requirement: 0u32
+    };
+    let cyc_owner: |qp|::DefaultOwnerResult = |qp|::resolve_default_owner(@parents[..], @owners[..], 77u32, 0u64, false);
+    require_true(cyc_owner.status == |qp|::SPEC_OK && !cyc_owner.found);
+}

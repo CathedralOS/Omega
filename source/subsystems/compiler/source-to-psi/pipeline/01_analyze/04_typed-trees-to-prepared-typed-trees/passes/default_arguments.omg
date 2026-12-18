@@ -298,51 +298,60 @@ public machine find_enclosing_default(
     requires symbols.length <= 1048576u64
     requires rows.length <= 1048576u64
 {
-    mutable seen: [u32; 64];
-    walk(symbols, rows, owner, declaring, @mutable seen[..], 0u64)
-    machine seen_sym(
-        seen: @[u32],
-        seen_len: u64,
-        target: u32,
-        idx: u64
-    ) -> bool
-        requires seen_len <= seen.length
-        requires idx <= seen_len
-        terminates by seen_len - idx
-    {
-        transition idx == seen_len {
-            true -> false,
-            false -> {
-                transition seen[idx] == target {
-                    true -> true,
-                    false -> seen_sym(seen, seen_len, target, idx + 1u64)
+    walk(symbols, rows, owner, owner, true, declaring, symbols.length)
+
+    machine not_found(
+    ) -> EnclosingLookup {
+        EnclosingLookup {
+            found: false,
+            member: DefaultMember {
+                machine_sym: 0u32,
+                declaring_sym: 0u32,
+                requirement_sym: 0u32
+            }
+        }
+    }
+
+    machine advance_non_owned(
+        symbols: @[SymbolInfo],
+        node: u32
+    ) -> u32 {
+        let idx: u64 = node as u64;
+        match node > 0u32 && idx < symbols.length {
+            false -> 0u32,
+            true -> {
+                let info: SymbolInfo = symbols[idx];
+                match info.has_owned_row {
+                    true -> 0u32,
+                    false -> info.parent
                 }
             }
         }
     }
+
     machine walk(
         symbols: @[SymbolInfo],
         rows: @[ConformanceRowEntry],
         cur: u32,
+        hare: u32,
+        hare_active: bool,
         declaring: u32,
-        seen: @mutable [u32],
-        seen_len: u64
+        remaining_steps: u64
     ) -> EnclosingLookup
         requires symbols.length <= 1048576u64
         requires rows.length <= 1048576u64
-        requires 64u64 <= seen.length
-        requires seen_len <= 64u64
-        terminates by 64u64 - seen_len
+        terminates by remaining_steps
     {
         let idx: u64 = cur as u64;
-        transition seen_len < 64u64 && cur > 0u32 && idx < symbols.length && !seen_sym(seen, seen_len, cur, 0u64) {
+        transition remaining_steps > 0u64 && cur > 0u32 && idx < symbols.length {
+            false -> not_found(),
             true -> {
-                seen[seen_len] = cur;
                 let info: SymbolInfo = symbols[idx];
                 transition info.has_owned_row {
                     true -> {
                         let ridx: u64 = info.owned_row_index as u64;
                         transition ridx < rows.length {
+                            false -> not_found(),
                             true -> {
                                 let row: ConformanceRowEntry = rows[ridx];
                                 match row.source_kind == CONFORMANCE_SOURCE_TRAIT_DEFAULT && row.declaring_trait == declaring {
@@ -355,38 +364,25 @@ public machine find_enclosing_default(
                                                 requirement_sym: row.requirement
                                             }
                                         },
-                                    false ->
-                                        EnclosingLookup {
-                                            found: false,
-                                            member: DefaultMember {
-                                                machine_sym: 0u32,
-                                                declaring_sym: 0u32,
-                                                requirement_sym: 0u32
-                                            }
-                                        }
+                                    false -> not_found()
                                 }
-                            },
-                            false -> EnclosingLookup {
-                                    found: false,
-                                    member: DefaultMember {
-                                        machine_sym: 0u32,
-                                        declaring_sym: 0u32,
-                                        requirement_sym: 0u32
-                                    }
-                                }
+                            }
                         }
                     },
-                    false -> walk(symbols, rows, info.parent, declaring, seen, seen_len + 1u64)
-                }
-            },
-            false -> EnclosingLookup {
-                    found: false,
-                    member: DefaultMember {
-                        machine_sym: 0u32,
-                        declaring_sym: 0u32,
-                        requirement_sym: 0u32
+                    false -> {
+                        let next_cur: u32 = info.parent;
+                        let h1: u32 = match hare_active {
+                            true -> advance_non_owned(symbols, hare),
+                            false -> 0u32
+                        };
+                        let h2: u32 = advance_non_owned(symbols, h1);
+                        match h2 != 0u32 && h2 == next_cur {
+                            true -> not_found(),
+                            false -> walk(symbols, rows, next_cur, h2, h2 != 0u32, declaring, remaining_steps - 1u64)
+                        }
                     }
                 }
+            }
         }
     }
 }
