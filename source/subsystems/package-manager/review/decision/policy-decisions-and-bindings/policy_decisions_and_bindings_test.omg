@@ -522,3 +522,408 @@ public machine test_unbounded_policy_decisions_and_consumer_bindings_slices(
     inputs36[35u64].role = inputs36[33u64].role;
     require_true(|db|::semantic_bindings_by_consumer_into(@inputs36[..], 10u32, true, 20u32, @mutable seen36[..], @mutable groups12[..]).err == |db|::ERR_DUPLICATE_CONSUMER_ROLE);
 }
+
+machine fill_interleaved_subjects96_and_decisions64(
+    subjects: @mutable [|db|::PolicySubjectEntry],
+    decisions: @mutable [|db|::PolicyDecisionEntry],
+    idx: u64
+)
+    requires subjects.length == 96u64 && decisions.length == 64u64 && idx <= 96u64
+    terminates by 96u64 - idx
+{
+    transition idx < 96u64 {
+        false -> {},
+        true -> {
+            // Mix SUBJ_ROW (descending), SUBJ_SOURCE_REPLACEMENT (descending), and SUBJ_ROOT_ROLE at tail.
+            let kind: u8 = match idx == 95u64 {
+                true -> |db|::SUBJ_ROOT_ROLE,
+                false ->
+                    match idx % 3u64 == 0u64 {
+                        true -> |db|::SUBJ_SOURCE_REPLACEMENT,
+                        false -> |db|::SUBJ_ROW
+                    }
+            };
+            let digest: u64 = match idx == 95u64 {
+                true -> 0u64,
+                false -> 5000u64 - idx * 17u64
+            };
+            let req: bool = idx < 63u64 || idx == 95u64;
+            subjects[idx] = |db|::PolicySubjectEntry { kind: kind, digest_id: digest, required: req };
+            match idx < 63u64 {
+                true -> {
+                    decisions[62u64 - idx] = |db|::PolicyDecisionEntry {
+                        kind: kind,
+                        digest_id: digest,
+                        disposition: |db|::DISP_ACCEPT
+                    };
+                },
+                false -> {
+                    match idx == 95u64 {
+                        true -> {
+                            decisions[63u64] = |db|::PolicyDecisionEntry {
+                                kind: kind,
+                                digest_id: digest,
+                                disposition: |db|::DISP_ACCEPT
+                            };
+                        },
+                        false -> {}
+                    };
+                }
+            };
+            fill_interleaved_subjects96_and_decisions64(subjects, decisions, idx + 1u64)
+        }
+    }
+}
+
+machine verify_decisions_strictly_ascending(
+    decs: @[|db|::PolicyDecisionEntry],
+    idx: u64
+) -> bool
+    requires idx <= decs.length
+    terminates by decs.length - idx
+{
+    transition idx < decs.length {
+        false -> true,
+        true -> {
+            transition idx == 0u64 {
+                true -> verify_decisions_strictly_ascending(decs, 1u64),
+                false -> {
+                    let prev: |db|::PolicyDecisionEntry = decs[idx - 1u64];
+                    let cur: |db|::PolicyDecisionEntry = decs[idx];
+                    let asc: bool = match prev.kind != cur.kind {
+                        true -> prev.kind < cur.kind,
+                        false -> prev.digest_id < cur.digest_id
+                    };
+                    match asc {
+                        false -> false,
+                        true -> verify_decisions_strictly_ascending(decs, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_decisions_equal(
+    a: @[|db|::PolicyDecisionEntry],
+    b: @[|db|::PolicyDecisionEntry],
+    idx: u64
+) -> bool
+    requires a.length == b.length && idx <= a.length
+    terminates by a.length - idx
+{
+    transition idx < a.length {
+        false -> true,
+        true -> {
+            let da: |db|::PolicyDecisionEntry = a[idx];
+            let db_item: |db|::PolicyDecisionEntry = b[idx];
+            match da.kind == db_item.kind && da.digest_id == db_item.digest_id && da.disposition == db_item.disposition {
+                false -> false,
+                true -> verify_decisions_equal(a, b, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_policy_decisions_heapsort_scaling_and_order_paths(
+    _bufs: @mutable PolicyTestBufs
+)
+    satisfies PolicyDecisionsAndBindingsTests::run
+    crashes? Trap
+{
+    mutable raw_subj96: [|db|::PolicySubjectEntry; 96];
+    mutable decs64: [|db|::PolicyDecisionEntry; 64];
+    fill_interleaved_subjects96_and_decisions64(@mutable raw_subj96[..], @mutable decs64[..], 0u64);
+
+    mutable sorted_subj96: [|db|::PolicySubjectEntry; 96];
+    mutable sorted_decs64: [|db|::PolicyDecisionEntry; 64];
+    let res_unsorted: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+        777u64,
+        777u64,
+        @raw_subj96[..],
+        @decs64[..],
+        @mutable sorted_subj96[..],
+        @mutable sorted_decs64[..]
+    );
+    require_true(res_unsorted.err == |db|::DEC_OK && res_unsorted.decision_count == 64u64 && res_unsorted.all_accepted);
+    require_true(sorted_decs64[0u64].kind == |db|::SUBJ_ROOT_ROLE && sorted_decs64[0u64].digest_id == 0u64);
+    require_true(verify_decisions_strictly_ascending(@sorted_decs64[..], 0u64));
+
+    // Feed the already strictly ascending outputs back in to exercise the O(N) ascending fast path.
+    mutable fast_subj96: [|db|::PolicySubjectEntry; 96];
+    mutable fast_decs64: [|db|::PolicyDecisionEntry; 64];
+    let res_fast: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+        777u64,
+        777u64,
+        @sorted_subj96[..],
+        @sorted_decs64[..],
+        @mutable fast_subj96[..],
+        @mutable fast_decs64[..]
+    );
+    require_true(res_fast.err == |db|::DEC_OK && res_fast.decision_count == 64u64 && res_fast.all_accepted);
+    require_true(verify_decisions_equal(@sorted_decs64[..], @fast_decs64[..], 0u64));
+
+    // Partial rejection on unsorted 64 decisions resolves cleanly with all_accepted = false.
+    decs64[31u64].disposition = |db|::DISP_REJECT;
+    let res_rej: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+        777u64,
+        777u64,
+        @raw_subj96[..],
+        @decs64[..],
+        @mutable fast_subj96[..],
+        @mutable fast_decs64[..]
+    );
+    require_true(res_rej.err == |db|::DEC_OK && res_rej.decision_count == 64u64 && !res_rej.all_accepted);
+    decs64[31u64].disposition = |db|::DISP_ACCEPT;
+
+    // Negative twin 1: non-distant duplicate decision (indices 0 and 63) detected after heapsort.
+    let saved_dec: |db|::PolicyDecisionEntry = decs64[63u64];
+    decs64[63u64] = decs64[0u64];
+    let dup_dec_res: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+        777u64,
+        777u64,
+        @raw_subj96[..],
+        @decs64[..],
+        @mutable fast_subj96[..],
+        @mutable fast_decs64[..]
+    );
+    require_true(dup_dec_res.err == |db|::ERR_DUPLICATE_DECISION);
+    decs64[63u64] = saved_dec;
+
+    // Negative twin 2: non-blocking subject decision fails closed with ERR_NON_BLOCKING_CHANGE.
+    decs64[63u64] = |db|::PolicyDecisionEntry {
+        kind: raw_subj96[70u64].kind,
+        digest_id: raw_subj96[70u64].digest_id,
+        disposition: |db|::DISP_ACCEPT
+    };
+    let nb_res: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+        777u64,
+        777u64,
+        @raw_subj96[..],
+        @decs64[..],
+        @mutable fast_subj96[..],
+        @mutable fast_decs64[..]
+    );
+    require_true(nb_res.err == |db|::ERR_NON_BLOCKING_CHANGE);
+    decs64[63u64] = saved_dec;
+
+    // Negative twin 3: distant duplicate comparison subject (indices 0 and 94) detected after heapsort.
+    raw_subj96[94u64] = raw_subj96[0u64];
+    let dup_subj_res: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+        777u64,
+        777u64,
+        @raw_subj96[..],
+        @decs64[..],
+        @mutable fast_subj96[..],
+        @mutable fast_decs64[..]
+    );
+    require_true(dup_subj_res.err == |db|::ERR_DUPLICATE_COMPARISON_SUBJECT);
+}
+
+machine fill_interleaved_bindings120(
+    inputs: @mutable [|db|::SemanticBindingInput],
+    idx: u64
+)
+    requires inputs.length == 120u64 && idx <= 120u64
+    terminates by 120u64 - idx
+{
+    transition idx < 120u64 {
+        false -> {},
+        true -> {
+            // 3 rounds x 40 distinct (consumer, purpose) groups => 120 interleaved bindings.
+            let role: u8 = (idx / 40u64) as u8;
+            let group_ord: u64 = idx % 40u64;
+            let consumer_id: u64 = 1000u64 + (group_ord / 2u64);
+            let purpose: u8 = (group_ord % 2u64) as u8;
+            let target_id: u32 = match purpose == |db|::PURPOSE_PRODUCT {
+                true -> 10u32,
+                false -> 20u32
+            };
+            inputs[idx] = |db|::SemanticBindingInput {
+                consumer_id: consumer_id,
+                has_custody: true,
+                in_roster: true,
+                purpose: purpose,
+                target_id: target_id,
+                has_build_exec_profile: true,
+                build_exec_profile: 20u32,
+                role: role
+            };
+            fill_interleaved_bindings120(inputs, idx + 1u64)
+        }
+    }
+}
+
+machine dirty_u64_slots(
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        false -> {},
+        true -> {
+            slots[idx] = ((idx % 13u64) * 7u64) % 13u64;
+            dirty_u64_slots(slots, idx + 1u64)
+        }
+    }
+}
+
+machine verify_groups_equal(
+    a: @[|db|::ConsumerGroup],
+    b: @[|db|::ConsumerGroup],
+    idx: u64
+) -> bool
+    requires a.length == b.length && idx <= a.length
+    terminates by a.length - idx
+{
+    transition idx < a.length {
+        false -> true,
+        true -> {
+            let ga: |db|::ConsumerGroup = a[idx];
+            let gb: |db|::ConsumerGroup = b[idx];
+            match ga.consumer_id == gb.consumer_id && ga.purpose == gb.purpose && ga.binding_count == gb.binding_count {
+                false -> false,
+                true -> verify_groups_equal(a, b, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_semantic_bindings_indexed_scaling_parity_and_fail_closed(
+    _bufs: @mutable PolicyTestBufs
+)
+    satisfies PolicyDecisionsAndBindingsTests::run
+    crashes? Trap
+{
+    mutable inputs120: [|db|::SemanticBindingInput; 120];
+    fill_interleaved_bindings120(@mutable inputs120[..], 0u64);
+
+    // Reference result from `semantic_bindings_by_consumer_into`.
+    mutable ref_seen: [|db|::RoleKey; 120];
+    mutable ref_groups: [|db|::ConsumerGroup; 40];
+    let ref_res: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_into(
+        @inputs120[..],
+        10u32,
+        true,
+        20u32,
+        @mutable ref_seen[..],
+        @mutable ref_groups[..]
+    );
+    require_true(ref_res.err == |db|::BIND_OK && ref_res.group_count == 40u64);
+
+    // Indexed path on dirty prime-sized hash tables (131 and 53).
+    mutable idx_seen: [|db|::RoleKey; 120];
+    mutable idx_groups: [|db|::ConsumerGroup; 40];
+    mutable prime_role_slots: [u64; 131];
+    mutable prime_group_slots: [u64; 53];
+    dirty_u64_slots(@mutable prime_role_slots[..], 0u64);
+    dirty_u64_slots(@mutable prime_group_slots[..], 0u64);
+    let prime_res: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_indexed(
+        @inputs120[..],
+        10u32,
+        true,
+        20u32,
+        @mutable idx_seen[..],
+        @mutable prime_role_slots[..],
+        @mutable idx_groups[..],
+        @mutable prime_group_slots[..]
+    );
+    require_true(prime_res.err == |db|::BIND_OK && prime_res.group_count == 40u64);
+    require_true(verify_groups_equal(@ref_groups[..], @idx_groups[..], 0u64));
+    require_true(idx_groups[0u64].binding_count == 3u64 && idx_groups[39u64].binding_count == 3u64);
+
+    // Indexed path at 100% load (120 role slots, 40 group slots) on dirty scratch.
+    mutable full_role_slots: [u64; 120];
+    mutable full_group_slots: [u64; 40];
+    dirty_u64_slots(@mutable full_role_slots[..], 0u64);
+    dirty_u64_slots(@mutable full_group_slots[..], 0u64);
+    let full_res: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_indexed(
+        @inputs120[..],
+        10u32,
+        true,
+        20u32,
+        @mutable idx_seen[..],
+        @mutable full_role_slots[..],
+        @mutable idx_groups[..],
+        @mutable full_group_slots[..]
+    );
+    require_true(full_res.err == |db|::BIND_OK && full_res.group_count == 40u64);
+    require_true(verify_groups_equal(@ref_groups[..], @idx_groups[..], 0u64));
+
+    // Empty input succeeds cleanly even with empty scratch slices.
+    let empty_res: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_indexed(
+        @inputs120[0u64..0u64],
+        10u32,
+        true,
+        20u32,
+        @mutable idx_seen[0u64..0u64],
+        @mutable full_role_slots[0u64..0u64],
+        @mutable idx_groups[0u64..0u64],
+        @mutable full_group_slots[0u64..0u64]
+    );
+    require_true(empty_res.err == |db|::BIND_OK && empty_res.group_count == 0u64);
+
+    // Negative twin 1: undersized role_slots (119 < 120) fails closed with ERR_CAPACITY.
+    require_true(|db|::semantic_bindings_by_consumer_indexed(
+        @inputs120[..],
+        10u32,
+        true,
+        20u32,
+        @mutable idx_seen[..],
+        @mutable full_role_slots[0u64..119u64],
+        @mutable idx_groups[..],
+        @mutable prime_group_slots[..]
+    ).err == |db|::ERR_CAPACITY);
+
+    // Negative twin 2: undersized group_slots (39 < 40) fails closed with ERR_CAPACITY.
+    require_true(|db|::semantic_bindings_by_consumer_indexed(
+        @inputs120[..],
+        10u32,
+        true,
+        20u32,
+        @mutable idx_seen[..],
+        @mutable prime_role_slots[..],
+        @mutable idx_groups[..],
+        @mutable full_group_slots[0u64..39u64]
+    ).err == |db|::ERR_CAPACITY);
+
+    // Negative twin 3: undersized groups_out (39 < 40) fails closed with ERR_CAPACITY.
+    require_true(|db|::semantic_bindings_by_consumer_indexed(
+        @inputs120[..],
+        10u32,
+        true,
+        20u32,
+        @mutable idx_seen[..],
+        @mutable prime_role_slots[..],
+        @mutable idx_groups[0u64..39u64],
+        @mutable prime_group_slots[..]
+    ).err == |db|::ERR_CAPACITY);
+
+    // Negative twin 4: duplicate role at index 119 fails closed with ERR_DUPLICATE_CONSUMER_ROLE.
+    inputs120[119u64].role = inputs120[39u64].role;
+    require_true(|db|::semantic_bindings_by_consumer_indexed(
+        @inputs120[..],
+        10u32,
+        true,
+        20u32,
+        @mutable idx_seen[..],
+        @mutable prime_role_slots[..],
+        @mutable idx_groups[..],
+        @mutable prime_group_slots[..]
+    ).err == |db|::ERR_DUPLICATE_CONSUMER_ROLE);
+
+    // Negative twin 5: context mismatch on input 0 takes precedence even with 0-length group_slots.
+    inputs120[0u64].in_roster = false;
+    require_true(|db|::semantic_bindings_by_consumer_indexed(
+        @inputs120[..],
+        10u32,
+        true,
+        20u32,
+        @mutable idx_seen[..],
+        @mutable prime_role_slots[..],
+        @mutable idx_groups[..],
+        @mutable full_group_slots[0u64..0u64]
+    ).err == |db|::ERR_CONTEXT_MISMATCH);
+}
