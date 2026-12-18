@@ -37,8 +37,10 @@ public machine test_storage_budget_replace_and_concat()
     let init: |st|::BudgetLedger = |st|::BudgetLedger { live_bytes: 0u64, peak_bytes: 0u64, limit_bytes: 8u64 };
     let abc: [u8; 3] = [97u8, 98u8, 99u8];
     mutable buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    let c1: |st|::StorageCopyResult = |st|::storage_copy_into(init, @abc[..], 3u64, @mutable buf[..]);
+    let c1: |st|::StorageCopyResult = |bs_ep|::bs_storage_copy_into(init, @abc[..], 3u64, @mutable buf[..]);
     assert_true(c1.status == |st|::BS_OK && c1.new_len == 3u64 && c1.ledger.live_bytes == 3u64);
+    mutable tiny_dst: [u8; 2];
+    assert_true(|bs_ep|::bs_storage_copy_into(init, @abc[..], 3u64, @mutable tiny_dst[..]).status == |st|::BS_ERR_CAPACITY);
 
     // Sibling reserves 4 bytes -> live=7, limit=8.
     let sib: |st|::BudgetOpResult = |st|::budget_grow(c1.ledger, 4u64);
@@ -46,29 +48,30 @@ public machine test_storage_budget_replace_and_concat()
 
     // Replace with 5 bytes fails without altering contents or live budget.
     let five: [u8; 5] = [49u8, 50u8, 51u8, 52u8, 53u8];
-    let r_fail: |st|::StorageCopyResult = |st|::storage_replace_into(sib.ledger, c1.new_len, @five[..], 5u64, @mutable buf[..]);
+    let r_fail: |st|::StorageCopyResult = |bs_ep|::bs_storage_replace_into(sib.ledger, c1.new_len, @five[..], 5u64, @mutable buf[..]);
     assert_true(r_fail.status == |st|::BS_ERR_BUDGET_EXCEEDED && r_fail.new_len == 3u64 && r_fail.ledger.live_bytes == 7u64);
     assert_true(buf[0u64] == 97u8 && buf[1u64] == 98u8 && buf[2u64] == 99u8);
 
     // Drop sibling -> live=3; now replace with 5 bytes succeeds (live=5).
     let after_drop: |st|::BudgetOpResult = |st|::budget_shrink(r_fail.ledger, 4u64);
     assert_true(after_drop.status == |st|::BS_OK && after_drop.ledger.live_bytes == 3u64);
-    let r_ok: |st|::StorageCopyResult = |st|::storage_replace_into(after_drop.ledger, 3u64, @five[..], 5u64, @mutable buf[..]);
+    let r_ok: |st|::StorageCopyResult = |bs_ep|::bs_storage_replace_into(after_drop.ledger, 3u64, @five[..], 5u64, @mutable buf[..]);
     assert_true(r_ok.status == |st|::BS_OK && r_ok.new_len == 5u64 && r_ok.ledger.live_bytes == 5u64);
     assert_true(buf[0u64] == 49u8 && buf[4u64] == 53u8);
 
     // Shrink to 1 byte releases 4 bytes of budget (live=1).
     let one: [u8; 1] = [120u8];
-    let r_shrink: |st|::StorageCopyResult = |st|::storage_replace_into(r_ok.ledger, r_ok.new_len, @one[..], 1u64, @mutable buf[..]);
+    let r_shrink: |st|::StorageCopyResult = |bs_ep|::bs_storage_replace_into(r_ok.ledger, r_ok.new_len, @one[..], 1u64, @mutable buf[..]);
     assert_true(r_shrink.status == |st|::BS_OK && r_shrink.new_len == 1u64 && r_shrink.ledger.live_bytes == 1u64);
 
     // Direct concatenation without pre-zeroing.
     let left: [u8; 2] = [10u8, 20u8];
     let right: [u8; 3] = [30u8, 40u8, 50u8];
     mutable cat: [u8; 6] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    let cat_res: |st|::StorageCopyResult = |st|::storage_concat_into(r_shrink.ledger, 6u64, @left[..], 2u64, @right[..], 3u64, @mutable cat[..]);
+    let cat_res: |st|::StorageCopyResult = |bs_ep|::bs_storage_concat_into(r_shrink.ledger, 6u64, @left[..], 2u64, @right[..], 3u64, @mutable cat[..]);
     assert_true(cat_res.status == |st|::BS_OK && cat_res.new_len == 5u64 && cat_res.ledger.live_bytes == 6u64);
     assert_true(cat[0u64] == 10u8 && cat[1u64] == 20u8 && cat[2u64] == 30u8 && cat[4u64] == 50u8);
+    assert_true(|bs_ep|::bs_storage_concat_into(r_shrink.ledger, 4u64, @left[..], 2u64, @right[..], 3u64, @mutable cat[..]).status == |st|::BS_ERR_CAPACITY);
 }
 
 public machine test_view_subslice_cow_and_coordinates()
@@ -324,7 +327,7 @@ public machine test_field_index_store_equality_and_predicates()
     let low_ledger: |st|::BudgetLedger = |st|::BudgetLedger { live_bytes: 1u64, peak_bytes: 5u64, limit_bytes: 8u64 };
     mutable keep_buf: [u8; 4] = [11u8, 22u8, 33u8, 44u8];
     let rep_one: [u8; 1] = [99u8];
-    let shrink_fail: |st|::StorageCopyResult = |st|::storage_replace_into(low_ledger, 4u64, @rep_one[..], 1u64, @mutable keep_buf[..]);
+    let shrink_fail: |st|::StorageCopyResult = |bs_ep|::bs_storage_replace_into(low_ledger, 4u64, @rep_one[..], 1u64, @mutable keep_buf[..]);
     assert_true(shrink_fail.status != |st|::BS_OK && shrink_fail.new_len == 4u64 && keep_buf[0u64] == 11u8);
 }
 
