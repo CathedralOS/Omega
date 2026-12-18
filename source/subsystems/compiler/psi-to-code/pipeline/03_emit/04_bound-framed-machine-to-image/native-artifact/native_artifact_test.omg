@@ -3977,3 +3977,200 @@ public machine test_sealed_provider_table_stable_heapsort_with_scratch(
     require_ok(dst[1u64].req_hash == 200u64 && dst[1u64].plan_digest[0u64] == 0x21u8);
     require_ok(dst[2u64].req_hash == 300u64 && dst[2u64].plan_digest[0u64] == 0x31u8);
 }
+
+machine init_reversed_occurrences_loop(
+    expected: @mutable [|ev|::PhysicalOccurrence],
+    children: @mutable [|ev|::PhysicalChildCoord],
+    seen: @mutable [u8],
+    idx: u64
+)
+    requires expected.length == 150u64 && children.length == 150u64 && seen.length == 150u64 && idx <= 150u64
+    terminates by 150u64 - idx
+{
+    transition idx < 150u64 {
+        false -> {},
+        true -> {
+            let rev: u64 = 149u64 - idx;
+            let role: u8 = match (rev % 2u64) == 0u64 {
+                true -> |ev|::ROLE_OPERATOR,
+                false -> |ev|::ROLE_BOUNDARY
+            };
+            let occ: |ev|::PhysicalOccurrence = |ev|::PhysicalOccurrence { role_tag: role, identity: rev + 10u64 };
+            expected[idx] = occ;
+            children[rev] = |ev|::PhysicalChildCoord { projection_id: 42u64, occurrence: occ, parent_role: role };
+            seen[idx] = 9u8;
+            init_reversed_occurrences_loop(expected, children, seen, idx + 1u64)
+        }
+    }
+}
+
+machine init_sorted_4200_occurrences_loop(
+    expected: @mutable [|ev|::PhysicalOccurrence],
+    children: @mutable [|ev|::PhysicalChildCoord],
+    seen: @mutable [u8],
+    idx: u64
+)
+    requires expected.length == 4200u64 && children.length == 4200u64 && seen.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            let occ: |ev|::PhysicalOccurrence = |ev|::PhysicalOccurrence { role_tag: |ev|::ROLE_OPERATOR, identity: idx + 1u64 };
+            expected[idx] = occ;
+            children[4199u64 - idx] = |ev|::PhysicalChildCoord {
+                projection_id: 99u64,
+                occurrence: occ,
+                parent_role: |ev|::ROLE_OPERATOR
+            };
+            seen[idx] = 7u8;
+            init_sorted_4200_occurrences_loop(expected, children, seen, idx + 1u64)
+        }
+    }
+}
+
+machine init_200_plans_loop(
+    plans: @mutable [|ev|::SelectedPlanRow],
+    idx: u64
+)
+    requires plans.length == 200u64 && idx <= 200u64
+    terminates by 200u64 - idx
+{
+    transition idx < 200u64 {
+        false -> {},
+        true -> {
+            plans[idx] = |ev|::SelectedPlanRow {
+                report_identity: (idx >> 1u64) + 10u64,
+                req_id: idx * 3u64 + 1u64
+            };
+            init_200_plans_loop(plans, idx + 1u64)
+        }
+    }
+}
+
+machine init_100_reports_loop(
+    reported: @mutable [|ev|::ProviderExecutionRow],
+    required: @mutable [|ev|::ProviderExecutionRow],
+    idx: u64
+)
+    requires reported.length == 100u64 && required.length == 100u64 && idx <= 100u64
+    terminates by 100u64 - idx
+{
+    transition idx < 100u64 {
+        false -> {},
+        true -> {
+            let plan_idx: u64 = idx * 2u64 + 1u64;
+            let row: |ev|::ProviderExecutionRow = |ev|::ProviderExecutionRow {
+                req_id: plan_idx * 3u64 + 1u64,
+                plan_report_id: (plan_idx >> 1u64) + 10u64,
+                exec_report_id: idx + 1000u64,
+                exec_fingerprint: idx + 2000u64,
+                root_report_id: 777u64,
+                contract_fingerprint: 888u64
+            };
+            reported[idx] = row;
+            required[idx] = row;
+            init_100_reports_loop(reported, required, idx + 1u64)
+        }
+    }
+}
+
+public machine test_evidence_indexed_child_coordinates_and_bsearch_reports(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    // 1. 150 reverse-ordered occurrences: parity between indexed and direct validators (with dirty seen scratch).
+    mutable rev_expected: [|ev|::PhysicalOccurrence; 150];
+    mutable rev_children: [|ev|::PhysicalChildCoord; 150];
+    mutable rev_seen: [u8; 150];
+    mutable rev_order: [u64; 150];
+    init_reversed_occurrences_loop(@mutable rev_expected[..], @mutable rev_children[..], @mutable rev_seen[..], 0u64);
+
+    let r_idx: u8 = |naep|::validate_exact_physical_child_coordinates_indexed(
+        42u64,
+        @rev_expected[..],
+        @rev_children[..],
+        @mutable rev_order[..],
+        @mutable rev_seen[..]
+    );
+    let r_dir: u8 = |naep|::validate_exact_physical_child_coordinates(42u64, @rev_expected[..], @rev_children[..], @mutable rev_seen[..]);
+    require_ok(r_idx == |ev|::EVIDENCE_OK && r_dir == |ev|::EVIDENCE_OK);
+
+    // Negative twins on indexed & direct child coordinate validators.
+    let saved_child: |ev|::PhysicalChildCoord = rev_children[75u64];
+    rev_children[75u64].projection_id = 41u64;
+    require_ok(|naep|::validate_exact_physical_child_coordinates_indexed(
+        42u64,
+        @rev_expected[..],
+        @rev_children[..],
+        @mutable rev_order[..],
+        @mutable rev_seen[..]
+    ) == |ev|::EVIDENCE_DETACHED_PROJECTION);
+    rev_children[75u64] = saved_child;
+    rev_children[75u64].parent_role = 99u8;
+    require_ok(|naep|::validate_exact_physical_child_coordinates_indexed(
+        42u64,
+        @rev_expected[..],
+        @rev_children[..],
+        @mutable rev_order[..],
+        @mutable rev_seen[..]
+    ) == |ev|::EVIDENCE_ROLE_MISMATCH);
+    rev_children[75u64] = rev_children[74u64];
+    require_ok(|naep|::validate_exact_physical_child_coordinates_indexed(
+        42u64,
+        @rev_expected[..],
+        @rev_children[..],
+        @mutable rev_order[..],
+        @mutable rev_seen[..]
+    ) == |ev|::EVIDENCE_DUP_OBSERVED);
+    rev_children[75u64] = saved_child;
+    require_ok(|naep|::validate_exact_physical_child_coordinates_indexed(
+        42u64,
+        @rev_expected[..],
+        @rev_children[..149u64],
+        @mutable rev_order[..],
+        @mutable rev_seen[..]
+    ) == |ev|::EVIDENCE_MISSING_OCCURRENCE);
+    let saved_exp: |ev|::PhysicalOccurrence = rev_expected[120u64];
+    rev_expected[120u64] = rev_expected[10u64];
+    require_ok(|naep|::validate_exact_physical_child_coordinates_indexed(
+        42u64,
+        @rev_expected[..],
+        @rev_children[..],
+        @mutable rev_order[..],
+        @mutable rev_seen[..]
+    ) == |ev|::EVIDENCE_DUP_EXPECTED);
+    rev_expected[120u64] = saved_exp;
+
+    // 2. 4,200 sorted occurrences & children (> old 4,096 cap) via O(E + C log E) sorted fast path.
+    mutable big_expected: [|ev|::PhysicalOccurrence; 4200];
+    mutable big_children: [|ev|::PhysicalChildCoord; 4200];
+    mutable big_seen: [u8; 4200];
+    init_sorted_4200_occurrences_loop(@mutable big_expected[..], @mutable big_children[..], @mutable big_seen[..], 0u64);
+    require_ok(|naep|::validate_exact_physical_child_coordinates(99u64, @big_expected[..], @big_children[..], @mutable big_seen[..]) == |ev|::EVIDENCE_OK);
+
+    // 3. 200 sorted SelectedPlanRow + 100 ProviderExecutionRow via O(log P) binary search.
+    mutable plans: [|ev|::SelectedPlanRow; 200];
+    mutable reported: [|ev|::ProviderExecutionRow; 100];
+    mutable required: [|ev|::ProviderExecutionRow; 100];
+    init_200_plans_loop(@mutable plans[..], 0u64);
+    init_100_reports_loop(@mutable reported[..], @mutable required[..], 0u64);
+    require_ok(|naep|::validate_provider_execution_reports(@plans[..], @reported[..], @required[..]) == |ev|::EVIDENCE_OK);
+
+    // Negative twin: unselected plan id.
+    let saved_rep: |ev|::ProviderExecutionRow = reported[50u64];
+    reported[50u64].plan_report_id = 9999u64;
+    require_ok(|naep|::validate_provider_execution_reports(@plans[..], @reported[..], @required[..]) == |ev|::EVIDENCE_UNSELECTED_PLAN);
+
+    // Negative twin: selected plan id exists, but (plan_id, req_id) pair is absent.
+    reported[50u64] = saved_rep;
+    reported[50u64].plan_report_id = 10u64;
+    require_ok(|naep|::validate_provider_execution_reports(@plans[..], @reported[..], @required[..]) == |ev|::EVIDENCE_ABSENT_REQ);
+
+    // Negative twin: mismatch vs required slice.
+    reported[50u64] = saved_rep;
+    required[50u64].exec_fingerprint = 0u64;
+    require_ok(|naep|::validate_provider_execution_reports(@plans[..], @reported[..], @required[..]) == |ev|::EVIDENCE_REPORT_MISMATCH);
+}

@@ -542,11 +542,111 @@ machine clear_seen_loop(
     terminates by count - i
 {
     transition i < count {
-        false -> {
-        },
+        false -> {},
         _ -> {
             seen[i] = 0u8;
             clear_seen_loop(seen, count, i + 1u64)
+        }
+    }
+}
+
+machine occurrence_lt(
+    a: PhysicalOccurrence,
+    b: PhysicalOccurrence
+) -> bool {
+    a.role_tag < b.role_tag || (a.role_tag == b.role_tag && a.identity < b.identity)
+}
+
+machine expected_strictly_increasing(
+    expected: @[PhysicalOccurrence],
+    i: u64
+) -> bool
+    requires i >= 1u64 && i <= expected.length
+    terminates by expected.length - i
+{
+    transition i < expected.length {
+        false -> true,
+        true ->
+            match occurrence_lt(expected[i - 1u64], expected[i]) {
+                false -> false,
+                true -> expected_strictly_increasing(expected, i + 1u64)
+            }
+    }
+}
+
+machine binary_search_expected_direct(
+    expected: @[PhysicalOccurrence],
+    needle: PhysicalOccurrence,
+    lo: u64,
+    len: u64
+) -> u64
+    requires lo <= expected.length && len <= expected.length - lo
+    terminates by len
+{
+    transition len > 0u64 {
+        false -> expected.length,
+        true -> {
+            let half: u64 = len / 2u64;
+            let mid: u64 = lo + half;
+            let cur: PhysicalOccurrence = expected[mid];
+            match occurrence_eq(cur, needle) {
+                true -> mid,
+                false ->
+                    match occurrence_lt(cur, needle) {
+                        true -> binary_search_expected_direct(expected, needle, mid + 1u64, len - half - 1u64),
+                        false ->
+                            match half <= expected.length - lo {
+                                true -> binary_search_expected_direct(expected, needle, lo, half),
+                                false -> expected.length
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine check_children_sorted_loop(
+    projection_id: u64,
+    expected: @[PhysicalOccurrence],
+    children: @[PhysicalChildCoord],
+    seen: @mutable [u8],
+    i: u64,
+    seen_count: u64
+) -> u8
+    requires expected.length <= seen.length
+    requires i <= children.length
+    requires seen_count <= i
+    terminates by children.length - i
+{
+    transition i < children.length {
+        false ->
+            match seen_count == expected.length {
+                true -> EVIDENCE_OK,
+                _ -> EVIDENCE_MISSING_OCCURRENCE
+            },
+        _ -> {
+            let child: PhysicalChildCoord = children[i];
+            match child.projection_id == projection_id {
+                false -> EVIDENCE_DETACHED_PROJECTION,
+                _ ->
+                    match child.parent_role == child.occurrence.role_tag {
+                        false -> EVIDENCE_ROLE_MISMATCH,
+                        _ -> {
+                            let idx: u64 = binary_search_expected_direct(expected, child.occurrence, 0u64, expected.length);
+                            match idx < expected.length {
+                                false -> EVIDENCE_ROLE_MISMATCH,
+                                _ ->
+                                    match seen[idx] != 0u8 {
+                                        true -> EVIDENCE_DUP_OBSERVED,
+                                        _ -> {
+                                            seen[idx] = 1u8;
+                                            check_children_sorted_loop(projection_id, expected, children, seen, i + 1u64, seen_count + 1u64)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
         }
     }
 }
@@ -560,7 +660,6 @@ machine check_children_loop(
     seen_count: u64
 ) -> u8
     requires expected.length <= seen.length
-    requires children.length <= 4096u64
     requires i <= children.length
     requires seen_count <= i
     terminates by children.length - i
@@ -605,13 +704,288 @@ public machine validate_exact_physical_child_coordinates(
     seen: @mutable [u8]
 ) -> u8
     requires expected.length <= seen.length
-    requires children.length <= 4096u64
 {
-    match has_duplicate_expected_loop(expected, 0u64) {
-        true -> EVIDENCE_DUP_EXPECTED,
-        _ -> {
+    let is_strict: bool = match expected.length <= 1u64 {
+        true -> true,
+        false -> expected_strictly_increasing(expected, 1u64)
+    };
+    match is_strict {
+        true -> {
             clear_seen_loop(seen, expected.length, 0u64);
-            check_children_loop(projection_id, expected, children, seen, 0u64, 0u64)
+            check_children_sorted_loop(projection_id, expected, children, seen, 0u64, 0u64)
+        },
+        false ->
+            match has_duplicate_expected_loop(expected, 0u64) {
+                true -> EVIDENCE_DUP_EXPECTED,
+                _ -> {
+                    clear_seen_loop(seen, expected.length, 0u64);
+                    check_children_loop(projection_id, expected, children, seen, 0u64, 0u64)
+                }
+            }
+    }
+}
+
+machine init_order_indices_loop(
+    order: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= order.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            order[idx] = idx;
+            init_order_indices_loop(order, count, idx + 1u64)
+        }
+    }
+}
+
+machine ordered_occ_lt(
+    expected: @[PhysicalOccurrence],
+    left_idx: u64,
+    right_idx: u64
+) -> bool {
+    match left_idx < expected.length && right_idx < expected.length {
+        false -> false,
+        true -> {
+            let a: PhysicalOccurrence = expected[left_idx];
+            let b: PhysicalOccurrence = expected[right_idx];
+            match occurrence_lt(a, b) {
+                true -> true,
+                false ->
+                    match occurrence_lt(b, a) {
+                        true -> false,
+                        false -> left_idx < right_idx
+                    }
+            }
+        }
+    }
+}
+
+machine occ_sift_down(
+    expected: @[PhysicalOccurrence],
+    order: @mutable [u64],
+    heap_size: u64,
+    root: u64
+)
+    requires heap_size <= order.length && root < heap_size
+    terminates by heap_size - root
+{
+    let tail_count: u64 = heap_size - root;
+    transition tail_count > root + 1u64 {
+        false -> {},
+        true -> {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left_child: u64 = heap_size - rem_after_left;
+            let best_after_left: u64 = match left_child < heap_size && ordered_occ_lt(expected, order[root], order[left_child]) {
+                true -> left_child,
+                false -> root
+            };
+            let best_index: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (rem_after_left - 1u64);
+                    match right_child < heap_size && best_after_left < heap_size && ordered_occ_lt(expected, order[best_after_left], order[right_child]) {
+                        true -> right_child,
+                        false -> best_after_left
+                    }
+                },
+                false -> best_after_left
+            };
+            transition best_index > root && best_index < heap_size && heap_size - best_index < heap_size - root {
+                false -> {},
+                true -> {
+                    let saved: u64 = order[root];
+                    order[root] = order[best_index];
+                    order[best_index] = saved;
+                    occ_sift_down(expected, order, heap_size, best_index)
+                }
+            }
+        }
+    }
+}
+
+machine occ_build_heap(
+    expected: @[PhysicalOccurrence],
+    order: @mutable [u64],
+    count: u64,
+    remaining: u64
+)
+    requires count <= order.length && remaining <= count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let root: u64 = remaining - 1u64;
+            occ_sift_down(expected, order, count, root);
+            occ_build_heap(expected, order, count, root)
+        }
+    }
+}
+
+machine occ_extract_heap(
+    expected: @[PhysicalOccurrence],
+    order: @mutable [u64],
+    heap_size: u64
+)
+    requires heap_size <= order.length
+    terminates by heap_size
+{
+    transition heap_size > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = heap_size - 1u64;
+            let saved: u64 = order[0u64];
+            order[0u64] = order[last];
+            order[last] = saved;
+            occ_sift_down(expected, order, last, 0u64);
+            occ_extract_heap(expected, order, last)
+        }
+    }
+}
+
+machine ordered_has_duplicate(
+    expected: @[PhysicalOccurrence],
+    order: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= expected.length && count <= order.length && idx >= 1u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> false,
+        true -> {
+            let prev_idx: u64 = order[idx - 1u64];
+            let cur_idx: u64 = order[idx];
+            match prev_idx < expected.length && cur_idx < expected.length && occurrence_eq(expected[prev_idx], expected[cur_idx]) {
+                true -> true,
+                false -> ordered_has_duplicate(expected, order, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine binary_search_expected_ordered(
+    expected: @[PhysicalOccurrence],
+    order: @[u64],
+    needle: PhysicalOccurrence,
+    lo: u64,
+    len: u64
+) -> u64
+    requires expected.length <= order.length && lo <= expected.length && len <= expected.length - lo
+    terminates by len
+{
+    transition len > 0u64 {
+        false -> expected.length,
+        true -> {
+            let half: u64 = len / 2u64;
+            let mid: u64 = lo + half;
+            let slot: u64 = order[mid];
+            match slot < expected.length {
+                false -> expected.length,
+                true -> {
+                    let cur: PhysicalOccurrence = expected[slot];
+                    match occurrence_eq(cur, needle) {
+                        true -> slot,
+                        false ->
+                            match occurrence_lt(cur, needle) {
+                                true -> binary_search_expected_ordered(expected, order, needle, mid + 1u64, len - half - 1u64),
+                                false ->
+                                    match half <= expected.length - lo {
+                                        true -> binary_search_expected_ordered(expected, order, needle, lo, half),
+                                        false -> expected.length
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_children_ordered_loop(
+    projection_id: u64,
+    expected: @[PhysicalOccurrence],
+    order: @[u64],
+    children: @[PhysicalChildCoord],
+    seen: @mutable [u8],
+    i: u64,
+    seen_count: u64
+) -> u8
+    requires expected.length <= order.length && expected.length <= seen.length
+    requires i <= children.length
+    requires seen_count <= i
+    terminates by children.length - i
+{
+    transition i < children.length {
+        false ->
+            match seen_count == expected.length {
+                true -> EVIDENCE_OK,
+                _ -> EVIDENCE_MISSING_OCCURRENCE
+            },
+        _ -> {
+            let child: PhysicalChildCoord = children[i];
+            match child.projection_id == projection_id {
+                false -> EVIDENCE_DETACHED_PROJECTION,
+                _ ->
+                    match child.parent_role == child.occurrence.role_tag {
+                        false -> EVIDENCE_ROLE_MISMATCH,
+                        _ -> {
+                            let idx: u64 = binary_search_expected_ordered(expected, order, child.occurrence, 0u64, expected.length);
+                            match idx < expected.length {
+                                false -> EVIDENCE_ROLE_MISMATCH,
+                                _ ->
+                                    match seen[idx] != 0u8 {
+                                        true -> EVIDENCE_DUP_OBSERVED,
+                                        _ -> {
+                                            seen[idx] = 1u8;
+                                            check_children_ordered_loop(projection_id, expected, order, children, seen, i + 1u64, seen_count + 1u64)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// O((E + C) log E) indexed validator for arbitrary-order expected occurrences using
+// caller-owned `order_scratch` (falls back to zero-sort O(E + C log E) when already sorted).
+public machine validate_exact_physical_child_coordinates_indexed(
+    projection_id: u64,
+    expected: @[PhysicalOccurrence],
+    children: @[PhysicalChildCoord],
+    order_scratch: @mutable [u64],
+    seen: @mutable [u8]
+) -> u8
+    requires expected.length <= order_scratch.length
+    requires expected.length <= seen.length
+{
+    let count: u64 = expected.length;
+    let is_strict: bool = match count <= 1u64 {
+        true -> true,
+        false -> expected_strictly_increasing(expected, 1u64)
+    };
+    match is_strict {
+        true -> {
+            clear_seen_loop(seen, count, 0u64);
+            check_children_sorted_loop(projection_id, expected, children, seen, 0u64, 0u64)
+        },
+        false -> {
+            init_order_indices_loop(order_scratch, count, 0u64);
+            occ_build_heap(expected, order_scratch, count, count / 2u64);
+            occ_extract_heap(expected, order_scratch, count);
+            match ordered_has_duplicate(expected, @order_scratch[..], count, 1u64) {
+                true -> EVIDENCE_DUP_EXPECTED,
+                false -> {
+                    clear_seen_loop(seen, count, 0u64);
+                    check_children_ordered_loop(projection_id, expected, @order_scratch[..], children, seen, 0u64, 0u64)
+                }
+            }
         }
     }
 }
@@ -640,40 +1014,67 @@ machine plan_row_lt(
     }
 }
 
-machine plans_have_id(
+machine binary_search_plan_id(
     plans: @[SelectedPlanRow],
     plan_id: u64,
-    i: u64
+    lo: u64,
+    len: u64
 ) -> bool
-    requires i <= plans.length
-    terminates by plans.length - i
+    requires lo <= plans.length && len <= plans.length - lo
+    terminates by len
 {
-    transition i < plans.length {
+    transition len > 0u64 {
         false -> false,
-        _ ->
-            match plans[i].report_identity == plan_id {
+        true -> {
+            let half: u64 = len / 2u64;
+            let mid: u64 = lo + half;
+            let cur_id: u64 = plans[mid].report_identity;
+            match cur_id == plan_id {
                 true -> true,
-                _ -> plans_have_id(plans, plan_id, i + 1u64)
+                false ->
+                    match cur_id < plan_id {
+                        true -> binary_search_plan_id(plans, plan_id, mid + 1u64, len - half - 1u64),
+                        false ->
+                            match half <= plans.length - lo {
+                                true -> binary_search_plan_id(plans, plan_id, lo, half),
+                                false -> false
+                            }
+                    }
             }
+        }
     }
 }
 
-machine plans_have_pair(
+machine binary_search_plan_pair(
     plans: @[SelectedPlanRow],
     plan_id: u64,
     req_id: u64,
-    i: u64
+    lo: u64,
+    len: u64
 ) -> bool
-    requires i <= plans.length
-    terminates by plans.length - i
+    requires lo <= plans.length && len <= plans.length - lo
+    terminates by len
 {
-    transition i < plans.length {
+    transition len > 0u64 {
         false -> false,
-        _ ->
-            match plans[i].report_identity == plan_id && plans[i].req_id == req_id {
+        true -> {
+            let half: u64 = len / 2u64;
+            let mid: u64 = lo + half;
+            let cur: SelectedPlanRow = plans[mid];
+            let target: SelectedPlanRow = SelectedPlanRow { report_identity: plan_id, req_id: req_id };
+            match cur.report_identity == plan_id && cur.req_id == req_id {
                 true -> true,
-                _ -> plans_have_pair(plans, plan_id, req_id, i + 1u64)
+                false ->
+                    match plan_row_lt(cur, target) {
+                        true -> binary_search_plan_pair(plans, plan_id, req_id, mid + 1u64, len - half - 1u64),
+                        false ->
+                            match half <= plans.length - lo {
+                                true -> binary_search_plan_pair(plans, plan_id, req_id, lo, half),
+                                false -> false
+                            }
+                    }
             }
+        }
     }
 }
 
@@ -758,10 +1159,10 @@ machine validate_reports_loop(
             match order_err != EVIDENCE_OK {
                 true -> order_err,
                 _ ->
-                    match plans_have_id(plans, cur.plan_report_id, 0u64) {
+                    match binary_search_plan_id(plans, cur.plan_report_id, 0u64, plans.length) {
                         false -> EVIDENCE_UNSELECTED_PLAN,
                         _ ->
-                            match plans_have_pair(plans, cur.plan_report_id, cur.req_id, 0u64) {
+                            match binary_search_plan_pair(plans, cur.plan_report_id, cur.req_id, 0u64, plans.length) {
                                 false -> EVIDENCE_ABSENT_REQ,
                                 _ -> validate_reports_loop(plans, reported, required, i + 1u64)
                             }
