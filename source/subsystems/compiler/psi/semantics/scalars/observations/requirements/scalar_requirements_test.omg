@@ -356,3 +356,108 @@ public machine test_wired_all_scalar_requirements_entrypoints()
     fs.kind = |sfr|::SF_BOUNDED_INTEGER;
     expect(|entry|::scalar_requirements_field_requires_evidence(fs));
 }
+
+public machine test_unbounded_seen_block_roots_and_heapsort_past_32()
+    satisfies PsiSemanticsScalarRequirementsTests::run
+    crashes? Trap
+{
+    // 1. SeenBlockRoots open-addressed slice past ARR_SEEN_SLOT_COUNT=32 (48 distinct entries in non-power-of-two 60 slots).
+    mutable slots60: [|arr|::BlockRootPair; 60];
+    let occ: u64 = fill_seen_pairs(@mutable slots60[..], 0u64, 48u64);
+    expect(occ == 48u64);
+
+    // Duplicate detection on first and last inserted pair returns ok=true, inserted=false without growing occupied.
+    let dup_first: |arr|::SeenBlockRootsInsertSliceResult = |entry|::scalar_requirements_seen_block_roots_insert_slices(
+        @mutable slots60[..],
+        occ,
+        |arr|::BlockRootPair { block_id: 1u64, root_id: 100u64 }
+    );
+    let dup_last: |arr|::SeenBlockRootsInsertSliceResult = |entry|::scalar_requirements_seen_block_roots_insert_slices(
+        @mutable slots60[..],
+        occ,
+        |arr|::BlockRootPair { block_id: 16u64, root_id: 147u64 }
+    );
+    expect(dup_first.ok && !dup_first.inserted && dup_first.occupied == 48u64);
+    expect(dup_last.ok && !dup_last.inserted && dup_last.occupied == 48u64);
+
+    // Negative twin A: block_id == 0 sentinel fails closed.
+    let bad_zero: |arr|::SeenBlockRootsInsertSliceResult = |entry|::scalar_requirements_seen_block_roots_insert_slices(
+        @mutable slots60[..],
+        occ,
+        |arr|::BlockRootPair { block_id: 0u64, root_id: 99u64 }
+    );
+    expect(!bad_zero.ok && !bad_zero.inserted && bad_zero.occupied == 48u64);
+
+    // Negative twin B: full 48-slot table fails closed on 49th distinct pair.
+    mutable full48: [|arr|::BlockRootPair; 48];
+    let full_occ: u64 = fill_seen_pairs(@mutable full48[..], 0u64, 48u64);
+    expect(full_occ == 48u64);
+    let ovf: |arr|::SeenBlockRootsInsertSliceResult = |entry|::scalar_requirements_seen_block_roots_insert_slices(
+        @mutable full48[..],
+        full_occ,
+        |arr|::BlockRootPair { block_id: 999u64, root_id: 1u64 }
+    );
+    expect(!ovf.ok && !ovf.inserted && ovf.occupied == 48u64);
+
+    // 2. O(N log N) heapsort via finalize_sorted_block_roots on 48 reverse-ordered pairs with tied block_ids.
+    mutable behind: [|arr|::BlockRootPair; 48];
+    fill_unsorted_behind(@mutable behind[..], 0u64, 48u64);
+    |entry|::scalar_requirements_finalize_sorted_block_roots(@mutable behind[..], 48u64);
+    verify_sorted_behind(@behind[..], 0u64, 48u64);
+
+    machine fill_seen_pairs(
+        slots: @mutable [|arr|::BlockRootPair],
+        step: u64,
+        limit: u64
+    ) -> u64
+        requires step <= limit && limit <= 48u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        transition step == limit {
+            true -> step,
+            false -> {
+                let p: |arr|::BlockRootPair = |arr|::BlockRootPair { block_id: step / 3u64 + 1u64, root_id: 100u64 + step };
+                let res: |arr|::SeenBlockRootsInsertSliceResult = |entry|::scalar_requirements_seen_block_roots_insert_slices(slots, step, p);
+                expect(res.ok && res.inserted && res.occupied == step + 1u64);
+                fill_seen_pairs(slots, step + 1u64, limit)
+            }
+        }
+    }
+
+    machine fill_unsorted_behind(
+        buf: @mutable [|arr|::BlockRootPair],
+        idx: u64,
+        limit: u64
+    )
+        requires idx <= limit && limit <= buf.length && limit == 48u64
+        terminates by limit - idx
+    {
+        transition idx == limit {
+            true -> {},
+            false -> {
+                let rev: u64 = 47u64 - idx;
+                buf[idx] = |arr|::BlockRootPair { block_id: rev / 3u64 + 1u64, root_id: 100u64 + rev };
+                fill_unsorted_behind(buf, idx + 1u64, limit)
+            }
+        }
+    }
+
+    machine verify_sorted_behind(
+        buf: @[|arr|::BlockRootPair],
+        idx: u64,
+        limit: u64
+    )
+        requires idx <= limit && limit <= buf.length && limit == 48u64
+        terminates by limit - idx
+        crashes? Trap
+    {
+        transition idx == limit {
+            true -> {},
+            false -> {
+                expect(buf[idx].block_id == idx / 3u64 + 1u64 && buf[idx].root_id == 100u64 + idx);
+                verify_sorted_behind(buf, idx + 1u64, limit)
+            }
+        }
+    }
+}

@@ -10,6 +10,23 @@ public machine scalar_requirements_seen_block_roots_new(
     |arr|::seen_block_roots_new()
 }
 
+public machine scalar_requirements_seen_block_roots_insert_slices(
+    slots: @mutable [|arr|::BlockRootPair],
+    occupied: u64,
+    pair: |arr|::BlockRootPair
+) -> |arr|::SeenBlockRootsInsertSliceResult {
+    |arr|::seen_block_roots_insert_slices(slots, occupied, pair)
+}
+
+public machine scalar_requirements_finalize_sorted_block_roots(
+    entries: @mutable [|arr|::BlockRootPair],
+    entry_count: u64
+)
+    requires entry_count <= entries.length
+{
+    |arr|::finalize_sorted_block_roots(entries, entry_count);
+}
+
 public machine scalar_requirements_collect_condition_applications(
     ranges: @[|sc|::RangeCondRow],
     ranges_len: u64,
