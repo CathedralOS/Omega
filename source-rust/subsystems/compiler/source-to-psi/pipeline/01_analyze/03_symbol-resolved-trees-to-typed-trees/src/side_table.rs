@@ -437,6 +437,45 @@ struct CaseTypeEquationEntry {
     concrete_type: TypeId,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CanonicalLifetime {
+    Outer(usize),
+    Binder(usize),
+    Named(String),
+    Elided,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CanonicalBinderType {
+    Unit,
+    OuterTypeParam(usize),
+    Lowered(TypeId),
+    Named(String),
+    Reference {
+        access: ReferenceAccess,
+        lifetime: CanonicalLifetime,
+        referee: Box<CanonicalBinderType>,
+    },
+    Slice(Box<CanonicalBinderType>),
+    FixedArray {
+        element: Box<CanonicalBinderType>,
+        length: Option<usize>,
+    },
+    Generic {
+        base: String,
+        lifetimes: Vec<CanonicalLifetime>,
+        arguments: Vec<CanonicalBinderType>,
+    },
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CanonicalCallableBinder {
+    binder_lifetime_count: usize,
+    parameters: Vec<CanonicalBinderType>,
+    return_type: CanonicalBinderType,
+}
+
 struct SideTableTyper<'input> {
     refusal_messages: Vec<String>,
     receiving: refusals::ReceivingContext<'input>,
@@ -3182,6 +3221,10 @@ impl<'input> SideTableTyper<'input> {
                             .metrics
                             .callable_contract_checks
                             .saturating_add(1);
+                        let implementation_label = match alias_name.as_deref() {
+                            Some(alias) => format!("{alias}::{method_name}"),
+                            None => method_name.clone(),
+                        };
                         if !self.signatures_compatible(substituted_expected, sig_ty) {
                             self.record_diagnostic(
                                 TypeRefusalKind::ContractMismatch,
@@ -3192,10 +3235,30 @@ impl<'input> SideTableTyper<'input> {
                                     .to_owned(),
                             );
                         }
-                        if !self.conformance_member_requires_compatible(
+                        self.check_conformance_member_callback_binders(
                             expected_method.signature_handle,
                             machine,
-                        ) || !self.conformance_member_domains_compatible(
+                            &trait_bindings,
+                            &implementation_label,
+                            &method_name,
+                            substituted_expected,
+                            sig_ty,
+                        );
+                        if let Some(clause) = self.conformance_member_requires_violation(
+                            expected_method.signature_handle,
+                            machine,
+                        ) {
+                            self.record_diagnostic(
+                                TypeRefusalKind::ContractMismatch,
+                                machine.name.source_span(),
+                                Some(substituted_expected),
+                                Some(sig_ty),
+                                format!(
+                                    "cannot prove that requirement `{method_name}` implies `{clause}` required by implementation `{implementation_label}`"
+                                ),
+                            );
+                        }
+                        if !self.conformance_member_domains_compatible(
                             expected_method.signature_handle,
                             machine,
                             &trait_bindings,
@@ -5713,41 +5776,42 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
-    fn conformance_member_requires_compatible(
+    fn conformance_member_requires_violation(
         &self,
         trait_sig_handle: syntax_trees::item::StateSignatureHandle,
         member_machine: &Machine,
-    ) -> bool {
+    ) -> Option<String> {
         let trait_sig = self.ast.items.state_signature(trait_sig_handle);
         let trait_params: Vec<String> = self
             .ast
             .items
             .state_parameters(trait_sig.parameters)
             .iter()
-            .map(|&h| {
+            .map(|&parameter_handle| {
                 self.ast
                     .items
-                    .state_parameter(h)
+                    .state_parameter(parameter_handle)
                     .name
                     .as_str(self.ast)
                     .to_owned()
             })
             .collect();
         let trait_bounds = self.collect_simple_param_bounds(trait_sig.contracts, &trait_params);
-        let Some(&first_state_handle) = self.ast.items.state_handles(member_machine.states).first()
-        else {
-            return true;
-        };
+        let &first_state_handle = self
+            .ast
+            .items
+            .state_handles(member_machine.states)
+            .first()?;
         let first_state = self.ast.items.state(first_state_handle);
         let member_params: Vec<String> = self
             .ast
             .items
             .state_parameters(first_state.parameters)
             .iter()
-            .map(|&h| {
+            .map(|&parameter_handle| {
                 self.ast
                     .items
-                    .state_parameter(h)
+                    .state_parameter(parameter_handle)
                     .name
                     .as_str(self.ast)
                     .to_owned()
@@ -5757,20 +5821,472 @@ impl<'input> SideTableTyper<'input> {
             self.collect_simple_param_bounds(member_machine.contracts, &member_params);
         member_bounds
             .extend(self.collect_simple_param_bounds(first_state.contracts, &member_params));
-        for &(pos, is_upper, member_bound) in &member_bounds {
-            if let Some(&(_, _, trait_bound)) = trait_bounds
-                .iter()
-                .find(|&&(tpos, t_upper, _)| tpos == pos && t_upper == is_upper)
+        for &(parameter_index, is_upper, member_bound) in &member_bounds {
+            if let Some(&(_, _, trait_bound)) =
+                trait_bounds.iter().find(|&&(trait_index, trait_upper, _)| {
+                    trait_index == parameter_index && trait_upper == is_upper
+                })
             {
                 if is_upper && member_bound < trait_bound {
-                    return false;
+                    let parameter_name = member_params
+                        .get(parameter_index)
+                        .map(String::as_str)
+                        .unwrap_or("parameter");
+                    return Some(format!("{parameter_name} <= {member_bound}"));
                 }
                 if !is_upper && member_bound > trait_bound {
-                    return false;
+                    let parameter_name = member_params
+                        .get(parameter_index)
+                        .map(String::as_str)
+                        .unwrap_or("parameter");
+                    return Some(format!("{parameter_name} >= {member_bound}"));
                 }
             }
         }
-        true
+        None
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_conformance_member_callback_binders(
+        &mut self,
+        trait_sig_handle: syntax_trees::item::StateSignatureHandle,
+        member_machine: &Machine,
+        trait_bindings: &[(u32, TypeId)],
+        implementation_label: &str,
+        method_name: &str,
+        substituted_expected: TypeId,
+        member_signature_type: TypeId,
+    ) {
+        let trait_sig = self.ast.items.state_signature(trait_sig_handle);
+        let trait_outer_lifetimes: Vec<&str> = trait_sig
+            .lifetime_parameters
+            .iter()
+            .map(|lifetime| lifetime.as_str(self.ast))
+            .collect();
+        let trait_type_params: Vec<_> = self
+            .ast
+            .items
+            .type_parameters(trait_sig.type_parameters)
+            .to_vec();
+        let trait_outer_types: Vec<&str> = trait_type_params
+            .iter()
+            .map(|parameter| parameter.name.as_str(self.ast))
+            .collect();
+
+        let member_outer_lifetimes: Vec<&str> = member_machine
+            .lifetime_parameters
+            .iter()
+            .map(|lifetime| lifetime.as_str(self.ast))
+            .collect();
+        let member_type_params: Vec<_> = self
+            .ast
+            .items
+            .type_parameters(member_machine.type_parameters)
+            .to_vec();
+        let member_outer_types: Vec<&str> = member_type_params
+            .iter()
+            .map(|parameter| parameter.name.as_str(self.ast))
+            .collect();
+
+        for (trait_parameter, member_parameter) in
+            trait_type_params.iter().zip(member_type_params.iter())
+        {
+            let (
+                TypeParameterKind::Const {
+                    type_reference: trait_binder_reference,
+                },
+                TypeParameterKind::Const {
+                    type_reference: member_binder_reference,
+                },
+            ) = (&trait_parameter.kind, &member_parameter.kind)
+            else {
+                continue;
+            };
+            let Some(expected_binder) = self.canonicalize_callback_binder(
+                *trait_binder_reference,
+                &trait_outer_lifetimes,
+                &trait_outer_types,
+                trait_bindings,
+                member_machine.name.source_span(),
+            ) else {
+                continue;
+            };
+            let Some(member_binder) = self.canonicalize_callback_binder(
+                *member_binder_reference,
+                &member_outer_lifetimes,
+                &member_outer_types,
+                &[],
+                member_machine.name.source_span(),
+            ) else {
+                continue;
+            };
+            let member_binder_name = member_parameter.name.as_str(self.ast);
+            if expected_binder.return_type != member_binder.return_type {
+                self.record_diagnostic(
+                    TypeRefusalKind::ContractMismatch,
+                    member_machine.name.source_span(),
+                    Some(substituted_expected),
+                    Some(member_signature_type),
+                    format!(
+                        "requirement callback binder of `{method_name}` does not satisfy the callback binder of `{implementation_label}::{member_binder_name}`: its result type is not the binder's"
+                    ),
+                );
+            } else if expected_binder.binder_lifetime_count != member_binder.binder_lifetime_count
+                || expected_binder.parameters != member_binder.parameters
+            {
+                self.record_diagnostic(
+                    TypeRefusalKind::ContractMismatch,
+                    member_machine.name.source_span(),
+                    Some(substituted_expected),
+                    Some(member_signature_type),
+                    format!(
+                        "requirement callback binder of `{method_name}` does not satisfy the callback binder of `{implementation_label}::{member_binder_name}`: its parameter signature is not the binder's"
+                    ),
+                );
+            }
+        }
+    }
+
+    fn canonicalize_callback_binder(
+        &mut self,
+        binder_reference: TypeReferenceHandle,
+        outer_lifetimes: &[&str],
+        outer_types: &[&str],
+        trait_bindings: &[(u32, TypeId)],
+        fallback_span: SourceSpan,
+    ) -> Option<CanonicalCallableBinder> {
+        if !binder_reference.is_valid() {
+            return None;
+        }
+        let (callable_sig_handle, alias_lifetime_subst, alias_type_subst) =
+            match self.ast.type_references.type_reference(binder_reference) {
+                TypeReferenceNode::Callable { signature } => (*signature, Vec::new(), Vec::new()),
+                TypeReferenceNode::Named(_) | TypeReferenceNode::Generic { .. } => {
+                    let alias_symbol = self
+                        .resolved
+                        .type_symbol(self.dense_index, binder_reference)?;
+                    let alias = self.ast.roots.items.iter().find_map(|&item_handle| {
+                        if let Item::TypeAlias(alias) = self.ast.items.item(item_handle)
+                            && self.resolved.item_symbol(self.dense_index, item_handle)
+                                == Some(alias_symbol)
+                        {
+                            Some(alias)
+                        } else {
+                            None
+                        }
+                    })?;
+                    if !alias.expansion.is_valid() {
+                        return None;
+                    }
+                    let TypeReferenceNode::Callable { signature } =
+                        self.ast.type_references.type_reference(alias.expansion)
+                    else {
+                        return None;
+                    };
+                    let (supplied_lifetimes, supplied_arguments) =
+                        match self.ast.type_references.type_reference(binder_reference) {
+                            TypeReferenceNode::Generic {
+                                lifetime_arguments,
+                                arguments,
+                                ..
+                            } => (
+                                lifetime_arguments.as_slice(),
+                                self.ast.type_references.type_reference_handles(*arguments),
+                            ),
+                            _ => (&[][..], &[][..]),
+                        };
+                    let lifetime_subst: Vec<(String, CanonicalLifetime)> = alias
+                        .lifetime_parameters
+                        .iter()
+                        .zip(supplied_lifetimes.iter())
+                        .map(|(alias_lifetime, supplied_lifetime)| {
+                            let supplied_name = supplied_lifetime.as_str(self.ast);
+                            let canonical = outer_lifetimes
+                                .iter()
+                                .position(|&outer| outer == supplied_name)
+                                .map(CanonicalLifetime::Outer)
+                                .unwrap_or_else(|| {
+                                    CanonicalLifetime::Named(supplied_name.to_owned())
+                                });
+                            (alias_lifetime.as_str(self.ast).to_owned(), canonical)
+                        })
+                        .collect();
+                    let alias_type_params: Vec<_> = self
+                        .ast
+                        .items
+                        .type_parameters(alias.type_parameters)
+                        .to_vec();
+                    let supplied_args_vec: Vec<TypeReferenceHandle> = supplied_arguments.to_vec();
+                    let mut type_subst: Vec<(String, CanonicalBinderType)> = Vec::new();
+                    for (alias_param, supplied_arg) in
+                        alias_type_params.iter().zip(supplied_args_vec.iter())
+                    {
+                        let canonical = self.canonicalize_binder_type(
+                            *supplied_arg,
+                            outer_lifetimes,
+                            outer_types,
+                            &[],
+                            &[],
+                            &[],
+                            trait_bindings,
+                            fallback_span,
+                            0,
+                        );
+                        type_subst.push((alias_param.name.as_str(self.ast).to_owned(), canonical));
+                    }
+                    (*signature, lifetime_subst, type_subst)
+                }
+                _ => return None,
+            };
+
+        let callable_sig = self.ast.items.state_signature(callable_sig_handle);
+        let binder_lifetimes: Vec<&str> = callable_sig
+            .lifetime_parameters
+            .iter()
+            .map(|lifetime| lifetime.as_str(self.ast))
+            .collect();
+        let parameter_handles: Vec<_> = self
+            .ast
+            .items
+            .state_parameters(callable_sig.parameters)
+            .to_vec();
+        let mut parameters = Vec::with_capacity(parameter_handles.len());
+        for parameter_handle in parameter_handles {
+            let parameter_type_ref = self
+                .ast
+                .items
+                .state_parameter(parameter_handle)
+                .type_reference;
+            parameters.push(self.canonicalize_binder_type(
+                parameter_type_ref,
+                outer_lifetimes,
+                outer_types,
+                &binder_lifetimes,
+                &alias_lifetime_subst,
+                &alias_type_subst,
+                trait_bindings,
+                fallback_span,
+                0,
+            ));
+        }
+        let return_type = if callable_sig.return_type.is_valid() {
+            self.canonicalize_binder_type(
+                callable_sig.return_type,
+                outer_lifetimes,
+                outer_types,
+                &binder_lifetimes,
+                &alias_lifetime_subst,
+                &alias_type_subst,
+                trait_bindings,
+                fallback_span,
+                0,
+            )
+        } else {
+            CanonicalBinderType::Unit
+        };
+
+        Some(CanonicalCallableBinder {
+            binder_lifetime_count: binder_lifetimes.len(),
+            parameters,
+            return_type,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn canonicalize_binder_type(
+        &mut self,
+        type_ref: TypeReferenceHandle,
+        outer_lifetimes: &[&str],
+        outer_types: &[&str],
+        binder_lifetimes: &[&str],
+        alias_lifetime_subst: &[(String, CanonicalLifetime)],
+        alias_type_subst: &[(String, CanonicalBinderType)],
+        trait_bindings: &[(u32, TypeId)],
+        fallback_span: SourceSpan,
+        depth: usize,
+    ) -> CanonicalBinderType {
+        if !type_ref.is_valid() || depth > 16 {
+            return CanonicalBinderType::Other;
+        }
+        match self.ast.type_references.type_reference(type_ref) {
+            TypeReferenceNode::Unit => CanonicalBinderType::Unit,
+            TypeReferenceNode::Constrained { base_type, .. } => self.canonicalize_binder_type(
+                *base_type,
+                outer_lifetimes,
+                outer_types,
+                binder_lifetimes,
+                alias_lifetime_subst,
+                alias_type_subst,
+                trait_bindings,
+                fallback_span,
+                depth + 1,
+            ),
+            TypeReferenceNode::Reference {
+                referee,
+                access,
+                lifetime,
+            } => {
+                let canonical_lifetime = match lifetime {
+                    None => CanonicalLifetime::Elided,
+                    Some(lifetime_ident) => {
+                        let lifetime_name = lifetime_ident.as_str(self.ast);
+                        if let Some(index) = binder_lifetimes
+                            .iter()
+                            .position(|&candidate| candidate == lifetime_name)
+                        {
+                            CanonicalLifetime::Binder(index)
+                        } else if let Some((_, substituted)) = alias_lifetime_subst
+                            .iter()
+                            .find(|(alias_name, _)| alias_name == lifetime_name)
+                        {
+                            substituted.clone()
+                        } else if let Some(index) = outer_lifetimes
+                            .iter()
+                            .position(|&candidate| candidate == lifetime_name)
+                        {
+                            CanonicalLifetime::Outer(index)
+                        } else {
+                            CanonicalLifetime::Named(lifetime_name.to_owned())
+                        }
+                    }
+                };
+                let canonical_referee = self.canonicalize_binder_type(
+                    *referee,
+                    outer_lifetimes,
+                    outer_types,
+                    binder_lifetimes,
+                    alias_lifetime_subst,
+                    alias_type_subst,
+                    trait_bindings,
+                    fallback_span,
+                    depth + 1,
+                );
+                CanonicalBinderType::Reference {
+                    access: *access,
+                    lifetime: canonical_lifetime,
+                    referee: Box::new(canonical_referee),
+                }
+            }
+            TypeReferenceNode::Slice { element_type } => {
+                let canonical_element = self.canonicalize_binder_type(
+                    *element_type,
+                    outer_lifetimes,
+                    outer_types,
+                    binder_lifetimes,
+                    alias_lifetime_subst,
+                    alias_type_subst,
+                    trait_bindings,
+                    fallback_span,
+                    depth + 1,
+                );
+                CanonicalBinderType::Slice(Box::new(canonical_element))
+            }
+            TypeReferenceNode::FixedArray {
+                element_type,
+                length,
+            } => {
+                let canonical_element = self.canonicalize_binder_type(
+                    *element_type,
+                    outer_lifetimes,
+                    outer_types,
+                    binder_lifetimes,
+                    alias_lifetime_subst,
+                    alias_type_subst,
+                    trait_bindings,
+                    fallback_span,
+                    depth + 1,
+                );
+                let canonical_length = match length {
+                    FixedArrayLength::Literal(count) => Some(*count),
+                    _ => None,
+                };
+                CanonicalBinderType::FixedArray {
+                    element: Box::new(canonical_element),
+                    length: canonical_length,
+                }
+            }
+            TypeReferenceNode::Named(ident) => {
+                let name = ident.as_str(self.ast);
+                if let Some((_, substituted)) = alias_type_subst
+                    .iter()
+                    .find(|(alias_name, _)| alias_name == name)
+                {
+                    return substituted.clone();
+                }
+                if let Some(index) = outer_types.iter().position(|&candidate| candidate == name) {
+                    return CanonicalBinderType::OuterTypeParam(index);
+                }
+                if let Some(symbol) = self.resolved.type_symbol(self.dense_index, type_ref)
+                    && let Some(&(_, bound_type)) = trait_bindings
+                        .iter()
+                        .find(|&&(param_symbol, _)| param_symbol == symbol.raw())
+                {
+                    return CanonicalBinderType::Lowered(bound_type);
+                }
+                if let Some(lowered) = self.lower_type_reference(type_ref, fallback_span) {
+                    return CanonicalBinderType::Lowered(lowered);
+                }
+                CanonicalBinderType::Named(name.to_owned())
+            }
+            TypeReferenceNode::Generic {
+                base_name,
+                lifetime_arguments,
+                arguments,
+            } => {
+                let base = base_name.as_str(self.ast).to_owned();
+                let canonical_lifetimes: Vec<CanonicalLifetime> = lifetime_arguments
+                    .iter()
+                    .map(|lifetime_ident| {
+                        let lifetime_name = lifetime_ident.as_str(self.ast);
+                        if let Some(index) = binder_lifetimes
+                            .iter()
+                            .position(|&candidate| candidate == lifetime_name)
+                        {
+                            CanonicalLifetime::Binder(index)
+                        } else if let Some((_, substituted)) = alias_lifetime_subst
+                            .iter()
+                            .find(|(alias_name, _)| alias_name == lifetime_name)
+                        {
+                            substituted.clone()
+                        } else if let Some(index) = outer_lifetimes
+                            .iter()
+                            .position(|&candidate| candidate == lifetime_name)
+                        {
+                            CanonicalLifetime::Outer(index)
+                        } else {
+                            CanonicalLifetime::Named(lifetime_name.to_owned())
+                        }
+                    })
+                    .collect();
+                let argument_handles: Vec<TypeReferenceHandle> = self
+                    .ast
+                    .type_references
+                    .type_reference_handles(*arguments)
+                    .to_vec();
+                let canonical_arguments = argument_handles
+                    .into_iter()
+                    .map(|argument| {
+                        self.canonicalize_binder_type(
+                            argument,
+                            outer_lifetimes,
+                            outer_types,
+                            binder_lifetimes,
+                            alias_lifetime_subst,
+                            alias_type_subst,
+                            trait_bindings,
+                            fallback_span,
+                            depth + 1,
+                        )
+                    })
+                    .collect();
+                CanonicalBinderType::Generic {
+                    base,
+                    lifetimes: canonical_lifetimes,
+                    arguments: canonical_arguments,
+                }
+            }
+            _ => CanonicalBinderType::Other,
+        }
     }
 
     fn collect_normalized_ensures_conjuncts(

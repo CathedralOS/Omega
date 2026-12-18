@@ -794,11 +794,12 @@ fn publish_results(
                         LocalReturnBacking::EveryReturn => crate::reject(
                             id,
                             crate::SourceOrigin::Unpositioned(crate::Unpositioned::MachineEntry),
-                            "returned loan would outlive its local backing storage",
+                            "returned loan would outlive its local backing storage; local storage cannot establish that promise",
                         ),
-                        LocalReturnBacking::Alternative => {
-                            unavailable(id, "a returned loan may outlive its local backing storage")
-                        }
+                        LocalReturnBacking::Alternative => unavailable(
+                            id,
+                            "a returned loan may outlive its local backing storage; local storage cannot establish that promise",
+                        ),
                         LocalReturnBacking::Unobserved => unavailable(
                             id,
                             "reference result has no complete actual return-source correspondence",
