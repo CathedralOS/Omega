@@ -236,3 +236,98 @@ fn regrouping_keeps_work_at_its_operation_and_rejects_a_tampered_record() {
     first.provenance.work.clear();
     assert!(!certificate::valid(&input, &output, true, true));
 }
+
+fn example_chain(target: NativeTarget, order: &[u32]) -> SelectedFunction {
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let mut function = caller_and_callee(&environment).caller;
+    let mut entry = function.blocks[0].clone();
+    let mut terminator = function.blocks[1].terminator.clone();
+    let template = function.calls[0].clone();
+    let call = entry.instructions[0].kind;
+    entry.instructions.clear();
+    function.calls.clear();
+    function.virtual_registers.clear();
+    let word = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let mut emit = |kind, key, registers: &[u32]| {
+        let position = SelectedInstructionId(entry.instructions.len() as u32);
+        let registers: Vec<_> = registers.iter().copied().map(VirtualRegisterId).collect();
+        let row = instruction(
+            position,
+            kind,
+            environment.constraint(key).unwrap(),
+            &registers,
+        );
+        let output = row.operands.last().unwrap();
+        function.virtual_registers.push(VirtualRegister {
+            id: output.virtual_register,
+            scalar_type: word,
+            class: output.class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: position,
+                operand: output.operand,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+        if kind == call {
+            let mut contract = template.clone();
+            contract.instruction = position;
+            function.calls.push(contract);
+        }
+        entry.instructions.push(row);
+    };
+    let count = order.len() as u32;
+    for number in 0..count {
+        emit(call, keys.call_scalar[0], &[number * 2]);
+        emit(Kind::CopyI64, keys.copy_i64, &[number * 2, number * 2 + 1]);
+    }
+    let mut left = order[0] * 2 + 1;
+    let first_reduction_reg = count * 2;
+    for (offset, &input) in order[1..].iter().enumerate() {
+        let out_reg = first_reduction_reg + offset as u32;
+        emit(
+            Kind::BitwiseXorI64,
+            keys.subtract_i64,
+            &[left, input * 2 + 1, out_reg],
+        );
+        left = out_reg;
+    }
+    let last = terminator_instruction_mut(&mut terminator);
+    last.id = SelectedInstructionId(entry.instructions.len() as u32);
+    last.operands[0].virtual_register = VirtualRegisterId(left);
+    entry.terminator = terminator;
+    function.blocks = vec![entry].into();
+    function
+}
+
+#[test]
+fn hoisted_scratch_handles_large_and_mixed_function_batches() {
+    let target = NativeTarget::windows_x64();
+    let reversed_40: Vec<u32> = (0..40).rev().collect();
+    let large = example_chain(target, &reversed_40);
+    assert_eq!(large.blocks[0].instructions.len(), 119);
+    assert_eq!(large.virtual_registers.len(), 119);
+    assert_eq!(cost(&large).peak, 40);
+
+    // Negative twin in the middle of the batch: duplicate leaf use must fail
+    // planning without poisoning the shared scratch for the next function.
+    let mut rejected = example(target, [0, 3, 1, 2]);
+    rejected.blocks[0].instructions[9].operands[1].virtual_register =
+        rejected.blocks[0].instructions[8].operands[1].virtual_register;
+    let rejected_snapshot = rejected.clone();
+
+    let small = example(target, [3, 0, 1, 2]);
+    assert_eq!(cost(&small).peak, 4);
+
+    let mut batch = [large, rejected, small];
+    let accepted = apply(
+        &mut batch,
+        Mode::parse("combined").unwrap(),
+        OptimizationWorkBudget::new(65_536, 256, 65_536, 64, 16).unwrap(),
+    );
+    assert_eq!(accepted, 2);
+    assert_eq!(cost(&batch[0]).peak, 2);
+    assert_eq!(batch[1], rejected_snapshot);
+    assert_eq!(cost(&batch[2]).peak, 2);
+}
