@@ -5,7 +5,7 @@
 
 (def reject_entry_schema ((metadata Int)) Int
   (let ((declaration Int (- (function_metadata_owner metadata) 1))
-        (name Int (skip (form_head_end declaration))))
+        (name Int (skip (source_length) (form_head_end declaration))))
     (compiler_source_rejection 20 name)))
 
 (def validate_bytes_profile ((metadata Int)) Int

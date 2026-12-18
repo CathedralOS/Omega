@@ -49,10 +49,10 @@ require_gamma_evaluator_identity && require_delta_compiler_identity
 | Subject | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `delta_compiler.gamma` request entry | 792 | `caaccc0f930aed311572dbcfa8ed66eae46ac279d42c85bbf6d2e249e46abcfd` |
-| `implementation/implementation.gamma.sources` manifest | 11,470 | `e1c7313f763c604f37d932667b97b3cfdad50be05f6cb56e7cf1a24c76d2ce21` |
+| `implementation/implementation.gamma.sources` manifest | 11,470 | `a881dc66346fc68f1f67bb0754e81fec02248db5e135a361b9fd4536175e043b` |
 | `support/support.gamma.sources` manifest | 651 | `257115ba5c85aad7574417a19a7ac5e439391ebedbaedc4b7a70fdc4ac94b833` |
-| `delta_compiler.composed` record | 298 | `fa4513b755fc3a8abc3b16c2d2c494f71a79b4ba335458138f2bb9b612e74457` |
-| Packed canonical closure | 152,411 | `24c1265ff2b8efd3411422dfece327c24e2e3611a6781aabb9cff231545d0ee6` |
+| `delta_compiler.composed` record | 298 | `06b058798117dd0e0ae215a8bc78f99f663382c45e24beb3ffd1f27dedf35f0d` |
+| Packed canonical closure | 153,075 | `9feea7e262c3b1aaf96b4aaa04811d600580d749dcba3091b0c445df6a70ee8a` |
 | Packed support section | 4,301 | `439fef90e10007baec81920e84b89f50ad815a27af80499e4240e1dcd55f9243` |
 
 A digest identifies the exact bytes being compiled, not compiler correctness;
