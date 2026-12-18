@@ -1,0 +1,103 @@
+// Canonical package entrypoints wiring all four sibling modules of
+// `source/subsystems/compiler/psi-to-code/driver/psi_to_native_facade`.
+
+use driver_callbacks_and_body_stage.omg as callbacks_and_body;
+use driver_components_stage.omg as components;
+use driver_inputs_stage.omg as inputs;
+use psi_to_native.omg as facade;
+use {native_driver_callback_thunks}/callback_thunks.omg;
+use {native_driver_compile_body_and_observations}/compile_body_and_observations.omg;
+use {native_driver_component_settlement}/component_settlement.omg;
+use {native_driver_image_and_callables}/image_and_callables.omg;
+use {native_driver_inputs_and_suppliers}/inputs_and_suppliers.omg;
+use {native_driver_installation_inputs}/installation_inputs.omg;
+
+public machine execute_callbacks_and_body_stage(
+    config: |callbacks_and_body|::CallbackAndBodyStageConfig,
+    ack_entries: @[|callback_thunks|::AckEntryRow],
+    fatal_entries: @[|callback_thunks|::FatalEntryRow],
+    installed_interrupt_entries: @[|callback_thunks|::InstalledInterruptEntryRow],
+    handler_dep_offsets: @[u64],
+    handler_dep_targets: @[u64],
+    root_handlers: @[u64],
+    retained_handlers: @[u64],
+    callback_occurrences: @[|image_and_callables|::CallbackOccurrenceRow],
+    private_references: @[|image_and_callables|::PrivateReferenceRow],
+    body_observation: @mutable |compile_body_and_observations|::NativeObservationRecord,
+    install_observation: @mutable |installation_inputs|::PipelineObservation
+) -> |callbacks_and_body|::CallbackAndBodyStageResult
+    reaches none
+{
+    |callbacks_and_body|::execute_callbacks_and_body_stage(
+        config,
+        ack_entries,
+        fatal_entries,
+        installed_interrupt_entries,
+        handler_dep_offsets,
+        handler_dep_targets,
+        root_handlers,
+        retained_handlers,
+        callback_occurrences,
+        private_references,
+        body_observation,
+        install_observation
+    )
+}
+
+public machine verify_and_settle_components_stage(
+    supplier_roots: @[u64],
+    supplier_catalog: @[|inputs_and_suppliers|::SupplierNodeSpec],
+    import_bindings: @[|component_settlement|::ImportBindingRow],
+    plan_digests: @[u64],
+    supplier_bindings: @[|component_settlement|::SupplierBindingRow],
+    reached_boundaries: @[u64],
+    candidate_products: @[|component_settlement|::ComponentProductRow],
+    required_exclusion_mask: u64,
+    call_specs: @[|components|::ComponentCallSettlementSpec],
+    receiver_identities: @[u32]
+) -> |components|::DriverComponentsStageResult
+    reaches none
+{
+    |components|::verify_and_settle_components_stage(
+        supplier_roots,
+        supplier_catalog,
+        import_bindings,
+        plan_digests,
+        supplier_bindings,
+        reached_boundaries,
+        candidate_products,
+        required_exclusion_mask,
+        call_specs,
+        receiver_identities
+    )
+}
+
+public machine prepare_driver_inputs_stage(
+    config: |inputs|::DriverInputsAdmissionConfig,
+    callback_entries: @[u32],
+    interrupt_operations: @[u32],
+    assumptions: @[|installation_inputs|::InstallationAssumptionRow],
+    access_view_inputs: @[|installation_inputs|::AccessViewInputRow],
+    private_entry_ram_initializers: @[|installation_inputs|::PrivateEntryRamInitRow],
+    anchor_candidates: @[|inputs_and_suppliers|::AnchorMachineCandidate]
+) -> |inputs|::DriverInputsStageResult
+    reaches none
+{
+    |inputs|::prepare_driver_inputs_stage(
+        config,
+        callback_entries,
+        interrupt_operations,
+        assumptions,
+        access_view_inputs,
+        private_entry_ram_initializers,
+        anchor_candidates
+    )
+}
+
+public machine check_target(
+    program: |facade|::NativeProgram
+) -> u64
+    reaches none
+{
+    |facade|::check_target(program)
+}

@@ -2,6 +2,7 @@ use borrowed_storage.omg as bs;
 use private_entries.omg as pe;
 use emission_admission.omg as ea;
 use verified_optimization_input.omg as voi;
+use verified_optimization_input_entrypoints.omg as voiep;
 
 public data Trap [copy] {}
 
@@ -397,4 +398,44 @@ public machine test_cleanup_custody_lowered_input_and_emission_ownership(
     mutable drifted_scope_state: |voi|::VerifiedOptInputState = state;
     drifted_scope_state.scope_artifact_digest = 6001u64;
     require_true(|voi|::native_execution_scope_for(drifted_scope_state, 5000u64, 10u64, 1u64, 888u64) == |voi|::VOI_ERR_SCOPE_MISMATCH);
+}
+
+public machine test_verified_optimization_input_entrypoints(
+    bufs: @mutable VerifiedOptInputTestBufs
+)
+    satisfies VerifiedOptInputTests::run
+    crashes? Trap
+{
+    // borrowed_storage
+    let empty_types: [|bs|::StructuralTypeEntry; 0] = [];
+    let empty_roots: [u64; 0] = [];
+    let bs_ok: |bs|::AdmittedBorrowedStorageSummary = |voiep|::resolve_borrowed_storage(@empty_types[..], @empty_roots[..], 0u64);
+    require_true(bs_ok.status == |bs|::BS_OK && bs_ok.root_count == 0u64);
+
+    // emission_admission
+    mutable owner: |ea|::EmissionOwnerInput;
+    owner.terminal_digest = 11u64;
+    owner.entry_machine_id = 1u64;
+    owner.original_entry_id = 1u64;
+    owner.entry_has_body = true;
+    let facts: |ea|::EmissionAdmissionFacts = |voiep|::build_emission_admission(owner);
+    require_true(|voiep|::owns_emission_admission(owner, facts));
+    mutable other_owner: |ea|::EmissionOwnerInput = owner;
+    other_owner.terminal_digest = 12u64;
+    require_true(!|voiep|::owns_emission_admission(other_owner, facts));
+
+    // private_entries
+    let machines: [|pe|::ModuleMachineEntry; 1] = [|pe|::ModuleMachineEntry { machine_id: 5u64, boundary_calls_start: 0u64, boundary_calls_len: 0u64 }];
+    let req_ok: [u64; 1] = [5u64];
+    let req_bad: [u64; 1] = [99u64];
+    mutable out_count: u64 = 0u64;
+    require_true(|voiep|::select_root_machines(@machines[..], @req_ok[..], @mutable bufs.sel_ids[..], @mutable bufs.sel_indices[..], @mutable out_count) == |pe|::PE_OK
+        && out_count == 1u64);
+    require_true(|voiep|::select_root_machines(@machines[..], @req_bad[..], @mutable bufs.sel_ids[..], @mutable bufs.sel_indices[..], @mutable out_count) != |pe|::PE_OK);
+
+    // verified_optimization_input
+    mutable state: |voi|::VerifiedOptInputState;
+    require_true(|voiep|::require_native_scope(state, 1u64) == |voi|::VOI_OK);
+    state.has_scope = true;
+    require_true(|voiep|::require_native_scope(state, 1u64) == |voi|::VOI_ERR_SCOPE_MISMATCH);
 }

@@ -1,6 +1,7 @@
 // Canonical package entrypoints wiring selected_rewrites and all
 // aegraph/progress/analysis sibling modules through one package boundary.
 
+use progress_measure.omg as pm;
 use selected_rewrites.omg as sr;
 
 public machine stage02_selected_address_mode_admitted(
@@ -11,4 +12,16 @@ public machine stage02_selected_address_mode_admitted(
     requires scale > 0u32
 {
     |sr|::stage02_address_mode_admitted(arch, combined, scale)
+}
+
+public machine stage02_function_progress_contribution(
+    memory_accesses_len: u64,
+    vreg_count: u64,
+    blocks: @[|pm|::BlockMeasureSpan],
+    insts: @[|pm|::InstMeasureRow],
+    operands: @[|pm|::InstOperandRow],
+    slots: @mutable [|pm|::RankSlot],
+    stamp_in: u64
+) -> |pm|::MeasureResult {
+    |pm|::function_contribution(memory_accesses_len, vreg_count, blocks, insts, operands, slots, stamp_in)
 }

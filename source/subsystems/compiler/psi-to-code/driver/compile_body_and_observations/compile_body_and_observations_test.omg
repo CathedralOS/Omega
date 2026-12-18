@@ -1,4 +1,5 @@
 use compile_body_and_observations.omg as body_mod;
+use compile_body_and_observations_entrypoints.omg as cboep;
 use frontier.omg as fr;
 
 public trait NativeDriverCompileBodyAndObservationsTests {
@@ -267,4 +268,20 @@ public machine test_frontier_probes_winners_and_ties()
     require_true(|fr|::measurement_verify(@tie_rows[1u64], true, false, @tie_rows[1u64]) == |fr|::FRONTIER_ERR_VERIFICATION_FAILED);
     require_true(|fr|::measurement_verify(@tie_rows[1u64], true, true, @tie_rows[1u64]) == |fr|::FRONTIER_OK);
     require_true(|fr|::measurement_verify(@tie_rows[1u64], true, true, @tie_rows[0u64]) == |fr|::FRONTIER_ERR_VERIFICATION_FAILED);
+}
+
+public machine test_compile_body_and_observations_entrypoints()
+    satisfies NativeDriverCompileBodyAndObservationsTests::run
+    crashes? Trap
+{
+    // compile_body_and_observations
+    require_true(|cboep|::validate_target_replay_custody(false, false, false) == |body_mod|::CUSTODY_OK_NONE);
+    require_true(|cboep|::validate_target_replay_custody(true, false, false) == |body_mod|::CUSTODY_REFUSE_MISMATCH);
+
+    // frontier
+    let z: [u8; 32] = |cboep|::digest_zero();
+    let t1: [u8; 32] = |cboep|::digest_tag(1u8);
+    let t2: [u8; 32] = |cboep|::digest_tag(1u8);
+    require_true(|cboep|::digest_equal(@t1, @t2));
+    require_true(!|cboep|::digest_equal(@z, @t1));
 }

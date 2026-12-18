@@ -1,0 +1,33 @@
+// Canonical package entrypoints wiring both sibling modules of
+// `source/subsystems/compiler/psi-to-code/driver/compile_body_and_observations`.
+
+use compile_body_and_observations.omg as body_mod;
+use frontier.omg as fr;
+
+public machine validate_target_replay_custody(
+    retains_stage_inputs: bool,
+    has_target_replay: bool,
+    replay_belongs_to_facts: bool
+) -> u64
+    reaches none
+{
+    |body_mod|::validate_target_replay_custody(retains_stage_inputs, has_target_replay, replay_belongs_to_facts)
+}
+
+public machine digest_zero(
+) -> [u8; 32] {
+    |fr|::digest_zero()
+}
+
+public machine digest_tag(
+    tag: u8
+) -> [u8; 32] {
+    |fr|::digest_tag(tag)
+}
+
+public machine digest_equal(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool {
+    |fr|::digest_equal(left, right)
+}

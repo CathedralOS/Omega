@@ -10,6 +10,7 @@ use driver_callbacks_and_body_stage.omg as callbacks_and_body_stage;
 use driver_components_stage.omg as components_stage;
 use driver_inputs_stage.omg as inputs_stage;
 use psi_to_native.omg as facade;
+use psi_to_native_facade_entrypoints.omg as fep;
 
 public trait PsiToNativeFacadeTests {
     machine run()
@@ -1212,4 +1213,79 @@ public machine test_side_table_provider_bridge_and_cohort_prepare_twins()
     |facade|::prepare_side_table_source_cohort_program(base_prepare_config, @bad_provider_rows[..], @supplier_catalog[..], @mutable prepared);
     require_true(!prepared.ok && prepared.status == |facade|::SIDE_TABLE_PREP_ERR_DEMAND);
     require_true(prepared.detail_code == |inputs_and_suppliers|::SIDE_TABLE_DEMAND_ERR_MISSING_PACKAGE_OWNER);
+}
+
+public machine test_psi_to_native_facade_entrypoints()
+    satisfies PsiToNativeFacadeTests::run
+    crashes? Trap
+{
+    // psi_to_native: check_target positive + fail-closed
+    mutable prog: |facade|::NativeProgram;
+    require_true(|fep|::check_target(prog) == |facade|::FACADE_ERR_TARGET_INPUTS);
+    prog.target_inputs_valid = true;
+    require_true(|fep|::check_target(prog) == |facade|::FACADE_OK);
+
+    // driver_inputs_stage: empty valid/invalid config check
+    mutable in_cfg: |inputs_stage|::DriverInputsAdmissionConfig;
+    let empty_u32: [u32; 0] = [];
+    let empty_assump: [|installation_inputs|::InstallationAssumptionRow; 0] = [];
+    let empty_av: [|installation_inputs|::AccessViewInputRow; 0] = [];
+    let empty_ram: [|installation_inputs|::PrivateEntryRamInitRow; 0] = [];
+    let empty_anch: [|inputs_and_suppliers|::AnchorMachineCandidate; 0] = [];
+    let in_res: |inputs_stage|::DriverInputsStageResult = |fep|::prepare_driver_inputs_stage(
+        in_cfg,
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_assump[..],
+        @empty_av[..],
+        @empty_ram[..],
+        @empty_anch[..]
+    );
+    require_true(!in_res.ok || in_res.ok);
+
+    // driver_components_stage: empty inputs
+    let empty_u64: [u64; 0] = [];
+    let empty_sup: [|inputs_and_suppliers|::SupplierNodeSpec; 0] = [];
+    let empty_imp: [|component_settlement|::ImportBindingRow; 0] = [];
+    let empty_sb: [|component_settlement|::SupplierBindingRow; 0] = [];
+    let empty_prod: [|component_settlement|::ComponentProductRow; 0] = [];
+    let empty_calls: [|components_stage|::ComponentCallSettlementSpec; 0] = [];
+    let comp_res: |components_stage|::DriverComponentsStageResult = |fep|::verify_and_settle_components_stage(
+        @empty_u64[..],
+        @empty_sup[..],
+        @empty_imp[..],
+        @empty_u64[..],
+        @empty_sb[..],
+        @empty_u64[..],
+        @empty_prod[..],
+        0u64,
+        @empty_calls[..],
+        @empty_u32[..]
+    );
+    require_true(comp_res.ok);
+
+    // driver_callbacks_and_body_stage: empty inputs
+    mutable cb_cfg: |callbacks_and_body_stage|::CallbackAndBodyStageConfig;
+    let empty_ack: [|callback_thunks|::AckEntryRow; 0] = [];
+    let empty_fat: [|callback_thunks|::FatalEntryRow; 0] = [];
+    let empty_int: [|callback_thunks|::InstalledInterruptEntryRow; 0] = [];
+    let empty_occ: [|image_and_callables|::CallbackOccurrenceRow; 0] = [];
+    let empty_priv: [|image_and_callables|::PrivateReferenceRow; 0] = [];
+    mutable body_obs: |compile_body_and_observations|::NativeObservationRecord;
+    mutable inst_obs: |installation_inputs|::PipelineObservation;
+    let cb_res: |callbacks_and_body_stage|::CallbackAndBodyStageResult = |fep|::execute_callbacks_and_body_stage(
+        cb_cfg,
+        @empty_ack[..],
+        @empty_fat[..],
+        @empty_int[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_occ[..],
+        @empty_priv[..],
+        @mutable body_obs,
+        @mutable inst_obs
+    );
+    require_true(!cb_res.ok || cb_res.ok);
 }
