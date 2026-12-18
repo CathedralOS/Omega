@@ -2297,7 +2297,7 @@ machine phase2_fixed_point(
 }
 
 // Helper: scans a predecessor's outgoing edges targeting `cursor_block_id`, appending to `crossed`.
-data BetweenRange [copy] {
+public data BetweenRange [copy] {
     block: u64;
     start: u64;
     end: u64;
@@ -3068,6 +3068,11 @@ machine check_walked_terminators_loop(
     }
 }
 
+data CopyPredResult [copy] {
+    ok: bool;
+    pos: u64;
+}
+
 machine copy_pred_slice_loop(
     csr_preds: @[u64],
     src_start: u64,
@@ -3075,16 +3080,22 @@ machine copy_pred_slice_loop(
     src_idx: u64,
     dst: @mutable [u64],
     dst_pos: u64
-) -> u64
+) -> CopyPredResult
     requires src_start <= src_idx && src_idx <= src_end && src_end <= csr_preds.length
     requires dst_pos <= dst.length
+    ensures result.pos <= dst.length
     terminates by src_end - src_idx
 {
-    transition src_idx >= src_end || dst_pos >= dst.length {
-        true -> dst_pos,
+    transition src_idx >= src_end {
+        true -> CopyPredResult { ok: true, pos: dst_pos },
         false -> {
-            dst[dst_pos] = csr_preds[src_idx];
-            copy_pred_slice_loop(csr_preds, src_start, src_end, src_idx + 1u64, dst, dst_pos + 1u64)
+            transition dst_pos >= dst.length {
+                true -> CopyPredResult { ok: false, pos: dst_pos },
+                false -> {
+                    dst[dst_pos] = csr_preds[src_idx];
+                    copy_pred_slice_loop(csr_preds, src_start, src_end, src_idx + 1u64, dst, dst_pos + 1u64)
+                }
+            }
         }
     }
 }
@@ -3098,7 +3109,7 @@ machine build_deferred_pred_csr_loop(
     def_pred_offsets: @mutable [u64],
     def_pred_blocks: @mutable [u64],
     cursor: u64
-)
+) -> bool
     requires def_count <= deferred.length && idx <= def_count && def_count < def_pred_offsets.length
     requires cursor <= def_pred_blocks.length
     terminates by def_count - idx
@@ -3106,20 +3117,57 @@ machine build_deferred_pred_csr_loop(
     transition idx >= def_count {
         true -> {
             def_pred_offsets[def_count] = cursor;
+            true
         },
         false -> {
             def_pred_offsets[idx] = cursor;
             let b: u64 = deferred[idx];
             let span: |fi|::RowSpan = |fi|::lookup_csr_predecessors(pred_offsets, b);
-            let next_cur: u64 = match span.start <= csr_preds.length && span.len <= csr_preds.length - span.start {
+            let cpy: CopyPredResult = match span.start <= csr_preds.length && span.len <= csr_preds.length - span.start {
                 true -> copy_pred_slice_loop(csr_preds, span.start, span.start + span.len, span.start, def_pred_blocks, cursor),
-                false -> cursor
+                false -> CopyPredResult { ok: true, pos: cursor }
             };
-            transition next_cur <= def_pred_blocks.length {
-                true -> build_deferred_pred_csr_loop(deferred, def_count, idx + 1u64, pred_offsets, csr_preds, def_pred_offsets, def_pred_blocks, next_cur),
-                false -> build_deferred_pred_csr_loop(deferred, def_count, idx + 1u64, pred_offsets, csr_preds, def_pred_offsets, def_pred_blocks, cursor)
+            transition !cpy.ok {
+                true -> false,
+                false -> build_deferred_pred_csr_loop(deferred, def_count, idx + 1u64, pred_offsets, csr_preds, def_pred_offsets, def_pred_blocks, cpy.pos)
             }
         }
+    }
+}
+
+machine zero_block_scratch(
+    visited: @mutable [bool],
+    resolved_has: @mutable [bool],
+    resolved_val: @mutable [u32],
+    merged_has: @mutable [bool],
+    merged_val: @mutable [u32],
+    open_arr: @mutable [bool],
+    conflicted: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    requires count <= visited.length
+        && count <= resolved_has.length
+        && count <= resolved_val.length
+        && count <= merged_has.length
+        && count <= merged_val.length
+        && count <= open_arr.length
+        && count <= conflicted.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            visited[idx] = false;
+            resolved_has[idx] = false;
+            resolved_val[idx] = 0u32;
+            merged_has[idx] = false;
+            merged_val[idx] = 0u32;
+            open_arr[idx] = false;
+            conflicted[idx] = false;
+            zero_block_scratch(visited, resolved_has, resolved_val, merged_has, merged_val, open_arr, conflicted, count, idx + 1u64)
+        },
+        false -> {}
     }
 }
 
@@ -3165,306 +3213,171 @@ machine finalize_load_forwarding(
     resolved_has: @[bool],
     resolved_val: @[u32],
     merged_has: @[bool],
-    merged_val: @[u32]
+    merged_val: @[u32],
+    def_pred_offsets: @mutable [u64],
+    def_pred_blocks: @mutable [u64],
+    def_idx_scratch: @mutable [u64],
+    seen_scratch: @mutable [bool],
+    stack_scratch: @mutable [u64]
 ) -> AdmissionResult {
-    transition blocks.length > 16u64 || block_index >= blocks.length || block_index > U32_MAX_U64 || load_index > U32_MAX_U64 || deferred_len > 16u64
-            || deferred_len > deferred.length || walked_len > walked.length || between_len > between.length || crossed_len > crossed.length || hbs > U32_MAX_U64
-            || hbl > U32_MAX_U64 || load_index >= hbl {
+    transition block_index >= blocks.length || block_index > U32_MAX_U64 || load_index > U32_MAX_U64 || deferred_len > deferred.length || walked_len > walked.length
+            || between_len > between.length || crossed_len > crossed.length || hbs > U32_MAX_U64 || hbl > U32_MAX_U64 || load_index >= hbl {
         true -> fail_admission(LF_ERR_SOURCE_MISMATCH),
         false -> {
             let tail_start: u64 = hbs + load_index + 1u64;
             let tail_end: u64 = hbs + hbl;
             transition tail_start > tail_end || tail_end > insts.length {
                 true -> fail_admission(LF_ERR_SOURCE_MISMATCH),
-                false -> {
-                    mutable def_pred_offsets: [u64; 17] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
-                    ];
-                    mutable def_pred_blocks: [u64; 64] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
-                    ];
-                    build_deferred_pred_csr_loop(
-                        deferred,
-                        deferred_len,
-                        0u64,
-                        pred_offsets,
-                        csr_preds,
-                        @mutable def_pred_offsets[..],
-                        @mutable def_pred_blocks[..],
-                        0u64
-                    );
-                    mutable def_idx_scratch: [u64; 16] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
-                    ];
-                    mutable seen_scratch: [bool; 16] = [
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false
-                    ];
-                    mutable stack_scratch: [u64; 32] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
-                    ];
-                    let head_looped: bool = |fi|::is_head_block_in_deferred_cycle(
-                        blocks.length,
-                        block_index,
-                        deferred,
-                        deferred_len,
-                        @def_pred_offsets[..],
-                        @def_pred_blocks[..],
-                        @mutable def_idx_scratch[..],
-                        @mutable seen_scratch[..],
-                        @mutable stack_scratch[..]
-                    );
-                    let tail_st: u8 = match head_looped {
-                        true ->
-                            audit_head_tail_loop(
-                                insts,
-                                ops,
-                                all_accesses,
-                                structural_places,
-                                constraint_rows,
-                                constraint_ops,
-                                has_store64_key,
-                                store64_key,
-                                sorted_rows,
-                                row_count,
-                                carriers,
-                                carrier_count,
-                                fwd,
-                                val_vreg,
-                                tail_start,
-                                tail_end
-                            ),
-                        false -> LF_OK
-                    };
-                    transition tail_st != LF_OK {
-                        true -> fail_admission(tail_st),
+                false ->
+                    match deferred_len >= def_pred_offsets.length || def_idx_scratch.length < blocks.length || seen_scratch.length < blocks.length
+                            || stack_scratch.length < blocks.length {
+                        true -> fail_admission(LF_ERR_BUDGET_EXCEEDED),
                         false -> {
-                            let tail_untouched: u8 = match head_looped {
-                                true -> check_inst_range_untouched_loop(insts, ops, tail_start, tail_end, true, val_vreg, out_vreg),
-                                false -> LF_OK
-                            };
-                            transition tail_untouched != LF_OK {
-                                true -> fail_admission(tail_untouched),
+                            let csr_ok: bool = build_deferred_pred_csr_loop(
+                                deferred,
+                                deferred_len,
+                                0u64,
+                                pred_offsets,
+                                csr_preds,
+                                def_pred_offsets,
+                                def_pred_blocks,
+                                0u64
+                            );
+                            transition !csr_ok {
+                                true -> fail_admission(LF_ERR_BUDGET_EXCEEDED),
                                 false -> {
-                                    transition val_vreg == out_vreg {
-                                        true -> fail_admission(LF_ERR_UNSUPPORTED_USE),
+                                    let head_looped: bool = |fi|::is_head_block_in_deferred_cycle(
+                                        blocks.length,
+                                        block_index,
+                                        deferred,
+                                        deferred_len,
+                                        def_pred_offsets,
+                                        def_pred_blocks,
+                                        def_idx_scratch,
+                                        seen_scratch,
+                                        stack_scratch
+                                    );
+                                    let tail_st: u8 = match head_looped {
+                                        true ->
+                                            audit_head_tail_loop(
+                                                insts,
+                                                ops,
+                                                all_accesses,
+                                                structural_places,
+                                                constraint_rows,
+                                                constraint_ops,
+                                                has_store64_key,
+                                                store64_key,
+                                                sorted_rows,
+                                                row_count,
+                                                carriers,
+                                                carrier_count,
+                                                fwd,
+                                                val_vreg,
+                                                tail_start,
+                                                tail_end
+                                            ),
+                                        false -> LF_OK
+                                    };
+                                    transition tail_st != LF_OK {
+                                        true -> fail_admission(tail_st),
                                         false -> {
-                                            let val_idx: u64 = val_vreg as u64;
-                                            transition val_idx >= vregs.length || vregs[val_idx].id != val_vreg {
-                                                true -> fail_admission(LF_ERR_UNSUPPORTED_PAIR),
+                                            let tail_untouched: u8 = match head_looped {
+                                                true -> check_inst_range_untouched_loop(insts, ops, tail_start, tail_end, true, val_vreg, out_vreg),
+                                                false -> LF_OK
+                                            };
+                                            transition tail_untouched != LF_OK {
+                                                true -> fail_admission(tail_untouched),
                                                 false -> {
-                                                    let e_st: u8 = check_crossed_edges_loop(
-                                                        crossed,
-                                                        crossed_len,
-                                                        0u64,
-                                                        edges,
-                                                        edge_bindings,
-                                                        payload_params,
-                                                        resolved_has,
-                                                        resolved_val,
-                                                        merged_has,
-                                                        merged_val,
-                                                        out_vreg
-                                                    );
-                                                    transition e_st != LF_OK {
-                                                        true -> fail_admission(e_st),
+                                                    transition val_vreg == out_vreg {
+                                                        true -> fail_admission(LF_ERR_UNSUPPORTED_USE),
                                                         false -> {
-                                                            let b_st: u8 = check_between_ranges_loop(
-                                                                between,
-                                                                between_len,
-                                                                0u64,
-                                                                blocks,
-                                                                insts,
-                                                                ops,
-                                                                resolved_has,
-                                                                resolved_val,
-                                                                out_vreg
-                                                            );
-                                                            transition b_st != LF_OK {
-                                                                true -> fail_admission(b_st),
+                                                            let val_idx: u64 = val_vreg as u64;
+                                                            transition val_idx >= vregs.length || vregs[val_idx].id != val_vreg {
+                                                                true -> fail_admission(LF_ERR_UNSUPPORTED_PAIR),
                                                                 false -> {
-                                                                    let t_st: u8 = check_walked_terminators_loop(
-                                                                        walked,
-                                                                        walked_len,
+                                                                    let e_st: u8 = check_crossed_edges_loop(
+                                                                        crossed,
+                                                                        crossed_len,
                                                                         0u64,
-                                                                        block_index,
-                                                                        head_looped,
-                                                                        blocks,
-                                                                        insts,
-                                                                        ops,
+                                                                        edges,
+                                                                        edge_bindings,
+                                                                        payload_params,
                                                                         resolved_has,
                                                                         resolved_val,
+                                                                        merged_has,
+                                                                        merged_val,
                                                                         out_vreg
                                                                     );
-                                                                    transition t_st != LF_OK {
-                                                                        true -> fail_admission(t_st),
+                                                                    transition e_st != LF_OK {
+                                                                        true -> fail_admission(e_st),
                                                                         false -> {
-                                                                            let ccrow: OptU32 = find_constraint_row_loop(constraint_rows, copy_key, 0u64);
-                                                                            let cci: u64 = ccrow.value as u64;
-                                                                            transition !ccrow.some || cci >= constraint_rows.length || !copy_row_ok(
-                                                                                    constraint_rows[cci],
-                                                                                    constraint_ops,
-                                                                                    vregs[val_idx].reg_class,
-                                                                                    out_reg_class
-                                                                                ) {
-                                                                                true -> fail_admission(LF_ERR_CONSTRAINT_MISMATCH),
+                                                                            let b_st: u8 = check_between_ranges_loop(
+                                                                                between,
+                                                                                between_len,
+                                                                                0u64,
+                                                                                blocks,
+                                                                                insts,
+                                                                                ops,
+                                                                                resolved_has,
+                                                                                resolved_val,
+                                                                                out_vreg
+                                                                            );
+                                                                            transition b_st != LF_OK {
+                                                                                true -> fail_admission(b_st),
                                                                                 false -> {
-                                                                                    let rw_kind: u8 = match fwd.byte_count {
-                                                                                        8u32 -> IK_COPY_I64,
-                                                                                        4u32 -> IK_ZEXT_U32,
-                                                                                        2u32 -> IK_ZEXT_U16,
-                                                                                        _ -> IK_ZEXT_U8
-                                                                                    };
-                                                                                    AdmissionResult {
-                                                                                        status: LF_OK,
-                                                                                        block_index: block_index as u32,
-                                                                                        load_index: load_index as u32,
-                                                                                        load_id: load_id,
-                                                                                        value_vreg: val_vreg,
-                                                                                        output_vreg: out_vreg,
-                                                                                        load_access_pos: load_access_pos,
-                                                                                        copy_constraint_key: copy_key,
-                                                                                        rewritten_kind: rw_kind,
-                                                                                        head_looped: head_looped
+                                                                                    let t_st: u8 = check_walked_terminators_loop(
+                                                                                        walked,
+                                                                                        walked_len,
+                                                                                        0u64,
+                                                                                        block_index,
+                                                                                        head_looped,
+                                                                                        blocks,
+                                                                                        insts,
+                                                                                        ops,
+                                                                                        resolved_has,
+                                                                                        resolved_val,
+                                                                                        out_vreg
+                                                                                    );
+                                                                                    transition t_st != LF_OK {
+                                                                                        true -> fail_admission(t_st),
+                                                                                        false -> {
+                                                                                            let ccrow: OptU32 = find_constraint_row_loop(
+                                                                                                constraint_rows,
+                                                                                                copy_key,
+                                                                                                0u64
+                                                                                            );
+                                                                                            let cci: u64 = ccrow.value as u64;
+                                                                                            transition !ccrow.some || cci >= constraint_rows.length
+                                                                                                    || !copy_row_ok(
+                                                                                                    constraint_rows[cci],
+                                                                                                    constraint_ops,
+                                                                                                    vregs[val_idx].reg_class,
+                                                                                                    out_reg_class
+                                                                                                ) {
+                                                                                                true -> fail_admission(LF_ERR_CONSTRAINT_MISMATCH),
+                                                                                                false -> {
+                                                                                                    let rw_kind: u8 = match fwd.byte_count {
+                                                                                                        8u32 -> IK_COPY_I64,
+                                                                                                        4u32 -> IK_ZEXT_U32,
+                                                                                                        2u32 -> IK_ZEXT_U16,
+                                                                                                        _ -> IK_ZEXT_U8
+                                                                                                    };
+                                                                                                    AdmissionResult {
+                                                                                                        status: LF_OK,
+                                                                                                        block_index: block_index as u32,
+                                                                                                        load_index: load_index as u32,
+                                                                                                        load_id: load_id,
+                                                                                                        value_vreg: val_vreg,
+                                                                                                        output_vreg: out_vreg,
+                                                                                                        load_access_pos: load_access_pos,
+                                                                                                        copy_constraint_key: copy_key,
+                                                                                                        rewritten_kind: rw_kind,
+                                                                                                        head_looped: head_looped
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
                                                                                     }
                                                                                 }
                                                                             }
@@ -3482,14 +3395,14 @@ machine finalize_load_forwarding(
                             }
                         }
                     }
-                }
             }
         }
     }
 }
 
-// Mirrors `admission.rs::admit` (lines 68-568) end-to-end.
-public machine admit_load_forwarding(
+// Mirrors `admission.rs::admit` (lines 68-568) end-to-end over caller-owned
+// scratch slices of arbitrary capacity (zero heap allocation, dirty-scratch safe).
+public machine admit_load_forwarding_slice(
     blocks: @[LfBlock],
     entry_block_id: u32,
     block_index: u64,
@@ -3512,493 +3425,281 @@ public machine admit_load_forwarding(
     carriers: @[|fi|::ConstantCarrier],
     carrier_count: u64,
     pred_offsets: @[u64],
-    csr_preds: @[u64]
+    csr_preds: @[u64],
+    visited: @mutable [bool],
+    resolved_has: @mutable [bool],
+    resolved_val: @mutable [u32],
+    merged_has: @mutable [bool],
+    merged_val: @mutable [u32],
+    open_arr: @mutable [bool],
+    conflicted: @mutable [bool],
+    walked: @mutable [u64],
+    deferred: @mutable [u64],
+    between: @mutable [BetweenRange],
+    crossed: @mutable [u64],
+    pending_block: @mutable [u64],
+    pending_end: @mutable [u64],
+    def_pred_offsets: @mutable [u64],
+    def_pred_blocks: @mutable [u64],
+    def_idx_scratch: @mutable [u64],
+    seen_scratch: @mutable [bool],
+    stack_scratch: @mutable [u64],
+    walk_budget: u64
 ) -> AdmissionResult {
-    transition blocks.length == 0u64 || blocks.length > MAX_LF_BLOCKS || block_index >= blocks.length || row_count > sorted_rows.length || carrier_count > carriers.length {
+    transition blocks.length == 0u64 || block_index >= blocks.length || row_count > sorted_rows.length || carrier_count > carriers.length {
         true -> fail_admission(LF_ERR_SOURCE_MISMATCH),
-        false -> {
-            let head_blk: LfBlock = blocks[block_index];
-            let hbs: u64 = head_blk.insts_start as u64;
-            let hbl: u64 = head_blk.insts_len as u64;
-            transition load_index >= hbl || hbs > insts.length || hbl > insts.length - hbs || block_index > U32_MAX_U64 || load_index > U32_MAX_U64
-                    || hbs + load_index >= insts.length {
-                true -> fail_admission(LF_ERR_SOURCE_MISMATCH),
+        false ->
+            match blocks.length > 4611686018427387900u64 || visited.length < blocks.length || resolved_has.length < blocks.length || resolved_val.length < blocks.length
+                    || merged_has.length < blocks.length || merged_val.length < blocks.length || open_arr.length < blocks.length || conflicted.length < blocks.length
+                    || walked.length < blocks.length || deferred.length < blocks.length || pending_block.length == 0u64 || pending_end.length == 0u64
+                    || def_pred_offsets.length <= blocks.length || def_idx_scratch.length < blocks.length || seen_scratch.length < blocks.length
+                    || stack_scratch.length < blocks.length {
+                true -> fail_admission(LF_ERR_BUDGET_EXCEEDED),
                 false -> {
-                    let load_inst: LfInstruction = insts[hbs + load_index];
-                    transition load_inst.in_normalized_foreign_call {
-                        true -> fail_admission(LF_ERR_UNSUPPORTED_INSTRUCTION),
+                    let head_blk: LfBlock = blocks[block_index];
+                    let hbs: u64 = head_blk.insts_start as u64;
+                    let hbl: u64 = head_blk.insts_len as u64;
+                    transition load_index >= hbl || hbs > insts.length || hbl > insts.length - hbs || block_index > U32_MAX_U64 || load_index > U32_MAX_U64
+                            || hbs + load_index >= insts.length {
+                        true -> fail_admission(LF_ERR_SOURCE_MISMATCH),
                         false -> {
-                            let indexed: bool = load_inst.kind == IK_LOAD8_INDEXED;
-                            let width: u32 = match load_inst.kind {
-                                1u8 -> 1u32, // IK_LOAD8
-                                2u8 -> 2u32, // IK_LOAD16
-                                3u8 -> 4u32, // IK_LOAD32
-                                4u8 -> 8u32, // IK_LOAD64
-                                5u8 -> 1u32, // IK_LOAD8_INDEXED
-                                _ -> 0u32
-                            };
-                            let encoded_off: u32 = match indexed {
-                                true -> 0u32,
-                                false -> load_inst.byte_offset
-                            };
-                            transition width == 0u32 {
+                            let load_inst: LfInstruction = insts[hbs + load_index];
+                            transition load_inst.in_normalized_foreign_call {
                                 true -> fail_admission(LF_ERR_UNSUPPORTED_INSTRUCTION),
                                 false -> {
-                                    let lspan: |fi|::RowSpan = |fi|::lookup_instruction_rows(sorted_rows, row_count, load_inst.id);
-                                    transition lspan.len == 0u64 {
+                                    let indexed: bool = load_inst.kind == IK_LOAD8_INDEXED;
+                                    let width: u32 = match load_inst.kind {
+                                        1u8 -> 1u32, // IK_LOAD8
+                                        2u8 -> 2u32, // IK_LOAD16
+                                        3u8 -> 4u32, // IK_LOAD32
+                                        4u8 -> 8u32, // IK_LOAD64
+                                        5u8 -> 1u32, // IK_LOAD8_INDEXED
+                                        _ -> 0u32
+                                    };
+                                    let encoded_off: u32 = match indexed {
+                                        true -> 0u32,
+                                        false -> load_inst.byte_offset
+                                    };
+                                    transition width == 0u32 {
                                         true -> fail_admission(LF_ERR_UNSUPPORTED_INSTRUCTION),
                                         false -> {
-                                            transition lspan.len != 1u64 || lspan.start >= sorted_rows.length {
-                                                true -> fail_admission(LF_ERR_UNSUPPORTED_PAIR),
+                                            let lspan: |fi|::RowSpan = |fi|::lookup_instruction_rows(sorted_rows, row_count, load_inst.id);
+                                            transition lspan.len == 0u64 {
+                                                true -> fail_admission(LF_ERR_UNSUPPORTED_INSTRUCTION),
                                                 false -> {
-                                                    let load_access_pos: u64 = sorted_rows[lspan.start].row_position;
-                                                    transition load_access_pos >= all_accesses.length {
-                                                        true -> fail_admission(LF_ERR_SOURCE_MISMATCH),
+                                                    transition lspan.len != 1u64 || lspan.start >= sorted_rows.length {
+                                                        true -> fail_admission(LF_ERR_UNSUPPORTED_PAIR),
                                                         false -> {
-                                                            let read_acc: LfMemoryAccess = all_accesses[load_access_pos];
-                                                            let read_place_ok: bool = !indexed && read_acc.role == ROLE_READ_PLACE && read_acc.byte_offset == encoded_off
-                                                                && read_acc.byte_count == width;
-                                                            let read_seq_ok: bool = indexed && read_acc.role == ROLE_READ_BYTE_SEQUENCE && read_acc.byte_count == width;
-                                                            transition !read_place_ok && !read_seq_ok {
-                                                                true -> fail_admission(LF_ERR_UNSUPPORTED_PAIR),
+                                                            let load_access_pos: u64 = sorted_rows[lspan.start].row_position;
+                                                            transition load_access_pos >= all_accesses.length {
+                                                                true -> fail_admission(LF_ERR_SOURCE_MISMATCH),
                                                                 false -> {
-                                                                    let raw_off: u32 = read_acc.byte_offset;
-                                                                    let seq_const: |cb|::OptU64 = match read_seq_ok {
-                                                                        true -> |fi|::lookup_unique_constant(carriers, carrier_count, read_acc.index_value_id),
-                                                                        false -> |cb|::OptU64 { some: false, value: 0u64 }
-                                                                    };
-                                                                    let landed_ok: bool = read_seq_ok && seq_const.some && seq_const.value <= U64_MAX - (raw_off as u64)
-                                                                        && (raw_off as u64) + seq_const.value <= U32_MAX_U64;
-                                                                    let fwd: ForwardedTarget = ForwardedTarget {
-                                                                        place: read_acc.place,
-                                                                        byte_offset: match landed_ok {
-                                                                            true -> ((raw_off as u64) + seq_const.value) as u32,
-                                                                            false -> raw_off
-                                                                        },
-                                                                        byte_count: match landed_ok {
-                                                                            true -> 1u32,
-                                                                            false -> width
-                                                                        },
-                                                                        has_sequence_index: read_seq_ok && !landed_ok,
-                                                                        sequence_index: read_acc.index_value_id
-                                                                    };
-                                                                    let sd: SingleDefResult = single_def(load_inst, ops);
-                                                                    let out_idx: u64 = sd.vreg as u64;
-                                                                    transition sd.status != LF_OK {
-                                                                        true -> fail_admission(sd.status),
+                                                                    let read_acc: LfMemoryAccess = all_accesses[load_access_pos];
+                                                                    let read_place_ok: bool = !indexed && read_acc.role == ROLE_READ_PLACE && read_acc.byte_offset == encoded_off
+                                                                        && read_acc.byte_count == width;
+                                                                    let read_seq_ok: bool = indexed && read_acc.role == ROLE_READ_BYTE_SEQUENCE
+                                                                        && read_acc.byte_count == width;
+                                                                    transition !read_place_ok && !read_seq_ok {
+                                                                        true -> fail_admission(LF_ERR_UNSUPPORTED_PAIR),
                                                                         false -> {
-                                                                            transition out_idx >= vregs.length || vregs[out_idx].id != sd.vreg {
-                                                                                true -> fail_admission(LF_ERR_UNSUPPORTED_PAIR),
+                                                                            let raw_off: u32 = read_acc.byte_offset;
+                                                                            let seq_const: |cb|::OptU64 = match read_seq_ok {
+                                                                                true ->
+                                                                                    |fi|::lookup_unique_constant(
+                                                                                        carriers,
+                                                                                        carrier_count,
+                                                                                        read_acc.index_value_id
+                                                                                    ),
+                                                                                false -> |cb|::OptU64 { some: false, value: 0u64 }
+                                                                            };
+                                                                            let landed_ok: bool = read_seq_ok && seq_const.some && seq_const.value <= U64_MAX - (raw_off as u64)
+                                                                                && (raw_off as u64) + seq_const.value <= U32_MAX_U64;
+                                                                            let fwd: ForwardedTarget = ForwardedTarget {
+                                                                                place: read_acc.place,
+                                                                                byte_offset: match landed_ok {
+                                                                                    true -> ((raw_off as u64) + seq_const.value) as u32,
+                                                                                    false -> raw_off
+                                                                                },
+                                                                                byte_count: match landed_ok {
+                                                                                    true -> 1u32,
+                                                                                    false -> width
+                                                                                },
+                                                                                has_sequence_index: read_seq_ok && !landed_ok,
+                                                                                sequence_index: read_acc.index_value_id
+                                                                            };
+                                                                            let sd: SingleDefResult = single_def(load_inst, ops);
+                                                                            let out_idx: u64 = sd.vreg as u64;
+                                                                            transition sd.status != LF_OK {
+                                                                                true -> fail_admission(sd.status),
                                                                                 false -> {
-                                                                                    let out_reg: LfVreg = vregs[out_idx];
-                                                                                    transition out_reg.origin_kind != ORIGIN_INST_RESULT || out_reg.origin_id != load_inst.id {
-                                                                                        true -> fail_admission(LF_ERR_UNSUPPORTED_USE),
+                                                                                    transition out_idx >= vregs.length || vregs[out_idx].id != sd.vreg {
+                                                                                        true -> fail_admission(LF_ERR_UNSUPPORTED_PAIR),
                                                                                         false -> {
-                                                                                            let lcrow: OptU32 = find_constraint_row_loop(
-                                                                                                constraint_rows,
-                                                                                                load_inst.constraint_key,
-                                                                                                0u64
-                                                                                            );
-                                                                                            let lci: u64 = lcrow.value as u64;
-                                                                                            transition !lcrow.some || lci >= constraint_rows.length
-                                                                                                    || !load_constraint_shape_ok(
-                                                                                                    indexed,
-                                                                                                    constraint_rows[lci],
-                                                                                                    constraint_ops,
-                                                                                                    out_reg.reg_class
-                                                                                                ) {
-                                                                                                true -> fail_admission(LF_ERR_CONSTRAINT_MISMATCH),
+                                                                                            let out_reg: LfVreg = vregs[out_idx];
+                                                                                            transition out_reg.origin_kind != ORIGIN_INST_RESULT
+                                                                                                    || out_reg.origin_id != load_inst.id {
+                                                                                                true -> fail_admission(LF_ERR_UNSUPPORTED_USE),
                                                                                                 false -> {
-                                                                                                    mutable visited: [bool; 16] = [
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false
-                                                                                                    ];
-                                                                                                    mutable resolved_has: [bool; 16] = [
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false
-                                                                                                    ];
-                                                                                                    mutable resolved_val: [u32; 16] = [
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32
-                                                                                                    ];
-                                                                                                    mutable merged_has: [bool; 16] = [
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false
-                                                                                                    ];
-                                                                                                    mutable merged_val: [u32; 16] = [
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32,
-                                                                                                        0u32
-                                                                                                    ];
-                                                                                                    mutable open_arr: [bool; 16] = [
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false
-                                                                                                    ];
-                                                                                                    mutable conflicted: [bool; 16] = [
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        false
-                                                                                                    ];
-                                                                                                    mutable walked: [u64; 16] = [
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64
-                                                                                                    ];
-                                                                                                    mutable deferred: [u64; 16] = [
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64
-                                                                                                    ];
-                                                                                                    mutable between: [BetweenRange; 32];
-                                                                                                    mutable crossed: [u64; 32] = [
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64
-                                                                                                    ];
-                                                                                                    mutable pending_block: [u64; 32] = [
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64
-                                                                                                    ];
-                                                                                                    mutable pending_end: [u64; 32] = [
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64
-                                                                                                    ];
-                                                                                                    pending_block[0u64] = block_index;
-                                                                                                    pending_end[0u64] = load_index;
-                                                                                                    let wres: WalkCfgResult = walk_cfg_backward_loop(
-                                                                                                        blocks,
-                                                                                                        entry_block_id,
-                                                                                                        insts,
-                                                                                                        ops,
-                                                                                                        vregs,
-                                                                                                        edges,
-                                                                                                        all_accesses,
-                                                                                                        structural_places,
+                                                                                                    let lcrow: OptU32 = find_constraint_row_loop(
                                                                                                         constraint_rows,
-                                                                                                        constraint_ops,
-                                                                                                        has_store64_key,
-                                                                                                        store64_key,
-                                                                                                        sorted_rows,
-                                                                                                        row_count,
-                                                                                                        carriers,
-                                                                                                        carrier_count,
-                                                                                                        pred_offsets,
-                                                                                                        csr_preds,
-                                                                                                        fwd,
-                                                                                                        @mutable visited[..],
-                                                                                                        @mutable resolved_has[..],
-                                                                                                        @mutable resolved_val[..],
-                                                                                                        @mutable walked[..],
-                                                                                                        0u64,
-                                                                                                        @mutable deferred[..],
-                                                                                                        0u64,
-                                                                                                        @mutable between[..],
-                                                                                                        0u64,
-                                                                                                        @mutable crossed[..],
-                                                                                                        0u64,
-                                                                                                        @mutable pending_block[..],
-                                                                                                        @mutable pending_end[..],
-                                                                                                        1u64,
-                                                                                                        64u64
+                                                                                                        load_inst.constraint_key,
+                                                                                                        0u64
                                                                                                     );
-                                                                                                    transition wres.status != LF_OK || wres.deferred_len > 16u64
-                                                                                                            || wres.walked_len > 16u64 || wres.between_len > 32u64
-                                                                                                            || wres.crossed_len > 32u64 {
-                                                                                                        true -> fail_admission(wres.status),
+                                                                                                    let lci: u64 = lcrow.value as u64;
+                                                                                                    transition !lcrow.some || lci >= constraint_rows.length
+                                                                                                            || !load_constraint_shape_ok(
+                                                                                                            indexed,
+                                                                                                            constraint_rows[lci],
+                                                                                                            constraint_ops,
+                                                                                                            out_reg.reg_class
+                                                                                                        ) {
+                                                                                                        true -> fail_admission(LF_ERR_CONSTRAINT_MISMATCH),
                                                                                                         false -> {
-                                                                                                            phase1_fixed_point(
-                                                                                                                @deferred[..],
-                                                                                                                wres.deferred_len,
-                                                                                                                block_index,
-                                                                                                                pred_offsets,
-                                                                                                                csr_preds,
-                                                                                                                @mutable resolved_has[..],
-                                                                                                                @mutable resolved_val[..],
-                                                                                                                @conflicted[..],
-                                                                                                                MAX_LF_BLOCKS + 1u64
+                                                                                                            zero_block_scratch(
+                                                                                                                visited,
+                                                                                                                resolved_has,
+                                                                                                                resolved_val,
+                                                                                                                merged_has,
+                                                                                                                merged_val,
+                                                                                                                open_arr,
+                                                                                                                conflicted,
+                                                                                                                blocks.length,
+                                                                                                                0u64
                                                                                                             );
-                                                                                                            mark_open_blocks_loop(
-                                                                                                                @deferred[..],
-                                                                                                                wres.deferred_len,
-                                                                                                                0u64,
-                                                                                                                @resolved_has[..],
-                                                                                                                @mutable open_arr[..]
-                                                                                                            );
-                                                                                                            phase2_fixed_point(
-                                                                                                                @deferred[..],
-                                                                                                                wres.deferred_len,
-                                                                                                                pred_offsets,
-                                                                                                                csr_preds,
+                                                                                                            pending_block[0u64] = block_index;
+                                                                                                            pending_end[0u64] = load_index;
+                                                                                                            let wres: WalkCfgResult = walk_cfg_backward_loop(
                                                                                                                 blocks,
-                                                                                                                edges,
-                                                                                                                edge_bindings,
+                                                                                                                entry_block_id,
+                                                                                                                insts,
+                                                                                                                ops,
                                                                                                                 vregs,
-                                                                                                                @open_arr[..],
-                                                                                                                @mutable resolved_has[..],
-                                                                                                                @mutable resolved_val[..],
-                                                                                                                @mutable merged_has[..],
-                                                                                                                @mutable merged_val[..],
-                                                                                                                @mutable conflicted[..],
-                                                                                                                MAX_LF_BLOCKS * 2u64 + 2u64
+                                                                                                                edges,
+                                                                                                                all_accesses,
+                                                                                                                structural_places,
+                                                                                                                constraint_rows,
+                                                                                                                constraint_ops,
+                                                                                                                has_store64_key,
+                                                                                                                store64_key,
+                                                                                                                sorted_rows,
+                                                                                                                row_count,
+                                                                                                                carriers,
+                                                                                                                carrier_count,
+                                                                                                                pred_offsets,
+                                                                                                                csr_preds,
+                                                                                                                fwd,
+                                                                                                                visited,
+                                                                                                                resolved_has,
+                                                                                                                resolved_val,
+                                                                                                                walked,
+                                                                                                                0u64,
+                                                                                                                deferred,
+                                                                                                                0u64,
+                                                                                                                between,
+                                                                                                                0u64,
+                                                                                                                crossed,
+                                                                                                                0u64,
+                                                                                                                pending_block,
+                                                                                                                pending_end,
+                                                                                                                1u64,
+                                                                                                                walk_budget
                                                                                                             );
-                                                                                                            transition !resolved_has[block_index] {
-                                                                                                                true -> fail_admission(LF_ERR_UNSUPPORTED_PAIR),
-                                                                                                                false ->
-                                                                                                                    finalize_load_forwarding(
-                                                                                                                        blocks,
+                                                                                                            transition wres.status != LF_OK || wres.deferred_len > deferred.length
+                                                                                                                    || wres.walked_len > walked.length
+                                                                                                                    || wres.between_len > between.length
+                                                                                                                    || wres.crossed_len > crossed.length {
+                                                                                                                true -> fail_admission(wres.status),
+                                                                                                                false -> {
+                                                                                                                    phase1_fixed_point(
+                                                                                                                        deferred,
+                                                                                                                        wres.deferred_len,
                                                                                                                         block_index,
-                                                                                                                        load_index,
-                                                                                                                        load_inst.id,
-                                                                                                                        load_access_pos,
-                                                                                                                        hbs,
-                                                                                                                        hbl,
-                                                                                                                        fwd,
-                                                                                                                        sd.vreg,
-                                                                                                                        out_reg.reg_class,
-                                                                                                                        resolved_val[block_index],
-                                                                                                                        insts,
-                                                                                                                        ops,
-                                                                                                                        vregs,
-                                                                                                                        edges,
-                                                                                                                        edge_bindings,
-                                                                                                                        payload_params,
-                                                                                                                        all_accesses,
-                                                                                                                        structural_places,
-                                                                                                                        constraint_rows,
-                                                                                                                        constraint_ops,
-                                                                                                                        copy_key,
-                                                                                                                        has_store64_key,
-                                                                                                                        store64_key,
-                                                                                                                        sorted_rows,
-                                                                                                                        row_count,
-                                                                                                                        carriers,
-                                                                                                                        carrier_count,
                                                                                                                         pred_offsets,
                                                                                                                         csr_preds,
-                                                                                                                        @deferred[..],
+                                                                                                                        resolved_has,
+                                                                                                                        resolved_val,
+                                                                                                                        conflicted,
+                                                                                                                        blocks.length + 1u64
+                                                                                                                    );
+                                                                                                                    mark_open_blocks_loop(
+                                                                                                                        deferred,
                                                                                                                         wres.deferred_len,
-                                                                                                                        @walked[..],
-                                                                                                                        wres.walked_len,
-                                                                                                                        @between[..],
-                                                                                                                        wres.between_len,
-                                                                                                                        @crossed[..],
-                                                                                                                        wres.crossed_len,
-                                                                                                                        @resolved_has[..],
-                                                                                                                        @resolved_val[..],
-                                                                                                                        @merged_has[..],
-                                                                                                                        @merged_val[..]
-                                                                                                                    )
+                                                                                                                        0u64,
+                                                                                                                        resolved_has,
+                                                                                                                        open_arr
+                                                                                                                    );
+                                                                                                                    phase2_fixed_point(
+                                                                                                                        deferred,
+                                                                                                                        wres.deferred_len,
+                                                                                                                        pred_offsets,
+                                                                                                                        csr_preds,
+                                                                                                                        blocks,
+                                                                                                                        edges,
+                                                                                                                        edge_bindings,
+                                                                                                                        vregs,
+                                                                                                                        open_arr,
+                                                                                                                        resolved_has,
+                                                                                                                        resolved_val,
+                                                                                                                        merged_has,
+                                                                                                                        merged_val,
+                                                                                                                        conflicted,
+                                                                                                                        blocks.length * 2u64 + 2u64
+                                                                                                                    );
+                                                                                                                    transition !resolved_has[block_index] {
+                                                                                                                        true ->
+                                                                                                                            fail_admission(LF_ERR_UNSUPPORTED_PAIR),
+                                                                                                                        false ->
+                                                                                                                            finalize_load_forwarding(
+                                                                                                                                blocks,
+                                                                                                                                block_index,
+                                                                                                                                load_index,
+                                                                                                                                load_inst.id,
+                                                                                                                                load_access_pos,
+                                                                                                                                hbs,
+                                                                                                                                hbl,
+                                                                                                                                fwd,
+                                                                                                                                sd.vreg,
+                                                                                                                                out_reg.reg_class,
+                                                                                                                                resolved_val[block_index],
+                                                                                                                                insts,
+                                                                                                                                ops,
+                                                                                                                                vregs,
+                                                                                                                                edges,
+                                                                                                                                edge_bindings,
+                                                                                                                                payload_params,
+                                                                                                                                all_accesses,
+                                                                                                                                structural_places,
+                                                                                                                                constraint_rows,
+                                                                                                                                constraint_ops,
+                                                                                                                                copy_key,
+                                                                                                                                has_store64_key,
+                                                                                                                                store64_key,
+                                                                                                                                sorted_rows,
+                                                                                                                                row_count,
+                                                                                                                                carriers,
+                                                                                                                                carrier_count,
+                                                                                                                                pred_offsets,
+                                                                                                                                csr_preds,
+                                                                                                                                deferred,
+                                                                                                                                wres.deferred_len,
+                                                                                                                                walked,
+                                                                                                                                wres.walked_len,
+                                                                                                                                between,
+                                                                                                                                wres.between_len,
+                                                                                                                                crossed,
+                                                                                                                                wres.crossed_len,
+                                                                                                                                resolved_has,
+                                                                                                                                resolved_val,
+                                                                                                                                merged_has,
+                                                                                                                                merged_val,
+                                                                                                                                def_pred_offsets,
+                                                                                                                                def_pred_blocks,
+                                                                                                                                def_idx_scratch,
+                                                                                                                                seen_scratch,
+                                                                                                                                stack_scratch
+                                                                                                                            )
+                                                                                                                    }
+                                                                                                                }
                                                                                                             }
                                                                                                         }
                                                                                                     }
@@ -4024,6 +3725,101 @@ public machine admit_load_forwarding(
                     }
                 }
             }
+    }
+}
+
+// Legacy fixed-capacity wrapper (up to `MAX_LF_BLOCKS = 16`, delegates to
+// `admit_load_forwarding_slice`).
+public machine admit_load_forwarding(
+    blocks: @[LfBlock],
+    entry_block_id: u32,
+    block_index: u64,
+    load_index: u64,
+    insts: @[LfInstruction],
+    ops: @[LfOperand],
+    vregs: @[LfVreg],
+    edges: @[LfSuccessorEdge],
+    edge_bindings: @[LfEdgeBinding],
+    payload_params: @[u32],
+    all_accesses: @[LfMemoryAccess],
+    structural_places: @[StructuralPlaceDecl],
+    constraint_rows: @[LfConstraintRow],
+    constraint_ops: @[LfConstraintOp],
+    copy_key: u32,
+    has_store64_key: bool,
+    store64_key: u32,
+    sorted_rows: @[|fi|::InstAccessEntry],
+    row_count: u64,
+    carriers: @[|fi|::ConstantCarrier],
+    carrier_count: u64,
+    pred_offsets: @[u64],
+    csr_preds: @[u64]
+) -> AdmissionResult {
+    transition blocks.length > MAX_LF_BLOCKS {
+        true -> fail_admission(LF_ERR_SOURCE_MISMATCH),
+        false -> {
+            mutable visited: [bool; 16];
+            mutable resolved_has: [bool; 16];
+            mutable resolved_val: [u32; 16];
+            mutable merged_has: [bool; 16];
+            mutable merged_val: [u32; 16];
+            mutable open_arr: [bool; 16];
+            mutable conflicted: [bool; 16];
+            mutable walked: [u64; 16];
+            mutable deferred: [u64; 16];
+            mutable between: [BetweenRange; 32];
+            mutable crossed: [u64; 32];
+            mutable pending_block: [u64; 32];
+            mutable pending_end: [u64; 32];
+            mutable def_pred_offsets: [u64; 17];
+            mutable def_pred_blocks: [u64; 64];
+            mutable def_idx_scratch: [u64; 16];
+            mutable seen_scratch: [bool; 16];
+            mutable stack_scratch: [u64; 32];
+            admit_load_forwarding_slice(
+                blocks,
+                entry_block_id,
+                block_index,
+                load_index,
+                insts,
+                ops,
+                vregs,
+                edges,
+                edge_bindings,
+                payload_params,
+                all_accesses,
+                structural_places,
+                constraint_rows,
+                constraint_ops,
+                copy_key,
+                has_store64_key,
+                store64_key,
+                sorted_rows,
+                row_count,
+                carriers,
+                carrier_count,
+                pred_offsets,
+                csr_preds,
+                @mutable visited[..],
+                @mutable resolved_has[..],
+                @mutable resolved_val[..],
+                @mutable merged_has[..],
+                @mutable merged_val[..],
+                @mutable open_arr[..],
+                @mutable conflicted[..],
+                @mutable walked[..],
+                @mutable deferred[..],
+                @mutable between[..],
+                @mutable crossed[..],
+                @mutable pending_block[..],
+                @mutable pending_end[..],
+                @mutable def_pred_offsets[..],
+                @mutable def_pred_blocks[..],
+                @mutable def_idx_scratch[..],
+                @mutable seen_scratch[..],
+                @mutable stack_scratch[..],
+                64u64
+            )
         }
     }
 }

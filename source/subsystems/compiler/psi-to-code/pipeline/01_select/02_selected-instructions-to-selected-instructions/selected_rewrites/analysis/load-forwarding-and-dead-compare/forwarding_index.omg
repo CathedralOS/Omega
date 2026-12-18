@@ -582,14 +582,11 @@ public machine is_head_block_in_deferred_cycle(
     seen_scratch: @mutable [bool],
     stack_scratch: @mutable [u64]
 ) -> bool
-    requires block_count <= 64u64
-        && block_count <= deferred_index_scratch.length
+    requires block_count <= deferred_index_scratch.length
         && block_count <= seen_scratch.length
         && head_block_index < block_count
-        && deferred_count <= 64u64
         && deferred_count <= deferred_blocks.length
         && deferred_count < deferred_pred_offsets.length
-        && stack_scratch.length <= 1024u64
 {
     init_u64(deferred_index_scratch, block_count, NO_DEFERRED_ENTRY, 0u64);
     init_bool(seen_scratch, block_count, false, 0u64);
@@ -616,7 +613,10 @@ public machine is_head_block_in_deferred_cycle(
                     match initial_push.hit_or_overflow {
                         true -> true,
                         false -> {
-                            let max_steps: u64 = block_count + stack_scratch.length;
+                            let max_steps: u64 = match stack_scratch.length <= 18446744073709551615u64 - block_count {
+                                true -> block_count + stack_scratch.length,
+                                false -> 18446744073709551615u64
+                            };
                             run_dfs(
                                 block_count,
                                 head_block_index,
@@ -800,7 +800,6 @@ public machine is_head_block_in_deferred_cycle(
     ) -> bool
         requires block_count <= deferred_index.length
             && block_count <= seen_scratch.length
-            && deferred_count <= 64u64
             && deferred_count < deferred_pred_offsets.length
             && stack_depth <= stack_scratch.length
         terminates by steps_left

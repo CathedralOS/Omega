@@ -1130,3 +1130,562 @@ public machine test_wired_all_load_forwarding_and_dead_compare_entrypoints()
     require_true(|entry|::load_forwarding_extent_intersects(0u32, 8u32, false, 4u32, 4u32));
     require_true(!|entry|::load_forwarding_extent_intersects(0u32, 4u32, false, 8u32, 4u32));
 }
+
+public machine test_unbounded_load_forwarding_admission_slices()
+    satisfies LoadForwardingAndDeadCompareTests::run
+    crashes? Trap
+{
+    // 40-block chain (> MAX_LF_BLOCKS = 16, > MAX_LF_BETWEEN = 32, > MAX_LF_CROSSED = 32):
+    //   block 0 (entry, id 100): Store64 v1 -> place 1 @ +8
+    //   blocks 1..39: pass-through IK_OTHER instructions (38 blocks)
+    //   block 39 (id 139): Load64 place 1 @ +8 -> v2 (inst id 39)
+    mutable cops: [|lfa|::LfConstraintOp; 6];
+    cops[0u64] = |lfa|::LfConstraintOp { operand: 0u16, access: |lfa|::ACCESS_USE, reg_class: 0u16 };
+    cops[1u64] = |lfa|::LfConstraintOp { operand: 1u16, access: |lfa|::ACCESS_DEF, reg_class: 0u16 };
+    cops[2u64] = |lfa|::LfConstraintOp { operand: 0u16, access: |lfa|::ACCESS_USE, reg_class: 0u16 };
+    cops[3u64] = |lfa|::LfConstraintOp { operand: 1u16, access: |lfa|::ACCESS_USE, reg_class: 0u16 };
+    cops[4u64] = |lfa|::LfConstraintOp { operand: 0u16, access: |lfa|::ACCESS_USE, reg_class: 0u16 };
+    cops[5u64] = |lfa|::LfConstraintOp { operand: 1u16, access: |lfa|::ACCESS_DEF, reg_class: 0u16 };
+
+    mutable crows: [|lfa|::LfConstraintRow; 3];
+    crows[0u64] = |lfa|::LfConstraintRow { key: 1u32, ops_start: 0u32, ops_len: 2u32 };
+    crows[1u64] = |lfa|::LfConstraintRow { key: 2u32, ops_start: 2u32, ops_len: 2u32 };
+    crows[2u64] = |lfa|::LfConstraintRow { key: 3u32, ops_start: 4u32, ops_len: 2u32 };
+
+    mutable vregs: [|lfa|::LfVreg; 3];
+    vregs[0u64] = |lfa|::LfVreg {
+        id: 0u32,
+        reg_class: 0u16,
+        origin_kind: |lfa|::ORIGIN_OTHER,
+        origin_id: 0u32
+    };
+    vregs[1u64] = |lfa|::LfVreg {
+        id: 1u32,
+        reg_class: 0u16,
+        origin_kind: |lfa|::ORIGIN_OTHER,
+        origin_id: 0u32
+    };
+    vregs[2u64] = |lfa|::LfVreg {
+        id: 2u32,
+        reg_class: 0u16,
+        origin_kind: |lfa|::ORIGIN_INST_RESULT,
+        origin_id: 39u32
+    };
+
+    mutable ops: [|lfa|::LfOperand; 4];
+    ops[0u64] = |lfa|::LfOperand {
+        operand: 0u16,
+        vreg: 0u32,
+        access: |lfa|::ACCESS_USE,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    ops[1u64] = |lfa|::LfOperand {
+        operand: 1u16,
+        vreg: 1u32,
+        access: |lfa|::ACCESS_USE,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    ops[2u64] = |lfa|::LfOperand {
+        operand: 0u16,
+        vreg: 0u32,
+        access: |lfa|::ACCESS_USE,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    ops[3u64] = |lfa|::LfOperand {
+        operand: 1u16,
+        vreg: 2u32,
+        access: |lfa|::ACCESS_DEF,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+
+    mutable blocks: [|lfa|::LfBlock; 40];
+    mutable insts: [|lfa|::LfInstruction; 41];
+    mutable edges: [|lfa|::LfSuccessorEdge; 39];
+    mutable pred_offsets: [u64; 41];
+    mutable csr_preds: [u64; 39];
+    init_40_chain(@mutable blocks[..], @mutable insts[..], @mutable edges[..], @mutable pred_offsets[..], @mutable csr_preds[..], 0u64);
+
+    // Block 0 store & block 39 load & shared terminator insts[40].
+    insts[0u64] = |lfa|::LfInstruction {
+        id: 0u32,
+        kind: |lfa|::IK_STORE,
+        byte_offset: 8u32,
+        byte_size: 8u8,
+        slot_kind: |lfa|::SLOT_NONE,
+        slot_place: 0u64,
+        slot_op: 0u64,
+        constraint_key: 2u32,
+        ops_start: 0u32,
+        ops_len: 2u32,
+        unrostered_reach: |lfa|::REACH_PRIVATE,
+        in_normalized_foreign_call: false
+    };
+    insts[39u64] = |lfa|::LfInstruction {
+        id: 39u32,
+        kind: |lfa|::IK_LOAD64,
+        byte_offset: 8u32,
+        byte_size: 8u8,
+        slot_kind: |lfa|::SLOT_NONE,
+        slot_place: 0u64,
+        slot_op: 0u64,
+        constraint_key: 1u32,
+        ops_start: 2u32,
+        ops_len: 2u32,
+        unrostered_reach: |lfa|::REACH_PRIVATE,
+        in_normalized_foreign_call: false
+    };
+    insts[40u64] = |lfa|::LfInstruction {
+        id: 40u32,
+        kind: |lfa|::IK_CONTROL_FLOW_TERM,
+        byte_offset: 0u32,
+        byte_size: 0u8,
+        slot_kind: |lfa|::SLOT_NONE,
+        slot_place: 0u64,
+        slot_op: 0u64,
+        constraint_key: 3u32,
+        ops_start: 0u32,
+        ops_len: 0u32,
+        unrostered_reach: |lfa|::REACH_PRIVATE,
+        in_normalized_foreign_call: false
+    };
+
+    mutable accesses: [|lfa|::LfMemoryAccess; 2];
+    accesses[0u64] = |lfa|::LfMemoryAccess {
+        origin: 1u64,
+        place: 1u64,
+        role: |lfa|::ROLE_WRITE_PLACE,
+        byte_offset: 8u32,
+        byte_count: 8u32,
+        index_value_id: 0u32,
+        stride: 0u32,
+        slot_kind: |lfa|::SLOT_NONE,
+        slot_place: 0u64,
+        slot_op: 0u64
+    };
+    accesses[1u64] = |lfa|::LfMemoryAccess {
+        origin: 2u64,
+        place: 1u64,
+        role: |lfa|::ROLE_READ_PLACE,
+        byte_offset: 8u32,
+        byte_count: 8u32,
+        index_value_id: 0u32,
+        stride: 0u32,
+        slot_kind: |lfa|::SLOT_NONE,
+        slot_place: 0u64,
+        slot_op: 0u64
+    };
+    mutable srows: [|fi|::InstAccessEntry; 2];
+    srows[0u64] = |fi|::InstAccessEntry { instruction_id: 0u32, row_position: 0u64 };
+    srows[1u64] = |fi|::InstAccessEntry { instruction_id: 39u32, row_position: 1u64 };
+    |fi|::sort_instruction_rows(@mutable srows[..], 2u64);
+
+    let no_eb: [|lfa|::LfEdgeBinding; 0] = [];
+    let no_pp: [u32; 0] = [];
+    let no_sp: [|lfa|::StructuralPlaceDecl; 0] = [];
+    let no_cc: [|fi|::ConstantCarrier; 0] = [];
+
+    // Pre-dirtied caller-owned scratch slices sized for 48 blocks / 64 edges.
+    mutable visited: [bool; 48];
+    mutable resolved_has: [bool; 48];
+    mutable resolved_val: [u32; 48];
+    mutable merged_has: [bool; 48];
+    mutable merged_val: [u32; 48];
+    mutable open_arr: [bool; 48];
+    mutable conflicted: [bool; 48];
+    mutable walked: [u64; 48];
+    mutable deferred: [u64; 48];
+    mutable between: [|lfa|::BetweenRange; 64];
+    mutable crossed: [u64; 64];
+    mutable pending_block: [u64; 64];
+    mutable pending_end: [u64; 64];
+    mutable def_pred_offsets: [u64; 49];
+    mutable def_pred_blocks: [u64; 96];
+    mutable def_idx_scratch: [u64; 48];
+    mutable seen_scratch: [bool; 48];
+    mutable stack_scratch: [u64; 64];
+    dirty_scratch(
+        @mutable visited[..],
+        @mutable resolved_has[..],
+        @mutable resolved_val[..],
+        @mutable merged_has[..],
+        @mutable merged_val[..],
+        @mutable open_arr[..],
+        @mutable conflicted[..],
+        0u64
+    );
+
+    // Positive: 40-block chain admits forwarding v1 -> v2 across 39 edges & 39 between ranges!
+    let ok: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
+        @blocks[..],
+        100u32,
+        39u64,
+        0u64,
+        @insts[..],
+        @ops[..],
+        @vregs[..],
+        @edges[..],
+        @no_eb[..],
+        @no_pp[..],
+        @accesses[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        false,
+        0u32,
+        @srows[..],
+        2u64,
+        @no_cc[..],
+        0u64,
+        @pred_offsets[..],
+        @csr_preds[..],
+        @mutable visited[..],
+        @mutable resolved_has[..],
+        @mutable resolved_val[..],
+        @mutable merged_has[..],
+        @mutable merged_val[..],
+        @mutable open_arr[..],
+        @mutable conflicted[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending_block[..],
+        @mutable pending_end[..],
+        @mutable def_pred_offsets[..],
+        @mutable def_pred_blocks[..],
+        @mutable def_idx_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable stack_scratch[..],
+        256u64
+    );
+    require_true(ok.status == |lfa|::LF_OK && ok.value_vreg == 1u32 && ok.output_vreg == 2u32 && !ok.head_looped);
+
+    // Negative twin 1: legacy 16-block wrapper fails closed on 40-block CFG.
+    let legacy_over: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
+        @blocks[..],
+        100u32,
+        39u64,
+        0u64,
+        @insts[..],
+        @ops[..],
+        @vregs[..],
+        @edges[..],
+        @no_eb[..],
+        @no_pp[..],
+        @accesses[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        false,
+        0u32,
+        @srows[..],
+        2u64,
+        @no_cc[..],
+        0u64,
+        @pred_offsets[..],
+        @csr_preds[..]
+    );
+    require_true(legacy_over.status == |lfa|::LF_ERR_SOURCE_MISMATCH);
+
+    // Negative twin 2: undersized visited slice (< 40 blocks) -> LF_ERR_BUDGET_EXCEEDED.
+    let short_vis: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
+        @blocks[..],
+        100u32,
+        39u64,
+        0u64,
+        @insts[..],
+        @ops[..],
+        @vregs[..],
+        @edges[..],
+        @no_eb[..],
+        @no_pp[..],
+        @accesses[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        false,
+        0u32,
+        @srows[..],
+        2u64,
+        @no_cc[..],
+        0u64,
+        @pred_offsets[..],
+        @csr_preds[..],
+        @mutable visited[0u64..39u64],
+        @mutable resolved_has[..],
+        @mutable resolved_val[..],
+        @mutable merged_has[..],
+        @mutable merged_val[..],
+        @mutable open_arr[..],
+        @mutable conflicted[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending_block[..],
+        @mutable pending_end[..],
+        @mutable def_pred_offsets[..],
+        @mutable def_pred_blocks[..],
+        @mutable def_idx_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable stack_scratch[..],
+        256u64
+    );
+    require_true(short_vis.status == |lfa|::LF_ERR_BUDGET_EXCEEDED);
+
+    // Negative twin 3: undersized between slice (30 < 39) -> LF_ERR_BUDGET_EXCEEDED.
+    let short_between: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
+        @blocks[..],
+        100u32,
+        39u64,
+        0u64,
+        @insts[..],
+        @ops[..],
+        @vregs[..],
+        @edges[..],
+        @no_eb[..],
+        @no_pp[..],
+        @accesses[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        false,
+        0u32,
+        @srows[..],
+        2u64,
+        @no_cc[..],
+        0u64,
+        @pred_offsets[..],
+        @csr_preds[..],
+        @mutable visited[..],
+        @mutable resolved_has[..],
+        @mutable resolved_val[..],
+        @mutable merged_has[..],
+        @mutable merged_val[..],
+        @mutable open_arr[..],
+        @mutable conflicted[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[0u64..30u64],
+        @mutable crossed[..],
+        @mutable pending_block[..],
+        @mutable pending_end[..],
+        @mutable def_pred_offsets[..],
+        @mutable def_pred_blocks[..],
+        @mutable def_idx_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable stack_scratch[..],
+        256u64
+    );
+    require_true(short_between.status == |lfa|::LF_ERR_BUDGET_EXCEEDED);
+
+    // Negative twin 4: undersized def_pred_blocks slice (10 < 39 deferred preds) -> LF_ERR_BUDGET_EXCEEDED (fail-closed CSR copy).
+    let short_csr: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
+        @blocks[..],
+        100u32,
+        39u64,
+        0u64,
+        @insts[..],
+        @ops[..],
+        @vregs[..],
+        @edges[..],
+        @no_eb[..],
+        @no_pp[..],
+        @accesses[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        false,
+        0u32,
+        @srows[..],
+        2u64,
+        @no_cc[..],
+        0u64,
+        @pred_offsets[..],
+        @csr_preds[..],
+        @mutable visited[..],
+        @mutable resolved_has[..],
+        @mutable resolved_val[..],
+        @mutable merged_has[..],
+        @mutable merged_val[..],
+        @mutable open_arr[..],
+        @mutable conflicted[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending_block[..],
+        @mutable pending_end[..],
+        @mutable def_pred_offsets[..],
+        @mutable def_pred_blocks[0u64..10u64],
+        @mutable def_idx_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable stack_scratch[..],
+        256u64
+    );
+    require_true(short_csr.status == |lfa|::LF_ERR_BUDGET_EXCEEDED);
+
+    // Negative twin 5: aliasing REACH_STORE in block 20 (beyond legacy 16-block cap) -> LF_ERR_ALIASING_WRITE.
+    insts[20u64].unrostered_reach = |lfa|::REACH_STORE;
+    let alias_mid: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
+        @blocks[..],
+        100u32,
+        39u64,
+        0u64,
+        @insts[..],
+        @ops[..],
+        @vregs[..],
+        @edges[..],
+        @no_eb[..],
+        @no_pp[..],
+        @accesses[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        false,
+        0u32,
+        @srows[..],
+        2u64,
+        @no_cc[..],
+        0u64,
+        @pred_offsets[..],
+        @csr_preds[..],
+        @mutable visited[..],
+        @mutable resolved_has[..],
+        @mutable resolved_val[..],
+        @mutable merged_has[..],
+        @mutable merged_val[..],
+        @mutable open_arr[..],
+        @mutable conflicted[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending_block[..],
+        @mutable pending_end[..],
+        @mutable def_pred_offsets[..],
+        @mutable def_pred_blocks[..],
+        @mutable def_idx_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable stack_scratch[..],
+        256u64
+    );
+    require_true(alias_mid.status == |lfa|::LF_ERR_ALIASING_WRITE);
+
+    machine init_40_chain(
+        blocks: @mutable [|lfa|::LfBlock],
+        insts: @mutable [|lfa|::LfInstruction],
+        edges: @mutable [|lfa|::LfSuccessorEdge],
+        pred_offsets: @mutable [u64],
+        csr_preds: @mutable [u64],
+        i: u64
+    )
+        requires i <= 40u64 &&
+        blocks.length >= 40u64 && insts.length >= 41u64 && edges.length >= 39u64 && pred_offsets.length >= 41u64 && csr_preds.length >= 39u64
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                let has_edge: u32 = match i < 39u64 {
+                    true -> 1u32,
+                    false -> 0u32
+                };
+                blocks[i] = |lfa|::LfBlock {
+                    id: (100u64 + i) as u32,
+                    insts_start: i as u32,
+                    insts_len: 1u32,
+                    terminator_inst_idx: 40u32,
+                    edges_start: i as u32,
+                    edges_len: has_edge
+                };
+                insts[i] = |lfa|::LfInstruction {
+                    id: i as u32,
+                    kind: |lfa|::IK_OTHER,
+                    byte_offset: 0u32,
+                    byte_size: 0u8,
+                    slot_kind: |lfa|::SLOT_NONE,
+                    slot_place: 0u64,
+                    slot_op: 0u64,
+                    constraint_key: 3u32,
+                    ops_start: 0u32,
+                    ops_len: 0u32,
+                    unrostered_reach: |lfa|::REACH_PRIVATE,
+                    in_normalized_foreign_call: false
+                };
+                match i < 39u64 {
+                    true -> {
+                        edges[i] = |lfa|::LfSuccessorEdge {
+                            from_block: i as u32,
+                            to_block: (i + 1u64) as u32,
+                            to_block_id: (101u64 + i) as u32,
+                            bindings_start: 0u32,
+                            bindings_len: 0u32,
+                            has_structural_dest_place: false,
+                            has_case_source_place_or_cleanup: false,
+                            payload_params_start: 0u32,
+                            payload_params_len: 0u32
+                        };
+                        csr_preds[i] = i;
+                    },
+                    false -> {}
+                };
+                pred_offsets[i] = match i == 0u64 {
+                    true -> 0u64,
+                    false -> i - 1u64
+                };
+                init_40_chain(blocks, insts, edges, pred_offsets, csr_preds, i + 1u64)
+            },
+            false -> {
+                pred_offsets[40u64] = 39u64;
+            }
+        }
+    }
+
+    machine dirty_scratch(
+        visited: @mutable [bool],
+        resolved_has: @mutable [bool],
+        resolved_val: @mutable [u32],
+        merged_has: @mutable [bool],
+        merged_val: @mutable [u32],
+        open_arr: @mutable [bool],
+        conflicted: @mutable [bool],
+        i: u64
+    )
+        requires i <= visited.length
+            && visited.length == resolved_has.length
+            && visited.length == resolved_val.length
+            && visited.length == merged_has.length
+            && visited.length == merged_val.length
+            && visited.length == open_arr.length
+            && visited.length == conflicted.length
+        terminates by visited.length - i
+    {
+        transition i < visited.length {
+            true -> {
+                visited[i] = true;
+                resolved_has[i] = true;
+                resolved_val[i] = 999u32;
+                merged_has[i] = true;
+                merged_val[i] = 888u32;
+                open_arr[i] = true;
+                conflicted[i] = true;
+                dirty_scratch(visited, resolved_has, resolved_val, merged_has, merged_val, open_arr, conflicted, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
