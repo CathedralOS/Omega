@@ -68,7 +68,7 @@ struct State {
     entries: VecDeque<(Key, Box<[u8]>)>, // Prefix `[..published]` is visible to later roots; suffix `[published..]` is staged for the current root.
     bytes: usize, // Sum of encoded payload lengths across all entries (bounded by `MAX_BYTES`).
     published: usize, // Count of committed entries at the front of `entries`; decremented on front eviction.
-    reused: usize, // Count only complete handoffs decoded from published records.
+    reused: usize,    // Count only complete handoffs decoded from published records.
 }
 
 impl State {
