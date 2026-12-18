@@ -292,65 +292,111 @@ public machine close_native_parameter_telescope(
         }
     }
 
+    machine is_ordinals_sorted(
+        arr: @[NativeParamGeometry],
+        len: u64,
+        geometry_index: u64
+    ) -> bool
+        requires len <= arr.length && geometry_index >= 1u64 && geometry_index <= len
+        terminates by len - geometry_index
+    {
+        transition geometry_index < len {
+            true ->
+                match arr[geometry_index - 1u64].native_ordinal <= arr[geometry_index].native_ordinal {
+                    true -> is_ordinals_sorted(arr, len, geometry_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine sift_down_ordinals(
+        arr: @mutable [NativeParamGeometry],
+        root: u64,
+        heap_len: u64,
+        fuel: u64
+    )
+        requires heap_len <= arr.length && root < heap_len
+        terminates by fuel
+    {
+        match fuel > 0u64 && root <= 4611686018427387903u64 {
+            true -> {
+                let doubled: u64 = root + root;
+                let left: u64 = doubled + 1u64;
+                match left < heap_len {
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let largest: u64 = match right < heap_len && arr[right].native_ordinal > arr[left].native_ordinal {
+                            true -> right,
+                            _ -> left
+                        };
+                        match arr[largest].native_ordinal > arr[root].native_ordinal {
+                            true -> {
+                                let tmp: NativeParamGeometry = arr[root];
+                                arr[root] = arr[largest];
+                                arr[largest] = tmp;
+                                sift_down_ordinals(arr, largest, heap_len, fuel - 1u64)
+                            },
+                            _ -> {}
+                        }
+                    },
+                    _ -> {}
+                }
+            },
+            _ -> {}
+        }
+    }
+
+    machine heapify_ordinals(
+        arr: @mutable [NativeParamGeometry],
+        len: u64,
+        remaining: u64
+    )
+        requires len <= arr.length && remaining <= len
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            _ -> {
+                let root: u64 = remaining - 1u64;
+                sift_down_ordinals(arr, root, len, 64u64);
+                heapify_ordinals(arr, len, root)
+            }
+        }
+    }
+
+    machine drain_heap_ordinals(
+        arr: @mutable [NativeParamGeometry],
+        heap_len: u64
+    )
+        requires heap_len <= arr.length
+        terminates by heap_len
+    {
+        match heap_len <= 1u64 {
+            true -> {},
+            _ -> {
+                let last: u64 = heap_len - 1u64;
+                let max_elem: NativeParamGeometry = arr[0u64];
+                arr[0u64] = arr[last];
+                arr[last] = max_elem;
+                sift_down_ordinals(arr, 0u64, last, 64u64);
+                drain_heap_ordinals(arr, last)
+            }
+        }
+    }
+
     machine maybe_sort(
         arr: @mutable [NativeParamGeometry],
         len: u64
     )
         requires len <= arr.length
     {
-        transition len > 1u64 {
-            true -> sort_by_ordinal(arr, len, 1u64),
-            _ -> done()
-        }
-    }
-
-    machine sort_by_ordinal(
-        arr: @mutable [NativeParamGeometry],
-        len: u64,
-        geometry_index: u64
-    )
-        requires len <= arr.length && geometry_index >= 1u64 && geometry_index <= len
-        terminates by len - geometry_index
-    {
-        transition geometry_index < len {
+        transition len > 1u64 && !is_ordinals_sorted(@arr[..], len, 1u64) {
             true -> {
-                let key: NativeParamGeometry = arr[geometry_index];
-                match arr[geometry_index - 1u64].native_ordinal <= key.native_ordinal {
-                    true -> sort_by_ordinal(arr, len, geometry_index + 1u64),
-                    _ -> {
-                        insert(arr, key, geometry_index);
-                        sort_by_ordinal(arr, len, geometry_index + 1u64)
-                    }
-                }
+                heapify_ordinals(arr, len, len / 2u64);
+                drain_heap_ordinals(arr, len)
             },
             _ -> done()
-        }
-    }
-
-    machine insert(
-        arr: @mutable [NativeParamGeometry],
-        key: NativeParamGeometry,
-        j: u64
-    )
-        requires j < arr.length
-        terminates by j
-    {
-        transition j > 0u64 {
-            true -> {
-                let prev: NativeParamGeometry = arr[j - 1u64];
-                transition prev.native_ordinal > key.native_ordinal {
-                    true -> {
-                        arr[j] = prev;
-                        insert(arr, key, j - 1u64)
-                    },
-                    _ -> {
-                        arr[j] = key;
-                    }
-                }
-            },
-            _ -> {
-                arr[0u64] = key;
-            }
         }
     }
 

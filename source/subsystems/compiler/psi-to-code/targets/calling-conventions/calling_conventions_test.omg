@@ -2373,3 +2373,205 @@ public machine test_unbounded_sum_layout_and_borrowed_storage_into(
     );
     assert_true(!bs_legacy.ok);
 }
+
+public machine test_heapsort_canonicalization_and_large_telescopes(
+    _bufs: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap
+{
+    // 1. canonicalize_register_set: 48 reverse-ordered Alpha registers with 16 duplicates -> 32 unique sorted.
+    mutable regs48: [|na|::MachineRegister; 48];
+    fill_regs48(@mutable regs48[..], 0u64);
+    let unique_regs: u64 = |voc|::canonicalize_register_set(@mutable regs48[..], 48u64);
+    assert_true(unique_regs == 32u64);
+    verify_regs32(@regs48[..], 0u64);
+    // Re-running hits strictly sorted fast path.
+    assert_true(|voc|::canonicalize_register_set(@mutable regs48[..], 32u64) == 32u64);
+
+    // 2. canonicalize_locations_slice: 48 reverse-ordered stack fragments -> sorted ascending.
+    mutable locs48: [|voc|::ValueLocation; 48];
+    fill_locs48(@mutable locs48[..], 0u64);
+    |pl|::canonicalize_locations_slice(@mutable locs48[..]);
+    verify_locs48(@locs48[..], 0u64);
+    // Re-running hits O(n) sorted fast path.
+    |pl|::canonicalize_locations_slice(@mutable locs48[..]);
+    verify_locs48(@locs48[..], 0u64);
+
+    // 3. validate_value_placement: 48 reverse-ordered 8-byte stack fragments covering a 384-byte integer.
+    mutable rev_locs48: [|voc|::ValueLocation; 48];
+    mutable scratch48: [|cpe|::ByteInterval; 48];
+    fill_locs48(@mutable rev_locs48[..], 0u64);
+    let shape384: |voc|::ValueShape = |voc|::shape_integer(384u32, 8u16);
+    assert_true(|cpe|::validate_value_placement(shape384, @rev_locs48[..], |tp|::ARCH_X86_64, @mutable scratch48[..]) == |cpe|::PLAN_OK);
+    // Already-sorted input hits O(n) sorted fast path.
+    assert_true(|cpe|::validate_value_placement(shape384, @locs48[..], |tp|::ARCH_X86_64, @mutable scratch48[..]) == |cpe|::PLAN_OK);
+    // Gap in coverage fails closed.
+    rev_locs48[24u64] = |voc|::loc_stack(0u32, 0u32, 8u32, 8u16);
+    assert_true(|cpe|::validate_value_placement(shape384, @rev_locs48[..], |tp|::ARCH_X86_64, @mutable scratch48[..]) != |cpe|::PLAN_OK);
+
+    // 4. canonicalize_callback_rows: 48 reverse-ordered callback rows -> sorted ascending by binder.
+    mutable cb_rows48: [|pi|::CallbackMatRef; 48];
+    fill_cb_rows48(@mutable cb_rows48[..], 0u64);
+    |pl|::canonicalize_callback_rows(@mutable cb_rows48[..]);
+    verify_cb_rows48(@cb_rows48[..], 0u64);
+    |pl|::canonicalize_callback_rows(@mutable cb_rows48[..]);
+    verify_cb_rows48(@cb_rows48[..], 0u64);
+
+    // 5. close_native_parameter_telescope: 48 reverse-ordered semantic parameters -> contiguous 0..48.
+    mutable sem48: [|ba|::NativeParamGeometry; 48];
+    mutable closed48: [|ba|::NativeParamGeometry; 48];
+    let no_cbs: [|ba|::DirectCallbackInput; 0] = [];
+    fill_sem48(@mutable sem48[..], 0u64);
+    let tr48: |ba|::TelescopeResult = |ba|::close_native_parameter_telescope(@sem48[..], @no_cbs[..], 8u16, 8u16, @mutable closed48[..]);
+    assert_true(tr48.error == |ba|::BA_OK && tr48.count == 48u64);
+    verify_closed48(@closed48[..], 0u64);
+    // Already-sorted input hits O(n) sorted fast path.
+    let tr48_sorted: |ba|::TelescopeResult = |ba|::close_native_parameter_telescope(@closed48[..], @no_cbs[..], 8u16, 8u16, @mutable sem48[..]);
+    assert_true(tr48_sorted.error == |ba|::BA_OK && tr48_sorted.count == 48u64);
+    verify_closed48(@sem48[..], 0u64);
+
+    machine fill_regs48(
+        dst: @mutable [|na|::MachineRegister],
+        idx: u64
+    )
+        requires dst.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+    {
+        match idx < 48u64 {
+            true -> {
+                let reg_idx: u8 = match idx < 32u64 {
+                    true -> (31u64 - idx) as u8,
+                    _ -> (idx - 32u64) as u8
+                };
+                dst[idx] = |na|::reg_alpha(reg_idx);
+                fill_regs48(dst, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine verify_regs32(
+        src: @[|na|::MachineRegister],
+        idx: u64
+    )
+        requires src.length == 48u64 && idx <= 32u64
+        terminates by 32u64 - idx
+        crashes? Trap
+    {
+        match idx < 32u64 {
+            true -> {
+                assert_true(|voc|::reg_eq(src[idx], |na|::reg_alpha(idx as u8)));
+                verify_regs32(src, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_locs48(
+        dst: @mutable [|voc|::ValueLocation],
+        idx: u64
+    )
+        requires dst.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+    {
+        match idx < 48u64 {
+            true -> {
+                let off: u32 = ((47u64 - idx) * 8u64) as u32;
+                dst[idx] = |voc|::loc_stack(off, off, 8u32, 8u16);
+                fill_locs48(dst, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine verify_locs48(
+        src: @[|voc|::ValueLocation],
+        idx: u64
+    )
+        requires src.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+        crashes? Trap
+    {
+        match idx < 48u64 {
+            true -> {
+                assert_true(src[idx].value_byte_offset == ((idx * 8u64) as u32));
+                verify_locs48(src, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_cb_rows48(
+        dst: @mutable [|pi|::CallbackMatRef],
+        idx: u64
+    )
+        requires dst.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+    {
+        match idx < 48u64 {
+            true -> {
+                dst[idx] = |pi|::CallbackMatRef {
+                    binder: 47u64 - idx,
+                    place_kind: |pi|::NATIVE_PLACE_PARAM,
+                    parameter: 0u64,
+                    layout: 0u64,
+                    field_path: |pi|::SliceRange { start: 0u64, end: 0u64 }
+                };
+                fill_cb_rows48(dst, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine verify_cb_rows48(
+        src: @[|pi|::CallbackMatRef],
+        idx: u64
+    )
+        requires src.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+        crashes? Trap
+    {
+        match idx < 48u64 {
+            true -> {
+                assert_true(src[idx].binder == idx);
+                verify_cb_rows48(src, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_sem48(
+        dst: @mutable [|ba|::NativeParamGeometry],
+        idx: u64
+    )
+        requires dst.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+    {
+        match idx < 48u64 {
+            true -> {
+                let ord: u32 = (47u64 - idx) as u32;
+                dst[idx] = |ba|::semantic_param(idx + 1u64, ord, ord, 0u16);
+                fill_sem48(dst, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine verify_closed48(
+        src: @[|ba|::NativeParamGeometry],
+        idx: u64
+    )
+        requires src.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+        crashes? Trap
+    {
+        match idx < 48u64 {
+            true -> {
+                assert_true((src[idx].native_ordinal as u64) == idx);
+                verify_closed48(src, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}

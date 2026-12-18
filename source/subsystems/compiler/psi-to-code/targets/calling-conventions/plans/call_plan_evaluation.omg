@@ -498,14 +498,117 @@ public machine validate_value_placement(
     machine done() {
     }
 
+    machine interval_gt(
+        a: ByteInterval,
+        b: ByteInterval
+    ) -> bool {
+        a.start > b.start || (a.start == b.start && a.end > b.end)
+    }
+
+    machine is_intervals_sorted(
+        buf: @[ByteInterval],
+        len: u64,
+        interval_index: u64
+    ) -> bool
+        requires len <= buf.length && interval_index >= 1u64 && interval_index <= len
+        terminates by len - interval_index
+    {
+        transition interval_index < len {
+            true ->
+                match interval_gt(buf[interval_index - 1u64], buf[interval_index]) {
+                    true -> false,
+                    _ -> is_intervals_sorted(buf, len, interval_index + 1u64)
+                },
+            _ -> true
+        }
+    }
+
+    machine sift_down_intervals(
+        buf: @mutable [ByteInterval],
+        root: u64,
+        heap_len: u64,
+        fuel: u64
+    )
+        requires heap_len <= buf.length && root < heap_len
+        terminates by fuel
+    {
+        match fuel > 0u64 && root <= 4611686018427387903u64 {
+            true -> {
+                let doubled: u64 = root + root;
+                let left: u64 = doubled + 1u64;
+                match left < heap_len {
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let largest: u64 = match right < heap_len && interval_gt(buf[right], buf[left]) {
+                            true -> right,
+                            _ -> left
+                        };
+                        match interval_gt(buf[largest], buf[root]) {
+                            true -> {
+                                let tmp: ByteInterval = buf[root];
+                                buf[root] = buf[largest];
+                                buf[largest] = tmp;
+                                sift_down_intervals(buf, largest, heap_len, fuel - 1u64)
+                            },
+                            _ -> {}
+                        }
+                    },
+                    _ -> {}
+                }
+            },
+            _ -> {}
+        }
+    }
+
+    machine heapify_intervals(
+        buf: @mutable [ByteInterval],
+        len: u64,
+        remaining: u64
+    )
+        requires len <= buf.length && remaining <= len
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            _ -> {
+                let root: u64 = remaining - 1u64;
+                sift_down_intervals(buf, root, len, 64u64);
+                heapify_intervals(buf, len, root)
+            }
+        }
+    }
+
+    machine drain_heap_intervals(
+        buf: @mutable [ByteInterval],
+        heap_len: u64
+    )
+        requires heap_len <= buf.length
+        terminates by heap_len
+    {
+        match heap_len <= 1u64 {
+            true -> {},
+            _ -> {
+                let last: u64 = heap_len - 1u64;
+                let max_elem: ByteInterval = buf[0u64];
+                buf[0u64] = buf[last];
+                buf[last] = max_elem;
+                sift_down_intervals(buf, 0u64, last, 64u64);
+                drain_heap_intervals(buf, last)
+            }
+        }
+    }
+
     machine sort_intervals_if_needed(
         buf: @mutable [ByteInterval],
         len: u64
     )
         requires len <= buf.length
     {
-        transition len > 1u64 {
-            true -> sort_intervals(buf, len, 1u64),
+        transition len > 1u64 && !is_intervals_sorted(@buf[..], len, 1u64) {
+            true -> {
+                heapify_intervals(buf, len, len / 2u64);
+                drain_heap_intervals(buf, len)
+            },
             _ -> done()
         }
     }
@@ -608,51 +711,6 @@ public machine validate_value_placement(
                 }
             },
             _ -> PLAN_OK
-        }
-    }
-
-    machine sort_intervals(
-        buf: @mutable [ByteInterval],
-        len: u64,
-        interval_index: u64
-    )
-        requires len <= buf.length && interval_index <= len
-        terminates by len - interval_index
-    {
-        transition interval_index < len {
-            true -> {
-                let key: ByteInterval = buf[interval_index];
-                insert_interval(buf, key, interval_index);
-                sort_intervals(buf, len, interval_index + 1u64)
-            },
-            _ -> done()
-        }
-    }
-
-    machine insert_interval(
-        buf: @mutable [ByteInterval],
-        key: ByteInterval,
-        shift_index: u64
-    )
-        requires shift_index < buf.length
-        terminates by shift_index
-    {
-        transition shift_index > 0u64 {
-            true -> {
-                let prev: ByteInterval = buf[shift_index - 1u64];
-                transition prev.start > key.start || (prev.start == key.start && prev.end > key.end) {
-                    true -> {
-                        buf[shift_index] = prev;
-                        insert_interval(buf, key, shift_index - 1u64)
-                    },
-                    _ -> {
-                        buf[shift_index] = key;
-                    }
-                }
-            },
-            _ -> {
-                buf[0u64] = key;
-            }
         }
     }
 

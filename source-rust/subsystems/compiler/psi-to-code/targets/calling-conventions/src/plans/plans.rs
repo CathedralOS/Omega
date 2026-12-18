@@ -523,7 +523,9 @@ fn canonicalize_boundary_entry_plan(plan: &mut BoundaryEntryPlan) {
                 .locations
                 .is_sorted_by_key(value_location_byte_offset)
         {
-            placement.locations.sort_by_key(value_location_byte_offset);
+            placement
+                .locations
+                .sort_unstable_by_key(value_location_byte_offset);
         }
     }
     if plan.call.callback_materializations.len() > 1
@@ -534,7 +536,7 @@ fn canonicalize_boundary_entry_plan(plan: &mut BoundaryEntryPlan) {
     {
         plan.call
             .callback_materializations
-            .sort_by_key(|row| row.binder);
+            .sort_unstable_by_key(|row| row.binder);
     }
 }
 
