@@ -55,6 +55,29 @@ impl<'input> SideTableTyper<'input> {
         })
     }
 
+    pub(super) fn refuse_implicit_read(
+        &mut self,
+        expression: ExpressionHandle,
+        actual: TypeId,
+        expected: TypeId,
+    ) -> bool {
+        let pool = &self.typed.type_pool;
+        if pool.kind(actual) != Some(TypeKind::Reference)
+            || pool.kind(expected) == Some(TypeKind::Reference)
+            || pool.peel_references(actual) != expected
+        {
+            return false;
+        }
+        self.record_diagnostic(
+            TypeRefusalKind::TypeMismatch,
+            self.ast.expressions.source_span(expression),
+            Some(expected),
+            Some(actual),
+            "this value is a reference. Omega never inserts a dereference. Use `$` to read the referenced value (TypeMismatch)".into(),
+        );
+        true
+    }
+
     pub(super) fn apply_at_destination(
         &mut self,
         expression: ExpressionHandle,
@@ -494,6 +517,9 @@ impl<'input> SideTableTyper<'input> {
             return Some(expected);
         }
 
+        if self.refuse_implicit_read(expression, actual, expected) {
+            return None;
+        }
         let mut message = self.refusal_message(
             TypeRefusalKind::TypeMismatch,
             Some(expected),
@@ -1378,7 +1404,7 @@ impl<'input> SideTableTyper<'input> {
                 let mut subject_types = Vec::new();
                 for &capture_handle in self.ast.expressions.match_captures(*match_expression) {
                     let subject = self.ast.expressions.match_subject(capture_handle).subject;
-                    subject_types.push(self.type_expression(subject, None));
+                    subject_types.push(self.type_expression(subject, None).map(|ty| (subject, ty)));
                 }
                 let mut unified_result = expected_type;
                 // A case equation may justify an arm locally without constraining
@@ -1398,8 +1424,10 @@ impl<'input> SideTableTyper<'input> {
                         .iter()
                         .enumerate()
                     {
-                        let subject_type = subject_types.get(slot_index).copied().flatten();
-                        self.type_match_pattern(pattern, subject_type);
+                        self.type_match_pattern(
+                            pattern,
+                            subject_types.get(slot_index).copied().flatten(),
+                        );
                     }
                     if arm.guard.is_valid() {
                         self.check_bool_condition(arm.guard);

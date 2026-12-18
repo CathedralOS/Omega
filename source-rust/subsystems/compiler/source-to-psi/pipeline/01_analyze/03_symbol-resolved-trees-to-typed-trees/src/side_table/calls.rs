@@ -2251,6 +2251,11 @@ impl<'input> SideTableTyper<'input> {
             | BinaryOperator::GreaterOrEqual => {
                 let left_type = self.type_expression(left_handle, None)?;
                 let right_type = self.type_expression(right_handle, None)?;
+                if self.refuse_implicit_read(left_handle, left_type, right_type)
+                    || self.refuse_implicit_read(right_handle, right_type, left_type)
+                {
+                    return None;
+                }
                 if let Some(unified) = self.unify_binary_types(left_type, right_type) {
                     let _ = self.apply_expected_type(left_handle, unified, left_type);
                     let _ = self.apply_expected_type(right_handle, unified, right_type);

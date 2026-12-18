@@ -268,15 +268,17 @@ impl<'input> SideTableTyper<'input> {
                 let dispatch = self.ast.statements.dispatch(*dispatch_handle);
                 let mut subject_types = Vec::new();
                 for &subject in self.ast.statements.expression_handles(dispatch.subjects) {
-                    subject_types.push(self.type_expression(subject, None));
+                    subject_types.push(self.type_expression(subject, None).map(|ty| (subject, ty)));
                 }
                 for arm in &dispatch.arms {
                     let saved_scope_depth = self.local_bindings.len();
                     let saved_equations = self.active_type_equations.len();
                     let saved_variants = self.active_match_variants.len();
                     for (slot_index, slot) in arm.patterns.iter().enumerate() {
-                        let subject_type = subject_types.get(slot_index).copied().flatten();
-                        self.type_match_pattern(slot.pattern, subject_type);
+                        self.type_match_pattern(
+                            slot.pattern,
+                            subject_types.get(slot_index).copied().flatten(),
+                        );
                     }
                     if let TransitionGuardNode::When(guard) = arm.guard {
                         self.check_bool_condition(guard);
@@ -660,8 +662,9 @@ impl<'input> SideTableTyper<'input> {
     pub(super) fn type_match_pattern(
         &mut self,
         pattern: MatchPattern,
-        subject_type: Option<TypeId>,
+        subject: Option<(ExpressionHandle, TypeId)>,
     ) {
+        let subject_type = subject.map(|(_, ty)| ty);
         match pattern {
             MatchPattern::Wildcard => {}
             MatchPattern::Value(value) => {
@@ -680,6 +683,15 @@ impl<'input> SideTableTyper<'input> {
                 }
                 let expected_pattern_type =
                     subject_type.map(|ty| self.typed.type_pool.peel_references(ty));
+                if let (Some((subject, actual)), Some(expected)) = (subject, expected_pattern_type)
+                    && matches!(
+                        self.typed.type_pool.kind(expected),
+                        Some(TypeKind::Int | TypeKind::Bool | TypeKind::Float)
+                    )
+                    && self.refuse_implicit_read(subject, actual, expected)
+                {
+                    return;
+                }
                 let _ =
                     self.type_at_destination(value, expected_pattern_type, Destination::Pattern);
             }
@@ -850,7 +862,10 @@ impl<'input> SideTableTyper<'input> {
         let Some(condition_type) = self.type_expression(expression, Some(TypeId::BOOL)) else {
             return;
         };
-        if condition_type != TypeId::BOOL && condition_type != TypeId::NEVER {
+        if condition_type != TypeId::BOOL
+            && condition_type != TypeId::NEVER
+            && !self.refuse_implicit_read(expression, condition_type, TypeId::BOOL)
+        {
             self.record_refusal(
                 TypeRefusalKind::NonBoolCondition,
                 self.ast.expressions.source_span(expression),
