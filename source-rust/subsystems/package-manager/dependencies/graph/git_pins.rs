@@ -1,4 +1,4 @@
-// Git selection policy (`GitResolutionOptions` and `GitDependencyPins`) preserving accepted repository revisions for unselected packages while refreshing selected repositories as a unit.
+// Enforces repository-level Git pin preservation for unselected packages during selective updates and offline resolution.
 
 use crate::declarations::PackageKey;
 use crate::resolution::graph::{
@@ -14,13 +14,13 @@ use std::fmt;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct GitResolutionOptions<'a> {
-    pub pins: Option<GitDependencyPins<'a>>,
-    pub offline: bool,
+    pub pins: Option<GitDependencyPins<'a>>, // Present when resolving against an accepted lock; `None` for fresh resolution.
+    pub offline: bool, // Forbids network fetches; requires either a retained pin or a full commit ID.
 }
 
 pub(crate) struct ExactGitSource {
     pub commit: GitCommitId,
-    pub tree: Option<GitTreeId>,
+    pub tree: Option<GitTreeId>, // Present when pinned from an accepted lock; `None` for a bare authored commit ID.
     pub acquisition: GitExactRevisionAcquisition,
 }
 
@@ -76,7 +76,7 @@ impl<'a> GitResolutionOptions<'a> {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct GitDependencyPins<'a> {
     accepted: &'a CanonicalSourceClosureSubject,
-    updates: &'a [PackageKey],
+    updates: &'a [PackageKey], // Validated unique keys present in `accepted`; their entire repository lineage refreshes together.
     acquisition: GitExactRevisionAcquisition,
 }
 
@@ -115,6 +115,8 @@ impl<'a> GitDependencyPins<'a> {
         &self,
         request: &GitSourceRequest,
     ) -> Result<Option<&'a ImmutableSourceResolution>, ResolvePackageSourceError> {
+        // Any package selected for update unpins its entire repository lineage so sibling
+        // packages from the same repository refresh as a unit rather than mixing commits.
         if self
             .updates
             .iter()
@@ -166,6 +168,9 @@ impl<'a> GitDependencyPins<'a> {
     }
 }
 
+// Checks duplicates in O(1) per element while `items` stays strictly ascending; falls back
+// to linear scan for `<= 16` items and materializes a sorted `seen` table only for larger
+// unsorted slices.
 fn is_duplicate_package<'a, K: Ord>(
     items: &'a [K],
     item_index: usize,

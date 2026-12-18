@@ -1,5 +1,4 @@
-// Retained staging directories (`PendingMaterializedSnapshot`) and atomic
-// snapshot publication into the parent `snapshots` directory.
+// Retained staging directories (`PendingMaterializedSnapshot`) and atomic publication into the `snapshots` directory.
 
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::platform::same_capability_file_identity;
@@ -24,12 +23,12 @@ use super::permissions::{make_open_snapshot_root_publishable, remove_unpublished
 use super::permissions::{make_open_snapshot_root_read_only, verify_open_snapshot_tree_modes};
 
 pub(crate) struct PendingMaterializedSnapshot {
-    pub(crate) root: PathBuf,
-    pub(crate) parent: CapabilityDirectory,
-    pub(crate) directory: Option<CapabilityDirectory>,
-    pub(crate) stage_name: OsString,
+    pub(crate) root: PathBuf, // Display path of the stage directory (updated to publication path once renamed).
+    pub(crate) parent: CapabilityDirectory, // Retained handle to the `snapshots` parent directory.
+    pub(crate) directory: Option<CapabilityDirectory>, // Open stage handle; `None` once dropped for Windows rename or cleanup.
+    pub(crate) stage_name: OsString,                   // Direct child entry name inside `parent`.
     pub(crate) kind: StorageCustodyKind,
-    pub(crate) published: bool,
+    pub(crate) published: bool, // Suppresses `Drop` cleanup once atomic publication succeeds.
 }
 
 impl PendingMaterializedSnapshot {
@@ -141,6 +140,7 @@ impl PendingMaterializedSnapshot {
         }
         let publication_name = direct_cache_child_name(self.kind, snapshots, publication)?;
         make_open_snapshot_root_publishable(directory, &self.root)?;
+        // Windows rejects renaming a directory while any open handle refers to it.
         #[cfg(windows)]
         drop(self.directory.take());
         let renamed = std::cell::Cell::new(false);
@@ -159,6 +159,8 @@ impl PendingMaterializedSnapshot {
         }
         publication_result?;
 
+        // Re-seal the root (for macOS where we reopened `0700` to rename), verify canonical modes
+        // across the whole tree, and confirm the published name still points to our retained inode.
         #[cfg(not(windows))]
         {
             let directory = self.directory()?;

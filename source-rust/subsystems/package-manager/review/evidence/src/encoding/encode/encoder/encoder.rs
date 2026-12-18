@@ -1,4 +1,24 @@
-// Bounded binary, text, and membership-observer encoder for package-review evidence and policy components.
+// Multi-mode bounded encoder driving binary serialization, canonical text
+// rendering, two-pass policy-row emission, and package-membership traversal.
+//
+// Every encoder function in `encode` writes through `Encoder<'text>`, which
+// switches behavior via its active sinks:
+// - Binary mode (`write_binary = true`, `text = None`): appends little-endian
+//   bytes into `output` using fallible `try_reserve` under `maximum_bytes`.
+// - Text mode (`text = Some(_)`, `write_binary = false`, in `text.rs`): emits
+//   structured markup while still enforcing the binary byte, element, and depth
+//   ceilings.
+// - Policy-row mode (`policy_rows.rs`): first runs with `write_binary = false`
+//   and a measuring text writer to compute exact lengths without allocating,
+//   then preallocates exact buffers and emits binary and text together.
+// - Membership mode (`membership = Some(_)`, `write_binary = false`, in
+//   `membership.rs`): skips byte output and forwards every package, nominal,
+//   and type identity to an `Observer`.
+
+// Scope boundary: `Encoder` enforces byte, aggregate sequence-element, and
+// recursion-depth ceilings fail-closed (latching `exceeded` on any overflow or
+// allocation failure), but does not interpret or validate policy semantics
+// beyond delegating identity hooks to `membership`.
 
 use super::PackageReviewEncodingError;
 use semantic_vocabulary::PackageKeyIdentity;
@@ -9,15 +29,17 @@ mod scalars;
 pub(in crate::encoding) mod text;
 
 pub(crate) struct Encoder<'text> {
+    // Active output sinks and observer hooks.
     output: Vec<u8>,
     text: Option<text::Writer<'text>>,
     membership: Option<&'text mut dyn super::membership::Observer>,
-    membership_error: Option<crate::encoding::PackagePolicyMembershipError>,
-    encoded_bytes: usize,
+    membership_error: Option<crate::encoding::PackagePolicyMembershipError>, // First observer error latches here so unwinding preserves the root cause.
+    // Resource budgets and latched failure state.
+    encoded_bytes: usize, // Binary bytes accounted for so far, even when `write_binary` is false.
     maximum_bytes: usize,
-    exceeded: bool,
-    write_binary: bool,
-    policy_elements: Option<usize>,
+    exceeded: bool, // Latched on byte-ceiling overflow or `try_reserve` failure; checked by `check`/`finish`.
+    write_binary: bool, // False during text-only, measurement, and membership-observer passes.
+    policy_elements: Option<usize>, // Remaining aggregate sequence/nested element budget; `None` when unbounded.
     policy_depth: usize,
     maximum_policy_depth: usize,
 }

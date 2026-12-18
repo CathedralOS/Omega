@@ -1,13 +1,16 @@
-/*
-Package identity, project roles, and dependencies read from `build.omg`.
+// Package identity, project roles, and dependency declarations read from `build.omg`.
+//
+// We split declaration handling into three submodules: `identity` owns package names,
+// snake_case dependency aliases, and source-qualified `PackageKey` identities;
+// `dependencies` projects executed dependency rows and plans conservative, digest-bound
+// edits; and `editable_build` parses the narrow source-level subset of `build.omg` that
+// automated edits are allowed to touch. `purpose_slot` maps `DependencyPurpose::Product`
+// to slot 0 and `DependencyPurpose::Build` to slot 1 in the per-occurrence parallel arrays
+// shared across package workflows.
 
-`identity` owns package names, aliases, and source-qualified identity.
-`dependencies` reads exact dependency rows and plans conservative edits. The
-project-role vocabulary itself is owned by `build_declarations` and re-exported
-here rather than restated. `purpose_slot` maps `DependencyPurpose::Product` to
-slot 0 and `DependencyPurpose::Build` to slot 1 in the per-occurrence parallel
-arrays shared across package workflows.
-*/
+// We do not own the project-role vocabulary (`BuildDeclarationKind`, `WorkspaceMemberPath`).
+// Those types live in `package_compilation::build_declarations` and are re-exported here
+// so package-manager code shares one definition with the compiler.
 
 pub(crate) mod dependencies;
 #[path = "editable_build/editable_build.rs"]

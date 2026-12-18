@@ -1,4 +1,8 @@
-//! Top-level canonical policy component decoders.
+// Top-level canonical policy component decoders.
+//
+// We organize the seven component recovery submodules (`baseline`, `conformance`, `external`,
+// `public_api`, `representation`, `selected_providers`, and `terminal_permissions`) that
+// reconstruct inert policy records from their magic-framed canonical byte envelopes.
 
 use super::*;
 

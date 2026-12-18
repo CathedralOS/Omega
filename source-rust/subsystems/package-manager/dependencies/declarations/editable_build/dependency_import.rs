@@ -1,4 +1,5 @@
-//! Resolve dependency helpers against the file imported by the Build being edited.
+// Resolves `{omega}/build/dependency.omg` helper imports and picks non-colliding aliases for `build.omg` edits.
+
 use syntax_trees::SyntaxTrees;
 use syntax_trees::item::{Item, UseItem};
 
@@ -30,8 +31,8 @@ pub(crate) fn helper<'a>(trees: &SyntaxTrees, target: &'a str) -> Option<&'a str
 }
 
 pub(crate) struct DependencyImport {
-    pub alias: String,
-    insert: bool,
+    pub alias: String, // Existing import alias for `{omega}/build/dependency.omg`, or first unused `dependency`/`dependency_<N>`.
+    insert: bool, // True only when no `{omega}/build/dependency.omg` import exists yet and the edit needs one.
 }
 
 impl DependencyImport {

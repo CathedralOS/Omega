@@ -1,7 +1,4 @@
-// We compute the first canonical breadth-first dependency path
-// (`PackagePolicyDependencyPath`) from a source closure subject's root to each
-// package. Diamond edges remain bound by the full source subject even though
-// the diagnostic path selects one shortest occurrence.
+// Computes the first canonical breadth-first dependency path (`PackagePolicyDependencyPath`) from a source closure subject's root to each package.
 
 use super::{
     PackagePolicyChangeError as Error, PackagePolicyDependencyPath,
@@ -13,8 +10,8 @@ use semantic_vocabulary::PackageKeyIdentity;
 
 #[derive(Clone, Copy)]
 struct ParentLink {
-    requester: u32,
-    edge: u32,
+    requester: u32, // Index into `subject.packages()`.
+    edge: u32,      // Index into `subject.dependency_requests()`, or `u32::MAX` for unvisited/root.
 }
 
 impl ParentLink {
@@ -80,10 +77,10 @@ fn first_requester_edge<T>(
 
 pub(super) struct Paths<'a> {
     subject: &'a CanonicalSourceClosureSubject,
-    root: u32,
+    root: u32, // Root package index in `subject.packages()`.
     root_identity: PackageKeyIdentity,
-    identities: Vec<PackageKeyIdentity>,
-    parents: Vec<ParentLink>,
+    identities: Vec<PackageKeyIdentity>, // Precomputed `PackageKeyIdentity` per package index.
+    parents: Vec<ParentLink>, // BFS parent link per package index; diamond edges stay bound by `subject`.
 }
 impl<'a> Paths<'a> {
     pub(super) fn new(

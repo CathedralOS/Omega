@@ -1,7 +1,5 @@
 // Unit tests for `git cat-file --batch-check` response parsing, offline exact
-// object probing, launch/timeout/output budget errors (where cleanup failures
-// take precedence over output overflow on hosts that refuse container
-// termination), and detached repository custody rejection.
+// object probing, budget errors, and detached repository custody rejection.
 
 use super::{
     ExactGitObjectAvailability, ExactGitObjectKind, GitExecutor, OPERATION, SourceResolveError,
@@ -228,6 +226,8 @@ fn command_time_and_output_limits_are_errors_not_availability() {
             ceiling: 0,
             attempted,
         } => assert!(attempted > 0),
+        // Cleanup failure takes precedence over output overflow on hosts that
+        // refuse container termination.
         SourceResolveError::GitCleanupFailed { operation, .. } => assert_eq!(operation, OPERATION),
         other => panic!("expected bounded output rejection or its cleanup failure: {other:?}"),
     }

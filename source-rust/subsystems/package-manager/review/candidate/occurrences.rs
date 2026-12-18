@@ -1,3 +1,4 @@
+// Walks a resolved closure's package occurrences in dependency-first order, carrying forward unchanged reviews or checking fresh Products under a bounded canonical-policy budget.
 //! Reuse a complete package review only when its exact source, Build inputs, target and decisions match.
 //! A missing occurrence requires a new project compilation before it can become a review.
 
@@ -81,8 +82,8 @@ pub(super) struct PackageReviewPass<'pass> {
 struct ReviewPackage<'pass> {
     scope: PackageCompilationScope<'pass>,
     resolution: &'pass ImmutableSourceResolution,
-    position: usize,
-    purposes: [Option<(DependencyPurpose, target::TargetProfile)>; 2],
+    position: usize, // Position in `closure.graph().packages()`.
+    purposes: [Option<(DependencyPurpose, target::TargetProfile)>; 2], // At most `Product` and `Build`, packed in `..purpose_count`.
     purpose_count: u8,
 }
 
@@ -697,6 +698,8 @@ impl<'pass> PackageReviewRound<'pass> {
             )
             .with_source_completion_accounting(self.accounting));
         };
+        // Propagate the root Product's service-audit policy across all occurrences
+        // in the pass and re-encode any policy whose audit set differed.
         let root_services = self.reviews[root_review_index].policy.service_audits();
         let needs_audit_update = self
             .reviews

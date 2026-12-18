@@ -1,13 +1,23 @@
 // Bounded `git cat-file --batch` execution and request-file lifecycle
-// orchestration (`read_git_blobs_batch`).
+// orchestration.
 //
-// Because a verified cache entry directory is reopened as immutable custody
-// (and a Windows read-only directory handle cannot create children), we
+// `read_git_blobs_batch` first calls `git_batch_plan` to compute the exact
+// expected stdout byte ceiling (`response::git_batch_output_limit`) and the
+// newline-delimited list of blob OIDs. When every entry is a directory tree,
+// `git_batch_plan` returns `None` and no child process is launched. Otherwise
+// we stage the OID list in a private `PendingGitBatchRequest` file (`request`),
+// verify both repository and request-file identities before and after running
+// `git cat-file --batch`, parse the response into zero-copy `GitBlobBytes`
+// slices (`response::assign_git_batch_output`), and remove the request file
+// before reconciling errors.
+
+// Why we stage batch request files in `cache_parent` instead of the entry:
+//
+// :BatchRequestInCacheParent
+// A verified cache entry directory is reopened under immutable custody, and on
+// Windows a read-only directory handle cannot create children. We therefore
 // allocate `PendingGitBatchRequest` in the retained mutable `cache_parent` lane
-// beside the entry, verify repository and request-file identities before and
-// after execution, and remove the request file before reconciling results.
-// When `git_batch_plan` returns `None`, every entry is a directory tree and no
-// child process is launched.
+// beside the entry, re-verifying both handles before and after execution.
 
 mod availability;
 mod request;

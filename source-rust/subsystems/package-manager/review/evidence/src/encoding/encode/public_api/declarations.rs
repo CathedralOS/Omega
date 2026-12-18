@@ -1,4 +1,5 @@
-// Canonical encoding for public API declaration shapes (traits, conformances, domains, operators, and data).
+// Encodes public API declaration shapes (traits, conformances, domains,
+// operators, data, type aliases, and math definitions) for `public_api`.
 
 use super::super::{
     callable_policy::{crash_route, termination},
@@ -349,6 +350,9 @@ pub(in crate::encoding::encode) fn domain_issuance_row(
         if restricted_count == 0 {
             return encoder.sequence_by_index(0, |_, _| Ok(()));
         }
+        // Advance a `Cell` cursor through `atoms` inside `sequence_by_index`
+        // (which takes `Fn`, not `FnMut`) so we skip unrestricted atoms in one
+        // linear pass without allocating a filtered `Vec`.
         let cursor = std::cell::Cell::new(0usize);
         encoder.sequence_by_index(restricted_count, |encoder, _| {
             let mut index = cursor.get();
@@ -579,6 +583,9 @@ pub(in crate::encoding::encode) fn data_shape(
         };
         Ok(())
     };
+    // Wrap the inner `ordinary`/`quotient` kind under tag 2 (`with_cleanup`)
+    // only when a cleanup machine is present, keeping cleanup-free data shapes
+    // byte-identical to earlier baselines.
     encoder.field("kind", |encoder| match &shape.cleanup {
         Some(cleanup) => {
             encoder.tag("with_cleanup", 2);

@@ -1,9 +1,4 @@
-// Shared field-projection macros for package review and policy records.
-//
-// Opaque-representation selections, callable signatures, and parameter records
-// expose identical read-only projections over identically named fields. We
-// declare those projections once here so each record type names only the fields
-// it exposes without restating boilerplate getter bodies.
+// Shared read-only field-projection macros for package review and policy record types.
 
 macro_rules! opaque_representation_selection_accessors {
     () => {

@@ -1,3 +1,4 @@
+// Joins one completed Build activation's ordinary dependency registrations into supplied libraries and catalog inputs for its successor Build.
 //! Join one completed activation's ordinary dependency registrations to the next Build.
 use super::services::SourceServices;
 use super::{PreparedRequest, SourceHost};
@@ -61,8 +62,8 @@ const UNIQUE_ALIAS_INLINE_LIMIT: usize = 16;
 const EMPTY_SLOT: u32 = u32::MAX;
 
 struct UniqueAliasSet<'a> {
-    entries: Vec<(u64, AliasRef<'a>)>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<(u64, AliasRef<'a>)>, // Cached FNV-1a/mix hash alongside each alias handle; scanned linearly up to `UNIQUE_ALIAS_INLINE_LIMIT`.
+    slots: Option<Box<[u32]>>, // Open-addressed index table (75% load factor, sentinel `EMPTY_SLOT`) once past inline limit.
 }
 
 impl<'a> UniqueAliasSet<'a> {
@@ -163,7 +164,7 @@ fn hash_alias_name(name: &str) -> u64 {
 /// can resolve to the same settled package without naming the same request.
 pub(super) struct PreparedInput {
     pub purpose: DependencyPurpose,
-    pub ordinal: usize,
+    pub ordinal: usize, // Purpose-local registration ordinal matching `ExecutedBuild::requests`.
     pub request: DependencyUse,
     pub prepared: super::PreparedRequest,
 }

@@ -1,4 +1,12 @@
-// Exact closed execution vocabulary recovery without evaluator or native receipts.
+// Bounded recovery for the closed compiler-intrinsic execution vocabulary.
+//
+// We decode top-level intrinsic tags through the shared `IntrinsicTag` table (rejecting
+// retired tag 6 and any unknown code) and recover each variant's payload under the caller's
+// `Reader` budget. Numeric and arithmetic-domain helpers here are reused by other policy
+// decoders that carry compiler numeric metadata.
+
+// Recovery restores inert intrinsic descriptions only, without evaluator or native receipts.
+// Round-trip, truncation, and invalid-tag coverage lives in `tests.rs`.
 
 use super::{Error, reader::Reader};
 use crate::encoding::intrinsic_tags::IntrinsicTag;
@@ -79,6 +87,7 @@ pub(in crate::encoding::recovery) fn execution(
         IntrinsicTag::PrimitiveIntegerComparison => {
             let operation = integer_comparison(reader)?;
             let integer_type = numeric_type(reader)?;
+            // `numeric_type` accepts float carriers for float intrinsics, so we explicitly reject floats here.
             if integer_type.is_float() {
                 return Err(Error::InvalidTag);
             }

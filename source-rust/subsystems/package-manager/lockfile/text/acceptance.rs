@@ -1,5 +1,5 @@
-// Length-framed encoding and bounded recovery for package policy acceptance rows.
-// Recovery requires the current row schema before allocating or interpreting acceptance.
+// We encode and recover length-framed `PackagePolicyAcceptance` rows, requiring
+// the current row schema before allocating or interpreting consent.
 
 use super::{
     MAXIMUM_POLICY_TEXT_BYTES,
@@ -43,6 +43,8 @@ pub(in crate::lockfile) fn read(
         .and_then(|bytes| bytes.checked_add(text.len()))
         .filter(|bytes| *bytes <= maximum_owned)
         .ok_or(Error::AllocationLimitExceeded)?;
+    // Reject impossible row counts before reserving `rows`: every encoded row
+    // is at least as long as `"row x\nkey x\nmeaning 0\n"`.
     if count > text.len() / "row x\nkey x\nmeaning 0\n".len() {
         return Err(Error::InvalidFraming);
     }

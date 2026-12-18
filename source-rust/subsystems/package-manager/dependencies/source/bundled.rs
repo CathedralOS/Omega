@@ -1,5 +1,6 @@
-// A distribution lists the declared package names it supplies. Selection stays
-// anchored to its verified library even when a caller declares a local namesake.
+// We select bundled packages from the verified toolchain library catalog,
+// keeping selection anchored to that library even when a caller declares a
+// local namesake.
 
 use super::{
     AcquiredBuildSource, BuildSourceAcquisitions, PackageSourceNavigation,
@@ -18,7 +19,7 @@ use std::path::Path;
 pub(super) struct BundledPackages {
     capture: CapturedLocalSource,
     library: SourceContentDigest,
-    directories: Vec<(PackageName, SourceRelativePath)>,
+    directories: Vec<(PackageName, SourceRelativePath)>, // Sorted by `PackageName` for binary search in `lookup_catalog_name`.
 }
 
 impl BundledPackages {

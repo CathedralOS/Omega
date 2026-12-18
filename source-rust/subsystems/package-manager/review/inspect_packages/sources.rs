@@ -18,7 +18,7 @@ use target::TargetProfile;
 pub struct PackageInspectionSources {
     pub(super) builds: crate::project::PackageReviewBuilds,
     pub(super) closure: ResolvedPackageSourceClosure,
-    pub(super) identity: std::sync::Arc<super::InspectionIdentity>,
+    pub(super) identity: std::sync::Arc<super::InspectionIdentity>, // Ties these sources to the `PreparedPackageInspection` that resolved them.
 }
 
 pub(super) fn review(
@@ -37,6 +37,8 @@ pub(super) fn review(
     PackageInspectionError,
 > {
     let closure = &sources.closure;
+    // Read-only inspection refuses to review a source graph that drifted from `omega.lock`;
+    // callers must run `omega packages update` to refresh selectors and accept graph changes.
     if let Some(accepted) = accepted
         && !mutable_local_graph_matches(
             accepted.source(),

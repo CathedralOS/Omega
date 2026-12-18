@@ -1,4 +1,5 @@
-//! Check the selected commit and its tree in the retained repository before deciding whether to fetch.
+// Probes retained Git repositories for an exact commit and tree before deciding
+// whether to fetch for `git::resolution`.
 
 use crate::source_acquisition::error::SourceResolveError;
 use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;

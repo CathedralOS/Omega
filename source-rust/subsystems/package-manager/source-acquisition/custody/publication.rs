@@ -1,15 +1,4 @@
-/*
-Private cache staging (`PendingCacheEntry`, `ProvisionalCacheDirectory`) and
-atomic directory publication (`publish_cache_directory_from_open_parent`).
-
-`publish_cache_directory_from_open_parent` invokes `on_renamed` immediately
-after renaming the staged directory so retained-stage owners retarget drop
-cleanup to the published name before any post-rename verification or `fsync` can
-fail. On Linux, `synchronize_directory` reopens `.` as a readable handle because
-capability directory handles use `O_PATH`. `PendingCacheEntry::create` names
-stages `.git-stage-<pid>-<seq>` without repeating the 64-byte cache identity so
-canonical cache roots stay within Windows child-process path limits.
-*/
+// Private cache staging (`PendingCacheEntry`, `ProvisionalCacheDirectory`) and atomic directory publication from a retained parent handle.
 
 use super::lock::verify_retained_cache_parent_path;
 use super::platform::{
@@ -98,6 +87,9 @@ pub(crate) fn retained_cache_directory_exists(
     }
 }
 
+// Invokes `on_renamed` immediately after the rename so retained-stage owners
+// retarget drop cleanup to the published name before any post-rename check or
+// `fsync` can fail.
 pub(crate) fn publish_cache_directory_from_open_parent(
     kind: StorageCustodyKind,
     parent: &Path,
@@ -158,6 +150,8 @@ pub(crate) fn publish_cache_directory_from_open_parent(
     Ok(())
 }
 
+// Reopens `.` as a readable handle because Linux capability directory handles
+// use `O_PATH` and cannot be `fsync`ed directly.
 #[cfg(unix)]
 pub(crate) fn synchronize_directory(directory: &CapabilityDirectory) -> std::io::Result<()> {
     directory.open(".")?.into_std().sync_all()
@@ -182,9 +176,9 @@ fn synchronize_cache_parent(
 pub(crate) struct PendingCacheEntry {
     pub(crate) root: PathBuf,
     pub(crate) parent: CapabilityDirectory,
-    pub(crate) directory: Option<CapabilityDirectory>,
+    pub(crate) directory: Option<CapabilityDirectory>, // Taken before rename so Windows does not hold an open handle on the staged dir.
     pub(crate) stage_name: OsString,
-    pub(crate) published: bool,
+    pub(crate) published: bool, // When false on drop, `stage_name` is removed as an unpublished leftover.
 }
 
 impl PendingCacheEntry {
@@ -201,6 +195,8 @@ impl PendingCacheEntry {
         })?;
         for _ in 0..128 {
             let sequence = STAGING_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            // Omit the 64-byte cache identity from the stage name so canonical
+            // cache roots stay within Windows child-process path limits.
             let stage_name =
                 OsString::from(format!(".git-stage-{}-{sequence}", std::process::id()));
             let root = store_dir.join(&stage_name);

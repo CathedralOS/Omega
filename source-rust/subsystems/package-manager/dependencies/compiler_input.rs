@@ -1,17 +1,4 @@
-/*
-Request-local package compilation scope (`PackageCompilationScope`) and source-binding assembly.
-
-`PackageCompilationScope` re-roots an immutable `ResolvedPackageSourceClosure` at one
-package key. `Product` dependency edges reach from every package in the scope, whereas
-`Build` dependency edges reach only from the compilation root (`root`), because a
-dependency's own build file resolves in its own compilation where that dependency is
-the root.
-*/
-
-/*
-`compilation_inputs_reusing` captures the root's canonical build-source metadata once
-per `(identity, source_root)` pair and reuses it across passes for that root.
-*/
+// Re-roots a resolved source closure at one package key and assembles its `PackageCompilationInputs`.
 
 use crate::resolution::graph::ResolvedPackageSourceClosure;
 use package_compilation::{
@@ -22,10 +9,13 @@ use package_compilation::{
 pub(crate) struct PackageCompilationScope<'closure> {
     closure: &'closure ResolvedPackageSourceClosure,
     root: &'closure crate::declarations::PackageKey,
-    reachable: Vec<crate::declarations::PackageKey>,
+    reachable: Vec<crate::declarations::PackageKey>, // Sorted; includes Product edges from all nodes and Build edges from `root` only.
 }
 
 impl<'closure> PackageCompilationScope<'closure> {
+    // Product edges reach from every package in scope, whereas Build edges reach only
+    // from `root` because a dependency's own build file resolves in its own compilation
+    // where that dependency is the root.
     pub(crate) fn new(
         closure: &'closure ResolvedPackageSourceClosure,
         root: &'closure crate::declarations::PackageKey,
@@ -53,6 +43,8 @@ impl<'closure> PackageCompilationScope<'closure> {
         &self.reachable
     }
 
+    // Captures the root's canonical build-source metadata once per `(identity, source_root)`
+    // pair into `root_binding` and reuses it across passes for that root.
     pub(crate) fn compilation_inputs_reusing(
         &self,
         root_binding: &mut Option<PackageSourceBinding>,
@@ -188,6 +180,7 @@ impl<'closure> PackageCompilationScope<'closure> {
     }
 }
 
+// Checks endpoints first so out-of-range keys and 1–2 element scopes skip binary search.
 fn contains_sorted_key<T: Ord>(sorted: &[T], target: &T) -> bool {
     let Some(first) = sorted.first() else {
         return false;

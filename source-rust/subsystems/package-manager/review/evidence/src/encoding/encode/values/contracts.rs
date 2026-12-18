@@ -1,4 +1,4 @@
-// Canonical encoding for callable contracts, contract facts, and proposition applications.
+// Support module encoding callable contracts, contract facts, and proposition applications into canonical evidence bytes.
 
 use super::super::declarations::encode_type_identity;
 use super::super::encoder::Encoder;
@@ -26,6 +26,7 @@ pub(crate) fn encode_callable_contract(
                 encoder.field_by("result_data", &result_case.result_data, encode_nominal)?;
                 encoder.field_by("result_case", &result_case.result_case, encode_nominal)?;
             }
+            // Result-case guards only apply to postconditions (`ensures`), so we fail closed if a `requires` contract carries one.
             (PackageReviewContractKind::Requires, Some(_)) => {
                 return Err(PackageReviewEncodingError::new(
                     "requires contract cannot carry a result-case guard",

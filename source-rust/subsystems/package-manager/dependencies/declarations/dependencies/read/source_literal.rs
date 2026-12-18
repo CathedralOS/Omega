@@ -1,4 +1,4 @@
-// Hermetic projection of `Source::Path`, `Source::Git`, `PackageSelection`, and alias literals in `build.omg`.
+// Projects literal `Source`, `PackageSelection`, and alias AST expressions into `DependencySourceRequest` values.
 
 use super::error::DependencyProjectionError;
 use super::{DependencySourceRequest, PackageSelection};

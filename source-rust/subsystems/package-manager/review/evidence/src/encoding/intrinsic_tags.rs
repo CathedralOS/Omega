@@ -1,5 +1,4 @@
-// Emission and recovery share one intrinsic vocabulary. Both the execution-to-tag
-// match and recovery's tag match must stay exhaustive when a variant is added.
+// Support module defining the single closed wire-tag table shared by compiler intrinsic emission and recovery.
 
 use crate::record::PackageReviewCompilerIntrinsicExecution as Execution;
 
@@ -35,6 +34,8 @@ macro_rules! intrinsic_tags {
     };
 }
 
+// @Volatile: numeric codes are wire-committed across `encode/values/providers.rs` and `recovery/policy/calling/intrinsic.rs`.
+// Both matches stay exhaustive when a variant is added, and retired tag 6 must never be reused.
 intrinsic_tags! {
     BuiltinFunction(Execution::BuiltinFunction(_)) = 0 => "builtin_function",
     NamedFloatNegation(Execution::NamedFloatNegation(_)) = 1 => "named_float_negation",

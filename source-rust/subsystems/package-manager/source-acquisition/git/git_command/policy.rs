@@ -1,14 +1,5 @@
-// Sealed Git command environment and `-c` configuration policy.
-//
-// `sealed_git_command` prepares a child command in an existing absolute working
-// directory with a scrubbed locale, disabled terminal prompts, disabled system
-// attributes and LFS smudge filters, disabled hooks (`core.hooksPath` pointed
-// at the platform null device), explicit protocol allowlists (`https:ssh` or
-// test `file`), disabled HTTP redirects and background maintenance/GC, and
-// `fetch.fsckObjects=true` / `transfer.fsckObjects=true`. On Windows, we pass
-// `-c core.longpaths=true` on every invocation because Git for Windows disables
-// Win32 long-path handling by default and source custody uses deep, digest-
-// bearing cache paths.
+// Sealed Git command environment and `-c` configuration policy for every child
+// process launched during source resolution.
 
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::git::executable::GitExecutor;
@@ -105,6 +96,8 @@ pub(crate) fn sealed_git_command(
     Ok(command)
 }
 
+// Git for Windows disables Win32 long-path handling by default, while source
+// custody uses deep, digest-bearing cache paths.
 #[cfg(windows)]
 fn windows_long_path_configuration() -> [&'static str; 2] {
     ["-c", "core.longpaths=true"]
@@ -147,6 +140,8 @@ fn protocol_ssh_allow_config(transport: GitExecutionTransport) -> &'static str {
     }
 }
 
+// Point `core.hooksPath` at the platform null device so repository-local or
+// template hooks can never execute.
 #[cfg(unix)]
 fn core_hooks_path_config() -> &'static str {
     "core.hooksPath=/dev/null"

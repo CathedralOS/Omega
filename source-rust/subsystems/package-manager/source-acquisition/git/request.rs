@@ -1,14 +1,5 @@
-// Validated Git source locators, revision selectors, and execution transports.
-//
-// `GitSourceRequest::new` validates the caller's locator against
-// `GIT_LOCATOR_BYTE_LIMIT`, parses its `SourceLineage` and transport (`Https`,
-// `SshUrl`, or `ScpLike`), and validates the revision selector (defaulting to
-// `"HEAD"` while rejecting refspec syntax, `..`, `@{`, `.lock` suffixes, and
-// leading `-`/`.`/`/`). It preserves the exact `requested_locator` spelling for
-// lock provenance alongside the normalized `locator_identity` (which maps
-// GitHub and GitLab remotes to canonical `https://.../.git` URLs).
-// `recovery_owned_bytes` preflights the heap allocation required to construct a
-// request during bounded recovery.
+// Validates Git source locators, revision selectors, and execution transports
+// for `git` resolution requests.
 
 #[cfg(any(test, feature = "test-fixtures"))]
 use crate::source_acquisition::identity::digest::format_sha256;
@@ -20,10 +11,10 @@ use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitSourceRequest {
-    pub(crate) requested_locator: String,
-    pub(crate) fetch_locator: String,
-    pub(crate) locator_identity: String,
-    pub(crate) requested_revision: String,
+    pub(crate) requested_locator: String, // Verbatim caller spelling preserved for lock provenance.
+    pub(crate) fetch_locator: String, // Transport target; differs from `requested_locator` only in local test fixtures.
+    pub(crate) locator_identity: String, // Canonical remote identity (GitHub/GitLab mapped to `https://.../.git`).
+    pub(crate) requested_revision: String, // Closed selector (defaults to `"HEAD"`, no refspecs or leading `-`).
     pub(crate) lineage: SourceLineage,
     pub(crate) execution_transport: GitExecutionTransport,
 }
@@ -107,6 +98,9 @@ pub enum GitSourceRequestError {
 }
 
 impl GitSourceRequest {
+    // Preflights the heap allocation needed to construct a request during bounded
+    // recovery: lineage copies plus `requested_locator`, `fetch_locator`, and up to
+    // 24 bytes of canonical GitHub/GitLab prefix/suffix overhead.
     #[doc(hidden)]
     pub fn recovery_owned_bytes(locator: &str) -> Option<usize> {
         SourceLineage::git_recovery_owned_bytes(locator)?
@@ -201,6 +195,8 @@ impl GitSourceRequest {
     }
 }
 
+// Git on Windows rejects verbatim `\\?\` prefixes in local fetch locators, so
+// we strip them back to ordinary drive or UNC paths for test fixtures.
 #[cfg(all(any(test, feature = "test-fixtures"), windows))]
 fn local_test_fetch_locator(repository: &Path) -> String {
     let path = repository.display().to_string();
@@ -236,6 +232,8 @@ impl fmt::Display for GitSourceRequestError {
 
 impl std::error::Error for GitSourceRequestError {}
 
+// Leading `-` is rejected to block Git option injection; `..`, `//`, and `.lock`
+// segments are rejected so callers pass one closed revision rather than a refspec.
 fn validate_git_revision(revision: &str) -> Result<(), GitSourceRequestError> {
     let bytes = revision.as_bytes();
     if bytes.is_empty() {

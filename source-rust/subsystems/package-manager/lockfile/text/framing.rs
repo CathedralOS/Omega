@@ -1,6 +1,6 @@
-// `omega.lock` framing: the shared length-delimited rows and sections, whose
-// sections carry no trailing LF and whose framing faults all refuse as
-// `InvalidFraming` apart from the byte and count limits.
+// We instantiate the shared length-delimited framing for `omega.lock`, with no
+// section-trailing LF and all framing faults mapped to `InvalidFraming` apart
+// from byte, allocation, and count ceilings.
 
 use super::super::PackageLockError as Error;
 

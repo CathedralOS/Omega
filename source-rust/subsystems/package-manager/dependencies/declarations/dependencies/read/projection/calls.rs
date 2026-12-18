@@ -1,4 +1,4 @@
-// Direct dependency call projection from shared `build_declarations` row grammar into `DependencySourceRequest` values.
+// Projects direct dependency calls from `editable_build` rows into `DependencySourceRequest` values.
 
 use crate::declarations::dependencies::read::error::DependencyProjectionError;
 use crate::declarations::dependencies::read::source_literal::{
@@ -10,7 +10,7 @@ use syntax_trees::expression::ExpressionHandle;
 
 pub(super) struct ProjectedDirectDependencies {
     pub rows: Vec<super::EditableDependency>,
-    pub accepted_calls: Vec<ExpressionHandle>,
+    pub accepted_calls: Vec<ExpressionHandle>, // Call handles consumed by `rows`, whitelisted during the unprojected-syntax sweep.
 }
 
 pub(super) fn project_direct_dependencies(

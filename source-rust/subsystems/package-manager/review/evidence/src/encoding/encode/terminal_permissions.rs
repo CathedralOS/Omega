@@ -1,4 +1,4 @@
-// Exact service-schema terminal permission encoding under one aggregate writer budget.
+// Encodes service-schema terminal permissions and physical authority classes.
 
 use super::{
     encoder::{Encoder, encode_canonical_component},
@@ -48,6 +48,8 @@ pub(super) fn permission(
     })
 }
 
+// @Volatile: numeric tags come from `TerminalAuthorityClass::canonical_tag()`,
+// while the text labels below must stay in sync with the canonical text decoder.
 pub(super) fn physical_classes(
     encoder: &mut Encoder,
     classes: &[TerminalAuthorityClass],

@@ -1,4 +1,5 @@
-// Canonical text rendering and field/record scope framing for `PackagePolicyBaseline`.
+// Implements canonical text rendering, scope framing, and in-place canonical
+// verification (`Writer`) for `Encoder`.
 
 use super::{Encoder, PackageReviewEncodingError};
 use crate::encoding::{PackagePolicyRecoveryLimits, PackageReviewEncodingError as Error};
@@ -114,14 +115,14 @@ pub(in crate::encoding) fn label(value: &str) -> bool {
 
 pub(in crate::encoding) struct Writer<'text> {
     output: String,
-    expected: Option<&'text [u8]>,
-    position: usize,
+    expected: Option<&'text [u8]>, // When `Some`, verifies emitted bytes in place instead of appending to `output`.
+    position: usize, // Total bytes emitted or verified so far; checked against `maximum`.
     maximum: usize,
-    permits_scalar: [u64; SCOPE_WORDS],
-    has_scalar: [u64; SCOPE_WORDS],
-    depth: usize,
-    error: Option<&'static str>,
-    measure_only: bool,
+    permits_scalar: [u64; SCOPE_WORDS], // 1024-bit stack indexed by `depth`: set for `field`/`item`/`option` scopes that accept one scalar.
+    has_scalar: [u64; SCOPE_WORDS], // 1024-bit stack indexed by `depth`: set once that scope has emitted its single scalar.
+    depth: usize, // Current open-brace nesting level; bounded by `MAXIMUM_MARKUP_DEPTH` (1024).
+    error: Option<&'static str>, // First error latches here; checked by `check`/`finish`.
+    measure_only: bool, // Counts `position` without allocating `output` (used by `Encoder::row_measure`).
 }
 
 impl<'text> Writer<'text> {
@@ -275,6 +276,9 @@ impl<'text> Writer<'text> {
         }
     }
 
+    // Formats decimal digits backward into a 21-byte stack buffer (max `u64`
+    // is 20 digits plus an optional trailing `\n`), avoiding `fmt::Write`
+    // overhead on every emitted integer and tag.
     fn format_u64_decimal(mut value: u64, suffix: Option<u8>, buf: &mut [u8; 21]) -> &str {
         let mut start = 20usize;
         if let Some(byte) = suffix {
@@ -400,6 +404,9 @@ impl<'text> Writer<'text> {
     pub(in crate::encoding) fn bytes(&mut self, kind: &'static str, value: &[u8]) {
         const HEX: &[u8; 16] = b"0123456789abcdef";
         self.scalar();
+        // 32-byte fixed payloads are cryptographic digests; render them as
+        // `digest <64 hex>` in a 72-byte stack buffer (`"digest "` + 64 + `\n`)
+        // instead of escaped byte strings.
         if kind == "fixed" && value.len() == 32 {
             let mut buf = [0u8; 72];
             buf[..7].copy_from_slice(b"digest ");

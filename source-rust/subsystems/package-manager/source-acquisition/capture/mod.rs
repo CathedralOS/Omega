@@ -1,4 +1,13 @@
-//! The immutable trees that local and Git acquisition supply to package compilation.
+// We hold immutable in-memory source snapshots (`CapturedSourceTree`) and mount
+// them under canonical absolute roots (`SourceFileSystem`) so package
+// compilation reads captured bytes instead of re-reading the live filesystem.
+// `reads` shares invocation-scoped file observations across overlapping local
+// captures (re-verifying file identity and metadata before reuse), and
+// `read_accounting` counts physical disk reads for diagnostics and tests.
+//
+// We intentionally stop at representing and routing already-captured trees;
+// walking live directories, enforcing filesystem custody, and fetching Git
+// revisions belong to `tree`, `custody`, and `git`.
 
 mod filesystem;
 pub mod read_accounting;

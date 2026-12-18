@@ -1,4 +1,5 @@
-// Shared semantic dependency, authority, target geometry, placement, and machine-register encoding.
+// Encodes semantic dependency tags, dangerous authority classes, representation
+// targets, boundary shape graphs, value placements, and machine registers.
 
 use crate::encoding::PackageReviewEncodingError;
 use crate::encoding::encode::encoder::Encoder;
@@ -72,6 +73,9 @@ pub(crate) fn encode_dangerous_authority_slack(
 
 // Canonical encoding for representation target profiles, boundary shape graphs, and opaque occurrences.
 
+// @Volatile: profile tag numbers are intentionally non-contiguous (e.g.
+// `MacosX64 = 7`, `WindowsArm64 = 8`) because newer targets were appended to
+// preserve wire compatibility with existing baselines and `decode`.
 pub(crate) fn encode_representation_target(
     encoder: &mut Encoder,
     target: PackageReviewRepresentationTarget,
@@ -233,6 +237,9 @@ pub(crate) fn encode_opaque_occurrence(
 
 // Canonical encoding for boundary value placements, register/stack/indirect locations, and System V classes.
 
+// @Volatile: value-class tag numbers are non-contiguous (`IntegerAggregate = 6`
+// after `BorrowedReference = 4`, `BorrowedScalarReference = 5`) to preserve wire
+// compatibility with existing baselines and `decode`.
 pub(crate) fn encode_value_placement(
     encoder: &mut Encoder,
     placement: &PackageReviewBoundaryValuePlacement,

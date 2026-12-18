@@ -1,7 +1,4 @@
-// We verify transitive source custody and selection evidence across a
-// compilation scope. Retained in-memory captures already own the exact bytes
-// consumed by compilation, whereas persistent on-disk snapshots require
-// physical snapshot verification before their compiled review is accepted.
+// Verifies transitive physical source custody and selection evidence across a package compilation scope.
 
 use super::{CompileResolvedPackageReviewsError, PackageSourceVerificationPhase};
 use crate::declarations::PackageKey;
@@ -32,6 +29,8 @@ pub(super) fn verify_selected_source_custody(
         let custody = closure
             .custody(source_package)
             .expect("validated source closure retains every reachable custody");
+        // Retained in-memory captures already own the exact bytes consumed by
+        // compilation; only persistent on-disk snapshots need physical re-verification.
         if custody.captured_source().is_none() {
             verify_package_source_snapshot(
                 custody.snapshot_root(),

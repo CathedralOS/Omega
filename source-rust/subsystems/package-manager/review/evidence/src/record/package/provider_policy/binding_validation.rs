@@ -1,4 +1,4 @@
-// Closed binding ownership, foreign locator physical validation, and mechanism associations.
+// Validation of closed provider bindings, target-specific foreign locators, and producer ownership.
 use crate::record::PackagePolicyProviderBinding;
 use crate::record::PackagePolicyProviderRow;
 use crate::record::{
@@ -7,6 +7,8 @@ use crate::record::{
 use target::TargetProfile;
 
 impl PackagePolicyProviderBinding {
+    // Validates bindings that appear in native inventories (only concrete
+    // foreign mechanisms: `FunctionField`, `Import`, or evaluated Linux `Syscall`).
     pub(crate) fn validate_native(&self, target: TargetProfile) -> Result<(), &'static str> {
         match self {
             Self::FunctionField {
@@ -114,6 +116,9 @@ impl PackagePolicyProviderBinding {
     }
 }
 
+// Foreign locator byte strings must be non-empty and NUL-free because PE, ELF,
+// and Mach-O symbol tables are C-string delimited; Wasm imports additionally
+// require valid UTF-8 module and export names.
 fn validate_locator(
     locator: &PackageReviewForeignLocator,
     target: TargetProfile,
@@ -169,6 +174,8 @@ fn validate_producer(producer: &PackagePolicyEvaluatedBindingProducer) -> Result
     Ok(())
 }
 
+// Toolchain-owned declarations have no package key (`None`); package-owned
+// declarations must match the exact `PackageKeyIdentity`.
 pub(super) fn matches_owner(
     owner: PackageReviewNominalOwner,
     package: Option<semantic_vocabulary::PackageKeyIdentity>,

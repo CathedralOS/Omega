@@ -1,3 +1,5 @@
+// Support test module verifying compiler-intrinsic round-trip fidelity, retired/unknown tag rejection, and truncation handling.
+
 use super::{Error, Reader, execution};
 use crate::encoding::{
     PackagePolicyRecoveryLimits,

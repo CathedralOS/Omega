@@ -1,6 +1,4 @@
-// Canonical Omega statement rendering and source digesting for `build.omg` dependency rows.
-// Caller-controlled strings remain escaped bytes inside string literals so they cannot inject syntax, lines, comments, or review prose.
-// An unaliased row is one bound registration statement; an aliased row is the three-statement description journey, joined by `\n` so the inserter can indent its continuation lines.
+// Renders canonical Omega dependency statements and computes SHA-256 source digests for `build.omg` edits.
 
 use crate::declarations::dependencies::read::{DependencySourceRequest, PackageSelection};
 use crate::declarations::editable_build::{
@@ -9,8 +7,11 @@ use crate::declarations::editable_build::{
 };
 use package_compilation::build_declarations::BUILD_MODULE_NAME;
 
-// `build_source` is the build file the statement joins; the registration and
-// description locals take names it does not already use.
+// Caller-controlled strings are escaped via `display_literal_bytes` so they cannot inject
+// syntax, newlines, or comments. Unaliased rows emit one registration statement; aliased
+// rows emit the three-statement description journey joined by `\n` so `BuildLayout` can
+// indent continuation lines. `build_source` is scanned so generated locals never collide
+// with existing identifiers.
 pub(crate) fn canonical_dependency_statement(
     request: &DependencySourceRequest,
     build_source: &str,

@@ -19,9 +19,9 @@ use crate::source_acquisition::error::cache_invalid;
 
 pub(crate) struct RetainedGitSnapshots {
     pub(crate) path: PathBuf,
-    pub(crate) entry: CapabilityDirectory,
-    pub(crate) directory: CapabilityDirectory,
-    pub(crate) identity: CapabilityMetadata,
+    pub(crate) entry: CapabilityDirectory, // Owning cache-entry handle used to re-verify `directory`.
+    pub(crate) directory: CapabilityDirectory, // Open `snapshots/` directory handle.
+    pub(crate) identity: CapabilityMetadata, // Device/inode snapshot pinned when `snapshots/` was opened.
 }
 
 impl RetainedGitSnapshots {

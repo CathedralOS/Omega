@@ -1,4 +1,12 @@
-// Canonical encoders for declaration-shaped evidence: conformance bounds, dependency and trust rows, trait surfaces, semantic domains, and concrete data/type machinery.
+// Shared canonical encoders for declaration-shaped evidence atoms.
+//
+// This module groups the low-level encoders reused across `baseline`,
+// `public_api`, `callable_policy`, and `calling`: conformance bounds here, data
+// properties and members in `data`, semantic dependencies, authorities, target
+// geometry, value placements, and registers in `dependency_trust`, domain
+// establishment routes in `domains`, and trait parents in `traits`. Re-exporting
+// them from one anchor keeps wire tags and field names consistent across every
+// policy component that embeds declaration shapes.
 
 mod data;
 mod dependency_trust;

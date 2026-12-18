@@ -1,4 +1,5 @@
-// Shared callable-shape, behavior-tail, type-parameter, machine-contract, and formal-parameter encoders for public API declarations.
+// Encodes shared callable shapes, behavior tails, type parameters, machine
+// contracts, and formal parameters for `public_api` and peer encoders.
 
 use super::super::{
     callable_policy::{crash_route, termination},
@@ -85,6 +86,8 @@ macro_rules! encode_callable_behavior_tail {
 }
 pub(in crate::encoding) use encode_callable_behavior_tail;
 
+// @Volatile: variant tags are non-contiguous in match order (`Implementation = 5`,
+// `Value = 4`) to stay wire-compatible with existing baselines and `decode`.
 pub(in crate::encoding::encode) fn type_parameter(
     encoder: &mut Encoder,
     parameter: &PackagePolicyTypeParameter,
@@ -127,6 +130,8 @@ pub(in crate::encoding::encode) fn type_parameter(
     Ok(())
 }
 
+// Guarded by `encoder.nested` because `Structural` machine contracts contain
+// `type_parameters` that can recursively embed further `Machine` contracts.
 pub(in crate::encoding) fn machine_contract(
     encoder: &mut Encoder,
     contract: &PackagePolicyMachineParameterContract,

@@ -1,4 +1,5 @@
-//! Only the selected free Build entry and its borrowed receiver identify an edit.
+// Unit tests for free `build` entry projection, spoofed vocabulary rejection, and canonical name validation.
+
 use super::{BuildEntrySyntaxProjection, project_build_entry_syntax};
 use crate::declarations::dependencies::read::DependencyProjectionError;
 use package_compilation::build_declarations::{ProjectName, WorkspaceMemberPath};

@@ -1,4 +1,5 @@
-//! A full commit fixes the object format and fetch target. A recorded tree, when supplied, must also match the commit.
+// Encodes revision-selection intent (`Ordinary` pin vs. `Exact` recorded
+// commit/tree) and fetch permissions for `git::resolution`.
 
 use crate::source_acquisition::error::SourceResolveError;
 use crate::source_acquisition::git::objects::authentication::verify_exact_git_revision;
@@ -9,8 +10,8 @@ use crate::source_acquisition::observations::resolved::GitAcquisitionPin;
 use super::exact_revision::GitExactRevisionAcquisition;
 
 pub(super) struct ExactGitRevision {
-    pub(super) commit: String,
-    pub(super) tree: Option<String>,
+    pub(super) commit: String, // Authenticated hex commit OID; fixes both object format and fetch target.
+    pub(super) tree: Option<String>, // Optional recorded root tree OID; must share `algorithm` with `commit`.
     pub(super) algorithm: GitObjectIdAlgorithm,
     pub(super) acquisition: GitExactRevisionAcquisition,
 }
@@ -48,8 +49,8 @@ impl ExactGitRevision {
 
 #[derive(Clone, Copy)]
 pub(super) enum GitRevisionSelection<'a> {
-    Ordinary(Option<&'a GitAcquisitionPin>),
-    Exact(&'a ExactGitRevision),
+    Ordinary(Option<&'a GitAcquisitionPin>), // Floating selector (`None`) or operation-local pin (`Some`, never fetches).
+    Exact(&'a ExactGitRevision), // Lockfile-recorded commit/tree with explicit offline or fetch-on-miss policy.
 }
 
 impl<'a> GitRevisionSelection<'a> {

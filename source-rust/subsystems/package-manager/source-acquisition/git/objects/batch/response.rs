@@ -1,9 +1,15 @@
+// Exact `git cat-file --batch` stdout byte-ceiling calculation and zero-copy
+// response parsing into shared `GitBlobBytes` slices.
+
 use crate::source_acquisition::error::{SourceResolveError, git_tree_invalid, too_many_bytes};
 use crate::source_acquisition::git::objects::tree::validate_git_symlink_target;
 use crate::source_acquisition::git::objects::{GitBlobBytes, GitTreeEntry, GitTreeEntryKind};
 use crate::source_acquisition::limits::LocalSourceLimits;
 use std::sync::Arc;
 
+// Sum the exact `<oid> blob <decimal-size>\n<payload>\n` framing bytes for
+// every blob entry so `cat-file --batch` stdout is capped at the exact byte
+// count expected from the authenticated tree listing.
 pub(crate) fn git_batch_output_limit(
     entries: &[GitTreeEntry],
     limits: LocalSourceLimits,
@@ -147,6 +153,8 @@ pub(crate) fn assign_git_batch_output(
             "cat-file batch returned an unexpected trailing response",
         ));
     }
+    // Wrap the entire `cat-file --batch` stdout buffer in one `Arc` so every
+    // blob entry stores a zero-copy `[start..end]` slice without extra copies.
     let batch = Arc::new(output);
     for (entry, range) in entries
         .iter_mut()

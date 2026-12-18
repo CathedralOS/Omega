@@ -1,13 +1,5 @@
-// Cleanup of incomplete Git cache entries (`discard_incomplete_entry`) and
-// classification of transient process failures (`may_preserve_cache`).
-//
-// When a caller holds the entry lock and finds an entry directory missing
-// `GIT_CACHE_METADATA`, we never reconstruct metadata over existing objects; we
-// verify custody of the incomplete directory, make it owner-writable, and
-// remove it so normal acquisition creates a fresh repository. Process-level Git
-// errors, timeouts, and output/launch budget errors (`may_preserve_cache`) do
-// not invalidate an already-verified cache entry, whereas object, tree,
-// snapshot, and cleanup errors do.
+// Cleanup of incomplete Git cache entries and classification of transient
+// process failures that may preserve an already-verified cache.
 
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::tree::{
@@ -24,6 +16,9 @@ use std::path::Path;
 use super::custody::{open_retained_git_directory, verify_retained_git_directory_identity};
 use super::invalidation::synchronize_cache_parent;
 
+// We never reconstruct metadata over unverified objects: if `GIT_CACHE_METADATA`
+// is missing, verify custody of the incomplete directory and delete it so normal
+// acquisition starts from a fresh bare repository.
 pub(crate) fn discard_incomplete_entry(
     cache_root: &Path,
     parent: &CapabilityDirectory,
@@ -62,6 +57,8 @@ pub(crate) fn discard_incomplete_entry(
     Ok(true)
 }
 
+// Transient process, timeout, and budget errors leave an already-verified cache
+// intact; object, tree, snapshot, and cleanup errors require invalidation.
 pub(crate) fn may_preserve_cache(error: &SourceResolveError) -> bool {
     matches!(
         error,

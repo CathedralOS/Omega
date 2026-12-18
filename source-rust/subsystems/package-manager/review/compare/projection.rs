@@ -1,7 +1,4 @@
-// We validate that a `CompilerIssuedPackageReviewSet` covers the exact
-// occurrence roster of its `CanonicalSourceClosureSubject` with matching
-// immutable source resolutions, targets, and build execution profiles, and
-// project each review's `PackagePolicyBaseline` into `PackageAcceptanceRow`s.
+// Validates that a candidate review set covers its source closure's exact occurrence roster and projects each `PackagePolicyBaseline` into `PackageAcceptanceRow`s.
 
 use super::{PackagePolicyChangeError as Error, limits::Budget};
 use crate::declarations::PackageKey;
@@ -88,6 +85,8 @@ pub(super) fn candidate<'a>(
         .and_then(|review| review.checked_context().build_execution_profile());
     let coverages = roster.coverages();
     let mut coverage_index = 0usize;
+    // Reviews are sorted by `(key, purpose)`, so caching the last computed
+    // `PackageKeyIdentity` avoids rehashing the same key across its Product and Build rows.
     let mut last_identity_key: Option<&PackageKey> = None;
     let mut last_identity = None;
     for review in &reviews {

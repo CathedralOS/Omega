@@ -1,19 +1,24 @@
-/*
-    We resolve root-project policy choices (`resolve_package_policy_decisions`)
-    over a complete `PackagePolicyChangeSet` and delegate editable review
-    document rendering and recovery to `document`.
+// Mechanism (Notes Last Updated: 2026-12-17)
+//
+// We resolve root-project policy choices (`resolve_package_policy_decisions`)
+// over one complete `PackagePolicyChangeSet` and delegate editable review
+// document rendering and recovery to `document.rs`.
+//
+// A comparison already owns checked findings, their source associations, and
+// its top-level `PackagePolicyChangeFingerprint`. `resolve_package_policy_decisions`
+// verifies the caller's comparison fingerprint, collects every decision subject
+// (root-role flip, source replacement, and policy row change) into a sorted
+// table, and requires exactly one `PackagePolicyDecision`
+// (`AcceptCandidateChange` or `RejectCandidateChange`) for every blocking
+// subject — rejecting unknown, missing, duplicate, stale, or advisory-only
+// choices.
 
-    A comparison already owns checked findings and their source associations.
-    `resolve_package_policy_decisions` binds exactly one `PackagePolicyDecision`
-    (`AcceptCandidateChange` or `RejectCandidateChange`) to every required row,
-    source replacement, and root-role change in that comparison, rejecting
-    unknown, missing, duplicate, stale, or advisory-only choices.
-*/
-
-/*
-    Policy decision resolution belongs to the package review decision boundary
-    (`review/decision/decision.rs`).
-*/
+// Scope Boundary
+//
+// This module binds user decisions to one exact policy comparison and renders
+// or recovers the editable review document (`document.rs`). It does not
+// compute policy diffs (`review/compare`), mutate lockfiles (`transaction`), or
+// re-run candidate compilation (`review/candidate`).
 
 mod document;
 
@@ -47,8 +52,8 @@ pub(crate) struct PackagePolicyDecision {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackagePolicyResolution {
-    comparison: PackagePolicyChangeFingerprint,
-    decisions: Vec<PackagePolicyDecision>,
+    comparison: PackagePolicyChangeFingerprint, // Exact comparison fingerprint these decisions answer.
+    decisions: Vec<PackagePolicyDecision>, // Sorted by `subject`; contains exactly one decision per required subject.
 }
 
 impl PackagePolicyResolution {

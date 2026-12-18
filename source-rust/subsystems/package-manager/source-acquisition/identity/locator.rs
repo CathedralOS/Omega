@@ -1,6 +1,6 @@
-// Strict Git locator parser (`ParsedGitLocator` and `CanonicalPort`) rejecting
-// embedded credentials, query/fragment parameters, path traversal, and invalid
-// host or repository path characters.
+// Strict Git locator parser (`ParsedGitLocator` and `CanonicalPort`) for the
+// `identity` module, rejecting embedded credentials, queries/fragments, path
+// traversal, and invalid host or repository characters.
 
 use super::{GitTransport, IdentityError};
 use std::cmp::Ordering;
@@ -102,9 +102,9 @@ impl<'a> ParsedGitLocator<'a> {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct CanonicalPort {
-    value: u16,
-    digits: [u8; 5],
-    len: u8,
+    value: u16,      // Non-zero TCP port in 1..=65535.
+    digits: [u8; 5], // Canonical ASCII decimal digits without leading zeros.
+    len: u8,         // Active prefix length in `digits` (1..=5).
 }
 
 impl CanonicalPort {
@@ -158,6 +158,8 @@ impl PartialOrd for CanonicalPort {
     }
 }
 
+// Order and hash by the canonical ASCII decimal digits so `CanonicalPort`
+// matches textual port ordering without allocating formatting scratch.
 impl Ord for CanonicalPort {
     fn cmp(&self, other: &Self) -> Ordering {
         self.as_bytes().cmp(other.as_bytes())
@@ -171,6 +173,7 @@ impl Hash for CanonicalPort {
     }
 }
 
+// Bracketed IPv6 literals are rejected; only DNS-style hostnames are accepted.
 fn parse_host_and_port(value: &str) -> Result<(&str, Option<CanonicalPort>), IdentityError> {
     if value.starts_with('[') || value.contains(']') {
         return Err(IdentityError::MalformedGitLocator);

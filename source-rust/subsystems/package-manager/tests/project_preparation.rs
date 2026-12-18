@@ -1,4 +1,5 @@
-//! Exercise package and provider selection through the public project API.
+// Integration tests for project preparation, workspace capture, target/host Build separation, deferred rechecks, and dependency service-reach ceilings.
+
 use package_compilation::build_declarations::{
     BuildDependencySource, DependencyPurpose, ProjectName,
 };

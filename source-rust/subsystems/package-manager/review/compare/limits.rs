@@ -1,7 +1,4 @@
-// We enforce aggregate resource ceilings (`PackagePolicyChangeLimits` and
-// `Budget`) across both complete comparison inputs, tracking context bytes,
-// projected rows, owned bytes, sequence elements, changed rows, and source
-// replacements without resetting per package.
+// Enforces aggregate comparison resource ceilings (`PackagePolicyChangeLimits` and `Budget`) across both inputs without resetting per package.
 
 use super::{
     PackagePolicyChangeError as Error, PackagePolicyPackageChange, PackagePolicyRowChange,
@@ -52,13 +49,13 @@ impl PackagePolicyChangeLimits {
 }
 
 pub(super) struct Budget {
-    pub(super) limits: PackagePolicyChangeLimits,
-    context: usize,
+    pub(super) limits: PackagePolicyChangeLimits, // Clamped via `bounded()` against hard defaults on construction.
+    context: usize, // Running context bytes across source subjects, keys, paths, and retained row text.
     rows: usize,
     owned: usize,
     elements: usize,
-    changed_rows: usize,
-    changed_owned: usize,
+    changed_rows: usize, // Shared counter for policy row deltas and source replacements.
+    changed_owned: usize, // Row-change structs plus retained row bytes.
 }
 impl Budget {
     pub(super) fn new(limits: PackagePolicyChangeLimits) -> Self {

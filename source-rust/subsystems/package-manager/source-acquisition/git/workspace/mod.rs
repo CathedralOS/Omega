@@ -1,21 +1,27 @@
-// Syntax-neutral declaration records and size ceilings for one declared Git
-// workspace member.
+// Syntax-neutral declaration records, size ceilings, and projection custody for
+// Git workspace resolution.
+//
+// During staged workspace discovery, `GitWorkspaceSession` authenticates and
+// reads declaration blobs from exact repository paths (`build.omg` at the root,
+// `<member>/build.omg` for each requested member) into `GitWorkspaceDeclaration`
+// records bounded by `GitWorkspaceDeclarationLimits`. Once the package manager
+// picks a member to materialize, `GitWorkspaceProjectionCustody` retains the
+// authenticated root and member declarations alongside the selected member's
+// path and tree OID so downstream stages can inspect them without re-opening the
+// repository.
+
+// Scope boundary: this module never parses Omega syntax and never copies
+// workspace-level declaration files into the projected member's compilation
+// root. Syntax parsing and member selection belong to the package manager; we
+// only hold authenticated bytes and custody metadata.
 
 use crate::source_acquisition::SourceRelativePath;
 
-// `package-source` authenticates and reads declaration blobs from exact
-// repository paths into `GitWorkspaceDeclaration` records without parsing Omega
-// syntax. The package manager reads the root declaration from a
-// `GitWorkspaceSession`, requests member declarations, and selects the member to
-// materialize, while `GitWorkspaceProjectionCustody` retains the authenticated
-// root and member declarations in resolver custody rather than copying
-// workspace-level files into the projected member's compilation root.
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GitWorkspaceDeclarationLimits {
-    maximum_members: usize,
-    maximum_declaration_bytes: u64,
-    maximum_total_declaration_bytes: u64,
+    maximum_members: usize, // Upper bound on declared members opened in one catalog.
+    maximum_declaration_bytes: u64, // Per-file byte ceiling for any single `build.omg`.
+    maximum_total_declaration_bytes: u64, // Combined byte ceiling across root + all member declarations; must be >= `maximum_declaration_bytes`.
 }
 
 impl GitWorkspaceDeclarationLimits {
@@ -46,9 +52,9 @@ impl GitWorkspaceDeclarationLimits {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitWorkspaceDeclaration {
-    member_path: Option<SourceRelativePath>,
-    repository_path: String,
-    object_id: String,
+    member_path: Option<SourceRelativePath>, // `None` for the workspace root `build.omg`; `Some` for a member declaration.
+    repository_path: String, // Exact slash-separated path inside the repository tree.
+    object_id: String,       // Authenticated Git blob OID of `bytes`.
     bytes: Vec<u8>,
 }
 
@@ -57,7 +63,7 @@ pub struct GitWorkspaceProjectionCustody {
     root_declaration: GitWorkspaceDeclaration,
     member_declarations: Vec<GitWorkspaceDeclaration>,
     selected_member_path: SourceRelativePath,
-    selected_member_tree: String,
+    selected_member_tree: String, // Authenticated Git tree OID of the projected member subtree.
 }
 
 impl GitWorkspaceProjectionCustody {

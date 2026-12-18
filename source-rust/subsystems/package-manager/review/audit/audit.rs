@@ -1,17 +1,28 @@
-/*
-    We render bounded, content-verified source patches (`PackageSourcePatch`)
-    between an accepted baseline snapshot and a candidate package snapshot (or a
-    standalone candidate review when no baseline snapshot is available). Both
-    snapshots are verified against their resolver-issued content commitments
-    during capture and revalidated after rendering.
+// Mechanism (Notes Last Updated: 2026-12-17)
+//
+// We render bounded, content-verified source patches (`PackageSourcePatch`)
+// between an accepted baseline snapshot and a candidate package snapshot (or a
+// standalone candidate review when no baseline snapshot is available). Both
+// snapshots are verified against their resolver-issued content commitments
+// during capture (`snapshot::capture_snapshot`) and revalidated after rendering
+// (`snapshot::revalidate_snapshot`) so TOCTOU edits on disk cannot slip past.
+//
+// The fixed grammar (`OMEGA_PACKAGE_SOURCE_PATCH_V1`) and metadata lines are
+// trusted renderer output, whereas source paths, symlink targets, and line
+// bytes remain untrusted package data that we lane-prefix and byte-escape
+// (`BoundedOutput::push_escaped`). Line splitting, Myers shortest-edit-script
+// diffing (`myers_diff` with a flat triangular trace), trace storage, and
+// rendered output bytes are strictly bounded by `DiffBudget` and
+// `BoundedOutput` ceilings.
 
-    The fixed grammar and metadata are trusted renderer output, whereas source
-    paths, symlink payloads, and line bytes remain untrusted package data that
-    are lane-prefixed and byte-escaped (`BoundedOutput::push_escaped`). Line
-    splitting, Myers shortest-edit-script diffing (`myers_diff`), trace storage,
-    and output bytes are strictly bounded by `DiffBudget` and `BoundedOutput`
-    ceilings.
-*/
+// Scope Boundary
+//
+// This module renders deterministic source-diff audit documents for package
+// review. It does not decide review policy, compile Omega source, or read
+// arbitrary unverified filesystem paths outside `PackageSourceCustody`. Binary
+// and non-UTF-8 files are never diffed inline; they are summarized by byte
+// length and content commitment and increment `incomplete_model_content_entries`
+// so callers know a standalone audit is required.
 
 mod snapshot;
 
@@ -129,8 +140,8 @@ impl std::error::Error for PackageSourcePatchError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackageSourcePatch {
     changed_entries: usize,
-    incomplete_model_content_entries: usize,
-    rendered: String,
+    incomplete_model_content_entries: usize, // Count of binary/non-UTF-8 changed files; non-zero requires standalone audit.
+    rendered: String, // Complete `OMEGA_PACKAGE_SOURCE_PATCH_V1` text bounded by `MAXIMUM_OUTPUT_BYTES`.
 }
 
 impl PackageSourcePatch {
@@ -494,9 +505,12 @@ impl Edit {
 }
 
 pub(super) struct DiffBudget {
+    // Hard ceilings.
     pub(super) maximum_lines: usize,
     maximum_work: usize,
     maximum_trace_cells: usize,
+
+    // Running totals accumulated across every changed file in one patch.
     lines: usize,
     work: usize,
     trace_cells: usize,

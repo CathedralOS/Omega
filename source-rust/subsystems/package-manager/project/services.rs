@@ -1,3 +1,4 @@
+// Satisfies suspended Build planning queries and builds/batches dependency Build handoffs for Product opening.
 //! Acquires the dependency occurrences requested by a suspended Build.
 use super::{PreparedRequest, SettledRegistration, SettledSource, SourceHost};
 use crate::PackageCommandError;
@@ -16,7 +17,7 @@ use project_build::build_execution::{CompileFailure, TerminalBuildActivation};
 pub(super) struct SourceServices<'a, 's, 'p> {
     pub host: &'a mut SourceHost<'s, 'p>,
     pub acquired: &'a AcquiredBuildSource,
-    pub requests: &'a mut Vec<((DependencyPurpose, usize), PreparedRequest)>,
+    pub requests: &'a mut Vec<((DependencyPurpose, usize), PreparedRequest)>, // Kept sorted by `(purpose, ordinal)` for binary-search reuse.
 }
 
 fn refused(reason: impl Into<String>) -> CompileFailure {
@@ -669,8 +670,8 @@ enum HandoffSubject {
 }
 
 pub(super) struct HandoffSources<'a> {
-    pub accepted: Option<crate::operations::AcceptedDeployment<'a>>,
-    pub profile: target::TargetProfile,
+    pub accepted: Option<crate::operations::AcceptedDeployment<'a>>, // Present when opening under an accepted lockfile deployment policy.
+    pub profile: target::TargetProfile, // Host profile executing Build-purpose dependencies.
     pub settled: &'a [super::SettledSource],
     pub timings: bool,
 }
@@ -738,9 +739,9 @@ type CompletedDependencyKey = (
 #[derive(Default)]
 pub(super) struct DependencyProducts {
     pub(super) check_handoffs: Option<super::check_handoffs::Handoffs>,
-    completed: Vec<CompletedDependency>,
-    completed_index: Vec<(CompletedDependencyKey, usize)>,
-    independent_target: Option<target::TargetProfile>,
+    completed: Vec<CompletedDependency>, // Append-only completed handoffs in commit order.
+    completed_index: Vec<(CompletedDependencyKey, usize)>, // Sorted lookup index into `completed`.
+    independent_target: Option<target::TargetProfile>, // Target for which Product dependencies must retain live supplier Products.
     /// Measured Build timings for every dependency Product opened in this walk.
     timings: Option<artifacts::compile_timings::CompileTimings>,
     /// Measured timings for dependency Build handoff declaration resolution/capture.
@@ -854,8 +855,8 @@ impl OpenHandoff<'_> {
 /// An unrelated sibling may wait here while the walker descends into another
 /// branch. The bound covers the whole walk, including nested calls.
 struct CaptureBatch<'a> {
-    ready: Vec<OpenHandoff<'a>>,
-    width: usize,
+    ready: Vec<OpenHandoff<'a>>, // Independent jobs whose dependency handoffs are already committed.
+    width: usize, // Flush threshold; forced to 1 for offline check reuse or independent suppliers.
     check_handoffs: Option<&'a super::check_handoffs::Handoffs>,
 }
 

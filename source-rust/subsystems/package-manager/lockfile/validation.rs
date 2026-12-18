@@ -1,5 +1,5 @@
-// Exact transitive source membership and boundary-application owner validation for accepted package policy baselines.
-// Because `PackageKey` is source/name ordered rather than digest ordered, we build one digest-sorted index up front to avoid rehashing every source key for every nested policy reference.
+// We validate transitive source membership and boundary-application ownership
+// for accepted package policy baselines against a target's source closure.
 
 use super::PackageLockError as Error;
 use crate::resolution::graph::CanonicalSourceClosureSubject;
@@ -41,6 +41,9 @@ pub(super) fn policy_source_membership(
         .ok_or(Error::AllocationLimitExceeded)?;
     let mut remaining_nodes = maximum_identity_nodes;
 
+    // `PackageKey` is source/name ordered rather than digest ordered, so we
+    // build one digest-sorted index upfront to avoid rehashing every source
+    // key for each nested policy reference.
     let mut packages = Vec::new();
     if source_packages.len() > 1 {
         crate::reserve!(packages, source_packages.len(), Error);

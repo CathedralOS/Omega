@@ -1,4 +1,4 @@
-// Structural signature scope and binder telescope validation without compiler replay or canonical-type parsing. Recursive wire owners (`depth`) track zero-based nesting across machine contracts, contract expressions, and static arguments.
+// Structural signature scope, binder telescope, and lifetime-partition validation for callable policies without compiler replay.
 
 use super::{
     signature_contracts as contracts, signature_expressions as expressions,
@@ -25,14 +25,14 @@ pub(in crate::record) enum BinderKind<'a> {
 
 #[derive(Clone, Copy)]
 pub(in crate::record) struct Scope<'a> {
-    pub outer: Option<&'a Scope<'a>>,
-    pub policy_statics: &'a [PackagePolicyTypeParameter],
+    pub outer: Option<&'a Scope<'a>>, // Enclosing scope for nested machine contracts or proposition binders.
+    pub policy_statics: &'a [PackagePolicyTypeParameter], // Mutually exclusive with `proposition_binders` in a single frame.
     pub proposition_binders: &'a [PackageReviewPropositionBinder],
-    pub static_offset: usize,
-    pub lifetimes: usize,
-    pub parameters: usize,
-    pub result: bool,
-    pub domain_subject: bool,
+    pub static_offset: usize, // First global static binder ordinal owned by this frame.
+    pub lifetimes: usize,     // Total lifetime binders visible in this scope.
+    pub parameters: usize,    // Value parameter count for `Expression::Parameter` bounds.
+    pub result: bool,         // True only inside `Ensures` clauses of callables with a return type.
+    pub domain_subject: bool, // True only inside domain predicate/invariant validation.
 }
 impl Scope<'_> {
     pub(crate) fn static_kind(&self, ordinal: u32) -> Option<BinderKind<'_>> {
@@ -223,6 +223,8 @@ pub(in crate::record) fn operator(value: &PackageReviewOperatorCoordinate) -> Re
     value.identity.validate_resolved()?;
     text(&value.parameter_dispatch)
 }
+// Caps zero-based recursive nesting across machine contracts, contract
+// expressions, and static arguments to match the policy row depth limit (128).
 pub(in crate::record) fn depth(depth: usize) -> Result {
     if depth >= 128 {
         Err("signature structure exceeds bounded nesting")
@@ -241,6 +243,10 @@ pub(in crate::record) fn lifetimes(ordinals: &[u32], scope: &Scope<'_>) -> Resul
     }
 }
 
+// Verifies that `partition` is the exact alpha-normalized first-occurrence
+// class numbering of `arguments`. Up to 32 distinct lifetime classes stay on
+// the stack in `first_seen`; only larger telescopes spill into `FlatU32Set` to
+// keep duplicate-class detection O(1) without heap-allocating on common calls.
 fn matches_normalized_lifetime_partition(arguments: &[u32], partition: &[u32]) -> bool {
     if arguments.len() != partition.len() {
         return false;
@@ -282,9 +288,11 @@ fn matches_normalized_lifetime_partition(arguments: &[u32], partition: &[u32]) -
     true
 }
 
+// Open-addressed linear-probing set over `u32` (50% max load factor, power-of-two
+// bucket table) used only when a lifetime partition exceeds 32 distinct classes.
 struct FlatU32Set {
     entries: Vec<u32>,
-    buckets: Vec<usize>,
+    buckets: Vec<usize>, // Indices into `entries`, or `Self::EMPTY`.
 }
 
 impl FlatU32Set {

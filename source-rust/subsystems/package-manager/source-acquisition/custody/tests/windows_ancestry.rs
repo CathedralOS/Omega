@@ -1,12 +1,4 @@
-/*
-Windows cache ancestry verification tests (`verify_retained_cache_custody_root`,
-`retain_verified_windows_cache_ancestor`, and `verify_cache_custody_root`).
-
-Because Windows forbids renaming a parent directory while a descendant handle is
-open, `windows_ancestry_reconciles_retained_leaf_after_parent_replacement` moves
-the original parent first, retains the handle at the moved path, and then
-recreates the original path to verify that the retained leaf comparison rejects.
-*/
+// Windows cache ancestry verification tests for `verify_retained_cache_custody_root`, `retain_verified_windows_cache_ancestor`, and `verify_cache_custody_root`.
 
 use crate::source_acquisition::custody::platform::retain_verified_windows_cache_ancestor;
 use crate::source_acquisition::custody::tree::{
@@ -56,6 +48,9 @@ fn windows_ancestry_rejects_replaced_child_after_classification() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+// Windows forbids renaming a parent directory while a descendant handle is open,
+// so we move the original parent first, retain the handle at the moved path, and
+// then recreate the original path to test that retained-leaf reconciliation rejects.
 #[test]
 fn windows_ancestry_reconciles_retained_leaf_after_parent_replacement() {
     let root = temp_root("windows-ancestry-parent-replaced");

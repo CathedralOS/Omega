@@ -1,13 +1,5 @@
-/*
-Resolved Git source custody (`ResolvedGitSource`), operation-local reuse pins
-(`GitAcquisitionPin`), and pending resolution records (`PendingResolvedGitSource`).
-
-`ResolvedGitSource` describes the authored request, accepted objects,
-materialized source, immutable snapshot, and enforced bounds without fetch
-process telemetry. `GitAcquisitionPin` prevents a later workspace member
-selection in the same manager traversal from refetching or drifting away from
-the exact commit and root tree already authenticated for that request.
-*/
+// Resolved Git source custody (`ResolvedGitSource`), operation-local reuse
+// pins (`GitAcquisitionPin`), and pending resolution records for `observations`.
 
 use crate::source_acquisition::git::request::GitTransportProfile;
 use crate::source_acquisition::git::workspace::GitWorkspaceProjectionCustody;
@@ -20,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 use super::storage::GitRetainedStorageCustody;
 
+// Describes the authored request, accepted Git objects, materialized snapshot,
+// and enforced bounds without exposing fetch process telemetry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedGitSource {
     pub(crate) requested_locator: String,
@@ -28,9 +22,9 @@ pub struct ResolvedGitSource {
     pub(crate) transport_profile: GitTransportProfile,
     pub(crate) requested_rev: String,
     pub(crate) object_format: GitObjectIdAlgorithm,
-    pub(crate) commit: String,
-    pub(crate) tree: String,
-    pub(crate) materialized_tree: String,
+    pub(crate) commit: String, // Authenticated Git commit object ID (lowercase hex).
+    pub(crate) tree: String,   // Root Git tree object ID of `commit`.
+    pub(crate) materialized_tree: String, // Materialized tree ID (equals `tree` or the projected workspace member subtree).
     pub(crate) snapshot_root: PathBuf,
     pub(crate) local: ResolvedLocalSource,
     pub(crate) workspace_projection: Option<GitWorkspaceProjectionCustody>,
@@ -38,6 +32,8 @@ pub struct ResolvedGitSource {
     pub(crate) retained_storage: GitRetainedStorageCustody,
 }
 
+// Operation-local reuse pin that keeps later workspace-member selections in the
+// same traversal from refetching or drifting off the authenticated commit and root tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitAcquisitionPin {
     requested_locator: String,

@@ -1,5 +1,6 @@
-// Length-framed commit-intent journal (`PackageFileJournal`) for `build.omg` and `omega.lock` before/after byte pairs.
-// Each present row is `name length\n`, `length` raw bytes, and `\n` (only `before-lock` may be `before-lock absent\n`), and recovery validates the complete envelope zero-copy directly against the input buffer.
+// We encode and zero-copy recover the length-framed commit-intent journal
+// (`PackageFileJournal`) carrying `build.omg` and `omega.lock` before/after
+// byte pairs.
 
 use super::{PackagePublicationError, PackagePublicationLimits};
 
@@ -27,7 +28,7 @@ pub(super) struct PackageFileJournal<'a> {
     pub proposal: ReviewedProposal,
     pub before_build: &'a [u8],
     pub after_build: &'a [u8],
-    pub before_lock: Option<&'a [u8]>,
+    pub before_lock: Option<&'a [u8]>, // Only `before-lock` may be `absent\n` (initial install has no prior `omega.lock`).
     pub after_lock: &'a [u8],
 }
 

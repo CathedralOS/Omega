@@ -1,4 +1,4 @@
-// Provider review rows and shared receipt-free policy children.
+// Support module encoding boundary applications, carry policies, and compiler intrinsic executions for provider review rows.
 
 use crate::encoding::PackageReviewEncodingError;
 use crate::encoding::encode::declarations::encode_type_identity;
@@ -7,8 +7,6 @@ use crate::encoding::intrinsic_tags::IntrinsicTag;
 use crate::record::{PackageReviewBoundaryApplication, PackageReviewCompilerIntrinsicExecution};
 use numerics::arithmetic::ArithmeticDomain;
 use terminal_psi::TerminalAccessLifecycleOperation;
-
-// Canonical encoding for boundary application arguments across type and evaluated constant binders.
 
 pub(in crate::encoding::encode) fn encode_boundary_application(
     encoder: &mut Encoder,
@@ -62,8 +60,7 @@ pub(in crate::encoding::encode) fn encode_boundary_application(
     Ok(())
 }
 
-// Canonical encoding for carry policies across suspension, CPU, host-thread, and address axes.
-
+// Each axis closure only emits a tag and returns `Ok(())`, so the field wrappers cannot fail here.
 pub(crate) fn encode_carry_policy(encoder: &mut Encoder, policy: language_core::CarryPolicy) {
     let _ = encoder.field("suspension", |encoder| {
         match policy.suspension {
@@ -95,8 +92,7 @@ pub(crate) fn encode_carry_policy(encoder: &mut Encoder, policy: language_core::
     });
 }
 
-// Canonical encoding for compiler intrinsic executions and primitive numeric/float operations.
-
+// @Volatile: top-level tags come from `IntrinsicTag` so emission and recovery share one closed vocabulary.
 pub(crate) fn encode_compiler_intrinsic_execution(
     encoder: &mut Encoder,
     execution: &PackageReviewCompilerIntrinsicExecution,

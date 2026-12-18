@@ -1,15 +1,5 @@
-// Parsing and portable path validation for NUL-delimited `git ls-tree`
-// listings.
-//
-// `parse_git_tree_entries` validates whole-tree listings against package entry,
-// byte, and depth budgets while rejecting submodule gitlinks (`160000 commit`)
-// and `.gitmodules` manifests. `parse_git_tree_graph_entries` parses the
-// complete recursive graph under `GIT_TREE_GRAPH_ENTRY_LIMIT` without charging
-// unopened blob sizes or unselected gitlink edges until a member projection is
-// chosen. `validate_git_path` enforces portable relative paths (rejecting
-// backslashes, `.git`, control characters, Windows-forbidden characters,
-// trailing dots/spaces, and reserved Windows device names) before converting
-// slash-separated Git identity bytes into host-separator `PathBuf`s.
+// Parses NUL-delimited `git ls-tree` listings into validated `GitTreeEntry`
+// rows and enforces portable relative paths for `git::objects`.
 
 use std::path::{Path, PathBuf};
 
@@ -60,10 +50,12 @@ pub(super) fn parse_git_tree_graph_entries(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GitTreeInspectionScope {
-    WholeTree,
-    SelectedOnly,
+    WholeTree,    // Enforces package entry/byte budgets and rejects gitlinks and `.gitmodules`.
+    SelectedOnly, // Parses the full graph without charging unopened blobs or unselected gitlinks.
 }
 
+// We check both endpoints before binary-searching the interior because `git ls-tree`
+// output is usually sorted, so appending and parent checks hit the tail or head directly.
 fn lookup_git_tree_entry(entries: &[GitTreeEntry], target: &[u8]) -> Result<usize, usize> {
     let Some(last) = entries.last() else {
         return Err(0);
@@ -96,6 +88,8 @@ fn lookup_git_tree_entry(entries: &[GitTreeEntry], target: &[u8]) -> Result<usiz
 const UNIQUE_BYTES_INLINE_LIMIT: usize = 16;
 const EMPTY_SLOT: u32 = u32::MAX;
 
+// FNV-1a mixed with a SplitMix64 finalizer so short shared-prefix paths spread
+// evenly across the open-addressed slot mask before byte-slice equality runs.
 #[inline]
 fn hash_byte_slice(bytes: &[u8]) -> u64 {
     let mut state = 0xcbf2_9ce4_8422_2325u64 ^ (bytes.len() as u64);
@@ -110,8 +104,8 @@ fn hash_byte_slice(bytes: &[u8]) -> u64 {
 /// Hash-prefiltered inline-16-to-open-addressed uniqueness set for borrowed byte slices.
 #[derive(Default)]
 pub(crate) struct UniqueByteSliceSet<'a> {
-    entries: Vec<(u64, &'a [u8])>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<(u64, &'a [u8])>, // Insertion-ordered `(hash, slice)` pairs; scanned linearly until promoted.
+    slots: Option<Box<[u32]>>, // Power-of-two open-addressed index table once `entries.len() > UNIQUE_BYTES_INLINE_LIMIT`; `EMPTY_SLOT` marks free slots.
 }
 
 impl<'a> UniqueByteSliceSet<'a> {
@@ -297,6 +291,8 @@ fn parse_git_tree_entries_with_policy(
             ),
             _ => return Err(git_tree_invalid(path, "unsupported Git tree entry")),
         };
+        // Most `ls-tree` outputs arrive strictly sorted, so we only allocate a hash
+        // set when an out-of-order path forces non-monotonic duplicate tracking.
         if let Some(seen) = &mut seen_paths {
             if !seen.insert_bytes(path) {
                 return Err(git_tree_invalid(path, "duplicate path"));
@@ -352,6 +348,8 @@ fn parse_git_tree_entries_with_policy(
     if !entries_sorted && entries.len() > 1 {
         entries.sort_unstable_by(|left, right| left.relative_bytes.cmp(&right.relative_bytes));
     }
+    // Verify every nested entry has explicit ancestor `Tree` rows; caching the
+    // last verified parent skips repeated binary searches across sibling files.
     let mut last_verified_parent: &[u8] = &[];
     for entry in &entries {
         let Some(last_slash) = entry.relative_bytes.iter().rposition(|byte| *byte == b'/') else {
@@ -440,6 +438,8 @@ pub(super) fn validate_git_path(
     git_path_from_bytes(path)
 }
 
+// Enforce Windows-safe filename rules on every host so snapshots materialized
+// on Unix remain portable and unambiguous if replicated or checked on Windows.
 fn validate_portable_git_component(
     path: &[u8],
     component: &[u8],

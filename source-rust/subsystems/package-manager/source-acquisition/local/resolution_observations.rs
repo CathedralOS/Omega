@@ -1,13 +1,5 @@
 // Value types for captured local sources, published local snapshots, and
-// resolution observations.
-//
-// `CapturedLocalSource` holds an invocation-owned in-memory source tree; its
-// `requested_root` is preserved for provenance and routing only, never as
-// permission to reopen the live checkout. `LocalSourceResolutionObservation` is
-// issued exclusively by the resolver to bind the caller's request spelling,
-// canonical live root, immutable publication, limits, custody identity, and
-// final exact-tree rehash. `ResolvedLocalSnapshot` pairs that observation with
-// the published snapshot root and normalized tree identity.
+// resolver-issued resolution observations in the `local` module.
 
 use crate::source_acquisition::tree::ResolvedSourceTree;
 use std::path::{Path, PathBuf};
@@ -15,9 +7,9 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct CapturedLocalSource {
-    pub(crate) requested_root: PathBuf,
-    pub(crate) normalized: ResolvedSourceTree,
-    pub(crate) tree: Arc<crate::source_acquisition::capture::CapturedSourceTree>,
+    pub(crate) requested_root: PathBuf, // Provenance and routing spelling only; never permission to reopen the live checkout.
+    pub(crate) normalized: ResolvedSourceTree, // Canonical root, counts, and content identity of the captured tree.
+    pub(crate) tree: Arc<crate::source_acquisition::capture::CapturedSourceTree>, // Invocation-owned in-memory source tree.
     pub(crate) selection_identity: [u8; 32], // Caller inventory commitment, independent of physical root lineage.
 }
 
@@ -46,9 +38,9 @@ pub use crate::source_acquisition::tree::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalSourceResolutionObservation {
-    pub(super) schema_version: u32,
-    pub(super) identity: String,
-    pub(super) custody_identity: String,
+    pub(super) schema_version: u32, // Matches `LOCAL_RESOLUTION_OBSERVATION_SCHEMA_VERSION`.
+    pub(super) identity: String, // Hex digest binding request, canonical root, publication, limits, custody, and rehash.
+    pub(super) custody_identity: String, // Origin-and-content custody address from `LocalSnapshotAddress`.
 }
 
 impl LocalSourceResolutionObservation {
@@ -68,11 +60,11 @@ impl LocalSourceResolutionObservation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedLocalSnapshot {
-    requested_root: PathBuf,
-    canonical_live_root: PathBuf,
-    snapshot_root: PathBuf,
-    normalized: ResolvedSourceTree,
-    resolution_observation: LocalSourceResolutionObservation,
+    requested_root: PathBuf, // Caller-supplied path spelling before canonicalization.
+    canonical_live_root: PathBuf, // Canonical live checkout root bound into the snapshot address.
+    snapshot_root: PathBuf, // Read-only materialized `source/` root inside the publication directory.
+    normalized: ResolvedSourceTree, // Final exact-tree rehash and counts of `snapshot_root`.
+    resolution_observation: LocalSourceResolutionObservation, // Resolver-issued provenance binding all paths and checks.
 }
 
 impl ResolvedLocalSnapshot {

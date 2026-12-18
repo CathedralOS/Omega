@@ -1,5 +1,5 @@
-// Complete-policy decision capture without candidate-only package indices.
-// Removed packages, root roles, and replacements refer to comparison subjects; `capture_policy` enforces the representation byte ceiling at capture as well as persistence.
+// We capture a complete `PackagePolicyResolution` into inert historical
+// decisions while enforcing the canonical text byte ceiling upfront.
 
 use super::{
     HistoricalPackagePolicyDecision, HistoricalPackagePolicyDecisionSubject as Subject,
@@ -29,6 +29,9 @@ impl HistoricalPackagePolicyDecisions {
         if supplied.len() > limits.maximum_decisions {
             return Err(Error::DecisionLimitExceeded);
         }
+        // `"decision root-role accept\n"` is the shortest possible decision line,
+        // so exceeding this count guarantees we will blow `maximum_bytes` before
+        // we allocate the `decisions` vector.
         if supplied.len() > limits.maximum_bytes / "decision root-role accept\n".len() {
             return Err(Error::ByteLimitExceeded);
         }

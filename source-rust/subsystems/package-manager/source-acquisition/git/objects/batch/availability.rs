@@ -1,10 +1,4 @@
-// Exact-object availability probing (`probe_exact_git_object`) via `git
-// cat-file --batch-check`.
-//
-// Object absence is only accepted from a clean, zero-exit `<oid> missing\n`
-// response line, never inferred from a failed command. Object presence still
-// requires full cryptographic authentication before any source bytes are
-// consumed.
+// Exact-object availability probing via `git cat-file --batch-check`.
 
 mod protocol;
 #[cfg(test)]
@@ -24,6 +18,7 @@ use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
 
 const OPERATION: &str = "cat-file --batch-check";
+// 64-hex SHA-256 OID + space + `"commit"` (6 bytes) + space + 20 digits (`u64::MAX`) + `\n`.
 const MAXIMUM_RESPONSE_BYTES: usize = 64 + 1 + 6 + 1 + 20 + 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +35,9 @@ pub(in crate::source_acquisition::git) enum ExactGitObjectAvailability {
     Missing,
 }
 
+// Object absence is only accepted from a clean, zero-exit `<oid> missing\n`
+// response, never inferred from a failed command; object presence still
+// requires full cryptographic authentication before any bytes are consumed.
 pub(in crate::source_acquisition::git) fn probe_exact_git_object(
     executor: &GitExecutor,
     repository: &VerifiedGitRepository,
@@ -54,6 +52,7 @@ pub(in crate::source_acquisition::git) fn probe_exact_git_object(
             "Git cache entry has no retained parent",
         )
     })?;
+    // :BatchRequestInCacheParent
     let mut request = PendingGitBatchRequest::create(&repository.cache_parent, cache_root)?;
     let operation = (|| {
         let mut bytes = [0; 65];

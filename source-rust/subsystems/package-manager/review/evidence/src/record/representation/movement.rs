@@ -1,4 +1,4 @@
-// Exact replay-validated physical movement and placement for opaque occurrences across boundary calls.
+// Physical ABI value placement and carrier path occurrences for opaque types across boundary calls.
 
 use crate::record::accessors::field_projection_accessors;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -40,18 +40,18 @@ pub enum PackageReviewIndirectPointerLocation {
 pub enum PackageReviewBoundaryValueLocation {
     Register {
         register: PackageReviewMachineRegister,
-        value_byte_offset: u32,
+        value_byte_offset: u32, // Byte offset of this slice within the logical value.
         byte_size: u32,
     },
     Stack {
-        stack_byte_offset: u32,
-        value_byte_offset: u32,
+        stack_byte_offset: u32, // Byte offset of the slot within the call frame.
+        value_byte_offset: u32, // Byte offset of this slice within the logical value.
         byte_size: u32,
         alignment: u16,
     },
     Indirect {
         pointer: PackageReviewIndirectPointerLocation,
-        copy_stack_byte_offset: Option<u32>,
+        copy_stack_byte_offset: Option<u32>, // Present when the ABI requires a caller-allocated copy slot.
         byte_size: u32,
         alignment: u16,
     },
@@ -91,9 +91,9 @@ pub enum PackageReviewOpaqueRepresentationPathElement {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewOpaqueRepresentationOccurrence {
-    pub carrier_shape_root: u16,
+    pub carrier_shape_root: u16, // Index into the calling plan's `PackageReviewBoundaryShapeGraph::shapes`.
     pub role: PackageReviewOpaqueRepresentationMovementRole,
-    pub path: Vec<PackageReviewOpaqueRepresentationPathElement>,
+    pub path: Vec<PackageReviewOpaqueRepresentationPathElement>, // Path from the carrier root to the opaque occurrence.
     pub placement: PackageReviewBoundaryValuePlacement,
 }
 

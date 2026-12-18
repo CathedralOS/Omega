@@ -1,29 +1,26 @@
-/*
-Git source resolution lifecycle from validated request through authenticated
-immutable snapshot issuance.
+// Git source resolution lifecycle from validated request through authenticated
+// immutable snapshot issuance.
+//
+// We coordinate Git acquisition across four stages: `acquisition` opens or
+// creates the retained bare-repository cache entry under an entry lock and
+// verifies lane path identities around the entire resolution; `repository`
+// selects or fetches the target commit and authenticates the commit and root
+// tree objects; a materializer (`materialize_whole_git_source` for whole
+// repositories, or `tree_session` for staged workspace catalog discovery that
+// publishes one member through `workspace_member`) authenticates and publishes
+// the selected snapshot; and `issuance` re-verifies snapshot bytes and retained
+// storage custody before returning `ResolvedGitSource`.
 
-We coordinate Git acquisition across four stages: `acquisition` opens or creates
-the retained bare-repository cache entry under an entry lock and verifies lane
-path identities around the entire resolution; `repository` selects or fetches
-the target commit and authenticates the commit and root tree objects; a
-materializer (`materialize_whole_git_source` for whole repositories, or
-`tree_session` for staged workspace catalog discovery that publishes one member
-through `workspace_member`) authenticates and publishes the selected snapshot; and `issuance`
-re-verifies snapshot bytes and retained storage custody before returning
-`ResolvedGitSource`.
-*/
+// Why selection intent is separated from authenticated source custody:
+// Callers may resolve a floating selector (`resolve_git_source_in_lane`), reuse
+// an operation-local acquisition pin (`resolve_git_source_from_pin_in_lane`),
+// or reconstruct an exact recorded commit and tree from a lockfile
+// (`resolve_git_source_at_revision_in_lane` with `Offline` or `AllowFetch`).
+// `selection` and `exact_objects` isolate when transport is permitted so an
+// offline or pinned lookup never drifts to a new ref or mistakes a missing
+// historical object for cache corruption.
 
-/*
-Why selection intent is separated from authenticated source custody:
-
-Callers may resolve a floating selector (`resolve_git_source_in_lane`), reuse an
-operation-local acquisition pin (`resolve_git_source_from_pin_in_lane`), or
-reconstruct an exact recorded commit and tree from a lockfile
-(`resolve_git_source_at_revision_in_lane` with `Offline` or `AllowFetch`).
-`selection` and `exact_objects` isolate when transport is permitted so an
-offline or pinned lookup never drifts to a new ref or mistakes a missing
-historical object for cache corruption.
-*/
+// Unit tests for bounded fetch filtering and issuance custody live in `tests/`.
 
 use super::request::GitSourceRequest;
 #[cfg(test)]
@@ -94,15 +91,11 @@ pub(crate) fn resolve_git_source(
     result
 }
 
-// Internal materialization result (`GitMaterializedSource`) shared by
-// whole-repository (`materialize_whole_git_source`) and workspace-member
-// (`workspace_member::materialize_member`) materializers.
-
 struct GitMaterializedSource {
-    pub(super) materialized_tree: String,
+    pub(super) materialized_tree: String, // Equals the root tree for whole repos; holds the member subtree OID for workspace projections.
     pub(super) snapshot_root: PathBuf,
     pub(super) local: ResolvedLocalSource,
-    pub(super) workspace_projection: Option<GitWorkspaceProjectionCustody>,
+    pub(super) workspace_projection: Option<GitWorkspaceProjectionCustody>, // `Some` only when materialized from a workspace member.
 }
 
 fn materialize_whole_git_source(
@@ -121,9 +114,8 @@ fn materialize_whole_git_source(
     })
 }
 
-// Compiler-owned bounded `git fetch` argument construction
-// (`--depth=1 --no-tags --no-recurse-submodules --filter=blob:limit=<max_bytes + 1>`).
-
+// We pass `--filter=blob:limit=<max_bytes + 1>` so any single blob exceeding the
+// package byte ceiling is omitted during fetch and rejected before admission.
 pub(crate) fn bounded_git_fetch_arguments(
     fetch_locator: &str,
     requested_rev: &str,

@@ -1,4 +1,4 @@
-//! Route source lookups through the immutable trees mounted for this acquisition.
+// Routes absolute and relative source lookups through mounted immutable `CapturedSourceTree` roots, falling back to physical disk only outside mounted subtrees.
 
 use super::{CapturedSourceNode, CapturedSourceTree};
 use std::borrow::Cow;
@@ -99,9 +99,9 @@ fn rfind_slash(bytes: &[u8]) -> Option<usize> {
 
 #[derive(Clone, Debug, Default)]
 struct CaptureRootIndex {
-    all_clean: bool,
+    all_clean: bool, // True only when every mounted root is a clean POSIX path (no `.`, `..`, `\\`, or trailing `/`).
     /// Open-addressed power-of-2 buckets storing `(hash_low, one_based_capture_slot)`.
-    buckets: Vec<(u32, u32)>,
+    buckets: Vec<(u32, u32)>, // `one_based_capture_slot == 0` is the empty-slot sentinel.
 }
 
 impl CaptureRootIndex {
@@ -195,8 +195,8 @@ impl CaptureRootIndex {
 
 #[derive(Clone, Debug, Default)]
 pub struct SourceFileSystem {
-    captures: Vec<(PathBuf, Arc<CapturedSourceTree>)>,
-    root_index: CaptureRootIndex,
+    captures: Vec<(PathBuf, Arc<CapturedSourceTree>)>, // Strictly sorted by `PathBuf`; every root is canonical and absolute.
+    root_index: CaptureRootIndex, // Rebuilt on every mount/join to mirror `captures` for O(1) Unix prefix lookup.
 }
 
 impl PartialEq for SourceFileSystem {

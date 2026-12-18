@@ -1,5 +1,4 @@
-//! Compare a retained lock decision with the runtime permissions a program selects. This
-//! comparison describes agreement between records; runtime admission also needs a checked issuer.
+// Compares a retained lock decision against the runtime permissions and component assumptions a checked program selects.
 use crate::record::{PACKAGE_POLICY_ROW_VERSION, PackagePolicyRowKind};
 use diagnostics::Diagnostic;
 use semantic_vocabulary::PackageKeyIdentity;
@@ -7,9 +6,9 @@ use target::TargetProfile;
 
 #[derive(Clone)]
 pub struct TerminalPermissionAcceptance {
-    pub schema_version: u16,
-    pub package: PackageKeyIdentity,
-    pub target: TargetProfile,
+    pub schema_version: u16,           // Must match `PACKAGE_POLICY_ROW_VERSION`.
+    pub package: PackageKeyIdentity,   // Root package activation this lock decision covers.
+    pub target: TargetProfile,         // Exact target profile this lock decision covers.
     pub rows: Vec<([u8; 32], String)>, // Canonical coordinate digest and readable meaning, in lock order.
 }
 
@@ -69,6 +68,7 @@ impl TerminalPermissionAcceptance {
         if rows.is_empty() && self.rows.is_empty() {
             return Ok(());
         }
+        // Check unsorted locks linearly up to 8 rows, and only build a sorted index once we have more than 8 rows and an actual component assumption to look up.
         let self_is_sorted = self.rows.is_sorted();
         let mut sorted_accepted: Option<Vec<&([u8; 32], String)>> = None;
         let mut unaccepted_components = Vec::new();
@@ -165,6 +165,7 @@ impl TerminalPermissionAcceptance {
     }
 }
 
+// Checks the first and last elements before binary-searching the interior so boundary hits and out-of-range keys exit in O(1).
 fn lookup_sorted_by<T>(
     slice: &[T],
     mut compare: impl FnMut(&T) -> std::cmp::Ordering,

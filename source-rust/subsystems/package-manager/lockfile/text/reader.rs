@@ -1,4 +1,5 @@
-//! Read the project lock through the same bounded format for review and compilation.
+// We recover `PackageLock` from bounded `omega_lock 4` text for both review and
+// compilation.
 
 use super::super::{
     PackageLock, PackageLockError as Error, PackageLockRecoveryLimits, PackageLockTarget,
@@ -59,6 +60,9 @@ impl PackageLock {
             budget.entries::<PackagePolicyOccurrence>(count)?;
             let mut occurrences = Vec::new();
             crate::reserve!(occurrences, count, Error);
+            // Occurrences for the same package are adjacent (`Product` then
+            // `Build`), so caching the last `(index, identity)` avoids
+            // recomputing `package.key().identity()` on the second occurrence.
             let mut previous_package_identity: Option<(usize, PackageKeyIdentity)> = None;
             for _ in 0..count {
                 let row = reader.field("occurrence")?;

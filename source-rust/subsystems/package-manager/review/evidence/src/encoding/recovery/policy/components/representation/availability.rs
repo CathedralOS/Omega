@@ -1,4 +1,4 @@
-// Bounded recovery for opaque representation availability rows.
+// Bounded recovery of opaque representation producer-availability rows.
 
 use super::{Error, Reader, nominal};
 use crate::encoding::recovery::policy::public_api::conformance_shape;

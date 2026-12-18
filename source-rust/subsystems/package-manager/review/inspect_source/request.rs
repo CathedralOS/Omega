@@ -60,6 +60,7 @@ impl PackageSourceRequest {
     }
 }
 
+// Only absolute `file:///...` URLs are accepted; relative or host-qualified `file://` URLs are rejected.
 fn file_url_path(locator: &str) -> Result<Option<PathBuf>, PackageSourceRequestParseError> {
     let Some(rest) = locator.strip_prefix("file://") else {
         return Ok(None);

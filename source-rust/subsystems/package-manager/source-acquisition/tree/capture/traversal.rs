@@ -1,13 +1,4 @@
-/*
-No-follow source operations and closing drift sweeps.
-
-Capture retains the selected members' opening identities. Enumerated subtrees
-also retain the member names included by the source policy. Closing checks compare those identities and member lists before
-publication. Ancestors of explicitly selected files retain directory identities
-without enumerating unrelated siblings. The final sweep checks member identities
-first and reopens every selected directory without following symlinks, so a
-replaced ancestor cannot redirect later metadata or membership observations.
-*/
+// No-follow capability directory traversal helpers, `WorkQueue`, and closing drift sweeps (`verify_captured_tree`).
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -58,8 +49,8 @@ pub(super) struct WorkQueue<T> {
 
 struct QueueState<T> {
     items: Vec<T>,
-    active: usize,
-    closed: bool,
+    active: usize, // Number of popped items currently held by `WorkGuard`s.
+    closed: bool,  // Set once all work drains or any worker cancels/panics.
 }
 
 impl<T> WorkQueue<T> {
@@ -151,6 +142,8 @@ impl<T> Drop for WorkGuard<'_, T> {
     }
 }
 
+// Bounded cache of open capability directory handles keyed by sorted relative path.
+// Clears on reaching `MAX_OPEN_DIRECTORIES` so deep trees stay below host FD limits.
 pub(super) struct OpenDirectoryHandles {
     root: Arc<CapabilityDirectory>,
     entries: Vec<(PathBuf, Arc<CapabilityDirectory>)>,
@@ -293,7 +286,7 @@ fn open_from_root(
 pub(super) struct CapturedDirectoryObservation {
     pub(super) relative_path: PathBuf,
     pub(super) metadata: platform_custody::capability::fs::Metadata,
-    pub(super) listed_names: Option<Vec<OsString>>,
+    pub(super) listed_names: Option<Vec<OsString>>, // `Some` for enumerated directories; `None` for partial ancestors of scoped leaves.
 }
 
 pub(super) struct CapturedMemberObservation {
@@ -407,6 +400,9 @@ fn lookup_grouped<'b, T>(grouped: &'b [(&Path, Vec<T>)], key: &Path) -> Option<&
         .map(|position| grouped[position + 1].1.as_slice())
 }
 
+// Re-open every observed directory without following symlinks and verify its opening
+// metadata, included member list, and observed child metadata before publication so a
+// replaced ancestor cannot redirect later checks.
 pub(super) fn verify_captured_tree(
     root_directory: &CapabilityDirectory,
     root: &Path,

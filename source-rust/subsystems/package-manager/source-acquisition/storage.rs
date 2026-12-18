@@ -1,5 +1,4 @@
-// Retained private directory custody (`RetainedStorageRoot` and
-// `RetainedStorageLane`) beneath `<cache_base>/CathedralOS/Omega/source/v1`.
+// Retained private directory custody (`RetainedStorageRoot` and `RetainedStorageLane`) beneath `<cache_base>/CathedralOS/Omega/source/v1`.
 
 use super::SourceResolveError;
 use super::custody::publication::{create_private_cache_directory, retain_private_cache_directory};
@@ -15,8 +14,8 @@ const STORAGE_COMPONENTS: &[&str] = &["CathedralOS", "Omega", "source", "v1"];
 
 #[derive(Debug)]
 pub(crate) struct RetainedStorageRoot {
-    path: PathBuf,
-    directory: CapabilityDirectory,
+    path: PathBuf,                  // Canonical absolute path of the private storage root.
+    directory: CapabilityDirectory, // Open no-follow handle pinned to the root inode/file-index.
 }
 
 impl RetainedStorageRoot {
@@ -82,9 +81,9 @@ impl RetainedStorageRoot {
 
 #[derive(Debug)]
 pub struct RetainedStorageLane {
-    path: PathBuf,
-    directory: CapabilityDirectory,
-    kind: StorageCustodyKind,
+    path: PathBuf,                  // Canonical absolute path of this storage lane.
+    directory: CapabilityDirectory, // Retained no-follow handle for child operations.
+    kind: StorageCustodyKind,       // Selects Git vs. local-snapshot custody validation rules.
 }
 
 impl RetainedStorageLane {

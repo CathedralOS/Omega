@@ -1,11 +1,4 @@
-// We expose validated closure custody and zero-copy source-selection views.
-// Source acquisition and dependency reconciliation happen once in
-// `ResolvedPackageSourceClosure`; target-conditioned build activation,
-// checking, review, and production consume `ExactTargetPackageSourceClosure` so
-// source custody cannot be confused with target identity. Dependency request
-// views borrow the requester's authored request without copying locator strings
-// or choosing a single primary request in a diamond graph, and `dependency_path`
-// computes a deterministic shortest root-to-package explanation path via BFS.
+// Exposes validated `ResolvedPackageSourceClosure` custody, target-bound views, and zero-copy dependency request iterators.
 
 use super::super::{ResolvedPackageClosure, ResolvedSourceIdentity};
 use super::DependencyRequestPath;
@@ -23,9 +16,12 @@ use std::path::Path;
 pub(crate) struct ResolvedPackageSourceClosure {
     pub(super) root_request: PackageRootSourceRequest,
     pub(super) graph: ResolvedPackageClosure,
-    pub(super) custodies: Vec<PackageSourceCustody>,
+    pub(super) custodies: Vec<PackageSourceCustody>, // Strictly sorted by `PackageKey`, parallel to `graph.packages()`.
 }
 
+// Pairs a target-neutral `ResolvedPackageSourceClosure` with one `TargetProfile` so
+// target-conditioned build activation, checking, review, and production cannot confuse
+// source custody with target identity.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ExactTargetPackageSourceClosure<'a> {
     source_closure: &'a ResolvedPackageSourceClosure,

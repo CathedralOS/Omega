@@ -1,5 +1,12 @@
-// Package-level review records: boundary applications, callables, providers,
-// and terminal permission policies.
+// Package-level review records covering boundary application demands and
+// realizations, normalized callable policies, selected provider plans, and
+// terminal service permissions. Each submodule owns its canonical structure
+// validation so the review layer can check policy integrity without replaying
+// compiler state.
+//
+// `PackageReviewCheckedServiceReach` lives at this level because both callable
+// policy and package-level projections inspect whether a callable has a checked
+// body and how its realized reach bounds its concrete reach.
 
 mod boundary_policy;
 pub(in crate::record) mod callable_policy;
@@ -41,14 +48,12 @@ mod provider_policy;
 mod providers;
 mod terminal_permissions;
 
-// Checked implementation body service-reach state (`PackageReviewCheckedServiceReach`).
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageReviewCheckedServiceReach {
     NoCheckedBody,
     CheckedBody {
-        realized: Vec<PackageReviewServiceIdentity>,
-        concrete: Vec<PackageReviewServiceIdentity>,
+        realized: Vec<PackageReviewServiceIdentity>, // Sorted superset of `concrete`; fallback when `declared_service_reach` is `None`.
+        concrete: Vec<PackageReviewServiceIdentity>, // Sorted subset of `realized`.
     },
 }
 

@@ -1,4 +1,4 @@
-// Canonical encoding for synchronous callable invocations and installation reach bounds.
+// Support module encoding synchronous callable invocations, invocation paths, and installation reach upper bounds.
 
 use super::super::encoder::Encoder;
 use crate::encoding::PackageReviewEncodingError;

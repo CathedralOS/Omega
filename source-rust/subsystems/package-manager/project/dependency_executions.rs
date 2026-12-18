@@ -1,3 +1,4 @@
+// Joins independently executed dependency Build registrations to a single checked Product per source.
 //! Join independently executed Build registrations to their checked Product.
 use super::{AcquiredBuildSource, DeclaredBuildSource, ResolvedBuildSources, SourceHost};
 use std::sync::Arc;
@@ -5,11 +6,11 @@ use std::sync::Arc;
 /// A child may be demanded while its parent is running and visited again by its
 /// final source join. A live grant identifies exactly one issued registration.
 pub(super) struct SettledRegistration {
-    pub(super) network: Option<Arc<package_compilation::BuildNetworkInvocation>>,
+    pub(super) network: Option<Arc<package_compilation::BuildNetworkInvocation>>, // Matched by `Arc::ptr_eq` so each live issued grant stays distinct.
     pub(super) granted_programs: package_compilation::ProgramLaunchTable,
     pub(super) directories: package_compilation::BuildDirectoryMappings,
     pub(super) delegated_filesystem: Option<package_compilation::DelegatedFilesystem>,
-    pub(super) required_programs: package_compilation::ProgramLaunchTable,
+    pub(super) required_programs: package_compilation::ProgramLaunchTable, // Programs actually invoked during this registration's Build.
 }
 
 impl SettledRegistration {
@@ -30,20 +31,20 @@ impl SettledRegistration {
 }
 
 pub(super) struct SettledSource {
-    pub(super) registrations: Vec<SettledRegistration>,
+    pub(super) registrations: Vec<SettledRegistration>, // All live registrations that agreed on this source's Product.
     pub(super) source: AcquiredBuildSource,
     pub(super) declaration: DeclaredBuildSource,
     pub(super) build: project_build::SettledDependency,
-    pub(super) graph: Option<ResolvedBuildSources>,
+    pub(super) graph: Option<ResolvedBuildSources>, // `None` for restored bundled entries until lazily materialized.
     pub(super) stored_handoffs: Vec<(
         (
             package_compilation::build_declarations::DependencyPurpose,
             target::TargetProfile,
-            [u8; 32],
+            [u8; 32], // `compilation_inputs_digest` for the precomputed handoff.
         ),
         package_compilation::PackageBuildHandoff,
     )>,
-    pub(super) bundled_store_key: Option<[u8; 32]>,
+    pub(super) bundled_store_key: Option<[u8; 32]>, // Present when this source was restored from or stored into `bundled-build-store/v1`.
     pub(super) transitive_bundled_children: Vec<super::bundled_store::StoredBundledChild>,
 }
 

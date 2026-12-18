@@ -1,4 +1,4 @@
-// Inverse of the complete structural signature vocabulary without receipts.
+// Support module recovering conformance bounds and data-property multiplicities under the shared reader budget.
 
 use super::Error;
 use super::identity::{nominal, type_identity};
@@ -25,6 +25,7 @@ pub(in crate::encoding::recovery) fn data_properties(
         1 => Multiplicity::Affine,
         2 => Multiplicity::Linear,
     });
+    // Trailing tag 0 reserves the absent-policy slot so legacy or unexpected policy tags fail closed.
     super::tag!(reader => { 0 => () });
     Ok(PackageReviewDataProperties { multiplicity })
 }

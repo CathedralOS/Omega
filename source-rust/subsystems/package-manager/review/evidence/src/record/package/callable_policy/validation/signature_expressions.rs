@@ -9,9 +9,11 @@ use crate::record::{
     PackageReviewContractOperatorMeaning, PackageReviewContractStaticArgument,
     PackageReviewMatchFieldAction, PackageReviewMatchPattern,
 };
+// Open-addressed linear-probing set over nominal field identities (50% max load
+// factor) allocated lazily only when an unsorted constructor has >16 fields.
 struct FlatFieldSet<'a> {
     entries: Vec<&'a crate::record::PackageReviewNominalIdentity>,
-    buckets: Vec<usize>,
+    buckets: Vec<usize>, // Indices into `entries`, or `Self::EMPTY`.
 }
 
 impl<'a> FlatFieldSet<'a> {
@@ -156,6 +158,10 @@ fn expression_in_match(
             if let Some(case) = case {
                 owned_pair(data, case)?;
             }
+            // Most constructors arrive with fields in canonical ascending order,
+            // letting us prove uniqueness in one comparison per field. If order
+            // breaks, small constructors (<=16 fields) do a linear prefix scan and
+            // larger ones lazily build `FlatFieldSet` to avoid O(n^2) checks.
             let mut fields_strictly_ascending = true;
             let mut seen_fields: Option<FlatFieldSet<'_>> = None;
             for (field_index, field) in fields.iter().enumerate() {
@@ -330,6 +336,9 @@ fn expression_in_match(
                 expression_in_match(&arm.value, scope, inner, nesting + 1)?;
             }
         }
+        // `SavedSubject` indexes into the cumulative stack of enclosing `Match`
+        // subjects; a `case_component` projection is meaningless without the
+        // matched variant's `pattern_head`.
         Expression::SavedSubject {
             depth: subject_depth,
             case_component,

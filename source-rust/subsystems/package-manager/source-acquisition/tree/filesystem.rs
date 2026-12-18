@@ -1,16 +1,4 @@
-/*
-Capability-relative filesystem primitives shared by source adapters.
-
-A captured file must retain its identity, length, and change indicators across
-the bounded copy (`read_capability_file_bounded`), resolving its final metadata
-through the retained parent directory rather than the diagnostic path in case
-the parent was renamed. `require_unchanged_entry` compares file type, device/inode
-(or Windows volume serial number and file index from `_WindowsByHandle`, where a
-missing `None` from directory enumeration rejects fail-closed), length,
-permissions, modification time, and Unix kernel `ctime`. These host observations
-guard capture against concurrent drift; they never enter canonical source
-identity.
-*/
+// Capability-relative directory opening, bounded file reads, and concurrent-drift metadata checks shared by source adapters.
 
 use std::ffi::OsStr;
 #[cfg(test)]
@@ -201,6 +189,8 @@ pub(crate) fn read_capability_file_observed(
             FileBytes::Owned(bytes)
         }
     };
+    // Resolve the closing metadata through the retained parent handle rather than
+    // `display_path` so a concurrent parent rename cannot redirect this check.
     let final_entry = match directory.symlink_metadata(name) {
         Ok(entry) => entry,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -276,6 +266,8 @@ fn require_unchanged_source_file(
     require_unchanged_entry(initial, observed, display_path)
 }
 
+// Compare host-level file identity, type, permissions, length, mtime, and Unix `ctime`.
+// These observations only guard capture against concurrent drift; they never enter canonical identity.
 pub(crate) fn require_unchanged_entry(
     initial: &platform_custody::capability::fs::Metadata,
     observed: &platform_custody::capability::fs::Metadata,
@@ -306,6 +298,8 @@ pub(crate) fn require_same_entry(
 ) -> Result<(), SourceResolveError> {
     #[cfg(not(windows))]
     let same_identity = initial.dev() == observed.dev() && initial.ino() == observed.ino();
+    // On Windows, `volume_serial_number` and `file_index` come from `_WindowsByHandle`;
+    // metadata from directory enumeration leaves them `None`, so matching `Some` fails closed.
     #[cfg(windows)]
     let same_identity = {
         matches!(

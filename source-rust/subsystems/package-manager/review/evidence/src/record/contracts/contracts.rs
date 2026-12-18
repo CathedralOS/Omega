@@ -1,4 +1,10 @@
-// Stable callable-contract, expression, proposition, and declaration vocabulary.
+// Stable contract, expression, proposition, and public constant vocabulary for
+// package review records. We keep every semantic term in its own nominal and
+// canonical-type representation here so downstream policy diffing and
+// validation never reach back into compiler ASTs or replay receipts.
+//
+// Public constants live alongside contracts because a target-dependent const
+// initializer is itself a contract expression (`PackageReviewContractExpression`).
 
 mod callable_contracts;
 mod expressions;
@@ -35,12 +41,6 @@ pub(crate) use propositions::{
     PackageReviewPropositionShape, PackageReviewPublicPropositionBody,
 };
 
-// Stable public constant declaration shapes (`PackageReviewConstShape`).
-//
-// `PackageReviewConstMeaning` distinguishes a completed evaluated value from an
-// admitted target-dependent contract expression so a folded scalar never
-// replaces its target dependency.
-
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewConstShape {
     pub identity: PackageReviewNominalIdentity,
@@ -48,9 +48,12 @@ pub struct PackageReviewConstShape {
     pub meaning: PackageReviewConstMeaning,
 }
 
+// Keep folded scalars distinct from target-dependent initializers so evaluating
+// on one host never erases the fact that another target could produce a
+// different value.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackageReviewConstMeaning {
-    Evaluated(String),
+    Evaluated(String), // Canonical encoding of the evaluated constant value.
     TargetDependent(self::expressions::PackageReviewContractExpression),
 }
 

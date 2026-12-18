@@ -1,5 +1,16 @@
-// Structural custody checks for `PackagePolicyCallingPlan` (inert record
-// consistency, not compiler certification).
+// Structural custody checks for `PackagePolicyCallingPlan`.
+//
+// `validate_structure` checks ABI identity, target profile (`target`), lifetime
+// telescope bounds, semantic/native/physical parameter correspondence, shape
+// graph and opaque-use validity (`shapes`), unique native parameter names, and
+// callback binder/demand/materialization/layout geometry. `validate_for_service`
+// adds service-method checks verifying static operand kinds and
+// `result-dispatch(...)` agreement with `method.result_type_identity`.
+// Duplicate native names use a monotonic fast path, linear scan up to 16
+// parameters, and an FNV-1a open-addressed `FlatUniqueStrSet` above 16.
+
+// Scope boundary: validates inert record consistency only, not compiler
+// certification or runtime admission.
 
 mod shapes;
 mod target;
@@ -280,9 +291,10 @@ impl PackagePolicyCallingPlan {
     }
 }
 
+// Open-addressed FNV-1a string set at <=50% load used only when >16 native parameter names are not strictly ascending.
 struct FlatUniqueStrSet<'a> {
     entries: Vec<&'a str>,
-    buckets: Vec<usize>,
+    buckets: Vec<usize>, // Entry indices, or `Self::EMPTY`.
 }
 
 impl<'a> FlatUniqueStrSet<'a> {
@@ -451,6 +463,7 @@ fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static str> {
             );
         }
     }
+    // Scan linearly up to 8 materializations; above that, binary-search directly if already sorted by destination or build a sorted indirect index.
     enum MaterializationIndex<'a> {
         Linear,
         SortedDirect,
@@ -670,6 +683,7 @@ fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static str> {
             }
         }
     }
+    // Only sort `all_ranges` to check for overlaps when callback intervals did not arrive monotonically per native ordinal.
     if !all_ranges_in_order && all_ranges.len() > 1 {
         all_ranges.sort_unstable();
         if all_ranges

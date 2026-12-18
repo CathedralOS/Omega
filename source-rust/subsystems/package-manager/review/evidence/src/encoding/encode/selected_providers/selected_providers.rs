@@ -1,4 +1,13 @@
-// Full inert selected-provider policy encoding sharing one bounded writer.
+// Canonical encoding for `PackagePolicySelectedProviders` plans, families,
+// service-method authority, and service signatures.
+//
+// `policy` serializes the inert provider plans and declaration-family selection
+// records under the enclosing bounded `Encoder`, delegating concrete binding
+// mechanisms (syscalls, intrinsics, adapters, imports, function fields) to
+// `bindings` and full service-method rows to `service`. `signature` sums the
+// schema, application, and requirement lifetime parameter counts (checked for
+// overflow) so formal parameters and return types validate schema-scoped
+// lifetime binders against the combined telescope.
 
 use super::encoder::{Encoder, encode_canonical_component};
 use super::values::external_policy::encode_producer;

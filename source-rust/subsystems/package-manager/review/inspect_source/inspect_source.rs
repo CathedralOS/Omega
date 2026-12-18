@@ -1,4 +1,13 @@
-// Read-only package-source locator parsing, acquisition, and summary reporting.
+// Read-only single-source package inspection (`request` parsing, resolution, and `report` rendering).
+//
+// We resolve one local path or Git `PackageSourceRequest` through the caller's
+// `SourceResolver` and project the result into `PackageSourceInspection`. Both
+// before and after resolution, `inspect_package_source` calls
+// `storage.verify_path_identity()` so a storage-root swap or path tampering
+// around the operation fails closed.
+//
+// Scope boundary: this module inspects one source tree in isolation. It never
+// writes lockfiles, evaluates `build.omg`, or modifies project state.
 
 mod report;
 mod request;

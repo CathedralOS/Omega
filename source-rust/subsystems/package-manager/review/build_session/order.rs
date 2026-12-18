@@ -1,4 +1,4 @@
-// Dependency-first scheduling of the packages a review session builds.
+// Computes a deterministic post-order (dependency-first) schedule of packages in a resolved closure for a review session.
 
 use crate::declarations::PackageKey;
 use crate::resolution::graph::{ResolvedPackageClosure, ResolvedPackageSourceClosure};
@@ -30,6 +30,8 @@ pub(crate) fn dependency_first_package_order(
                 }
             }
             _ => {
+                // Reuse one contiguous `scratch` stack across DFS frames so each node
+                // only sorts its unvisited outgoing edges when they are not already ordered.
                 let frame_start = scratch.len();
                 for dependency in dependencies {
                     let target = dependency.target();

@@ -1,3 +1,4 @@
+// Discovers enclosing Build entries and streams local workspace catalog members as independent check subjects.
 //! Select local workspace check subjects from the executing catalog's final declaration.
 use super::{OpenPurpose, OpenedRoot, ProjectInput, ProjectProducts, open_products_with};
 use crate::resolution::source::{AcquiredBuildSource, LocalWorkspaceMembers};
@@ -23,6 +24,8 @@ pub fn discover_check_root(directory: &Path) -> Result<PathBuf, String> {
             Ok(_) => {}
         }
         if let Some(nearer) = selected {
+            // Refuse ambiguous nested `build.omg` entries rather than running ancestor
+            // Builds to guess whether the outer directory is a workspace catalog.
             return Err(format!(
                 "multiple enclosing Build entries: {} and {}; name the workspace catalog to check every member, or name the member to check it alone",
                 nearer.display(),
@@ -36,7 +39,7 @@ pub fn discover_check_root(directory: &Path) -> Result<PathBuf, String> {
 
 /// One validation subject and the outcome of opening its Product for the requested targets.
 pub struct CheckSubject {
-    pub entry: PathBuf,
+    pub entry: PathBuf, // Concrete `build.omg` or entry path for this subject.
     pub products: Result<ProjectProducts, Vec<Diagnostic>>,
 }
 

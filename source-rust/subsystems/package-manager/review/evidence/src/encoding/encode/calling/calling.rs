@@ -1,4 +1,18 @@
-// Complete calling-policy framing and receipt-free semantic children.
+// Canonical encoding for `PackagePolicyCallingPlan` records and their
+// receipt-free semantic children.
+//
+// We serialize each calling plan's declaration ABI identity, boundary and
+// requirement arguments, shape graph, semantic-to-native parameter mapping,
+// callback tables (delegated to `callbacks`), opaque representation uses, and
+// physical calling details through a single `Encoder`. Semantic parameter and
+// result types use `type_identity_in_scope` with `application.lifetime_scope()`
+// so schema-scoped lifetime binders are validated against the exact enclosing
+// declaration telescope.
+
+// Scope boundary: this module only encodes already-planned calling records.
+// The shared opaque-representation field sequence lives in
+// `representation::encode_opaque_representation_fields!` so representation
+// policies and calling opaque uses cannot drift in field order or tags.
 
 mod callbacks;
 

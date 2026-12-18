@@ -1,13 +1,5 @@
-// Operator-owned primary Git executable selection frozen before inspecting
-// package-controlled input.
-//
-// `PrimaryGitSelection::capture` freezes one canonical Git executable path: an
-// explicit operator path takes precedence without falling back to `PATH`, while
-// automatic selection snapshots `PATH` once, considers only absolute entries,
-// skips any candidate or canonical target inside `package_controlled_roots`,
-// and verifies launchability (`git` on Unix, direct `git.exe` on Windows).
-// `capture_optional` allows local-only storage sessions to initialize when Git
-// is absent on the host.
+// Operator-owned primary Git executable selection frozen outside
+// package-controlled roots before inspecting package input.
 
 use super::validation::verify_git_executable_launchability;
 use crate::source_acquisition::SourceResolveError;
@@ -16,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrimaryGitSelection {
-    pub(crate) path: PathBuf,
+    pub(crate) path: PathBuf, // Canonical absolute path to the frozen host `git` executable.
 }
 
 impl PrimaryGitSelection {
@@ -111,6 +103,9 @@ fn capture_primary_git_optional(
     Ok(None)
 }
 
+// An explicit operator path never falls back to `PATH`, and both the authored
+// path and its canonical target must sit outside `roots` so a symlink outside
+// a package tree cannot redirect execution into it.
 fn freeze_explicit_primary_git(
     path: &Path,
     roots: &ExcludedRoots,
@@ -200,7 +195,7 @@ impl ExcludedRoots {
 #[derive(Debug)]
 struct ExcludedRoot {
     path: PathBuf,
-    canonical: Option<PathBuf>,
+    canonical: Option<PathBuf>, // `None` when `path` does not exist yet or already equals its canonical form.
 }
 
 #[cfg(all(test, unix))]

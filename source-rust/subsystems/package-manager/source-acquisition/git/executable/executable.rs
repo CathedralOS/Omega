@@ -1,5 +1,24 @@
-// Primary Git executable selection, launchability validation, and per-resolution
-// execution budgets.
+// Primary Git executable selection, launchability validation, and
+// whole-resolution execution budgets.
+//
+// Before any package-controlled input is inspected, `selection` freezes one
+// canonical host `git` executable outside all package-controlled roots and
+// `validation` checks that it is directly launchable. `GitExecutor` binds that
+// frozen selection to a `ResolverExecutionBackend` and enforces three
+// whole-resolution ceilings across every child command: a fixed launch count
+// (`maximum_launches`), a wall-clock deadline (`timeout`), and a cumulative
+// captured-output byte budget (`captured_output_budget`). Each child launch
+// claims one slot via `begin_launch` and receives a `GitCommandDeadline` that
+// records whether `GIT_COMMAND_TIMEOUT` or the remaining whole-resolution
+// budget capped the child so timeouts project to the right error variant.
+
+// Scope boundary:
+//
+// We verify that the chosen binary is launchable and lives outside
+// package-controlled roots, but we do not treat Unix ownership, writable mode
+// bits, or set-id bits on a host-selected `git` binary as source admission
+// proofs. Host binary integrity belongs to operator trust; command policy and
+// sealed environments belong to `git_command`.
 
 pub mod selection;
 pub(crate) mod validation;
@@ -17,26 +36,13 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-// Shared captured-output byte accounting (`GitCapturedOutputBudget`) across all
-// child commands within one Git resolution.
-
-// Frozen Git execution backend and concrete launch, wall-clock, and captured-
-// output budgets for a single Git resolution.
-//
-// `GitExecutor` wraps a `ResolverExecutionBackend` bound to the frozen
-// `PrimaryGitSelection` outside all package-controlled roots. Each child launch
-// claims one slot from `maximum_launches` (`begin_launch`) and receives a
-// `GitCommandDeadline` that records whether `GIT_COMMAND_TIMEOUT` or the
-// remaining whole-resolution wall-clock budget capped the child's timeout so
-// timeouts are projected accurately.
-
 #[cfg(all(test, unix))]
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct GitCommandDeadline {
-    timeout: Duration,
-    resolution_timeout: Option<Duration>,
+    timeout: Duration, // Effective timeout for this single child launch.
+    resolution_timeout: Option<Duration>, // `Some` when the whole-resolution deadline capped `timeout`.
 }
 
 impl GitCommandDeadline {
@@ -67,11 +73,11 @@ impl GitCommandDeadline {
 pub(crate) struct GitExecutor {
     pub(crate) execution_transport: GitExecutionTransport,
     pub(crate) started: Instant,
-    pub(crate) timeout: Duration,
+    pub(crate) timeout: Duration, // Whole-resolution wall-clock ceiling across all child launches.
     pub(crate) launches: Cell<usize>,
-    pub(crate) captured_output_budget: GitCapturedOutputBudget,
+    pub(crate) captured_output_budget: GitCapturedOutputBudget, // Shared byte ceiling across all captured streams.
     pub(crate) maximum_launches: usize,
-    pub(crate) execution_backend: ResolverExecutionBackend,
+    pub(crate) execution_backend: ResolverExecutionBackend, // Frozen host `git` executable boundary.
 }
 
 impl GitExecutor {

@@ -48,12 +48,12 @@ pub struct PackagePolicyTraitRequirement {
     pub contracts: Vec<PackageReviewCallableContract>,
     /// None is open; Some(empty) is an explicit empty ceiling.
     pub published_crash: Option<Vec<PackagePolicyCrashRoute>>,
-    pub service_reach: Option<Vec<PackageReviewServiceIdentity>>,
+    pub service_reach: Option<Vec<PackageReviewServiceIdentity>>, // `None` is open; `Some([])` is an explicit empty ceiling.
     pub service_reach_is_installation_bound: bool,
     pub synchronous_invocations: Vec<PackageReviewSynchronousInvocation>,
     pub suspends: bool,
     pub blocks: bool,
-    pub admitted_same_stack_bytes: u64,
+    pub admitted_same_stack_bytes: u64, // `0` when no `stack N bytes` clause was written.
     pub termination: PackagePolicyTermination,
     pub returned_borrow_origins: Vec<crate::record::PackageReviewReturnedBorrowOrigin>,
     pub parameter_qualification_preconditions: Vec<PackageReviewParameterQualification>,
@@ -136,6 +136,6 @@ pub struct PackagePolicyDataShape {
     pub properties: PackageReviewDataProperties,
     pub zero_gated: bool,
     pub invariants: Vec<PackageReviewContractFact>,
-    pub retired_identities: Vec<u64>,
+    pub retired_identities: Vec<u64>, // Historical field/case IDs permanently retired from reuse.
     pub members: Vec<PackageReviewDataMember>,
 }

@@ -1,3 +1,7 @@
+// Private request-file allocation, capability identity verification, and
+// fail-closed cleanup for `git cat-file` batch operations inside the retained
+// cache parent.
+
 use crate::source_acquisition::custody::platform::{
     same_capability_file_identity, verify_capability_cache_node_owner_and_mode,
     verify_macos_open_cache_extended_acl_custody,
@@ -15,9 +19,6 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-// Private request-file allocation, capability identity verification, and
-// fail-closed cleanup (`PendingGitBatchRequest`) for `git cat-file` batch
-// operations inside the retained cache parent.
 
 #[cfg(unix)]
 use crate::source_acquisition::custody::publication::synchronize_directory;
@@ -26,9 +27,9 @@ pub(crate) struct PendingGitBatchRequest {
     pub(crate) parent: CapabilityDirectory,
     pub(crate) name: OsString,
     pub(crate) display_path: PathBuf,
-    pub(crate) file: Option<File>,
-    pub(crate) identity: Option<CapabilityMetadata>,
-    pub(crate) removed: bool,
+    pub(crate) file: Option<File>, // `Some` while live; taken and dropped before unlinking so Windows allows removal.
+    pub(crate) identity: Option<CapabilityMetadata>, // Device/inode snapshot pinned at creation.
+    pub(crate) removed: bool,      // Suppresses the `Drop` fallback once `remove()` succeeds.
 }
 
 impl PendingGitBatchRequest {
@@ -64,6 +65,8 @@ impl PendingGitBatchRequest {
                 identity: None,
                 removed: false,
             };
+            // Re-apply mode `0600` after open so inherited umask or default
+            // directory permissions cannot leave the request file readable.
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -182,6 +185,8 @@ fn verify_git_batch_request_identity(
     Ok(())
 }
 
+// Re-verify file identity before unlinking on drop so we never delete an
+// unrelated file if the directory entry was displaced.
 impl Drop for PendingGitBatchRequest {
     fn drop(&mut self) {
         if self.removed {

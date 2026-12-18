@@ -1,8 +1,21 @@
-// Receipt-free components of the published boundary calling contract.
+// Receipt-free components of a published boundary calling contract: callback
+// bindings and layouts, selected opaque uses, and physical ABI placement and
+// interrupted-state plans.
 //
-// The physical component is not a complete boundary policy on its own: exact
-// requirement, target, native telescope, and named callback associations belong
-// beside it.
+// `PackagePolicyCallbacks` tracks callback binders, demands, materializations,
+// and composed field layouts relative to the containing policy's authored
+// native telescope. `PackagePolicyCallingOpaqueUse` records only the selected
+// opaque meanings actually used by one calling signature, indexing into the
+// containing policy's shape graph. `PackagePolicyPhysicalCallingContract` and
+// `PackagePolicyStatePlan` record native ABI placements, register clobbers,
+// entry control, and canonical `PackagePolicyMachineStateSet` state classes.
+// `application` defines the enclosing `PackagePolicyCallingPlan` and parameter
+// catalogs re-exported here.
+
+// Scope boundary: `PackagePolicyPhysicalCallingContract` is not a complete
+// boundary policy on its own and carries no callback IDs, selected entries, or
+// evidence receipts; exact requirement, target, native telescope, and named
+// callback associations live beside it in `PackagePolicyCallingPlan`.
 
 mod application;
 
@@ -35,7 +48,7 @@ pub struct PackagePolicyCallbacks {
     pub binders: Vec<PackagePolicyCallbackBinder>,
     pub demands: Vec<PackagePolicyCallbackDemand>,
     pub materializations: Vec<PackagePolicyCallbackMaterialization>,
-    pub(crate) layouts: Vec<PackagePolicyCallbackLayout>,
+    pub(crate) layouts: Vec<PackagePolicyCallbackLayout>, // Indexed by `PackagePolicyCallbackDestination::Field::layout_index`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -148,9 +161,9 @@ pub struct PackagePolicyCallingOpaqueUse {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackagePolicyPhysicalCallingContract {
     pub policy: PackageReviewBoundaryCallingPolicy,
-    pub parameters: Vec<PackageReviewBoundaryValuePlacement>,
+    pub parameters: Vec<PackageReviewBoundaryValuePlacement>, // In native ABI order, including private whole-parameter callbacks.
     pub result: Option<PackageReviewBoundaryValuePlacement>,
-    pub ordinary_clobbers: Vec<PackageReviewMachineRegister>,
+    pub ordinary_clobbers: Vec<PackageReviewMachineRegister>, // Deduplicated canonical register order.
     pub stack_alignment: u16,
     pub shadow_bytes: u16,
     pub entry_control: PackagePolicyEntryControl,
@@ -239,6 +252,7 @@ impl PackagePolicyMachineState {
 pub struct PackagePolicyMachineStateSet(Vec<PackagePolicyMachineState>);
 
 impl PackagePolicyMachineStateSet {
+    // Accumulate a 9-bit mask and walk `ALL` so the resulting vector is strictly sorted and deduplicated without sorting.
     pub fn new(states: impl IntoIterator<Item = PackagePolicyMachineState>) -> Self {
         let mut mask = 0u16;
         for state in states {

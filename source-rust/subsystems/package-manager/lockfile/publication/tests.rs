@@ -1,4 +1,5 @@
-// Once an install has been accepted, recovery needs only its journal and the accepted files.
+// We test journaled publication crash recovery, concurrent-edit preservation,
+// and rejection of legacy journals without review identity.
 use super::transaction::PublicationStep;
 use super::{
     JOURNAL_FILE, PROPOSAL_FILE, PackageFileTransaction, PackagePublicationError,

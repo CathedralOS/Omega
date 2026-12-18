@@ -1,4 +1,4 @@
-// Canonical encoding for domain establishment routes.
+// Encodes domain establishment routes for `declarations`.
 
 use super::super::PackageReviewEncodingError;
 use super::super::encoder::Encoder;

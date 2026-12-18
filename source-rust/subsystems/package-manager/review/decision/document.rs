@@ -1,15 +1,5 @@
-/*
-    We render a restartable, byte-bounded package review document
-    (`render_package_policy_review`) with `pending` beside every required policy
-    change, and recover user decisions (`recover_package_policy_review`) against
-    freshly obtained comparison findings.
-
-    Recovery regenerates the canonical template from `PackagePolicyChangeSet` and
-    verifies that only the `pending` decision tokens were edited to `accept` or
-    `reject`, preventing accidental resume against edited or stale displayed
-    findings. Package-origin strings are always quoted data, and policy rows are
-    line-prefixed so no policy text can become a decision directive.
-*/
+// Renders restartable, byte-bounded package review documents and recovers edited
+// decisions by streaming the canonical template against user text.
 
 use super::{
     PackagePolicyDecision, PackagePolicyDecisionError, PackagePolicyDecisionSubject,
@@ -76,6 +66,9 @@ pub(crate) fn recover_package_policy_review(
     if text.len() > maximum_bytes {
         return Err(Error::ByteLimit);
     }
+    // We require canonical LF line endings and a terminating newline so CRLF
+    // rewrites or truncated files fail as changed findings rather than matching
+    // partial lines.
     if !text.ends_with('\n') || text.as_bytes().contains(&b'\r') {
         return Err(Error::ChangedFindings);
     }
@@ -91,7 +84,7 @@ trait ReviewSink: Write {
 struct Output {
     text: String,
     maximum_bytes: usize,
-    error: Option<PackagePolicyReviewError>,
+    error: Option<PackagePolicyReviewError>, // Carries the concrete cause past `fmt::Write`'s unit `fmt::Error`.
 }
 
 impl Output {
@@ -143,13 +136,13 @@ impl Write for Output {
 /// Streams rendered review lines directly against the user-edited document
 /// without allocating the canonical template string or a separate subject list.
 struct RecoveryVerifier<'a> {
-    remaining: &'a str,
-    current_line: String,
-    generated_bytes: usize,
+    remaining: &'a str, // Unconsumed LF-delimited suffix of the user-edited document.
+    current_line: String, // Buffers partial `write_str` fragments until the next `\n`.
+    generated_bytes: usize, // Counts canonical template bytes (with `pending`), not edited text length.
     maximum_bytes: usize,
     decisions: Vec<PackagePolicyDecision>,
-    unresolved: Option<PackagePolicyDecisionSubject>,
-    error: Option<PackagePolicyReviewError>,
+    unresolved: Option<PackagePolicyDecisionSubject>, // First `pending` subject; kept so structural mismatches still take priority.
+    error: Option<PackagePolicyReviewError>, // Carries the concrete cause past `fmt::Write`'s unit `fmt::Error`.
 }
 
 impl<'a> RecoveryVerifier<'a> {
@@ -185,6 +178,9 @@ impl<'a> RecoveryVerifier<'a> {
 
     fn verify_expected_line(&mut self, expected: &str) -> fmt::Result {
         let actual_line = self.next_actual_line()?;
+        // A mismatched `comparison ` line means the user is resuming a review
+        // for a different change set, which callers report distinctly from
+        // edited findings within the same comparison.
         if expected.starts_with("comparison ") && actual_line != expected {
             self.error = Some(PackagePolicyReviewError::Decisions(
                 PackagePolicyDecisionError::WrongComparison,
@@ -278,6 +274,8 @@ impl ReviewSink for RecoveryVerifier<'_> {
                 "decision row ".len() + 64 + " pending\n".len(),
             ),
         };
+        // Charge the canonical `pending` template length rather than the user's
+        // edited line so recovery enforces the exact same byte ceiling as rendering.
         self.charge_generated(template_len)?;
         let actual_line = self.next_actual_line()?;
         let Some(after_kind) = actual_line.strip_prefix(kind_prefix) else {

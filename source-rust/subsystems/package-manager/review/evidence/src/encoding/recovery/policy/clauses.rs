@@ -1,4 +1,8 @@
-//! Contract, expression, declaration, signature, and behavior decoders.
+// Clause-level policy decoders for bounded canonical recovery.
+//
+// We group the six clause recovery submodules (`behavior`, `contracts`, `declarations`,
+// `expressions`, `signatures`, and `structural_expressions`) that decode shared semantic
+// terms embedded inside callable, public-API, and baseline policy components.
 
 use super::*;
 

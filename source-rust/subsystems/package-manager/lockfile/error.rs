@@ -1,4 +1,5 @@
-// Closed failure vocabulary for package lock encoding, recovery, and cross-target structural validation.
+// We define the closed failure vocabulary for package lock encoding, recovery,
+// and cross-target structural validation.
 
 use super::HistoricalPackagePolicyError;
 use crate::resolution::graph::CanonicalSourceClosureSubjectError;

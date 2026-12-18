@@ -1,9 +1,30 @@
-//! Capture a local package in memory with [`capture_local_source_input`] or publish a read-only
-//! snapshot with [`resolve_local_source_snapshot_in_lane`]. Snapshots bind the canonical live
-//! root and content digest so identical checkouts can diverge independently. Recovery verifies
-//! the original bytes when a live checkout changes or disappears.
-//!
-//! Staging retains the original source identity and materializes an edited candidate separately.
+// We acquire local package sources either as invocation-owned in-memory trees
+// (`capture_local_source_input`, `capture_selected_local_source_input`) or as
+// published read-only snapshots inside a retained storage lane
+// (`resolve_local_source_snapshot_in_lane`). Every entry point clamps caller
+// limits through `compiler_bounded()` before touching the filesystem.
+//
+// In-memory capture preserves the caller's authorized selection via
+// `selection_identity` so downstream workspace-member projections can only read
+// paths that were actually captured. Published snapshots bind both the
+// canonical live root and the content digest so byte-identical checkouts at
+// different origins diverge independently; `verify_package_source_snapshot` and
+// `capture_verified_package_source_snapshot` re-open the published root with
+// `nofollow`, check custody permissions, and rehash under `ExactMaterialized`.
+//
+// Scope boundary: in-memory capture never writes to disk, lane publication
+// owns immutable on-disk custody (verifying lane identity before and after
+// publication), recovery reads historical snapshots without consulting the live
+// directory, and `staging` materializes edited candidates separately without
+// mutating the original source identity.
+//
+// Module layout:
+// - `frozen_package`: project workspace members from a captured in-memory tree.
+// - `observation`, `resolution_observations`: value types and provenance hashes.
+// - `recovery`: direct-addressed historical snapshot recovery and timings.
+// - `snapshot`: snapshot addressing, atomic publication, and materialization.
+// - `staging`: isolated candidate materialization for edits.
+// - `tests`: capture, limit, path-policy, observation, snapshot, and staging tests.
 
 pub mod operations {
     pub use super::{
@@ -131,6 +152,8 @@ pub(crate) fn entire_tree_selection_identity() -> [u8; 32] {
     *IDENTITY.get_or_init(|| selection_identity(&SourceCaptureRequest::entire_tree()))
 }
 
+// Binds the exact ordered selection entries and required/optional obligations
+// so frozen workspace-member projections can verify they stay within what was captured.
 pub(crate) fn selection_identity(selected: &SourceCaptureRequest) -> [u8; 32] {
     let mut digest = crate::source_acquisition::digest_encoder::DomainDigestEncoder::new(
         b"omega-source-selection-v1\0",
@@ -236,6 +259,8 @@ pub fn resolve_local_source_snapshot_in_lane(
         .and_then(|captured| {
             publish_local_snapshot_in_lane(requested_root, captured, lane, limits)
         });
+    // Re-check lane identity after publication so a directory swap during
+    // capture fails closed even when `result` is `Ok`.
     match lane.verify_path_identity() {
         Ok(()) => result,
         Err(error) => Err(error),

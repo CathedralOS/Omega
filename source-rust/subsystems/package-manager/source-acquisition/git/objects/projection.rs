@@ -1,11 +1,5 @@
 // Exact declaration selection and independently authenticated workspace-member
-// subtree projection (`GitTreeProjectionPlan`, `AuthenticatedGitTreeProjection`).
-//
-// `project_member` validates each selected entry's original repository path
-// before stripping the member directory prefix so a forbidden component (such
-// as `.gitmodules`) in the prefix itself is still rejected, then re-roots the
-// member entries and independently authenticates the projected subtree against
-// the member's declared tree object ID.
+// subtree projection over an `AuthenticatedGitTreeGraph`.
 
 use crate::source_acquisition::error::{
     SourceResolveError, git_tree_invalid, too_many_bytes, too_many_files,
@@ -22,8 +16,8 @@ use super::{GitTreeEntry, GitTreeEntryKind};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct FlatBytePaths {
-    bytes: Vec<u8>,
-    ends: Vec<u32>,
+    bytes: Vec<u8>, // Packed declaration paths stored contiguously to avoid per-path `Vec` allocations.
+    ends: Vec<u32>, // Exclusive end offsets into `bytes`, one per path.
 }
 
 impl FlatBytePaths {
@@ -270,6 +264,9 @@ pub(super) fn select_regular_files<P: AsRef<[u8]>>(
     limits: LocalSourceLimits,
 ) -> Result<Vec<GitTreeEntry>, SourceResolveError> {
     validate_declaration_paths(exact_paths)?;
+    // Even when `exact_paths` exceeds `max_entries`, validate each path first
+    // so missing, non-file, or submodule paths report their specific error
+    // instead of a generic file-count limit.
     if exact_paths.len() > limits.max_entries {
         for raw_path in exact_paths {
             let path = raw_path.as_ref();
@@ -342,6 +339,8 @@ fn find_opened_entry(opened: &[GitTreeEntry], path: &[u8]) -> Option<usize> {
         .map(|offset| offset + 1)
 }
 
+// Fast-path strictly increasing inputs with a single `previous` comparison and
+// only allocate `UniqueByteSliceSet` if an out-of-order path appears.
 fn validate_declaration_path_slices<'a>(
     count: usize,
     path_at: impl Fn(usize) -> &'a [u8],
@@ -505,6 +504,9 @@ fn project_member<'graph>(
         } else {
             break;
         };
+        // Validate the original repository path before stripping `source_prefix`
+        // so a forbidden component (such as `.gitmodules`) in the prefix itself
+        // is still rejected.
         entry.validate_source_entry()?;
         let projected_depth = projected_path.iter().filter(|&&byte| byte == b'/').count();
         if projected_depth > limits.max_depth {

@@ -1,12 +1,4 @@
-// Validates the boundary shape DAG and opaque-representation occurrences for
-// `PackagePolicyCallingPlan`.
-//
-// The normalized boundary vocabulary caps shapes, fields, and opaque uses at
-// 256 slots so cycle checking uses fixed stack scratch (`[u8; 256]`) and
-// cross-owner occurrence scans stay allocation-free. Opaque selections belong
-// to the nongeneric authoritative build rather than to the boundary
-// requirement's lifetime telescope, so their lifetime argument vectors must be
-// empty.
+// Validates the boundary shape DAG and opaque-representation occurrences for `PackagePolicyCallingPlan`.
 
 use super::{PackagePolicyCallingPlan, PackagePolicyNativeParameterOrigin};
 use crate::record::validation::ordered;
@@ -18,6 +10,7 @@ use crate::record::{
 
 pub(super) fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static str> {
     let graph = &policy.shape_graph;
+    // Capping shapes and fields at 256 lets 3-color DFS and interval overlap checks use fixed stack arrays without heap allocation.
     if graph.shapes.len() > 256 || graph.fields.len() > 256 {
         return Err("calling shape graph exceeds the supported normalized capacity");
     }
@@ -123,6 +116,7 @@ pub(super) fn validate_opaque(policy: &PackagePolicyCallingPlan) -> Result<(), &
         return Err("calling opaque catalog exceeds normalized shape capacity");
     }
     ordered(&policy.opaque_uses)?;
+    // Above 8 occurrences across multiple opaque uses, check if keys are strictly ascending; if not, sort once to locate the earliest cross-owner collision.
     let first_shared_owner = if occurrence_count > 8 && policy.opaque_uses.len() > 1 {
         let mut strictly_ascending = true;
         let mut previous_key: Option<(&Role, &[Path])> = None;
@@ -171,6 +165,7 @@ pub(super) fn validate_opaque(policy: &PackagePolicyCallingPlan) -> Result<(), &
         None
     };
     for (index, use_) in policy.opaque_uses.iter().enumerate() {
+        // Opaque selections belong to the nongeneric authoritative build, not the boundary requirement's lifetime telescope.
         if !use_.application.lifetime_arguments.is_empty()
             || !use_.application.trait_lifetime_arguments.is_empty()
         {

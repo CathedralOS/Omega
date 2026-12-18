@@ -1,4 +1,13 @@
-// Canonical semantic-value encoders grouped by the value families they encode.
+// Canonical semantic-value encoders grouped by the value families they emit.
+//
+// We dispatch specialized value families (conformance, contracts, declarations, effects,
+// expressions, external policies, identities, and providers) to our submodules and directly
+// encode crash-route structural expressions, primitive types, and bounded physical calling
+// components here. Every encoder writes through `Encoder` so binary tags and named text
+// fields stay in lockstep under one wire layout.
+
+// We only encode inert semantic values and bounded physical calling components — never
+// complete boundary-policy records, admission decisions, or live compiler state.
 
 pub(super) mod conformance_policy;
 pub(super) mod contracts;
@@ -89,9 +98,8 @@ pub(in crate::encoding::encode::values) fn encode_runtime_index(
     Ok(())
 }
 
-// Structural Boolean expression encoding with shared binary tags and named text fields.
-// `ieee_float_comparison_row` maps each IEEE float comparison kind to its persisted tag and authored spelling so structural and scalar comparison arms read one roster.
-
+// Structural Boolean and scalar expressions mutually recurse, so both entry points
+// enter `encoder.nested` to stay inside the shared nesting budget.
 pub(crate) fn encode_boolean_expression(
     encoder: &mut Encoder,
     expression: &PackageReviewBooleanExpression,
@@ -198,6 +206,7 @@ pub(in crate::encoding::encode::values) fn encode_boolean_node(
     Ok(())
 }
 
+// Shared roster so structural and scalar IEEE float comparisons emit identical wire tags and text labels.
 pub(in crate::encoding::encode::values) const fn ieee_float_comparison_row(
     kind: PackageReviewIeeeFloatComparisonKind,
 ) -> (u8, &'static str) {
@@ -210,8 +219,6 @@ pub(in crate::encoding::encode::values) const fn ieee_float_comparison_row(
         PackageReviewIeeeFloatComparisonKind::NotLessOrEqual => (5, "not_less_or_equal"),
     }
 }
-
-// Structural scalar expression encoding preserving exact numeric vocabulary.
 
 pub(crate) fn encode_scalar_expression(
     encoder: &mut Encoder,
@@ -359,9 +366,7 @@ pub(in crate::encoding::encode::values) fn encode_scalar_node(
     Ok(())
 }
 
-// Structural integer types retain their sign and width, not a host-width catalog.
-// Arithmetic and comparison operators remain closed tagged vocabularies.
-
+// Integer carriers retain their exact sign and bit width rather than collapsing to host-width tables.
 pub(crate) fn encode_primitive_type(
     encoder: &mut Encoder,
     primitive_type: PackageReviewPrimitiveType,
@@ -445,8 +450,7 @@ pub(in crate::encoding::encode::values) const fn arithmetic_domain_name(
     }
 }
 
-// Bounded physical-component bytes for boundary calling policies, never a complete boundary-policy record.
-
+// We reject unsorted or duplicate `ordinary_clobbers` before emitting bytes so physical contracts stay canonical.
 pub(crate) fn encode_physical(
     encoder: &mut Encoder,
     physical: &PackagePolicyPhysicalCallingContract,

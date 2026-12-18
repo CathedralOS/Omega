@@ -1,15 +1,5 @@
-/*
-Compiler-owned source, cache, process, and observation ceilings.
-
-Repository discovery retains metadata for unselected workspace members rather
-than their source payloads, so `GIT_TREE_GRAPH_ENTRY_LIMIT` gives the discovery
-graph its own bounded capacity (262,144 entries; Omega's own workspace needs
-163,219 graph entries / 23 MiB of listing to select its 122-file standard
-library) while the 64 MiB Git output and depth ceilings still bound discovery
-and selected source / cache custody keep their smaller independent limits.
-`LocalSourceLimits::compiler_bounded` clamps caller-selected acceptance limits to
-compiler-owned ceilings enforced by the resolver.
-*/
+// Compiler-owned source, cache custody, process, and observation ceilings for
+// the `source-acquisition` subsystem.
 
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
@@ -36,6 +26,12 @@ pub(crate) const GIT_CONFIG_SHA1: &[u8] =
 pub(crate) const GIT_CONFIG_SHA256: &[u8] = b"[core]\n\trepositoryformatversion = 1\n\tfilemode = false\n\tbare = true\n[extensions]\n\tobjectformat = sha256\n";
 pub(crate) const CACHE_CUSTODY_ENTRY_LIMIT: usize = 65_536;
 pub(crate) const SOURCE_ENTRY_ABSOLUTE_LIMIT: usize = 65_536;
+// Repository discovery retains metadata for unselected workspace members rather
+// than their source payloads, so the discovery graph gets its own ceiling:
+// Omega's own workspace needs 163,219 graph entries (23 MiB of listing) to
+// select its 122-file standard library, while the 64 MiB Git output and depth
+// ceilings still bound discovery and selected source/cache custody keep smaller
+// independent limits.
 pub(crate) const GIT_TREE_GRAPH_ENTRY_LIMIT: usize = 262_144;
 pub(crate) const SOURCE_BYTE_ABSOLUTE_LIMIT: u64 = 512 * 1024 * 1024;
 pub(crate) const SOURCE_DEPTH_ABSOLUTE_LIMIT: usize = 256;
@@ -60,8 +56,8 @@ pub(crate) static STAGING_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LocalSourceLimits {
     pub max_entries: usize, // Caps every non-root source identity entry, including directories.
-    pub max_bytes: u64,
-    pub max_depth: usize,
+    pub max_bytes: u64,     // Total regular-file payload bytes across the selected tree.
+    pub max_depth: usize,   // Maximum relative directory nesting depth below the source root.
 }
 
 impl Default for LocalSourceLimits {
@@ -75,6 +71,7 @@ impl Default for LocalSourceLimits {
 }
 
 impl LocalSourceLimits {
+    // Clamps caller-chosen limits to compiler-owned ceilings enforced by the resolver.
     #[doc(hidden)]
     pub fn compiler_bounded(self) -> Self {
         Self {

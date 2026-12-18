@@ -1,23 +1,4 @@
-/*
-Custody-verified persistent store for immutable bundled package review evidence.
-
-Stores compiler-issued `CompilerIssuedPackageReview` + `OccurrenceFacts` records
-for immutable bundled toolchain dependencies (`{system}`, `{allocation}`,
-`{allocation_bump}`, `{arch}`) under
-`<current_user_cache_base()>/CathedralOS/Omega/bundled-review-store/v1/`, plus an
-in-process warm table.
-
-Every entry is keyed by a domain-separated SHA-256 over the exact compiler and
-toolchain library identity, canonical toolchain root, bundled build store key,
-package identity, bundled resolution digest, purpose, target profile, build
-execution profile, canonical `PackageCompilationInputs`, and canonical
-`EvaluatedBuild`. Local, Git, workspace, staged, root, grant-bearing,
-restricted-build, or preparation-bearing packages are never eligible.
-
-On load, file custody, magic, key, payload SHA-256, canonical policy recovery,
-policy row commitment, and occurrence invariants are re-verified; any mismatch or
-tampering fails closed to a cache miss and full live candidate checking.
-*/
+// Custody-verified persistent and in-process store for immutable bundled package review evidence under `bundled-review-store/v1`.
 
 use super::occurrences::{CompletedOccurrence, OccurrenceFacts, PackageReviewOccurrence};
 use super::review_set::CompilerIssuedPackageReview;
@@ -107,7 +88,7 @@ pub(crate) struct BundledReviewRecord {
 }
 
 struct RetainedReviews {
-    entries: Vec<([u8; 32], Arc<BundledReviewRecord>)>,
+    entries: Vec<([u8; 32], Arc<BundledReviewRecord>)>, // Kept strictly sorted by 32-byte review store key.
 }
 
 impl RetainedReviews {
@@ -257,6 +238,9 @@ fn normalize_native_evaluation(eval: &mut Arc<build_model::receipts::NativeBuild
     inner.usage.session_peak_live_payload_bytes = 0;
 }
 
+// Strip session-local peak usage counters and `SourceId`s before hashing so
+// the evaluated-build digest is stable across warm sessions and independent
+// source-catalogue layouts.
 fn normalize_computed_config_for_digest(
     config: &mut project_build::build_evaluation_result::ComputedBuildConfig,
 ) {
@@ -767,6 +751,7 @@ pub(crate) fn decode_verified_entry(
     })
 }
 
+// @Volatile: Must stay in sync with the static native borrow operation authority table in the compiler.
 fn native_operation_authority(name: &str) -> Option<(&'static str, &'static [UnsafeAtom])> {
     use UnsafeAtom::*;
     match name {

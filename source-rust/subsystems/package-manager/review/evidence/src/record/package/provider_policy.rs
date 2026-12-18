@@ -1,5 +1,17 @@
-// Receipt-free selected provider meaning, carrying no acceptance or execution
-// authority.
+// Receipt-free selected provider meaning for package review: service-method
+// operational authority, provider family coordinates, plan realization rows,
+// leaf binding mechanisms, typed service signatures, and shared service-schema
+// validation (`validate_service_methods`).
+//
+// Each selected provider plan pairs a complete service schema (`methods`) with
+// one realization row per requirement (`rows`), preserving evaluated binding
+// producers (`FunctionField`, `Import`, `Syscall`, `CompilerIntrinsic`,
+// `CheckedAdapter`) without retaining evaluator receipts. Submodules own the
+// plan/method data containers (`plans`, `methods`) and canonical structural
+// checks (`validation`, `binding_validation`).
+
+// These records are inert review policy; they carry no package acceptance or
+// execution authority and are validated structurally without compiler replay.
 
 mod binding_validation;
 mod methods;
@@ -36,13 +48,13 @@ pub(crate) fn validate_native_service_method(
     validate_service_methods(from_ref(method), &method.requirement_owner, target).map(|_| ())
 }
 
-// Source-qualified operational authority records for service methods, kept independent of readable schemas.
-
+// Source-qualified operational authority records for service methods, kept
+// separate from the readable schema strings on `PackagePolicyServiceMethod`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackagePolicyServiceAuthority {
-    pub service_reach: Vec<PackageReviewServiceIdentity>,
-    pub synchronous_invocations: Vec<PackageReviewSynchronousInvocation>,
-    pub progress_premises: Vec<PackagePolicyServiceProgressPremise>,
+    pub service_reach: Vec<PackageReviewServiceIdentity>, // Strictly sorted resolved services.
+    pub synchronous_invocations: Vec<PackageReviewSynchronousInvocation>, // Strictly sorted; parameter paths must match `synchronous_invocations`.
+    pub progress_premises: Vec<PackagePolicyServiceProgressPremise>, // Strictly sorted; same count as `termination_premises`.
 }
 
 impl PackagePolicyServiceAuthority {
@@ -438,6 +450,10 @@ impl<'a, K: UniqueKeyHash> FlatUniqueRefSet<'a, K> {
     }
 }
 
+// Validates uniqueness of keys across `items[..=position]` in O(1) while keys
+// remain strictly ascending. Once order breaks, slices of <=16 items scan the
+// prefix linearly; larger slices lazily build `FlatUniqueRefSet` to prevent
+// quadratic validation on unsorted method or calling-ABI lists.
 fn check_unique_key<'a, T, K: UniqueKeyHash>(
     items: &'a [T],
     position: usize,
@@ -477,10 +493,10 @@ fn check_unique_key<'a, T, K: UniqueKeyHash>(
 pub struct PackagePolicyServiceSignature {
     pub schema_arguments: Vec<PackageReviewTypeIdentity>,
     pub schema_lifetime_parameter_count: u32,
-    pub schema_lifetime_arguments: Vec<u32>,
+    pub schema_lifetime_arguments: Vec<u32>, // Must have length `schema_lifetime_parameter_count`; ordinals < `application_scope`.
     pub application_lifetime_parameter_count: u32,
     pub requirement_arguments: Vec<PackageReviewTypeIdentity>,
-    pub requirement_lifetime_arguments: Vec<u32>,
+    pub requirement_lifetime_arguments: Vec<u32>, // Ordinals < `schema_lifetime_parameter_count + application_lifetime_parameter_count`.
     pub requirement_lifetime_parameter_count: u32,
     pub static_parameters: Vec<PackagePolicyTypeParameter>,
     pub parameters: Vec<PackageReviewSignatureParameter>,

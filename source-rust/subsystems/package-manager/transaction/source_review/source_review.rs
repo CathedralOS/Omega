@@ -1,4 +1,18 @@
-// Generate target-neutral `source-diff.txt` diagnostics comparing candidate package sources against recovered baseline sources, kept strictly separate from editable capability review documents.
+// We assemble target-neutral source-code diffs (`build/package-manager/source-diff.txt`)
+// comparing every candidate package in a resolved closure against its recovered baseline
+// source from the accepted lockfile.
+//
+// For each candidate `PackageSourceCustody`, `prepare` locates the matching baseline
+// package in the accepted lock's source closure, recovers its custody via `old_sources::recover`
+// (reusing the candidate directly when resolution and navigation are unchanged), renders
+// the bounded patch with `render_package_source_patch`, and appends both the patch document
+// (capped at `MAXIMUM_OUTPUT_BYTES`) and a concise human summary report.
+
+// `source-diff.txt` carries untrusted package source text and is strictly diagnostic.
+// It is regenerated on every `--resume` and kept separate from the editable capability
+// review documents (`review-<target>.txt`, `review-build.txt`) so editing source-diff
+// output can never accept or reject a policy decision, and missing old sources never
+// block capability comparison against the accepted lock policy.
 
 mod old_sources;
 

@@ -1,6 +1,19 @@
-// Typed recovery of normalized policy without reconstructing compiler authority.
-// `external` owns the component envelope while `reader` accounts for hostile framing and allocations; leaf decoders mirror stable signature, contract, expression, identity, and behavior vocabulary without inspecting compiler representations or reconstructing proofs.
-// `recover_component` and `recover_canonical_component!` keep component framing, structural validation, and canonical round-trip scratch charges on one shared decoder budget, and `tag!` dispatches byte tags with a trailing invalid-tag rejection.
+// Typed recovery of normalized policy components on one shared decoder budget.
+//
+// Each component enters through `recover_canonical_component!`, which routes
+// into `recover_component`: we construct a bounded `Reader`, verify the exact
+// component magic and `PACKAGE_POLICY_BASELINE_VERSION`, decode the payload,
+// reject trailing bytes, run optional structural validation, and then charge
+// `bytes.len()` of canonical round-trip scratch against the same owned-storage
+// budget before re-encoding to confirm exact byte identity. Leaf decoders
+// mirror the closed signature, contract, expression, identity, and behavior
+// vocabulary, and `tag!` dispatches wire byte tags with a uniform `InvalidTag`
+// refusal.
+
+// Scope boundary: this module recovers inert policy records only. It never
+// inspects compiler representations, reconstructs proofs, grants admission, or
+// migrates obsolete schema versions — any version other than
+// `PACKAGE_POLICY_BASELINE_VERSION` is rejected outright.
 
 pub(in crate::encoding::recovery) mod calling;
 pub(in crate::encoding::recovery) mod clauses;

@@ -1,4 +1,5 @@
-// Receipt-free representation policy encoding under one aggregate writer budget.
+// Encodes receipt-free representation policies and shares the opaque-representation
+// field sequence with `calling`.
 
 use super::{
     PackageReviewEncodingError, calling,
@@ -18,6 +19,9 @@ use crate::record::{
     PackageReviewOpaqueRepresentationLifecycleDisposition,
 };
 
+// Shared between representation selections here and calling opaque uses in
+// `calling.rs` so both emit identical field order and tags while reporting
+// distinct error messages for unresolved selection ownership.
 macro_rules! encode_opaque_representation_fields {
     ($encoder:expr, $record:ident, $unresolved_context:expr) => {{
         ($encoder).field("opaque", |encoder| encode_nominal(encoder, &$record.opaque))?;

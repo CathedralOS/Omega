@@ -1,13 +1,13 @@
-// Canonical `omega-source-tree-v4` content identity hasher (`SourceIdentityHasher`)
-// over sorted relative paths, normalized directory modes, file executable bits
-// and bytes, and symlink targets.
+// Canonical `omega-source-tree-v4` content-identity hasher (`SourceIdentityHasher`) over sorted tree entries.
 
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::identity::digest::format_sha256;
 
+// Callers must feed entries in strictly sorted canonical relative-path order; the
+// hasher records the declared `entry_count` up front and does not re-sort.
 pub(crate) struct SourceIdentityHasher {
-    hasher: crate::source_acquisition::digest_encoder::DomainDigestEncoder,
-    byte_count: u64,
+    hasher: crate::source_acquisition::digest_encoder::DomainDigestEncoder, // @Volatile: domain tag `omega-source-tree-v4\0` is part of the canonical source-identity contract.
+    byte_count: u64, // Sum of regular-file payload lengths (directories and symlinks add 0).
 }
 
 impl SourceIdentityHasher {

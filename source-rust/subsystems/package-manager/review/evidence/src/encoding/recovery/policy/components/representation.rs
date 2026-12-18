@@ -1,4 +1,11 @@
-// Bounded, source-independent recovery of complete representation policy.
+// Bounded recovery of opaque representation policy and its selection tuples.
+//
+// `PackagePolicyRepresentation` decodes through `recover_canonical_component!`
+// with structural validation enabled, pulling producer availability rows from
+// `availability` and calling demands from `calling_application`.
+// `opaque_representation_fields` factors out the seven-field opaque selection
+// wire tuple shared by `selection` and calling-use recovery so both paths stay
+// locked to the same field order and tag values.
 
 pub(in crate::encoding::recovery) mod availability;
 

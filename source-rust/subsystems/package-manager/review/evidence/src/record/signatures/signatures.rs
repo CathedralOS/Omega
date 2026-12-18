@@ -1,4 +1,11 @@
-// Stable type, callable, trait, conformance, and external-supply signatures.
+// Stable type, callable, trait, conformance, and external-supply signature vocabulary.
+//
+// We group the inert signature records into five submodules: `signature_vocabulary`
+// owns canonical type identities, formal/callback parameters, and conformance bounds;
+// `traits` owns trait parents, returned-borrow origins, and parameter qualifications;
+// `callables` owns checked-body requirement realizations; `external_supply` owns
+// raw foreign locators and external parameters; and `external_policy` owns full
+// external executable supply rows and their structural validator.
 
 use super::PackageReviewNominalIdentity;
 

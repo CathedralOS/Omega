@@ -1,3 +1,5 @@
+// Process-wide counter and optional stderr trace (`OMEGA_SOURCE_READS`) for physical disk reads during source loading.
+
 use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};

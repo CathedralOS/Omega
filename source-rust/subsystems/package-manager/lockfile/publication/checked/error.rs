@@ -1,4 +1,5 @@
-// Error type (`PublishReviewedPackageChangeError`) for checked publication of reviewed package changes.
+// We define `PublishReviewedPackageChangeError` for failures during checked
+// publication of reviewed package changes.
 
 use std::fmt;
 

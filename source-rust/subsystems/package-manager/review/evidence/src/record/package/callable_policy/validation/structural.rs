@@ -1,4 +1,4 @@
-// Validation that public runtime requirements reference entry parameters and never private locals.
+// Validation that exported structural runtime requirements reference entry parameters and never leak private locals or assignment indices.
 use crate::record::PackageReviewBooleanExpression;
 use crate::record::PackageReviewPrimitiveType;
 use crate::record::PackageReviewRuntimeIndex;
@@ -15,6 +15,8 @@ pub(super) fn validate(
     match value {
         Expression::Constant(_) => Ok(()),
         Expression::Parameter { position } => parameter(*position, parameters),
+        // Exported requirements must be evaluable at the call boundary from entry
+        // parameters alone; a surviving private local indicates a lowering bug.
         Expression::Local { .. } => {
             Err("internal compiler error: exported callable requirement references a private local")
         }
@@ -145,7 +147,8 @@ fn scalar(
     }
 }
 
-// A literal without a landing takes its type from the surrounding expression.
+// Returns `None` for an unlanded integer literal so `integer_binary_types`
+// allows it to adopt the carrier type required by its enclosing binary op.
 fn scalar_carrier(value: &PackageReviewScalarExpression) -> Option<PackageReviewPrimitiveType> {
     use PackageReviewPrimitiveType as Primitive;
     use PackageReviewScalarExpression as Expression;
@@ -181,7 +184,8 @@ fn integer_binary_types(
         left.is_none_or(|actual| actual == left_type)
             && right.is_none_or(|actual| actual == right_type)
     };
-    // An address has its own arithmetic. Offsets and address differences are u64.
+    // Addresses only support exact addition with a `u64` offset (either order)
+    // and exact subtraction of a `u64` offset; subtracting two addresses yields `u64`.
     if result == Primitive::Addr {
         return match kind {
             Binary::ExactAdd => {
@@ -267,6 +271,7 @@ fn structural_path(
     Ok(())
 }
 
+// Enforces the same 128-level structural nesting cap used by policy row limits.
 fn bounded(depth: usize) -> Result<(), &'static str> {
     if depth >= 128 {
         return Err("structural requirement exceeds the policy nesting limit");

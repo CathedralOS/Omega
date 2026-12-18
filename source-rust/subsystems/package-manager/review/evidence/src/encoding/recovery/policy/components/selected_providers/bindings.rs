@@ -1,9 +1,10 @@
-// Bounded recovery for selected-provider bindings.
+// Bounded recovery of selected-provider target bindings and function-field selectors.
 
 use super::{Error, Reader, package};
 use crate::encoding::recovery::policy::external::{locator, producer};
 use crate::record::{PackagePolicyProviderBinding, PackagePolicyProviderEvaluatedSyscall};
 
+// @Volatile: tags 2, 3, and 4 are retired provider binding encodings and must keep rejecting with `InvalidTag`.
 pub(in crate::encoding::recovery) fn binding(
     reader: &mut Reader<'_>,
 ) -> Result<PackagePolicyProviderBinding, Error> {

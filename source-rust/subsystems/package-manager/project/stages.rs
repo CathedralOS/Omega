@@ -1,3 +1,4 @@
+// Executes a captured project's Build stages (including successor entries) and speculatively pre-executes independent local-path Product dependency Builds.
 //! Follow the returned Build entries of one captured project until it declares its final role.
 use super::{BuildLibraryRequest, ExecutedBuild, SourceHost, planning_timings, services};
 use crate::PackageCommandError;
@@ -118,6 +119,7 @@ impl SourceHost<'_, '_> {
                     _
                 ))
             ) {
+                // Product dependencies do not share frontend pools with the parent Build.
                 preparation.frontends = Default::default();
             }
             let stage = project_build::prepare_in_project(
@@ -502,8 +504,8 @@ fn hash_path_bytes(path: &std::path::Path) -> usize {
 
 #[derive(Default)]
 struct SeenPathSet {
-    entries: Vec<std::path::PathBuf>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<std::path::PathBuf>, // Insertion-ordered canonical roots; scanned linearly until > `SEEN_PATH_INLINE_LIMIT`.
+    slots: Option<Box<[u32]>>, // Power-of-two open-addressed index table (sentinel `EMPTY_PATH_SLOT`), allocated on demand.
 }
 
 impl SeenPathSet {

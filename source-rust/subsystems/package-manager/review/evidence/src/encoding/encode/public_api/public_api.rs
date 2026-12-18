@@ -1,4 +1,13 @@
-// Public API declaration encoding sharing the enclosing baseline writer and budgets.
+// Canonical encoding for `PackagePolicyPublicApi` and shared declaration
+// signature helpers.
+//
+// `public_api` emits the nine public-surface tables (`traits`, `conformances`,
+// `domains`, `propositions`, `consts`, `operators`, `data`, `type_aliases`, and
+// `mathematical_definitions`) in fixed order under the enclosing `Encoder`.
+// Individual declaration shapes live in `declarations`, while reusable formal,
+// type-parameter, and machine-contract helpers live in `signatures` and are
+// re-exported here for `callable_policy`, `calling`, `representation`,
+// `terminal_permissions`, and `selected_providers`.
 
 use crate::record::PackagePolicyPublicApi;
 pub(super) mod declarations;

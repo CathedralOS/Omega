@@ -19,6 +19,7 @@ pub(in crate::record) fn roster(
 }
 
 fn contract(value: &PackageReviewCallableContract, scope: &Scope<'_>, nesting: usize) -> Result {
+    // Named evidence bindings on `requires` were retired; only `ensures` may bind a name.
     if value.kind == PackageReviewContractKind::Requires && value.binding.is_some() {
         return Err("named proposition evidence is retired");
     }
@@ -31,6 +32,8 @@ fn contract(value: &PackageReviewCallableContract, scope: &Scope<'_>, nesting: u
         }
         owned_pair(&case.result_data, &case.result_case)?;
     }
+    // `Expression::Result` is only in scope for `ensures` clauses; mask it out
+    // for `requires` even when the callable itself has a return type.
     let clause = Scope {
         result: scope.result && value.kind == PackageReviewContractKind::Ensures,
         ..*scope

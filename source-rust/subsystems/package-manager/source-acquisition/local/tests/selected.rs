@@ -1,3 +1,7 @@
+// Unit tests for selective local source capture: root rejection, namespace
+// isolation, selection-identity commitment, optional/required obligations,
+// native filename preservation, and shared discovery text reads.
+
 use std::path::Path;
 
 use crate::source_acquisition::selection::{

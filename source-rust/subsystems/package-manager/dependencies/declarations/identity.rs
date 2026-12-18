@@ -1,4 +1,4 @@
-// Package names, snake_case dependency aliases, and domain-separated `PackageKey` nominal identities.
+// Defines package names, snake_case dependency aliases, and domain-separated `PackageKey` identities.
 
 use build_consent::source_acquisition::SourceLineage;
 use semantic_vocabulary::PackageKeyIdentity;
@@ -56,8 +56,9 @@ impl AliasName {
 pub struct PackageKey {
     name: PackageName,
     source_lineage: SourceLineage,
-    // Both inputs are immutable. Requester and settlement walks can visit
-    // the same key thousands of times before opening a Product.
+    // Precomputed nonzero domain-separated BLAKE3 digest of `(name, source_lineage)`.
+    // Both inputs are immutable, and requester/settlement walks query the same key
+    // thousands of times before opening a Product.
     identity: PackageKeyIdentity,
 }
 
@@ -98,6 +99,7 @@ fn is_snake_case(value: &str) -> bool {
         })
 }
 
+// Length-prefixing each field prevents boundary collisions between the domain tag and package name.
 fn hash_field(hasher: &mut wire::crypto::blake3::Hasher, bytes: &[u8]) {
     hasher.update(&(bytes.len() as u64).to_be_bytes());
     hasher.update(bytes);

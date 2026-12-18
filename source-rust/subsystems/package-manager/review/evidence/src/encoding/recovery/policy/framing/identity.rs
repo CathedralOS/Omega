@@ -1,4 +1,4 @@
-// Bounded recovery for package keys, nominal identities, operator coordinates, signature parameters, and target contexts.
+// Bounded recovery of package keys, nominal identities, operator coordinates, signature parameters, and target contexts.
 
 use super::{Error, reader::Reader};
 use crate::record::{
@@ -24,6 +24,7 @@ pub(in crate::encoding::recovery) fn nominal(
     })
 }
 
+// Tag 2 marks a nominal declaration paired with a type application; tags 0 and 1 fall through to an unapplied nominal.
 pub(in crate::encoding::recovery) fn service(
     reader: &mut Reader<'_>,
 ) -> Result<crate::record::PackageReviewServiceIdentity, Error> {

@@ -1,4 +1,5 @@
-// Shared aggregate resource accounting for lock recovery and canonical serialization's recoverability check.
+// We track the shared aggregate resource budget across lock recovery and
+// canonical serialization's recoverability check.
 
 use super::super::{
     HistoricalPackagePolicyDecisions, HistoricalPackagePolicyLimits, PackageLockError as Error,

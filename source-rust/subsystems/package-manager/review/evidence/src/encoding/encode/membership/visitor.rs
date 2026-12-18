@@ -1,4 +1,5 @@
-// Bounded package-owner visitor bridging `Observer` and `TypeIdentityPackageOwnerVisitor` while retaining the innermost unreadable identity excerpt.
+// Bridges `membership::Observer` and `TypeIdentityPackageOwnerVisitor` under
+// shared node/byte/depth limits while capturing the innermost malformed excerpt.
 
 use super::{
     MalformedIdentityExcerpt, Observer, PackagePolicyMembershipError as Error,
@@ -11,14 +12,14 @@ use application_identity::type_identity::visit_type_identity_package_owners;
 use semantic_vocabulary::PackageKeyIdentity;
 
 pub(super) struct Visitor<Contains> {
-    contains: Contains,
-    limits: Limits,
+    contains: Contains, // Caller predicate: returns true iff a referenced package is in the source graph.
+    limits: Limits,     // Already clamped by `Limits::bounded()` at construction.
     usage: Usage,
     depth: usize,
-    failure: Option<Error>,
-    unreadable: Option<MalformedIdentityExcerpt>,
-    declared_lifetimes: Option<usize>,
-    allow_descriptive_toolchain: bool,
+    failure: Option<Error>, // Preserves our richer `Error` across `TypeIdentityVisitError`'s coarser variants.
+    unreadable: Option<MalformedIdentityExcerpt>, // Innermost malformed identity latches first and is never overwritten.
+    declared_lifetimes: Option<usize>, // Active declaration's schema-region binder count; saved/restored around `canonical_type`.
+    allow_descriptive_toolchain: bool, // Enabled only while visiting `static_argument` or `service_application`.
 }
 
 impl<Contains: FnMut(PackageKeyIdentity) -> bool> Visitor<Contains> {

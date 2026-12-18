@@ -1,4 +1,4 @@
-// Structural contract term recovery; recovery grants no proof or invocation authority.
+// Support module recovering structural contract expressions, match patterns, evidence arguments, and static arguments without granting proof or invocation authority.
 
 use super::Error;
 use super::identity::{nominal, operator_coordinate, type_identity};
@@ -16,6 +16,8 @@ use crate::record::{
 };
 use symbols::BuiltinFunction;
 
+// @Volatile: numeric variant tags are wire-committed and must stay in sync with `encode/values/expressions.rs`.
+// We enter `reader.nested` on recursive expressions, match patterns, and static arguments to enforce `maximum_depth`.
 pub(in crate::encoding::recovery) fn expression(
     reader: &mut Reader<'_>,
 ) -> Result<PackageReviewContractExpression, Error> {

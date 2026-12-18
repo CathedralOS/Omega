@@ -1,9 +1,4 @@
-// Cross-component structural validation for `PackagePolicyBaseline`, without
-// compiler or acceptance reconstruction.
-//
-// Foreign operator declarations belong to their own package's baseline, so this
-// aggregate checks their qualified coordinate and delegates local operator
-// demand validation to `boundary_owners::validate_demand`.
+// Cross-component structural validation for `PackagePolicyBaseline`, without reconstructing compiler proofs or acceptance.
 
 use crate::record::PackagePolicyBaseline;
 use crate::record::PackagePolicyCallable;
@@ -92,6 +87,7 @@ impl PackagePolicyBaseline {
                 _ => {}
             }
         }
+        // Build a sorted union of exposed services once when >2 capabilities check >4 callables, avoiding repeated per-callable scans.
         let exposed_services =
             if self.dangerous_capabilities.len() > 2 && self.callables.callables.len() > 4 {
                 let mut services: Vec<&PackageReviewServiceIdentity> = self
@@ -110,6 +106,7 @@ impl PackagePolicyBaseline {
             } else {
                 None
             };
+        // `dangerous_capabilities` and `service_audits` are both strictly sorted, so `audit_cursor` advances monotonically.
         let mut audit_cursor = 0usize;
         for authority in &self.dangerous_capabilities {
             authority.service.validate_resolved()?;
@@ -138,6 +135,7 @@ impl PackagePolicyBaseline {
             &PackageReviewNominalIdentity,
             &PackagePolicyCallable,
         )> = None;
+        // `slack_uses` and `dangerous_capabilities` are sorted by `(class, ...)`, so `class_cursor` slices each authority class once.
         let mut class_cursor = 0usize;
         let mut active_class_range: Option<(
             crate::record::PackageReviewDangerousAuthorityClass,
@@ -346,6 +344,7 @@ impl PackagePolicyBaseline {
                     );
                 }
             }
+            // Foreign operators belong to their own package's baseline and are checked by `validate_boundary_application_owners`.
             if demand.operator_coordinate.identity.owner
                 == PackageReviewNominalOwner::Package(self.package)
             {

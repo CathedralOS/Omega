@@ -1,4 +1,4 @@
-// Offline target coordinate validation against backend profiles, keeping host-profile pointer geometry portable across real hosts.
+// Offline validation of representation target coordinates against fixed backend profiles.
 
 use crate::record::{
     PackageReviewRepresentationArchitecture as Architecture,
@@ -10,6 +10,8 @@ use crate::record::{
 impl Target {
     pub(crate) fn validate_canonical_structure(self) -> Result<(), &'static str> {
         let target = self;
+        // Host-dependent profiles have no single fixed backend geometry, so we only verify that
+        // the recorded pointer size and alignment are realizable rather than pinning to this host.
         if matches!(
             target.profile,
             Profile::CrossPlatformCli | Profile::LocalUnchecked

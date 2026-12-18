@@ -1,16 +1,7 @@
-/*
-    We select one package from executed declarations bound to authenticated Git
-    workspace inputs, retaining domain-separated SHA-256 declaration commitments
-    (`BuildDeclarationCommitment`) and member selection plans
-    (`GitWorkspaceSelectionPlan`) without storing package-authored source text.
-
-    Even when storage publication gives a workspace member an independent
-    physical root, `executed_selection_plan` verifies that its complete closed
-    inventory equals the exact declared subtree of the catalog, enforces
-    per-declaration (`MAX_BUILD_DECLARATION_BYTES`) and aggregate
-    (`MAX_TOTAL_BUILD_DECLARATION_BYTES`) byte ceilings, and keeps unselected
-    members out of the selected member's closure.
-*/
+// We derive and revalidate Git workspace member selection plans from executed
+// declarations, retaining domain-separated BLAKE3 declaration commitments
+// (`BuildDeclarationCommitment`) under per-declaration and aggregate byte
+// ceilings without storing package-authored source text.
 
 use crate::resolution::source::PackageSourceSelectionEvidenceError;
 use package_compilation::build_declarations::{
@@ -204,7 +195,7 @@ impl GitWorkspaceEvidence {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GitWorkspaceSelectionPlan {
-    selected_member_path: WorkspaceMemberPath,
+    selected_member_path: WorkspaceMemberPath, // Guaranteed to exist in `workspace.members`.
     workspace: GitWorkspaceEvidence,
 }
 
@@ -318,6 +309,9 @@ pub(crate) fn executed_selection_plan(
     let mut plans = Vec::with_capacity(members.len());
     let mut selected_path = None;
     for (path, observed) in workspace.members.iter().zip(members) {
+        // Even when storage gives a member its own physical root, verify that
+        // its closed inventory matches the exact declared subtree of the root
+        // catalog so unselected members cannot leak into the closure.
         let prefix = Path::new(path.as_str());
         let expected = root
             .source_capture()

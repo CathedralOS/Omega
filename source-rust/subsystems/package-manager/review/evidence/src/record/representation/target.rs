@@ -1,4 +1,9 @@
-// Stable target identity and backend profile mapping retained by representation demand evidence.
+// Frozen target identity and pointer geometry retained by representation evidence.
+//
+// We store the target profile, architecture, object format, and pointer layout
+// directly in evidence records so offline consumers can compare representation
+// demands without consulting host state, and map each profile back to
+// `target::TargetProfile` for consistency checks in `validation`.
 
 use crate::record::accessors::field_projection_accessors;
 mod validation;
@@ -68,8 +73,8 @@ pub struct PackageReviewRepresentationTarget {
     pub profile: PackageReviewRepresentationTargetProfile,
     pub architecture: PackageReviewRepresentationArchitecture,
     pub object_format: PackageReviewRepresentationObjectFormat,
-    pub pointer_size: u16,
-    pub pointer_alignment: u16,
+    pub pointer_size: u16, // In bytes; non-zero and a multiple of `pointer_alignment`.
+    pub pointer_alignment: u16, // In bytes; must be a power of two.
 }
 
 impl PackageReviewRepresentationTarget {

@@ -1,16 +1,5 @@
-/*
-Canonical source lineage (`SourceLineage`) and Git repository normalization
-(`GitHubRepositoryLineage`, `GitLabRepositoryLineage`, `GenericGitLineage`, and
-`GitTransport`).
-
-`SourceLineage::git_recovery_owned_bytes` computes the preflight owned payload
-allowance for `SourceLineage::git`, including discarded parser strings: the
-parsed user/host/port/path fit within the locator, GitHub/GitLab normalization
-copies at most the path once more, and scheme normalization (or its unsupported
-protocol error) is charged separately without counting a caller-owned locator
-copy. `hash_canonical` appends the lineage's canonical source-owned identity
-fields to a SHA-256 hasher.
-*/
+// Defines canonical `SourceLineage` variants and Git repository normalization
+// for `identity`.
 
 use super::locator::{
     CanonicalPort, ParsedGitLocator, is_github_owner, is_github_repository,
@@ -35,6 +24,10 @@ pub enum SourceLineage {
 }
 
 impl SourceLineage {
+    // Preflights the owned heap bytes allocated while parsing `locator` into a
+    // `SourceLineage`, including discarded parser strings: parsed user/host/port/path
+    // fit within `locator`, GitHub/GitLab normalization copies the path at most once
+    // more, and scheme normalization (or its error) adds at most `scheme.len()`.
     #[doc(hidden)]
     pub fn git_recovery_owned_bytes(locator: &str) -> Option<usize> {
         let scheme = locator
@@ -69,6 +62,7 @@ impl SourceLineage {
         }
     }
 
+    // Feeds the lineage's canonical length-framed identity fields into a BLAKE3 hasher.
     #[doc(hidden)]
     pub fn hash_canonical(&self, hasher: &mut wire::crypto::blake3::Hasher) {
         match self {
@@ -110,8 +104,8 @@ impl SourceLineage {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct GitHubRepositoryLineage {
-    owner: String,
-    repository: String,
+    owner: String,      // ASCII-lowercased GitHub owner segment.
+    repository: String, // ASCII-lowercased repository name with any trailing `.git` stripped.
 }
 
 impl GitHubRepositoryLineage {
@@ -161,7 +155,7 @@ impl GitHubRepositoryLineage {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct GitLabRepositoryLineage {
-    repository_path: String,
+    repository_path: String, // Case-preserved group/project path (at least one `/`) with trailing `.git` stripped.
 }
 
 impl GitLabRepositoryLineage {
@@ -203,7 +197,7 @@ impl GitLabRepositoryLineage {
 pub struct GenericGitLineage {
     transport: GitTransport,
     user: Option<String>,
-    host: String,
+    host: String, // ASCII-lowercased remote host.
     port: Option<CanonicalPort>,
     repository_path: String,
 }

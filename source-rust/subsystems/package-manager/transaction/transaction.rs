@@ -1,20 +1,37 @@
-/*
-Package command admission, staging, review reconciliation, and publication (`install`, `update`, `--resume`, and `--discard-review`).
+// Package command admission, staging, review reconciliation, and atomic publication
+// for `install`, `update`, `--resume`, and `--discard-review`.
+//
+// `PackageCommandTransaction` holds the project file transaction lock and
+// `build/package-manager` record root across the full lifecycle:
+//   1. `prepare` reads `build.omg` / `omega.lock`, plans the dependency edit
+//      (`planning`) or recovers a pending `proposal`, stages the proposed `build.omg`
+//      into a private snapshot, and pins any scoped `build_inputs` so `--resume`
+//      never silently widens back to the full package inventory.
+//   2. `PackageCommandPreparation::resolve_sources` runs Build source resolution
+//      with any approved pre-action `BuildPhaseGrants`. If a Build requests an
+//      unapproved restricted action, it persists the findings into `proposal` and
+//      `review-build.txt` and pauses with `CommandSourceReview::Pending`.
+//   3. `PreparedPackageCommand::review_requests` yields per-target review handles
+//      bound by an `Arc<CommandReviewIdentity>` token so `complete` can reject
+//      reviews from another command or target.
+//   4. `PreparedPackageCommand::complete` reconciles per-target policy decisions
+//      (`change_decisions`), regenerates `source-diff.txt` (`source_review`),
+//      re-verifies live sources and review files, and—only when every required
+//      change is accepted—closes the build session before committing `build.omg`
+//      and `omega.lock` through `publish_reviewed_package_change`.
 
-`PackageCommandTransaction` holds the project file transaction lock and review-file root
-across application-driven Build execution and target review passes. `prepare` stages the
-proposed `build.omg` edit into a private snapshot and retains any recovered proposal's
-exact root build-input selection so `--resume` never silently widens back to the full
-package inventory.
-*/
+// When any required Build or Product policy change remains unresolved or rejected,
+// accepted project files (`build.omg` and `omega.lock`) stay untouched and we
+// return `PackageCommandStatus::ReviewRequired`. Source-code diffs are written as
+// separate diagnostic output and never participate in decision admission.
 
-/*
-`PreparedPackageCommand::complete` verifies that every requested target returned a review
-bound to this exact command admission before writing `proposal` or decision documents.
-When any required policy change remains unresolved or rejected, accepted project files
-stay untouched (`ReviewRequired`); once all changes are accepted, the build session closes
-before `publish_reviewed_package_change` commits `build.omg` and `omega.lock`.
-*/
+// Module map:
+// - `planning`: `build.omg` edit planning and `--to` / package-selection resolution
+// - `proposal`: canonical `PendingPackageChange` framing and recovery
+// - `restricted_build`: pre-action Build consent findings and `review-build.txt`
+// - `change_decisions`: per-target `review-<target>.txt` rendering and decision recovery
+// - `source_review`: diagnostic `source-diff.txt` generation and baseline recovery
+// - `state`: retained-root record I/O and `--discard-review` cleanup
 
 mod change_decisions;
 mod planning;
@@ -56,9 +73,9 @@ use std::sync::Arc;
 use target::TargetProfile;
 
 pub struct PackageCommandTransaction {
-    recovered: Option<PackageCommandKind>,
-    transaction: PackageFileTransaction,
-    files: RecordFileRoot,
+    recovered: Option<PackageCommandKind>, // Non-`None` when `transaction.recover()` completed an interrupted publication.
+    transaction: PackageFileTransaction, // Exclusive project file lock and `build.omg`/`omega.lock` publication handle.
+    files: RecordFileRoot, // Retained handle to `build/package-manager` state records.
     options: PackageCommandOptions,
 }
 
@@ -533,24 +550,24 @@ pub enum PackageCommandAdmission<'workspace, 'storage> {
 }
 
 pub struct PackageCommandPreparation<'workspace, 'storage> {
-    identity: Arc<CommandReviewIdentity>,
+    identity: Arc<CommandReviewIdentity>, // Unique pointer token binding issued `PackageCommandReviewRequest`s to this command.
     transaction: &'workspace mut PackageFileTransaction,
     files: &'workspace RecordFileRoot,
-    pending_file: Option<RootRecordRead<'workspace>>,
+    pending_file: Option<RootRecordRead<'workspace>>, // Retained read handle for an existing `proposal`, re-verified before publish.
     storage: CommandStorage<'storage>,
     acquisition: GitExactRevisionAcquisition,
     before_lock: Option<Vec<u8>>,
     accepted: Option<PackageLock>,
     replacement: BuildFileReplacement,
-    stage: StagedLocalSnapshot,
-    targets: Vec<TargetProfile>,
+    stage: StagedLocalSnapshot, // Private snapshot containing the proposed `build.omg` edit.
+    targets: Vec<TargetProfile>, // Canonically name-sorted target union (`targets[0]` anchors the source closure).
     build_snapshot: Option<package_compilation::BuildSnapshotRequest>,
     resume: bool,
     kind: PackageCommandKind,
     before_build: Vec<u8>,
     build_inputs: Option<package_compilation::BuildSourceCaptureRequest>,
     recovered: Option<PendingPackageChange>,
-    updates: Option<Vec<PackageKey>>,
+    updates: Option<Vec<PackageKey>>, // `None` refreshes all pins; `Some(keys)` refreshes only those packages.
     offline: bool,
 }
 
@@ -563,7 +580,7 @@ pub struct PreparedPackageCommand<'workspace, 'storage> {
     builds: crate::project::PackageReviewBuilds,
     preparation: PackageCommandPreparation<'workspace, 'storage>,
     closure: ResolvedPackageSourceClosure,
-    proposal: Option<PendingPackageChange>,
+    proposal: Option<PendingPackageChange>, // `Some` when a new or updated `proposal` must be persisted before publishing/pausing.
 }
 
 pub struct PackageCommandReviewRequest<'request> {

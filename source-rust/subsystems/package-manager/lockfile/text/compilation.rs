@@ -1,5 +1,5 @@
-// Bounded length-framed encoding and recovery for exact accepted compilation inputs.
-// Every retained string during recovery is a disjoint slice of the input section, so the entire section length is charged against the owned-byte budget upfront before charging each vector allocation.
+// We encode and recover bounded length-framed `AcceptedPackageCompilation`
+// sections for each lockfile occurrence.
 
 use super::{
     MAXIMUM_POLICY_TEXT_BYTES,
@@ -81,6 +81,8 @@ pub(super) fn read(
     context: PackageCheckedContext,
     budget: &mut Budget,
 ) -> Result<AcceptedPackageCompilation, Error> {
+    // Every retained string is a disjoint slice of `text`, so charging the full
+    // section length upfront bounds all string copies before vector reserves.
     budget.owned(text.len())?;
     let mut reader = Reader::new(&LOCK, text);
     let compiler = digest(reader.field("compiler")?).map_err(|_| Error::CompilerIdentity)?;
@@ -180,6 +182,8 @@ pub(super) fn read(
         if hex.is_empty() || !hex.len().is_multiple_of(2) {
             return Err(Error::InvalidFraming);
         }
+        // Check lowercase hex before reporting `AllocationLimitExceeded` so
+        // malformed hex always fails as `InvalidFraming` even under tight budgets.
         if let Err(error) = budget.owned(hex.len() / 2) {
             return Err(if crate::lock::hex::is_lower_hex(hex.as_bytes()) {
                 error

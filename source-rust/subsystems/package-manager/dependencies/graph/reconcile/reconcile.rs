@@ -1,12 +1,17 @@
-// We drive bounded source-closure traversal, custody reconciliation, and
-// conflict-path collection. A `PendingSourceResolution` owns the traversal
-// until its selected source has a declaration, allowing acquisition to yield to
-// application-owned `Build` execution without a compiler callback, provisional
-// key, or second graph reconciliation. Acquisition identity exists before the
-// `Build`-produced package name, so executed-source adapters reuse their
-// invocation's first capture while graph reconciliation validates every alias,
-// role, edge, and cycle. Empty dependency rosters are drained iteratively so a
-// wide frontier never turns into a chain of recursive resumes.
+// Bounded source-closure traversal, custody reconciliation, and conflict-path collection.
+//
+// `begin_source_closure` drives a pull-based state machine (`SourceClosureStep::Request` /
+// `Complete`). While waiting for a dependency's source to be acquired and its Build
+// declaration executed, `PendingSourceResolution` owns the traversal state directly—avoiding
+// compiler callbacks, provisional keys, or a second graph reconciliation pass. Because
+// acquisition identity exists before the Build-produced package name, we index already-acquired
+// custodies by `(SourceLineage, PackageSourceNavigation)` so adapters can reuse their
+// invocation's first capture. `SourceClosureTraversal::advance` drains packages with empty
+// dependency rosters iteratively so a wide frontier never turns into recursive resumes.
+
+// This module does not perform transport acquisition or execute Build machines; it yields
+// each `PendingSourceResolution` to the caller, enforces `PackageSourceClosureLimits` before
+// issuing work, and delegates final graph invariants to `ResolvedPackageClosure::new`.
 
 mod dependency_paths;
 mod errors;
@@ -74,12 +79,10 @@ struct SourceClosureTraversal {
     root_role: BuildDeclarationKind,
     limits: PackageSourceClosureLimits,
     packages: Vec<AcceptedPackage>,
-    // Slot indices into `packages`, kept sorted by `packages[slot].key`.
-    package_indices_by_key: Vec<u32>,
-    // Acquired custodies kept sorted by `(custody.key().source_lineage(), custody.navigation())`.
-    acquired: Vec<PackageSourceCustody>,
+    package_indices_by_key: Vec<u32>, // Slot indices into `packages`, kept sorted by `packages[slot].key`.
+    acquired: Vec<PackageSourceCustody>, // Kept sorted by `(custody.key().source_lineage(), custody.navigation())`.
     dependency_request_count: usize,
-    pending: VecDeque<u32>,
+    pending: VecDeque<u32>, // BFS frontier of package slot indices whose dependencies have not been joined yet.
 }
 
 struct SelectedDependency {

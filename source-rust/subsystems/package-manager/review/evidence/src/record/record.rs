@@ -1,13 +1,18 @@
-/*
-Stable, inert review evidence vocabulary and canonical policy-row model emitted
-by compiler-owned projection.
-
-This module owns the value shapes (`PackageReviewEvidence`,
-`PackagePolicyBaseline`, `PackagePolicyRow`, and all domain, contract, callable,
-provider, and representation records) together with their structural invariant
-validators. It never inspects live compiler state, encodes persistence bytes, or
-grants package admission.
-*/
+// Stable, inert review evidence vocabulary and canonical policy-row model emitted
+// by compiler-owned projection.
+//
+// We define the data-oriented value shapes (`PackagePolicyBaseline`,
+// `PackagePolicyRow`, and the callable, domain, contract, provider, representation,
+// signature, and restricted-build records) together with their offline structural
+// invariant validators. Every nominal reference carries an explicit owner so
+// unresolved symbols fail closed at validation time, and every collection that
+// participates in canonical hashing or diffing is checked for canonical ordering.
+//
+// Scope boundary: this module only holds inert values and checks their internal
+// structural invariants. It never inspects live compiler state, encodes or decodes
+// persistence wire bytes (that belongs to `crate::encoding`), or grants package
+// admission or execution rights — bindings and schemas recorded here are proposals
+// until a root build explicitly admits them.
 
 mod accessors;
 mod authority;
@@ -223,7 +228,7 @@ pub enum PackagePolicyCrashGuard {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackagePolicyCrashRoute {
     pub cause: PackageReviewCrashCause,
-    pub alternative_guards: Vec<PackagePolicyCrashGuard>,
+    pub alternative_guards: Vec<PackagePolicyCrashGuard>, // Non-empty and sorted; `Truth` may appear only as the sole entry.
 }
 impl PackagePolicyCrashRoute {
     field_projection_accessors!(copied cause: PackageReviewCrashCause);
@@ -523,8 +528,8 @@ pub enum PackageReviewNominalOwner {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewNominalIdentity {
-    pub owner: PackageReviewNominalOwner,
-    pub path: String,
+    pub owner: PackageReviewNominalOwner, // Must not be `Unresolved` in validated evidence.
+    pub path: String,                     // Must be non-empty in validated evidence.
 }
 
 impl PackageReviewNominalIdentity {
@@ -547,7 +552,7 @@ impl PackageReviewNominalIdentity {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewServiceIdentity {
     pub declaration: PackageReviewNominalIdentity,
-    pub application: Option<self::PackageReviewTypeIdentity>,
+    pub application: Option<self::PackageReviewTypeIdentity>, // When `Some`, must name `declaration` as its applied trait receiver.
 }
 
 impl From<PackageReviewNominalIdentity> for PackageReviewServiceIdentity {
@@ -667,7 +672,7 @@ impl PackagePolicySemanticDependency {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackagePolicyTargetContext {
     TargetIndependent,
-    TargetMember { target: String },
+    TargetMember { target: String }, // Must be non-empty; may name an inactive or uncatalogued target for pure leaves.
 }
 
 impl PackagePolicyTargetContext {

@@ -1,4 +1,4 @@
-//! Render the foreign implementation selected by each evaluated native Build binding.
+// Summary rendering for foreign implementations selected by evaluated native Build bindings.
 
 use super::{Names, Output};
 use review_evidence::record::{
@@ -17,6 +17,8 @@ impl Names<'_> {
             review_evidence::record::PackagePolicyNativeApplication::Concrete(application) => {
                 write!(output, "  native binding {requirement}")?;
                 if application.is_some() {
+                    // A concrete generic native application must retain its unique checked calling
+                    // plan so we can print the specialized ABI operand identities.
                     let [calling] = native.method().calling() else {
                         return output
                             .fail("native application lost its unique checked calling plan");

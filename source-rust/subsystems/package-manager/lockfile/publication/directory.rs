@@ -1,5 +1,6 @@
-// Capability-handle custody (`ProjectDirectories`) for the canonical project root and its `build/package-manager` transaction state directory, verifying device/inode identity across operations.
-// On Unix, ambient and child directory handles are `O_PATH` descriptors on Linux that `fsync` rejects, so `synchronize` reopens `"."` for a writable-sync descriptor.
+// We hold capability-checked directory handles (`ProjectDirectories`) for the
+// canonical project root and its `build/package-manager` transaction state
+// directory, verifying device/inode identity across operations.
 
 use platform_custody::capability::fs::Dir;
 use std::path::{Path, PathBuf};
@@ -78,6 +79,8 @@ pub(super) fn same_directory(left: &Dir, right: &Dir) -> Result<(), PackagePubli
     Ok(())
 }
 
+// On Linux, `cap-std` directory handles are `O_PATH` descriptors that `fsync`
+// rejects, so we reopen `"."` to obtain a syncable descriptor.
 #[cfg(unix)]
 fn synchronize(directory: &Dir, path: &Path) -> Result<(), PackagePublicationError> {
     directory

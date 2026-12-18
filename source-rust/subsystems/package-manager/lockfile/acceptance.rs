@@ -1,7 +1,6 @@
-// Retained occurrence consent and acceptance rows in `omega.lock`.
-// Exact readable risk rows are opaque historical intent here; only fresh compiler output interprets their meaning, and equality never turns them into checked facts.
-// Every occurrence carries its checked compilation inputs and execution context.
-// `PackageAcceptanceRow` commits to an exact semantic coordinate digest plus its complete readable acceptance meaning.
+// We define the per-occurrence policy consent and acceptance rows retained in
+// `omega.lock`, where readable risk rows are opaque historical intent until
+// fresh compiler output re-derives them.
 
 use super::PackageLockError;
 use crate::declarations::DependencyPurpose;
@@ -88,7 +87,7 @@ impl PackagePolicyOccurrence {
 pub(crate) struct PackagePolicyAcceptance {
     pub(super) package: PackageKeyIdentity,
     pub(super) target: TargetProfile,
-    pub(super) rows: Vec<PackageAcceptanceRow>,
+    pub(super) rows: Vec<PackageAcceptanceRow>, // Canonically sorted by `(kind, key)`.
 }
 
 impl PackagePolicyAcceptance {
@@ -156,8 +155,8 @@ impl PackagePolicyAcceptance {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackageAcceptanceRow {
     pub(super) kind: PackagePolicyRowKind,
-    pub(super) key: [u8; 32],
-    pub(super) text: String,
+    pub(super) key: [u8; 32], // Content-identity digest of the row's semantic coordinate key.
+    pub(super) text: String, // Complete canonical readable acceptance text; equality never turns it into a checked fact.
 }
 
 impl PackageAcceptanceRow {

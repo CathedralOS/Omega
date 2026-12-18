@@ -1,4 +1,5 @@
-//! Encode the complete graph with explicit dependency purposes.
+// We frame the target profile, root and dependency selections, authored
+// projections, and catalog dependencies into canonical binary bytes.
 
 use super::super::SOURCE_CLOSURE_SUBJECT_MAGIC;
 use super::super::usage::Budget;

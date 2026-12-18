@@ -1,27 +1,28 @@
-/*
-We define stable package-source lineages (`SourceLineage`), immutable source
-resolutions (`ImmutableSourceResolution`), and domain-separated SHA-256 identity
-digests.
-
-`domain_digest!` generates 32-byte digest wrappers that expose borrowed digest
-bytes directly without formatting scratch. `decode_hex` validates length and
-ASCII hex characters up front and allocates the exact decoded byte count.
-*/
-
-/*
-Package lockfiles and review records must bind a package to a canonical source
-lineage regardless of whether the operator wrote an HTTPS or SSH Git locator,
-while keeping workspace members and host-local external paths distinct.
-Separating lineage normalization (`git`, `local`, `locator`) from content
-resolution (`resolution`) ensures lock verification and cache keys never
-conflate transport syntax with authenticated source content.
-*/
-
-/*
-- Git and known-host lineage normalization: `git`, `locator`
-- Workspace member and external local lineages: `local`
-- Authenticated commit/tree and content resolutions: `resolution`
-*/
+// We define stable package-source lineages (`SourceLineage`), immutable source
+// resolutions (`ImmutableSourceResolution`), and domain-separated 32-byte
+// identity digests.
+//
+// `domain_digest!` stamps out 32-byte digest wrappers whose `derive` feeds a
+// caller-supplied domain tag before the canonical evidence and exposes the raw
+// `[u8; 32]` directly without formatting scratch. `hash_field` and
+// `hash_optional_field` prefix every slice with its big-endian `u64` length
+// (plus a presence byte for optional fields) so adjacent variable-length fields
+// cannot collide across boundaries. `decode_hex_fixed` validates exact ASCII
+// hex length up front into a stack array, and `encode_hex_into` formats into a
+// caller-owned 64-byte scratch buffer to avoid heap allocation on hot paths.
+//
+// Package lockfiles and review records must bind a package to one canonical
+// source lineage regardless of whether the operator wrote an HTTPS, SSH URL, or
+// SCP-like Git locator, while keeping workspace members and host-local external
+// paths distinct. Separating lineage normalization (`git`, `local`, `locator`)
+// from content resolution (`resolution`) keeps lock verification and cache keys
+// from conflating transport syntax with authenticated source content.
+//
+// Module layout and tests:
+// - `git`, `locator`: Git transport parsing and known-host lineage normalization.
+// - `local`: workspace-member and external-local lineages and digests.
+// - `resolution`: authenticated Git commit/tree and content resolutions.
+// - `tests`: unit coverage for normalization, path invariants, and digests.
 
 macro_rules! domain_digest {
     ($name:ident, $domain:expr) => {

@@ -4,10 +4,10 @@
 pub struct PackageSourceInspection {
     pub source_kind: String,
     pub locator: String,
-    pub transport_profile: Option<String>,
-    pub requested_rev: Option<String>,
-    pub resolved_commit: Option<String>,
-    pub resolved_tree: Option<String>,
+    pub transport_profile: Option<String>, // `Some` for Git sources only.
+    pub requested_rev: Option<String>,     // `Some` for Git sources only.
+    pub resolved_commit: Option<String>,   // `Some` for Git sources only.
+    pub resolved_tree: Option<String>,     // `Some` for Git sources only.
     pub content_identity: String,
     pub file_count: usize,
     pub byte_count: u64,

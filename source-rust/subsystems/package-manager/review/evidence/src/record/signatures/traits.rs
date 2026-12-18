@@ -1,4 +1,4 @@
-// Public trait shapes, requirements, returned-borrow origins, parameter domain qualifications, and complete conformance interfaces.
+// Public trait parents, returned-borrow origins, and structural parameter domain qualifications.
 
 use crate::record::PackageReviewNominalIdentity;
 
@@ -27,7 +27,7 @@ pub struct PackageReviewReturnedBorrowOrigin {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackageReviewBorrowOrigin {
-    Parameter { index: u32 },
+    Parameter { index: u32 }, // Indexes into structural parameter positions, not raw source parameters.
     Invocation { carrier: PackageReviewTypeIdentity },
     Projected(terminal_psi::DeclaredResultLifetime<terminal_psi::LifetimeMember>),
 }
@@ -45,7 +45,8 @@ impl PackageReviewReturnedBorrowOrigin {
         use terminal_psi::BoundaryLifetimeDependency::{Referent, Stored};
         let mut origins = Vec::new();
         for group in groups {
-            // Whole-parameter returns have an existing canonical encoding.
+            // Whole-parameter returns flatten to `BorrowOrigin::Parameter` so they share the
+            // canonical encoding; any non-empty input or result member path stays `Projected`.
             if !Self::has_projected_paths(group) {
                 for input in &group.inputs {
                     let (Referent { argument_index, .. } | Stored { argument_index, .. }) = input;

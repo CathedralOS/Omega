@@ -1,4 +1,4 @@
-// Bounded recovery for selected-provider service signatures, schema arguments, and formals.
+// Bounded recovery of selected-provider service signatures, schema arguments, and formals.
 
 use super::{Error, Reader};
 use crate::encoding::recovery::policy::{

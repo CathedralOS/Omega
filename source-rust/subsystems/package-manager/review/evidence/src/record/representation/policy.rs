@@ -1,4 +1,10 @@
-// Complete inert representation policy, availability, selections, and calling demands for one reviewed package and target.
+// Inert representation policy records for one reviewed package and target.
+//
+// We group four canonically ordered tables under `PackagePolicyRepresentation`:
+// local opaque `declarations`, public `producer_availability` conformances,
+// closed `selected_availability` bindings chosen for this package, and per-call
+// `demands` pairing an opaque type with its `PackagePolicyCallingPlan`. Offline
+// consistency checks live in `validation`.
 
 mod validation;
 
@@ -16,10 +22,10 @@ use semantic_vocabulary::PackageKeyIdentity;
 pub struct PackagePolicyRepresentation {
     pub package: PackageKeyIdentity,
     pub target: PackageReviewRepresentationTarget,
-    pub declarations: Vec<PackageReviewNominalIdentity>,
-    pub producer_availability: Vec<PackagePolicyRepresentationAvailability>,
-    pub selected_availability: Vec<PackagePolicyRepresentationSelection>,
-    pub demands: Vec<PackagePolicyRepresentationDemand>,
+    pub declarations: Vec<PackageReviewNominalIdentity>, // Sorted; every entry must be owned by `package`.
+    pub producer_availability: Vec<PackagePolicyRepresentationAvailability>, // Sorted by `conformance.identity`.
+    pub selected_availability: Vec<PackagePolicyRepresentationSelection>,    // Sorted by `opaque`.
+    pub demands: Vec<PackagePolicyRepresentationDemand>, // Sorted by `compare_application` (calling app, then `opaque`).
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

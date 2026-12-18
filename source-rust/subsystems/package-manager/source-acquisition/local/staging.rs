@@ -1,12 +1,5 @@
-// Candidate snapshot staging for proposed single-file local source edits
-// without modifying the live project checkout.
-//
-// `stage_local_source_replacement_in_lane` captures the current live package,
-// verifies that `relative_path` names an existing regular file whose SHA-256
-// matches `expected_sha256`, substitutes `replacement` within the byte budget,
-// rehashes the exact tree using `SourceIdentityHasher` (preserving entry order
-// and executable bits so landing the edit produces the identical content pin),
-// and publishes the candidate snapshot into the retained storage lane.
+// Stages a proposed single-file replacement into an isolated snapshot inside a
+// retained storage lane without modifying the live checkout for the `local` module.
 
 use crate::source_acquisition::selection::SourceCaptureRequest;
 use std::path::{Path, PathBuf};
@@ -27,14 +20,14 @@ use crate::source_acquisition::tree::identity::SourceIdentityHasher;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StagedLocalSnapshot {
-    requested_root: PathBuf,
-    original: ResolvedLocalSource,
-    normalized: ResolvedLocalSource,
-    limits: LocalSourceLimits,
-    replacement_path: SourceRelativePath,
-    expected_sha256: [u8; 32],
-    replacement_sha256: [u8; 32],
-    selected: SourceCaptureRequest,
+    requested_root: PathBuf, // Caller-supplied root spelling before canonicalization.
+    original: ResolvedLocalSource, // Live checkout identity before the replacement was applied.
+    normalized: ResolvedLocalSource, // Published candidate snapshot root and post-replacement identity.
+    limits: LocalSourceLimits,       // Clamped limits reused by `verify_live_source_unchanged`.
+    replacement_path: SourceRelativePath, // Regular file replaced inside the candidate tree.
+    expected_sha256: [u8; 32],       // Required pre-edit digest of `replacement_path`.
+    replacement_sha256: [u8; 32],    // Digest of the staged replacement bytes.
+    selected: SourceCaptureRequest, // Selection scope captured and re-checked against the live root.
 }
 
 impl StagedLocalSnapshot {
@@ -212,6 +205,8 @@ fn replace_file(
     proposed.extend_from_slice(replacement);
     *bytes = proposed.into();
 
+    // Rehash in-place while preserving entry order and executable bits so
+    // landing the edit on disk yields the exact same content pin.
     let mut identity = SourceIdentityHasher::new(captured.entries.len());
     for entry in &captured.entries {
         match &entry.kind {

@@ -1,5 +1,13 @@
-// One bounded decoder for the complete inert calling-policy graph.
-// `application` decodes inner fields with the caller's aggregate budgets and framing; the enclosing record validates all structural associations after decoding.
+// Bounded canonical recovery for the complete inert calling-policy graph (`PackagePolicyCallingPlan`).
+//
+// We decode the `CALLING_POLICY_MAGIC` component envelope and all inner calling-plan fields
+// (ABI identity, target profile, boundary shape graph, semantic/native parameters, callback
+// binders/layouts, opaque representation uses via `opaque`, and physical ABI contract) under
+// the caller's aggregate `Reader` budget. After decoding, `recover_canonical_component!`
+// validates all cross-field structural associations on the assembled `PackagePolicyCallingPlan`.
+
+// This decoder produces inert calling-plan data only; it never resolves live ABI lowering or
+// grants foreign-call admission.
 
 pub(in crate::encoding::recovery) mod opaque;
 
@@ -88,13 +96,12 @@ fn declaration_abi(
             identity: reader.string()?,
         }))?,
     };
+    // Recompute the canonical ABI coordinate from the decoded identity so tampered or stale coordinates fail closed.
     if abi.validate().is_err() || abi.id().get() != coordinate {
         return Err(Error::NonCanonicalEncoding);
     }
     Ok(abi)
 }
-
-// Bounded recovery for calling-plan callback binders, demands, materializations, and layouts.
 
 pub(in crate::encoding::recovery) fn decode(
     reader: &mut Reader<'_>,
@@ -184,8 +191,6 @@ pub(in crate::encoding::recovery::policy::calling::calling_application) fn place
         },
     }))
 }
-
-// Bounded recovery for representation targets and boundary shape graphs in calling plans.
 
 pub(in crate::encoding::recovery) fn target(
     reader: &mut Reader<'_>,

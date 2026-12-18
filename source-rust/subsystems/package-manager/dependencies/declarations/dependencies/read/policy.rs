@@ -1,5 +1,4 @@
-// Syntax policy guards rejecting package-authored toolchain vocabulary and unprojected dependency calls or literals.
-// Every authored call has an expression handle, including calls in nested statements.
+// Guards against package-authored toolchain vocabulary and unprojected dependency syntax in `build.omg`.
 
 use super::error::DependencyProjectionError;
 use super::source_literal::{PACKAGE_SELECTION_TYPE_NAME, SOURCE_TYPE_NAME, constructor_parts};
@@ -51,6 +50,9 @@ pub(crate) fn reject_authored_toolchain_vocabulary(
     Ok(())
 }
 
+// Walks the flat expression arena (which includes nested and conditional statements) so any
+// `Source`, `PackageSelection`, `Build::dependency`, or imported dependency helper outside
+// the accepted unconditional rows is rejected as `UnsupportedDependencyShape`.
 pub(super) fn reject_unprojected_dependency_syntax(
     syntax_trees: &SyntaxTrees,
     accepted_sources: &[ExpressionHandle],

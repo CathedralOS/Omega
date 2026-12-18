@@ -1,6 +1,4 @@
-//! Invocation-owned observations for overlapping local compilation captures.
-//! A path only locates a candidate. Each consumer checks the current file
-//! identity and change indicators, and capture still charges its full budget.
+// Invocation-scoped observation cache for overlapping local compilation captures; callers still re-verify file identity and charge full capture budgets.
 
 use crate::source_acquisition::limits::{SOURCE_BYTE_ABSOLUTE_LIMIT, SOURCE_ENTRY_ABSOLUTE_LIMIT};
 use crate::source_acquisition::tree::filesystem::require_unchanged_entry;
@@ -20,8 +18,8 @@ struct Inventory {
     // Append metadata once. Keep only compact indices in path order so
     // parallel captures never shift entire metadata rows on insertion.
     files: Vec<Observation>,
-    by_path: Vec<u32>,
-    bytes: u64,
+    by_path: Vec<u32>, // Indices into `files`, kept sorted by `Observation::path` (`OsStr` order).
+    bytes: u64,        // Cumulative retained bytes, capped by `SOURCE_BYTE_ABSOLUTE_LIMIT`.
 }
 
 impl Inventory {

@@ -1,4 +1,12 @@
-// Typed structural runtime requirement recovery under the enclosing policy budget.
+// Bounded recovery of typed structural runtime requirement expressions.
+//
+// We decode Boolean predicates, structural parameter fields, predicate paths, and runtime
+// indices here while delegating mutually recursive scalar expressions to `scalars` and
+// closed primitive-type/operator tag tables to `tags`. Both `boolean_expression` and
+// `scalars::scalar_expression` enter `reader.nested` so mutual recursion shares one depth
+// and allocation budget.
+
+// @Volatile: wire tags mirror `encode/values/values.rs` (tag 9 is unassigned in Boolean expressions).
 
 use crate::record::{
     PackageReviewBooleanExpression, PackageReviewIeeeFloatComparisonKind,

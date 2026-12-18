@@ -1,4 +1,4 @@
-// Closed callable behavior vocabulary recovery without proof coordinates.
+// Support module recovering closed callable behavior summaries (capability flows, crash routes, mutation frames, and termination premises) without proof coordinates.
 
 use super::Error;
 use crate::encoding::recovery::policy::identity::nominal;

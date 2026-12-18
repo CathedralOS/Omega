@@ -1,4 +1,11 @@
-// Summary rendering of typed compiler policy findings for `omega packages`, leaving canonical policy syntax to `review-evidence`.
+// Human-readable summary rendering of typed compiler policy findings for `omega packages`.
+//
+// We format declarations, dangerous authority, providers, representation demands,
+// native execution, and `Unsafe` findings through `Names` (backed by
+// `PackageDisplayIndex` so ambiguous package names print their digest). Detailed
+// rendering for callables, domains, and native bindings is split into submodules,
+// and when `verbose` (`--details`) is set we append the complete canonical policy
+// text produced by `review_evidence`.
 
 use super::{Name, Output, PackageDisplayIndex};
 use review_evidence::record::{
@@ -215,6 +222,8 @@ fn critical_authority(
         dangers.len()
     )?;
     if !dangers.is_empty() {
+        // Collect dangerous services into a small sorted slice and binary-search it per callable
+        // so we map each service to its exposing callables without allocating a hash map.
         let mut exposed_by: Vec<(_, Vec<_>)> = dangers
             .iter()
             .map(|danger| (danger.service(), Vec::new()))

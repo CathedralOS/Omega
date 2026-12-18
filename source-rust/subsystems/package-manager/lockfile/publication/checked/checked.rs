@@ -1,5 +1,15 @@
-// Verified publication of a reviewed `build.omg` replacement and all retained target sections of `omega.lock` (`publish_reviewed_package_change`).
-// Verifies that the project root, staged snapshot, and replacement digests match, that no previously accepted target is dropped, and that neither live local dependencies nor the staged project root changed before committing the transaction.
+// We perform verified publication of a reviewed `build.omg` replacement and all
+// retained target sections of `omega.lock` (`publish_reviewed_package_change`).
+// Before committing, we verify that the project root, staged snapshot, and
+// replacement digests agree, that live `build.omg` and `omega.lock` did not
+// drift during review, that no previously accepted target is silently dropped,
+// that every review's policy comparison matches the current lock baseline, and
+// that neither external-local dependencies nor the staged project root changed
+// before the transaction writes.
+
+// Scope boundary: this module owns pre-commit equivalence and freshness checks;
+// atomic journaling, locking, and crash recovery live in
+// `PackageFileTransaction`.
 
 use build_consent::source_acquisition::local::operations::resolve_local_source;
 mod error;

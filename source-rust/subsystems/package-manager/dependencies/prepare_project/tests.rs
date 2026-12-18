@@ -1,4 +1,5 @@
-// Unit tests for local project preparation lifecycle, transaction exclusion, and lock recovery gating.
+// We test local project preparation lifecycle, transaction exclusion,
+// import-scoped capture, and lock recovery gating.
 
 use super::*;
 use platform_custody::temporary_directory::TemporaryDirectory;

@@ -1,4 +1,11 @@
-// Complete public declaration meaning (`PackagePolicyPublicApi`).
+// Complete public declaration surface (`PackagePolicyPublicApi`) and shared
+// generic binder telescope types (`PackagePolicyTypeParameter`,
+// `PackagePolicyMachineParameterSignature`). Every declaration family in
+// `PackagePolicyPublicApi` is strictly ordered by its canonical nominal or
+// operator coordinate and owned by the baseline package.
+//
+// Individual declaration shapes live in `declarations`, projection accessors in
+// `getters`, and canonical structural validation in `validation`.
 
 mod declarations;
 mod getters;
@@ -21,15 +28,15 @@ pub use declarations::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePolicyPublicApi {
-    pub traits: Vec<PackagePolicyTraitShape>,
-    pub conformances: Vec<PackagePolicyConformanceShape>,
-    pub domains: Vec<PackagePolicyDomainShape>,
-    pub propositions: Vec<PackageReviewPropositionShape>,
-    pub mathematical_definitions: Vec<PackagePolicyMathematicalDefinition>,
-    pub consts: Vec<PackageReviewConstShape>,
-    pub operators: Vec<PackagePolicyOperatorShape>,
-    pub data: Vec<PackagePolicyDataShape>,
-    pub type_aliases: Vec<PackagePolicyTypeAlias>,
+    pub traits: Vec<PackagePolicyTraitShape>, // Strictly sorted by `identity`.
+    pub conformances: Vec<PackagePolicyConformanceShape>, // Strictly sorted by `identity`.
+    pub domains: Vec<PackagePolicyDomainShape>, // Strictly sorted by `identity`.
+    pub propositions: Vec<PackageReviewPropositionShape>, // Strictly sorted by `identity`.
+    pub mathematical_definitions: Vec<PackagePolicyMathematicalDefinition>, // Strictly sorted by `identity`.
+    pub consts: Vec<PackageReviewConstShape>, // Strictly sorted by `identity`.
+    pub operators: Vec<PackagePolicyOperatorShape>, // Strictly sorted by `coordinate`.
+    pub data: Vec<PackagePolicyDataShape>,    // Strictly sorted by `identity`.
+    pub type_aliases: Vec<PackagePolicyTypeAlias>, // Strictly sorted by `identity`.
 }
 
 impl PackagePolicyPublicApi {
@@ -82,7 +89,7 @@ pub struct PackagePolicyMachineParameterSignature {
     pub contracts: Vec<PackageReviewCallableContract>,
     /// None is open; Some(empty) is an explicit empty ceiling.
     pub published_crash: Option<Vec<PackagePolicyCrashRoute>>,
-    pub service_reach: Option<Vec<PackageReviewServiceIdentity>>,
+    pub service_reach: Option<Vec<PackageReviewServiceIdentity>>, // `None` is open; `Some([])` is an explicit empty ceiling.
     pub service_reach_is_installation_bound: bool,
     pub synchronous_invocations: Vec<PackageReviewSynchronousInvocation>,
     pub suspends: bool,

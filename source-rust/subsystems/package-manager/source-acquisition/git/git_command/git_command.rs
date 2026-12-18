@@ -1,12 +1,23 @@
-// Sealed Git command execution: policy configuration, launch accounting,
-// bounded stream capture, and whole-resolution budget reconciliation.
+// Sealed Git command execution, launch accounting, bounded stream capture, and
+// whole-resolution budget reconciliation.
 //
-// `GitCommandCapture` supplies per-operation capture inputs while deadlines,
-// stderr bounds, and cumulative output accounting remain owned by the command
-// lifecycle. `run_git_output` returns the raw `BoundedProcessOutput` so object
-// inspection protocols can distinguish a clean absence response from a failed
-// process, whereas `run_git`, `run_git_stdout`, and `run_git_bytes_stdout`
-// require a zero exit status.
+// Every Git invocation goes through `run_git_output`: `policy` constructs a
+// sealed `BoundedProcessPrepared` with scrubbed locale, disabled hooks/filters,
+// and an explicit protocol allowlist; `executor.begin_launch()` claims one
+// launch slot and computes a `GitCommandDeadline`; `bounded_process` runs the
+// child under per-stream and aggregate output ceilings; and `reconciliation`
+// resolves error precedence between child failures, cleanup failures, and
+// whole-resolution budget expiry. `run_git_output` returns raw
+// `BoundedProcessOutput` so callers like `cat-file --batch-check` can
+// distinguish clean absence from process failure, whereas `run_git`,
+// `run_git_stdout`, and `run_git_bytes_stdout` require a zero exit status.
+
+// Scope boundary:
+//
+// This module owns Git command policy, bounded capture, and error projection.
+// Process-group / Job Object containment and executable path custody belong to
+// `execution`; repository directory custody belongs to `cache::repository`;
+// object protocol parsing belongs to `objects`.
 
 mod policy;
 pub(crate) mod reconciliation;
@@ -31,9 +42,9 @@ use std::path::Path;
 use std::time::Duration;
 
 pub(crate) struct GitCommandCapture<'a> {
-    pub(crate) operation: &'a str,
+    pub(crate) operation: &'a str, // Diagnostic label attached to timeout, overflow, and exit errors.
     pub(crate) input: BoundedProcessInput,
-    pub(crate) stdout_limit: usize,
+    pub(crate) stdout_limit: usize, // Per-command stdout byte cap; stderr is always capped at `GIT_STDERR_LIMIT`.
 }
 
 impl Default for GitCommandCapture<'_> {

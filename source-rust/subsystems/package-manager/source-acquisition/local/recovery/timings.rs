@@ -1,12 +1,4 @@
-// Opt-in cost observations (`OMEGA_REVIEW_TIMINGS`) for historical local-source
-// recovery.
-//
-// Counts and clocks are disabled unless `OMEGA_REVIEW_TIMINGS` is set in the
-// environment, and the emitted summary line contains no source paths, digests,
-// or identities. `lock_elapsed` covers lock acquisition including directory
-// opening and custody checks as well as any wait; `verification_elapsed` covers
-// selected-tree custody, rehashing, and surrounding collection/lock identity
-// checks (including failed verifications).
+// Opt-in `OMEGA_REVIEW_TIMINGS` instrumentation for `local::recovery`.
 
 use std::time::{Duration, Instant};
 
@@ -18,8 +10,8 @@ pub(super) struct RecoveryTimings {
     direct_lookups: usize,
     direct_hits: usize,
     direct_misses: usize,
-    lock_elapsed: Duration,
-    verification_elapsed: Duration,
+    lock_elapsed: Duration, // Includes directory open, custody checks, and any lock wait.
+    verification_elapsed: Duration, // Covers custody, rehashing, and collection/lock identity checks (including failures).
 }
 
 impl RecoveryTimings {
@@ -73,6 +65,7 @@ impl RecoveryTimings {
     }
 }
 
+// Emits only aggregate counts and durations — never source paths, digests, or identities.
 impl Drop for RecoveryTimings {
     fn drop(&mut self) {
         eprintln!(

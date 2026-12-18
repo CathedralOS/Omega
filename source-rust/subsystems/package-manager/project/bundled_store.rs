@@ -1,19 +1,4 @@
-/*
-Custody-verified persistent store for immutable bundled Build and Product handoffs.
-
-Stores checked `EvaluatedBuild`s, `PackageCompilationInputs`, and precomputed
-`PackageBuildHandoff`s under `<current_user_cache_base()>/CathedralOS/Omega/bundled-build-store/v1/`,
-plus an in-process warm store so repeated resolutions within one CLI invocation
-or across warm invocations skip re-evaluating `{system}`, `{core}`,
-`{allocation}`, and `{allocation_bump}` while never bypassing checks for
-local, Git, staged, or grant-bearing packages.
-
-BLAKE3 commits the compiler fingerprint, deployment context and complete
-immutable capture. The artifact refers to file buffers in that capture by
-ordinal. Its key-bound digest detects corruption and substitution. Authority
-still comes from the private store and package admission. The receiving
-Product runs through the ordinary lowered-form checker.
-*/
+// Custody-verified persistent and in-process store for immutable bundled Build and Product handoffs under `bundled-build-store/v1`.
 
 use super::{
     AcquiredBuildSource, PackageCommandError, SettledRegistration, SettledSource, SourceHost,
@@ -61,15 +46,15 @@ fn bundled_record_limits() -> RecordLimits {
 pub(super) struct StoredBundledChild {
     pub(super) package_name: String,
     pub(super) purpose: DependencyPurpose,
-    pub(super) store_key: [u8; 32],
+    pub(super) store_key: [u8; 32], // Domain-separated BLAKE3 key into `bundled-build-store/v1`.
 }
 
 /// Flat LIFO stack of active bundled-child frames reusing a single contiguous
 /// backing buffer across nested bundled package evaluations.
 #[derive(Default)]
 pub(super) struct BundledChildStack {
-    items: Vec<StoredBundledChild>,
-    frame_starts: Vec<u32>,
+    items: Vec<StoredBundledChild>, // Contiguous storage for all active frames, deduplicated per frame.
+    frame_starts: Vec<u32>,         // Start offset of each nested Build frame into `items`.
 }
 
 impl BundledChildStack {
@@ -104,6 +89,8 @@ impl BundledChildStack {
         let start = start as usize;
         let frame_len = self.items.len().saturating_sub(start);
         let total_entries = frame_len + transitive_children.len() + 1;
+        // Switch from linear scan to a scratch open-addressed table once a frame
+        // grows past 9 entries so deep bundled graphs stay linear in entry count.
         if total_entries > 9 {
             let bucket_count = (total_entries * 2).next_power_of_two().max(16);
             let mask = bucket_count - 1;
@@ -194,7 +181,7 @@ pub(super) struct BundledStoreRecord {
 /// Replaces `BTreeMap<[u8; 32], Arc<BundledStoreRecord>>` with one contiguous
 /// allocation and binary-search lookup.
 struct RetainedEntries<V> {
-    entries: Vec<([u8; 32], V)>,
+    entries: Vec<([u8; 32], V)>, // Kept strictly sorted by 32-byte store key.
 }
 
 impl<V> RetainedEntries<V> {
@@ -204,6 +191,8 @@ impl<V> RetainedEntries<V> {
         }
     }
 
+    // Check the ends first before binary-searching the interior so monotonic
+    // appends and single-entry tables avoid binary search overhead.
     fn lookup_slot(&self, key: &[u8; 32]) -> Result<usize, usize> {
         let Some((last_key, _)) = self.entries.last() else {
             return Err(0);

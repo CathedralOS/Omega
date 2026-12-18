@@ -1,4 +1,5 @@
-// Canonical encoding for complete callable policy rows without private derivation coordinates.
+// Encodes callable policy rows, conformances, and operational facts (capabilities,
+// crashes, mutations, and termination) without private derivation coordinates.
 
 use super::declarations::encode_type_identity;
 use super::encoder::{Encoder, encode_canonical_component};
@@ -115,6 +116,8 @@ pub(in crate::encoding) fn encode_callable(
     encoder.field("conformance_bounds", |encoder| {
         encoder.sequence(&callable.conformance_bounds, encode_conformance_bound)
     })?;
+    // Parameter and return types may reference schema-scoped lifetime binders
+    // declared on this callable, so we pass its binder count to the observer.
     let signature_type = |encoder: &mut Encoder, identity: &_| {
         type_identity_in_scope(encoder, identity, Some(callable.lifetime_parameter_count))
     };

@@ -1,4 +1,12 @@
-// Envelope framing and exact source associations for `omega.lock`, delegating source, policy, and decision semantics to child owners.
+// We own the `omega_lock 4` text envelope and its per-section byte ceilings,
+// coordinating canonical serialization (`writer.rs`), bounded recovery
+// (`reader.rs`), acceptance rows (`acceptance.rs`), accepted compilation inputs
+// (`compilation.rs`), shared resource accounting (`budget.rs`), and lockfile
+// framing errors (`framing.rs`).
+
+// Scope boundary: this module frames and bounds the textual wire envelope while
+// delegating source-closure, policy-membership, and historical-decision
+// semantics to their owning modules.
 
 pub(super) mod acceptance;
 mod budget;

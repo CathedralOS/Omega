@@ -1,7 +1,4 @@
-// We detect source identity replacements (`PackagePolicySourceReplacement`) at
-// the root or at shared `(requester, purpose, alias)` bindings in canonical
-// order. Neither package names nor authored row positions pair otherwise
-// unrelated graph changes.
+// Detects canonical source-identity replacements (`PackagePolicySourceReplacement`) at the root or at shared `(requester, purpose, alias)` bindings.
 
 use super::{PackagePolicyChangeError as Error, PackagePolicyChangeFingerprint, limits::Budget};
 use crate::declarations::dependencies::DependencyPurpose;
@@ -121,10 +118,10 @@ pub(super) fn compare(
 }
 
 enum OrderedBindings<'source> {
-    Borrowed(&'source [CanonicalDependencySourceSelection]),
+    Borrowed(&'source [CanonicalDependencySourceSelection]), // Fast path when `dependency_requests()` is already sorted by `(requester, purpose, alias)`.
     Sorted {
         selections: &'source [CanonicalDependencySourceSelection],
-        indices: Vec<u32>,
+        indices: Vec<u32>, // Permutation of `0..selections.len()` sorted by `(requester, purpose, alias)`.
     },
 }
 

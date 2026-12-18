@@ -1,4 +1,4 @@
-// Error diagnostics for conservative `build.omg` dependency row projection.
+// Defines diagnostic error variants for conservative `build.omg` dependency row projection.
 
 use std::fmt;
 

@@ -88,6 +88,8 @@ pub(crate) fn write_snapshot_file_from_open_root(
         )
     })?;
     let display_path = display_root.join(relative_path);
+    // Create exclusively with `0o600` (on Unix) and `FollowSymlinks::No` so
+    // partial writes are never exposed before `sync_all` and read-only sealing.
     let mut options = CapabilityOpenOptions::new();
     options
         .write(true)

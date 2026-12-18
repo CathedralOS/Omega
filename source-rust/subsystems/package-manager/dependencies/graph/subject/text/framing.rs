@@ -6,11 +6,11 @@ use super::super::usage::Budget;
 use super::Error;
 
 pub(super) struct Writer<'expected> {
-    text: String,
-    maximum: usize,
-    expected: Option<&'expected str>,
-    position: usize,
-    reserved: usize,
+    text: String,                     // Empty in verifying mode (`expected.is_some()`).
+    maximum: usize, // Hard ceiling on total emitted bytes (`maximum_record_bytes`).
+    expected: Option<&'expected str>, // When `Some`, compare emitted bytes in place instead of allocating.
+    position: usize,                  // Bytes written or verified so far.
+    reserved: usize, // Capacity already charged to `budget` and reserved in `text`.
     pub(super) budget: Budget,
 }
 
@@ -130,8 +130,8 @@ impl<'expected> Writer<'expected> {
 }
 
 pub(super) struct Reader<'text> {
-    text: &'text [u8],
-    position: usize,
+    text: &'text [u8], // Validated to be `<= maximum` at construction.
+    position: usize,   // Current byte offset into `text`.
     pub(super) budget: Budget,
 }
 
@@ -235,6 +235,10 @@ impl<'text> Reader<'text> {
             return Err(Error::new("expected quoted source-closure byte string"));
         }
         self.position += 1;
+        // :TwoPassQuotedDecode — First pass counts decoded bytes and enforces
+        // `maximum` before charging `budget`. If `end - 1 - start == length`,
+        // the slice had no escape sequences and we copy or borrow it directly
+        // instead of re-decoding byte by byte.
         let start = self.position;
         let mut length = 0usize;
         while self.decoded_byte()?.is_some() {
@@ -301,6 +305,7 @@ impl<'text> Reader<'text> {
             return Err(Error::new("expected quoted source-closure byte string"));
         }
         self.position += 1;
+        // :TwoPassQuotedDecode
         let start = self.position;
         let mut length = 0usize;
         while self.decoded_byte()?.is_some() {

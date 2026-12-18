@@ -1,8 +1,4 @@
-// We assemble per-package policy change records (`PackagePolicyPackageChange`)
-// across the sorted union of baseline and candidate packages, joining each side
-// to its source-graph occurrence roster and comparing each purpose (`Product`
-// and `Build`) independently so adding a build role neither reuses nor
-// invalidates product consent.
+// Assembles per-package `PackagePolicyPackageChange` records across the sorted union of baseline and candidate packages, comparing `Product` and `Build` occurrences independently.
 
 use super::{
     PackagePolicyChangeError, PackagePolicyChangeFingerprint, PackagePolicyPackageChange,
@@ -139,6 +135,8 @@ pub(super) fn packages(
             baseline_occurrence_contexts != candidate_occurrence_contexts;
         let mut rows = Vec::new();
         let mut audit_present = false;
+        // Compare `Product` and `Build` independently so adding a build role
+        // neither reuses nor invalidates product consent.
         for purpose in DependencyPurpose::ALL {
             let baseline = baselines
                 .iter()

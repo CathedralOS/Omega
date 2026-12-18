@@ -1,15 +1,4 @@
-// Closed structural runtime-requirement evidence used by crash review.
-//
-// Runtime indices copy the checker's runtime-index coordinates verbatim
-// (scalar parameter, assignment index step, program-point field read, or
-// immutable integer local). `StructuralParameterByteLength` measures live carrier extent
-// rather than capacity; `StructuralParameterIndexedRead` retains ordered
-// element selections and the final scalar projection so each index preserves
-// its own extent obligation; `RepresentationView` observes storage bits under
-// the target carrier without numeric conversion; float literals retain exact
-// IEEE interchange bits (format, signed zero, and NaN payload); and
-// `StructuralIdentity` records proof identity of whole values rather than an
-// executable field-by-field comparison.
+// Closed structural runtime-requirement expression vocabulary used by crash review.
 
 use super::contracts::PackageReviewArithmeticDomain;
 
@@ -24,6 +13,7 @@ pub enum PackageReviewStructuralPredicatePathSegment {
     RuntimeIndex(PackageReviewRuntimeIndex),
 }
 
+// Copies the checker's runtime-index coordinates verbatim.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageReviewRuntimeIndex {
     Parameter { position: u32 },
@@ -90,10 +80,12 @@ pub enum PackageReviewScalarExpression {
         path: Vec<PackageReviewStructuralPredicatePathSegment>,
         primitive_type: PackageReviewPrimitiveType,
     },
+    // Measures live carrier extent rather than allocated capacity.
     StructuralParameterByteLength {
         parameter_position: u32,
         path: Vec<PackageReviewStructuralPredicatePathSegment>,
     },
+    // Retains ordered element selections and the final scalar projection so each index keeps its own extent obligation.
     StructuralParameterIndexedRead {
         parameter_position: u32,
         path: Vec<PackageReviewStructuralPredicatePathSegment>,
@@ -122,13 +114,14 @@ pub enum PackageReviewScalarExpression {
         operand: Box<PackageReviewScalarExpression>,
         range: PackageReviewIntegerRange,
     },
+    // Observes storage bits under the target carrier without numeric conversion.
     RepresentationView {
         primitive_type: PackageReviewPrimitiveType,
         operand: Box<PackageReviewScalarExpression>,
     },
     Boolean(Box<PackageReviewBooleanExpression>),
-    Float32Literal(u32),
-    Float64Literal(u64),
+    Float32Literal(u32), // Exact IEEE 754 binary32 interchange bits (preserving signed zero and NaN payload).
+    Float64Literal(u64), // Exact IEEE 754 binary64 interchange bits (preserving signed zero and NaN payload).
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,6 +162,7 @@ pub enum PackageReviewBooleanExpression {
         left: PackageReviewStructuralParameterField,
         right: PackageReviewStructuralParameterField,
     },
+    // Records proof identity of whole values rather than an executable field-by-field comparison.
     StructuralIdentity {
         left: PackageReviewStructuralParameterField,
         right: PackageReviewStructuralParameterField,

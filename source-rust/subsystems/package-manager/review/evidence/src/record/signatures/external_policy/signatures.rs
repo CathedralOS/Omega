@@ -1,4 +1,4 @@
-// Lossless external callable policy signatures and requirement associations.
+// Lossless external callable signatures and fulfilled requirement associations for external supply rows.
 
 use crate::record::accessors::field_projection_accessors;
 use crate::record::{

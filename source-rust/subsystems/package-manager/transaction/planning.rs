@@ -1,5 +1,4 @@
-// Plan `build.omg` dependency edits and source-qualified update selections (`install` and `update`).
-// Because one authored alias may select a different package per dependency scope (`Product` vs. `Build`), `--to` requires that selection to resolve to a single package and updates every root-authored Git edge sharing that package's repository lineage in lockstep.
+// Plan `build.omg` dependency edits and source-qualified package update selections for `install` and `update`.
 
 use super::{PackageCommandError, PackageCommandKind, failure};
 use crate::declarations::{
@@ -66,6 +65,9 @@ pub(super) fn update(
     if let Some(revision) = revision {
         let subject = subject.expect("selected update has an accepted graph");
         let updates = updates.as_ref().expect("--to has one selection");
+        // One authored alias can resolve to different packages across `Product` vs. `Build`
+        // scopes, so `--to` requires a single selected package and updates every root-authored
+        // Git edge sharing that package's repository lineage in lockstep.
         let [selected] = updates.as_slice() else {
             return Err(failure(
                 "--to requires exactly one package or root dependency alias",
@@ -220,8 +222,10 @@ fn root_dependency_requests(
     &requests[start..end]
 }
 
+// Open-addressed duplicate index over `selected` indices, used when `names.len() > 4`
+// to avoid quadratic scans while staying in flat `Vec` storage.
 struct FlatSelectedPackageIndex {
-    buckets: Vec<usize>,
+    buckets: Vec<usize>, // Power-of-two table storing indices into `selected`; `usize::MAX` marks empty slots.
     entry_count: usize,
 }
 

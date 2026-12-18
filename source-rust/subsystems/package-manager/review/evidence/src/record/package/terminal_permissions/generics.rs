@@ -1,4 +1,4 @@
-// Exact declaration binder association for terminal permissions without parsing or allocating identities.
+// Validation that generic terminal service methods bind their schema arguments directly to the service's own declaration telescope without heap allocation.
 
 use super::PackagePolicyTerminalService;
 use crate::record::public_policy::validation::scope;
@@ -11,6 +11,8 @@ pub(super) fn validate(service: &PackagePolicyTerminalService) -> Result<(), &'s
     );
     crate::record::public_policy::validation::signatures::parameters(&scope, 0)?;
     for method in &service.methods {
+        // Generic terminal services have no concrete monomorphized receiver, so
+        // they cannot carry concrete `calling` plans (`!static_parameters.is_empty() && !calling.is_empty()`).
         if method.signature.schema_lifetime_parameter_count != service.lifetime_parameter_count
             || method.signature.application_lifetime_parameter_count != 0
             || method
@@ -64,6 +66,9 @@ impl crate::record::PackageReviewTypeIdentity {
     }
 }
 
+// Formats `signature-type(named(name(service-parameter:{ordinal})),named)` using
+// a 96-byte stack buffer so validation compares against `argument.canonical` via
+// `IdentityComparison` with zero heap allocation.
 fn write_service_parameter_identity(writer: &mut impl Write, ordinal: usize) -> std::fmt::Result {
     let mut runtime = StackIdentity {
         bytes: [0; 96],

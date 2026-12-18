@@ -1,14 +1,14 @@
-// Normalized restricted build-host request meaning retained for comparison.
+// Normalized restricted build-host request records retained for offline policy comparison.
 //
-// These records mirror package build-execution requests in evidence vocabulary
-// so an installer can retain accepted request meaning (e.g. in `omega.lock`)
-// without storing host paths, live handles, or ephemeral capabilities. A
-// captured source inventory is recorded by presence (`captured: bool`) only:
-// captured counts and identity bind source content, and folding them into the
-// retained row would demand a fresh acceptance on every source edit even when
-// the requested authority is unchanged. `UnscopedFilesystemExecution` remains
-// in the enum so review surfaces it if an evaluator ever carries it, even
-// though build admission issues only scoped grants.
+// We mirror package build-execution requests in evidence vocabulary so an
+// installer can retain accepted request meaning (e.g. in `omega.lock`) without
+// storing host paths, live handles, or ephemeral capabilities. We record a
+// captured source inventory by presence (`captured: bool`) only: counts and
+// digests bind source content, so folding them into the retained row would
+// force re-acceptance on every source edit even when requested authority is
+// unchanged. `UnscopedFilesystemExecution` stays in the enum so review surfaces
+// it if an evaluator ever carries it, even though build admission issues only
+// scoped grants.
 
 use build_consent::{
     RestrictedBuildBounds, RestrictedBuildGrant, RestrictedBuildGrantRoot,
@@ -48,9 +48,9 @@ pub(crate) struct PackagePolicyEvaluationSponsorLimits {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct PackagePolicyRequiredOutputs {
-    bytes: Vec<u8>,
+    bytes: Vec<u8>, // Packed UTF-8/raw relative output paths concatenated with no separator.
     /// Cumulative end offset in `bytes` for each required output path.
-    ends: Vec<usize>,
+    ends: Vec<usize>, // Monotonically non-decreasing; entry `i` spans `ends[i - 1]..ends[i]`.
 }
 
 impl PackagePolicyRequiredOutputs {

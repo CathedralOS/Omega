@@ -1,30 +1,34 @@
-/*
-We establish package-source identity and acquire hostile local and Git sources
-into immutable, capability-custodied snapshots.
+// We establish package-source identity and acquire hostile local and Git sources
+// into immutable, capability-custodied snapshots.
+//
+// `identity` names immutable package sources (`SourceLineage`,
+// `ImmutableSourceResolution`, and canonical digests), `tree` owns source-neutral
+// capability-relative traversal and content hashing, and `local` and `git` acquire
+// hostile source trees under shared `snapshot` and `custody` machinery.
+//
+// `SourceResolver` is the session entry point: it retains private storage custody
+// under `<cache_base>/CathedralOS/Omega/source/v1` with three direct child lanes
+// (`git-sources`, `workspace-members`, `external-local-sources`) and selects the
+// host Git executable once. Git selection is optional so local-only resolution
+// still works when no host Git binary is installed. `for_current_user` fails closed
+// without falling back to a shared temporary directory; `for_hardened_base` exists
+// only for tests to place an isolated custody boundary.
 
-`identity` names immutable package sources (`SourceLineage`,
-`ImmutableSourceResolution`, and canonical digests), `tree` owns source-neutral
-capability-relative traversal and content hashing, and `local` and `git` acquire
-hostile source trees under shared `snapshot` and `custody` machinery. We stop at
-immutable source custody; package declarations, dependency graph construction,
-review, and admission belong to `package-manager`.
-*/
+// We stop at immutable source custody. Package declarations, dependency graph
+// construction, policy review, and admission belong to `package-manager`.
 
-/*
-Hostile source trees on a developer machine or remote Git transport can mutate
-mid-read, traverse symlinks outside the package root, or tamper with shared cache
-directories. By routing every acquisition through capability-rooted directory
-handles, bounded process execution, and read-only published snapshots verified
-against domain-separated digests, we ensure downstream compilation and review
-consume a fixed byte-for-byte source tree.
-*/
+// Hostile source trees on a developer machine or remote Git transport can mutate
+// mid-read, traverse symlinks outside the package root, or tamper with shared cache
+// directories. By routing every acquisition through capability-rooted directory
+// handles, bounded process execution, and read-only published snapshots verified
+// against domain-separated digests, we ensure downstream compilation and review
+// consume a fixed byte-for-byte source tree.
 
-/*
-- Capability-rooted directory custody: `custody`, `storage`, `SourceResolver`
-- Source lineage and object digests: `identity`
-- Bounded tree capture and hashing: `tree`, `snapshot`
-- Local and Git acquisition pipelines: `local`, `git`, `observations`
-*/
+// Module map:
+// - Capability-rooted directory custody: `custody`, `storage`, `SourceResolver`
+// - Source lineage and object digests: `identity`
+// - Bounded tree capture and hashing: `tree`, `snapshot`
+// - Local and Git acquisition pipelines: `local`, `git`, `observations`
 
 #![forbid(unsafe_code)]
 
@@ -61,19 +65,7 @@ pub use selection::{SourceCaptureObligation, SourceCaptureRequest};
 #[cfg(test)]
 mod test_support;
 
-/*
-Source-resolution session retaining private storage custody and selecting the
-host Git executable once.
-
-Git quarantine, local snapshots, publication stages, and locks remain
-descendants of the retained root (`git-sources`, `workspace-members`, and
-`external-local-sources`). Git selection belongs to the session rather than its
-directories so local-only resolution remains available when no host Git
-executable is present. `for_current_user` fails closed without a temporary
-directory fallback; `for_hardened_base` exists only for tests to place an
-isolated custody boundary. On Windows, `verify_path_identity` reconciles the
-parent root before and after verifying direct child lane identities.
-*/
+// Session state retaining private storage custody and the optional host Git selection.
 
 use crate::source_acquisition::custody::tree::StorageCustodyKind;
 use crate::source_acquisition::git::executable::selection::{
@@ -90,11 +82,11 @@ const EXTERNAL_LOCAL_SOURCES: &str = "external-local-sources";
 
 #[derive(Debug)]
 pub struct SourceResolver {
-    root: RetainedStorageRoot,
+    root: RetainedStorageRoot, // Private cache root (`.../CathedralOS/Omega/source/v1`).
     git_sources: RetainedStorageLane,
     workspace_members: RetainedStorageLane,
     external_local_sources: RetainedStorageLane,
-    primary_git: Option<PrimaryGitSelection>,
+    primary_git: Option<PrimaryGitSelection>, // `None` when no trusted host Git binary was found; local resolution still works.
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -152,6 +144,8 @@ impl SourceResolver {
             #[cfg(not(windows))]
             lane.verify_path_identity()?;
         }
+        // On Windows, re-verify the parent root after checking direct child lanes so an
+        // interleaved rename of the root cannot hide a swapped lane handle.
         #[cfg(windows)]
         self.root.verify_path_identity()?;
         Ok(())

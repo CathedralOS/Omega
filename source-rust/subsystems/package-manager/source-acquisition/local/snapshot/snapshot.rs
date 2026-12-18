@@ -1,13 +1,24 @@
-// Local snapshot staging, publication, reuse, and topology checks.
+// We stage, publish, and reuse immutable local-source snapshots inside a
+// retained storage lane's `LOCAL_CACHE_SNAPSHOTS` collection.
 //
-// `publish_local_snapshot_in_retained_collection` locks the target
-// `source-v2-<digest>` slot and either verifies an existing publication left by
-// an earlier invocation (`verify_local_snapshot`) or materializes and verifies a
-// new one (`materialize_local_snapshot_from_open_parent`). Because both branches
-// already hash the published tree once, `finalize_local_tree` compares the
-// resulting `ResolvedLocalSource` identity directly against the proposed tree
-// and re-verifies outer custody and the requested live root without hashing the
+// `publish_local_snapshot_in_retained_collection` derives the deterministic
+// `source-v2-<custody_identity>` slot from the canonical live root and content
+// digest, acquires the per-slot `StorageEntryLock`, and inspects the slot with
+// `symlink_metadata` so symlinks are never followed. If a concrete publication
+// already exists from an earlier run, we verify it with `verify_local_snapshot`;
+// otherwise we materialize and verify a fresh one. Because both branches hash
+// the published tree once, `finalize_local_tree` compares the resulting
+// `ResolvedLocalSource` identity directly against the proposed tree and
+// re-verifies outer custody and the requested live root without hashing the
 // snapshot bytes a second time.
+//
+// Scope boundary: `validate_retained_local_snapshot_topology` refuses any
+// overlap between the live checkout and the snapshot cache so publication never
+// writes into the directory being captured or captures its own cache.
+//
+// Companion files:
+// - `address.rs`: origin-and-content custody address and slot/lock naming.
+// - `materialize.rs`: staged directory writes, read-only sealing, and atomic publish.
 
 mod address;
 mod materialize;
