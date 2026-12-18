@@ -367,3 +367,352 @@ public machine test_literal_projection_closed_eval_and_balanced_join()
     require_true(!|pfm|::egraph_find_path(@g, 30u32, 30u32, 64u32, @mutable steps[..]).found);
     require_true(!|pfm|::egraph_find_path(@g, neg_one, lit_neg_one, 64u32, @mutable steps[0u64..0u64]).found);
 }
+
+public machine test_float_egraph_unbounded_slices()
+    satisfies PropositionsFloatMeaningTests::run
+    crashes? Trap
+{
+    // Allocate a 64-node / 128-edge / 256-adj / 128-user / 256-queue slice E-graph (> old 32/64/128 caps).
+    mutable h: |pfm|::FloatEGraphHeader = zero_value::<|pfm|::FloatEGraphHeader>();
+    mutable nodes: [|pfm|::FloatEGraphNode; 64] = zero_value::<[|pfm|::FloatEGraphNode; 64]>();
+    mutable users: [|pfm|::UserNode; 128] = zero_value::<[|pfm|::UserNode; 128]>();
+    mutable adj: [|pfm|::AdjNode; 256] = zero_value::<[|pfm|::AdjNode; 256]>();
+    mutable edges: [|pfm|::ProofEdge; 128] = zero_value::<[|pfm|::ProofEdge; 128]>();
+    mutable queue: [u32; 256] = zero_value::<[u32; 256]>();
+
+    |pfm|::egraph_slice_init(@mutable h, @mutable nodes[..]);
+    require_true(h.ok && h.node_count == 0u32);
+
+    // 1. Intern 48 f32 projections (ids 0..47, well beyond the old 32-node cap) and join in a 47-edge chain.
+    intern_projs(@mutable h, @mutable nodes[..], @mutable users[..], @mutable adj[..], @mutable edges[..], @mutable queue[..], 0u32);
+    join_chain(@mutable h, @mutable nodes[..], @mutable users[..], @mutable adj[..], @mutable edges[..], @mutable queue[..], 0u32);
+    require_true(h.ok && h.node_count == 48u32 && h.edge_count == 47u32);
+    require_true(|pfm|::egraph_slice_root(@h, @nodes[..], 0u32) == |pfm|::egraph_slice_root(@h, @nodes[..], 47u32));
+
+    // 2. Intern add(p0, p1) and add(p47, p1) -> congruence closure merges them at node indices >= 48!
+    let add_a: u32 = |pfm|::egraph_slice_intern(
+        @mutable h,
+        @mutable nodes[..],
+        @mutable users[..],
+        @mutable adj[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_APPLICATION,
+            format: |pfm|::FMT_F32,
+            contract: |pfm|::OP_ADD,
+            arg_count: 2u8,
+            symbol_or_has_lit: 0u32,
+            lit_bits: 0u64,
+            arg0: 0u32,
+            arg1: 1u32,
+            arg2: 0u32
+        }
+    );
+    let add_b: u32 = |pfm|::egraph_slice_intern(
+        @mutable h,
+        @mutable nodes[..],
+        @mutable users[..],
+        @mutable adj[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_APPLICATION,
+            format: |pfm|::FMT_F32,
+            contract: |pfm|::OP_ADD,
+            arg_count: 2u8,
+            symbol_or_has_lit: 0u32,
+            lit_bits: 0u64,
+            arg0: 47u32,
+            arg1: 1u32,
+            arg2: 0u32
+        }
+    );
+
+    // 3. Also test WidenNarrowRoundtrip and ClosedEval negate on nodes beyond index 48.
+    let wide47: u32 = |pfm|::egraph_slice_intern(
+        @mutable h,
+        @mutable nodes[..],
+        @mutable users[..],
+        @mutable adj[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_APPLICATION,
+            format: |pfm|::FMT_F64,
+            contract: |pfm|::OP_CONVERT,
+            arg_count: 1u8,
+            symbol_or_has_lit: 0u32,
+            lit_bits: 0u64,
+            arg0: 47u32,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+    let narrow47: u32 = |pfm|::egraph_slice_intern(
+        @mutable h,
+        @mutable nodes[..],
+        @mutable users[..],
+        @mutable adj[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_APPLICATION,
+            format: |pfm|::FMT_F32,
+            contract: |pfm|::OP_CONVERT,
+            arg_count: 1u8,
+            symbol_or_has_lit: 0u32,
+            lit_bits: 0u64,
+            arg0: wide47,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+    let lit_pos: u32 = |pfm|::egraph_slice_intern(
+        @mutable h,
+        @mutable nodes[..],
+        @mutable users[..],
+        @mutable adj[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_LITERAL,
+            format: |pfm|::FMT_F32,
+            contract: 0u8,
+            arg_count: 0u8,
+            symbol_or_has_lit: 0u32,
+            lit_bits: 1065353216u64,
+            arg0: 0u32,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+    let neg_pos: u32 = |pfm|::egraph_slice_intern(
+        @mutable h,
+        @mutable nodes[..],
+        @mutable users[..],
+        @mutable adj[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_APPLICATION,
+            format: |pfm|::FMT_F32,
+            contract: |pfm|::OP_NEGATE,
+            arg_count: 1u8,
+            symbol_or_has_lit: 0u32,
+            lit_bits: 0u64,
+            arg0: lit_pos,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+    let lit_neg: u32 = |pfm|::egraph_slice_intern(
+        @mutable h,
+        @mutable nodes[..],
+        @mutable users[..],
+        @mutable adj[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_LITERAL,
+            format: |pfm|::FMT_F32,
+            contract: 0u8,
+            arg_count: 0u8,
+            symbol_or_has_lit: 0u32,
+            lit_bits: 3212836864u64,
+            arg0: 0u32,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+
+    |pfm|::egraph_slice_finish(@mutable h, @mutable nodes[..], @mutable users[..], @mutable adj[..], @mutable edges[..], @mutable queue[..]);
+    require_true(h.ok);
+    require_true(|pfm|::egraph_slice_root(@h, @nodes[..], add_a) == |pfm|::egraph_slice_root(@h, @nodes[..], add_b));
+    require_true(|pfm|::egraph_slice_root(@h, @nodes[..], narrow47) == |pfm|::egraph_slice_root(@h, @nodes[..], 47u32));
+    require_true(|pfm|::egraph_slice_root(@h, @nodes[..], neg_pos) == |pfm|::egraph_slice_root(@h, @nodes[..], lit_neg));
+
+    // 4. Timestamped 47-hop proof path (> old 32-step cap) from node 0 to node 47.
+    mutable vis: [bool; 64] = zero_value::<[bool; 64]>();
+    mutable pnode: [u32; 64] = zero_value::<[u32; 64]>();
+    mutable pedge: [u32; 64] = zero_value::<[u32; 64]>();
+    mutable bfs_q: [u32; 64] = zero_value::<[u32; 64]>();
+    mutable rev_s: [|pfm|::PathStep; 64] = zero_value::<[|pfm|::PathStep; 64]>();
+    mutable out_s: [|pfm|::PathStep; 64] = zero_value::<[|pfm|::PathStep; 64]>();
+
+    let p47: |pfm|::SlicePathResult = |pfm|::egraph_slice_find_path(
+        @h,
+        @nodes[..],
+        @adj[..],
+        @edges[..],
+        0u32,
+        47u32,
+        47u32,
+        @mutable vis[..],
+        @mutable pnode[..],
+        @mutable pedge[..],
+        @mutable bfs_q[..],
+        @mutable rev_s[..],
+        @mutable out_s[..]
+    );
+    require_true(p47.ok && p47.found && p47.step_count == 47u32 && out_s[0u64].from == 0u32 && out_s[46u64].to == 47u32);
+
+    // Timestamp max_time=46 blocks edge 46 -> not found (dirty vis reused!).
+    let p_blk: |pfm|::SlicePathResult = |pfm|::egraph_slice_find_path(
+        @h,
+        @nodes[..],
+        @adj[..],
+        @edges[..],
+        0u32,
+        47u32,
+        46u32,
+        @mutable vis[..],
+        @mutable pnode[..],
+        @mutable pedge[..],
+        @mutable bfs_q[..],
+        @mutable rev_s[..],
+        @mutable out_s[..]
+    );
+    require_true(p_blk.ok && !p_blk.found);
+
+    // Undersized out_steps (46 < 47) fails closed (ok=false).
+    let p_oom_out: |pfm|::SlicePathResult = |pfm|::egraph_slice_find_path(
+        @h,
+        @nodes[..],
+        @adj[..],
+        @edges[..],
+        0u32,
+        47u32,
+        47u32,
+        @mutable vis[..],
+        @mutable pnode[..],
+        @mutable pedge[..],
+        @mutable bfs_q[..],
+        @mutable rev_s[..],
+        @mutable out_s[..46u64]
+    );
+    require_true(!p_oom_out.ok && !p_oom_out.found);
+
+    // Undersized visited scratch fails closed (ok=false).
+    let p_oom_vis: |pfm|::SlicePathResult = |pfm|::egraph_slice_find_path(
+        @h,
+        @nodes[..],
+        @adj[..],
+        @edges[..],
+        0u32,
+        47u32,
+        47u32,
+        @mutable vis[..32u64],
+        @mutable pnode[..],
+        @mutable pedge[..],
+        @mutable bfs_q[..],
+        @mutable rev_s[..],
+        @mutable out_s[..]
+    );
+    require_true(!p_oom_vis.ok && !p_oom_vis.found);
+
+    // 5. Undersized node slice sets h.ok = false fail-closed on intern overflow.
+    mutable h_sm: |pfm|::FloatEGraphHeader = zero_value::<|pfm|::FloatEGraphHeader>();
+    mutable nodes_sm: [|pfm|::FloatEGraphNode; 1] = zero_value::<[|pfm|::FloatEGraphNode; 1]>();
+    |pfm|::egraph_slice_init(@mutable h_sm, @mutable nodes_sm[..]);
+    let n0: u32 = |pfm|::egraph_slice_intern(
+        @mutable h_sm,
+        @mutable nodes_sm[..],
+        @mutable users[..],
+        @mutable adj[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_PROJECTION,
+            format: |pfm|::FMT_F32,
+            contract: 0u8,
+            arg_count: 0u8,
+            symbol_or_has_lit: 10u32,
+            lit_bits: 0u64,
+            arg0: 0u32,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+    require_true(h_sm.ok && n0 == 0u32);
+    let n1: u32 = |pfm|::egraph_slice_intern(
+        @mutable h_sm,
+        @mutable nodes_sm[..],
+        @mutable users[..],
+        @mutable adj[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_PROJECTION,
+            format: |pfm|::FMT_F32,
+            contract: 0u8,
+            arg_count: 0u8,
+            symbol_or_has_lit: 20u32,
+            lit_bits: 0u64,
+            arg0: 0u32,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+    require_true(!h_sm.ok && n1 == |pfm|::INVALID_U32);
+
+    machine intern_projs(
+        h: @mutable |pfm|::FloatEGraphHeader,
+        nodes: @mutable [|pfm|::FloatEGraphNode],
+        users: @mutable [|pfm|::UserNode],
+        adj: @mutable [|pfm|::AdjNode],
+        edges: @mutable [|pfm|::ProofEdge],
+        queue: @mutable [u32],
+        i: u32
+    )
+        requires i <= 48u32
+        terminates by 48u32 - i
+    {
+        transition i < 48u32 {
+            false -> {},
+            true -> {
+                _ = |pfm|::egraph_slice_intern(
+                    h,
+                    nodes,
+                    users,
+                    adj,
+                    edges,
+                    queue,
+                    |pfm|::RawFloatValue {
+                        kind: |pfm|::VAL_PROJECTION,
+                        format: |pfm|::FMT_F32,
+                        contract: 0u8,
+                        arg_count: 0u8,
+                        symbol_or_has_lit: 1000u32 + i,
+                        lit_bits: 0u64,
+                        arg0: 0u32,
+                        arg1: 0u32,
+                        arg2: 0u32
+                    }
+                );
+                intern_projs(h, nodes, users, adj, edges, queue, i + 1u32)
+            }
+        }
+    }
+
+    machine join_chain(
+        h: @mutable |pfm|::FloatEGraphHeader,
+        nodes: @mutable [|pfm|::FloatEGraphNode],
+        users: @mutable [|pfm|::UserNode],
+        adj: @mutable [|pfm|::AdjNode],
+        edges: @mutable [|pfm|::ProofEdge],
+        queue: @mutable [u32],
+        i: u32
+    )
+        requires i <= 47u32
+        terminates by 47u32 - i
+    {
+        transition i < 47u32 {
+            false -> {},
+            true -> {
+                |pfm|::egraph_slice_join(h, nodes, users, adj, edges, queue, i, i + 1u32, |pfm|::REASON_PREMISE, 0u32);
+                join_chain(h, nodes, users, adj, edges, queue, i + 1u32)
+            }
+        }
+    }
+}
