@@ -19,29 +19,8 @@ use terminal_psi::{
 };
 use terminal_semantics::calls::owned_activation;
 
-pub(crate) fn settle<'a>(
-    input: &AdmissionSource,
-    profile: target::TargetProfile,
-    policy: &TerminalAuthorityPolicy,
-) -> Result<
-    (
-        Vec<AdmittedBoundarySettlement<'a>>,
-        Vec<AdmittedTerminalMechanism>,
-    ),
-    Vec<Diagnostic>,
-> {
-    let module = input.module();
-    let has_owned_activation = module.interfaces.boundary_machines.iter().any(|decl| {
-        matches!(
-            decl.declaration.as_ref().map(|row| row.execution),
-            Some(CheckedBoundaryExecution::OwnedActivation(_))
-        )
-    });
-    if !has_owned_activation {
-        return Ok((Vec::new(), Vec::new()));
-    }
-    let catalog = &input.plan().structural_types;
-    let profile_supported = matches!(
+const fn profile_supports_fixed_activation(profile: target::TargetProfile) -> bool {
+    matches!(
         profile,
         target::TargetProfile::LinuxX64
             | target::TargetProfile::LinuxArm64
@@ -54,7 +33,37 @@ pub(crate) fn settle<'a>(
             | target::TargetProfile::Wasm32WasiP2
             | target::TargetProfile::Wasm64Wasi
             | target::TargetProfile::Wasm64Freestanding
-    );
+    )
+}
+
+pub(crate) fn settle<'a>(
+    input: &AdmissionSource,
+    profile: target::TargetProfile,
+    policy: &TerminalAuthorityPolicy,
+) -> Result<
+    (
+        Vec<AdmittedBoundarySettlement<'a>>,
+        Vec<AdmittedTerminalMechanism>,
+    ),
+    Vec<Diagnostic>,
+> {
+    let module = input.module();
+    let owned_activation_count = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .filter(|decl| {
+            matches!(
+                decl.declaration.as_ref().map(|row| row.execution),
+                Some(CheckedBoundaryExecution::OwnedActivation(_))
+            )
+        })
+        .count();
+    if owned_activation_count == 0 {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let catalog = &input.plan().structural_types;
+    let profile_supported = profile_supports_fixed_activation(profile);
     let pointer_size = u32::try_from(profile.native_target().pointer_size);
     let policy_abi = CallingPolicy::native_for_target(profile.native_target());
     let mut geometry = None;
@@ -65,9 +74,6 @@ pub(crate) fn settle<'a>(
         let abstract_operations::AbstractOperation::BoundaryCall { boundary, .. } = op else {
             continue;
         };
-        if !reached.insert(*boundary) {
-            continue;
-        }
         let Some(decl) = module.boundary_machine(*boundary) else {
             continue;
         };
@@ -76,6 +82,9 @@ pub(crate) fn settle<'a>(
         else {
             continue;
         };
+        if !reached.insert(*boundary) {
+            continue;
+        }
         let fail = |reason: &str| {
             vec![
                 Diagnostic::error(format!(
@@ -132,6 +141,9 @@ pub(crate) fn settle<'a>(
             boundary: *boundary,
             mechanism: mechanism.into(),
         });
+        if settled.len() == owned_activation_count {
+            break;
+        }
     }
     Ok((settled, mechanisms))
 }
@@ -437,4 +449,31 @@ fn case<const N: usize>(
             .ok_or("activation result has no native tag for its selected case")?,
         fields: places,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_supports_fixed_activation_matches_hosted_and_wasm_allowlist() {
+        for supported in [
+            target::TargetProfile::LinuxX64,
+            target::TargetProfile::LinuxArm64,
+            target::TargetProfile::MacosArm64,
+            target::TargetProfile::MacosX64,
+            target::TargetProfile::WindowsX64,
+            target::TargetProfile::WindowsArm64,
+            target::TargetProfile::Wasm32Wasi,
+            target::TargetProfile::Wasm32Freestanding,
+            target::TargetProfile::Wasm32WasiP2,
+            target::TargetProfile::Wasm64Wasi,
+            target::TargetProfile::Wasm64Freestanding,
+        ] {
+            assert!(profile_supports_fixed_activation(supported));
+        }
+        assert!(!profile_supports_fixed_activation(
+            target::TargetProfile::UefiX64
+        ));
+    }
 }

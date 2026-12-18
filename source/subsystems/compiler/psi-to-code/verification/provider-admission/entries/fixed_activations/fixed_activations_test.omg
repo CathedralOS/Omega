@@ -305,3 +305,198 @@ public machine test_fixed_activations_refusals()
     over_ops.op_count = 33;
     require_true(|fa|::settle_fixed_activations(@over_ops).status == |fa|::FA_ERR_CAPACITY_EXCEEDED);
 }
+
+machine init_unbounded_types_and_bounds_40(
+    types: @mutable [|fa|::StructuralTypeInfo],
+    bounds: @mutable [|fa|::BoundaryDecl],
+    idx: u64
+)
+    requires 40u64 <= types.length && 40u64 <= bounds.length && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition idx < 40u64 {
+        true -> {
+            let rev: u64 = 39u64 - idx;
+            mutable ti: |fa|::StructuralTypeInfo;
+            ti.type_id = 100u64 + rev;
+            ti.has_physical_shape = true;
+            ti.shape_bytes = 24u64;
+            ti.shape_align = 8u64;
+            ti.record_field_count = 1u64;
+            ti.record_fields[0u64] = |fa|::FieldLayout {
+                field_id: 77u64,
+                erased: false,
+                byte_offset: 4u64 + rev,
+                byte_size: 16u64
+            };
+            types[idx] = ti;
+
+            mutable b: |fa|::BoundaryDecl;
+            b.boundary_id = 200u64 + rev;
+            match rev < 8u64 {
+                true -> {
+                    b.activation_op = |fa|::ACT_NONE;
+                },
+                false -> {
+                    match (rev % 2u64) == 0u64 {
+                        true -> {
+                            b.activation_op = |fa|::ACT_PARK;
+                            b.param_order_len = 1u64;
+                            b.param_order[0u64] = |fa|::PARAM_STRUCTURAL;
+                            b.struct_param_len = 1u64;
+                            b.struct_params[0u64] = |fa|::StructuralParamSpec {
+                                type_id: 100u64 + rev,
+                                access: |fa|::ACCESS_BORROWED,
+                                multiplicity: |fa|::MULT_AFFINE
+                            };
+                            b.result_kind = |fa|::RES_SCALAR;
+                            b.result_scalar_bytes = 4u64;
+                            b.shape_spec.anchor_field_id = 77u64;
+                        },
+                        false -> {
+                            b.activation_op = |fa|::ACT_LEASE_GET_MUTABLE;
+                            b.result_kind = |fa|::RES_UNIT;
+                            b.shape_spec.worker_machine = 500u64 + rev;
+                        }
+                    };
+                    b.abi_transport_ok = true;
+                    b.policy_allowed = true;
+                    b.in_builtin_catalog = true;
+                }
+            };
+            bounds[idx] = b;
+            init_unbounded_types_and_bounds_40(types, bounds, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine init_unbounded_ops_120(
+    ops: @mutable [|fa|::PlanOp],
+    idx: u64
+)
+    requires 120u64 <= ops.length && idx <= 120u64
+    terminates by 120u64 - idx
+{
+    transition idx < 120u64 {
+        true -> {
+            // 3 passes over all 40 boundaries (duplicates + ACT_NONE + 32 OwnedActivations).
+            ops[idx] = |fa|::PlanOp {
+                kind: |fa|::OP_BOUNDARY_CALL,
+                boundary_id: 200u64 + (idx % 40u64)
+            };
+            init_unbounded_ops_120(ops, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_fixed_activations_unbounded_40_and_fail_closed()
+    satisfies FixedActivationsTests::run
+    crashes? Trap
+    reaches none
+{
+    let cfg: |fa|::UnboundedSettleConfig = |fa|::UnboundedSettleConfig {
+        profile: |fa|::PROFILE_LINUX_X64,
+        pointer_size: 8u64,
+        scalar_ref_bytes: 16u64,
+        scalar_ref_addr_offset: 8u64,
+        scalar_ref_addr_bytes: 8u64,
+        catalog_valid: 1u64
+    };
+    mutable types: [|fa|::StructuralTypeInfo; 40];
+    mutable bounds: [|fa|::BoundaryDecl; 40];
+    mutable ops: [|fa|::PlanOp; 120];
+    init_unbounded_types_and_bounds_40(@mutable types[..], @mutable bounds[..], 0u64);
+    init_unbounded_ops_120(@mutable ops[..], 0u64);
+
+    mutable type_order: [u64; 40];
+    mutable boundary_order: [u64; 40];
+    mutable seen: [u8; 40];
+    mutable out_settled: [|fa|::SettledActivation; 40];
+
+    let res: |fa|::UnboundedSettleResult = |fa|::settle_fixed_activations_unbounded(
+        @cfg,
+        @types[..],
+        @bounds[..],
+        @ops[..],
+        @mutable type_order[..],
+        @mutable boundary_order[..],
+        @mutable seen[..],
+        @mutable out_settled[..]
+    );
+    // 32 of the 40 boundaries are OwnedActivation (rev 8..39); duplicates deduplicated in O(1).
+    require_true(res.status == |fa|::FA_OK && res.fast_path_skipped == 0u64 && res.settled_count == 32u64);
+    // First settled is boundary 208 (rev=8, ACT_PARK): anchor offset (4 + 8) + 8 = 20, bytes = 8, reply_bytes = 4.
+    require_true(out_settled[0u64].boundary_id == 208u64 && out_settled[0u64].anchor.offset == 20u64 && out_settled[0u64].anchor.bytes == 8u64
+        && out_settled[0u64].reply_bytes == 4u64);
+    // Last settled is boundary 239 (rev=39, ACT_LEASE_GET_MUTABLE): worker_machine = 539, mutable_access = true.
+    require_true(out_settled[31u64].boundary_id == 239u64 && out_settled[31u64].mutable_access && out_settled[31u64].worker_machine == 539u64);
+
+    // Fail-closed twin 1: undersized out_settled (31 < 32) -> FA_ERR_CAPACITY_EXCEEDED.
+    mutable small_out: [|fa|::SettledActivation; 31];
+    require_true(|fa|::settle_fixed_activations_unbounded(
+        @cfg,
+        @types[..],
+        @bounds[..],
+        @ops[..],
+        @mutable type_order[..],
+        @mutable boundary_order[..],
+        @mutable seen[..],
+        @mutable small_out[..]
+    ).status == |fa|::FA_ERR_CAPACITY_EXCEEDED);
+
+    // Fail-closed twin 2: undersized type_order (39 < 40) -> FA_ERR_CAPACITY_EXCEEDED.
+    mutable small_to: [u64; 39];
+    require_true(|fa|::settle_fixed_activations_unbounded(
+        @cfg,
+        @types[..],
+        @bounds[..],
+        @ops[..],
+        @mutable small_to[..],
+        @mutable boundary_order[..],
+        @mutable seen[..],
+        @mutable out_settled[..]
+    ).status == |fa|::FA_ERR_CAPACITY_EXCEEDED);
+
+    // Fail-closed twin 3: invalid catalog_valid tag -> FA_ERR_UNKNOWN_TAG.
+    mutable bad_cfg: |fa|::UnboundedSettleConfig = cfg;
+    bad_cfg.catalog_valid = 2u64;
+    require_true(|fa|::settle_fixed_activations_unbounded(
+        @bad_cfg,
+        @types[..],
+        @bounds[..],
+        @ops[..],
+        @mutable type_order[..],
+        @mutable boundary_order[..],
+        @mutable seen[..],
+        @mutable out_settled[..]
+    ).status == |fa|::FA_ERR_UNKNOWN_TAG);
+
+    // Fail-closed twin 4: unsupported target (UEFI_X64) -> FA_ERR_UNSUPPORTED_TARGET.
+    mutable uefi_cfg: |fa|::UnboundedSettleConfig = cfg;
+    uefi_cfg.profile = |fa|::PROFILE_UEFI_X64;
+    require_true(|fa|::settle_fixed_activations_unbounded(
+        @uefi_cfg,
+        @types[..],
+        @bounds[..],
+        @ops[..],
+        @mutable type_order[..],
+        @mutable boundary_order[..],
+        @mutable seen[..],
+        @mutable out_settled[..]
+    ).status == |fa|::FA_ERR_UNSUPPORTED_TARGET);
+
+    // Fail-closed twin 5: erased anchor on boundary 238 (types[1], rev=38) -> FA_ERR_ANCHOR_MISSING.
+    types[1u64].record_fields[0u64].erased = true;
+    require_true(|fa|::settle_fixed_activations_unbounded(
+        @cfg,
+        @types[..],
+        @bounds[..],
+        @ops[..],
+        @mutable type_order[..],
+        @mutable boundary_order[..],
+        @mutable seen[..],
+        @mutable out_settled[..]
+    ).status == |fa|::FA_ERR_ANCHOR_MISSING);
+}
