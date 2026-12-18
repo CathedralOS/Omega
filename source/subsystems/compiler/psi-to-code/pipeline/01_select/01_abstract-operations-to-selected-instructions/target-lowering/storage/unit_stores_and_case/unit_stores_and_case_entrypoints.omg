@@ -17,3 +17,145 @@ public machine unit_stores_native_scalar_shape(
 ) -> |sol|::ValueShapeKey {
     |sol|::native_scalar_shape(scalar_kind)
 }
+
+public machine unit_stores_resolve_argument_root_from(
+    params: @[|usc|::ParamDecl],
+    homes: @[|usc|::HomeEntry],
+    block_params: @[|usc|::BlockParamEntry],
+    place: u64,
+    expected_type: u64,
+    expected_access: u8
+) -> |usc|::ResolvedRoot {
+    |usc|::resolve_argument_root_from(params, homes, block_params, place, expected_type, expected_access)
+}
+
+public machine unit_stores_match_owned_block_home_from(
+    homes: @[|usc|::HomeEntry],
+    block: u64,
+    place: u64,
+    structural_type: u64,
+    access: u8
+) -> u64
+    ensures result <= homes.length
+{
+    |usc|::match_owned_block_home_from(homes, block, place, structural_type, access)
+}
+
+public machine unit_stores_find_unique_projected_result_source_from(
+    rows: @[|usc|::FlatCallResultRow],
+    locations: @[|usc|::PlacementLocation],
+    place: u64
+) -> u64
+    ensures result <= rows.length
+{
+    |usc|::find_unique_projected_result_source_from(rows, locations, place)
+}
+
+public machine unit_stores_validate_scalar_field_store_from(
+    params: @[|usc|::ParamDecl],
+    homes: @[|usc|::HomeEntry],
+    block_params: @[|usc|::BlockParamEntry],
+    req: @|usc|::FieldStoreRequest
+) -> |usc|::FieldStoreResult {
+    |usc|::validate_scalar_field_store_from(params, homes, block_params, req)
+}
+
+public machine unit_stores_validate_write_only_primitive_dest_from(
+    params: @[|usc|::ParamDecl],
+    homes: @[|usc|::HomeEntry],
+    block_params: @[|usc|::BlockParamEntry],
+    dest_kind: u8,
+    place: u64,
+    producer_op: u64,
+    owner_block: u64,
+    structural_type: u64,
+    access: u8,
+    multiplicity: u8,
+    expected_shape_size: u64,
+    path_empty: bool
+) -> |usc|::ResolvedRoot {
+    |usc|::validate_write_only_primitive_dest_from(
+        params,
+        homes,
+        block_params,
+        dest_kind,
+        place,
+        producer_op,
+        owner_block,
+        structural_type,
+        access,
+        multiplicity,
+        expected_shape_size,
+        path_empty
+    )
+}
+
+public machine unit_stores_resolve_structural_case_source_from(
+    params: @[|usc|::ParamDecl],
+    homes: @[|usc|::HomeEntry],
+    block_params: @[|usc|::BlockParamEntry],
+    place: u64,
+    declared_access: u8,
+    declared_multiplicity: u8,
+    declared_structural_type: u64,
+    parameter_is_borrowed_reference_class: bool,
+    layout_shape_matches_parameter: bool
+) -> |usc|::CaseSourceResolution {
+    |usc|::resolve_structural_case_source_from(
+        params,
+        homes,
+        block_params,
+        place,
+        declared_access,
+        declared_multiplicity,
+        declared_structural_type,
+        parameter_is_borrowed_reference_class,
+        layout_shape_matches_parameter
+    )
+}
+
+public machine unit_stores_validate_structural_case_terminator_from(
+    base_offset: u64,
+    sum_byte_size: u64,
+    region_byte_size: u64,
+    declared_case_count: u64,
+    layout_case_count: u64,
+    arms: @[|usc|::FlatCaseArmSpec],
+    declared_fields: @[|usc|::DeclaredCaseField],
+    layout_fields: @[|usc|::LayoutCaseField],
+    payloads: @[|usc|::CasePayloadBinding]
+) -> |usc|::CaseLoweringSummary {
+    |usc|::validate_structural_case_terminator_from(
+        base_offset,
+        sum_byte_size,
+        region_byte_size,
+        declared_case_count,
+        layout_case_count,
+        arms,
+        declared_fields,
+        layout_fields,
+        payloads
+    )
+}
+
+public machine unit_stores_merge_borrowed_arrivals_flat_into(
+    left_identity_tag: u64,
+    right_identity_tag: u64,
+    left_slots: @[|usc|::FlatBorrowedArrivalSlot],
+    left_sources: @[|usc|::BorrowedOrigin],
+    right_slots: @[|usc|::FlatBorrowedArrivalSlot],
+    right_sources: @[|usc|::BorrowedOrigin],
+    out_slots: @mutable [|usc|::FlatBorrowedArrivalSlot],
+    out_sources: @mutable [|usc|::BorrowedOrigin]
+) -> |usc|::FlatArrivalMergeResult {
+    |usc|::merge_borrowed_arrivals_flat_into(
+        left_identity_tag,
+        right_identity_tag,
+        left_slots,
+        left_sources,
+        right_slots,
+        right_sources,
+        out_slots,
+        out_sources
+    )
+}
