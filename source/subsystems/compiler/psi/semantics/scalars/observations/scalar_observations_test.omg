@@ -450,3 +450,242 @@ public machine test_wired_scalar_observations_subpackages()
     assert_true(|oe|::obs_is_u64_count(|oe|::obs_u64_scalar()));
     assert_true(!|oe|::obs_is_u64_count(|oe|::obs_u8_scalar()));
 }
+
+machine fill_apps_unbounded(
+    buf: @mutable [|so|::ScalarApplicationEntry],
+    idx: u64
+)
+    requires idx <= buf.length
+    requires buf.length <= 1000u64
+    terminates by buf.length - idx
+{
+    transition (idx == buf.length) {
+        true -> {},
+        false -> {
+            let meas: u8 = match idx == 14u64 {
+                true -> |so|::LAYOUT_ALIGNMENT,
+                false -> |so|::LAYOUT_SIZE
+            };
+            buf[idx] = |so|::ScalarApplicationEntry {
+                application_id: 100u64 + idx,
+                subject_type_id: 500u64 + idx,
+                measurement: meas,
+                carrier: |so|::u64_scalar()
+            };
+            fill_apps_unbounded(buf, idx + 1u64)
+        }
+    }
+}
+
+machine fill_move_chain(
+    buf: @mutable [|so|::PlaceProducer],
+    idx: u64
+)
+    requires idx <= buf.length
+    requires buf.length <= 1000u64
+    terminates by buf.length - idx
+{
+    transition (idx == buf.length) {
+        true -> {},
+        false -> {
+            match idx == 0u64 {
+                true -> {
+                    buf[0u64] = |so|::PlaceProducer {
+                        place_id: 1u64,
+                        root_type_id: 10u64,
+                        kind: |so|::PRODUCER_FRESH_INLINE,
+                        source_place_id: 0u64,
+                        source_path_len: 0u64,
+                        is_immutable: true,
+                        stays_inline: true,
+                        base_alignment: 32u64,
+                        region_alignment: 16u64,
+                        cap_alignment: 16u64
+                    };
+                },
+                false -> {
+                    buf[idx] = |so|::PlaceProducer {
+                        place_id: idx + 1u64,
+                        root_type_id: 10u64,
+                        kind: |so|::PRODUCER_MOVE,
+                        source_place_id: idx,
+                        source_path_len: 0u64,
+                        is_immutable: true,
+                        stays_inline: true,
+                        base_alignment: 0u64,
+                        region_alignment: 0u64,
+                        cap_alignment: 0u64
+                    };
+                }
+            };
+            fill_move_chain(buf, idx + 1u64)
+        }
+    }
+}
+
+machine fill_deep_record_chain(
+    types: @mutable [|so|::TypeDecl],
+    fields: @mutable [|so|::FieldDecl],
+    path: @mutable [|so|::ReadProjection],
+    idx: u64
+)
+    requires types.length == 14u64
+    requires fields.length == 13u64
+    requires path.length == 12u64
+    requires idx <= 12u64
+    terminates by 12u64 - idx
+{
+    transition (idx == 12u64) {
+        true -> {
+            types[12u64] = |so|::TypeDecl {
+                type_id: 13u64,
+                shape: |so|::SHAPE_PRIMITIVE_SCALAR,
+                scalar: |so|::u8_scalar(),
+                element_type_id: 0u64,
+                has_literal_length: false,
+                array_length: 0u64,
+                access: |so|::ACCESS_OWNED,
+                byte_carrier: |so|::CARRIER_OWNED,
+                byte_capacity: 0u64,
+                inline_alignment: 1u64,
+                has_alignment_cap: true,
+                alignment_cap: 1u64
+            };
+            types[13u64] = |so|::TypeDecl {
+                type_id: 99u64,
+                shape: |so|::SHAPE_RECORD,
+                scalar: |so|::u64_scalar(),
+                element_type_id: 0u64,
+                has_literal_length: false,
+                array_length: 0u64,
+                access: |so|::ACCESS_OWNED,
+                byte_carrier: |so|::CARRIER_OWNED,
+                byte_capacity: 0u64,
+                inline_alignment: 8u64,
+                has_alignment_cap: true,
+                alignment_cap: 8u64
+            };
+            fields[12u64] = empty_field();
+        },
+        false -> {
+            types[idx] = |so|::TypeDecl {
+                type_id: idx + 1u64,
+                shape: |so|::SHAPE_RECORD,
+                scalar: |so|::u64_scalar(),
+                element_type_id: 0u64,
+                has_literal_length: false,
+                array_length: 0u64,
+                access: |so|::ACCESS_OWNED,
+                byte_carrier: |so|::CARRIER_OWNED,
+                byte_capacity: 0u64,
+                inline_alignment: 8u64,
+                has_alignment_cap: true,
+                alignment_cap: 8u64
+            };
+            fields[idx] = |so|::FieldDecl {
+                owner_type_id: idx + 1u64,
+                case_id: 0u64,
+                field_id: 10u64 + idx,
+                is_erased: false,
+                kind: |so|::FIELD_STRUCTURAL,
+                scalar: |so|::u64_scalar(),
+                child_type_id: idx + 2u64,
+                byte_carrier: |so|::CARRIER_OWNED,
+                byte_access: |so|::ACCESS_OWNED,
+                byte_capacity: 0u64
+            };
+            path[idx] = |so|::ReadProjection {
+                kind: |so|::PROJ_STATIC_FIELD,
+                target_id: 10u64 + idx,
+                index_is_valid_integer: false,
+                index_is_address: false
+            };
+            fill_deep_record_chain(types, fields, path, idx + 1u64)
+        }
+    }
+}
+
+public machine test_scalar_observations_slice_unbounded()
+    satisfies PsiSemanticsScalarObservationsTests::run
+    crashes? Trap
+{
+    // 1. 16-entry application catalog (past legacy 8-entry cap)
+    mutable apps: [|so|::ScalarApplicationEntry; 16];
+    fill_apps_unbounded(@mutable apps[..], 0u64);
+    let eq_hi: |so|::ReadEquationResult = |oe|::obs_scalar_application_read_equation_slice(@apps[..], true, 114u64, 77u64, true, |so|::u64_scalar());
+    let eq_miss: |so|::ReadEquationResult = |oe|::obs_scalar_application_read_equation_slice(@apps[..], true, 999u64, 77u64, true, |so|::u64_scalar());
+    let eq_bad_carrier: |so|::ReadEquationResult = |oe|::obs_scalar_application_read_equation_slice(@apps[..], true, 114u64, 77u64, true, |so|::u8_scalar());
+    assert_true(eq_hi.ok && eq_hi.has_equation && eq_hi.value_id == 77u64 && eq_hi.application_id == 114u64);
+    assert_true(!eq_miss.ok && eq_miss.error_code == |so|::ERR_NO_CATALOG_DECL);
+    assert_true(!eq_bad_carrier.ok && eq_bad_carrier.error_code == |so|::ERR_CARRIER_MISMATCH);
+
+    let b_hi: |so|::AlignmentBoundFact = |oe|::obs_layout_observation_bound_slice(@apps[..], 114u64, |so|::u64_scalar());
+    let b_size: |so|::AlignmentBoundFact = |oe|::obs_layout_observation_bound_slice(@apps[..], 113u64, |so|::u64_scalar());
+    assert_true(b_hi.has_fact && b_hi.minimum == 1u64 && !b_hi.has_maximum);
+    assert_true(!b_size.has_fact);
+
+    // 2. 20-producer chain (past legacy 8-producer and 16-hop caps) + negative twins
+    mutable prods: [|so|::PlaceProducer; 20];
+    fill_move_chain(@mutable prods[..], 0u64);
+    let lead: |so|::PathStep = |so|::PathStep {
+        kind: |so|::STEP_FIELD,
+        value: 0u64,
+        has_const_u64: false,
+        const_u64: 0u64
+    };
+    let inline_deep: |so|::InlineAlignmentResult = |oe|::obs_fresh_inline_alignment_slice(@prods[..], 20u64, lead, 0u64, 24u64);
+    let inline_short_budget: |so|::InlineAlignmentResult = |oe|::obs_fresh_inline_alignment_slice(@prods[..], 20u64, lead, 0u64, 10u64);
+    assert_true(inline_deep.found && inline_deep.min_align == 16u64 && inline_deep.max_align == 16u64);
+    assert_true(!inline_short_budget.found);
+
+    // Cyclic producer chain fails closed
+    prods[0u64] = |so|::PlaceProducer {
+        place_id: 1u64,
+        root_type_id: 10u64,
+        kind: |so|::PRODUCER_MOVE,
+        source_place_id: 20u64,
+        source_path_len: 0u64,
+        is_immutable: true,
+        stays_inline: true,
+        base_alignment: 0u64,
+        region_alignment: 0u64,
+        cap_alignment: 0u64
+    };
+    let inline_cycle: |so|::InlineAlignmentResult = |oe|::obs_fresh_inline_alignment_slice(@prods[..], 20u64, lead, 0u64, 32u64);
+    assert_true(!inline_cycle.found);
+
+    // 3. 14-type / 13-field / 12-projection chain (past all 8-element caps)
+    mutable types: [|so|::TypeDecl; 14];
+    mutable fields: [|so|::FieldDecl; 13];
+    mutable path: [|so|::ReadProjection; 12];
+    fill_deep_record_chain(@mutable types[..], @mutable fields[..], @mutable path[..], 0u64);
+    let ep_deep: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @path[..]);
+    assert_true(ep_deep.found && ep_deep.has_primitive_decl && ep_deep.primitive_decl_id == 13u64 && |so|::scalar_type_eq(ep_deep.scalar, |so|::u8_scalar()));
+
+    // 12-step alignment observation path (past 8-step cap) + negative twin
+    mutable align_path: [|so|::ReadProjection; 12] = path;
+    align_path[11u64] = |so|::ReadProjection {
+        kind: |so|::PROJ_ALIGNMENT,
+        target_id: 0u64,
+        index_is_valid_integer: false,
+        index_is_address: false
+    };
+    let ob_deep: |so|::AlignmentBoundFact = |oe|::obs_structural_observation_bound_slice(@align_path[..], |so|::u64_scalar());
+    let ob_non_align: |so|::AlignmentBoundFact = |oe|::obs_structural_observation_bound_slice(@path[..], |so|::u64_scalar());
+    let ob_empty: |so|::AlignmentBoundFact = |oe|::obs_structural_observation_bound_slice(@path[0u64..0u64], |so|::u64_scalar());
+    assert_true(ob_deep.has_fact && ob_deep.minimum == 1u64 && !ob_deep.has_maximum);
+    assert_true(!ob_non_align.has_fact);
+    assert_true(!ob_empty.has_fact);
+
+    // Negative twin: duplicate/ambiguous TypeDecl ID fails closed
+    mutable dup_types: [|so|::TypeDecl; 14] = types;
+    dup_types[13u64].type_id = 12u64;
+    let ep_dup_type: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@dup_types[..], @fields[..], 1u64, @path[..]);
+    assert_true(!ep_dup_type.found);
+
+    // Negative twin: duplicate/ambiguous FieldDecl fails closed
+    mutable dup_fields: [|so|::FieldDecl; 13] = fields;
+    dup_fields[12u64] = fields[11u64];
+    let ep_dup_field: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @dup_fields[..], 1u64, @path[..]);
+    assert_true(!ep_dup_field.found);
+}
