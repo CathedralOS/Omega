@@ -174,7 +174,28 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
     machine match_bool_alt(cond: i32, body: i32, fallback: i32, dead_lit: i32, live_truth: i32) {
         transition self.is_bool_literal(body, dead_lit) {
             1 -> match_bool_pair(cond, 0, fallback, live_truth)
+            _ -> match_bool_general(cond, body, fallback)
+        }
+    }
+    machine match_bool_general(cond: i32, body: i32, fallback: i32) {
+        transition (cond >= 0) && (self.value_states[cond] >= 0) &&
+            (self.pure_value(cond) == 1) &&
+            (self.stable_predicate(self.value_states[cond], cond) == 1) {
+            true -> match_bool_known_true(cond, body, fallback)
             _ -> return 0
+        }
+    }
+    machine match_bool_known_true(cond: i32, body: i32, fallback: i32) {
+        transition self.match_bool_cond_holds(cond, 1, use_active) {
+            1 -> return self.predicate_implies_in_scope(goal, body, truth, body, truth, depth, use_active, stable_only)
+            _ -> match_bool_known_false(cond, body, fallback)
+        }
+    }
+    machine match_bool_known_false(cond: i32, body: i32, fallback: i32) {
+        transition self.match_bool_cond_holds(cond, 0, use_active) {
+            1 -> return self.predicate_implies_in_scope(goal, fallback, truth, fallback, truth, depth, use_active, stable_only)
+            _ -> return (self.predicate_implies_in_scope(goal, body, truth, body, truth, depth, use_active, stable_only) == 1) &&
+                (self.predicate_implies_in_scope(goal, fallback, truth, fallback, truth, depth, use_active, stable_only) == 1)
         }
     }
     machine match_bool_pair(cond: i32, cond_truth: i32, branch: i32, branch_truth: i32) {
@@ -555,9 +576,11 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
             return (self.guard_place(other, root, offset) == 1) &&
                 (self.literal_above_word_floor(subject, low, high, strict) == 1)
         OmegaGuardGoal::SumCeiling{left, right, low, high} ->
-            return self.guard_sum_ceiling_at(left, 0, -1, right, 0, -1, low, high, subject, other, strict)
+            return self.guard_sum_ceiling_at(left, 0, -1, right, 0, -1, low, high, subject, other, strict,
+                scope, scope_truth, use_active, stable_only)
         OmegaGuardGoal::SumCeilingAt{left, left_offset, left_field, right, right_offset, right_field, low, high} ->
-            return self.guard_sum_ceiling_at(left, left_offset, left_field, right, right_offset, right_field, low, high, subject, other, strict)
+            return self.guard_sum_ceiling_at(left, left_offset, left_field, right, right_offset, right_field, low, high, subject, other, strict,
+                scope, scope_truth, use_active, stable_only)
         OmegaGuardGoal::TermCeiling{state, term, bindings, maximum} ->
             return (self.literal_below_ceiling(other, maximum, 0, strict) == 1) &&
                 (self.match_equation_term(state, term, OmegaEquationValue::Checked(subject), bindings) == 1)
@@ -1816,6 +1839,7 @@ machine OmegaScalarCompiler::same_unsigned_atom(@mutable self, left: i32, right:
     transition self.value_kinds[a] {
         OmegaCheckedValueKind::Place -> place(a, b)
         OmegaCheckedValueKind::Literal -> literal(a, b)
+        OmegaCheckedValueKind::WideLiteral -> wide_literal(a, b)
         OmegaCheckedValueKind::SliceRead -> slice_read(a, b)
         _ -> return 0
     }
@@ -1916,6 +1940,13 @@ machine OmegaScalarCompiler::same_unsigned_atom(@mutable self, left: i32, right:
     machine literal(a: i32, b: i32) {
         transition self.value_kinds[b] {
             OmegaCheckedValueKind::Literal -> return self.value_payloads[a] == self.value_payloads[b]
+            _ -> return 0
+        }
+    }
+    machine wide_literal(a: i32, b: i32) {
+        transition self.value_kinds[b] {
+            OmegaCheckedValueKind::WideLiteral -> return (self.value_payloads[a] == self.value_payloads[b]) &&
+                (self.wide_literal_highs[a] == self.wide_literal_highs[b])
             _ -> return 0
         }
     }
@@ -3969,6 +4000,248 @@ machine OmegaScalarCompiler::call_result_param_lower_place(
     machine check_arg(origin: i32, arg: i32) {
         return ((origin == expr) || (self.stable_predicate(self.value_states[expr], arg) == 1)) &&
             (self.ordered_right_read(arg, left, left_offset) == 1);
+    }
+}
+
+// Determine whether the active expression guard, operand facts, or enclosing
+// statement-level match edges establish `cond == want_truth` for a pure stable
+// boolean predicate `cond`.
+machine OmegaScalarCompiler::match_bool_cond_holds(
+    @mutable self, cond: i32, want_truth: i32, use_active: i32
+) -> i32 {
+    let state: i32 = self.value_states[cond];
+    transition state >= 0 {
+        true -> check_active(state)
+        _ -> return 0
+    }
+    machine check_active(state: i32) {
+        transition use_active == 1 {
+            true -> active_guard(state)
+            _ -> check_enclosing(state)
+        }
+    }
+    machine active_guard(state: i32) {
+        transition (self.value_guard.condition >= 0) &&
+            (self.guard_proves_bool_predicate(cond, want_truth, self.value_guard.condition, self.value_guard.truth, 8) == 1) {
+            true -> return 1
+            _ -> operand_loop(state, self.operand_fact_count)
+        }
+    }
+    machine operand_loop(state: i32, count: i32) {
+        transition count > self.first_operand_fact {
+            true -> operand_row(state, count - 1, self.operand_facts[count - 1])
+            _ -> check_enclosing(state)
+        }
+    }
+    machine operand_row(state: i32, idx: i32, row: OmegaBranchFact) {
+        transition (row.condition >= 0) &&
+            (self.guard_proves_bool_predicate(cond, want_truth, row.condition, row.truth, 8) == 1) {
+            true -> return 1
+            _ -> operand_loop(state, idx)
+        }
+    }
+    machine check_enclosing(state: i32) {
+        transition (self.arm_query_state == state) && (self.arm_query_before >= 0) {
+            true -> enclosing_body(self.parser.machine_states[self.local_state_row(state)])
+            _ -> return 0
+        }
+    }
+    machine enclosing_body(body: OmegaMachineStateSyntax) {
+        transition self.arm_query_before < body.statement_count {
+            true -> enclosing_next(self.enclosing_match_edges[body.first_statement + self.arm_query_before])
+            _ -> return 0
+        }
+    }
+    machine enclosing_next(edge: i32) {
+        transition edge > 0 {
+            true -> enclosing_inspect(edge - 1, 1)
+            _ -> enclosing_neg(edge)
+        }
+    }
+    machine enclosing_neg(edge: i32) {
+        transition edge < 0 {
+            true -> enclosing_inspect(-1 - edge, 0)
+            _ -> return 0
+        }
+    }
+    machine enclosing_inspect(test: i32, truth: i32) {
+        transition self.guard_proves_bool_predicate(cond, want_truth, self.parser.statements[test].item_index, truth, 8) {
+            1 -> return 1
+            _ -> enclosing_next(self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::guard_proves_bool_predicate(
+    @mutable self, cond: i32, want_truth: i32, guard_expr: i32, guard_truth: i32, budget: i32
+) -> i32 {
+    transition (guard_expr >= 0) && (budget > 0) {
+        true -> direct()
+        _ -> return 0
+    }
+    machine direct() {
+        transition self.same_bool_predicate(cond, guard_expr, want_truth != guard_truth, 8) {
+            1 -> return 1
+            _ -> decompose()
+        }
+    }
+    machine decompose() {
+        transition self.value_kinds[guard_expr] {
+            OmegaCheckedValueKind::LogicalNot -> return self.guard_proves_bool_predicate(
+                cond, want_truth, self.value_payloads[guard_expr], 1 - guard_truth, budget - 1)
+            OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[guard_expr]])
+            OmegaCheckedValueKind::Place -> unfold(self.immutable_value_source(guard_expr))
+            _ -> return 0
+        }
+    }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> conj(row)
+            OmegaBinaryOperatorKind::Or -> disj(row)
+            _ -> return 0
+        }
+    }
+    machine conj(row: OmegaBinaryExpressionSyntax) {
+        transition guard_truth == 1 {
+            true -> return (self.guard_proves_bool_predicate(cond, want_truth, row.left, 1, budget - 1) == 1) ||
+                (self.guard_proves_bool_predicate(cond, want_truth, row.right, 1, budget - 1) == 1)
+            _ -> return 0
+        }
+    }
+    machine disj(row: OmegaBinaryExpressionSyntax) {
+        transition guard_truth == 0 {
+            true -> return (self.guard_proves_bool_predicate(cond, want_truth, row.left, 0, budget - 1) == 1) ||
+                (self.guard_proves_bool_predicate(cond, want_truth, row.right, 0, budget - 1) == 1)
+            _ -> return 0
+        }
+    }
+    machine unfold(origin: i32) {
+        transition (origin != guard_expr) && (self.cell_types[98304 + guard_expr] == 1) &&
+            (self.value_states[origin] >= 0) && (self.value_states[origin] == self.value_states[guard_expr]) &&
+            (self.stable_predicate(self.value_states[origin], origin) == 1) {
+            true -> return self.guard_proves_bool_predicate(cond, want_truth, origin, guard_truth, budget - 1)
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::same_bool_predicate(
+    @mutable self, a: i32, b: i32, flip: i32, budget: i32
+) -> i32 {
+    transition (a >= 0) && (b >= 0) && (budget > 0) {
+        true -> check_stable(self.value_states[a])
+        _ -> return 0
+    }
+    machine check_stable(state: i32) {
+        transition (state >= 0) && (self.value_states[b] == state) &&
+            (self.stable_predicate(state, a) == 1) && (self.stable_predicate(state, b) == 1) {
+            true -> peel_a()
+            _ -> return 0
+        }
+    }
+    machine peel_a() {
+        transition self.value_kinds[a] {
+            OmegaCheckedValueKind::LogicalNot -> return self.same_bool_predicate(self.value_payloads[a], b, 1 - flip, budget - 1)
+            _ -> peel_b()
+        }
+    }
+    machine peel_b() {
+        transition self.value_kinds[b] {
+            OmegaCheckedValueKind::LogicalNot -> return self.same_bool_predicate(a, self.value_payloads[b], 1 - flip, budget - 1)
+            _ -> dispatch_a()
+        }
+    }
+    machine dispatch_a() {
+        transition self.value_kinds[a] {
+            OmegaCheckedValueKind::Place -> place_a()
+            OmegaCheckedValueKind::MatchPatternTest -> eq_a(self.parser.expressions[a].payload0, self.parser.expressions[a].payload1, 1)
+            OmegaCheckedValueKind::BooleanBinary -> bin_a(self.parser.binary_expressions[self.value_payloads[a]])
+            _ -> return 0
+        }
+    }
+    machine place_a() {
+        transition self.value_kinds[b] {
+            OmegaCheckedValueKind::Place -> place_both()
+            _ -> unfold_a(self.immutable_value_source(a))
+        }
+    }
+    machine place_both() {
+        transition (flip == 0) && (self.place_types[a] == 1) && (self.place_types[b] == 1) &&
+            (self.place_roots[a] == self.place_roots[b]) &&
+            (self.place_offsets[a] == self.place_offsets[b]) &&
+            (self.place_fields[a] == self.place_fields[b]) &&
+            (self.place_indirect[a] == self.place_indirect[b]) {
+            true -> return 1
+            _ -> unfold_a(self.immutable_value_source(a))
+        }
+    }
+    machine unfold_a(oa: i32) {
+        transition oa != a {
+            true -> return self.same_bool_predicate(oa, b, flip, budget - 1)
+            _ -> unfold_b(self.immutable_value_source(b))
+        }
+    }
+    machine unfold_b(ob: i32) {
+        transition ob != b {
+            true -> return self.same_bool_predicate(a, ob, flip, budget - 1)
+            _ -> return 0
+        }
+    }
+    machine bin_a(ra: OmegaBinaryExpressionSyntax) {
+        transition ra.operator {
+            OmegaBinaryOperatorKind::Equal -> eq_a(ra.left, ra.right, 1)
+            OmegaBinaryOperatorKind::NotEqual -> eq_a(ra.left, ra.right, 0)
+            OmegaBinaryOperatorKind::Less -> ord_a(ra.left, ra.right, 1)
+            OmegaBinaryOperatorKind::LessEqual -> ord_a(ra.left, ra.right, 0)
+            OmegaBinaryOperatorKind::Greater -> ord_a(ra.right, ra.left, 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> ord_a(ra.right, ra.left, 0)
+            _ -> return 0
+        }
+    }
+    machine eq_a(al: i32, ar: i32, eq_kind_a: i32) {
+        transition self.value_kinds[b] {
+            OmegaCheckedValueKind::MatchPatternTest -> eq_match(al, ar, eq_kind_a,
+                self.parser.expressions[b].payload0, self.parser.expressions[b].payload1, 1)
+            OmegaCheckedValueKind::BooleanBinary -> eq_b(al, ar, eq_kind_a, self.parser.binary_expressions[self.value_payloads[b]])
+            OmegaCheckedValueKind::Place -> unfold_b(self.immutable_value_source(b))
+            _ -> return 0
+        }
+    }
+    machine eq_b(al: i32, ar: i32, eq_kind_a: i32, rb: OmegaBinaryExpressionSyntax) {
+        transition rb.operator {
+            OmegaBinaryOperatorKind::Equal -> eq_match(al, ar, eq_kind_a, rb.left, rb.right, 1)
+            OmegaBinaryOperatorKind::NotEqual -> eq_match(al, ar, eq_kind_a, rb.left, rb.right, 0)
+            _ -> return 0
+        }
+    }
+    machine eq_match(al: i32, ar: i32, eq_kind_a: i32, bl: i32, br: i32, eq_kind_b: i32) {
+        return ((eq_kind_a == eq_kind_b) == (flip == 0)) &&
+            (((self.same_unsigned_value(al, bl) == 1) && (self.same_unsigned_value(ar, br) == 1)) ||
+             ((self.same_unsigned_value(al, br) == 1) && (self.same_unsigned_value(ar, bl) == 1)));
+    }
+    machine ord_a(lo_a: i32, hi_a: i32, strict_a: i32) {
+        transition self.value_kinds[b] {
+            OmegaCheckedValueKind::BooleanBinary -> ord_b(lo_a, hi_a, strict_a, self.parser.binary_expressions[self.value_payloads[b]])
+            OmegaCheckedValueKind::Place -> unfold_b(self.immutable_value_source(b))
+            _ -> return 0
+        }
+    }
+    machine ord_b(lo_a: i32, hi_a: i32, strict_a: i32, rb: OmegaBinaryExpressionSyntax) {
+        transition rb.operator {
+            OmegaBinaryOperatorKind::Less -> ord_match(lo_a, hi_a, strict_a, rb.left, rb.right, 1)
+            OmegaBinaryOperatorKind::LessEqual -> ord_match(lo_a, hi_a, strict_a, rb.left, rb.right, 0)
+            OmegaBinaryOperatorKind::Greater -> ord_match(lo_a, hi_a, strict_a, rb.right, rb.left, 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> ord_match(lo_a, hi_a, strict_a, rb.right, rb.left, 0)
+            _ -> return 0
+        }
+    }
+    machine ord_match(lo_a: i32, hi_a: i32, strict_a: i32, lo_b: i32, hi_b: i32, strict_b: i32) {
+        transition flip {
+            0 -> return (strict_a == strict_b) &&
+                (self.same_unsigned_value(lo_a, lo_b) == 1) && (self.same_unsigned_value(hi_a, hi_b) == 1)
+            _ -> return (strict_a == 1 - strict_b) &&
+                (self.same_unsigned_value(lo_a, hi_b) == 1) && (self.same_unsigned_value(hi_a, lo_b) == 1)
+        }
     }
 }
 
