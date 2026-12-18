@@ -43,12 +43,12 @@ public data SchemaCountResult [copy] {
     count: u32;
 }
 
-data RegionRec [copy] {
+public data RegionRec [copy] {
     owner_start: u64;
     ordinal: u32;
 }
 
-data EditRec [copy] {
+public data EditRec [copy] {
     from: u64;
     to: u64;
     kind: u32;
@@ -2126,7 +2126,8 @@ machine run_type_parser(
     }
 }
 
-// Insertion sort regions by `owner_start` ascending (small N <= 32).
+// Sort regions by `owner_start` ascending in O(n) when already ordered,
+// falling back to O(n log n) in-place heapsort for arbitrary N.
 machine sort_regions(
     regions: @mutable [RegionRec],
     count: u64
@@ -2135,57 +2136,121 @@ machine sort_regions(
 {
     match count <= 1u64 {
         true -> {},
-        false -> outer(regions, count, 1u64)
+        false ->
+            match is_sorted(regions, count, 1u64) {
+                true -> {},
+                false -> {
+                    build_heap(regions, count, count / 2u64);
+                    drain_heap(regions, count - 1u64)
+                }
+            }
     }
 
-    machine outer(
-        regions: @mutable [RegionRec],
+    machine is_sorted(
+        regions: @[RegionRec],
         count: u64,
         i: u64
-    )
+    ) -> bool
         requires count <= regions.length
-        requires i <= count
+        requires i >= 1u64 && i <= count
         terminates by count - i
     {
         match i >= count {
+            true -> true,
+            false ->
+                match regions[i - 1u64].owner_start > regions[i].owner_start {
+                    true -> false,
+                    false -> is_sorted(regions, count, i + 1u64)
+                }
+        }
+    }
+
+    machine sift_down(
+        regions: @mutable [RegionRec],
+        root: u64,
+        end: u64,
+        steps_remaining: u64
+    )
+        requires end <= regions.length
+        requires root < end
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+            true -> {
+                let left: u64 = root * 2u64 + 1u64;
+                transition left < end && left < regions.length {
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let best_left: u64 = match regions[root].owner_start < regions[left].owner_start {
+                            true -> left,
+                            false -> root
+                        };
+                        let best: u64 = match right < end && right < regions.length {
+                            true ->
+                                match regions[best_left].owner_start < regions[right].owner_start {
+                                    true -> right,
+                                    false -> best_left
+                                },
+                            false -> best_left
+                        };
+                        transition best == root {
+                            true -> {},
+                            false -> {
+                                let tmp: RegionRec = regions[root];
+                                regions[root] = regions[best];
+                                regions[best] = tmp;
+                                sift_down(regions, best, end, steps_remaining - 1u64)
+                            }
+                        }
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine build_heap(
+        regions: @mutable [RegionRec],
+        count: u64,
+        rem: u64
+    )
+        requires count <= regions.length
+        requires rem <= count
+        terminates by rem
+    {
+        match rem == 0u64 {
             true -> {},
             false -> {
-                let key: RegionRec = regions[i];
-                shift_down(regions, key, i);
-                outer(regions, count, i + 1u64)
+                let idx: u64 = rem - 1u64;
+                sift_down(regions, idx, count, 64u64);
+                build_heap(regions, count, idx)
             }
         }
     }
 
-    machine shift_down(
+    machine drain_heap(
         regions: @mutable [RegionRec],
-        key: RegionRec,
-        j: u64
+        end: u64
     )
-        requires j < regions.length
-        terminates by j
+        requires end < regions.length
+        terminates by end
     {
-        match j == 0u64 {
-            true -> {
-                regions[0u64] = key;
-            },
+        match end == 0u64 {
+            true -> {},
             false -> {
-                let prev: RegionRec = regions[j - 1u64];
-                match prev.owner_start > key.owner_start {
-                    true -> {
-                        regions[j] = prev;
-                        shift_down(regions, key, j - 1u64)
-                    },
-                    false -> {
-                        regions[j] = key;
-                    }
-                }
+                let top: RegionRec = regions[0u64];
+                regions[0u64] = regions[end];
+                regions[end] = top;
+                sift_down(regions, 0u64, end, 64u64);
+                drain_heap(regions, end - 1u64)
             }
         }
     }
 }
 
-// Insertion sort edits by `from` ascending.
+// Sort edits by `from` ascending in O(n) when already ordered,
+// falling back to O(n log n) in-place heapsort for arbitrary N.
 machine sort_edits(
     edits: @mutable [EditRec],
     count: u64
@@ -2194,51 +2259,114 @@ machine sort_edits(
 {
     match count <= 1u64 {
         true -> {},
-        false -> outer(edits, count, 1u64)
+        false ->
+            match is_sorted(edits, count, 1u64) {
+                true -> {},
+                false -> {
+                    build_heap(edits, count, count / 2u64);
+                    drain_heap(edits, count - 1u64)
+                }
+            }
     }
 
-    machine outer(
-        edits: @mutable [EditRec],
+    machine is_sorted(
+        edits: @[EditRec],
         count: u64,
         i: u64
-    )
+    ) -> bool
         requires count <= edits.length
-        requires i <= count
+        requires i >= 1u64 && i <= count
         terminates by count - i
     {
         match i >= count {
+            true -> true,
+            false ->
+                match edits[i - 1u64].from > edits[i].from {
+                    true -> false,
+                    false -> is_sorted(edits, count, i + 1u64)
+                }
+        }
+    }
+
+    machine sift_down(
+        edits: @mutable [EditRec],
+        root: u64,
+        end: u64,
+        steps_remaining: u64
+    )
+        requires end <= edits.length
+        requires root < end
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+            true -> {
+                let left: u64 = root * 2u64 + 1u64;
+                transition left < end && left < edits.length {
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let best_left: u64 = match edits[root].from < edits[left].from {
+                            true -> left,
+                            false -> root
+                        };
+                        let best: u64 = match right < end && right < edits.length {
+                            true ->
+                                match edits[best_left].from < edits[right].from {
+                                    true -> right,
+                                    false -> best_left
+                                },
+                            false -> best_left
+                        };
+                        transition best == root {
+                            true -> {},
+                            false -> {
+                                let tmp: EditRec = edits[root];
+                                edits[root] = edits[best];
+                                edits[best] = tmp;
+                                sift_down(edits, best, end, steps_remaining - 1u64)
+                            }
+                        }
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine build_heap(
+        edits: @mutable [EditRec],
+        count: u64,
+        rem: u64
+    )
+        requires count <= edits.length
+        requires rem <= count
+        terminates by rem
+    {
+        match rem == 0u64 {
             true -> {},
             false -> {
-                let key: EditRec = edits[i];
-                shift_down(edits, key, i);
-                outer(edits, count, i + 1u64)
+                let idx: u64 = rem - 1u64;
+                sift_down(edits, idx, count, 64u64);
+                build_heap(edits, count, idx)
             }
         }
     }
 
-    machine shift_down(
+    machine drain_heap(
         edits: @mutable [EditRec],
-        key: EditRec,
-        j: u64
+        end: u64
     )
-        requires j < edits.length
-        terminates by j
+        requires end < edits.length
+        terminates by end
     {
-        match j == 0u64 {
-            true -> {
-                edits[0u64] = key;
-            },
+        match end == 0u64 {
+            true -> {},
             false -> {
-                let prev: EditRec = edits[j - 1u64];
-                match prev.from > key.from {
-                    true -> {
-                        edits[j] = prev;
-                        shift_down(edits, key, j - 1u64)
-                    },
-                    false -> {
-                        edits[j] = key;
-                    }
-                }
+                let top: EditRec = edits[0u64];
+                edits[0u64] = edits[end];
+                edits[end] = top;
+                sift_down(edits, 0u64, end, 64u64);
+                drain_heap(edits, end - 1u64)
             }
         }
     }
@@ -2418,11 +2546,13 @@ public machine source_type_carrier(
     }
 }
 
-// Public 1:1 API: `exact_type_describes(declared, exact)`.
+// Public 1:1 API: `exact_type_describes(declared, exact)` over a caller-owned
+// `edits` scratch slice of arbitrary capacity.
 // Fast-path rejects immediately when `declared != exact` and `exact` contains no `toolchain-source-owner`.
-public machine exact_type_describes(
+public machine exact_type_describes_slice(
     declared: @[u8],
-    exact: @[u8]
+    exact: @[u8],
+    edits: @mutable [EditRec]
 ) -> bool {
     let same: bool = slice_eq(declared, 0u64, declared.length, exact, 0u64, exact.length);
     match !same && !bytes_contains(exact, "toolchain-source-owner") {
@@ -2430,7 +2560,6 @@ public machine exact_type_describes(
         false -> {
             mutable regions: [RegionRec; 1] = [RegionRec { owner_start: 0u64, ordinal: 0u32 }];
             mutable region_count: [u64; 1] = [0u64];
-            mutable edits: [EditRec; 64];
             mutable edit_count: [u64; 1] = [0u64];
             mutable span: [u64; 2] = [0u64, 0u64];
             let cfg: ParseConfig = ParseConfig {
@@ -2445,7 +2574,7 @@ public machine exact_type_describes(
                 cfg,
                 @mutable regions[..],
                 @mutable region_count[..],
-                @mutable edits[..],
+                edits,
                 @mutable edit_count[..],
                 @mutable span[..]
             );
@@ -2456,8 +2585,8 @@ public machine exact_type_describes(
                     match ec == 0u64 {
                         true -> same,
                         false ->
-                            match ec <= 64u64 {
-                                true -> matches_with_edits(exact, declared, @edits[..], ec),
+                            match ec <= edits.length {
+                                true -> matches_with_edits(exact, declared, edits, ec),
                                 false -> false
                             }
                     }
@@ -2467,22 +2596,35 @@ public machine exact_type_describes(
     }
 }
 
-// Public 1:1 API: `schema_carrier_region_count(declared, carrier, has_first, first_region)`.
+// Public 1:1 API: `exact_type_describes(declared, exact)` using a legacy
+// fixed 64-edit scratch buffer (delegates to `exact_type_describes_slice`).
+public machine exact_type_describes(
+    declared: @[u8],
+    exact: @[u8]
+) -> bool {
+    mutable edits: [EditRec; 64];
+    exact_type_describes_slice(declared, exact, @mutable edits[..])
+}
+
+// Public 1:1 API: `schema_carrier_region_count(declared, carrier, has_first, first_region)`
+// over caller-owned `regions` and `edits` scratch slices of arbitrary capacity.
 // Fast-path skips region/edit buffering and sorting when `declared` contains no `region(`.
-public machine schema_carrier_region_count(
+public machine schema_carrier_region_count_slice(
     declared: @[u8],
     carrier: @[u8],
     has_first: bool,
-    first_region: u32
+    first_region: u32,
+    regions: @mutable [RegionRec],
+    edits: @mutable [EditRec]
 ) -> SchemaCountResult {
     match !bytes_contains(declared, "region(") {
         true ->
             match !slice_eq(declared, 0u64, declared.length, carrier, 0u64, carrier.length) {
                 true -> SchemaCountResult { matched: false, count: 0u32 },
                 false -> {
-                    mutable regions: [RegionRec; 1] = [RegionRec { owner_start: 0u64, ordinal: 0u32 }];
+                    mutable dummy_regions: [RegionRec; 1] = [RegionRec { owner_start: 0u64, ordinal: 0u32 }];
                     mutable region_count: [u64; 1] = [0u64];
-                    mutable edits: [EditRec; 1] = [EditRec { from: 0u64, to: 0u64, kind: 0u32 }];
+                    mutable dummy_edits: [EditRec; 1] = [EditRec { from: 0u64, to: 0u64, kind: 0u32 }];
                     mutable edit_count: [u64; 1] = [0u64];
                     mutable span: [u64; 2] = [0u64, 0u64];
                     let cfg: ParseConfig = ParseConfig {
@@ -2495,9 +2637,9 @@ public machine schema_carrier_region_count(
                     let res: ParseResult = run_type_parser(
                         declared,
                         cfg,
-                        @mutable regions[..],
+                        @mutable dummy_regions[..],
                         @mutable region_count[..],
-                        @mutable edits[..],
+                        @mutable dummy_edits[..],
                         @mutable edit_count[..],
                         @mutable span[..]
                     );
@@ -2505,9 +2647,7 @@ public machine schema_carrier_region_count(
                 }
             },
         false -> {
-            mutable regions: [RegionRec; 32];
             mutable region_count: [u64; 1] = [0u64];
-            mutable edits: [EditRec; 64];
             mutable edit_count: [u64; 1] = [0u64];
             mutable span: [u64; 2] = [0u64, 0u64];
             let cfg: ParseConfig = ParseConfig {
@@ -2517,33 +2657,25 @@ public machine schema_carrier_region_count(
                 project_owners: false,
                 capture_carrier: false
             };
-            let res: ParseResult = run_type_parser(
-                declared,
-                cfg,
-                @mutable regions[..],
-                @mutable region_count[..],
-                @mutable edits[..],
-                @mutable edit_count[..],
-                @mutable span[..]
-            );
+            let res: ParseResult = run_type_parser(declared, cfg, regions, @mutable region_count[..], edits, @mutable edit_count[..], @mutable span[..]);
             match res.status != ERR_OK {
                 true -> SchemaCountResult { matched: false, count: 0u32 },
                 false -> {
                     let rc: u64 = region_count[0u64];
                     let ec: u64 = edit_count[0u64];
-                    match rc > 32u64 || ec > 64u64 {
+                    match rc > regions.length || ec > edits.length || rc > 4294967295u64 {
                         true -> SchemaCountResult { matched: false, count: 0u32 },
                         false -> {
-                            sort_regions(@mutable regions[..], rc);
+                            sort_regions(regions, rc);
                             let seq_ok: bool = match has_first {
                                 false -> true,
-                                true -> check_sequential(@regions[..], rc, first_region, 0u64)
+                                true -> check_sequential(regions, rc, first_region, 0u64)
                             };
                             match !seq_ok {
                                 true -> SchemaCountResult { matched: false, count: 0u32 },
                                 false -> {
-                                    sort_edits(@mutable edits[..], ec);
-                                    let eq: bool = matches_with_edits(declared, carrier, @edits[..], ec);
+                                    sort_edits(edits, ec);
+                                    let eq: bool = matches_with_edits(declared, carrier, edits, ec);
                                     SchemaCountResult {
                                         matched: eq,
                                         count: match eq {
@@ -2587,6 +2719,20 @@ public machine schema_carrier_region_count(
             }
         }
     }
+}
+
+// Public 1:1 API: `schema_carrier_region_count(declared, carrier, has_first, first_region)`
+// using legacy fixed 32-region / 64-edit scratch buffers (delegates to
+// `schema_carrier_region_count_slice`).
+public machine schema_carrier_region_count(
+    declared: @[u8],
+    carrier: @[u8],
+    has_first: bool,
+    first_region: u32
+) -> SchemaCountResult {
+    mutable regions: [RegionRec; 32];
+    mutable edits: [EditRec; 64];
+    schema_carrier_region_count_slice(declared, carrier, has_first, first_region, @mutable regions[..], @mutable edits[..])
 }
 
 // Public 1:1 API: `compiler_type_atom(identity)`.
