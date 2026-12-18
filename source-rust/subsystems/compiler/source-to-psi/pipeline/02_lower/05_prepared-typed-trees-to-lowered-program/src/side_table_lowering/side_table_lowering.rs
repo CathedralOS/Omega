@@ -829,11 +829,19 @@ fn attach_prepared_providers(
                         .iter()
                         .find(|row| row.requirement == method.requirement)
                         .map(|row| row.boundary);
+                    let has_specialized_boundary_members =
+                        conformance_members.iter().any(|member| {
+                            member.conformance_symbol_id == sel.conformance_symbol_id
+                                && member.requirement == Some(method.requirement)
+                                && member.boundary_id.is_some()
+                        });
                     conformance_members
                         .iter()
                         .filter(move |member| {
                             member.conformance_symbol_id == sel.conformance_symbol_id
                                 && member.requirement == Some(method.requirement)
+                                && (!has_specialized_boundary_members
+                                    || member.boundary_id.is_some())
                         })
                         .map(move |member| SideTableProviderMethodInput {
                             method_name: method.method_name.as_str(),

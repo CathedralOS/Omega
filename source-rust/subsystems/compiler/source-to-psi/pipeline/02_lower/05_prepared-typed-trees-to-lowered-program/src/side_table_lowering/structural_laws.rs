@@ -6,8 +6,9 @@ use mathematical_kernel::{
 };
 use symbols::SymbolHandle;
 use terminal_check_tables::mathematics::{
-    Citation, Evidence, FunctionCases, Law, LawCase, LawProof, MathematicalSignature, OperandLaw,
-    OperandLicense, SignatureEntry, SignatureEntryKind, operand_law,
+    Citation, Evidence, FunctionCases, IntegerPositions, Law, LawCase, LawProof,
+    MathematicalSignature, OperandLaw, OperandLicense, SignatureEntry, SignatureEntryKind,
+    operand_law,
 };
 
 #[derive(Clone, PartialEq, Eq)]
@@ -156,6 +157,80 @@ impl<'syntax> Inductive<'syntax> {
             return None;
         };
         let name = definition.name.as_str(context.syntax);
+        if is_stored_integer_quotient_carrier(context, symbol) {
+            if let Some(position) = signature.entries.iter().position(|entry| {
+                matches!(
+                    &entry.kind,
+                    SignatureEntryKind::Function { machine, .. }
+                        if *machine == SymbolHandle::from_parts(symbol, 1)
+                ) && entry.name == name
+            }) {
+                return Some(Self {
+                    symbol,
+                    data: u32::try_from(position).ok()?,
+                    shape: PlainData::new(vec![Vec::new()])?,
+                    cases: Vec::new(),
+                    field_name_offsets: vec![0u32],
+                    field_names: Vec::new(),
+                });
+            }
+            let integer_carrier = if let Some(positions) = signature.integers {
+                positions.carrier
+            } else {
+                let before = signature.declarations.len();
+                let theory = proof_admission::SourceIntegerTheory::new(
+                    &mut signature.arena,
+                    &mut signature.declarations,
+                )
+                .ok()?;
+                let positions = theory.positions();
+                signature.integers = Some(IntegerPositions {
+                    carrier: positions.vocabulary.carrier,
+                    less_than: positions.vocabulary.less_than,
+                    less_or_equal: positions.vocabulary.less_or_equal,
+                    add: positions.vocabulary.add,
+                    subtract: positions.vocabulary.subtract,
+                    multiply: positions.vocabulary.multiply,
+                    numeral_zero: positions.numeral_zero,
+                    numeral_double: positions.numeral_double,
+                    numeral_odd: positions.numeral_odd,
+                    numeral_negate: positions.numeral_negate,
+                });
+                for _ in before..signature.declarations.len() {
+                    signature.entries.push(SignatureEntry {
+                        kind: SignatureEntryKind::Scheme,
+                        name: "integer".to_owned(),
+                    });
+                }
+                positions.vocabulary.carrier
+            };
+            let data = u32::try_from(signature.declarations.len()).ok()?;
+            let type0 = signature
+                .arena
+                .insert(Term::Sort(Sort::Type(Level::Constant(0))));
+            let carrier_term = signature.arena.insert(Term::Constant {
+                declaration: integer_carrier,
+                levels: Vec::new(),
+            });
+            signature.entries.push(SignatureEntry {
+                kind: SignatureEntryKind::Function {
+                    machine: SymbolHandle::from_parts(symbol, 1),
+                    cases: None,
+                },
+                name: name.to_owned(),
+            });
+            signature
+                .declarations
+                .push(Declaration::definition(0, type0, carrier_term));
+            return Some(Self {
+                symbol,
+                data,
+                shape: PlainData::new(vec![Vec::new()])?,
+                cases: Vec::new(),
+                field_name_offsets: vec![0u32],
+                field_names: Vec::new(),
+            });
+        }
         let mut cases = Vec::new();
         let mut field_name_offsets = vec![0u32];
         let mut field_names = Vec::new();
@@ -593,7 +668,7 @@ pub(super) fn law_carrier(context: &SideTableContext<'_>, machine: &Machine) -> 
         // Only an inductive result can transfer to a proof-only step.
         return recursive_result(context, machine);
     }
-    recursive_result(context, machine)
+    let recursive_carrier = recursive_result(context, machine)
         .or_else(|| {
             syntax
                 .items
@@ -608,7 +683,136 @@ pub(super) fn law_carrier(context: &SideTableContext<'_>, machine: &Machine) -> 
             facts.iter().find_map(|(_, expression)| {
                 carrier_for(context, *expression).filter(|&key| is_recursive(context, key))
             })
-        })
+        });
+    if recursive_carrier.is_some() {
+        return recursive_carrier;
+    }
+    stored_quotient_equivalence_carrier(context, machine, state, &facts)
+}
+
+fn is_stored_integer_quotient_carrier(context: &SideTableContext<'_>, symbol: u32) -> bool {
+    let syntax = context.syntax;
+    let is_quotient_carrier = syntax.root_items().any(|item| {
+        let Item::Data(data) = item else {
+            return false;
+        };
+        data.quotient
+            .as_ref()
+            .is_some_and(|quotient| data_symbol(context, quotient.carrier) == Some(symbol))
+    });
+    if !is_quotient_carrier {
+        return false;
+    }
+    let Some(item_handle) = context.item_for_symbol(symbol) else {
+        return false;
+    };
+    let Item::Data(definition) = syntax.items.item(item_handle) else {
+        return false;
+    };
+    if !definition.type_parameters.is_empty() || definition.quotient.is_some() {
+        return false;
+    }
+    let mut integer_fields = 0usize;
+    for member in syntax.items.data_members(definition.members) {
+        let DataMember::Field(field) = member else {
+            return false;
+        };
+        if field.relevance == language_core::BindingRelevance::Erased {
+            continue;
+        }
+        let Some(ty) = context.type_reference_type(field.type_reference) else {
+            return false;
+        };
+        let Some(row) = context.typed.type_pool.row(ty) else {
+            return false;
+        };
+        if row.kind != TypeKind::Int {
+            return false;
+        }
+        integer_fields += 1;
+    }
+    integer_fields == 1
+}
+
+fn stored_quotient_equivalence_carrier(
+    context: &SideTableContext<'_>,
+    machine: &Machine,
+    state: &State,
+    facts: &[(CapabilityContractKind, ExpressionHandle)],
+) -> Option<u32> {
+    let syntax = context.syntax;
+    if !machine.nested_machines.is_empty() {
+        return None;
+    }
+    let returns_unit = !state.return_type.is_valid()
+        || matches!(
+            syntax.type_references.type_reference(state.return_type),
+            syntax_trees::types::TypeReferenceNode::Unit
+        );
+    if !returns_unit {
+        return None;
+    }
+    let params = syntax.items.state_parameters(state.parameters);
+    if params.is_empty() {
+        return None;
+    }
+    let first_carrier = data_symbol(
+        context,
+        syntax.items.state_parameter(params[0]).type_reference,
+    )?;
+    if !is_stored_integer_quotient_carrier(context, first_carrier) {
+        return None;
+    }
+    if !params.iter().all(|&handle| {
+        data_symbol(context, syntax.items.state_parameter(handle).type_reference)
+            == Some(first_carrier)
+    }) {
+        return None;
+    }
+    let is_simple_name = |expr: ExpressionHandle| {
+        matches!(
+            syntax.expressions.expression(expr),
+            ExpressionNode::Name { .. }
+        )
+    };
+    let all_equivalence_clauses = facts.iter().all(|&(_, expr)| {
+        let ExpressionNode::Call(call) = syntax.expressions.expression(expr) else {
+            return false;
+        };
+        let leaf = call_leaf_name(syntax, call);
+        if leaf == "IsMere" {
+            let [inner] = syntax.expressions.expression_handles(call.arguments) else {
+                return false;
+            };
+            return expand_math_relation_call(context, *inner)
+                .or_else(|| match syntax.expressions.expression(*inner) {
+                    ExpressionNode::Call(inner_call)
+                        if super::contracts::is_identity(context, *inner, inner_call) =>
+                    {
+                        let [l, r] = syntax.expressions.expression_handles(inner_call.arguments)
+                        else {
+                            return None;
+                        };
+                        Some((*l, *r))
+                    }
+                    _ => None,
+                })
+                .is_some_and(|(l, r)| is_simple_name(l) && is_simple_name(r));
+        }
+        expand_math_relation_call(context, expr)
+            .or_else(|| {
+                if super::contracts::is_identity(context, expr, call) {
+                    let [l, r] = syntax.expressions.expression_handles(call.arguments) else {
+                        return None;
+                    };
+                    Some((*l, *r))
+                } else {
+                    None
+                }
+            })
+            .is_some_and(|(l, r)| is_simple_name(l) && is_simple_name(r))
+    });
+    all_equivalence_clauses.then_some(first_carrier)
 }
 
 pub(super) fn lower<'syntax>(
@@ -643,16 +847,18 @@ pub(super) fn append(
     context: &SideTableContext<'_>,
     signature: &mut MathematicalSignature,
 ) -> Checked<()> {
-    let has_recursive_quotient = context.syntax.root_items().any(|item| {
+    let has_quotient = context.syntax.root_items().any(|item| {
         let Item::Data(data) = item else {
             return false;
         };
         let Some(quotient) = &data.quotient else {
             return false;
         };
-        data_symbol(context, quotient.carrier).is_some_and(|sym| is_recursive(context, sym))
+        data_symbol(context, quotient.carrier).is_some_and(|sym| {
+            is_recursive(context, sym) || is_stored_integer_quotient_carrier(context, sym)
+        })
     });
-    if has_recursive_quotient && signature.declarations.is_empty() {
+    if has_quotient && signature.declarations.is_empty() {
         for decl in quotient_scheme(&mut signature.arena) {
             signature.entries.push(SignatureEntry {
                 kind: SignatureEntryKind::Scheme,
