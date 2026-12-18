@@ -2982,14 +2982,56 @@ machine scalar_parameters(
     }
 }
 
-// The portable scalar profile admits an omitted ceiling or an explicit
-// empty list. Other tags and nonempty service rows remain unsupported.
-machine empty_service_ceiling(
+// A zero offset means the caller supplied no records for that lane.
+// Each nonzero offset points to a counted list in the semantic slice.
+public data ContractSpans [copy] {
+    structural_parameters: u64;
+    services: u64;
+}
+
+// The checked envelope owns the service list. Neither the declaration
+// nor the published ceiling may introduce another service.
+machine service_ceiling(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor
+    pos: @mutable |cursor|::Cursor,
+    start: u64,
+    optional: bool
 ) -> bool {
-    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
-    tag.ok && (tag.value == 0 || (tag.value == 1 && count_is(bytes, pos, 0)))
+    let tag: |cursor|::ReadU8Result = match optional {
+        true -> |cursor|::cursor_byte(bytes, pos),
+        false -> |cursor|::ReadU8Result { ok: true, value: 1 }
+    };
+    mutable expected: |cursor|::Cursor = |cursor|::Cursor { offset: start };
+    transition {
+        !tag.ok || tag.value > 1 -> false,
+        tag.value == 0 -> start == 0,
+        start == 0 -> count_is(bytes, pos, 0),
+        _ -> {
+            let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable expected);
+            count.ok && count.value != 0 && count_is(bytes, pos, count.value as u64) && ids(bytes, pos, @mutable expected, count.value as u64)
+        }
+    }
+
+    machine ids(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        expected: @mutable |cursor|::Cursor,
+        left: u64
+    ) -> bool
+        terminates by left
+    {
+        transition left == 0 {
+            true -> true,
+            false -> {
+                let x: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+                let y: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, expected);
+                transition x.ok && y.ok && x.value != 0 && x.value == y.value {
+                    false -> false,
+                    true -> ids(bytes, pos, expected, left - 1)
+                }
+            }
+        }
+    }
 }
 
 // Decodes canonical unconditional CrashRoutes (0..=2 buckets in strict cause
@@ -3231,18 +3273,19 @@ machine requirements(
 }
 
 machine contract_tail(
+    services: u64,
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     params: @[ScalarValue],
     locals: @|local_records|::Locals,
     body: @mutable ScalarBodyResult
 ) -> bool {
-    // No boundary lifetimes, entry claims, service reach or synchronous entries.
+    // No boundary lifetimes, entry claims or synchronous entries.
     // Explicit crash routes (empty or unconditional Trap/Abort) and explicit
     // non-suspending/non-blocking promises.
     transition {
         !byte_is(bytes, pos, 0) || !count_is(bytes, pos, 0) -> false,
-        !empty_service_ceiling(bytes, pos) || !empty_service_ceiling(bytes, pos) -> false,
+        !service_ceiling(bytes, pos, services, true) || !service_ceiling(bytes, pos, 0, true) -> false,
         !byte_is(bytes, pos, 1) -> false,
         _ -> {
             let declared_mask: u8 = read_crash_routes_mask(bytes, pos);
@@ -3253,8 +3296,8 @@ machine contract_tail(
                 !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !crash_promise(bytes, pos, body) -> false,
                 // Two published flags, absent closed reach application.
                 !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) -> false,
-                // Empty service ceiling and synchronous entries, then optional writes.
-                !empty_lists(bytes, pos, 2) || !published_writes(bytes, pos, locals, body) -> false,
+                // Checked service ceiling and no synchronous entries, then optional writes.
+                !service_ceiling(bytes, pos, services, false) || !count_is(bytes, pos, 0) || !published_writes(bytes, pos, locals, body) -> false,
                 !termination_promise(bytes, pos, body) -> false,
                 // Content claims (empty), then published crash_routes, then the erased and membership lists, requirements and guarantees.
                 !empty_lists(bytes, pos, 1) -> false,
@@ -3533,6 +3576,7 @@ public machine result_origins(
 }
 
 machine signature(
+    services: u64,
     bytes: @[u8],
     identities: @[|names|::IdentitySlot],
     pos: @mutable |cursor|::Cursor,
@@ -3574,15 +3618,15 @@ machine signature(
                                 decl.declaration.result_type,
                                 multiplicity.value
                             ) && empty_lists(bytes, pos, 2) && result_origins(bytes, pos, locals, body.record_result.reference, @mutable body.origins)
-                                && contract_tail(bytes, pos, values, locals, body)
+                                && contract_tail(services, bytes, pos, values, locals, body)
                         },
                         kind.value == |contract|::MACHINE_RESULT_UNIT -> {
                             body.result = ScalarValue { id: 0, scalar_type: unit_result_type() };
-                            contract_tail(bytes, pos, values, locals, body)
+                            contract_tail(services, bytes, pos, values, locals, body)
                         },
                         kind.value == |contract|::MACHINE_RESULT_SCALAR -> {
                             body.result = value_decl(bytes, pos);
-                            body.result.id != 0 && contract_tail(bytes, pos, values, locals, body)
+                            body.result.id != 0 && contract_tail(services, bytes, pos, values, locals, body)
                         },
                         _ -> false
                     }
@@ -5063,7 +5107,7 @@ public machine read_for_target(
         heads,
         native_admission,
         @none[..0],
-        0
+        ContractSpans { .. }
     );
     // Standalone clients do not link callee contracts.
     body.ok = body.ok && body.requirements.count == 0 && body.first_call_obligation == 0;
@@ -5094,7 +5138,7 @@ public machine read_with_records(
     heads: @mutable [u64],
     native_admission: bool,
     records: @[|record_types|::StructuralRow],
-    structural_parameters: u64
+    contract: ContractSpans
 ) -> ScalarBodyResult {
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: start };
     mutable body: ScalarBodyResult = ScalarBodyResult {
@@ -5128,7 +5172,7 @@ public machine read_with_records(
     let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
     transition {
         decl_start >= decl_end || decl_end > start || machine_id == 0 || argument_start > arguments.length || id.value != machine_id -> body,
-        !record_parameters(bytes, structural_parameters, @mutable table.records, @mutable body.layout.parameters) -> body,
+        !record_parameters(bytes, contract.structural_parameters, @mutable table.records, @mutable body.layout.parameters) -> body,
         // Any target, unattached, unranked, no entry claims.
         !byte_is(bytes, @mutable pos, 0) || !byte_is(bytes, @mutable pos, 0) || !byte_is(bytes, @mutable pos, 0) || !record_declarations(bytes, @mutable pos, records, @mutable locals, @mutable table.records, @mutable body.layout.parameters) || !empty_lists(bytes, @mutable pos, 1) ->
             body,
@@ -5138,7 +5182,8 @@ public machine read_with_records(
         !read_blocks(@mutable locals, bytes, @mutable pos, operations, sites, arguments, table, @mutable body) || locals.established +| match locals.result_place != 0 { true -> 1u64, false -> 0u64 } != locals.count || !|sets|::empty(locals.roots) ->
             body,
         locals.ordered && !ordered_homes(table, body.first_block, body.entry_block, body.block_count) -> body,
-        !signature(bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @locals, records, @mutable body) -> body,
+        !signature(contract.services, bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @locals, records, @mutable body) ->
+            body,
         !prepare_flow(table, @mutable body) || (locals.count != 0 && body.cyclic) -> body,
         body.operation_count > operations.length || body.parameter_count > parameters.length -> body,
         locals.count != 0 && !define_array_parameters(table, @body, @locals, @mutable arrays, locals.count) -> body,

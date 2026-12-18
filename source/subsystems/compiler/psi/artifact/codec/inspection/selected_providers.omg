@@ -353,7 +353,7 @@ machine local_body(
         && body.crash_route_count == 0 && !body.declared_must_crash && row.declaration_application == row.receiving_application && row.required_domain_count == 0
         && row.receiving_region_count == 0 && row.realized_service_ceiling_count == 0 && boundary.has_declaration && boundary.identity == row.requirement_identity
         && boundary.role == |calling|::BOUNDARY_ROLE_CALLABLE && boundary.requirement_kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT && boundary.completion == |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN
-        && !boundary.declaration_suspends && !boundary.declaration_blocks && !boundary.has_result_lifetimes && (!boundary.unconditional_termination
+        && !boundary.declaration_suspends && !boundary.declaration_blocks && boundary.result_lifetime_count == 0 && (!boundary.unconditional_termination
         || body.termination == |contracts|::TERMINATION_TERMINATES) && body.membership_requires_count == 0 && body.membership_ensures_count == 0
         && body.requires_count == 0 && body.published_service_ceiling_count == 0 && body.published_synchronous_entry_count == 0 && !body.published_may_suspend
         && !body.published_may_block

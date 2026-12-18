@@ -319,6 +319,12 @@ machine checked_selection(
     check(|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
     check(bodies[0].boundary == 17 && bodies[0].callee == 2 && bodies[1].boundary == 4294967301 && bodies[1].callee == 1);
     check(!|install|::install(bytes, "other", @ids[..], @counts, tables, @mutable bodies[..]));
+    // Rust can spell a closed result with an explicit empty lifetime list.
+    tables.boundary_machines[0].has_result_lifetimes = true;
+    check(|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    tables.boundary_machines[0].result_lifetime_count = 1;
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    tables.boundary_machines[0].result_lifetime_count = 0;
     tables.boundary_machines[0].has_crash_routes = true;
     check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
     tables.boundary_machines[0].has_crash_routes = false;

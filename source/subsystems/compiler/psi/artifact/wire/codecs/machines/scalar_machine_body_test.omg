@@ -1117,7 +1117,7 @@ public machine test_primitive_homes_use_checked_scalar_slots()
                     @mutable heads[..],
                     true,
                     records,
-                    0
+                    |body|::ContractSpans { .. }
                 ),
             false ->
                 |body|::read_with_records(
@@ -1137,7 +1137,7 @@ public machine test_primitive_homes_use_checked_scalar_slots()
                     @mutable heads[..],
                     true,
                     records,
-                    3266
+                    |body|::ContractSpans { structural_parameters: 3266, .. }
                 )
         }
     }
@@ -3312,4 +3312,70 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
     row.result_bound.range.lo = 40;
     ops[1].result_interval.valid = false;
     require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
+}
+
+// Extend the checked tick fixture with the same service in the optional
+// declaration and the published ceiling. The independent envelope follows
+// the body so either list can be changed without changing the expectation.
+public machine test_native_service_reach_matches_both_contract_lists()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable tick: [u8; 466];
+    tick_bytes(@mutable tick[..]);
+    mutable raw: [u8; 498];
+    let reach: @[u8] = "\x01\0\0\0\x07\0\0\0\0\0\0\0";
+    require_true(|bytes|::write_bytes(@mutable raw[..], 0, @tick[..391]).ok);
+    raw[391] = 1;
+    require_true(|bytes|::write_bytes(@mutable raw[..], 392, reach).ok);
+    require_true(|bytes|::write_bytes(@mutable raw[..], 404, @tick[392..408]).ok);
+    require_true(|bytes|::write_bytes(@mutable raw[..], 420, reach).ok);
+    require_true(|bytes|::write_bytes(@mutable raw[..], 432, @tick[412..]).ok);
+    require_true(|bytes|::write_bytes(@mutable raw[..], 486, reach).ok);
+    require_true(read_services(@raw[..], 486));
+    require_true(!read_services(@raw[..], 0));
+    raw[396] = 8;
+    require_true(!read_services(@raw[..], 486));
+    raw[396] = 7;
+    raw[424] = 8;
+    require_true(!read_services(@raw[..], 486));
+    raw[424] = 7;
+    raw[490] = 8;
+    require_true(!read_services(@raw[..], 486));
+
+    machine read_services(
+        encoded: @[u8],
+        services: u64
+    ) -> bool {
+        mutable table: |body|::ScalarBlocks;
+        mutable types: [u32; 1];
+        mutable params: [|body|::ScalarValue; 1];
+        mutable ops: [|body|::ScalarOperation; 2];
+        mutable sites: [|body|::CallSite; 1];
+        mutable ids: [|names|::IdentitySlot; 1];
+        mutable rows: [|catalog|::StructuralRow; 1];
+        mutable args: [u64; 1];
+        mutable heads: [u64; 1];
+        |body|::reset_blocks(@mutable table);
+        let result: |body|::ScalarBodyResult = |body|::read_with_records(
+            encoded,
+            @ids[..0],
+            63,
+            1,
+            0,
+            63,
+            @mutable types[..],
+            @mutable params[..],
+            @mutable ops[..],
+            @sites[..0],
+            @mutable args[..],
+            0,
+            @mutable table,
+            @mutable heads[..],
+            true,
+            @rows[..0],
+            |body|::ContractSpans { services: services, .. }
+        );
+        result.ok && result.next_offset == 486
+    }
 }
