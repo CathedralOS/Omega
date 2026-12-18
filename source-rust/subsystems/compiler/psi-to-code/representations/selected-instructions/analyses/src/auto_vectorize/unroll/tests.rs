@@ -8,6 +8,7 @@ use target::NativeTarget;
 #[test]
 fn compare_equal_work_before_charging_spills_and_breaking_ties() {
     let demand = Demand {
+        reduction: None,
         loads: 2,
         arithmetic: 2,
         arithmetic_q4: u32::from(OpCost::M4_VECTOR_MUL.recip_throughput_q4)
@@ -58,6 +59,55 @@ fn compare_equal_work_before_charging_spills_and_breaking_ties() {
         ..demand
     };
     assert_eq!(select(high_gpr_demand, 64, true).vectors, 1);
+}
+
+#[test]
+fn reductions_price_independent_chains_at_equal_work() {
+    for (name, loads, broadcasts, operation, costs) in [
+        ("sum", 1, 0, OpCost::M4_VECTOR_ALU, [32, 16, 8]),
+        ("dot", 2, 0, OpCost::M4_VECTOR_MLA, [48, 24, 12]),
+        ("scaled", 1, 1, OpCost::M4_VECTOR_MLA, [48, 24, 12]),
+    ] {
+        let demand = Demand {
+            loads,
+            arithmetic: 1,
+            arithmetic_q4: u32::from(operation.recip_throughput_q4),
+            reduction: Some(operation),
+            broadcasts,
+            peak_vectors: loads as u16,
+            live_gprs: 7,
+            register_cutoff: true,
+        };
+        for (vectors, expected) in [1, 2, 4].into_iter().zip(costs) {
+            let choice = select(demand, vectors, true);
+            let score = demand.cost(choice);
+            let equal_work = score.cycles_q4 * (4 / choice.vectors);
+            eprintln!("{name} {choice:?} {score:?}, four vectors = {equal_work} quarter cycles");
+            assert_eq!(u64::from(choice.vectors), vectors);
+            assert_eq!(choice.paired, vectors > 1);
+            assert_eq!(equal_work, expected);
+        }
+        // The extra accumulator per copy pushes the wider schedules
+        // over the shared register budget. Singles still compete alone
+        // when pairs are unavailable.
+        for (peak_vectors, expected) in [(6, 2), (12, 1)] {
+            let choice = select(
+                Demand {
+                    peak_vectors,
+                    ..demand
+                },
+                64,
+                false,
+            );
+            assert_eq!(
+                choice,
+                Layout {
+                    vectors: expected,
+                    paired: false
+                }
+            );
+        }
+    }
 }
 
 #[test]

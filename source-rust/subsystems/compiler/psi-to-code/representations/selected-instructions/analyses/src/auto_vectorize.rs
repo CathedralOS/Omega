@@ -2,8 +2,9 @@
 //!
 //! Transforms plain unit-stride elementwise scalar loops over disjoint slices
 //! (`u8`, `i16`/`u16`, `i32`/`u32`, `f32`) into 16-byte vectors followed by
-//! the original scalar tail. On NEON, independent integer maps can issue
-//! two or four vectors per iteration before the one-vector cleanup loop.
+//! the original scalar tail. On NEON, independent integer maps and wrapping
+//! word reductions can issue two or four vectors per iteration before the
+//! one-vector cleanup loop. See [`reduction`] for the scalar recurrence proof.
 //! NEON can share one byte offset
 //! across all vector accesses. Entry guards and scalar cleanup always use
 //! element indices. A narrowing word-to-halfword map instead indexes
@@ -12,7 +13,8 @@
 //!
 //! Every transformation is strictly fail-closed on four Stage-03 proof
 //! guarantees:
-//! 1. **Disjointness / non-aliasing:** The single written slice (`dst`) is a
+//! 1. **Disjointness / non-aliasing:** Reductions have no output stores and
+//!    can read overlapping inputs. A map's single written slice (`dst`) is a
 //!    Stage-03 exclusive parameter. Loads use distinct places, or indexed
 //!    array fields proved disjoint over the full fixed trip range.
 //! 2. **Proved bounds:** Every load and store in the loop body is a unit-stride
@@ -26,7 +28,7 @@
 //!    Simplified signed subword conversions use two shifts per i32 vector.
 //! 4. **No side effects / calls / traps:** The loop body contains zero calls,
 //!    traps, atomics, barriers, work settlements, or loop-carried values other
-//!    than the unit-stride induction variable.
+//!    than the unit-stride induction variable and a proved modular sum.
 
 use register_model::{PreparedRegisterConstraintCatalog, RegisterClassId, RegisterConstraintKey};
 use selected_instructions::{
@@ -45,6 +47,7 @@ use terminal_psi::StructuralAccess;
 
 #[cfg(test)]
 mod narrow_integer_tests;
+mod reduction;
 mod saturating;
 mod unroll;
 
@@ -468,6 +471,16 @@ impl NarrowStore {
     }
 }
 
+#[derive(Clone, Copy)]
+enum LoopOutput {
+    Store {
+        base: BasePointerSource,
+        place: PlaceId,
+        instruction: SelectedInstructionId,
+    },
+    Reduce(reduction::Reduction),
+}
+
 struct VectorizableLoop {
     header_block: SelectedBlockId,
     header_src_block: semantic_vocabulary::BlockId,
@@ -475,11 +488,9 @@ struct VectorizableLoop {
     iv: VirtualRegisterId,
     limit: LoopLimit,
     domain: ElementDomain,
-    dst_base: BasePointerSource,
-    dst_place: PlaceId,
-    store_instruction: SelectedInstructionId,
+    output: LoopOutput,
     dag: Vec<VecDagNode>,
-    store_root: usize,
+    root: usize,
     narrow: Option<NarrowStore>,
 }
 
@@ -819,7 +830,18 @@ pub fn vectorize_scalar_loops(
         } => (allow_vector128_copy, has_neon),
         LoopPass::PromotedConversions => (true, true),
     };
-    if !has_exclusive_structural_parameter(structural) || function.blocks.len() < 2 {
+    // Read-only reductions do not require an exclusive destination.
+    // Keep the cheap rejection for other functions without writable inputs.
+    if function.blocks.len() < 2 {
+        return Ok(());
+    }
+    let may_reduce = || {
+        matches!(pass, LoopPass::Selection { has_neon: true, .. })
+            && function
+                .instructions()
+                .any(|inst| inst.kind == SelectedInstructionKind::WrappingAddI64)
+    };
+    if !has_exclusive_structural_parameter(structural) && !may_reduce() {
         return Ok(());
     }
     let Some(load128_key) = constraints.keys.packed_load_128 else {
@@ -878,6 +900,7 @@ pub fn vectorize_scalar_loops(
             broadcast_class,
             pass,
         ) && (allow_vector128_copy
+            || matches!(candidate.output, LoopOutput::Reduce(_))
             || !matches!(candidate.dag.as_slice(), [VecDagNode::Load { .. }]))
         {
             candidates.push(candidate);
@@ -1305,9 +1328,8 @@ fn analyze_loop_at_header(
     }
     let loop_blocks = &loop_blocks[..loop_block_count];
 
-    // Zero-allocation pre-scan across the linear loop body chain: require at
-    // least one unit-stride 1/2/4-byte store and load before allocating vreg
-    // tables, and detect which optional auxiliary tracking tables are needed.
+    // Require a unit-stride load and identify the output (store or carried
+    // sum) before allocating register tables. Track only observed auxiliaries.
     let mut has_conversion = false;
     let mut has_narrow_store = false;
     let mut has_unit_stride_store = false;
@@ -1385,12 +1407,24 @@ fn analyze_loop_at_header(
     if promoted && !has_conversion && !can_narrow {
         return Err("no_new_conversion");
     }
-    if !has_unit_stride_store {
-        return Err("no_store");
-    }
     if !has_unit_stride_load {
         return Err("no_load");
     }
+    let recurrence = if has_unit_stride_store {
+        None
+    } else {
+        if !matches!(pass, LoopPass::Selection { has_neon: true, .. })
+            || matches!(limit, LoopLimit::Constant(end) if end < 4 || end > u64::MAX >> 2)
+            || constraints.keys.packed_load32_indexed.is_none()
+            || constraints.keys.packed_store32_indexed.is_none()
+        {
+            return Err("no_store");
+        }
+        Some(
+            reduction::Recurrence::recognize(function, loop_blocks, iv, limit)
+                .ok_or("not_a_reduction")?,
+        )
+    };
 
     // Collect all virtual registers defined in loop blocks (excluding `iv` itself),
     // and verify:
@@ -1404,6 +1438,10 @@ fn analyze_loop_at_header(
     let rebinds = |edge: &SelectedSuccessor| {
         edge.structural_case.is_some()
             || (promoted && !edge.structural_bindings.is_empty())
+            || (recurrence.is_some()
+                && edge.structural_bindings.iter().any(|binding| {
+                    binding.transport != selected_instructions::SelectedStructuralTransport::Unused
+                }))
             || (edge.block != header.id && edge.bindings.iter().any(|binding| {
                 matches!(
                     binding.transport,
@@ -1462,6 +1500,9 @@ fn analyze_loop_at_header(
         }
     }
 
+    if recurrence.is_some() && !stable_inputs {
+        return Err("unstable_reduction_input");
+    }
     let broadcast_class = broadcast_class.filter(|_| stable_inputs);
 
     // Single pass over non-loop blocks: verify no loop-defined register escapes
@@ -1471,6 +1512,17 @@ fn analyze_loop_at_header(
     for block in function.blocks.iter() {
         if loop_blocks.contains(&block.id) {
             continue;
+        }
+        if recurrence.is_some() {
+            for edge in terminator_successors(&block.terminator) {
+                let mut escapes = false;
+                selected_instructions::compaction::successor_registers(edge, |_, register| {
+                    escapes |= register != iv && loop_defs.contains(&register);
+                });
+                if escapes {
+                    return Err("loop_def_live_out_edge");
+                }
+            }
         }
         if promoted {
             for edge in terminator_successors(&block.terminator) {
@@ -1496,18 +1548,21 @@ fn analyze_loop_at_header(
                     return Err("loop_def_live_out");
                 }
             }
-            if has_local_slot_op && let Some(slot_ref) = inst.kind.slot_ref() {
-                match slot_ref {
-                    selected_instructions::InstructionSlotRef::Frame(access) => {
-                        if let FrameStorageSlotId::Local(local) = access.slot {
-                            slots_used_outside_loop.push(local);
-                        }
-                    }
-                    selected_instructions::InstructionSlotRef::DedicatedLocal { slot, .. } => {
-                        slots_used_outside_loop.push(slot);
-                    }
-                }
-            }
+        }
+        if has_local_slot_op {
+            // A terminator or structural edge can observe a descriptor
+            // even when no outside instruction explicitly loads its slot.
+            use selected_instructions::BlockSlotEvent;
+            let summary = function
+                .blocks
+                .block_slot_summary(block.id.0 as usize)
+                .ok_or("missing_slot_summary")?;
+            slots_used_outside_loop.extend(summary.events.iter().map(|event| match *event {
+                BlockSlotEvent::FrameAddress { slot, .. }
+                | BlockSlotEvent::Store { slot, .. }
+                | BlockSlotEvent::Load { slot, .. }
+                | BlockSlotEvent::Invalidate { slot } => slot,
+            }));
         }
         let term = terminator_instruction(&block.terminator);
         for used in term.vreg_uses() {
@@ -1563,6 +1618,7 @@ fn analyze_loop_at_header(
 
     let mut store_info: Option<(BasePointerSource, PlaceId, usize, u8, SelectedInstructionId)> =
         None;
+    let mut reduction_root = None;
     let mut iv_incremented_to: Option<VirtualRegisterId> = None;
     let mut iv_updated_in_place = false;
     let mut offset_index = None;
@@ -2198,6 +2254,21 @@ fn analyze_loop_at_header(
                                 continue;
                             }
                         }
+                        if let Some(sum) = recurrence {
+                            if inst.id == sum.update {
+                                let term = *dag_of.get(&sum.term)?;
+                                reduction_root = Some(term);
+                                dag_of.insert(dst, term);
+                                continue;
+                            }
+                            // Address and induction additions have already been consumed.
+                            // Do not turn an exact or trapping product into an MLA.
+                            if inst.kind != SelectedInstructionKind::WrappingMultiplyI64
+                                || inst.provenance.has_any_obligations()
+                            {
+                                return None;
+                            }
+                        }
                         let op = VectorBinaryOp::integer(inst.kind, inferred_elem_size?)?;
                         let (left, right) = match (dag_of.get(&lhs), dag_of.get(&rhs)) {
                             (Some(&left), Some(&right)) => (left, right),
@@ -2419,8 +2490,7 @@ fn analyze_loop_at_header(
         return Err("body_inst_rejected");
     }
 
-    // Check backedge `Jump` value-transport bindings (SSA block-parameter handoff
-    // for `iv`, and reject any other loop-carried mutated parameter).
+    // Only the induction and the proved sum may change on the backedge.
     for binding in backedge_bindings {
         if let selected_instructions::SelectedValueTransport::Registers {
             parameter,
@@ -2433,15 +2503,62 @@ fn analyze_loop_at_header(
                 } else {
                     return Err("backedge_iv_mismatch");
                 }
-            } else if parameter != argument {
+            } else if parameter != argument
+                && recurrence.is_none_or(|sum| parameter != sum.accumulator)
+            {
                 return Err("extra_loop_carried_param");
             }
         }
     }
 
-    // Must have updated `iv` exactly once by `+1`, have exactly one store, and at least one op.
+    // Both output forms require exactly one unit increment.
     if !iv_updated_in_place {
         return Err("iv_not_updated_in_place");
+    }
+    // Pick a valid `OperationId` for `SelectedBlockOrigin::Operation` / `OperationContinuation`.
+    let owner_op = header
+        .instructions
+        .iter()
+        .chain(std::iter::once(terminator_instruction(&header.terminator)))
+        .chain(loop_blocks.iter().flat_map(|&bid| {
+            cfg_index
+                .block(function, bid)
+                .into_iter()
+                .flat_map(|block| block.instructions.iter())
+        }))
+        .find_map(|inst| inst.provenance.operations.first().copied())
+        .ok_or("no_owner_op")?;
+
+    let candidate = |domain, output, dag, root| VectorizableLoop {
+        header_block: header.id,
+        header_src_block,
+        owner_op,
+        iv,
+        limit,
+        domain,
+        output,
+        dag,
+        root,
+        narrow,
+    };
+    if let Some(sum) = recurrence {
+        if inferred_elem_size != Some(4) || saw_float_op || store_info.is_some() {
+            return Err("not_a_word_sum");
+        }
+        let (root, reduction) = sum
+            .finish(
+                &mut dag,
+                reduction_root.ok_or("no_sum")?,
+                constraints,
+                header,
+            )
+            .ok_or("unsupported_reduction")?;
+        return Ok(candidate(
+            ElementDomain::Int { elem_size: 4 },
+            LoopOutput::Reduce(reduction),
+            dag,
+            root,
+        ));
     }
     let (dst_base, dst_place, store_root, store_size, store_instruction) =
         store_info.ok_or("no_store")?;
@@ -2546,34 +2663,16 @@ fn analyze_loop_at_header(
         return Err("disjointness_unproven");
     }
 
-    // Pick a valid `OperationId` for `SelectedBlockOrigin::Operation` / `OperationContinuation`.
-    let owner_op = header
-        .instructions
-        .iter()
-        .chain(std::iter::once(terminator_instruction(&header.terminator)))
-        .chain(loop_blocks.iter().flat_map(|&bid| {
-            cfg_index
-                .block(function, bid)
-                .into_iter()
-                .flat_map(|block| block.instructions.iter())
-        }))
-        .find_map(|inst| inst.provenance.operations.first().copied())
-        .ok_or("no_owner_op")?;
-
-    Ok(VectorizableLoop {
-        header_block: header.id,
-        header_src_block,
-        owner_op,
-        iv,
-        limit,
+    Ok(candidate(
         domain,
-        dst_base,
-        dst_place,
-        store_instruction,
+        LoopOutput::Store {
+            base: dst_base,
+            place: dst_place,
+            instruction: store_instruction,
+        },
         dag,
         store_root,
-        narrow,
-    })
+    ))
 }
 
 fn match_base_plus_index(
@@ -2699,7 +2798,8 @@ fn transform_loop(
     let byte_index = !group_index
         && memory.indexed
         && !matches!(lp.limit, LoopLimit::Constant(end) if end > u64::MAX >> shift);
-    let advance_bytes = byte_index && !single_vector;
+    let advance_bytes =
+        byte_index && (!single_vector || matches!(lp.output, LoopOutput::Reduce(_)));
     let scaled_counter = advance_bytes && shift != 0;
     let guard_scale = needs_remaining && scaled_counter;
     let scalar_header_id = SelectedBlockId(
@@ -3029,8 +3129,10 @@ fn transform_loop(
             needed_bases.push(*base);
         }
     }
-    if !needed_bases.contains(&lp.dst_base) {
-        needed_bases.push(lp.dst_base);
+    if let LoopOutput::Store { base, .. } = lp.output
+        && !needed_bases.contains(&base)
+    {
+        needed_bases.push(base);
     }
     for base in needed_bases {
         match base {
@@ -3073,9 +3175,16 @@ fn transform_loop(
             }
         }
     }
-    if let Some(narrow) = lp.narrow {
-        for base in [lp.dst_base, narrow.source] {
-            let destination = base == lp.dst_base;
+    if let (
+        Some(narrow),
+        LoopOutput::Store {
+            base: destination_base,
+            ..
+        },
+    ) = (lp.narrow, lp.output)
+    {
+        for base in [destination_base, narrow.source] {
+            let destination = base == destination_base;
             let address_shift = if destination {
                 u8::from(!byte_output)
             } else {
@@ -3360,7 +3469,7 @@ fn transform_loop(
         }
     }
 
-    let mut stored = dag_vregs[lp.store_root];
+    let mut stored = dag_vregs[lp.root];
     if let Some(narrow) = lp.narrow {
         use SelectedInstructionKind as Kind;
         let keys = &constraints.keys;
@@ -3538,21 +3647,29 @@ fn transform_loop(
             )?;
         }
     }
-    emit_access(
-        function,
-        &mut body_insts,
-        lp.dst_base,
-        lp.dst_place,
-        lp.store_instruction,
-        Some(stored),
-        next_inst_id,
-    )?;
+    if let LoopOutput::Store {
+        base,
+        place,
+        instruction,
+    } = lp.output
+    {
+        emit_access(
+            function,
+            &mut body_insts,
+            base,
+            place,
+            instruction,
+            Some(stored),
+            next_inst_id,
+        )?;
+    }
 
     let counter = if group_index || advance_bytes {
         initial_offset
     } else {
         lp.iv
     };
+    let tail_update = body_insts.len();
     let iv_add_id = alloc_inst(next_inst_id);
     let iv_next_vreg = push_vreg(function, gpr_class, u64_ty, iv_add_id, 2)?;
     let iv_add_inst = build_inst(
@@ -3587,7 +3704,7 @@ fn transform_loop(
                 catalog,
                 op_prov.clone(),
             )?,
-            successor: op_cont_edge(scalar_header_id),
+            successor: op_cont_edge(vector_exit),
         }
     } else {
         // A loop backedge must be the taken edge. Layout cannot put the
@@ -3689,6 +3806,7 @@ fn transform_loop(
             cutoff: backedge_cutoff,
             preheader: vec_preheader_id,
             tail: vec_body_id,
+            tail_update,
             exit: vector_exit,
         }
         .prepend(function, constraints, catalog, next_inst_id, op_prov)?;

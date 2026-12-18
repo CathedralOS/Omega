@@ -1,7 +1,7 @@
-//! Select a steady-state cover of independent vector iterations. The scalar
-//! matcher has already proved unit stride, exclusive output and no carried
-//! arithmetic. Only the byte counter recurs. The original one-vector body
-//! remains the cleanup loop, including for nonzero starts.
+//! Select a steady-state cover of unit-stride vector iterations. A map
+//! carries only the byte counter. A sum also carries one independent vector
+//! accumulator per copy. The original one-vector body handles cleanup,
+//! including for nonzero starts.
 //!
 //! One state covers one vector. At each doubling, compare two repeats of
 //! the best smaller body with a single wider body, using either individual
@@ -23,6 +23,7 @@ struct Demand {
     loads: u32,
     arithmetic: u32,
     arithmetic_q4: u32,
+    reduction: Option<OpCost>,
     broadcasts: u16,
     peak_vectors: u16,
     live_gprs: u16,
@@ -47,6 +48,7 @@ impl Demand {
             loads: 0,
             arithmetic: 0,
             arithmetic_q4: 0,
+            reduction: None,
             broadcasts: 0,
             peak_vectors: 0,
             // Count distinct bases, the byte counter, single-vector step,
@@ -95,10 +97,23 @@ impl Demand {
                 _ => return None,
             }
         }
+        if let LoopOutput::Reduce(sum) = candidate.output {
+            let operation = if let Some(multiplier) = sum.multiplier {
+                last_use[multiplier] = candidate.dag.len();
+                OpCost::M4_VECTOR_MLA
+            } else {
+                OpCost::M4_VECTOR_ALU
+            };
+            demand.reduction = Some(operation);
+            demand.arithmetic += 1;
+            demand.arithmetic_q4 += u32::from(operation.recip_throughput_q4);
+            // The seed survives the loop until the vector exit.
+            demand.live_gprs = demand.live_gprs.saturating_add(1);
+        }
         if demand.arithmetic == 0 || demand.loads == 0 {
             return None;
         }
-        last_use[candidate.store_root] = candidate.dag.len();
+        last_use[candidate.root] = candidate.dag.len();
         let mut live = 0u16;
         for (position, node) in candidate.dag.iter().enumerate() {
             if matches!(node, VecDagNode::Broadcast(_)) {
@@ -127,17 +142,18 @@ impl Demand {
     fn cost(self, layout: Layout) -> Score {
         let width = layout.vectors;
         let loads = self.loads * width;
-        let transfers = loads + width;
-        let addresses = if width == 1 { 0 } else { self.loads + 1 };
+        let stores = u32::from(self.reduction.is_none());
+        let transfers = loads + stores * width;
+        let addresses = if width == 1 { 0 } else { self.loads + stores };
         let memory_instructions = transfers / if layout.paired { 2 } else { 1 };
         let instructions = memory_instructions + self.arithmetic * width + addresses + 3;
         // M4 P-core, quarter cycles. Up to three loads, two stores,
         // four combined 16-byte transfers, ten decoded operations per cycle.
-        // The integer add recurs once per group. Independent load-to-store
-        // chains overlap across groups and pay throughput, not serial latency.
+        // Each accumulator recurs once per group. Doubling the width
+        // doubles the issue demand but leaves that dependency length fixed.
         let pressure_q4 = (loads * 4)
             .div_ceil(3)
-            .max(width * 2)
+            .max(stores * width * 2)
             .max(transfers)
             .max(self.arithmetic_q4 * width)
             .max((instructions * 4).div_ceil(10));
@@ -150,10 +166,12 @@ impl Demand {
         });
         let vectors = self
             .peak_vectors
+            .saturating_add(u16::from(self.reduction.is_some()))
             .saturating_mul(width as u16)
             .saturating_add(self.broadcasts);
+        let recurrence_q4 = self.reduction.map_or(4, |operation| operation.latency * 4);
         Score {
-            cycles_q4: RegisterBudget::M4.bottleneck_q4(4, pressure_q4, gprs, vectors),
+            cycles_q4: RegisterBudget::M4.bottleneck_q4(recurrence_q4, pressure_q4, gprs, vectors),
             instructions,
         }
     }
@@ -209,6 +227,7 @@ pub(super) struct GroupLoop<'a> {
     pub(super) cutoff: LoopLimit,
     pub(super) preheader: SelectedBlockId,
     pub(super) tail: SelectedBlockId,
+    pub(super) tail_update: usize,
     pub(super) exit: SelectedBlockId,
 }
 
@@ -252,6 +271,32 @@ impl Emitter<'_> {
         )
     }
 
+    fn accumulate(
+        &mut self,
+        accumulator: VirtualRegisterId,
+        input: VirtualRegisterId,
+        multiplier: Option<VirtualRegisterId>,
+    ) -> Result<SelectedInstruction, VectorizationError> {
+        let keys = &self.constraints.keys;
+        if let Some(factor) = multiplier {
+            // Integer MLA shares the four-register FMA constraint. The
+            // destination is also the addend, so no copy is needed.
+            self.instruction(
+                SelectedInstructionKind::PackedMulAddI32x4Reg,
+                keys.packed_fma_f32x4_reg
+                    .ok_or(VectorizationError::MalformedLoop)?,
+                &[input, factor, accumulator, accumulator],
+            )
+        } else {
+            self.instruction(
+                SelectedInstructionKind::PackedAddU32x4Reg,
+                keys.packed_add_u32x4_reg
+                    .ok_or(VectorizationError::MalformedLoop)?,
+                &[input, accumulator, accumulator],
+            )
+        }
+    }
+
     fn compare(
         &mut self,
         index: VirtualRegisterId,
@@ -284,15 +329,18 @@ impl GroupLoop<'_> {
         provenance: SelectedInstructionProvenance,
     ) -> Result<(), VectorizationError> {
         let Some(demand) = Demand::for_loop(&self) else {
-            return Ok(());
+            return match self.candidate.output {
+                LoopOutput::Reduce(_) => Err(VectorizationError::MalformedLoop),
+                LoopOutput::Store { .. } => Ok(()),
+            };
         };
         let keys = &constraints.keys;
-        let pairs = [keys.packed_load128_pair, keys.packed_store128_pair]
-            .into_iter()
-            .all(|key| {
-                key.and_then(|key| catalog.constraint(key))
-                    .is_some_and(|row| row.operands.len() == 3)
-            });
+        let available = |key: Option<RegisterConstraintKey>| {
+            key.and_then(|key| catalog.constraint(key))
+                .is_some_and(|row| row.operands.len() == 3)
+        };
+        let pairs = available(keys.packed_load128_pair)
+            && (demand.reduction.is_some() || available(keys.packed_store128_pair));
         let max_vectors = match self.candidate.limit {
             LoopLimit::Constant(end) => end / self.candidate.domain.vector_lanes(),
             LoopLimit::Register(_) => u64::MAX,
@@ -305,12 +353,23 @@ impl GroupLoop<'_> {
             self.candidate.limit,
             demand.cost(layout)
         );
+        let mut emit = Emitter {
+            function,
+            constraints,
+            catalog,
+            next_id,
+            provenance,
+        };
+        let accumulators = match self.candidate.output {
+            LoopOutput::Reduce(sum) => self.prepare_reduction(&mut emit, sum, layout)?,
+            LoopOutput::Store { .. } => Vec::new(),
+        };
         if layout.vectors == 1 {
             return Ok(());
         }
 
         let guard = SelectedBlockId(
-            function
+            emit.function
                 .blocks
                 .len()
                 .try_into()
@@ -318,7 +377,8 @@ impl GroupLoop<'_> {
         );
         let main = SelectedBlockId(guard.0 + 1);
         let cleanup = SelectedBlockId(guard.0 + 2);
-        let preheader = function
+        let preheader = emit
+            .function
             .block_mut(self.preheader)
             .ok_or(VectorizationError::MalformedLoop)?;
         let origin = preheader.origin;
@@ -330,13 +390,6 @@ impl GroupLoop<'_> {
         let edge = |block| SelectedSuccessor {
             block,
             ..continuation.clone()
-        };
-        let mut emit = Emitter {
-            function,
-            constraints,
-            catalog,
-            next_id,
-            provenance,
         };
         let mut instructions = Vec::new();
         let extra = u64::from(layout.vectors - 1) * 16;
@@ -401,7 +454,7 @@ impl GroupLoop<'_> {
             instructions,
             terminator,
         });
-        let mut body = self.body(&mut emit, layout)?;
+        let mut body = self.body(&mut emit, layout, &accumulators)?;
         let next = emit.scratch(self.counter, 1)?;
         body.push(emit.instruction(
             SelectedInstructionKind::WrappingAddI64Immediate {
@@ -452,10 +505,91 @@ impl GroupLoop<'_> {
         Ok(())
     }
 
+    fn prepare_reduction(
+        &self,
+        emit: &mut Emitter<'_>,
+        sum: reduction::Reduction,
+        layout: Layout,
+    ) -> Result<Vec<VirtualRegisterId>, VectorizationError> {
+        use selected_instructions::{PackedIntReduceOp, SelectedInstructionKind as Kind};
+        let keys = &emit.constraints.keys;
+        let mut accumulators = Vec::with_capacity(layout.vectors as usize);
+        let input = self.dag_vregs[self.candidate.root];
+        for _ in 0..layout.vectors {
+            let accumulator = emit.scratch(input, 0)?;
+            let zero = emit.instruction(
+                Kind::PackedMaterializeZero,
+                keys.packed_materialize_zero
+                    .ok_or(VectorizationError::MalformedLoop)?,
+                &[accumulator],
+            )?;
+            emit.function.blocks[self.preheader.0 as usize]
+                .instructions
+                .push(zero);
+            accumulators.push(accumulator);
+        }
+
+        // Even when a short range bypasses the grouped loop the preheader
+        // dominates this update. Unused accumulators retain the identity.
+        let update = emit.accumulate(
+            accumulators[0],
+            input,
+            sum.multiplier.map(|node| self.dag_vregs[node]),
+        )?;
+        emit.function.blocks[self.tail.0 as usize]
+            .instructions
+            .insert(self.tail_update, update);
+
+        // Combine halves in parallel. Only the final four lanes cross to
+        // the integer bank. Normalize after including the original seed.
+        let mut partials = [accumulators[0]; 4];
+        let mut width = accumulators.len();
+        partials[..width].copy_from_slice(&accumulators);
+        let mut epilogue = Vec::with_capacity(width + 2);
+        while width > 1 {
+            width /= 2;
+            for position in 0..width {
+                let result = emit.scratch(input, 2)?;
+                epilogue.push(
+                    emit.instruction(
+                        Kind::PackedAddU32x4Reg,
+                        keys.packed_add_u32x4_reg
+                            .ok_or(VectorizationError::MalformedLoop)?,
+                        &[partials[position], partials[position + width], result],
+                    )?,
+                );
+                partials[position] = result;
+            }
+        }
+        let horizontal = emit.scratch(self.counter, 1)?;
+        epilogue.push(
+            emit.instruction(
+                Kind::PackedReduceIntReg {
+                    op: PackedIntReduceOp::AddI32x4,
+                },
+                keys.packed_reduce_int_reg
+                    .ok_or(VectorizationError::MalformedLoop)?,
+                &[partials[0], horizontal],
+            )?,
+        );
+        let total = emit.scratch(self.counter, 2)?;
+        epilogue.push(emit.instruction(
+            Kind::WrappingAddI64,
+            keys.add_i64,
+            &[sum.accumulator, horizontal, total],
+        )?);
+        epilogue.push(emit.instruction(sum.normalize, keys.copy_i64, &[total, sum.accumulator])?);
+        emit.function.blocks[self.exit.0 as usize]
+            .instructions
+            .extend(epilogue);
+        Ok(accumulators)
+    }
+
     fn body(
         &self,
         emit: &mut Emitter<'_>,
         layout: Layout,
+        accumulators: &[VirtualRegisterId],
     ) -> Result<Vec<SelectedInstruction>, VectorizationError> {
         let width = layout.vectors as usize;
         let mut body = Vec::new();
@@ -495,19 +629,30 @@ impl GroupLoop<'_> {
             }
             results.push(values);
         }
-        let output = (
-            self.candidate.dst_base,
-            self.candidate.dst_place,
-            self.candidate.store_instruction,
-        );
-        self.transfer(
-            emit,
-            &mut body,
-            layout,
-            output,
-            &mut results[self.candidate.store_root][..width],
-            true,
-        )?;
+        let root = self.candidate.root;
+        match self.candidate.output {
+            LoopOutput::Store {
+                base,
+                place,
+                instruction,
+            } => self.transfer(
+                emit,
+                &mut body,
+                layout,
+                (base, place, instruction),
+                &mut results[root][..width],
+                true,
+            )?,
+            LoopOutput::Reduce(sum) => {
+                for (copy, &accumulator) in accumulators.iter().enumerate() {
+                    body.push(emit.accumulate(
+                        accumulator,
+                        results[root][copy],
+                        sum.multiplier.map(|node| results[node][copy]),
+                    )?);
+                }
+            }
+        }
         Ok(body)
     }
 
