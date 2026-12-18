@@ -1699,7 +1699,19 @@ machine retain_record_domain_on_param(
                 false -> false,
                 true -> {
                     let bound_count: u64 = program.field_bound_count;
-                    expand_domain_bounds(program, domain_sym, machine_index, prefix, 0u64, bound_count, 0u64)
+                    match |ir|::field_bound_index_ready(program) {
+                        true ->
+                            expand_domain_bounds_indexed(
+                                program,
+                                domain_sym,
+                                machine_index,
+                                prefix,
+                                |ir|::first_field_bound_for_owner(program, domain_sym),
+                                bound_count,
+                                0u64
+                            ),
+                        false -> expand_domain_bounds(program, domain_sym, machine_index, prefix, 0u64, bound_count, 0u64)
+                    }
                 }
             }
         }
@@ -1719,6 +1731,57 @@ machine retain_record_domain_on_param(
             false -> {
                 dst[dst_idx] = src[src_idx];
                 copy_offsets(src, dst, src_idx + 1u64, dst_idx + 1u64, remaining - 1u64)
+            }
+        }
+    }
+
+    machine expand_domain_bounds_indexed(
+        program: @mutable |ir|::LoweredProgram,
+        domain_sym: u32,
+        machine_index: u64,
+        prefix: |ir|::ParameterFieldBound,
+        slot_one_based: u64,
+        budget: u64,
+        matched: u64
+    ) -> bool
+        terminates by budget
+    {
+        transition slot_one_based == 0u64 || budget == 0u64 {
+            true -> matched > 0u64,
+            false -> {
+                let slot: u64 = slot_one_based - 1u64;
+                transition slot >= program.field_bounds.length {
+                    true -> false,
+                    false -> {
+                        let next_slot: u64 = |ir|::next_field_bound_for_owner(program, slot_one_based);
+                        let fb: |ir|::FieldBound = program.field_bounds[slot];
+                        let depth: u64 = fb.depth;
+                        transition fb.owner == domain_sym && fb.sufficient_case == 0u32 && depth > 0u64 && depth <= 16u64 {
+                            false -> expand_domain_bounds_indexed(program, domain_sym, machine_index, prefix, next_slot, budget - 1u64, matched),
+                            true -> {
+                                transition prefix.depth <= 16u64 - depth {
+                                    false -> false,
+                                    true -> {
+                                        mutable combined: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
+                                            owner: machine_index,
+                                            param_local: prefix.param_local,
+                                            depth: depth + prefix.depth,
+                                            lower: fb.lower,
+                                            upper: fb.upper,
+                                            strict: fb.strict,
+                                            endpoint: fb.endpoint,
+                                            ..
+                                        };
+                                        copy_offsets(@fb.offsets, @mutable combined.offsets, 0u64, 0u64, depth);
+                                        copy_offsets(@prefix.offsets, @mutable combined.offsets, 0u64, depth, prefix.depth);
+                                        |data_bounds|::retain_param_field(program, combined);
+                                        expand_domain_bounds_indexed(program, domain_sym, machine_index, prefix, next_slot, budget - 1u64, matched +| 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1774,7 +1837,20 @@ machine record_entails_field_bound(
 ) -> bool {
     transition program.field_bound_count == 0u64 || program.field_bound_count > program.field_bounds.length {
         true -> false,
-        false -> scan_bounds(program, probe, 0u64, false, 0i128, 18446744073709551615i128)
+        false ->
+            match |ir|::field_bound_index_ready(program) {
+                true ->
+                    scan_bounds_indexed(
+                        program,
+                        probe,
+                        |ir|::first_field_bound_for_owner(program, probe.owner),
+                        program.field_bound_count,
+                        false,
+                        0i128,
+                        18446744073709551615i128
+                    ),
+                false -> scan_bounds(program, probe, 0u64, false, 0i128, 18446744073709551615i128)
+            }
     }
 
     machine same_path(
@@ -1792,6 +1868,58 @@ machine record_entails_field_bound(
                 transition a.offsets[idx] == b.offsets[idx] {
                     true -> same_path(a, b, depth, idx + 1u64),
                     false -> false
+                }
+            }
+        }
+    }
+
+    machine scan_bounds_indexed(
+        program: @|ir|::LoweredProgram,
+        probe: |ir|::FieldBound,
+        slot_one_based: u64,
+        budget: u64,
+        found: bool,
+        lo: i128,
+        hi: i128
+    ) -> bool
+        terminates by budget
+    {
+        transition slot_one_based == 0u64 || budget == 0u64 {
+            true -> found && lo <= hi && |ir|::field_range_holds(probe, lo, hi),
+            false -> {
+                let slot: u64 = slot_one_based - 1u64;
+                transition slot >= program.field_bounds.length {
+                    true -> false,
+                    false -> {
+                        let next_slot: u64 = |ir|::next_field_bound_for_owner(program, slot_one_based);
+                        let bound: |ir|::FieldBound = program.field_bounds[slot];
+                        let d: u64 = bound.depth;
+                        let matches_bound: bool = bound.owner == probe.owner && bound.sufficient_case == 0u32 && d == probe.depth && d > 0u64
+                            && d <= bound.offsets.length && d <= probe.offsets.length && (bound.lower || bound.upper) && same_path(bound, probe, d, 0u64);
+                        transition matches_bound {
+                            false -> scan_bounds_indexed(program, probe, next_slot, budget - 1u64, found, lo, hi),
+                            true -> {
+                                let ep: i128 = bound.endpoint as i128;
+                                let bound_lo: i128 = match bound.strict {
+                                    true -> ep + 1i128,
+                                    false -> ep
+                                };
+                                let bound_hi: i128 = match bound.strict {
+                                    true -> ep - 1i128,
+                                    false -> ep
+                                };
+                                let next_lo: i128 = match bound.lower && bound_lo > lo {
+                                    true -> bound_lo,
+                                    false -> lo
+                                };
+                                let next_hi: i128 = match bound.upper && bound_hi < hi {
+                                    true -> bound_hi,
+                                    false -> hi
+                                };
+                                scan_bounds_indexed(program, probe, next_slot, budget - 1u64, true, next_lo, next_hi)
+                            }
+                        }
+                    }
                 }
             }
         }

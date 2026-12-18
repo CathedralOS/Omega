@@ -163,9 +163,50 @@ public machine explicit_bounds(
         program.field_bound_count > program.field_bounds.length -> false,
         _ ->
             match |ir|::record_for(program, owner) {
-                |ir|::SourceRecord::Fields { first, count } -> retained(program, pool, owner, first as u64, count as u64, program.field_bound_count, clauses),
+                |ir|::SourceRecord::Fields { first, count } ->
+                    match |ir|::field_bound_index_ready(program) {
+                        true ->
+                            retained_indexed(
+                                program,
+                                pool,
+                                owner,
+                                first as u64,
+                                count as u64,
+                                |ir|::first_field_bound_for_owner(program, owner),
+                                program.field_bound_count,
+                                clauses
+                            ),
+                        false -> retained(program, pool, owner, first as u64, count as u64, program.field_bound_count, clauses)
+                    },
                 _ -> false
             }
+    }
+
+    machine retained_indexed(
+        program: @|ir|::LoweredProgram,
+        pool: @|types|::TypePool,
+        owner: u32,
+        first: u64,
+        count: u64,
+        slot_one_based: u64,
+        budget: u64,
+        missing: u64
+    ) -> bool
+        terminates by budget
+    {
+        transition {
+            slot_one_based == 0u64 || budget == 0u64 -> missing == 0,
+            slot_one_based > program.field_bounds.length -> false,
+            _ -> {
+                let bound: |ir|::FieldBound = program.field_bounds[slot_one_based - 1u64];
+                let next_slot: u64 = |ir|::next_field_bound_for_owner(program, slot_one_based);
+                transition {
+                    bound.owner != owner -> retained_indexed(program, pool, owner, first, count, next_slot, budget - 1u64, missing),
+                    !integer_bound(program, pool, first, count, bound) -> false,
+                    _ -> retained_indexed(program, pool, owner, first, count, next_slot, budget - 1u64, missing -| 1)
+                }
+            }
+        }
     }
 
     machine retained(

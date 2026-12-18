@@ -218,18 +218,76 @@ machine excludes_element(
     selector: u32,
     literal: u64,
     remaining: u64
-) -> bool
-    terminates by remaining
-{
-    transition remaining > 0 && remaining <= program.param_field_bounds.length {
-        false -> false,
-        true -> {
-            let fact: |ir|::ParameterFieldBound = program.param_field_bounds[remaining - 1];
-            transition fact.owner == (owner as u64) -| 1 && fact.has_index && fact.depth == 0 && fact.param_local == root && fact.index_param == selector
-                    && ((fact.lower && (fact.endpoint > literal || (fact.strict && fact.endpoint == literal))) || (fact.upper && (fact.endpoint < literal
-                    || (fact.strict && fact.endpoint == literal)))) {
-                true -> true,
-                false -> excludes_element(program, owner, root, selector, literal, remaining - 1)
+) -> bool {
+    let machine_owner: u64 = (owner as u64) -| 1u64;
+    match remaining == program.param_field_bound_count && |ir|::param_field_bound_index_ready(program) {
+        true ->
+            scan_indexed(
+                program,
+                machine_owner,
+                root,
+                selector,
+                literal,
+                |ir|::first_param_field_bound_for_owner(program, machine_owner),
+                program.param_field_bound_count
+            ),
+        false -> scan_linear(program, machine_owner, root, selector, literal, remaining)
+    }
+
+    machine scan_indexed(
+        program: @|ir|::LoweredProgram,
+        machine_owner: u64,
+        root: u32,
+        selector: u32,
+        literal: u64,
+        slot_one_based: u64,
+        budget: u64
+    ) -> bool
+        terminates by budget
+    {
+        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.param_field_bounds.length {
+            true -> false,
+            false -> {
+                let fact: |ir|::ParameterFieldBound = program.param_field_bounds[slot_one_based - 1u64];
+                transition fact.owner == machine_owner && fact.has_index && fact.depth == 0 && fact.param_local == root && fact.index_param == selector
+                        && ((fact.lower && (fact.endpoint > literal || (fact.strict && fact.endpoint == literal))) || (fact.upper && (fact.endpoint < literal
+                        || (fact.strict && fact.endpoint == literal)))) {
+                    true -> true,
+                    false ->
+                        scan_indexed(
+                            program,
+                            machine_owner,
+                            root,
+                            selector,
+                            literal,
+                            |ir|::next_param_field_bound_for_owner(program, slot_one_based),
+                            budget - 1u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine scan_linear(
+        program: @|ir|::LoweredProgram,
+        machine_owner: u64,
+        root: u32,
+        selector: u32,
+        literal: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining > 0 && remaining <= program.param_field_bounds.length {
+            false -> false,
+            true -> {
+                let fact: |ir|::ParameterFieldBound = program.param_field_bounds[remaining - 1];
+                transition fact.owner == machine_owner && fact.has_index && fact.depth == 0 && fact.param_local == root && fact.index_param == selector
+                        && ((fact.lower && (fact.endpoint > literal || (fact.strict && fact.endpoint == literal))) || (fact.upper && (fact.endpoint < literal
+                        || (fact.strict && fact.endpoint == literal)))) {
+                    true -> true,
+                    false -> scan_linear(program, machine_owner, root, selector, literal, remaining - 1)
+                }
             }
         }
     }

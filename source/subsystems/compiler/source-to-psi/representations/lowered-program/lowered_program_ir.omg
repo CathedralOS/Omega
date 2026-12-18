@@ -333,6 +333,8 @@ public data LoweredCrashRoute [copy] {
 // Offsets run from the leaf to the owner. A zero depth retains an obligation
 // outside the scalar fragment, which a write cannot silently discharge.
 public const MAX_FIELD_BOUNDS: u64 = 128;
+const FIELD_BOUND_BUCKETS: u64 = 256u64;
+const FIELD_BOUND_BUCKET_MASK: u64 = FIELD_BOUND_BUCKETS - 1u64;
 public data FieldBound [copy] {
     // One-based guard slot for a complete disjunction. Neither arm is unconditional.
     alternative: u32;
@@ -536,8 +538,21 @@ public data LoweredProgram {
     field_count: u64;
     field_bounds: [FieldBound; MAX_FIELD_BOUNDS];
     field_bound_count: u64;
+    // Epoch-stamped FIFO per-owner-bucket field-bound chain (`(epoch << 16) | (slot + 1)`).
+    field_bound_first: [u32; FIELD_BOUND_BUCKETS];
+    field_bound_last: [u32; FIELD_BOUND_BUCKETS];
+    field_bound_next: [u16; MAX_FIELD_BOUNDS];
+    field_bound_epoch: u16;
+    field_bound_indexed_count: u64;
     param_field_bounds: [ParameterFieldBound; MAX_PARAMETER_FIELD_BOUNDS];
     param_field_bound_count: u64;
+    // Epoch-stamped FIFO per-machine parameter-field-bound chain (`(epoch << 16) | (slot + 1)`).
+    param_field_bound_first: [u32; MAX_LOWERED_MACHINES];
+    param_field_bound_last: [u32; MAX_LOWERED_MACHINES];
+    param_field_bound_next: [u16; MAX_PARAMETER_FIELD_BOUNDS];
+    param_field_bound_epoch: u16;
+    param_field_bound_indexed_count: u64;
+    param_field_bound_max_owner: u64;
     boundary_requires: [BoundaryRequirementPrecondition; MAX_BOUNDARY_REQUIRES];
     boundary_requires_count: u64;
     literal_bytes: [u8; MAX_LITERAL_BYTES];
@@ -807,7 +822,12 @@ public machine init_lowered_program(
     program.impossible_return = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.residual_ensures = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.field_bound_count = 0;
+    bump_field_bound_epoch(program);
+    program.field_bound_indexed_count = 0u64;
     program.param_field_bound_count = 0;
+    bump_param_field_bound_epoch(program);
+    program.param_field_bound_indexed_count = 0u64;
+    program.param_field_bound_max_owner = 0u64;
     program.boundary_requires_count = 0;
     program.affine_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
     program.records = zero_value::<[SourceRecord; MAX_RECORD_SYMBOLS]>();
@@ -1010,6 +1030,293 @@ public machine next_comparison_for_owner(
     transition one_based_slot > 0u64 && one_based_slot <= MAX_PARAMETER_COMPARISONS {
         false -> 0u64,
         true -> program.comparison_next[one_based_slot - 1u64] as u64
+    }
+}
+
+machine bump_field_bound_epoch(
+    program: @mutable LoweredProgram
+) {
+    match program.field_bound_epoch < 65535u16 {
+        true -> {
+            program.field_bound_epoch = program.field_bound_epoch + 1u16;
+        },
+        false -> {
+            program.field_bound_first = zero_value::<[u32; FIELD_BOUND_BUCKETS]>();
+            program.field_bound_last = zero_value::<[u32; FIELD_BOUND_BUCKETS]>();
+            program.field_bound_epoch = 1u16;
+        }
+    }
+}
+
+machine link_field_bound_slot(
+    program: @mutable LoweredProgram,
+    epoch: u16,
+    slot: u64,
+    owner: u32
+) {
+    transition slot < MAX_FIELD_BOUNDS {
+        false -> {},
+        true -> {
+            program.field_bound_next[slot] = 0u16;
+            let bucket: u64 = (owner as u64) & FIELD_BOUND_BUCKET_MASK;
+            let one_based: u16 = (slot + 1u64) as u16;
+            let packed: u32 = pack_chain_slot(epoch, one_based);
+            let tail: u64 = chain_slot_entry(@program.field_bound_last[..], epoch, bucket);
+            transition tail > 0u64 && tail <= MAX_FIELD_BOUNDS {
+                true -> {
+                    program.field_bound_next[tail - 1u64] = one_based;
+                    program.field_bound_last[bucket] = packed;
+                },
+                false -> {
+                    program.field_bound_first[bucket] = packed;
+                    program.field_bound_last[bucket] = packed;
+                }
+            }
+        }
+    }
+}
+
+public machine rebuild_field_bound_index(
+    program: @mutable LoweredProgram
+) {
+    bump_field_bound_epoch(program);
+    let limit: u64 = match program.field_bound_count <= MAX_FIELD_BOUNDS {
+        true -> program.field_bound_count,
+        false -> MAX_FIELD_BOUNDS
+    };
+    reindex(program, 0u64, limit);
+    program.field_bound_indexed_count = limit;
+
+    machine reindex(
+        program: @mutable LoweredProgram,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_FIELD_BOUNDS
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let epoch: u16 = program.field_bound_epoch;
+                let owner: u32 = program.field_bounds[slot].owner;
+                link_field_bound_slot(program, epoch, slot, owner);
+                reindex(program, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine index_appended_field_bound(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    owner: u32
+) {
+    transition {
+        program.field_bound_epoch == 0u16 && slot == 0u64 -> {
+            program.field_bound_epoch = 1u16;
+            link_field_bound_slot(program, 1u16, 0u64, owner);
+            program.field_bound_indexed_count = 1u64;
+        },
+        program.field_bound_epoch != 0u16 && program.field_bound_indexed_count == slot && slot < MAX_FIELD_BOUNDS -> {
+            let epoch: u16 = program.field_bound_epoch;
+            link_field_bound_slot(program, epoch, slot, owner);
+            program.field_bound_indexed_count = slot + 1u64;
+        },
+        _ -> rebuild_field_bound_index(program)
+    }
+}
+
+public machine append_field_bound(
+    program: @mutable LoweredProgram,
+    bound: FieldBound
+) -> bool {
+    let slot: u64 = program.field_bound_count;
+    transition slot < MAX_FIELD_BOUNDS {
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, bound.owner);
+            false
+        },
+        true -> {
+            program.field_bounds[slot] = bound;
+            program.field_bound_count = slot + 1u64;
+            index_appended_field_bound(program, slot, bound.owner);
+            true
+        }
+    }
+}
+
+public machine field_bound_index_ready(
+    program: @LoweredProgram
+) -> bool {
+    program.field_bound_epoch != 0u16 && program.field_bound_indexed_count == program.field_bound_count && program.field_bound_count <= MAX_FIELD_BOUNDS
+}
+
+public machine first_field_bound_for_owner(
+    program: @LoweredProgram,
+    owner: u32
+) -> u64 {
+    chain_slot_entry(@program.field_bound_first[..], program.field_bound_epoch, (owner as u64) & FIELD_BOUND_BUCKET_MASK)
+}
+
+public machine next_field_bound_for_owner(
+    program: @LoweredProgram,
+    one_based_slot: u64
+) -> u64 {
+    transition one_based_slot > 0u64 && one_based_slot <= MAX_FIELD_BOUNDS {
+        false -> 0u64,
+        true -> program.field_bound_next[one_based_slot - 1u64] as u64
+    }
+}
+
+machine bump_param_field_bound_epoch(
+    program: @mutable LoweredProgram
+) {
+    match program.param_field_bound_epoch < 65535u16 {
+        true -> {
+            program.param_field_bound_epoch = program.param_field_bound_epoch + 1u16;
+        },
+        false -> {
+            program.param_field_bound_first = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+            program.param_field_bound_last = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+            program.param_field_bound_epoch = 1u16;
+        }
+    }
+}
+
+machine link_param_field_bound_slot(
+    program: @mutable LoweredProgram,
+    epoch: u16,
+    slot: u64,
+    owner: u64
+) {
+    transition slot < MAX_PARAMETER_FIELD_BOUNDS {
+        false -> {},
+        true -> {
+            program.param_field_bound_next[slot] = 0u16;
+            match slot == 0u64 || owner > program.param_field_bound_max_owner {
+                true -> {
+                    program.param_field_bound_max_owner = owner;
+                },
+                false -> {}
+            };
+            transition owner < MAX_LOWERED_MACHINES {
+                false -> {},
+                true -> {
+                    let one_based: u16 = (slot + 1u64) as u16;
+                    let packed: u32 = pack_chain_slot(epoch, one_based);
+                    let tail: u64 = chain_slot_entry(@program.param_field_bound_last[..], epoch, owner);
+                    transition tail > 0u64 && tail <= MAX_PARAMETER_FIELD_BOUNDS {
+                        true -> {
+                            program.param_field_bound_next[tail - 1u64] = one_based;
+                            program.param_field_bound_last[owner] = packed;
+                        },
+                        false -> {
+                            program.param_field_bound_first[owner] = packed;
+                            program.param_field_bound_last[owner] = packed;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rebuild_param_field_bound_index(
+    program: @mutable LoweredProgram
+) {
+    bump_param_field_bound_epoch(program);
+    program.param_field_bound_max_owner = 0u64;
+    let limit: u64 = match program.param_field_bound_count <= MAX_PARAMETER_FIELD_BOUNDS {
+        true -> program.param_field_bound_count,
+        false -> MAX_PARAMETER_FIELD_BOUNDS
+    };
+    reindex(program, 0u64, limit);
+    program.param_field_bound_indexed_count = limit;
+
+    machine reindex(
+        program: @mutable LoweredProgram,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_PARAMETER_FIELD_BOUNDS
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let epoch: u16 = program.param_field_bound_epoch;
+                let owner: u64 = program.param_field_bounds[slot].owner;
+                link_param_field_bound_slot(program, epoch, slot, owner);
+                reindex(program, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine index_appended_param_field_bound(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    owner: u64
+) {
+    transition {
+        program.param_field_bound_epoch == 0u16 && slot == 0u64 -> {
+            program.param_field_bound_epoch = 1u16;
+            link_param_field_bound_slot(program, 1u16, 0u64, owner);
+            program.param_field_bound_indexed_count = 1u64;
+        },
+        program.param_field_bound_epoch != 0u16 && program.param_field_bound_indexed_count == slot && slot < MAX_PARAMETER_FIELD_BOUNDS -> {
+            let epoch: u16 = program.param_field_bound_epoch;
+            link_param_field_bound_slot(program, epoch, slot, owner);
+            program.param_field_bound_indexed_count = slot + 1u64;
+        },
+        _ -> rebuild_param_field_bound_index(program)
+    }
+}
+
+public machine append_param_field_bound(
+    program: @mutable LoweredProgram,
+    bound: ParameterFieldBound
+) -> bool {
+    let slot: u64 = program.param_field_bound_count;
+    transition slot < MAX_PARAMETER_FIELD_BOUNDS {
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, bound.param_local);
+            false
+        },
+        true -> {
+            program.param_field_bounds[slot] = bound;
+            program.param_field_bound_count = slot + 1u64;
+            index_appended_param_field_bound(program, slot, bound.owner);
+            true
+        }
+    }
+}
+
+public machine param_field_bound_index_ready(
+    program: @LoweredProgram
+) -> bool {
+    program.param_field_bound_epoch != 0u16 && program.param_field_bound_indexed_count == program.param_field_bound_count && program.param_field_bound_count <= MAX_PARAMETER_FIELD_BOUNDS
+        && (program.param_field_bound_count == 0u64 || program.param_field_bound_max_owner < (program.machine_count as u64))
+}
+
+public machine first_param_field_bound_for_owner(
+    program: @LoweredProgram,
+    owner: u64
+) -> u64 {
+    transition owner < MAX_LOWERED_MACHINES {
+        false -> 0u64,
+        true -> chain_slot_entry(@program.param_field_bound_first[..], program.param_field_bound_epoch, owner)
+    }
+}
+
+public machine next_param_field_bound_for_owner(
+    program: @LoweredProgram,
+    one_based_slot: u64
+) -> u64 {
+    transition one_based_slot > 0u64 && one_based_slot <= MAX_PARAMETER_FIELD_BOUNDS {
+        false -> 0u64,
+        true -> program.param_field_bound_next[one_based_slot - 1u64] as u64
     }
 }
 

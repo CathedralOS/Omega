@@ -20,7 +20,32 @@ public machine opaque_owner(
     let kind: u8 = |types|::type_kind(pool, carrier);
     transition {
         program.field_bound_count == 0 || (kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE) -> 0,
+        |ir|::field_bound_index_ready(program) -> {
+            let owner: u32 = |types|::type_data_a(pool, carrier);
+            scan_indexed(program, owner, |ir|::first_field_bound_for_owner(program, owner), program.field_bound_count)
+        },
         _ -> scan(program, |types|::type_data_a(pool, carrier), program.field_bound_count)
+    }
+
+    machine scan_indexed(
+        program: @|ir|::LoweredProgram,
+        owner: u32,
+        slot_one_based: u64,
+        budget: u64
+    ) -> u32
+        terminates by budget
+    {
+        transition {
+            slot_one_based == 0u64 || budget == 0u64 -> 0,
+            slot_one_based > program.field_bounds.length -> owner,
+            _ -> {
+                let bound: |ir|::FieldBound = program.field_bounds[slot_one_based - 1u64];
+                transition bound.owner == owner && (bound.depth == 0 || bound.depth > bound.offsets.length) {
+                    true -> owner,
+                    false -> scan_indexed(program, owner, |ir|::next_field_bound_for_owner(program, slot_one_based), budget - 1u64)
+                }
+            }
+        }
     }
 
     machine scan(
@@ -169,7 +194,59 @@ public machine establishes(
     transition {
         program.field_bound_count == 0 -> true,
         program.field_bound_count > program.field_bounds.length -> false,
+        |ir|::field_bound_index_ready(program) ->
+            satisfies_all_indexed(
+                program,
+                pool,
+                inst,
+                id,
+                owner,
+                masks,
+                bits,
+                verdict,
+                |ir|::first_field_bound_for_owner(program, owner),
+                program.field_bound_count
+            ),
         _ -> satisfies_all(program, pool, inst, id, owner, masks, bits, verdict, program.field_bound_count)
+    }
+
+    machine satisfies_all_indexed(
+        program: @|ir|::LoweredProgram,
+        pool: @|types|::TypePool,
+        inst: |ir|::LoweredInst,
+        id: u32,
+        owner: u32,
+        masks: @[u64],
+        bits: @[u64],
+        verdict: @|checks|::CheckedProgramVerdict,
+        slot_one_based: u64,
+        budget: u64
+    ) -> bool
+        terminates by budget
+    {
+        transition {
+            slot_one_based == 0u64 || budget == 0u64 -> true,
+            slot_one_based > program.field_bounds.length -> false,
+            _ -> {
+                let bound: |ir|::FieldBound = program.field_bounds[slot_one_based - 1u64];
+                transition bound.owner == owner && !establishes_path(program, pool, inst, id, bound, bound.depth, masks, bits, verdict) {
+                    true -> false,
+                    false ->
+                        satisfies_all_indexed(
+                            program,
+                            pool,
+                            inst,
+                            id,
+                            owner,
+                            masks,
+                            bits,
+                            verdict,
+                            |ir|::next_field_bound_for_owner(program, slot_one_based),
+                            budget - 1u64
+                        )
+                }
+            }
+        }
     }
 
     machine satisfies_all(
@@ -655,19 +732,68 @@ public machine payload_established(
     id: u32,
     verdict: @|checks|::CheckedProgramVerdict,
     remaining: u64
-) -> bool
-    terminates by remaining
-{
+) -> bool {
     let variant: u64 = inst.imm_u64;
     transition {
         remaining == 0 -> true,
         remaining > program.field_bounds.length || variant == 0 || variant > typed.variant_owner.length -> false,
-        _ -> {
-            let bound: |ir|::FieldBound = program.field_bounds[remaining - 1];
-            let required: bool = bound.owner == typed.variant_owner[variant - 1] && (bound.sufficient_case as u64) == variant && bound.depth != 0;
-            transition required && !payload_proves(program, @typed.pool, inst, id, bound, |ir|::LoweredInst { .. }, verdict) {
-                true -> false,
-                false -> payload_established(program, typed, inst, id, verdict, remaining - 1)
+        remaining == program.field_bound_count && |ir|::field_bound_index_ready(program) -> {
+            let owner: u32 = typed.variant_owner[variant - 1];
+            scan_indexed(program, @typed.pool, owner, variant, inst, id, verdict, |ir|::first_field_bound_for_owner(program, owner), program.field_bound_count)
+        },
+        _ -> scan_linear(program, @typed.pool, typed.variant_owner[variant - 1], variant, inst, id, verdict, remaining)
+    }
+
+    machine scan_indexed(
+        program: @|ir|::LoweredProgram,
+        pool: @|types|::TypePool,
+        owner: u32,
+        variant: u64,
+        inst: |ir|::LoweredInst,
+        id: u32,
+        verdict: @|checks|::CheckedProgramVerdict,
+        slot_one_based: u64,
+        budget: u64
+    ) -> bool
+        terminates by budget
+    {
+        transition {
+            slot_one_based == 0u64 || budget == 0u64 -> true,
+            slot_one_based > program.field_bounds.length -> false,
+            _ -> {
+                let bound: |ir|::FieldBound = program.field_bounds[slot_one_based - 1u64];
+                let required: bool = bound.owner == owner && (bound.sufficient_case as u64) == variant && bound.depth != 0;
+                transition required && !payload_proves(program, pool, inst, id, bound, |ir|::LoweredInst { .. }, verdict) {
+                    true -> false,
+                    false ->
+                        scan_indexed(program, pool, owner, variant, inst, id, verdict, |ir|::next_field_bound_for_owner(program, slot_one_based), budget - 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_linear(
+        program: @|ir|::LoweredProgram,
+        pool: @|types|::TypePool,
+        owner: u32,
+        variant: u64,
+        inst: |ir|::LoweredInst,
+        id: u32,
+        verdict: @|checks|::CheckedProgramVerdict,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            remaining > program.field_bounds.length -> false,
+            _ -> {
+                let bound: |ir|::FieldBound = program.field_bounds[remaining - 1];
+                let required: bool = bound.owner == owner && (bound.sufficient_case as u64) == variant && bound.depth != 0;
+                transition required && !payload_proves(program, pool, inst, id, bound, |ir|::LoweredInst { .. }, verdict) {
+                    true -> false,
+                    false -> scan_linear(program, pool, owner, variant, inst, id, verdict, remaining - 1)
+                }
             }
         }
     }
@@ -709,18 +835,59 @@ machine restored_case(
         false -> false,
         true -> {
             let variant: u64 = init.imm_u64;
-            variant > 0 && variant <= typed.variant_owner.length && store.imm_u64 < (init.arg_b as u64) && verify(
-                program,
-                @typed.pool,
-                typed.variant_owner[variant - 1],
-                init,
-                store,
-                id,
-                verdict,
-                program.field_bound_count
-            )
+            transition variant > 0 && variant <= typed.variant_owner.length && store.imm_u64 < (init.arg_b as u64) {
+                false -> false,
+                true -> {
+                    let owner: u32 = typed.variant_owner[variant - 1];
+                    match |ir|::field_bound_index_ready(program) {
+                        true ->
+                            owner != 0 && verify_indexed(
+                                program,
+                                @typed.pool,
+                                owner,
+                                init,
+                                store,
+                                id,
+                                verdict,
+                                |ir|::first_field_bound_for_owner(program, owner),
+                                program.field_bound_count
+                            ),
+                        false -> verify(program, @typed.pool, owner, init, store, id, verdict, program.field_bound_count)
+                    }
+                }
+            }
         }
     }
+
+    machine verify_indexed(
+        program: @|ir|::LoweredProgram,
+        pool: @|types|::TypePool,
+        owner: u32,
+        init: |ir|::LoweredInst,
+        store: |ir|::LoweredInst,
+        id: u32,
+        verdict: @|checks|::CheckedProgramVerdict,
+        slot_one_based: u64,
+        budget: u64
+    ) -> bool
+        terminates by budget
+    {
+        transition {
+            owner == 0 || slot_one_based > program.field_bounds.length -> false,
+            slot_one_based == 0u64 || budget == 0u64 -> true,
+            _ -> {
+                let bound: |ir|::FieldBound = program.field_bounds[slot_one_based - 1u64];
+                let holds: bool = bound.owner != owner || (bound.sufficient_case != 0 && ((bound.sufficient_case as u64) != init.imm_u64 || bound.depth == 0
+                    || payload_proves(program, pool, init, id, bound, store, verdict)));
+                transition holds {
+                    true ->
+                        verify_indexed(program, pool, owner, init, store, id, verdict, |ir|::next_field_bound_for_owner(program, slot_one_based), budget - 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+
     machine verify(
         program: @|ir|::LoweredProgram,
         pool: @|types|::TypePool,
