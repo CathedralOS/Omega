@@ -63,12 +63,112 @@ public machine cleanup_is_vreg_local_to_block(
     |cl|::is_vreg_local_to_block(state, b_idx)
 }
 
+public machine cleanup_compute_protected_live_out_csr(
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    block_param_masks: @[u64],
+    edge_arg_masks: @[u64],
+    use_before_def_masks: @[u64],
+    def_masks: @[u64],
+    live_in_scratch: @mutable [u64],
+    live_out_out: @mutable [u64]
+)
+    requires block_count <= 64u64
+        && block_count < succ_offsets.length
+        && block_count <= block_param_masks.length
+        && block_count <= edge_arg_masks.length
+        && block_count <= use_before_def_masks.length
+        && block_count <= def_masks.length
+        && block_count <= live_in_scratch.length
+        && block_count <= live_out_out.length
+{
+    |cl|::compute_protected_live_out_csr(
+        block_count,
+        succ_offsets,
+        succ_targets,
+        block_param_masks,
+        edge_arg_masks,
+        use_before_def_masks,
+        def_masks,
+        live_in_scratch,
+        live_out_out
+    );
+}
+
+public machine cleanup_collect_settled_blocks_into(
+    settlement_blocks: @[u32],
+    settled_flags: @mutable [bool]
+) -> bool {
+    |cl|::collect_settled_blocks_into(settlement_blocks, settled_flags)
+}
+
+public machine cleanup_count_vreg_uses_with_spills_into(
+    operand_use_vregs: @[u32],
+    spill_address_vregs: @[u32],
+    spill_slot_vregs: @[u32],
+    spill_access_vregs: @[u32],
+    counts: @mutable [u32]
+) -> bool {
+    |cl|::count_vreg_uses_with_spills_into(operand_use_vregs, spill_address_vregs, spill_slot_vregs, spill_access_vregs, counts)
+}
+
 // Wires direct module `dead_local_stores`.
 public machine cleanup_byte_range_mask(
     start_byte: u64,
     byte_width: u64
 ) -> u64 {
     |dls|::byte_range_mask(start_byte, byte_width)
+}
+
+public machine cleanup_solve_protected_vreg_liveness_worklist_with_scratch(
+    successor_masks: @[u64],
+    block_params: @[u64],
+    use_before_def: @[u64],
+    def_masks: @[u64],
+    live_in: @mutable [u64],
+    live_out: @mutable [u64],
+    pred_masks_scratch: @mutable [u64],
+    worklist_scratch: @mutable [u64],
+    in_worklist_scratch: @mutable [bool]
+) {
+    |dls|::solve_protected_vreg_liveness_worklist_with_scratch(
+        successor_masks,
+        block_params,
+        use_before_def,
+        def_masks,
+        live_in,
+        live_out,
+        pred_masks_scratch,
+        worklist_scratch,
+        in_worklist_scratch
+    );
+}
+
+public machine cleanup_solve_dead_local_store_liveness_csr(
+    blocks: @[|dls|::StoreCleanBlockCsr],
+    succ_targets: @[u64],
+    summaries: @[|dls|::BlockGenKill],
+    pred_offsets: @mutable [u64],
+    pred_cursor: @mutable [u64],
+    pred_sources: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool],
+    live_in: @mutable [u64],
+    live_out: @mutable [u64]
+) -> bool {
+    |dls|::solve_dead_local_store_liveness_csr(
+        blocks,
+        succ_targets,
+        summaries,
+        pred_offsets,
+        pred_cursor,
+        pred_sources,
+        worklist,
+        in_worklist,
+        live_in,
+        live_out
+    )
 }
 
 public machine cleanup_eliminate_dead_local_stores_cfg_csr(
