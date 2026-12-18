@@ -918,7 +918,7 @@ public machine nearest_ieee_float_supports_target(
             let op_kind: u8 = realization.op.kind;
             transition !realization.has_x86_scalar_fma {
                 true -> {
-                    transition target.architecture == |tp|::ARCH_AARCH64 || target.architecture == |tp|::ARCH_ALPHA {
+                    transition target.architecture == |tp|::ARCH_AARCH64 || target.architecture == |tp|::ARCH_ALPHA || target.architecture == |tp|::ARCH_RISCV64 {
                         true -> true,
                         _ -> {
                             transition target.architecture == |tp|::ARCH_X86_64 {

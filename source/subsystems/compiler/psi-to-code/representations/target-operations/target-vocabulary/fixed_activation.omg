@@ -160,7 +160,7 @@ public machine call_binding(
     }
 }
 
-// Target profile ordinal matching `FixedActivationCall::encode` (0..=14).
+// Target profile ordinal matching `FixedActivationCall::encode` (0..=15).
 public machine profile_wire_tag(
     profile: u8
 ) -> u8 {
@@ -179,7 +179,8 @@ public machine profile_wire_tag(
         12u8 -> 11u8, // Wasm32Freestanding
         13u8 -> 12u8, // Wasm32WasiP2
         14u8 -> 13u8, // Wasm64Wasi
-        _ -> 14u8 // Wasm64Freestanding
+        15u8 -> 14u8, // Wasm64Freestanding
+        _ -> 15u8 // LinuxRiscv64
     }
 }
 
@@ -342,7 +343,7 @@ public machine encode_activation_call(
 ) -> EncodeResult
     requires pos <= out.length
 {
-    let profile_ok: bool = call.profile >= |tp|::PROFILE_LINUX_ARM64 && call.profile <= |tp|::PROFILE_WASM64_FREESTANDING;
+    let profile_ok: bool = call.profile >= |tp|::PROFILE_LINUX_ARM64 && call.profile <= |tp|::PROFILE_LINUX_RISCV64;
     transition !profile_ok || call.action.kind > ACTION_STEP_SPLIT {
         true -> EncodeResult { ok: false, len: pos },
         _ -> {

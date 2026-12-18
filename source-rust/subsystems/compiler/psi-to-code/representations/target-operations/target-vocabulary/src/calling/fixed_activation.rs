@@ -428,7 +428,7 @@ const fn fixed_frame_header(
     }
 }
 
-fn place_fixed_home(
+const fn place_fixed_home(
     cursor: &mut u32,
     shape: calling_conventions::ValueShape,
 ) -> Option<(u32, u32)> {
@@ -437,34 +437,46 @@ fn place_fixed_home(
         | calling_conventions::ValueClass::BorrowedScalarReference => 8,
         _ => shape.byte_size,
     };
-    let start = cursor.checked_next_multiple_of(16)?;
-    *cursor = start.checked_add(width)?;
+    let Some(start) = cursor.checked_next_multiple_of(16) else {
+        return None;
+    };
+    let Some(next) = start.checked_add(width) else {
+        return None;
+    };
+    *cursor = next;
     Some((start, width))
 }
 
-fn finalize_fixed_frame(
+const fn finalize_fixed_frame(
     architecture: target::Architecture,
     cursor: u32,
 ) -> Option<(u32, u32, u64)> {
-    let aligned = cursor.checked_next_multiple_of(16)?;
+    let Some(aligned) = cursor.checked_next_multiple_of(16) else {
+        return None;
+    };
     let (frame_bytes, stack_bias, caller_stack_bytes) = match architecture {
         target::Architecture::X86_64 => {
-            let frame_bytes = aligned.checked_add(8)?;
+            let Some(frame_bytes) = aligned.checked_add(8) else {
+                return None;
+            };
             // The ordinary call-site measurement already includes entry linkage.
             // The helper call adds one return address below the wrapper frame.
-            (
-                frame_bytes,
-                frame_bytes.checked_add(8)?,
-                u64::from(frame_bytes) + 8,
-            )
+            let Some(stack_bias) = frame_bytes.checked_add(8) else {
+                return None;
+            };
+            (frame_bytes, stack_bias, frame_bytes as u64 + 8)
         }
         target::Architecture::Aarch64
         | target::Architecture::Riscv64
         | target::Architecture::Alpha
         | target::Architecture::Wasm32
-        | target::Architecture::Wasm64 => (aligned, aligned, u64::from(aligned)),
+        | target::Architecture::Wasm64 => (aligned, aligned, aligned as u64),
     };
-    (frame_bytes <= i32::MAX as u32 - 16).then_some((frame_bytes, stack_bias, caller_stack_bytes))
+    if frame_bytes <= i32::MAX as u32 - 16 {
+        Some((frame_bytes, stack_bias, caller_stack_bytes))
+    } else {
+        None
+    }
 }
 
 impl crate::NormalizedForeignCallBinding {
@@ -479,5 +491,20 @@ impl crate::NormalizedForeignCallBinding {
         }
         let (_, _, caller_stack_bytes) = finalize_fixed_frame(target.architecture, cursor)?;
         Some(caller_stack_bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn riscv64_frame_header_and_finalization_are_const_evaluable() {
+        const HEADER: (Option<u32>, u32, u32, u32, u32) =
+            fixed_frame_header(target::Architecture::Riscv64, 0);
+        const FINAL: Option<(u32, u32, u64)> =
+            finalize_fixed_frame(target::Architecture::Riscv64, 48);
+        assert_eq!(HEADER, (None, 0, 8, 16, 32));
+        assert_eq!(FINAL, Some((48, 48, 48)));
     }
 }
