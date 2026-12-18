@@ -92,11 +92,17 @@ public machine carry(
     flow: @mutable ParameterFlow,
     target: u64
 ) -> bool {
-    intact(input, roots, roots.inherited.count) && carry_edge(input, roots, flow, target, roots.inherited)
+    // The final structural jump argument carries the resident across the edge.
+    let transfer_end: u64 = match roots.structural_jump {
+        true -> input.struct_arg_count -| 1,
+        false -> input.struct_arg_count
+    };
+    intact(input, roots, transfer_end, roots.inherited.count) && carry_edge(input, roots, flow, target, roots.inherited)
 
     machine intact(
         input: @|codec|::CanonicalPublishInput,
         roots: BlockRoots,
+        transfer_end: u64,
         left: u64
     ) -> bool
         terminates by left
@@ -104,9 +110,8 @@ public machine carry(
         transition {
             left == 0 -> true,
             left > roots.inherited.places.length -> false,
-            transferred(input, roots.inherited.places[left - 1] as u64, roots.first_arg, input.struct_arg_count -| match roots.structural_jump { true -> 1u64, false -> 0u64 }) ->
-                false,
-            _ -> intact(input, roots, left - 1)
+            transferred(input, roots.inherited.places[left - 1] as u64, roots.first_arg, transfer_end) -> false,
+            _ -> intact(input, roots, transfer_end, left - 1)
         }
     }
 }

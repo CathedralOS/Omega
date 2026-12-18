@@ -41,6 +41,16 @@ public machine test_only_consuming_arguments_change_the_parameter_set_at_a_join(
     input.struct_args[1] = |codec|::PublishedStructArg { place_id: 2, access: |tags|::ACCESS_OWNED, .. };
     input.struct_arg_count = 2;
     |fixtures|::require_ok(!|cleanup|::carry(input, moved, @mutable bufs.workspace.ownership, 4));
+
+    // Only the last argument of a structural jump escapes the transfer scan.
+    mutable jump: |cleanup|::BlockRoots = |cleanup|::enter(@mutable bufs.workspace.ownership, 4, 2, 0);
+    jump.inherited.count = 1;
+    jump.inherited.places[0] = 2;
+    |fixtures|::require_ok(!|cleanup|::carry(input, jump, @mutable bufs.workspace.ownership, 6));
+    jump.structural_jump = true;
+    |fixtures|::require_ok(|cleanup|::carry(input, jump, @mutable bufs.workspace.ownership, 6));
+    input.struct_args[0] = |codec|::PublishedStructArg { place_id: 2, access: |tags|::ACCESS_OWNED, .. };
+    |fixtures|::require_ok(!|cleanup|::carry(input, jump, @mutable bufs.workspace.ownership, 6));
 }
 
 public machine test_return_transfers_one_root_and_settles_remaining_call_results(
