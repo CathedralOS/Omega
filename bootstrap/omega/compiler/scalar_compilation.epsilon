@@ -13163,7 +13163,10 @@ machine OmegaScalarCompiler::guard_bound_pair(
         // Otherwise, transitively check whether `subject` itself has a lower
         // bound >= minimum - strict in the enclosing guard scope or entry bounds.
         transition (omega_unsigned_width(self.cell_types[98304 + subject]) > 0) &&
-            (maximum < 0) && (0 >= minimum - strict) {
+            (maximum < 0) &&
+            ((0 >= minimum - strict) ||
+             ((strict == 0) && (minimum <= 1) &&
+              (self.guard_pair_not_equal(subject, other, scope, scope_truth, stable_only) == 1))) {
             true -> 1
             _ -> floor_transitive()
         }
