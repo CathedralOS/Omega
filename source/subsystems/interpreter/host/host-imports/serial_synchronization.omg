@@ -416,25 +416,29 @@ machine push_targets(
     terminates by len - offset
     reaches none
 {
-    transition offset >= len {
-        true -> sp,
-        false -> {
-            let target_id: u64 = targets[start + offset];
-            let slot: u64 = lookup_id_slot(sorted_ids, body_count, target_id);
-            let next_sp: u64 = match slot < body_count {
-                false -> sp,
-                true ->
-                    match live_flags[slot] || sp >= worklist.length {
-                        true -> sp,
-                        false -> {
-                            live_flags[slot] = true;
-                            worklist[sp] = slot;
-                            sp + 1u64
-                        }
-                    }
-            };
-            push_targets(targets, start, len, offset + 1u64, sorted_ids, body_count, live_flags, worklist, next_sp)
-        }
+    match sp >= worklist.length {
+        true -> worklist.length,
+        false ->
+            match offset >= len {
+                true -> sp,
+                false -> {
+                    let target_id: u64 = targets[start + offset];
+                    let slot: u64 = lookup_id_slot(sorted_ids, body_count, target_id);
+                    let next_sp: u64 = match slot < body_count {
+                        false -> sp,
+                        true ->
+                            match live_flags[slot] {
+                                true -> sp,
+                                false -> {
+                                    live_flags[slot] = true;
+                                    worklist[sp] = slot;
+                                    sp + 1u64
+                                }
+                            }
+                    };
+                    push_targets(targets, start, len, offset + 1u64, sorted_ids, body_count, live_flags, worklist, next_sp)
+                }
+            }
     }
 }
 

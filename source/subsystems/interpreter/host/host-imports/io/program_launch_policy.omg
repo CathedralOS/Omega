@@ -421,57 +421,41 @@ public machine search_grant_path(
         true -> GrantSearchResult { found: false, index: 0u64 },
         false -> {
             let first: GrantPathSlice = grants[0u64];
-            match first.start > pool.length {
-                true -> GrantSearchResult { found: false, index: 0u64 },
-                false ->
-                    match first.len > pool.length - first.start {
-                        true -> GrantSearchResult { found: false, index: 0u64 },
-                        false -> {
-                            let first_cmp: u8 = compare_byte_slices(pool, first.start, first.len, logical_path);
-                            match first_cmp == 1u8 {
-                                true -> GrantSearchResult { found: true, index: 0u64 },
-                                false ->
-                                    match first_cmp == 2u8 {
-                                        true -> GrantSearchResult { found: false, index: 0u64 },
+            match first.start <= pool.length && first.len <= pool.length - first.start {
+                false -> GrantSearchResult { found: false, index: 0u64 },
+                true -> {
+                    let first_cmp: u8 = compare_byte_slices(pool, first.start, first.len, logical_path);
+                    match first_cmp == 1u8 {
+                        true -> GrantSearchResult { found: true, index: 0u64 },
+                        false ->
+                            match first_cmp == 2u8 {
+                                true -> GrantSearchResult { found: false, index: 0u64 },
+                                false -> {
+                                    let last_index: u64 = grants.length - 1u64;
+                                    match last_index == 0u64 {
+                                        true -> GrantSearchResult { found: false, index: 1u64 },
                                         false -> {
-                                            let last_index: u64 = grants.length - 1u64;
-                                            match last_index == 0u64 {
-                                                true -> GrantSearchResult { found: false, index: 1u64 },
-                                                false -> {
-                                                    let last: GrantPathSlice = grants[last_index];
-                                                    match last.start > pool.length {
-                                                        true -> GrantSearchResult { found: false, index: grants.length },
+                                            let last: GrantPathSlice = grants[last_index];
+                                            match last.start <= pool.length && last.len <= pool.length - last.start {
+                                                false -> GrantSearchResult { found: false, index: grants.length },
+                                                true -> {
+                                                    let last_cmp: u8 = compare_byte_slices(pool, last.start, last.len, logical_path);
+                                                    match last_cmp == 1u8 {
+                                                        true -> GrantSearchResult { found: true, index: last_index },
                                                         false ->
-                                                            match last.len > pool.length - last.start {
+                                                            match last_cmp == 0u8 {
                                                                 true -> GrantSearchResult { found: false, index: grants.length },
-                                                                false -> {
-                                                                    let last_cmp: u8 = compare_byte_slices(pool, last.start, last.len, logical_path);
-                                                                    match last_cmp == 1u8 {
-                                                                        true -> GrantSearchResult { found: true, index: last_index },
-                                                                        false ->
-                                                                            match last_cmp == 0u8 {
-                                                                                true -> GrantSearchResult { found: false, index: grants.length },
-                                                                                false ->
-                                                                                    bsearch_interior(
-                                                                                        pool,
-                                                                                        grants,
-                                                                                        logical_path,
-                                                                                        last_index,
-                                                                                        1u64,
-                                                                                        last_index - 1u64
-                                                                                    )
-                                                                            }
-                                                                    }
-                                                                }
+                                                                false -> bsearch_interior(pool, grants, logical_path, last_index, 1u64, last_index - 1u64)
                                                             }
                                                     }
                                                 }
                                             }
                                         }
                                     }
+                                }
                             }
-                        }
                     }
+                }
             }
         }
     }
@@ -499,23 +483,19 @@ public machine search_grant_path(
                     true -> {
                         let mid: u64 = low_index + half;
                         let row: GrantPathSlice = g[mid];
-                        match row.start > p.length {
-                            true -> GrantSearchResult { found: false, index: mid },
-                            false ->
-                                match row.len > p.length - row.start {
-                                    true -> GrantSearchResult { found: false, index: mid },
-                                    false -> {
-                                        let cmp: u8 = compare_byte_slices(p, row.start, row.len, needle);
-                                        match cmp == 1u8 {
-                                            true -> GrantSearchResult { found: true, index: mid },
-                                            false ->
-                                                match cmp == 0u8 {
-                                                    true -> bsearch_interior(p, g, needle, limit_index, mid + 1u64, span_minus_one - half),
-                                                    false -> bsearch_interior(p, g, needle, limit_index, low_index, half)
-                                                }
+                        match row.start <= p.length && row.len <= p.length - row.start {
+                            false -> GrantSearchResult { found: false, index: mid },
+                            true -> {
+                                let cmp: u8 = compare_byte_slices(p, row.start, row.len, needle);
+                                match cmp == 1u8 {
+                                    true -> GrantSearchResult { found: true, index: mid },
+                                    false ->
+                                        match cmp == 0u8 {
+                                            true -> bsearch_interior(p, g, needle, limit_index, mid + 1u64, span_minus_one - half),
+                                            false -> bsearch_interior(p, g, needle, limit_index, low_index, half)
                                         }
-                                    }
                                 }
+                            }
                         }
                     }
                 }

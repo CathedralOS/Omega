@@ -444,9 +444,9 @@ public machine validate_boundary_shape_graph(
                             false ->
                                 match sh.class_tag == 4u8 {
                                     true ->
-                                        match sh.elem_or_first_field > fields.length || fields.length - sh.elem_or_first_field < sh.len_or_field_count {
-                                            true -> 2u8,
-                                            false -> {
+                                        match sh.elem_or_first_field <= fields.length && sh.len_or_field_count <= fields.length - sh.elem_or_first_field {
+                                            false -> 2u8,
+                                            true -> {
                                                 let scan_pos: u64 = match fr.child_pos <= sh.len_or_field_count {
                                                     true -> fr.child_pos,
                                                     false -> sh.len_or_field_count

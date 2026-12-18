@@ -298,9 +298,9 @@ public machine validate_crash_routes(
             false -> PUB_OK,
             true -> {
                 let rt: CrashRouteSummary = routes[r_start + idx];
-                match rt.guard_len == 0u64 || rt.guard_start > guards.length || rt.guard_len > guards.length - rt.guard_start {
-                    true -> PUB_ERR_CRASH_ROUTE_GUARDS,
-                    false -> {
+                match rt.guard_start <= guards.length && rt.guard_len <= guards.length - rt.guard_start && rt.guard_len > 0u64 {
+                    false -> PUB_ERR_CRASH_ROUTE_GUARDS,
+                    true -> {
                         let g_ord: bool = match rt.guard_len <= 1u64 {
                             true -> true,
                             false -> guards_ordered(guards, rt.guard_start, rt.guard_len, 1u64)
