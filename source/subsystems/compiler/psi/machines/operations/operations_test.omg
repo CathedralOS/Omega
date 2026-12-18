@@ -276,3 +276,231 @@ public machine test_wired_operations_entrypoints(
     require_true(|moe|::mo_structural_result_is_unrestricted_plain(res_z) || !|moe|::mo_structural_result_is_affine_plain(res_z));
     require_true(!|moe|::mo_psi_can_end_the_process(@buffers.machines[..], 0u64));
 }
+
+public machine test_instructions_unbounded_slices(
+    buffers: @mutable TestBufs
+)
+    satisfies MachineOperationsTests::run
+    crashes? Trap
+{
+    // 1. psi_can_end_the_process_from_into on a 34-machine graph (> MAX_MACHINES = 16):
+    //    Chain 0 -> 1 -> ... -> 31 (machine 31 has_external_completion), plus isolated cycle 100 <-> 101.
+    mutable m34: [|instructions|::MachineProcessSummary; 34] = zero_value::<[|instructions|::MachineProcessSummary; 34]>();
+    fill_chain32(@mutable m34[..], 0u64);
+    m34[31u64].id = 31u32;
+    m34[31u64].has_external_completion = true;
+    m34[32u64].id = 100u32;
+    m34[32u64].direct_callees[0u64] = 101u32;
+    m34[32u64].direct_callees_len = 1u64;
+    m34[33u64].id = 101u32;
+    m34[33u64].direct_callees[0u64] = 100u32;
+    m34[33u64].direct_callees_len = 1u64;
+
+    mutable vis40: [bool; 40] = zero_value::<[bool; 40]>();
+    mutable pend40: [u64; 40] = zero_value::<[u64; 40]>();
+    let r_hit: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_into(
+        @m34[..],
+        34u64,
+        @buffers.providers[..],
+        0u64,
+        0u32,
+        @mutable vis40[..],
+        @mutable pend40[..]
+    );
+    require_true(r_hit.ok && r_hit.can_end);
+
+    // Dirty vis40 reuse on isolated cycle 100 <-> 101 returns ok=true, can_end=false.
+    let r_iso: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_into(
+        @m34[..],
+        34u64,
+        @buffers.providers[..],
+        0u64,
+        100u32,
+        @mutable vis40[..],
+        @mutable pend40[..]
+    );
+    require_true(r_iso.ok && !r_iso.can_end);
+
+    // Undersized visited (33 < 34) fails closed (ok=false, can_end=true).
+    mutable vis33: [bool; 33] = zero_value::<[bool; 33]>();
+    let r_oom: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_into(
+        @m34[..],
+        34u64,
+        @buffers.providers[..],
+        0u64,
+        100u32,
+        @mutable vis33[..],
+        @mutable pend40[..]
+    );
+    require_true(!r_oom.ok && r_oom.can_end);
+
+    // 2. psi_can_end_the_process_from_csr_into on 40 machines with >4 direct callees (8),
+    //    >4 boundary calls (6), and >4 cleanup callees (6).
+    mutable csr40: [|instructions|::MachineProcessSliceSummary; 40] = zero_value::<[|instructions|::MachineProcessSliceSummary; 40]>();
+    init_csr_ids(@mutable csr40[..], 0u64);
+    let direct_pool: [u32; 8] = [1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32];
+    let boundary_pool: [u32; 6] = [500u32, 501u32, 502u32, 503u32, 504u32, 505u32];
+    let cleanup_pool: [u32; 6] = [34u32, 35u32, 36u32, 37u32, 38u32, 39u32];
+    csr40[0u64].direct_callees_start = 0u64;
+    csr40[0u64].direct_callees_len = 8u64;
+    csr40[8u64].boundary_calls_start = 0u64;
+    csr40[8u64].boundary_calls_len = 6u64;
+    csr40[20u64].cleanup_callees_start = 0u64;
+    csr40[20u64].cleanup_callees_len = 6u64;
+    csr40[39u64].has_external_completion = true;
+
+    let provs: [|instructions|::ProviderCandidateRow; 1] = [|instructions|::ProviderCandidateRow { boundary: 505u32, candidate: 20u32 }];
+    require_true(|instructions|::psi_can_end_the_process_slice(@csr40[..]));
+    let csr_hit: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_csr_into(
+        @csr40[..],
+        @direct_pool[..],
+        @boundary_pool[..],
+        @cleanup_pool[..],
+        @provs[..],
+        0u32,
+        @mutable vis40[..],
+        @mutable pend40[..]
+    );
+    require_true(csr_hit.ok && csr_hit.can_end);
+
+    // Without providers, entry 0 cannot reach machine 20 or 39 (dirty vis40 reused!).
+    let empty_provs: [|instructions|::ProviderCandidateRow; 0] = [];
+    let csr_no_prov: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_csr_into(
+        @csr40[..],
+        @direct_pool[..],
+        @boundary_pool[..],
+        @cleanup_pool[..],
+        @empty_provs[..],
+        0u32,
+        @mutable vis40[..],
+        @mutable pend40[..]
+    );
+    require_true(csr_no_prov.ok && !csr_no_prov.can_end);
+
+    // Undersized scratch (39 < 40) fails closed.
+    mutable vis39: [bool; 39] = zero_value::<[bool; 39]>();
+    let csr_oom: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_csr_into(
+        @csr40[..],
+        @direct_pool[..],
+        @boundary_pool[..],
+        @cleanup_pool[..],
+        @empty_provs[..],
+        0u32,
+        @mutable vis39[..],
+        @mutable pend40[..]
+    );
+    require_true(!csr_oom.ok && csr_oom.can_end);
+
+    // Out-of-bounds CSR span fails closed.
+    mutable csr_bad: [|instructions|::MachineProcessSliceSummary; 40] = csr40;
+    csr_bad[0u64].direct_callees_len = 9u64;
+    let csr_oob: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_csr_into(
+        @csr_bad[..],
+        @direct_pool[..],
+        @boundary_pool[..],
+        @cleanup_pool[..],
+        @empty_provs[..],
+        0u32,
+        @mutable vis40[..],
+        @mutable pend40[..]
+    );
+    require_true(!csr_oob.ok && csr_oob.can_end);
+
+    // 3. psi_excludes_zero_exit_status_csr with 8 direct callees (> old cap 4).
+    let lit_site: |instructions|::ExternalCompletionSiteSummary = |instructions|::ExternalCompletionSiteSummary {
+        machine_id: 0u32,
+        boundary_id: 505u32,
+        is_process_exit: true,
+        argument_count: 1u64,
+        has_literal_code: true,
+        literal_is_signed_int: true,
+        literal_signed_value: 3i64,
+        has_boundary_site: true,
+        public_requirement_boundary: 505u32,
+        forwards_sole_parameter_unchanged: false,
+        single_empty_block: false
+    };
+    let sealed_site: |instructions|::ExternalCompletionSiteSummary = |instructions|::ExternalCompletionSiteSummary {
+        machine_id: 20u32,
+        boundary_id: 506u32,
+        is_process_exit: true,
+        argument_count: 1u64,
+        has_literal_code: false,
+        literal_is_signed_int: false,
+        literal_signed_value: 0i64,
+        has_boundary_site: true,
+        public_requirement_boundary: 505u32,
+        forwards_sole_parameter_unchanged: true,
+        single_empty_block: true
+    };
+    let sites_csr: [|instructions|::ExternalCompletionSiteSummary; 2] = [lit_site, sealed_site];
+    require_true(|instructions|::psi_excludes_zero_exit_status_csr(
+        @sites_csr[..],
+        @csr40[..],
+        @direct_pool[..],
+        @cleanup_pool[..],
+        @provs[..],
+        true,
+        0u32,
+        false
+    ));
+
+    // Direct invocation of sealed provider 20 at callee slot 7 (> 4!) fails closed.
+    let direct_calls_sealed: [u32; 8] = [1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 20u32];
+    require_true(!|instructions|::psi_excludes_zero_exit_status_csr(
+        @sites_csr[..],
+        @csr40[..],
+        @direct_calls_sealed[..],
+        @cleanup_pool[..],
+        @provs[..],
+        true,
+        0u32,
+        false
+    ));
+
+    // Out-of-bounds CSR span in psi_excludes_zero_exit_status_csr fails closed.
+    require_true(!|instructions|::psi_excludes_zero_exit_status_csr(
+        @sites_csr[..],
+        @csr_bad[..],
+        @direct_pool[..],
+        @cleanup_pool[..],
+        @provs[..],
+        true,
+        0u32,
+        false
+    ));
+
+    machine fill_chain32(
+        m: @mutable [|instructions|::MachineProcessSummary],
+        i: u64
+    )
+        requires m.length >= 32u64 && i <= 31u64
+        terminates by 31u64 - i
+    {
+        transition i < 31u64 {
+            false -> {},
+            true -> {
+                m[i].id = i as u32;
+                m[i].direct_callees[0u64] = (i + 1u64) as u32;
+                m[i].direct_callees_len = 1u64;
+                fill_chain32(m, i + 1u64)
+            }
+        }
+    }
+
+    machine init_csr_ids(
+        m: @mutable [|instructions|::MachineProcessSliceSummary],
+        i: u64
+    )
+        requires i <= m.length && m.length <= 1000u64
+        terminates by m.length - i
+    {
+        transition i < m.length {
+            false -> {},
+            true -> {
+                m[i].id = i as u32;
+                init_csr_ids(m, i + 1u64)
+            }
+        }
+    }
+}

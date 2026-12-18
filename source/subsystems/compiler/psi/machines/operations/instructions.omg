@@ -20,6 +20,23 @@ public data ProviderCandidateRow [copy] {
     candidate: u32;
 }
 
+public data MachineProcessSliceSummary [copy] {
+    id: u32;
+    has_external_completion: bool;
+    has_call_machine: bool;
+    direct_callees_start: u64;
+    direct_callees_len: u64;
+    boundary_calls_start: u64;
+    boundary_calls_len: u64;
+    cleanup_callees_start: u64;
+    cleanup_callees_len: u64;
+}
+
+public data ProcessExitReachResult [copy] {
+    ok: bool;
+    can_end: bool;
+}
+
 data PushPendingResult [copy] {
     overflow: bool;
     count: u64;
@@ -253,97 +270,160 @@ machine push_boundaries_step(
     }
 }
 
-machine reach_dfs_step(
+machine clear_visited_step(
+    visited: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    requires count <= visited.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            visited[idx] = false;
+            clear_visited_step(visited, count, idx + 1u64)
+        }
+    }
+}
+
+/// Unbounded caller-scratch version of `psi_can_end_the_process_from`: lifts
+/// the 16-machine cap while preserving `MachineProcessSummary` compatibility.
+/// Clears `visited[0..machine_count]` so dirty scratch buffers can be reused.
+/// Fails closed (`ok: false, can_end: true`) when scratch capacity is
+/// insufficient or an inline callee count exceeds 4.
+public machine psi_can_end_the_process_from_into(
     machines: @[MachineProcessSummary],
     machine_count: u64,
     providers: @[ProviderCandidateRow],
     provider_count: u64,
+    entry_machine_id: u32,
     visited: @mutable [bool],
-    pending: @mutable [u64],
-    pending_count: u64,
-    remaining_steps: u64
-) -> bool
+    pending: @mutable [u64]
+) -> ProcessExitReachResult
     requires machine_count <= machines.length
-    requires machine_count <= visited.length
     requires provider_count <= providers.length
-    requires pending_count <= pending.length
-    terminates by remaining_steps
 {
-    transition pending_count == 0u64 {
-        true -> false,
+    match visited.length < machine_count || pending.length < machine_count {
+        true -> ProcessExitReachResult { ok: false, can_end: true },
         false -> {
-            transition remaining_steps == 0u64 {
-                true -> true,
+            clear_visited_step(visited, machine_count, 0u64);
+            let initial_pending: PushPendingResult = push_if_unvisited(machines, machine_count, entry_machine_id, visited, pending, 0u64);
+            match initial_pending.overflow {
+                true -> ProcessExitReachResult { ok: false, can_end: true },
                 false -> {
-                    let stack_top_index: u64 = pending_count - 1u64;
-                    let current_machine_index: u64 = pending[stack_top_index];
-                    transition current_machine_index < machine_count {
-                        false -> true,
-                        true -> {
-                            let machine_summary: MachineProcessSummary = machines[current_machine_index];
-                            transition machine_summary.has_external_completion {
-                                true -> true,
-                                false -> {
-                                    transition machine_summary.has_call_machine {
-                                        true -> psi_can_end_the_process(machines, machine_count),
-                                        false -> {
-                                            let dlen: u64 = machine_summary.direct_callees_len;
-                                            let blen: u64 = machine_summary.boundary_calls_len;
-                                            let clen: u64 = machine_summary.cleanup_callees_len;
-                                            transition dlen <= 4u64 && blen <= 4u64 && clen <= 4u64 {
-                                                false -> true,
-                                                true -> {
-                                                    let after_direct: PushPendingResult = push_callees_step(
-                                                        machines,
-                                                        machine_count,
-                                                        @machine_summary.direct_callees[..],
-                                                        0u64,
-                                                        dlen,
-                                                        visited,
-                                                        pending,
-                                                        stack_top_index
-                                                    );
-                                                    transition after_direct.overflow {
-                                                        true -> true,
-                                                        false -> {
-                                                            let after_boundary: PushPendingResult = push_boundaries_step(
-                                                                machines,
-                                                                machine_count,
-                                                                @machine_summary.boundary_calls[..],
-                                                                0u64,
-                                                                blen,
-                                                                providers,
-                                                                provider_count,
-                                                                visited,
-                                                                pending,
-                                                                after_direct.count
-                                                            );
-                                                            transition after_boundary.overflow {
-                                                                true -> true,
-                                                                false -> {
-                                                                    let after_cleanup: PushPendingResult = push_callees_step(
-                                                                        machines,
-                                                                        machine_count,
-                                                                        @machine_summary.cleanup_callees[..],
-                                                                        0u64,
-                                                                        clen,
-                                                                        visited,
-                                                                        pending,
-                                                                        after_boundary.count
-                                                                    );
-                                                                    transition after_cleanup.overflow {
-                                                                        true -> true,
-                                                                        false ->
-                                                                            reach_dfs_step(
-                                                                                machines,
-                                                                                machine_count,
-                                                                                providers,
-                                                                                provider_count,
-                                                                                visited,
-                                                                                pending,
-                                                                                after_cleanup.count,
-                                                                                remaining_steps - 1u64
-                                                                            )
+                    let reach_res: ProcessExitReachResult = reach_dfs_into(
+                        machines,
+                        machine_count,
+                        providers,
+                        provider_count,
+                        visited,
+                        pending,
+                        initial_pending.count,
+                        machine_count
+                    );
+                    reach_res
+                }
+            }
+        }
+    }
+
+    machine reach_dfs_into(
+        machines: @[MachineProcessSummary],
+        machine_count: u64,
+        providers: @[ProviderCandidateRow],
+        provider_count: u64,
+        visited: @mutable [bool],
+        pending: @mutable [u64],
+        pending_count: u64,
+        remaining_steps: u64
+    ) -> ProcessExitReachResult
+        requires machine_count <= machines.length
+        requires machine_count <= visited.length
+        requires provider_count <= providers.length
+        requires pending_count <= pending.length
+        terminates by remaining_steps
+    {
+        transition pending_count == 0u64 {
+            true -> ProcessExitReachResult { ok: true, can_end: false },
+            false ->
+                match remaining_steps == 0u64 {
+                    true -> ProcessExitReachResult { ok: false, can_end: true },
+                    false -> {
+                        let stack_top_index: u64 = pending_count - 1u64;
+                        let current_machine_index: u64 = pending[stack_top_index];
+                        match current_machine_index < machine_count {
+                            false -> ProcessExitReachResult { ok: false, can_end: true },
+                            true -> {
+                                let machine_summary: MachineProcessSummary = machines[current_machine_index];
+                                match machine_summary.has_external_completion {
+                                    true -> ProcessExitReachResult { ok: true, can_end: true },
+                                    false ->
+                                        match machine_summary.has_call_machine {
+                                            true -> ProcessExitReachResult {
+                                                    ok: true,
+                                                    can_end: psi_can_end_the_process(machines, machine_count)
+                                                },
+                                            false -> {
+                                                let dlen: u64 = machine_summary.direct_callees_len;
+                                                let blen: u64 = machine_summary.boundary_calls_len;
+                                                let clen: u64 = machine_summary.cleanup_callees_len;
+                                                match dlen <= 4u64 && blen <= 4u64 && clen <= 4u64 {
+                                                    false -> ProcessExitReachResult { ok: false, can_end: true },
+                                                    true -> {
+                                                        let after_direct: PushPendingResult = push_callees_step(
+                                                            machines,
+                                                            machine_count,
+                                                            @machine_summary.direct_callees[..],
+                                                            0u64,
+                                                            dlen,
+                                                            visited,
+                                                            pending,
+                                                            stack_top_index
+                                                        );
+                                                        match after_direct.overflow {
+                                                            true -> ProcessExitReachResult { ok: false, can_end: true },
+                                                            false -> {
+                                                                let after_boundary: PushPendingResult = push_boundaries_step(
+                                                                    machines,
+                                                                    machine_count,
+                                                                    @machine_summary.boundary_calls[..],
+                                                                    0u64,
+                                                                    blen,
+                                                                    providers,
+                                                                    provider_count,
+                                                                    visited,
+                                                                    pending,
+                                                                    after_direct.count
+                                                                );
+                                                                match after_boundary.overflow {
+                                                                    true -> ProcessExitReachResult { ok: false, can_end: true },
+                                                                    false -> {
+                                                                        let after_cleanup: PushPendingResult = push_callees_step(
+                                                                            machines,
+                                                                            machine_count,
+                                                                            @machine_summary.cleanup_callees[..],
+                                                                            0u64,
+                                                                            clen,
+                                                                            visited,
+                                                                            pending,
+                                                                            after_boundary.count
+                                                                        );
+                                                                        match after_cleanup.overflow {
+                                                                            true -> ProcessExitReachResult { ok: false, can_end: true },
+                                                                            false ->
+                                                                                reach_dfs_into(
+                                                                                    machines,
+                                                                                    machine_count,
+                                                                                    providers,
+                                                                                    provider_count,
+                                                                                    visited,
+                                                                                    pending,
+                                                                                    after_cleanup.count,
+                                                                                    remaining_steps - 1u64
+                                                                                )
+                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -352,13 +432,11 @@ machine reach_dfs_step(
                                                 }
                                             }
                                         }
-                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
         }
     }
 }
@@ -374,12 +452,314 @@ public machine psi_can_end_the_process_from(
     requires machine_count <= 16u64
     requires provider_count <= providers.length
 {
-    mutable visited: [bool; 16];
-    mutable pending: [u64; 16];
-    let initial_pending: PushPendingResult = push_if_unvisited(machines, machine_count, entry_machine_id, @mutable visited[..], @mutable pending[..], 0u64);
-    transition initial_pending.overflow {
-        true -> true,
-        false -> reach_dfs_step(machines, machine_count, providers, provider_count, @mutable visited[..], @mutable pending[..], initial_pending.count, 32u64)
+    mutable visited: [bool; 16] = zero_value::<[bool; 16]>();
+    mutable pending: [u64; 16] = zero_value::<[u64; 16]>();
+    let res: ProcessExitReachResult = psi_can_end_the_process_from_into(
+        machines,
+        machine_count,
+        providers,
+        provider_count,
+        entry_machine_id,
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    !res.ok || res.can_end
+}
+
+/// Unbounded flat-CSR version of `psi_can_end_the_process`.
+public machine psi_can_end_the_process_slice(
+    machines: @[MachineProcessSliceSummary]
+) -> bool {
+    scan_ext(machines, 0u64)
+
+    machine scan_ext(
+        machines: @[MachineProcessSliceSummary],
+        idx: u64
+    ) -> bool
+        requires idx <= machines.length
+        terminates by machines.length - idx
+    {
+        transition idx < machines.length {
+            false -> false,
+            true ->
+                match machines[idx].has_external_completion {
+                    true -> true,
+                    false -> scan_ext(machines, idx + 1u64)
+                }
+        }
+    }
+}
+
+/// Fully unbounded flat-CSR entry-rooted process-exit reachability: lifts BOTH
+/// the 16-machine cap and the 4-callee/4-boundary/4-cleanup inline array caps.
+/// Fails closed (`ok: false, can_end: true`) on undersized scratch or invalid
+/// CSR spans.
+public machine psi_can_end_the_process_from_csr_into(
+    machines: @[MachineProcessSliceSummary],
+    direct_callees_pool: @[u32],
+    boundary_calls_pool: @[u32],
+    cleanup_callees_pool: @[u32],
+    providers: @[ProviderCandidateRow],
+    entry_machine_id: u32,
+    visited: @mutable [bool],
+    pending: @mutable [u64]
+) -> ProcessExitReachResult {
+    let n: u64 = machines.length;
+    match visited.length < n || pending.length < n {
+        true -> ProcessExitReachResult { ok: false, can_end: true },
+        false -> {
+            clear_visited_step(visited, n, 0u64);
+            let init: PushPendingResult = push_csr_unvisited(machines, entry_machine_id, visited, pending, 0u64);
+            match init.overflow {
+                true -> ProcessExitReachResult { ok: false, can_end: true },
+                false -> dfs_csr(machines, direct_callees_pool, boundary_calls_pool, cleanup_callees_pool, providers, visited, pending, init.count, n)
+            }
+        }
+    }
+
+    machine find_csr_machine(
+        machines: @[MachineProcessSliceSummary],
+        machine_id: u32,
+        idx: u64
+    ) -> u64
+        requires idx <= machines.length
+        terminates by machines.length - idx
+    {
+        transition idx < machines.length {
+            false -> machines.length,
+            true ->
+                match machines[idx].id == machine_id {
+                    true -> idx,
+                    false -> find_csr_machine(machines, machine_id, idx + 1u64)
+                }
+        }
+    }
+
+    machine push_csr_unvisited(
+        machines: @[MachineProcessSliceSummary],
+        target_id: u32,
+        visited: @mutable [bool],
+        pending: @mutable [u64],
+        pending_count: u64
+    ) -> PushPendingResult
+        requires machines.length <= visited.length
+        requires pending_count <= pending.length
+        ensures result.count <= pending.length
+    {
+        let idx: u64 = find_csr_machine(machines, target_id, 0u64);
+        match idx < machines.length {
+            false -> PushPendingResult { overflow: false, count: pending_count },
+            true ->
+                match visited[idx] {
+                    true -> PushPendingResult { overflow: false, count: pending_count },
+                    false ->
+                        match pending_count == pending.length {
+                            true -> PushPendingResult { overflow: true, count: pending_count },
+                            false -> {
+                                visited[idx] = true;
+                                pending[pending_count] = idx;
+                                PushPendingResult { overflow: false, count: pending_count + 1u64 }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine push_csr_callees(
+        machines: @[MachineProcessSliceSummary],
+        pool: @[u32],
+        start: u64,
+        len: u64,
+        idx: u64,
+        visited: @mutable [bool],
+        pending: @mutable [u64],
+        pending_count: u64
+    ) -> PushPendingResult
+        requires machines.length <= visited.length
+        requires start <= pool.length && len <= pool.length - start
+        requires idx <= len
+        requires pending_count <= pending.length
+        ensures result.count <= pending.length
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> PushPendingResult { overflow: false, count: pending_count },
+            true -> {
+                let next: PushPendingResult = push_csr_unvisited(machines, pool[start + idx], visited, pending, pending_count);
+                match next.overflow {
+                    true -> next,
+                    false -> push_csr_callees(machines, pool, start, len, idx + 1u64, visited, pending, next.count)
+                }
+            }
+        }
+    }
+
+    machine push_csr_providers(
+        machines: @[MachineProcessSliceSummary],
+        providers: @[ProviderCandidateRow],
+        boundary_id: u32,
+        pi: u64,
+        visited: @mutable [bool],
+        pending: @mutable [u64],
+        pending_count: u64
+    ) -> PushPendingResult
+        requires machines.length <= visited.length
+        requires pi <= providers.length
+        requires pending_count <= pending.length
+        ensures result.count <= pending.length
+        terminates by providers.length - pi
+    {
+        transition pi < providers.length {
+            false -> PushPendingResult { overflow: false, count: pending_count },
+            true -> {
+                let row: ProviderCandidateRow = providers[pi];
+                match row.boundary == boundary_id {
+                    false -> push_csr_providers(machines, providers, boundary_id, pi + 1u64, visited, pending, pending_count),
+                    true -> {
+                        let next: PushPendingResult = push_csr_unvisited(machines, row.candidate, visited, pending, pending_count);
+                        match next.overflow {
+                            true -> next,
+                            false -> push_csr_providers(machines, providers, boundary_id, pi + 1u64, visited, pending, next.count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_csr_boundaries(
+        machines: @[MachineProcessSliceSummary],
+        pool: @[u32],
+        start: u64,
+        len: u64,
+        idx: u64,
+        providers: @[ProviderCandidateRow],
+        visited: @mutable [bool],
+        pending: @mutable [u64],
+        pending_count: u64
+    ) -> PushPendingResult
+        requires machines.length <= visited.length
+        requires start <= pool.length && len <= pool.length - start
+        requires idx <= len
+        requires pending_count <= pending.length
+        ensures result.count <= pending.length
+        terminates by len - idx
+    {
+        transition idx < len && providers.length > 0u64 {
+            false -> PushPendingResult { overflow: false, count: pending_count },
+            true -> {
+                let next: PushPendingResult = push_csr_providers(machines, providers, pool[start + idx], 0u64, visited, pending, pending_count);
+                match next.overflow {
+                    true -> next,
+                    false -> push_csr_boundaries(machines, pool, start, len, idx + 1u64, providers, visited, pending, next.count)
+                }
+            }
+        }
+    }
+
+    machine dfs_csr(
+        machines: @[MachineProcessSliceSummary],
+        direct_callees_pool: @[u32],
+        boundary_calls_pool: @[u32],
+        cleanup_callees_pool: @[u32],
+        providers: @[ProviderCandidateRow],
+        visited: @mutable [bool],
+        pending: @mutable [u64],
+        pending_count: u64,
+        remaining_steps: u64
+    ) -> ProcessExitReachResult
+        requires machines.length <= visited.length
+        requires pending_count <= pending.length
+        terminates by remaining_steps
+    {
+        transition pending_count == 0u64 {
+            true -> ProcessExitReachResult { ok: true, can_end: false },
+            false ->
+                match remaining_steps == 0u64 {
+                    true -> ProcessExitReachResult { ok: false, can_end: true },
+                    false -> {
+                        let top: u64 = pending_count - 1u64;
+                        let cur: u64 = pending[top];
+                        match cur < machines.length {
+                            false -> ProcessExitReachResult { ok: false, can_end: true },
+                            true -> {
+                                let m: MachineProcessSliceSummary = machines[cur];
+                                match m.has_external_completion {
+                                    true -> ProcessExitReachResult { ok: true, can_end: true },
+                                    false ->
+                                        match m.has_call_machine {
+                                            true -> ProcessExitReachResult { ok: true, can_end: psi_can_end_the_process_slice(machines) },
+                                            false ->
+                                                match m.direct_callees_start <= direct_callees_pool.length && m.direct_callees_len <= direct_callees_pool.length - m.direct_callees_start
+                                                        && m.boundary_calls_start <= boundary_calls_pool.length && m.boundary_calls_len <= boundary_calls_pool.length - m.boundary_calls_start
+                                                        && m.cleanup_callees_start <= cleanup_callees_pool.length && m.cleanup_callees_len <= cleanup_callees_pool.length - m.cleanup_callees_start {
+                                                    false -> ProcessExitReachResult { ok: false, can_end: true },
+                                                    true -> {
+                                                        let after_direct: PushPendingResult = push_csr_callees(
+                                                            machines,
+                                                            direct_callees_pool,
+                                                            m.direct_callees_start,
+                                                            m.direct_callees_len,
+                                                            0u64,
+                                                            visited,
+                                                            pending,
+                                                            top
+                                                        );
+                                                        match after_direct.overflow {
+                                                            true -> ProcessExitReachResult { ok: false, can_end: true },
+                                                            false -> {
+                                                                let after_boundary: PushPendingResult = push_csr_boundaries(
+                                                                    machines,
+                                                                    boundary_calls_pool,
+                                                                    m.boundary_calls_start,
+                                                                    m.boundary_calls_len,
+                                                                    0u64,
+                                                                    providers,
+                                                                    visited,
+                                                                    pending,
+                                                                    after_direct.count
+                                                                );
+                                                                match after_boundary.overflow {
+                                                                    true -> ProcessExitReachResult { ok: false, can_end: true },
+                                                                    false -> {
+                                                                        let after_cleanup: PushPendingResult = push_csr_callees(
+                                                                            machines,
+                                                                            cleanup_callees_pool,
+                                                                            m.cleanup_callees_start,
+                                                                            m.cleanup_callees_len,
+                                                                            0u64,
+                                                                            visited,
+                                                                            pending,
+                                                                            after_boundary.count
+                                                                        );
+                                                                        match after_cleanup.overflow {
+                                                                            true -> ProcessExitReachResult { ok: false, can_end: true },
+                                                                            false ->
+                                                                                dfs_csr(
+                                                                                    machines,
+                                                                                    direct_callees_pool,
+                                                                                    boundary_calls_pool,
+                                                                                    cleanup_callees_pool,
+                                                                                    providers,
+                                                                                    visited,
+                                                                                    pending,
+                                                                                    after_cleanup.count,
+                                                                                    remaining_steps - 1u64
+                                                                                )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
     }
 }
 
@@ -578,4 +958,155 @@ public machine psi_excludes_zero_exit_status(
     requires provider_count <= providers.length
 {
     check_exit_sites_loop(sites, machines, machine_count, providers, provider_count, has_entry_machine, entry_machine_id, any_call_machine_op, 0u64, false)
+}
+
+/// Unbounded flat-CSR version of `psi_excludes_zero_exit_status`: lifts the
+/// 4-callee / 4-cleanup inline array caps on every machine in `machines`.
+/// Fails closed (`false`) if any machine's CSR span is out of bounds.
+public machine psi_excludes_zero_exit_status_csr(
+    sites: @[ExternalCompletionSiteSummary],
+    machines: @[MachineProcessSliceSummary],
+    direct_callees_pool: @[u32],
+    cleanup_callees_pool: @[u32],
+    providers: @[ProviderCandidateRow],
+    has_entry_machine: bool,
+    entry_machine_id: u32,
+    any_call_machine_op: bool
+) -> bool {
+    check_sites_csr(
+        sites,
+        machines,
+        direct_callees_pool,
+        cleanup_callees_pool,
+        providers,
+        has_entry_machine,
+        entry_machine_id,
+        any_call_machine_op,
+        0u64,
+        false
+    )
+
+    machine span_contains(
+        pool: @[u32],
+        start: u64,
+        len: u64,
+        target: u32,
+        idx: u64
+    ) -> bool
+        requires start <= pool.length && len <= pool.length - start
+        requires idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> false,
+            true ->
+                match pool[start + idx] == target {
+                    true -> true,
+                    false -> span_contains(pool, start, len, target, idx + 1u64)
+                }
+        }
+    }
+
+    machine machine_invoked_csr(
+        machines: @[MachineProcessSliceSummary],
+        direct_pool: @[u32],
+        cleanup_pool: @[u32],
+        target_id: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= machines.length
+        terminates by machines.length - idx
+    {
+        transition idx < machines.length {
+            false -> false,
+            true -> {
+                let caller: MachineProcessSliceSummary = machines[idx];
+                match caller.direct_callees_start <= direct_pool.length && caller.direct_callees_len <= direct_pool.length - caller.direct_callees_start
+                        && caller.cleanup_callees_start <= cleanup_pool.length && caller.cleanup_callees_len <= cleanup_pool.length - caller.cleanup_callees_start {
+                    false -> true,
+                    true ->
+                        match span_contains(direct_pool, caller.direct_callees_start, caller.direct_callees_len, target_id, 0u64) || span_contains(
+                                cleanup_pool,
+                                caller.cleanup_callees_start,
+                                caller.cleanup_callees_len,
+                                target_id,
+                                0u64
+                            ) {
+                            true -> true,
+                            false -> machine_invoked_csr(machines, direct_pool, cleanup_pool, target_id, idx + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_sites_csr(
+        sites: @[ExternalCompletionSiteSummary],
+        machines: @[MachineProcessSliceSummary],
+        direct_pool: @[u32],
+        cleanup_pool: @[u32],
+        providers: @[ProviderCandidateRow],
+        has_entry_machine: bool,
+        entry_machine_id: u32,
+        any_call_machine_op: bool,
+        idx: u64,
+        saw_literal: bool
+    ) -> bool
+        requires idx <= sites.length
+        terminates by sites.length - idx
+    {
+        transition idx < sites.length {
+            false -> saw_literal,
+            true -> {
+                let site: ExternalCompletionSiteSummary = sites[idx];
+                match !site.is_process_exit || site.argument_count != 1u64 {
+                    true -> false,
+                    false ->
+                        match site.has_literal_code && literal_excludes_zero_status(site.literal_is_signed_int, site.literal_signed_value) {
+                            true ->
+                                check_sites_csr(
+                                    sites,
+                                    machines,
+                                    direct_pool,
+                                    cleanup_pool,
+                                    providers,
+                                    has_entry_machine,
+                                    entry_machine_id,
+                                    any_call_machine_op,
+                                    idx + 1u64,
+                                    true
+                                ),
+                            false -> {
+                                let sealed_ok: bool = site.has_boundary_site && site.public_requirement_boundary != site.boundary_id && site.forwards_sole_parameter_unchanged
+                                    && site.single_empty_block && has_entry_machine && entry_machine_id != site.machine_id && !any_call_machine_op
+                                    && !machine_invoked_csr(machines, direct_pool, cleanup_pool, site.machine_id, 0u64) && provider_only_bound_to_public_requirement(
+                                    providers,
+                                    providers.length,
+                                    site.machine_id,
+                                    site.public_requirement_boundary,
+                                    0u64,
+                                    false
+                                );
+                                match sealed_ok {
+                                    false -> false,
+                                    true ->
+                                        check_sites_csr(
+                                            sites,
+                                            machines,
+                                            direct_pool,
+                                            cleanup_pool,
+                                            providers,
+                                            has_entry_machine,
+                                            entry_machine_id,
+                                            any_call_machine_op,
+                                            idx + 1u64,
+                                            saw_literal
+                                        )
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
 }
