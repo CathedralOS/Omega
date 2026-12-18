@@ -133,3 +133,89 @@ public machine select_typed_element(
         }
     }
 }
+
+// =========================================================================
+// Unbounded slice-backed typed element view selection (removes MAX_LEAVES = 8)
+// =========================================================================
+
+machine find_unique_typed_leaf_slice_loop(
+    target_leaves: @[TypedLeaf],
+    leaf_count: u64,
+    leaf_index: u64,
+    path_tag: u64,
+    scalar_type_tag: u64,
+    matched_index: u64,
+    hit_count: u64
+) -> u64
+    requires leaf_count <= target_leaves.length
+    requires leaf_index <= leaf_count
+    requires matched_index <= leaf_count
+    requires hit_count <= leaf_index
+    ensures result <= leaf_count
+    terminates by leaf_count - leaf_index
+{
+    transition (leaf_index == leaf_count) {
+        true -> {
+            transition (hit_count == 1u64) {
+                true -> matched_index,
+                false -> leaf_count
+            }
+        },
+        false -> {
+            let leaf: TypedLeaf = target_leaves[leaf_index];
+            transition (leaf.scalar_type_tag == scalar_type_tag && leaf.path_tag == path_tag) {
+                true -> {
+                    transition (hit_count >= 1u64) {
+                        true -> leaf_count,
+                        false ->
+                            find_unique_typed_leaf_slice_loop(
+                                target_leaves,
+                                leaf_count,
+                                leaf_index + 1u64,
+                                path_tag,
+                                scalar_type_tag,
+                                leaf_index,
+                                hit_count + 1u64
+                            )
+                    }
+                },
+                false -> find_unique_typed_leaf_slice_loop(target_leaves, leaf_count, leaf_index + 1u64, path_tag, scalar_type_tag, matched_index, hit_count)
+            }
+        }
+    }
+}
+
+public machine select_typed_element_slices(
+    source_leaves: @[TypedLeaf],
+    target_leaves: @[TypedLeaf],
+    leaf_count: u64,
+    window_start: u64,
+    window_end: u64,
+    element_index: u64,
+    path_tag: u64,
+    scalar_type_tag: u64
+) -> TypedSelectionResult {
+    transition (leaf_count > source_leaves.length || leaf_count > target_leaves.length || window_end < window_start) {
+        true -> fail_typed_selection(),
+        false -> {
+            let view_length: u64 = window_end - window_start;
+            transition (element_index >= view_length || window_start > U64_MAX_VAL - element_index) {
+                true -> fail_typed_selection(),
+                false -> {
+                    let position: u64 = window_start + element_index;
+                    let matched_index: u64 = find_unique_typed_leaf_slice_loop(target_leaves, leaf_count, 0u64, path_tag, scalar_type_tag, leaf_count, 0u64);
+                    transition (matched_index >= leaf_count) {
+                        true -> fail_typed_selection(),
+                        false ->
+                            TypedSelectionResult {
+                                ok: true,
+                                position: position,
+                                source_leaf: source_leaves[matched_index],
+                                target_leaf: target_leaves[matched_index]
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

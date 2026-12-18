@@ -6,6 +6,7 @@ use element_views.omg as ev;
 use immutable_sequence.omg as im;
 use representation_views.omg as rv;
 use typed_views.omg as tv;
+use {wire}/codec_bytes.omg as codec;
 
 public machine access_admits_referent(
     requested: u8,
@@ -82,4 +83,63 @@ public machine checked_typed_value(
     leaf: |tv|::TypedLeaf
 ) -> bool {
     |tv|::checked_typed_value(value_scalar_tag, value_num, belongs_to_type, leaf)
+}
+
+public machine build_immutable_sequence_slice(
+    expected_len: u64,
+    provided_len: u64,
+    elem_size_bytes: u64,
+    budget_bytes: u64,
+    values: @[|im|::StructuralValueSummary],
+    out_elements: @mutable [|im|::StructuralValueSummary]
+) -> |im|::ImmutableSequenceSliceOutcome {
+    |im|::build_immutable_sequence_slice(expected_len, provided_len, elem_size_bytes, budget_bytes, values, out_elements)
+}
+
+public machine select_typed_element_slices(
+    source_leaves: @[|tv|::TypedLeaf],
+    target_leaves: @[|tv|::TypedLeaf],
+    leaf_count: u64,
+    window_start: u64,
+    window_end: u64,
+    element_index: u64,
+    path_tag: u64,
+    scalar_type_tag: u64
+) -> |tv|::TypedSelectionResult {
+    |tv|::select_typed_element_slices(source_leaves, target_leaves, leaf_count, window_start, window_end, element_index, path_tag, scalar_type_tag)
+}
+
+public machine read_provider_element_slice(
+    view: |ev|::ElementViewMeta,
+    rep: |rv|::RepresentationViewHeader,
+    leaves: @[|rv|::RepLeaf],
+    allocation: |rv|::ProviderAllocation,
+    bytes: @[u8],
+    element_index: u64,
+    path_tag: u64,
+    scalar_tag: u64
+) -> |codec|::OptU64 {
+    |rv|::read_provider_element_slice(view, rep, leaves, allocation, bytes, element_index, path_tag, scalar_tag)
+}
+
+public machine write_provider_element_slice(
+    view: |ev|::ElementViewMeta,
+    rep: |rv|::RepresentationViewHeader,
+    leaves: @[|rv|::RepLeaf],
+    allocation: |rv|::ProviderAllocation,
+    bytes: @mutable [u8],
+    element_index: u64,
+    path_tag: u64,
+    scalar_tag: u64,
+    bits: u64
+) -> bool {
+    |rv|::write_provider_element_slice(view, rep, leaves, allocation, bytes, element_index, path_tag, scalar_tag, bits)
+}
+
+public machine find_leaf_at_offset_slice(
+    leaves: @[|rv|::RepLeaf],
+    leaf_count: u64,
+    byte_offset: u64
+) -> u64 {
+    |rv|::find_leaf_at_offset_slice(leaves, leaf_count, byte_offset)
 }

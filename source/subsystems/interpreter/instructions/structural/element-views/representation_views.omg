@@ -484,3 +484,320 @@ public machine whole_rep_view_length(
         }
     }
 }
+
+// =========================================================================
+// Unbounded slice-backed representation views (removes MAX_REP_LEAVES = 8)
+// =========================================================================
+
+public data RepresentationViewHeader [copy] {
+    storage_kind: u8;
+    allocation_id: u64;
+    storage_offset: u64;
+    storage_byte_len: u64;
+    start: u64;
+    length: u64;
+    stride: u64;
+    leaf_count: u64;
+}
+
+public machine of_provider_bytes_header(
+    allocation_id: u64,
+    offset: u64,
+    byte_length: u64,
+    stride: u64,
+    leaf_count: u64
+) -> RepresentationViewHeader {
+    transition (stride == 0u64 || byte_length % stride != 0u64) {
+        true ->
+            RepresentationViewHeader {
+                storage_kind: REP_STORAGE_EMPTY,
+                allocation_id: 0u64,
+                storage_offset: 0u64,
+                storage_byte_len: 0u64,
+                start: 0u64,
+                length: 0u64,
+                stride: 0u64,
+                leaf_count: 0u64
+            },
+        false ->
+            RepresentationViewHeader {
+                storage_kind: REP_STORAGE_PROVIDER,
+                allocation_id: allocation_id,
+                storage_offset: offset,
+                storage_byte_len: byte_length,
+                start: 0u64,
+                length: byte_length / stride,
+                stride: stride,
+                leaf_count: leaf_count
+            }
+    }
+}
+
+public machine provider_byte_window_header(
+    rep: RepresentationViewHeader,
+    window_start: u64,
+    window_end: u64
+) -> ProviderByteWindow {
+    transition (rep.storage_kind != REP_STORAGE_PROVIDER) {
+        true -> ProviderByteWindow {
+                ok: true,
+                has_window: false,
+                allocation_id: 0u64,
+                byte_offset: 0u64,
+                byte_len: 0u64
+            },
+        false -> {
+            transition (window_end < window_start || window_end > rep.length || rep.stride == 0u64) {
+                true -> fail_provider_window(),
+                false -> {
+                    let first: CheckedMulRep = checked_mul_rep_loop(rep.stride, window_start, rep.start);
+                    let end: CheckedMulRep = checked_mul_rep_loop(rep.stride, window_end, rep.start);
+                    transition (!first.ok || !end.ok || end.value < first.value || end.value > rep.storage_byte_len || rep.storage_offset > U64_MAX_REP - first.value
+                            || rep.storage_offset > U64_MAX_REP - end.value) {
+                        true -> fail_provider_window(),
+                        false ->
+                            ProviderByteWindow {
+                                ok: true,
+                                has_window: true,
+                                allocation_id: rep.allocation_id,
+                                byte_offset: rep.storage_offset + first.value,
+                                byte_len: end.value - first.value
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_rep_leaf_slice_loop(
+    leaves: @[RepLeaf],
+    leaf_count: u64,
+    leaf_index: u64,
+    path_tag: u64,
+    expected_scalar_tag: u64
+) -> u64
+    requires leaf_count <= leaves.length
+    requires leaf_index <= leaf_count
+    ensures result <= leaf_count
+    terminates by leaf_count - leaf_index
+{
+    transition (leaf_index == leaf_count) {
+        true -> leaf_count,
+        false -> {
+            let leaf: RepLeaf = leaves[leaf_index];
+            transition (leaf.scalar_type_tag == expected_scalar_tag && leaf.path_tag == path_tag) {
+                true -> leaf_index,
+                false -> find_rep_leaf_slice_loop(leaves, leaf_count, leaf_index + 1u64, path_tag, expected_scalar_tag)
+            }
+        }
+    }
+}
+
+machine leaf_position_slice(
+    rep: RepresentationViewHeader,
+    leaves: @[RepLeaf],
+    window_start: u64,
+    window_end: u64,
+    element_index: u64,
+    path_tag: u64,
+    scalar_tag: u64
+) -> ScalarPositionResult {
+    let leaf_count: u64 = rep.leaf_count;
+    match leaf_count > leaves.length || window_end < window_start || window_end > rep.length || element_index >= window_end - window_start || window_start > U64_MAX_REP - element_index {
+        true -> fail_scalar_pos(),
+        false -> {
+            let slot_index: u64 = find_rep_leaf_slice_loop(leaves, leaf_count, 0u64, path_tag, scalar_tag);
+            match slot_index >= leaf_count {
+                true -> fail_scalar_pos(),
+                false -> {
+                    let leaf: RepLeaf = leaves[slot_index];
+                    let width: u64 = rep_scalar_width(leaf.closed_kind, leaf.closed_bits, leaf.closed_is_address);
+                    let offset: u64 = leaf.offset;
+                    match width == 0u64 || offset > rep.stride || width > rep.stride - offset {
+                        true -> fail_scalar_pos(),
+                        false -> {
+                            let base: CheckedMulRep = checked_mul_rep_loop(rep.stride, window_start + element_index, rep.start);
+                            match !base.ok || base.value > U64_MAX_REP - offset {
+                                true -> fail_scalar_pos(),
+                                false -> ScalarPositionResult {
+                                        ok: true,
+                                        byte_position: base.value + offset,
+                                        width: width,
+                                        leaf_idx: slot_index
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rep_scalar_position_slice(
+    rep: RepresentationViewHeader,
+    leaves: @[RepLeaf],
+    window_start: u64,
+    window_end: u64,
+    element_index: u64,
+    path_tag: u64,
+    expected_scalar_tag: u64,
+    closed_kind: u8,
+    closed_bits: u64,
+    closed_is_address: bool
+) -> ScalarPositionResult {
+    let position: ScalarPositionResult = leaf_position_slice(rep, leaves, window_start, window_end, element_index, path_tag, expected_scalar_tag);
+    match !position.ok || position.leaf_idx >= leaves.length {
+        true -> fail_scalar_pos(),
+        false -> {
+            let leaf: RepLeaf = leaves[position.leaf_idx];
+            match leaf.closed_kind == closed_kind && leaf.closed_bits == closed_bits && leaf.closed_is_address == closed_is_address {
+                true -> position,
+                false -> fail_scalar_pos()
+            }
+        }
+    }
+}
+
+machine provider_scalar_position_slice(
+    view: |ev|::ElementViewMeta,
+    rep: RepresentationViewHeader,
+    leaves: @[RepLeaf],
+    allocation: ProviderAllocation,
+    element_index: u64,
+    path_tag: u64,
+    scalar_tag: u64,
+    writing: bool
+) -> ScalarPositionResult {
+    let allowed: bool = match writing {
+        true -> view.access == |ev|::ACCESS_MUTABLE_BORROW,
+        false -> view.access == |ev|::ACCESS_OWNED || |ev|::access_admits_referent(|ev|::ACCESS_SHARED_BORROW, view.access)
+    };
+    match !allowed || view.backing_kind != |ev|::BACKING_REPRESENTATION || rep.storage_kind != REP_STORAGE_PROVIDER || !allocation.live || allocation.allocation_id != rep.allocation_id {
+        true -> fail_scalar_pos(),
+        false -> {
+            let position: ScalarPositionResult = leaf_position_slice(rep, leaves, view.window_start, view.window_end, element_index, path_tag, scalar_tag);
+            let start_offset: u64 = position.byte_position;
+            match !position.ok || start_offset > rep.storage_byte_len || position.width > rep.storage_byte_len - start_offset || rep.storage_offset > U64_MAX_REP - start_offset {
+                true -> fail_scalar_pos(),
+                false -> ScalarPositionResult {
+                        ok: true,
+                        byte_position: rep.storage_offset + start_offset,
+                        width: position.width,
+                        leaf_idx: position.leaf_idx
+                    }
+            }
+        }
+    }
+}
+
+public machine read_provider_element_slice(
+    view: |ev|::ElementViewMeta,
+    rep: RepresentationViewHeader,
+    leaves: @[RepLeaf],
+    allocation: ProviderAllocation,
+    bytes: @[u8],
+    element_index: u64,
+    path_tag: u64,
+    scalar_tag: u64
+) -> |codec|::OptU64 {
+    let position: ScalarPositionResult = provider_scalar_position_slice(view, rep, leaves, allocation, element_index, path_tag, scalar_tag, false);
+    let byte_offset: u64 = position.byte_position;
+    let invalid: |codec|::OptU64 = |codec|::OptU64 { some: false, value: 0u64 };
+    match !position.ok {
+        true -> invalid,
+        false ->
+            match position.width {
+                1u64 ->
+                    match byte_offset < bytes.length {
+                        true -> |codec|::OptU64 { some: true, value: bytes[byte_offset] as u64 },
+                        false -> invalid
+                    },
+                2u64 -> {
+                    let word: |codec|::OptU16 = |codec|::u16_at(bytes, byte_offset);
+                    |codec|::OptU64 { some: word.some, value: word.value as u64 }
+                },
+                4u64 -> {
+                    let word: |codec|::OptU32 = |codec|::u32_at(bytes, byte_offset);
+                    |codec|::OptU64 { some: word.some, value: word.value as u64 }
+                },
+                8u64 -> |codec|::u64_at(bytes, byte_offset),
+                _ -> invalid
+            }
+    }
+}
+
+public machine write_provider_element_slice(
+    view: |ev|::ElementViewMeta,
+    rep: RepresentationViewHeader,
+    leaves: @[RepLeaf],
+    allocation: ProviderAllocation,
+    bytes: @mutable [u8],
+    element_index: u64,
+    path_tag: u64,
+    scalar_tag: u64,
+    bits: u64
+) -> bool {
+    let position: ScalarPositionResult = provider_scalar_position_slice(view, rep, leaves, allocation, element_index, path_tag, scalar_tag, true);
+    let byte_offset: u64 = position.byte_position;
+    match !position.ok {
+        true -> false,
+        false ->
+            match position.width {
+                1u64 ->
+                    match bits <= 255u64 {
+                        true -> |codec|::write_byte(bytes, byte_offset, bits as u8).ok,
+                        false -> false
+                    },
+                2u64 ->
+                    match bits <= 65535u64 {
+                        true -> |codec|::write_u16(bytes, byte_offset, bits as u16).ok,
+                        false -> false
+                    },
+                4u64 ->
+                    match bits <= 4294967295u64 {
+                        true -> |codec|::write_u32(bytes, byte_offset, bits as u32).ok,
+                        false -> false
+                    },
+                8u64 -> |codec|::write_u64(bytes, byte_offset, bits).ok,
+                _ -> false
+            }
+    }
+}
+
+machine find_leaf_at_offset_slice_loop(
+    leaves: @[RepLeaf],
+    leaf_count: u64,
+    leaf_index: u64,
+    byte_offset: u64
+) -> u64
+    requires leaf_count <= leaves.length
+    requires leaf_index <= leaf_count
+    ensures result <= leaf_count
+    terminates by leaf_count - leaf_index
+{
+    transition (leaf_index == leaf_count) {
+        true -> leaf_count,
+        false -> {
+            let leaf: RepLeaf = leaves[leaf_index];
+            let width: u64 = rep_scalar_width(leaf.closed_kind, leaf.closed_bits, leaf.closed_is_address);
+            let start_offset: u64 = leaf.offset;
+            transition (width > 0u64 && byte_offset >= start_offset && byte_offset - start_offset < width) {
+                true -> leaf_index,
+                false -> find_leaf_at_offset_slice_loop(leaves, leaf_count, leaf_index + 1u64, byte_offset)
+            }
+        }
+    }
+}
+
+public machine find_leaf_at_offset_slice(
+    leaves: @[RepLeaf],
+    leaf_count: u64,
+    byte_offset: u64
+) -> u64 {
+    transition (leaf_count > leaves.length) {
+        true -> leaf_count,
+        false -> find_leaf_at_offset_slice_loop(leaves, leaf_count, 0u64, byte_offset)
+    }
+}

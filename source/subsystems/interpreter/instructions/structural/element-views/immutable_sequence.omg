@@ -156,3 +156,81 @@ public machine sequence_element_at(
         false -> seq.elements[pos]
     }
 }
+
+// =========================================================================
+// Unbounded slice-backed immutable sequence (removes MAX_SEQ_LEN = 8)
+// =========================================================================
+
+public data ImmutableSequenceSliceOutcome [copy] {
+    ok: bool;
+    len: u64;
+    reserved_bytes: u64;
+}
+
+machine validate_and_copy_elements_slice_loop(
+    values: @[StructuralValueSummary],
+    out_elements: @mutable [StructuralValueSummary],
+    element_count: u64,
+    element_index: u64
+) -> bool
+    requires element_count <= values.length
+    requires element_count <= out_elements.length
+    requires element_index <= element_count
+    terminates by element_count - element_index
+{
+    transition (element_index == element_count) {
+        true -> true,
+        false -> {
+            let value: StructuralValueSummary = values[element_index];
+            transition (value.path_len != 0u64 || value.qual_count != 0u64 || value.projected_qual_count != 0u64) {
+                true -> false,
+                false -> {
+                    out_elements[element_index] = value;
+                    validate_and_copy_elements_slice_loop(values, out_elements, element_count, element_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine build_immutable_sequence_slice(
+    expected_len: u64,
+    provided_len: u64,
+    elem_size_bytes: u64,
+    budget_bytes: u64,
+    values: @[StructuralValueSummary],
+    out_elements: @mutable [StructuralValueSummary]
+) -> ImmutableSequenceSliceOutcome {
+    transition (provided_len != expected_len || expected_len > values.length || expected_len > out_elements.length) {
+        true -> ImmutableSequenceSliceOutcome { ok: false, len: 0u64, reserved_bytes: 0u64 },
+        false -> {
+            let mul_result: CheckedMulSeq = checked_mul_seq_loop(elem_size_bytes, expected_len, 0u64);
+            transition (!mul_result.ok || mul_result.value > budget_bytes) {
+                true -> ImmutableSequenceSliceOutcome { ok: false, len: 0u64, reserved_bytes: 0u64 },
+                false -> {
+                    let valid: bool = validate_and_copy_elements_slice_loop(values, out_elements, expected_len, 0u64);
+                    transition (!valid) {
+                        true -> ImmutableSequenceSliceOutcome { ok: false, len: 0u64, reserved_bytes: 0u64 },
+                        false -> ImmutableSequenceSliceOutcome {
+                                ok: true,
+                                len: expected_len,
+                                reserved_bytes: mul_result.value
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine sequence_element_at_slice(
+    sequence_ok: bool,
+    sequence_len: u64,
+    elements: @[StructuralValueSummary],
+    position: u64
+) -> StructuralValueSummary {
+    transition (!sequence_ok || sequence_len > elements.length || position >= sequence_len) {
+        true -> empty_structural_summary(),
+        false -> elements[position]
+    }
+}
