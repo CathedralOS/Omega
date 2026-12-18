@@ -136,6 +136,60 @@ machine bytes_cmp_at(
     }
 }
 
+// A closed Product graph is ordered by requester and then by alias.
+// The alias in a source file and the graph alias live in different pools.
+// A miss returns edges.length. The caller never consults another issuer.
+public machine product_edge(
+    edges: @[PackageDependencyEdge],
+    pool: @[u8],
+    requester: @PackageKeyDigest,
+    alias: @[u8]
+) -> u64 {
+    transition alias.length == 0 {
+        true -> edges.length,
+        false -> find(edges, pool, requester, alias, 0, edges.length)
+    }
+
+    machine find(
+        rows: @[PackageDependencyEdge],
+        bytes: @[u8],
+        key: @PackageKeyDigest,
+        name: @[u8],
+        start: u64,
+        end: u64
+    ) -> u64
+        requires start <= end && end <= rows.length
+        terminates by end - start
+    {
+        let mid: u64 = start + (end - start) / 2u64;
+        transition {
+            mid < start || mid >= end || mid >= rows.length -> rows.length,
+            _ -> {
+                let edge: PackageDependencyEdge = rows[mid];
+                let offset: u64 = edge.alias_offset;
+                let size: u64 = edge.alias_len;
+                let limit: u64 = offset +| size;
+                transition {
+                    edge.purpose != PURPOSE_PRODUCT || offset >= limit || limit > bytes.length || limit - offset != size -> rows.length,
+                    _ -> {
+                        let owner: i8 = digest_cmp(@edge.requester, key);
+                        let order: i8 = match owner == 0i8 {
+                            true -> bytes_cmp_at(@bytes[offset..limit], name, 0),
+                            false -> owner
+                        };
+                        transition {
+                            order < 0i8 && mid + 1u64 <= end && end - (mid + 1u64) < end - start -> find(rows, bytes, key, name, mid + 1u64, end),
+                            order > 0i8 && mid >= start && mid - start < end - start -> find(rows, bytes, key, name, start, mid),
+                            order == 0i8 -> mid,
+                            _ -> rows.length
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine is_ascii_lower(
     b: u8
 ) -> bool {

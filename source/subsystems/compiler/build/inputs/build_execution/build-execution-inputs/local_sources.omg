@@ -2,6 +2,7 @@
 // File zero is the entry. The capture queue appends a file only on the
 // first use of its path, but every alias keeps its own parser ordinal.
 use build_imports.omg as authored;
+use {build_inputs}/dependency_graph.omg as graph;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {build_inputs_import_resolution}/file_imports.omg as routes;
 use prelude_sources.omg as prelude;
@@ -36,7 +37,7 @@ public machine request(
     ordinal: u64,
     imports: @mutable |authored|::EntryImports
 ) -> bool {
-    |authored|::request_in_scope(source, source_id, generation, root, members, ordinal, imports, |routes|::SCOPE_PRODUCT)
+    |authored|::request_in_scope(source, source_id, generation, root, members, ordinal, imports, |authored|::Scope::Standalone)
 }
 
 data Owner [copy] {
@@ -55,7 +56,30 @@ public machine assemble_package(
     used: u64,
     output: @mutable |prelude|::PreparedSources
 ) -> bool {
-    collect(Owner::Package { key: key }, requests, files, count, bytes, used, output)
+    mutable empty: [|graph|::PackageKeyDigest; 1];
+    assemble_product(key, @empty[..0], requests, files, count, bytes, used, output)
+}
+
+// The reader supplies the closed package set independently of captured
+// pages. Resolve every one-based queue owner against that same set.
+public machine assemble_product(
+    root: |provenance|::PackageKeyIdentity,
+    packages: @[|graph|::PackageKeyDigest],
+    requests: @|authored|::EntryImports,
+    files: @mutable [|custody|::SourceFile],
+    count: u64,
+    bytes: @mutable [u8],
+    used: u64,
+    output: @mutable |prelude|::PreparedSources
+) -> bool {
+    let key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: root.digest };
+    transition packages.length != 0 && |graph|::binary_search_package(packages, @key) == packages.length {
+        true -> {
+            clear(output);
+            false
+        },
+        false -> collect(Owner::Package { key: root }, packages, requests, files, count, bytes, used, output)
+    }
 }
 
 public machine assemble(
@@ -66,7 +90,8 @@ public machine assemble(
     used: u64,
     output: @mutable |prelude|::PreparedSources
 ) -> bool {
-    collect(Owner::Standalone, requests, files, count, bytes, used, output)
+    mutable empty: [|graph|::PackageKeyDigest; 1];
+    collect(Owner::Standalone, @empty[..0], requests, files, count, bytes, used, output)
 }
 
 // A bound Application has already captured one Product member. Only the
@@ -88,7 +113,8 @@ public machine assemble_member(
                 true -> Owner::Package { key: files[0].package_identity },
                 false -> Owner::Standalone
             };
-            collect(owner, requests, files, 1, bytes, used, output)
+            mutable empty: [|graph|::PackageKeyDigest; 1];
+            collect(owner, @empty[..0], requests, files, 1, bytes, used, output)
         }
     }
 
@@ -112,6 +138,7 @@ public machine assemble_member(
 // replace the entry or a user page, even through aliases and cycles.
 machine collect(
     owner: Owner,
+    packages: @[|graph|::PackageKeyDigest],
     requests: @|authored|::EntryImports,
     files: @mutable [|custody|::SourceFile],
     count: u64,
@@ -127,7 +154,7 @@ machine collect(
     transition {
         count == 0 || count > files.length || count > |sources|::SRC_MAX_FILES || used > bytes.length -> false,
         requests.local_count != count - 1 || requests.local_count > requests.local_paths.length || requests.used > requests.paths.length -> false,
-        !admitted(owner, requests, @files[..count], @bytes[..used], 0) -> false,
+        !admitted(owner, packages, requests, @files[..count], @bytes[..used], 0) -> false,
         !|authored|::closure(requests, @mutable chosen, true) -> false,
         chosen.additional > files.length - count || chosen.additional > |sources|::SRC_MAX_FILES - count -> false,
         chosen.count > chosen.edges.length || chosen.count > output.imports.length -> false,
@@ -231,12 +258,13 @@ public machine prepare(
 ) -> bool {
     clear(output);
     mutable pages: InstalledPages;
+    mutable empty: [|graph|::PackageKeyDigest; 1];
     let count: u64 = requests.count;
     transition {
         requests.used > requests.paths.length || requests.local_count > requests.local_paths.length -> false,
         files.length == 0 || files.length > |sources|::SRC_MAX_FILES || requests.local_count != files.length - 1 -> false,
         count > requests.edges.length || count > output.imports.length -> false,
-        !admitted(Owner::Standalone, requests, files, bytes, 0) -> false,
+        !admitted(Owner::Standalone, @empty[..0], requests, files, bytes, 0) -> false,
         !bind(@requests.edges[..count], @mutable output.imports[..count], requests.local_count, count, requests.entry_length > 0, @pages, 0, 0) -> false,
         _ -> {
             output.file_count = files.length;
@@ -249,21 +277,31 @@ public machine prepare(
 
 machine owned(
     owner: Owner,
+    packages: @[|graph|::PackageKeyDigest],
     file: |custody|::SourceFile,
-    entry_length: u64
+    entry_length: u64,
+    slot: u64
 ) -> bool {
     transition owner {
-        Owner::Standalone -> !file.has_package_identity,
-        Owner::Package { key } ->
-            entry_length != 0 && |provenance|::package_key_is_valid(key) && file.has_package_identity && |provenance|::package_key_eq(
-                file.package_identity,
-                key
-            )
+        Owner::Standalone -> slot == 0 && !file.has_package_identity,
+        Owner::Package { key } -> {
+            transition {
+                entry_length == 0 || !|provenance|::package_key_is_valid(key) || !file.has_package_identity -> false,
+                slot == 0 -> |provenance|::package_key_eq(file.package_identity, key),
+                slot > packages.length || |provenance|::package_key_eq(file.package_identity, key) -> false,
+                _ ->
+                    |provenance|::package_key_is_valid(file.package_identity) && |provenance|::package_key_eq(
+                        file.package_identity,
+                        |provenance|::PackageKeyIdentity { digest: packages[slot - 1].bytes }
+                    )
+            }
+        }
     }
 }
 
 machine admitted(
     owner: Owner,
+    packages: @[|graph|::PackageKeyDigest],
     requests: @|authored|::EntryImports,
     files: @[|custody|::SourceFile],
     bytes: @[u8],
@@ -276,21 +314,26 @@ machine admitted(
         true -> true,
         false -> {
             let file: |custody|::SourceFile = files[index];
+            let slot: u64 = match index > 0 && index <= requests.owners.length {
+                true -> requests.owners[index - 1],
+                false -> 0
+            };
             transition {
-                file.source_id.index != index || file.origin != |custody|::SOURCE_ORIGIN_USER || !owned(owner, file, requests.entry_length) -> false,
+                index > requests.owners.length || file.source_id.index != index || file.origin != |custody|::SOURCE_ORIGIN_USER || !owned(owner, packages, file, requests.entry_length, slot) ->
+                    false,
                 file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || file.resolution_stratum != |custody|::STRATUM_BASE -> false,
                 file.source.start > bytes.length || file.source.len > bytes.length - file.source.start -> false,
                 file.path.len == 0 || file.path.start > bytes.length || file.path.len > bytes.length - file.path.start -> false,
                 requests.entry_length > requests.used || requests.used > requests.paths.length -> false,
                 index == 0 && requests.entry_length > 0 && !|custody|::text_span_eq(file.path, bytes, |custody|::TextSpan { start: 0, len: requests.entry_length }, @requests.paths[..requests.used]) ->
                     false,
-                index == 0 -> admitted(owner, requests, files, bytes, index + 1),
+                index == 0 -> admitted(owner, packages, requests, files, bytes, index + 1),
                 // Entry zero already owns this logical name. It cannot
                 // acquire a second declaration scope by importing itself.
-                |custody|::text_span_eq(file.path, bytes, files[0].path, bytes) -> false,
+                slot == 0 && |custody|::text_span_eq(file.path, bytes, files[0].path, bytes) -> false,
                 index > requests.local_paths.length -> false,
                 !|custody|::text_span_eq(file.path, bytes, requests.local_paths[index - 1], @requests.paths[..requests.used]) -> false,
-                _ -> admitted(owner, requests, files, bytes, index + 1)
+                _ -> admitted(owner, packages, requests, files, bytes, index + 1)
             }
         }
     }
