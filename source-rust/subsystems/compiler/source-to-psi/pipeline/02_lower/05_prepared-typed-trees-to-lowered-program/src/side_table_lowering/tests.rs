@@ -2329,6 +2329,25 @@ fn lowers_generic_data_instance_and_tuple() {
         ..Default::default()
     }));
 
+    let member_ty = make_named_type(&mut syntax, "Boxed");
+    let members = push_data_members(
+        &mut syntax,
+        vec![DataMember::Field(DataField {
+            name: make_ident("field", 41),
+            type_reference: member_ty,
+            ..Default::default()
+        })],
+    );
+    let Item::Data(template) = syntax.items.item(box_item).clone() else {
+        unreachable!()
+    };
+    let holder = syntax.push_root_item(Item::Data(DataDefinition {
+        name: make_ident("Holder", 40),
+        type_parameters: Default::default(),
+        members,
+        ..template
+    }));
+
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
     let box_sym = SymbolId::new(2).unwrap();
     let t_sym = SymbolId::new(3).unwrap();
@@ -2373,6 +2392,27 @@ fn lowers_generic_data_instance_and_tuple() {
     let boxed_t = typed
         .type_pool
         .intern_generic_instance(box_sym.raw(), &[t_type.raw()]);
+    // Boxed<Holder> -> Holder.field -> Boxed<u64> is finite even though
+    // the inner application does not appear in the outer arguments.
+    let holder_sym = SymbolId::new(5).unwrap();
+    resolved.bind_item_symbol(&dense_index, holder, holder_sym);
+    let holder_ty = typed.type_pool.intern_data(holder_sym.raw());
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(member_ty).unwrap(),
+        boxed_u64,
+    );
+    let indirect = typed
+        .type_pool
+        .intern_generic_instance(box_sym.raw(), &[holder_ty.raw()]);
+    let machine = super::MachineId::new(1).unwrap();
+    let mut path =
+        super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+    path.bind_symbol_item(box_sym.raw(), box_item);
+    path.bind_symbol_item(holder_sym.raw(), holder);
+    let wrapped = path.lower_type(machine, indirect, &[]).unwrap().unwrap();
+    let field = path.lower_type(machine, boxed_u64, &[]).unwrap().unwrap();
+    assert_ne!(wrapped, field);
+
     // Materialize the outer instance first. A warmed inner type cache
     // used to hide the declaration-only recursion check.
     let nested = typed
@@ -2381,7 +2421,6 @@ fn lowers_generic_data_instance_and_tuple() {
     let mut cold =
         super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
     cold.bind_symbol_item(box_sym.raw(), box_item);
-    let machine = super::MachineId::new(1).unwrap();
     let outer = cold.lower_type(machine, nested, &[]).unwrap().unwrap();
     let inner = cold.lower_type(machine, boxed_u64, &[]).unwrap().unwrap();
     assert_ne!(outer, inner);

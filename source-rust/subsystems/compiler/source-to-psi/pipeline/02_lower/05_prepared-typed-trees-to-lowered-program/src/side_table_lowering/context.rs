@@ -229,20 +229,6 @@ enum CanonicalGenericArg {
     },
 }
 
-impl CanonicalGenericArg {
-    // Re-entering an owner is finite when the next instance is already
-    // nested inside an argument of the active one, as in Box<Box<u64>>.
-    fn contains_instance(&self, owner: u32, arguments: &[Self]) -> bool {
-        let Self::GenericInstance { owner_symbol, args } = self else {
-            return false;
-        };
-        (*owner_symbol == owner && args == arguments)
-            || args
-                .iter()
-                .any(|arg| arg.contains_instance(owner, arguments))
-    }
-}
-
 /// Shared lowering context spanning frozen syntax trees, Stage 02–04 side-tables,
 /// and Stage 05 dense declaration/specialization/type index maps.
 pub(crate) struct SideTableContext<'a> {
@@ -5026,14 +5012,12 @@ impl<'a> SideTableContext<'a> {
             }
             return Ok(id);
         }
-        if let Some((_, outer)) = self
+        // A field of T can use the same wrapper with an unrelated argument.
+        // Only a return to the same unfinished layout closes a cycle.
+        if self
             .active_layouts
             .iter()
-            .rev()
-            .find(|(owner, _)| *owner == owner_symbol)
-            && !outer
-                .iter()
-                .any(|arg| arg.contains_instance(owner_symbol, &canonical_args))
+            .any(|(owner, args)| *owner == owner_symbol && *args == canonical_args)
         {
             let reason = if canonical_args.is_empty() {
                 "recursive data declaration cannot be lowered to RecordType"
