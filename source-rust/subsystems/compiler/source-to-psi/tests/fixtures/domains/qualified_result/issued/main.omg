@@ -1,0 +1,22 @@
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Ticket {
+    serial: u64;
+}
+domain Ticket::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>;
+domain Ticket::Issued::Ready;
+machine issue(
+    ticket: Ticket
+) -> Ticket in Issued {
+    ticket as + Ticket::Issued
+}
+machine prepare(
+    ticket: Ticket
+) -> Ticket in Issued::Ready {
+    issue(ticket) as = Ticket::Issued + Ticket::Issued::Ready
+}
+machine main(
+) -> u64 {
+    let ready: Ticket in Issued::Ready = prepare(Ticket { serial: 7 });
+    ready.serial
+}

@@ -2793,7 +2793,7 @@ impl<'a> SideTableContext<'a> {
             return Err(invalid());
         };
         // Issuance and the other constituents of a mixed alias are
-        // materialized together by access::application.
+        // materialized together by access::application_for_definition.
         if (super::access::needs_membership(self, definition) || definition.alias.is_some())
             && !super::access::declared_domains(self, machine, definition)?.is_empty()
         {

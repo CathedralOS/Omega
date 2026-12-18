@@ -8453,6 +8453,73 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
 }
 
 #[test]
+fn qualified_result_local_binding_retains_only_the_selected_imported_member() {
+    use syntax_trees::item::{StateSignature, TraitDefinition};
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let imported = |name: &str| {
+        Identifier::new(
+            name,
+            SourceSpan::new(SourceId(2), source_text::Span::new(0, name.len())),
+        )
+    };
+    let primary = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("main", 1),
+        ..Default::default()
+    }));
+    let dependency = syntax.push_root_item(Item::Machine(Machine {
+        name: imported("helper"),
+        ..Default::default()
+    }));
+    let signature = syntax.items.insert_state_signature(&StateSignature {
+        name: imported("make"),
+        ..Default::default()
+    });
+    let slot = syntax.items.append_state_signature_handle(signature);
+    let service = syntax.push_root_item(Item::Trait(TraitDefinition {
+        is_boundary: true,
+        is_public: true,
+        name: imported("Factory"),
+        lifetime_parameters: Vec::new(),
+        type_parameters: HandleSpan::empty(),
+        conformance_bounds: Vec::new(),
+        parents: HandleSpan::empty(),
+        requires: HandleSpan::empty(),
+        machines: HandleSpan::from_parts(slot, 1),
+        fields: HandleSpan::empty(),
+        requires_facts: HandleSpan::empty(),
+        refines: None,
+        refinement_clauses: Vec::new(),
+    }));
+    let (dense, mut resolved, typed, prepared) = build_side_tables(&syntax, 8);
+    let owner = SymbolId::new(3).unwrap();
+    let member = SymbolId::new(4).unwrap();
+    resolved.bind_item_symbol(&dense, primary, SymbolId::new(1).unwrap());
+    resolved.bind_item_symbol(&dense, dependency, SymbolId::new(2).unwrap());
+    resolved.bind_item_symbol(&dense, service, owner);
+    resolved.boundary_members.push((signature, member));
+    for (root, expected) in [(owner, false), (member, true)] {
+        let mut context =
+            super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+        super::declarations::lower_declarations_and_signatures(
+            &mut context,
+            None,
+            &[root.raw()],
+            &[],
+            &[],
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            context
+                .lowered_requirements
+                .iter()
+                .any(|row| row.requirement == super::BoundaryRequirement { owner, signature }),
+            expected
+        );
+    }
+}
+
+#[test]
 fn boundary_service_fact_collects_authored_domain_memberships() {
     use service_surface::{
         ServiceDomainMembership, ServiceMembershipProjection, ServiceMembershipSubject,

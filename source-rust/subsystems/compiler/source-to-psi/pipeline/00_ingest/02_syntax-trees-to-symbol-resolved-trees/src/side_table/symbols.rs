@@ -300,6 +300,8 @@ pub(crate) struct SymbolRecord {
     /// For carrier-qualified domains (e.g. `Capacity::Available`), the interned
     /// carrier prefix name (`Capacity`); `0` for unqualified domains.
     pub(crate) domain_carrier_name_id: u32,
+    /// A refinement is itself the qualified owner of its children.
+    domain_path_name_id: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -658,6 +660,7 @@ impl SideTableSymbolIndex {
             item_handle,
             child_name_bloom: 0,
             domain_carrier_name_id: 0,
+            domain_path_name_id: name_id,
         });
         self.parent_name_prev.push(0);
         if let Some(parent_id) = parent
@@ -1146,9 +1149,15 @@ impl SideTableSymbolIndex {
         found
     }
 
-    pub(crate) fn set_domain_carrier_name(&mut self, symbol: SymbolId, carrier_name_id: u32) {
+    pub(crate) fn set_domain_carrier_name(
+        &mut self,
+        symbol: SymbolId,
+        carrier_name_id: u32,
+        path_name_id: u32,
+    ) {
         if let Some(record) = self.records.get_mut(symbol.zero_based_index()) {
             record.domain_carrier_name_id = carrier_name_id;
+            record.domain_path_name_id = path_name_id;
         }
     }
 
@@ -1195,10 +1204,10 @@ impl SideTableSymbolIndex {
         scope: SymbolId,
         leaf_name: &str,
         carrier_name_id: u32,
-        raw_carrier_name: &str,
+        raw_carrier_name: Option<&str>,
     ) -> Option<SymbolId> {
         let leaf_name_id = self.names.lookup(leaf_name)?;
-        let raw_carrier_name_id = self.names.lookup(raw_carrier_name);
+        let raw_carrier_name_id = raw_carrier_name.and_then(|name| self.names.lookup(name));
         let mut current_scope = Some(scope);
         let mut depth = 0usize;
         while let Some(scope_symbol) = current_scope {
@@ -1729,22 +1738,18 @@ impl SideTableSymbolIndex {
                 // Carrier-qualified domain names such as `u16::Small` or `f64::Marked` index
                 // `Small`/`Marked` in the module's `NS_DOMAIN` namespace; allow resolving them
                 // through the carrier prefix when looking up a domain.
-                if is_last
-                    && segments.len() == 2
-                    && (final_namespace_mask & NS_DOMAIN) != 0
-                    && let Some(carrier_name_id) = self.record(lookup_parent).map(|row| row.name_id)
-                    && let Some(domain_sym) = self.lexical_domain_for_carrier(
+                if (final_namespace_mask & NS_DOMAIN) != 0
+                    && let Some(owner) = self.record(lookup_parent)
+                    && let Some(domain) = self.lexical_domain_for_carrier(
                         scope,
                         segment,
-                        carrier_name_id,
-                        segments[0],
+                        owner.domain_path_name_id,
+                        (owner.kind != SideTableSymbolKind::Domain)
+                            .then_some(segments[segment_index]),
                     )
                 {
-                    return QualifiedNameLookup::Resolved {
-                        symbol: domain_sym,
-                        call_route: None,
-                        public_only: false,
-                    };
+                    current = domain;
+                    continue;
                 }
                 return QualifiedNameLookup::UnknownMember {
                     parent: lookup_parent,
@@ -1847,9 +1852,12 @@ impl SideTableSymbolIndex {
                     // Carrier-qualified domain names declared in the imported module
                     // (e.g. `|extent|::Extent::Granted`, `|numeric_policy|::i32::Wrapping`)
                     // are indexed directly in the module's `NS_DOMAIN` namespace.
-                    if is_last && segments.len() >= 3 && (final_namespace_mask & NS_DOMAIN) != 0 {
-                        let carrier_name_id = self.record(lookup_parent)?.name_id;
-                        let raw_carrier_name_id = self.names.lookup(segments[segments.len() - 2]);
+                    if segment_index > 0 && (final_namespace_mask & NS_DOMAIN) != 0 {
+                        let owner = self.record(lookup_parent)?;
+                        let carrier_name_id = owner.domain_path_name_id;
+                        let raw_carrier_name_id = (owner.kind != SideTableSymbolKind::Domain)
+                            .then(|| self.names.lookup(segments[segment_index]))
+                            .flatten();
                         let domain_sym = self.find_direct_domain_for_carrier(
                             alias_entry.target_scope,
                             segment_name_id,

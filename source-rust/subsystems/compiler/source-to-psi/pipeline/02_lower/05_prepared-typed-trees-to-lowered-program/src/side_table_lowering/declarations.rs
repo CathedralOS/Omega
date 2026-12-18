@@ -404,6 +404,21 @@ pub(crate) fn lower_declarations_and_signatures(
         let trait_name = trait_def.name.as_str(context.syntax).to_owned();
         let is_imported_trait = has_multiple_sources
             && Some(trait_def.name.source_span().source_id) != primary_source_id;
+        // An explicit provider must prove its complete service, including
+        // methods the consuming application never calls.
+        let selected_service = context
+            .resolved
+            .item_symbol(context.dense_index, *item_handle)
+            .is_some_and(|owner| {
+                provider_conformance_symbols
+                    .iter()
+                    .any(|&(symbol, explicit)| {
+                        explicit
+                            && SymbolId::new(symbol)
+                                .and_then(|provider| context.resolved.conformance_trait(provider))
+                                == Some(owner)
+                    })
+            });
         let sig_handles: Vec<syntax_trees::item::StateSignatureHandle> = context
             .syntax
             .items
@@ -435,9 +450,13 @@ pub(crate) fn lower_declarations_and_signatures(
             };
             let member_symbol = context.resolved.boundary_member(sig_handle);
             if is_imported_trait
+                && !selected_service
                 && !installed_selection
                 && let Some(ref info) = reachable_info
-                && !member_symbol.is_some_and(|member| info.symbols.contains(&member.raw()))
+                && !member_symbol.is_some_and(|member| {
+                    extra_root_symbols.contains(&member.raw())
+                        || info.symbols.contains(&member.raw())
+                })
             {
                 continue;
             }
@@ -3771,14 +3790,13 @@ pub(super) fn register_boundary_trait_method(
         }
         file.logical_filename().ok()
     });
+    let requirement = format!("{trait_name}::{method_name}");
     let base_name = match file_prefix {
-        Some(file_name) if !file_name.is_empty() => {
-            format!("{file_name}::{trait_name}::{method_name}")
-        }
-        _ => format!("{trait_name}::{method_name}"),
+        Some(file_name) if !file_name.is_empty() => format!("{file_name}::{requirement}"),
+        _ => requirement.clone(),
     };
     let qualified = if type_args.is_empty() {
-        base_name
+        base_name.clone()
     } else {
         format!(
             "{base_name}#{}",
@@ -3829,6 +3847,11 @@ pub(super) fn register_boundary_trait_method(
             .collect();
         boundary.result_lifetime_inputs = lifetime_inputs;
         if type_args.is_empty() && request.is_none() && description.is_none() {
+            // The file qualifies the diagnostic path. The service surface and
+            // calling ABI identify the requirement within its declaring trait.
+            if boundary.declaration.callable == base_name {
+                boundary.declaration.callable = requirement;
+            }
             let signature = context.syntax.items.state_signature(sig_handle);
             let parameters = context
                 .syntax

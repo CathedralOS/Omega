@@ -1571,6 +1571,19 @@ fn compile_product_for_extent_target(
         use prepared_typed_trees_to_lowered_program::side_table_lowering::{
             NativeServiceInput, native_calling_policy,
         };
+        // Local Build bindings need checked declarations even without a source
+        // call. Captured bindings carry their producer's checked commitment.
+        for supply in &prepared_product.native_supplies {
+            if matches!(
+                supply.selection.origin,
+                native_binding_declarations::NativeBindingOrigin::Local { .. }
+            ) {
+                let member = supply.selection.resolved.member.raw();
+                if !extra_root_symbols.contains(&member) {
+                    extra_root_symbols.push(member);
+                }
+            }
+        }
         for &handle in typed.ast.root_item_handles() {
             let syntax_trees::item::Item::Trait(definition) = typed.ast.root_item(handle) else {
                 continue;
