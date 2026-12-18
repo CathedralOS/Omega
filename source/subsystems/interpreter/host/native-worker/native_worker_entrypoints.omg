@@ -88,6 +88,20 @@ public machine nw_validate_sponsor_timeout(
     |pr|::validate_sponsor_timeout(timeout_millis)
 }
 
+public machine nw_validate_and_size_call_packet(
+    incarnation_era: u64,
+    installed_home_count: u64,
+    arguments: @[|pr|::CallArgumentSummary]
+) -> |pr|::CallPacketSizingResult {
+    |pr|::validate_and_size_call_packet(incarnation_era, installed_home_count, arguments)
+}
+
+public machine nw_summarize_unreaped_quarantine(
+    entries: @[|pr|::QuarantinedProviderEntry]
+) -> |pr|::QuarantineSummary {
+    |pr|::summarize_unreaped_quarantine(entries)
+}
+
 public machine nw_is_windows_path_separator(
     byte_value: u8
 ) -> bool {

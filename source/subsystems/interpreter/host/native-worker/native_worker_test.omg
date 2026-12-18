@@ -1613,3 +1613,100 @@ public machine test_private_fs_guests_openat_transfers_and_mutations()
     require_true(|pfo|::compare_directory_entry_names(@nb[..], @na[..]) == 1i32);
     require_true(|pfo|::compare_directory_entry_names(@na[..], @na[..]) == 0i32);
 }
+
+machine init_300_call_args_loop(
+    args: @mutable [|pr|::CallArgumentSummary],
+    idx: u64
+)
+    requires args.length == 300u64 && idx <= 300u64
+    terminates by 300u64 - idx
+{
+    transition idx < 300u64 {
+        false -> {},
+        true -> {
+            let rem: u64 = idx % 3u64;
+            args[idx] = match rem == 0u64 {
+                true -> |pr|::CallArgumentSummary {
+                        kind: |pr|::CallArgumentKind::ValuePayload,
+                        payload_byte_length: 4u64,
+                        home_era: 0u64,
+                        home_ordinal: 0u64
+                    },
+                false ->
+                    match rem == 1u64 {
+                        true ->
+                            |pr|::CallArgumentSummary {
+                                kind: |pr|::CallArgumentKind::BorrowedHome,
+                                payload_byte_length: 0u64,
+                                home_era: 7u64,
+                                home_ordinal: 1u64
+                            },
+                        false ->
+                            |pr|::CallArgumentSummary {
+                                kind: |pr|::CallArgumentKind::ByteViewHome,
+                                payload_byte_length: 0u64,
+                                home_era: 7u64,
+                                home_ordinal: 2u64
+                            }
+                    }
+            };
+            init_300_call_args_loop(args, idx + 1u64)
+        }
+    }
+}
+
+machine init_1100_quarantine_entries_loop(
+    entries: @mutable [|pr|::QuarantinedProviderEntry],
+    idx: u64
+)
+    requires entries.length == 1100u64 && idx <= 1100u64
+    terminates by 1100u64 - idx
+{
+    transition idx < 1100u64 {
+        false -> {},
+        true -> {
+            entries[idx] = |pr|::QuarantinedProviderEntry { reaped: (idx % 2u64) == 0u64, retained_home_bytes: 100u64 };
+            init_1100_quarantine_entries_loop(entries, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_provider_call_packet_and_quarantine()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+{
+    // 1. 300 arguments (> old 256 cap): 100*(9+4) + 100*17 + 100*25 + 16 header = 5516 bytes.
+    mutable args: [|pr|::CallArgumentSummary; 300];
+    init_300_call_args_loop(@mutable args[..], 0u64);
+    let sized: |pr|::CallPacketSizingResult = |nwe|::nw_validate_and_size_call_packet(7u64, 2u64, @args[..]);
+    require_true(sized.valid && sized.payload_bytes == 5516u64);
+
+    // Negative twin 1: stale home_era on argument 299 fails closed.
+    args[299u64].home_era = 6u64;
+    let bad_era: |pr|::CallPacketSizingResult = |nwe|::nw_validate_and_size_call_packet(7u64, 2u64, @args[..]);
+    require_true(!bad_era.valid && bad_era.payload_bytes == 0u64);
+
+    // Negative twin 2: oversized payload on argument 299 exceeds MAXIMUM_PACKET_BYTES and fails closed.
+    args[299u64] = |pr|::CallArgumentSummary {
+        kind: |pr|::CallArgumentKind::ValuePayload,
+        payload_byte_length: |pr|::MAXIMUM_PACKET_BYTES,
+        home_era: 0u64,
+        home_ordinal: 0u64
+    };
+    let bad_size: |pr|::CallPacketSizingResult = |nwe|::nw_validate_and_size_call_packet(7u64, 2u64, @args[..]);
+    require_true(!bad_size.valid && bad_size.payload_bytes == 0u64);
+
+    // 2. 1,100 quarantine entries (> old 1,024 cap): 550 unreaped * 100 bytes = 55,000 bytes.
+    mutable entries: [|pr|::QuarantinedProviderEntry; 1100];
+    init_1100_quarantine_entries_loop(@mutable entries[..], 0u64);
+    let summary: |pr|::QuarantineSummary = |nwe|::nw_summarize_unreaped_quarantine(@entries[..]);
+    require_true(summary.incarnations == 550u64 && summary.retained_bytes == 55000u64);
+
+    // Saturation check on retained_bytes.
+    let sat_entries: [|pr|::QuarantinedProviderEntry; 2] = [
+        |pr|::QuarantinedProviderEntry { reaped: false, retained_home_bytes: 18446744073709551610u64 },
+        |pr|::QuarantinedProviderEntry { reaped: false, retained_home_bytes: 20u64 }
+    ];
+    let sat: |pr|::QuarantineSummary = |nwe|::nw_summarize_unreaped_quarantine(@sat_entries[..]);
+    require_true(sat.incarnations == 2u64 && sat.retained_bytes == 18446744073709551615u64);
+}
