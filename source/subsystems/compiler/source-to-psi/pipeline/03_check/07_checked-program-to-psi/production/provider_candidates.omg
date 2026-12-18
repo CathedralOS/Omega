@@ -159,6 +159,7 @@ machine append(
                     transition {
                         boundary == 0 || boundary > input.boundary_machines.length || path.len == 0 || leaf.len == 0 -> false,
                         service.len == 0 || requirement.len == 0 || declaration.len <= prefix.length || method.len == 0 -> false,
+                        !bind_receiver(input, boundary, service) -> false,
                         _ -> {
                             let start: u64 = declaration.start +| prefix.length;
                             let length: u64 = declaration.len - prefix.length;
@@ -177,6 +178,43 @@ machine append(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// Rust joins each selected requirement to its schema through the owning
+// service. Use the receiver application spelling for that service while
+// keeping the qualified declaration path on the boundary.
+machine bind_receiver(
+    input: @mutable |codec|::CanonicalPublishInput,
+    boundary: u64,
+    receiver: |storage|::Name
+) -> bool {
+    let slot: u64 = boundary -| 1;
+    transition {
+        boundary == 0 || boundary > input.boundary_machine_count || slot >= input.boundary_machines.length -> false,
+        _ -> {
+            let row: |codec|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
+            let service: u64 = row.owning_service;
+            transition {
+                row.id != boundary || !row.has_owning_service || service == 0 || service > input.service_count || service > input.services.length -> false,
+                _ -> assign(@mutable input.services[service - 1], service, receiver)
+            }
+        }
+    }
+
+    machine assign(
+        target: @mutable |codec|::PublishedServiceSpec,
+        id: u64,
+        name: |storage|::Name
+    ) -> bool {
+        transition target.id == id {
+            false -> false,
+            true -> {
+                target.name_start = name.start;
+                target.name_len = name.len;
+                true
             }
         }
     }
