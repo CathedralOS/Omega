@@ -206,32 +206,6 @@ public machine linear_symbol_contains(
     }
 }
 
-machine insert_symbol_into_prefix(
-    symbols: @mutable [SymbolKey],
-    target_symbol: SymbolKey,
-    cursor_index: u64
-)
-    reaches none
-    requires cursor_index < symbols.length
-    terminates by cursor_index
-{
-    transition cursor_index > 0u64 {
-        false -> {
-            symbols[0u64] = target_symbol;
-        },
-        true ->
-            match symbol_key_less(target_symbol, symbols[cursor_index - 1u64]) {
-                false -> {
-                    symbols[cursor_index] = target_symbol;
-                },
-                true -> {
-                    symbols[cursor_index] = symbols[cursor_index - 1u64];
-                    insert_symbol_into_prefix(symbols, target_symbol, cursor_index - 1u64)
-                }
-            }
-    }
-}
-
 public machine sort_symbols_in_place(
     symbols: @mutable [SymbolKey],
     symbol_count: u64
@@ -239,28 +213,112 @@ public machine sort_symbols_in_place(
     reaches none
     requires symbol_count <= symbols.length
 {
-    match symbol_count <= 1u64 {
-        true -> {},
-        false -> sort_step(symbols, symbol_count, 1u64)
+    match symbol_count > 1u64 && !is_sorted(symbols, symbol_count, 1u64) {
+        true -> {
+            heapify(symbols, symbol_count / 2u64, symbol_count);
+            extract(symbols, symbol_count);
+        },
+        false -> {}
     }
 
-    machine sort_step(
-        symbols: @mutable [SymbolKey],
-        symbol_count: u64,
-        sorted_prefix_count: u64
+    machine is_sorted(
+        buf: @[SymbolKey],
+        count: u64,
+        idx: u64
+    ) -> bool
+        reaches none
+        requires count <= buf.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx >= count {
+            true -> true,
+            false ->
+                match idx > 0u64 && symbol_key_less(buf[idx], buf[idx - 1u64]) {
+                    true -> false,
+                    false -> is_sorted(buf, count, idx + 1u64)
+                }
+        }
+    }
+
+    machine sift_down(
+        buf: @mutable [SymbolKey],
+        root: u64,
+        heap_len: u64,
+        steps_remaining: u64
     )
         reaches none
-        requires symbol_count <= symbols.length
-        requires sorted_prefix_count <= symbol_count
-        terminates by symbol_count - sorted_prefix_count
+        requires heap_len <= buf.length && root < heap_len
+        terminates by steps_remaining
     {
-        transition sorted_prefix_count < symbol_count {
-            false -> {},
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
             true -> {
-                let candidate: SymbolKey = symbols[sorted_prefix_count];
-                insert_symbol_into_prefix(symbols, candidate, sorted_prefix_count);
-                sort_step(symbols, symbol_count, sorted_prefix_count + 1u64)
-            }
+                let left: u64 = root * 2u64 + 1u64;
+                let right: u64 = left + 1u64;
+                let best_left: u64 = match left < heap_len {
+                    true -> match symbol_key_less(buf[root], buf[left]) {
+                        true -> left,
+                        false -> root
+                    },
+                    false -> root
+                };
+                let best: u64 = match right < heap_len {
+                    true -> match symbol_key_less(buf[best_left], buf[right]) {
+                        true -> right,
+                        false -> best_left
+                    },
+                    false -> best_left
+                };
+                match best != root {
+                    true -> {
+                        let tmp: SymbolKey = buf[root];
+                        buf[root] = buf[best];
+                        buf[best] = tmp;
+                        sift_down(buf, best, heap_len, steps_remaining - 1u64)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine heapify(
+        buf: @mutable [SymbolKey],
+        idx: u64,
+        count: u64
+    )
+        reaches none
+        requires count <= buf.length && idx <= count
+        terminates by idx
+    {
+        transition idx > 0u64 {
+            true -> {
+                let parent: u64 = idx - 1u64;
+                sift_down(buf, parent, count, 64u64);
+                heapify(buf, parent, count)
+            },
+            false -> {}
+        }
+    }
+
+    machine extract(
+        buf: @mutable [SymbolKey],
+        end: u64
+    )
+        reaches none
+        requires end <= buf.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: SymbolKey = buf[0u64];
+                buf[0u64] = buf[last];
+                buf[last] = tmp;
+                sift_down(buf, 0u64, last, 64u64);
+                extract(buf, last)
+            },
+            false -> {}
         }
     }
 }
