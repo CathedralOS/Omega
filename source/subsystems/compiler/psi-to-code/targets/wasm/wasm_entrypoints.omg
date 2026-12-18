@@ -26,6 +26,7 @@ use lowering/peephole.omg as peep;
 use lowering/reductions.omg as red;
 use lowering/rotate.omg as rot;
 use lowering/vectorize_diff.omg as vdiff;
+use lowering/vectorize_narrow.omg as vnarrow;
 use lowering/vectorize_schedule.omg as vsched;
 use simd/simd_emit.omg as semit;
 use simd/simd_v128.omg as sv128;
@@ -567,4 +568,16 @@ public machine wasm_schedule_counted_loop(
     ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
 {
     |vsched|::schedule_counted_loop(target, bound, lane_bytes, root, nodes, node_count, out_steps, out_reused, out_broadcasts)
+}
+
+public machine wasm_wraps_word_to_halfword(
+    functions: @[|vnarrow|::NarrowFunctionEntry],
+    fn_count: u64,
+    ops: @[|vnarrow|::NarrowOpEntry],
+    op_count: u64,
+    callee: u64
+) -> bool
+    requires fn_count <= functions.length && op_count <= ops.length
+{
+    |vnarrow|::wraps_word_to_halfword(functions, fn_count, ops, op_count, callee)
 }
