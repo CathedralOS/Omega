@@ -51,7 +51,7 @@ impl ProductNames<'_> {
 mod bindings;
 mod entries;
 mod judge_product_roster;
-mod member_identities;
+pub(crate) mod member_identities;
 mod package_selections;
 pub(crate) mod policy;
 mod product_members;
@@ -1066,6 +1066,34 @@ fn compile_product(
         });
     }
 
+    let opaque_representations = prepared_product
+        .policy
+        .representations
+        .iter()
+        .map(|selection| {
+            let application = member_identities::opaque_representation_application(
+                &typed,
+                &source.parsed.files,
+                selection,
+            )
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid)
+                        .with_source_span(selection.source_span),
+                ]
+            })?;
+            Ok(
+                prepared_typed_trees_to_lowered_program::SideTableOpaqueRepresentationInput {
+                    opaque_symbol_id: selection.opaque_symbol.raw(),
+                    carrier_symbol_id: selection.carrier_symbol.raw(),
+                    carrier_type_reference: selection.carrier_type_reference,
+                    application,
+                },
+            )
+        })
+        .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
+
     let targets = judge_product_roster::lowering_targets(&source.product)?;
     let target = prepared_typed_trees_to_lowered_program::SideTableTarget {
         address_type: targets.address_model.map_or_else(
@@ -1073,6 +1101,7 @@ fn compile_product(
             |model| model.carrier.as_checking(),
         ),
         cpu_feature_policies: &targets.cpu_feature_policies,
+        opaque_representations: &opaque_representations,
     };
     let mut entry_specialization = entry_specialization;
     if review_declarations.is_some()

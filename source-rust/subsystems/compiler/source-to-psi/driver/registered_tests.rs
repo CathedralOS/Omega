@@ -825,6 +825,42 @@ pub fn compile_adapted_cohort(
         .targets
         .iter()
         .find(|profile| profile.name == adapted.target_name);
+    let opaque_representations = prepared_product
+        .as_ref()
+        .map(|prepared| {
+            prepared
+                .policy
+                .representations
+                .iter()
+                .map(|selection| {
+                    let application =
+                        crate::compile_product::member_identities::opaque_representation_application(
+                            &typed,
+                            &source.parsed.files,
+                            selection,
+                        )
+                        .map_err(|reason| {
+                            vec![
+                                Diagnostic::error(reason)
+                                    .with_refusal_kind(
+                                        DriverRefusalKind::BuildRequestOperandInvalid,
+                                    )
+                                    .with_source_span(selection.source_span),
+                            ]
+                        })?;
+                    Ok(
+                        prepared_typed_trees_to_lowered_program::SideTableOpaqueRepresentationInput {
+                            opaque_symbol_id: selection.opaque_symbol.raw(),
+                            carrier_symbol_id: selection.carrier_symbol.raw(),
+                            carrier_type_reference: selection.carrier_type_reference,
+                            application,
+                        },
+                    )
+                })
+                .collect::<Result<Vec<_>, Vec<Diagnostic>>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
     let target = prepared_typed_trees_to_lowered_program::SideTableTarget {
         address_type: profile
             .and_then(|profile| profile.address_model.as_ref())
@@ -833,6 +869,7 @@ pub fn compile_adapted_cohort(
                 |model| model.carrier.as_checking(),
             ),
         cpu_feature_policies: &[profile.and_then(|profile| profile.cpu_feature_policies)],
+        opaque_representations: &opaque_representations,
     };
 
     use prepared_typed_trees_to_lowered_program::side_table_lowering::DeclaredBoundaryMethod;

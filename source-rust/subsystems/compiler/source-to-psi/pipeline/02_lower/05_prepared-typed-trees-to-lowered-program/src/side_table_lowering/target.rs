@@ -7,11 +7,21 @@ use language_core::cpu_features::{
 use language_core::sealed_intrinsics::PackedIntegerPrimitive;
 use semantic_vocabulary::IntegerType;
 
+#[derive(Debug, Clone)]
+pub struct SideTableOpaqueRepresentationInput {
+    pub opaque_symbol_id: u32,
+    pub carrier_symbol_id: u32,
+    pub carrier_type_reference: Option<syntax_trees::types::TypeReferenceHandle>,
+    pub application: application_identity::opaque_representations::SelectedOpaqueApplication,
+}
+
 #[derive(Clone, Copy)]
 pub struct SideTableTarget<'a> {
     pub address_type: IntegerType,
     /// Each row describes a selected target. An absent row keeps portable obligations.
     pub cpu_feature_policies: &'a [Option<TargetCpuFeaturePolicies>],
+    /// Build-selected opaque representations lowered alongside their opaque declarations.
+    pub opaque_representations: &'a [SideTableOpaqueRepresentationInput],
 }
 
 impl Default for SideTableTarget<'_> {
@@ -19,6 +29,7 @@ impl Default for SideTableTarget<'_> {
         Self {
             address_type: IntegerType::supported_address_representation(),
             cpu_feature_policies: &[],
+            opaque_representations: &[],
         }
     }
 }

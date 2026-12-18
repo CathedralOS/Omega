@@ -332,6 +332,11 @@ pub(crate) struct SideTableContext<'a> {
     /// Lowered `RecordType` table ready for `elaboration::lower_generic`.
     pub records: IdTable<StructuralTypeId, RecordType>,
     pub package_schemas: Vec<terminal_psi::TerminalPackageSchema>,
+    pub(super) opaque_representations: Vec<(
+        StructuralTypeId,
+        StructuralTypeId,
+        application_identity::opaque_representations::SelectedOpaqueApplication,
+    )>,
     pub field_openings: crate::read::field_openings::FieldOpenings,
     /// Ordered list of machines/states/specializations to lower.
     pub machine_plans: Vec<LoweredMachinePlan>,
@@ -438,6 +443,7 @@ impl<'a> SideTableContext<'a> {
             next_case_id: 1,
             record_metadata: IdTable::default(),
             package_schemas: Vec::new(),
+            opaque_representations: Vec::new(),
             field_openings: Default::default(),
             records: IdTable::default(),
             machine_plans: Vec::new(),
@@ -5290,7 +5296,22 @@ impl<'a> SideTableContext<'a> {
             self.active_type_parameters = Some(definition.type_parameters);
         }
         let mut erased = Vec::new();
-        let shape_result = self.lower_data_shape(machine_id, definition, type_args, &mut erased);
+        let mut selected_opaque_carrier: Option<(
+            StructuralTypeId,
+            application_identity::opaque_representations::SelectedOpaqueApplication,
+        )> = None;
+        let shape_result =
+            if definition.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
+                self.lower_opaque_data_shape(
+                    machine_id,
+                    owner_symbol,
+                    type_args,
+                    &mut erased,
+                    &mut selected_opaque_carrier,
+                )
+            } else {
+                self.lower_data_shape(machine_id, definition, type_args, &mut erased)
+            };
         self.active_type_parameters = prev_active_tparams;
         let witnesses: Vec<_> = self
             .active_some_witnesses
@@ -5328,6 +5349,10 @@ impl<'a> SideTableContext<'a> {
             has_erased_lifetimes: self.data_has_erased_lifetimes(definition),
             erased,
         });
+        if let Some((carrier_id, application)) = selected_opaque_carrier {
+            self.opaque_representations
+                .push((record_id, carrier_id, application));
+        }
         if !witnesses.is_empty() {
             self.package_schemas
                 .push(terminal_psi::TerminalPackageSchema {
@@ -5767,6 +5792,89 @@ impl<'a> SideTableContext<'a> {
             case,
             position,
         })
+    }
+
+    fn lower_opaque_data_shape(
+        &mut self,
+        machine_id: MachineId,
+        owner_symbol: u32,
+        type_args: &[u32],
+        _erased: &mut Vec<crate::body::ErasedField>,
+        selected_carrier: &mut Option<(
+            StructuralTypeId,
+            application_identity::opaque_representations::SelectedOpaqueApplication,
+        )>,
+    ) -> Checked<(StorageShape, Vec<String>, Vec<String>, Vec<Vec<String>>)> {
+        let Some(selection) = type_args
+            .is_empty()
+            .then(|| {
+                self.target
+                    .opaque_representations
+                    .iter()
+                    .find(|row| row.opaque_symbol_id == owner_symbol)
+            })
+            .flatten()
+            .cloned()
+        else {
+            return Ok((StorageShape::Opaque, Vec::new(), Vec::new(), Vec::new()));
+        };
+        let carrier_id = if let Some(carrier_reference) = selection.carrier_type_reference {
+            let carrier_type_id = self.type_reference_type(carrier_reference).ok_or_else(|| {
+                refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Type("opaque carrier missing TypeId in TypedSideTable"),
+                )
+            })?;
+            match self.lower_type_for_reference(
+                machine_id,
+                carrier_reference,
+                carrier_type_id,
+                &[],
+            )? {
+                Some(ValueType::Record(record, ..)) => record,
+                _ => {
+                    return Err(refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Type("opaque carrier did not lower to a structural storage type"),
+                    ));
+                }
+            }
+        } else if let Some(existing) = self.record_for_symbol(selection.carrier_symbol_id) {
+            existing
+        } else {
+            let carrier_handle = self
+                .item_for_symbol(selection.carrier_symbol_id)
+                .ok_or_else(|| {
+                    refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Declaration("opaque carrier symbol lost its data declaration"),
+                    )
+                })?;
+            let syntax_trees::item::Item::Data(carrier_def) = self.syntax.root_item(carrier_handle)
+            else {
+                return Err(refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Declaration("opaque carrier symbol is not a data declaration"),
+                ));
+            };
+            let record = self.declare_data_record(
+                machine_id,
+                selection.carrier_symbol_id,
+                carrier_def,
+                &[],
+            )?;
+            self.bind_symbol_record(selection.carrier_symbol_id, record);
+            record
+        };
+        // Keep `StorageShape::Opaque` during body lowering so guest operations
+        // never project or split into carrier fields. The physical carrier shape
+        // is attached to `TerminalModule` after `lower_side_table_program`.
+        *selected_carrier = Some((carrier_id, selection.application));
+        Ok((StorageShape::Opaque, Vec::new(), Vec::new(), Vec::new()))
     }
 
     fn lower_data_shape(

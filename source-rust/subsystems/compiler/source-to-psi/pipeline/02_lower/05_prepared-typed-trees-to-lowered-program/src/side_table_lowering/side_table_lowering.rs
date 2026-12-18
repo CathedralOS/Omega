@@ -29,7 +29,7 @@ mod indexed;
 mod structural_laws;
 mod target;
 mod views;
-pub use target::SideTableTarget;
+pub use target::{SideTableOpaqueRepresentationInput, SideTableTarget};
 use terminal_check_tables::mathematics::MathematicalSignature;
 
 #[cfg(test)]
@@ -1944,6 +1944,174 @@ fn lower_from_side_tables_internal(
                     Unserved::Declaration("layout observation application identity mismatch"),
                 ));
             }
+        }
+    }
+    if !context.opaque_representations.is_empty() {
+        let mut pairs = std::mem::take(&mut context.opaque_representations);
+        pairs.sort_by_key(|(opaque, ..)| *opaque);
+        pairs.dedup_by_key(|(opaque, ..)| *opaque);
+        let mut next_field_id = elaboration
+            .module
+            .types
+            .structural_types
+            .iter()
+            .flat_map(|row| row.shape.fields())
+            .map(|field| field.id.get())
+            .max()
+            .unwrap_or(0);
+        let mut next_case_id = elaboration
+            .module
+            .types
+            .structural_types
+            .iter()
+            .filter_map(|row| row.shape.sum_cases())
+            .flatten()
+            .map(|case| case.id.get())
+            .max()
+            .unwrap_or(0);
+        let mut fresh_field_id = || {
+            next_field_id += 1;
+            semantic_vocabulary::StructuralFieldId::new(next_field_id)
+                .expect("nonzero structural field id")
+        };
+        let mut fresh_case_id = || {
+            next_case_id += 1;
+            semantic_vocabulary::StructuralCaseId::new(next_case_id)
+                .expect("nonzero structural case id")
+        };
+        for (opaque, carrier, application) in pairs {
+            let (carrier_storage_identity, mut cloned_shape, carrier_restriction) = elaboration
+                .module
+                .structural_type(carrier)
+                .map(|row| {
+                    (
+                        row.identity,
+                        row.shape.clone(),
+                        row.scalar_restriction.clone(),
+                    )
+                })
+                .ok_or_else(|| {
+                    refuse(
+                        entry,
+                        Construct::Machine,
+                        Unserved::Declaration("opaque representation lost its carrier storage"),
+                    )
+                })?;
+            let mut remapped_record_fields: Vec<semantic_vocabulary::StructuralFieldId> =
+                Vec::new();
+            match &mut cloned_shape {
+                terminal_psi::StructuralTypeShape::Record { fields, .. } => {
+                    for field in fields.iter_mut() {
+                        field.id = fresh_field_id();
+                        remapped_record_fields.push(field.id);
+                    }
+                }
+                terminal_psi::StructuralTypeShape::Sum { cases } => {
+                    for case in cases.iter_mut() {
+                        case.id = fresh_case_id();
+                        for field in case.fields.iter_mut() {
+                            field.id = fresh_field_id();
+                        }
+                    }
+                }
+                terminal_psi::StructuralTypeShape::Mixed { fields, cases } => {
+                    for field in fields.iter_mut() {
+                        field.id = fresh_field_id();
+                        remapped_record_fields.push(field.id);
+                    }
+                    for case in cases.iter_mut() {
+                        case.id = fresh_case_id();
+                        for field in case.fields.iter_mut() {
+                            field.id = fresh_field_id();
+                        }
+                    }
+                }
+                _ => {}
+            }
+            let opaque_index = elaboration
+                .module
+                .types
+                .structural_types
+                .binary_search_by_key(&opaque, |row| row.id)
+                .map_err(|_| {
+                    refuse(
+                        entry,
+                        Construct::Machine,
+                        Unserved::Declaration("opaque representation lost its opaque storage"),
+                    )
+                })?;
+            let opaque_storage_identity =
+                elaboration.module.types.structural_types[opaque_index].identity;
+            elaboration.module.types.structural_types[opaque_index].shape = cloned_shape;
+            elaboration.module.types.structural_types[opaque_index].scalar_restriction =
+                carrier_restriction;
+            let carrier_native_layout = {
+                let layouts = &elaboration.module.layouts.native_layouts;
+                if let Some(carrier_layout) = layouts.records().find(|row| row.record == carrier) {
+                    let fields: Vec<terminal_psi::NativeLayoutFieldIdentity> = layouts
+                        .fields(carrier_layout)
+                        .map_err(|_| {
+                            refuse(
+                                entry,
+                                Construct::Machine,
+                                Unserved::Declaration(
+                                    "opaque carrier lost its native layout fields",
+                                ),
+                            )
+                        })?
+                        .iter()
+                        .zip(remapped_record_fields.iter().copied())
+                        .map(|(source_field, remapped_id)| {
+                            terminal_psi::NativeLayoutFieldIdentity {
+                                field: remapped_id,
+                                declaration_identity: source_field.declaration_identity,
+                            }
+                        })
+                        .collect();
+                    let realizations: Vec<terminal_psi::NativeLayoutRealization> = layouts
+                        .realizations(carrier_layout)
+                        .map_err(|_| {
+                            refuse(
+                                entry,
+                                Construct::Machine,
+                                Unserved::Declaration(
+                                    "opaque carrier lost its native layout realizations",
+                                ),
+                            )
+                        })?
+                        .to_vec();
+                    Some((
+                        carrier_layout.data_identity,
+                        carrier_layout.policy_identity,
+                        carrier_layout.semantic_identity,
+                        fields,
+                        realizations,
+                    ))
+                } else {
+                    None
+                }
+            };
+            if let Some((data_identity, policy_identity, semantic_identity, fields, realizations)) =
+                carrier_native_layout
+            {
+                elaboration.module.layouts.native_layouts.insert(
+                    opaque,
+                    data_identity,
+                    policy_identity,
+                    semantic_identity,
+                    fields,
+                    realizations,
+                );
+            }
+            elaboration.module.types.opaque_representations.push(
+                terminal_psi::TerminalOpaqueRepresentation {
+                    opaque,
+                    carrier,
+                    opaque_storage_identity,
+                    carrier_storage_identity,
+                    application,
+                },
+            );
         }
     }
     for &(record, _) in &context.finite_contracts {

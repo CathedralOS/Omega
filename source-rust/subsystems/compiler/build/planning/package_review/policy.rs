@@ -619,9 +619,13 @@ fn data_shape(
     owner: syntax_trees::item::ItemHandle,
     definition: &syntax_trees::item::DataDefinition,
 ) -> Result<PackagePolicyDataShape, Vec<Diagnostic>> {
-    use syntax_trees::item::{DataField, DataMember};
-    if !definition.type_parameters.is_empty()
-        || !definition.lifetime_parameters.is_empty()
+    use application_identity::type_identity::{
+        encoding::{atom, compound},
+        vocabulary::{Label, TypeForm},
+    };
+    use syntax_trees::item::{DataField, DataMember, TypeParameterKind};
+    use syntax_trees::types::TypeReferenceNode;
+    if !definition.lifetime_parameters.is_empty()
         || definition.generic_instance.is_some()
         || !definition.conformance_bounds.is_empty()
         || definition.quotient.is_some()
@@ -631,25 +635,49 @@ fn data_shape(
             identity.path
         )));
     }
+    let syntax = &declarations.syntax.ast;
+    let raw_parameters = syntax.items.type_parameters(definition.type_parameters);
+    let mut type_parameters = Vec::with_capacity(raw_parameters.len());
+    for parameter in raw_parameters {
+        let TypeParameterKind::Type = parameter.kind else {
+            return Err(unavailable(format!(
+                "the public data contract of {}",
+                identity.path
+            )));
+        };
+        type_parameters.push(PackagePolicyTypeParameter {
+            kind: PackagePolicyTypeParameterKind::Type,
+            bounds: PackageReviewDataProperties {
+                multiplicity: parameter.bounds.multiplicity,
+            },
+        });
+    }
     let invariants =
         super::contracts::invariants(declarations, files, &identity, owner, definition)?;
-    let syntax = &declarations.syntax.ast;
     let field = |field: &DataField| {
         if field.mathematical_type.is_some() {
             return Err(unavailable("a mathematical field"));
         }
+        let canonical = match syntax.type_references.type_reference(field.type_reference) {
+            TypeReferenceNode::Named(name)
+                if raw_parameters
+                    .iter()
+                    .any(|parameter| parameter.name.as_str(syntax) == name.as_str(syntax)) =>
+            {
+                compound(TypeForm::Named, [atom(Label::Name, name.as_str(syntax))])
+            }
+            _ => callables::declared_type(
+                declarations,
+                files,
+                field.type_reference,
+                Some(&identity.path),
+            )?,
+        };
         Ok(PackageReviewDataField {
             identity: field.identity,
             name: field.name.as_str(syntax).to_owned(),
             relevance: field.relevance,
-            type_identity: PackageReviewTypeIdentity {
-                canonical: callables::declared_type(
-                    declarations,
-                    files,
-                    field.type_reference,
-                    Some(&identity.path),
-                )?,
-            },
+            type_identity: PackageReviewTypeIdentity { canonical },
         })
     };
     let mut members = Vec::new();
@@ -683,7 +711,7 @@ fn data_shape(
         cleanup: None,
         supply: definition.supply_mode,
         lifetime_parameter_count: 0,
-        type_parameters: Vec::new(),
+        type_parameters,
         properties: PackageReviewDataProperties {
             multiplicity: definition.properties.multiplicity,
         },

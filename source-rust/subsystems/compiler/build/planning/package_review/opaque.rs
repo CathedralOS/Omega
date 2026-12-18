@@ -88,10 +88,24 @@ pub(super) fn candidate(
         let Item::Data(data) = declaration(symbol)? else {
             return Err(unavailable("a named representation data type"));
         };
+        let arity_matches = match ast.type_references.type_reference(reference) {
+            syntax_trees::types::TypeReferenceNode::Named(_) => data.type_parameters.is_empty(),
+            syntax_trees::types::TypeReferenceNode::Generic {
+                arguments,
+                lifetime_arguments,
+                ..
+            } => {
+                expected == language_core::DataSupplyMode::CheckedShape
+                    && lifetime_arguments.is_empty()
+                    && ast.type_references.type_reference_handles(*arguments).len()
+                        == ast.items.type_parameters(data.type_parameters).len()
+            }
+            _ => false,
+        };
         if !data.is_public
             || data.supply_mode != expected
             || data.cleanup_selection.is_some()
-            || !data.type_parameters.is_empty()
+            || !arity_matches
             || !data.lifetime_parameters.is_empty()
         {
             return Err(unavailable(

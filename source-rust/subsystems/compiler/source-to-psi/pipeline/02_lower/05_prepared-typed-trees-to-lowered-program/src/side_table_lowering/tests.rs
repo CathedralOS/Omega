@@ -7393,3 +7393,223 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
             .is_empty()
     );
 }
+
+#[test]
+fn boundary_opaque_data_lowers_selected_carrier_or_stays_opaque() {
+    use application_identity::conformance_identity::source_identity_commitments;
+    use application_identity::opaque_representations::{
+        OPAQUE_REPRESENTATION_APPLICATION_SCHEMA_VERSION, OpaqueRepresentationApplicationOrigin,
+        OpaqueRepresentationCopyDisposition, OpaqueRepresentationLifecycleDisposition,
+        SelectedOpaqueApplication, selected_application_commitment,
+    };
+
+    let build_case = |with_selection: bool| {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let u32_ref = make_named_type(&mut syntax, "u32");
+        let opaque_ref = make_named_type(&mut syntax, "OpaqueHandle");
+        let carrier_ref = make_named_type(&mut syntax, "CarrierWord");
+
+        let opaque_item = syntax.push_root_item(Item::Data(DataDefinition {
+            name: make_ident("OpaqueHandle", 1),
+            is_public: true,
+            supply_mode: language_core::DataSupplyMode::BoundaryOpaque,
+            lifetime_parameters: Vec::new(),
+            type_parameters: HandleSpan::empty(),
+            generic_instance: None,
+            conformance_bounds: Vec::new(),
+            properties: DataProperties::default(),
+            quotient: None,
+            cleanup_selection: None,
+            requires_facts: Default::default(),
+            members: HandleSpan::empty(),
+        }));
+        let carrier_members = push_data_members(
+            &mut syntax,
+            vec![DataMember::Field(DataField {
+                name: make_ident("word", 10),
+                type_reference: u32_ref,
+                ..Default::default()
+            })],
+        );
+        let carrier_item = syntax.push_root_item(Item::Data(DataDefinition {
+            name: make_ident("CarrierWord", 5),
+            is_public: true,
+            supply_mode: Default::default(),
+            lifetime_parameters: Vec::new(),
+            type_parameters: HandleSpan::empty(),
+            generic_instance: None,
+            conformance_bounds: Vec::new(),
+            properties: DataProperties::default(),
+            quotient: None,
+            cleanup_selection: None,
+            requires_facts: Default::default(),
+            members: carrier_members,
+        }));
+
+        let param = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: make_ident("value", 20),
+                type_reference: opaque_ref,
+                relevance: language_core::BindingRelevance::Relevant,
+                ..Default::default()
+            });
+        let params = push_params(&mut syntax, &[param]);
+        let value_expr = make_name_expr(&mut syntax, &["value"]);
+        let stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(value_expr));
+        let stmts = push_statements(&mut syntax, &[stmt]);
+        let state = syntax.items.insert_state(&State {
+            name: make_ident("forward", 15),
+            parameters: params,
+            return_type: opaque_ref,
+            statements: stmts,
+            ..Default::default()
+        });
+        let states = push_states(&mut syntax, &[state]);
+        let machine_item = syntax.push_root_item(Item::Machine(Machine {
+            name: make_ident("forward", 15),
+            is_public: true,
+            states,
+            ..Default::default()
+        }));
+
+        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+        let opaque_sym = SymbolId::new(1).unwrap();
+        let carrier_sym = SymbolId::new(2).unwrap();
+        let machine_sym = SymbolId::new(3).unwrap();
+        let param_sym = SymbolId::new(4).unwrap();
+
+        resolved.bind_item_symbol(&dense_index, opaque_item, opaque_sym);
+        resolved.bind_item_symbol(&dense_index, carrier_item, carrier_sym);
+        resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+        resolved.bind_type_symbol(&dense_index, opaque_ref, opaque_sym);
+        resolved.bind_type_symbol(&dense_index, carrier_ref, carrier_sym);
+        resolved.bind_expression_symbol(&dense_index, value_expr, param_sym);
+
+        let opaque_ty = typed.type_pool.intern_data(opaque_sym.raw());
+        let carrier_ty = typed.type_pool.intern_data(carrier_sym.raw());
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(u32_ref).unwrap(),
+            TypeId::U32,
+        );
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(opaque_ref).unwrap(),
+            opaque_ty,
+        );
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(carrier_ref).unwrap(),
+            carrier_ty,
+        );
+        typed.bind_expression_type(dense_index.expression_slot(value_expr).unwrap(), opaque_ty);
+        prepared.register_monomorphic_specialization(
+            machine_sym.raw(),
+            0,
+            false,
+            0,
+            dense_index.expressions.len() as u32,
+        );
+
+        let identity_encoding = b"side-table-opaque-test".to_vec();
+        let (application_report_fingerprint, conformance_application_commitment) =
+            source_identity_commitments(&identity_encoding);
+        let lifecycle = OpaqueRepresentationLifecycleDisposition::Inert;
+        let copy_disposition = OpaqueRepresentationCopyDisposition::PlacementOnly;
+        let origin = OpaqueRepresentationApplicationOrigin::NamedConformance;
+        let selection = super::SideTableOpaqueRepresentationInput {
+            opaque_symbol_id: opaque_sym.raw(),
+            carrier_symbol_id: carrier_sym.raw(),
+            carrier_type_reference: Some(carrier_ref),
+            application: SelectedOpaqueApplication {
+                opaque_identity: "user::main.omg::OpaqueHandle".into(),
+                carrier_identity: "user::main.omg::CarrierWord".into(),
+                conformance_identity: "user::main.omg::OpaqueRepresentation".into(),
+                application_report_fingerprint,
+                conformance_application_commitment,
+                identity_encoding,
+                schema_version: OPAQUE_REPRESENTATION_APPLICATION_SCHEMA_VERSION,
+                origin,
+                lifecycle,
+                copy_disposition,
+                selected_application_commitment: selected_application_commitment(
+                    conformance_application_commitment,
+                    lifecycle,
+                    copy_disposition,
+                    origin,
+                ),
+            },
+        };
+        let selections = if with_selection {
+            vec![selection]
+        } else {
+            Vec::new()
+        };
+        let target = super::SideTableTarget {
+            opaque_representations: &selections,
+            ..Default::default()
+        };
+        super::lower_from_side_tables_internal(
+            SideTableLoweringInput {
+                syntax: &syntax,
+                dense_index: &dense_index,
+                resolved: &resolved,
+                typed: &typed,
+                prepared: &prepared,
+                entry_specialization: None,
+            },
+            None,
+            target,
+            &[],
+            &[],
+            terminal_codec::TerminalPublication::Portable,
+            None,
+            super::EntryScope::PrimaryFile,
+        )
+        .expect("boundary opaque lowering must succeed")
+        .0
+    };
+
+    // Positive: selected carrier populates `opaque_representations`, orders `carrier < opaque`,
+    // and copies the carrier shape + native layout onto the opaque declaration.
+    let selected = build_case(true);
+    assert_eq!(selected.module.types.opaque_representations.len(), 1);
+    let relation = &selected.module.types.opaque_representations[0];
+    assert!(
+        relation.carrier < relation.opaque,
+        "carrier structural type must precede opaque structural type for acyclic layout order"
+    );
+    let opaque_decl = selected.module.structural_type(relation.opaque).unwrap();
+    let carrier_decl = selected.module.structural_type(relation.carrier).unwrap();
+    assert!(matches!(
+        opaque_decl.shape,
+        terminal_psi::StructuralTypeShape::Record { ref fields, .. } if fields.len() == 1
+    ));
+    assert!(matches!(
+        carrier_decl.shape,
+        terminal_psi::StructuralTypeShape::Record { ref fields, .. } if fields.len() == 1
+    ));
+    assert!(
+        selected
+            .module
+            .layouts
+            .native_layouts
+            .records()
+            .any(|row| row.record == relation.opaque),
+        "opaque declaration must retain matching native layout metadata"
+    );
+
+    // Negative twin: without a selected representation, `BoundaryOpaque` lowers as
+    // `StructuralTypeShape::Opaque` (never an empty `Record`) and fails closed downstream.
+    let unselected = build_case(false);
+    assert!(unselected.module.types.opaque_representations.is_empty());
+    assert!(
+        unselected
+            .module
+            .types
+            .structural_types
+            .iter()
+            .any(|row| matches!(row.shape, terminal_psi::StructuralTypeShape::Opaque)),
+        "unselected BoundaryOpaque data must remain StructuralTypeShape::Opaque"
+    );
+}
