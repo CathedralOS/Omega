@@ -7,6 +7,14 @@ public trait InterruptInstallationGuardsTests {
         crashes? Trap;
 }
 
+public data InterruptInstallationGuardsTestFn = machine() crashes? Trap;
+
+public machine run_interrupt_installation_guards_test<const Test: InterruptInstallationGuardsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

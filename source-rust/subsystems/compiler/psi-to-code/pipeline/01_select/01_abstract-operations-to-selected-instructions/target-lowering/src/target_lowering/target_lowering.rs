@@ -112,8 +112,12 @@ pub(crate) mod optimized {
                     .map(|entry| entry.callback_function),
             )
             .collect();
-        references.sort_unstable_by_key(|identity| identity.to_bytes());
-        references.dedup();
+        if references.len() > 1 {
+            if !references.is_sorted_by_key(|identity| identity.to_bytes()) {
+                references.sort_unstable_by_key(|identity| identity.to_bytes());
+            }
+            references.dedup();
+        }
         references
     }
     fn boundary_origins<'a>(

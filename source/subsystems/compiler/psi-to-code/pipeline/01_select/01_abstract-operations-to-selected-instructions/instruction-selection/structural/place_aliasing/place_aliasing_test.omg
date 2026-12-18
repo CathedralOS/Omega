@@ -8,6 +8,14 @@ public trait PlaceAliasingTests {
         crashes? Trap;
 }
 
+public data PlaceAliasingTestFn = machine() crashes? Trap;
+
+public machine run_place_aliasing_test<const Test: PlaceAliasingTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

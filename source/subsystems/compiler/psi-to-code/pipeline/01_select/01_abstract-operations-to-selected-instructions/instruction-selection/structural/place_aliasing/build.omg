@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "place_aliasing" };
-    _ = builder.tests.group::<|tests|::PlaceAliasingTests::run>();
+    _ = builder.tests.group::<|tests|::PlaceAliasingTests::run, |tests|::run_place_aliasing_test>();
 }

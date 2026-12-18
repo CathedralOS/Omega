@@ -8,6 +8,15 @@ public trait BoundaryCustodyAndWritesTests {
         reaches none;
 }
 
+public data BoundaryCustodyAndWritesTestFn = machine() crashes? Trap reaches none;
+
+public machine run_boundary_custody_and_writes_test<const Test: BoundaryCustodyAndWritesTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

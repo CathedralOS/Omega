@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "target_lowering_observations_and_references" };
-    _ = builder.tests.group::<|oartest|::ObservationsAndReferencesTests::run>();
+    _ = builder.tests.group::<|oartest|::ObservationsAndReferencesTests::run, |oartest|::run_observations_and_references_test>();
 }

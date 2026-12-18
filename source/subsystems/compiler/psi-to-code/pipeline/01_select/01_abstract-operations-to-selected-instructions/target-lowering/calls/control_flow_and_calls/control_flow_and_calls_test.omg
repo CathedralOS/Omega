@@ -10,6 +10,15 @@ public trait ControlFlowAndCallsTests {
         reaches none;
 }
 
+public data ControlFlowAndCallsTestFn = machine() crashes? Trap reaches none;
+
+public machine run_control_flow_and_calls_test<const Test: ControlFlowAndCallsTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )
