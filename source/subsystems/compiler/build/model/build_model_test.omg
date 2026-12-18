@@ -842,3 +842,164 @@ public machine test_wired_all_build_model_entrypoints(
     let m: |wk|::EvaluationWorkMeter = |bm_ep|::bm_unsponsored_meter(false, 0u64);
     require_true(!|wk|::meter_is_sponsored(@m));
 }
+
+machine fill_unbounded_preparations(
+    dst: @mutable [|rec|::DependencyPreparation],
+    idx: u64
+)
+    requires idx <= dst.length && dst.length <= 64u64
+    terminates by dst.length - idx
+{
+    transition idx < dst.length {
+        true -> {
+            let scope: u8 = match idx % 2u64 == 0u64 {
+                true -> |rec|::DEP_SCOPE_PRODUCT,
+                _ -> |rec|::DEP_SCOPE_BUILD
+            };
+            dst[idx] = |rec|::DependencyPreparation {
+                purpose: scope,
+                request_ordinal: idx,
+                package_digest: make_fill32((idx + 1u64) as u8),
+                inputs: make_fill32((idx + 50u64) as u8),
+                has_child_build_source: idx % 2u64 == 0u64,
+                child_build_source: make_fill32((idx + 100u64) as u8),
+                has_handoff: idx % 3u64 == 0u64,
+                handoff: make_fill32((idx + 150u64) as u8)
+            };
+            fill_unbounded_preparations(dst, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_value_tree(
+    nodes: @mutable [|val|::BuildTimeValueNode],
+    children: @mutable [u32],
+    idx: u64
+)
+    requires nodes.length == 80u64 && children.length == 79u64 && idx >= 1u64 && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        true -> {
+            children[idx - 1u64] = idx as u32;
+            let rem: u64 = idx % 3u64;
+            nodes[idx] = match rem {
+                0u64 ->
+                    |val|::BuildTimeValueNode {
+                        kind: |val|::VAL_TEXT,
+                        byte_len0: 5u64,
+                        byte_len1: 0u64,
+                        byte_len2: 0u64,
+                        child_start: 0u32,
+                        child_len: 0u32
+                    },
+                1u64 ->
+                    |val|::BuildTimeValueNode {
+                        kind: |val|::VAL_STATIC_CALLABLE,
+                        byte_len0: 2u64,
+                        byte_len1: 3u64,
+                        byte_len2: 4u64,
+                        child_start: 0u32,
+                        child_len: 0u32
+                    },
+                _ -> |val|::BuildTimeValueNode {
+                        kind: |val|::VAL_INT,
+                        byte_len0: 0u64,
+                        byte_len1: 0u64,
+                        byte_len2: 0u64,
+                        child_start: 0u32,
+                        child_len: 0u32
+                    }
+            };
+            fill_unbounded_value_tree(nodes, children, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_receipts_and_value_tree_slices(
+    bufs: @mutable BuildModelTestBufs
+)
+    satisfies BuildModelTests::run
+    crashes? Trap
+{
+    // 48 dependency preparations (> MAX_PREPARATIONS = 32) hashed via unbounded slice entrypoint.
+    let usage: |c|::BuildEvaluationUsage = measured_usage(bufs);
+    let header: |rec|::NativeBuildEvaluationHeader = |rec|::NativeBuildEvaluationHeader {
+        vocabulary_marker: 143u16,
+        program_fingerprint: make_fill32(9u8),
+        usage: usage,
+        observation_digest: make_fill32(8u8)
+    };
+    mutable preps48: [|rec|::DependencyPreparation; 48];
+    fill_unbounded_preparations(@mutable preps48[..], 0u64);
+
+    let d48_a: |rec|::NativeBuildEvaluationDigestResult = |bm_ep|::bm_native_build_evaluation_identity_digest_slice(@header, @preps48[..], @mutable bufs.enc);
+    let d48_b: |rec|::NativeBuildEvaluationDigestResult = |bm_ep|::bm_native_build_evaluation_identity_digest_slice(@header, @preps48[..], @mutable bufs.enc);
+    require_true(d48_a.ok && d48_b.ok && |rec|::digest_eq(@d48_a.digest[..], @d48_b.digest[..]));
+
+    // Mutating the 48th preparation (index 47, past MAX_PREPARATIONS = 32) changes the digest.
+    preps48[47u64].has_handoff = !preps48[47u64].has_handoff;
+    let d48_mut: |rec|::NativeBuildEvaluationDigestResult = |bm_ep|::bm_native_build_evaluation_identity_digest_slice(@header, @preps48[..], @mutable bufs.enc);
+    require_true(d48_mut.ok && !|rec|::digest_eq(@d48_a.digest[..], @d48_mut.digest[..]));
+
+    // Exact agreement with fixed-32 `native_build_evaluation_identity_digest` on a 1-item slice.
+    bufs.eval_a.vocabulary_marker = header.vocabulary_marker;
+    bufs.eval_a.program_fingerprint = header.program_fingerprint;
+    bufs.eval_a.usage = header.usage;
+    bufs.eval_a.observation_digest = header.observation_digest;
+    bufs.eval_a.preparations.count = 0u64;
+    require_true(|rec|::preparations_add(@mutable bufs.eval_a.preparations, preps48[0u64]));
+    let d1_fixed: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest(@bufs.eval_a, @mutable bufs.enc);
+    let d1_slice: |rec|::NativeBuildEvaluationDigestResult = |bm_ep|::bm_native_build_evaluation_identity_digest_slice(
+        @header,
+        @preps48[0u64..1u64],
+        @mutable bufs.enc
+    );
+    require_true(d1_fixed.ok && d1_slice.ok && |rec|::digest_eq(@d1_fixed.digest[..], @d1_slice.digest[..]));
+
+    // 80-node BuildTimeValue tree (> MAX_VALUE_NODES = 64) with 79 children:
+    // 26 VAL_TEXT (5 bytes each = 130) + 27 VAL_STATIC_CALLABLE (9 bytes each = 243) + 26 VAL_INT (0) => 80 cells, 373 bytes.
+    mutable nodes80: [|val|::BuildTimeValueNode; 80];
+    mutable children79: [u32; 79];
+    nodes80[0u64] = |val|::BuildTimeValueNode {
+        kind: |val|::VAL_ARRAY,
+        byte_len0: 0u64,
+        byte_len1: 0u64,
+        byte_len2: 0u64,
+        child_start: 0u32,
+        child_len: 79u32
+    };
+    fill_unbounded_value_tree(@mutable nodes80[..], @mutable children79[..], 1u64);
+
+    mutable stack80: [u32; 80];
+    let counts_ok: |val|::RetainedCountsResult = |bm_ep|::bm_value_retained_counts_slice(@nodes80[..], @children79[..], 0u32, @mutable stack80[..]);
+    require_true(counts_ok.ok && counts_ok.cells == 80u64 && counts_ok.text_bytes == 373u64);
+
+    // Negative twin 1: undersized stack (32 < 79) fails closed.
+    mutable short_stack: [u32; 32];
+    require_true(!|bm_ep|::bm_value_retained_counts_slice(@nodes80[..], @children79[..], 0u32, @mutable short_stack[..]).ok);
+
+    // Negative twin 2: self-loop at node 79 exceeds step budget (`nodes.length`) and fails closed.
+    let saved_last: |val|::BuildTimeValueNode = nodes80[79u64];
+    nodes80[79u64] = |val|::BuildTimeValueNode {
+        kind: |val|::VAL_CASE,
+        byte_len0: 0u64,
+        byte_len1: 0u64,
+        byte_len2: 0u64,
+        child_start: 78u32,
+        child_len: 1u32
+    };
+    require_true(!|bm_ep|::bm_value_retained_counts_slice(@nodes80[..], @children79[..], 0u32, @mutable stack80[..]).ok);
+
+    // Negative twin 3: unknown node kind at index 79 fails closed.
+    nodes80[79u64] = saved_last;
+    nodes80[79u64].kind = 99u8;
+    require_true(!|bm_ep|::bm_value_retained_counts_slice(@nodes80[..], @children79[..], 0u32, @mutable stack80[..]).ok);
+    nodes80[79u64] = saved_last;
+
+    // Negative twin 4: out-of-range child span past `children.length` fails closed.
+    nodes80[0u64].child_len = 80u32;
+    require_true(!|bm_ep|::bm_value_retained_counts_slice(@nodes80[..], @children79[..], 0u32, @mutable stack80[..]).ok);
+}
