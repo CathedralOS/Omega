@@ -47,6 +47,7 @@ pub const LATE_CODE_LAYOUT_REASON: &str = "late native code-layout metadata is u
 
 mod generics;
 mod refusals;
+mod retained_custody;
 use refusals::Destination;
 #[cfg(test)]
 mod tests;
@@ -268,6 +269,7 @@ fn new_typer<'input>(
         active_lifetimes: Vec::new(),
         state_parameter_lifetimes: Vec::new(),
         state_return_lifetime: None,
+        state_return_has_declared_lifetime: false,
         const_values_by_symbol: vec![None; counts.symbol_count],
         const_symbols: vec![false; counts.symbol_count],
         inferred_constants: Vec::new(),
@@ -547,6 +549,7 @@ struct SideTableTyper<'input> {
     active_lifetimes: Vec<String>,
     state_parameter_lifetimes: Vec<(String, Option<LifetimeBinding>)>,
     state_return_lifetime: Option<LifetimeBinding>,
+    state_return_has_declared_lifetime: bool,
     const_values_by_symbol: Vec<Option<u64>>,
     const_symbols: Vec<bool>,
     inferred_constants: Vec<(SymbolId, ItemHandle, bool)>,
@@ -2545,6 +2548,7 @@ impl<'input> SideTableTyper<'input> {
                 self.type_conformance_declaration(conformance, symbol);
             }
         }
+        self.check_boundary_retained_custody();
     }
 
     fn type_alias_declaration(
@@ -5592,8 +5596,11 @@ impl<'input> SideTableTyper<'input> {
         let saved_scope_depth = self.local_bindings.len();
         let saved_param_lifetimes = std::mem::take(&mut self.state_parameter_lifetimes);
         let saved_return_lifetime = self.state_return_lifetime.take();
+        let saved_return_has_declared_lifetime = self.state_return_has_declared_lifetime;
         let saved_domain_constraints = std::mem::take(&mut self.state_domain_constraints);
         self.state_return_lifetime = self.reference_lifetime(state.return_type);
+        self.state_return_has_declared_lifetime =
+            self.type_ref_has_declared_lifetime(state.return_type);
 
         for &parameter_handle in self.ast.items.state_parameters(state.parameters) {
             let parameter = self.ast.items.state_parameter(parameter_handle);
@@ -5669,6 +5676,7 @@ impl<'input> SideTableTyper<'input> {
         self.local_bindings.truncate(saved_scope_depth);
         self.state_parameter_lifetimes = saved_param_lifetimes;
         self.state_return_lifetime = saved_return_lifetime;
+        self.state_return_has_declared_lifetime = saved_return_has_declared_lifetime;
         self.state_domain_constraints = saved_domain_constraints;
     }
 
@@ -6926,6 +6934,7 @@ impl<'input> SideTableTyper<'input> {
         return_type: TypeId,
     ) {
         if self.typed.type_pool.kind(return_type) != Some(TypeKind::Reference) {
+            self.check_escaping_local_borrow_return(expression, return_type);
             return;
         }
         self.typed.metrics.borrow_checks = self.typed.metrics.borrow_checks.saturating_add(1);
