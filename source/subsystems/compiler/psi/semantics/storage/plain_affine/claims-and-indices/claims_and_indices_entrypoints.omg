@@ -28,3 +28,82 @@ public machine claims_and_indices_atom_eq(
 ) -> bool {
     |irt|::atom_eq(a, b)
 }
+
+public machine claims_and_indices_add_equal_into(
+    eqs: @mutable [|irt|::AtomPair],
+    counts: @mutable |irt|::BoundsCounts,
+    x: |irt|::Atom,
+    y: |irt|::Atom
+) -> bool {
+    |irt|::add_equal_into(eqs, counts, x, y)
+}
+
+public machine claims_and_indices_add_weak_into(
+    eqs: @mutable [|irt|::AtomPair],
+    weak: @mutable [|irt|::AtomPair],
+    counts: @mutable |irt|::BoundsCounts,
+    x: |irt|::Atom,
+    y: |irt|::Atom
+) -> bool {
+    |irt|::add_weak_into(eqs, weak, counts, x, y)
+}
+
+public machine claims_and_indices_add_strict_into(
+    eqs: @mutable [|irt|::AtomPair],
+    weak: @mutable [|irt|::AtomPair],
+    strict: @mutable [|irt|::AtomPair],
+    ne: @mutable [|irt|::AtomPair],
+    counts: @mutable |irt|::BoundsCounts,
+    x: |irt|::Atom,
+    y: |irt|::Atom
+) -> bool {
+    |irt|::add_strict_into(eqs, weak, strict, ne, counts, x, y)
+}
+
+public machine claims_and_indices_close_bounds_into(
+    eqs: @mutable [|irt|::AtomPair],
+    weak: @mutable [|irt|::AtomPair],
+    strict: @mutable [|irt|::AtomPair],
+    ne: @mutable [|irt|::AtomPair],
+    counts: @mutable |irt|::BoundsCounts,
+    unique_atoms: @mutable [|irt|::Atom],
+    weak_pairs: @mutable [|irt|::TermPair],
+    strict_pairs: @mutable [|irt|::TermPair],
+    weak_out_offsets: @mutable [u64],
+    weak_in_offsets: @mutable [u64],
+    weak_in_sources: @mutable [u32],
+    weak_in_cursor: @mutable [u64],
+    strict_out_offsets: @mutable [u64],
+    pending_weak: @mutable [|irt|::TermPair],
+    pending_strict: @mutable [|irt|::TermPair],
+    max_rounds: u64
+) -> bool {
+    |irt|::close_bounds_into(
+        eqs,
+        weak,
+        strict,
+        ne,
+        counts,
+        unique_atoms,
+        weak_pairs,
+        strict_pairs,
+        weak_out_offsets,
+        weak_in_offsets,
+        weak_in_sources,
+        weak_in_cursor,
+        strict_out_offsets,
+        pending_weak,
+        pending_strict,
+        max_rounds
+    )
+}
+
+public machine claims_and_indices_compare_atoms_slice(
+    eqs: @[|irt|::AtomPair],
+    ne: @[|irt|::AtomPair],
+    counts: |irt|::BoundsCounts,
+    x: |irt|::Atom,
+    y: |irt|::Atom
+) -> u64 {
+    |irt|::compare_atoms_slice(eqs, ne, counts, x, y)
+}
