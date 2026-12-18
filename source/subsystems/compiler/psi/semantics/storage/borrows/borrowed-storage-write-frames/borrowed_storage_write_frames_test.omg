@@ -745,3 +745,120 @@ public machine test_forwarded_arg_targets_csr_sort_dedup_and_fail_closed()
     assert_true(|ep|::forwarded_arg_targets_push(@mutable small_cursor, @mutable small_targets[..], t1));
     assert_true(!|ep|::forwarded_arg_targets_push(@mutable small_cursor, @mutable small_targets[..], t2));
 }
+
+data DeepClaimsAliasScratch {
+    cat_entries: [|cat|::CatalogueEntry; 36];
+    bindings: [|cat|::ReturnBindingRow; 32];
+    seen: [bool; 36];
+    alias_entries: [|cat|::AliasExpandKey; 36];
+    alias_slots: [u64; 72];
+}
+
+machine register_catalogue_range(
+    state: @mutable |cat|::CatalogueSliceState,
+    entries: @mutable [|cat|::CatalogueEntry],
+    bindings: @mutable [|cat|::ReturnBindingRow],
+    seen: @mutable [bool],
+    item_cursor: u64,
+    item_count: u64
+) -> bool
+    requires item_cursor <= item_count && item_count <= bindings.length && item_count <= seen.length && item_count <= 1000u64
+    terminates by item_count - item_cursor
+{
+    transition item_cursor == item_count {
+        true -> true,
+        false -> {
+            // Register in reverse order so binary search + right-shift runs on every insert.
+            let path_id: u64 = 1000u64 - item_cursor;
+            let ok: bool = |ep|::catalogue_register_into(state, entries, path_id, item_cursor < 24u64);
+            bindings[item_cursor] = |cat|::ReturnBindingRow { claim_id: item_cursor + 1u64, path_id: path_id };
+            seen[item_cursor] = true;
+            match ok {
+                false -> false,
+                true -> register_catalogue_range(state, entries, bindings, seen, item_cursor + 1u64, item_count)
+            }
+        }
+    }
+}
+
+machine insert_alias_range(
+    state: @mutable |cat|::AliasExpandSliceState,
+    entries: @mutable [|cat|::AliasExpandKey],
+    slots: @mutable [u64],
+    item_cursor: u64,
+    item_count: u64
+) -> bool
+    requires item_cursor <= item_count && item_count <= 1000u64
+    terminates by item_count - item_cursor
+{
+    transition item_cursor == item_count {
+        true -> true,
+        false -> {
+            let key: |cat|::AliasExpandKey = |cat|::AliasExpandKey {
+                place_id: 100u64 + item_cursor,
+                proj_id: item_cursor * 3u64 + 1u64
+            };
+            match |ep|::alias_expand_insert_into(state, entries, slots, key) {
+                false -> false,
+                true -> insert_alias_range(state, entries, slots, item_cursor + 1u64, item_count)
+            }
+        }
+    }
+}
+
+public machine test_claims_and_alias_tables_unbounded_scratch_past_16_cap()
+    satisfies BorrowedStorageWriteFramesTests::run
+    crashes? Trap
+{
+    mutable scratch: DeepClaimsAliasScratch = DeepClaimsAliasScratch { .. };
+
+    // 1. Register 32 catalogue paths (24 unconditional + 8 conditional), exceeding legacy 16-row cap.
+    mutable cat_state: |cat|::CatalogueSliceState = |cat|::CatalogueSliceState { len: 0u64, unconditional_count: 0u64 };
+    assert_true(register_catalogue_range(
+        @mutable cat_state,
+        @mutable scratch.cat_entries[..],
+        @mutable scratch.bindings[..],
+        @mutable scratch.seen[..],
+        0u64,
+        32u64
+    ));
+    assert_true(cat_state.len == 32u64 && cat_state.unconditional_count == 24u64);
+    // Duplicate path rejected.
+    assert_true(!|ep|::catalogue_register_into(@mutable cat_state, @mutable scratch.cat_entries[..], 980u64, true));
+
+    // Dirty `seen` buffer cleared on entry; all 32 bindings match, and 24 unconditional bindings match.
+    assert_true(|ep|::catalogue_matches_return_with_scratch(cat_state, @scratch.cat_entries[..], @scratch.bindings[..], @mutable scratch.seen[..]));
+    assert_true(|ep|::catalogue_matches_return_with_scratch(cat_state, @scratch.cat_entries[..], @scratch.bindings[..24u64], @mutable scratch.seen[..]));
+    // Missing an unconditional path (only 23) rejected.
+    assert_true(!|ep|::catalogue_matches_return_with_scratch(cat_state, @scratch.cat_entries[..], @scratch.bindings[..23u64], @mutable scratch.seen[..]));
+    // Undersized `seen` slice fails closed.
+    assert_true(!|ep|::catalogue_matches_return_with_scratch(cat_state, @scratch.cat_entries[..], @scratch.bindings[..], @mutable scratch.seen[..16u64]));
+
+    // 2. Insert 32 distinct alias keys (> legacy 16-key / 32-slot cap), promoting past inline-8 into open-addressed slots.
+    mutable alias_state: |cat|::AliasExpandSliceState = |cat|::AliasExpandSliceState { len: 0u64, using_open_slots: false };
+    assert_true(insert_alias_range(@mutable alias_state, @mutable scratch.alias_entries[..], @mutable scratch.alias_slots[..], 0u64, 32u64));
+    assert_true(alias_state.using_open_slots && alias_state.len == 32u64);
+    // Duplicates at low and high indices rejected in O(1).
+    assert_true(!|ep|::alias_expand_insert_into(
+        @mutable alias_state,
+        @mutable scratch.alias_entries[..],
+        @mutable scratch.alias_slots[..],
+        |cat|::AliasExpandKey { place_id: 100u64, proj_id: 1u64 }
+    ));
+    assert_true(!|ep|::alias_expand_insert_into(
+        @mutable alias_state,
+        @mutable scratch.alias_entries[..],
+        @mutable scratch.alias_slots[..],
+        |cat|::AliasExpandKey { place_id: 131u64, proj_id: 94u64 }
+    ));
+    // Undersized slot table on promotion fails closed without mutating state.
+    mutable tiny_state: |cat|::AliasExpandSliceState = |cat|::AliasExpandSliceState { len: 0u64, using_open_slots: false };
+    assert_true(insert_alias_range(@mutable tiny_state, @mutable scratch.alias_entries[..], @mutable scratch.alias_slots[..8u64], 0u64, 8u64));
+    assert_true(!|ep|::alias_expand_insert_into(
+        @mutable tiny_state,
+        @mutable scratch.alias_entries[..],
+        @mutable scratch.alias_slots[..8u64],
+        |cat|::AliasExpandKey { place_id: 999u64, proj_id: 999u64 }
+    ));
+    assert_true(tiny_state.len == 8u64 && !tiny_state.using_open_slots);
+}

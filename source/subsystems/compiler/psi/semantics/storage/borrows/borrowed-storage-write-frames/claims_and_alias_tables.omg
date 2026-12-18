@@ -24,10 +24,33 @@ public data ReturnBindingRow [copy] {
     path_id: u64;
 }
 
+public data CatalogueSliceState [copy] {
+    len: u64;
+    unconditional_count: u64;
+}
+
 public data CatalogueMatcher [copy] {
     entries: [CatalogueEntry; 16];
     len: u64;
     unconditional_count: u64;
+}
+
+machine clear_seen_bools_loop(
+    seen: @mutable [bool],
+    slot_cursor: u64,
+    slot_count: u64
+)
+    requires slot_cursor <= slot_count && slot_count <= seen.length
+    reaches none
+    terminates by slot_count - slot_cursor
+{
+    transition slot_cursor < slot_count {
+        false -> {},
+        true -> {
+            seen[slot_cursor] = false;
+            clear_seen_bools_loop(seen, slot_cursor + 1u64, slot_count)
+        }
+    }
 }
 
 machine cat_lower_bound(
@@ -59,43 +82,44 @@ machine cat_lower_bound(
     }
 }
 
-machine cat_shift_right(
-    cm: @mutable CatalogueMatcher,
-    pos: u64,
-    cur: u64
+machine cat_shift_right_slice(
+    entries: @mutable [CatalogueEntry],
+    insert_position: u64,
+    write_cursor: u64
 )
-    requires pos <= cur && cur < CA_MAX_ROWS
+    requires insert_position <= write_cursor && write_cursor < entries.length
     reaches none
-    terminates by cur - pos
+    terminates by write_cursor - insert_position
 {
-    transition cur > pos {
+    transition write_cursor > insert_position {
         true -> {
-            cm.entries[cur] = cm.entries[cur - 1u64];
-            cat_shift_right(cm, pos, cur - 1u64)
+            entries[write_cursor] = entries[write_cursor - 1u64];
+            cat_shift_right_slice(entries, insert_position, write_cursor - 1u64)
         },
         _ -> {}
     }
 }
 
-machine cat_insert_new(
-    cm: @mutable CatalogueMatcher,
-    pos: u64,
-    len: u64,
+machine cat_insert_new_slice(
+    state: @mutable CatalogueSliceState,
+    entries: @mutable [CatalogueEntry],
+    insert_position: u64,
+    entry_count: u64,
     path_id: u64,
     is_unconditional: bool
 ) -> bool
-    requires len <= CA_MAX_ROWS
+    requires entry_count <= entries.length
     reaches none
 {
-    transition len < CA_MAX_ROWS && pos <= len {
+    transition entry_count < entries.length && insert_position <= entry_count {
         true -> {
-            cat_shift_right(cm, pos, len);
-            cm.entries[pos] = CatalogueEntry { path_id: path_id, is_unconditional: is_unconditional };
-            cm.len = len + 1u64;
-            let cur_unc: u64 = cm.unconditional_count;
-            match is_unconditional && cur_unc < CA_MAX_ROWS {
+            cat_shift_right_slice(entries, insert_position, entry_count);
+            entries[insert_position] = CatalogueEntry { path_id: path_id, is_unconditional: is_unconditional };
+            state.len = entry_count + 1u64;
+            let cur_unc: u64 = state.unconditional_count;
+            match is_unconditional && cur_unc < entries.length {
                 true -> {
-                    cm.unconditional_count = cur_unc + 1u64;
+                    state.unconditional_count = cur_unc + 1u64;
                 },
                 false -> {}
             };
@@ -105,7 +129,33 @@ machine cat_insert_new(
     }
 }
 
-// Registers a catalogue path; returns false on duplicate path or capacity overflow.
+// Registers a catalogue path into a caller-owned slice; returns false on duplicate path or capacity overflow.
+public machine catalogue_register_into(
+    state: @mutable CatalogueSliceState,
+    entries: @mutable [CatalogueEntry],
+    path_id: u64,
+    is_unconditional: bool
+) -> bool
+    reaches none
+{
+    let entry_count: u64 = state.len;
+    transition entry_count <= entries.length {
+        true -> {
+            let insert_position: u64 = cat_lower_bound(@entries[0u64..entry_count], 0u64, entry_count, path_id);
+            transition insert_position < entry_count {
+                true ->
+                    match entries[insert_position].path_id == path_id {
+                        true -> false,
+                        false -> cat_insert_new_slice(state, entries, insert_position, entry_count, path_id, is_unconditional)
+                    },
+                false -> cat_insert_new_slice(state, entries, insert_position, entry_count, path_id, is_unconditional)
+            }
+        },
+        false -> false
+    }
+}
+
+// Registers a catalogue path (legacy 16-row wrapper); returns false on duplicate path or capacity overflow.
 public machine catalogue_register(
     cm: @mutable CatalogueMatcher,
     path_id: u64,
@@ -113,70 +163,65 @@ public machine catalogue_register(
 ) -> bool
     reaches none
 {
-    let len: u64 = cm.len;
-    transition len <= CA_MAX_ROWS {
-        true -> {
-            let pos: u64 = cat_lower_bound(@cm.entries[0u64..len], 0u64, len, path_id);
-            transition pos < len {
-                true ->
-                    match cm.entries[pos].path_id == path_id {
-                        true -> false,
-                        false -> cat_insert_new(cm, pos, len, path_id, is_unconditional)
-                    },
-                false -> cat_insert_new(cm, pos, len, path_id, is_unconditional)
-            }
-        },
-        false -> false
-    }
+    mutable slice_state: CatalogueSliceState = CatalogueSliceState { len: cm.len, unconditional_count: cm.unconditional_count };
+    let ok: bool = catalogue_register_into(@mutable slice_state, @mutable cm.entries[..], path_id, is_unconditional);
+    cm.len = slice_state.len;
+    cm.unconditional_count = slice_state.unconditional_count;
+    ok
 }
 
 machine check_strictly_increasing_claims(
     bindings: @[ReturnBindingRow],
-    idx: u64
+    binding_cursor: u64
 ) -> bool
-    requires idx <= bindings.length && bindings.length <= CA_MAX_ROWS
+    requires binding_cursor <= bindings.length
     reaches none
-    terminates by bindings.length - idx
+    terminates by bindings.length - binding_cursor
 {
-    match idx + 1u64 < bindings.length {
-        false -> true,
-        true ->
-            match bindings[idx].claim_id < bindings[idx + 1u64].claim_id {
-                true -> check_strictly_increasing_claims(bindings, idx + 1u64),
-                false -> false
+    match bindings.length == 0u64 {
+        true -> true,
+        false ->
+            match binding_cursor < bindings.length - 1u64 {
+                false -> true,
+                true ->
+                    match bindings[binding_cursor].claim_id < bindings[binding_cursor + 1u64].claim_id {
+                        true -> check_strictly_increasing_claims(bindings, binding_cursor + 1u64),
+                        false -> false
+                    }
             }
     }
 }
 
-machine check_return_bindings_loop(
-    cm: @CatalogueMatcher,
+machine check_return_bindings_slice_loop(
+    entries: @[CatalogueEntry],
+    entry_count: u64,
+    unconditional_count: u64,
     bindings: @[ReturnBindingRow],
-    idx: u64,
+    binding_cursor: u64,
     seen: @mutable [bool],
     unconditional_seen: u64
 ) -> bool
-    requires idx <= bindings.length && cm.len <= CA_MAX_ROWS && seen.length == CA_MAX_ROWS
+    requires binding_cursor <= bindings.length && entry_count <= entries.length && entry_count <= seen.length
     reaches none
-    terminates by bindings.length - idx
+    terminates by bindings.length - binding_cursor
 {
-    match idx < bindings.length {
-        false -> unconditional_seen == cm.unconditional_count,
+    match binding_cursor < bindings.length {
+        false -> unconditional_seen == unconditional_count,
         true -> {
-            let len: u64 = cm.len;
-            let path_id: u64 = bindings[idx].path_id;
-            let pos: u64 = cat_lower_bound(@cm.entries[0u64..len], 0u64, len, path_id);
-            match pos < len {
+            let path_id: u64 = bindings[binding_cursor].path_id;
+            let matched_position: u64 = cat_lower_bound(@entries[0u64..entry_count], 0u64, entry_count, path_id);
+            match matched_position < entry_count {
                 false -> false,
                 true ->
-                    match cm.entries[pos].path_id == path_id && !seen[pos] {
+                    match entries[matched_position].path_id == path_id && !seen[matched_position] {
                         false -> false,
                         true -> {
-                            seen[pos] = true;
-                            let next_unc: u64 = match cm.entries[pos].is_unconditional && unconditional_seen < CA_MAX_ROWS {
+                            seen[matched_position] = true;
+                            let next_unc: u64 = match entries[matched_position].is_unconditional && unconditional_seen < entry_count {
                                 true -> unconditional_seen + 1u64,
                                 false -> unconditional_seen
                             };
-                            check_return_bindings_loop(cm, bindings, idx + 1u64, seen, next_unc)
+                            check_return_bindings_slice_loop(entries, entry_count, unconditional_count, bindings, binding_cursor + 1u64, seen, next_unc)
                         }
                     }
             }
@@ -184,28 +229,31 @@ machine check_return_bindings_loop(
     }
 }
 
-// Mirrors Rust `structural_claims.rs::matches_paths` for a single return binding slice.
-public machine catalogue_matches_return(
-    cm: @CatalogueMatcher,
-    bindings: @[ReturnBindingRow]
+// Mirrors Rust `structural_claims.rs::matches_paths` over caller-owned catalogue and `seen` scratch slices.
+// Clears `seen[0..state.len]` on entry for dirty buffer reuse; fails closed (`false`) if `seen.length < state.len`.
+public machine catalogue_matches_return_with_scratch(
+    state: CatalogueSliceState,
+    entries: @[CatalogueEntry],
+    bindings: @[ReturnBindingRow],
+    seen: @mutable [bool]
 ) -> bool
     reaches none
 {
-    let len: u64 = cm.len;
-    match len > CA_MAX_ROWS {
+    let entry_count: u64 = state.len;
+    match entry_count > entries.length || entry_count > seen.length {
         true -> false,
         false ->
-            match len == 0u64 {
+            match entry_count == 0u64 {
                 true -> bindings.length == 0u64,
                 false ->
-                    match bindings.length < cm.unconditional_count || bindings.length > len {
+                    match bindings.length < state.unconditional_count || bindings.length > entry_count {
                         true -> false,
                         false ->
                             match check_strictly_increasing_claims(bindings, 0u64) {
                                 false -> false,
                                 true -> {
-                                    mutable seen: [bool; 16];
-                                    check_return_bindings_loop(cm, bindings, 0u64, @mutable seen[..], 0u64)
+                                    clear_seen_bools_loop(seen, 0u64, entry_count);
+                                    check_return_bindings_slice_loop(entries, entry_count, state.unconditional_count, bindings, 0u64, seen, 0u64)
                                 }
                             }
                     }
@@ -213,10 +261,27 @@ public machine catalogue_matches_return(
     }
 }
 
+// Mirrors Rust `structural_claims.rs::matches_paths` for a single return binding slice (legacy 16-row wrapper).
+public machine catalogue_matches_return(
+    cm: @CatalogueMatcher,
+    bindings: @[ReturnBindingRow]
+) -> bool
+    reaches none
+{
+    let slice_state: CatalogueSliceState = CatalogueSliceState { len: cm.len, unconditional_count: cm.unconditional_count };
+    mutable seen: [bool; 16];
+    catalogue_matches_return_with_scratch(slice_state, @cm.entries[..], bindings, @mutable seen[..])
+}
+
 // Mirrors Rust `borrowed_storage.rs::resolve` inline-to-open-addressed `(place, projection)` dedup table.
 public data AliasExpandKey [copy] {
     place_id: u64;
     proj_id: u64;
+}
+
+public data AliasExpandSliceState [copy] {
+    len: u64;
+    using_open_slots: bool;
 }
 
 public data AliasExpandSet [copy] {
@@ -263,96 +328,110 @@ machine expand_clear_slots(
     }
 }
 
-machine expand_place_slot(
+machine expand_place_slot_slice(
     slots: @mutable [u64],
     slot_index: u64,
     probes_done: u64,
     entry_index: u64
 )
-    requires slots.length == CA_EXPAND_SLOT_COUNT
-    requires slot_index < CA_EXPAND_SLOT_COUNT
-    requires probes_done <= CA_EXPAND_SLOT_COUNT
+    requires slots.length > 0u64
+    requires slot_index < slots.length
+    requires probes_done <= slots.length
     reaches none
-    terminates by CA_EXPAND_SLOT_COUNT - probes_done
+    terminates by slots.length - probes_done
 {
-    transition probes_done < CA_EXPAND_SLOT_COUNT {
+    transition probes_done < slots.length {
         false -> {},
         true ->
             match slots[slot_index] == CA_EXPAND_EMPTY_SLOT {
                 true -> {
                     slots[slot_index] = entry_index;
                 },
-                false -> expand_place_slot(slots, (slot_index + 1u64) & 31u64, probes_done + 1u64, entry_index)
+                false -> {
+                    let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                        true -> slot_index + 1u64,
+                        false -> 0u64
+                    };
+                    expand_place_slot_slice(slots, next_slot, probes_done + 1u64, entry_index)
+                }
             }
     }
 }
 
-machine expand_rebuild_slots(
-    set: @mutable AliasExpandSet,
-    entry_index: u64,
+machine expand_rebuild_slots_slice(
+    entries: @[AliasExpandKey],
+    slots: @mutable [u64],
+    entry_cursor: u64,
     entry_count: u64
 )
-    requires entry_count <= CA_MAX_ROWS && entry_index <= entry_count
+    requires slots.length > 0u64 && entry_count <= entries.length && entry_cursor <= entry_count
     reaches none
-    terminates by entry_count - entry_index
+    terminates by entry_count - entry_cursor
 {
-    transition entry_index < entry_count {
+    transition entry_cursor < entry_count {
         false -> {},
         true -> {
-            let start_slot: u64 = expand_key_hash(set.entries[entry_index]) & 31u64;
-            expand_place_slot(@mutable set.slots[..], start_slot, 0u64, entry_index);
-            expand_rebuild_slots(set, entry_index + 1u64, entry_count)
+            let start_slot: u64 = expand_key_hash(entries[entry_cursor]) % slots.length;
+            expand_place_slot_slice(slots, start_slot, 0u64, entry_cursor);
+            expand_rebuild_slots_slice(entries, slots, entry_cursor + 1u64, entry_count)
         }
     }
 }
 
 machine expand_linear_contains(
     entries: @[AliasExpandKey],
-    len: u64,
-    entry_index: u64,
+    entry_count: u64,
+    entry_cursor: u64,
     key: AliasExpandKey
 ) -> bool
-    requires len <= entries.length && entry_index <= len
+    requires entry_count <= entries.length && entry_cursor <= entry_count
     reaches none
-    terminates by len - entry_index
+    terminates by entry_count - entry_cursor
 {
-    transition entry_index < len {
+    transition entry_cursor < entry_count {
         false -> false,
         true ->
-            match expand_key_eq(entries[entry_index], key) {
+            match expand_key_eq(entries[entry_cursor], key) {
                 true -> true,
-                false -> expand_linear_contains(entries, len, entry_index + 1u64, key)
+                false -> expand_linear_contains(entries, entry_count, entry_cursor + 1u64, key)
             }
     }
 }
 
-machine expand_open_contains(
+machine expand_open_contains_slice(
     entries: @[AliasExpandKey],
+    entry_count: u64,
     slots: @[u64],
     slot_index: u64,
     probes_done: u64,
     key: AliasExpandKey
 ) -> bool
-    requires entries.length == CA_MAX_ROWS
-    requires slots.length == CA_EXPAND_SLOT_COUNT
-    requires slot_index < CA_EXPAND_SLOT_COUNT
-    requires probes_done <= CA_EXPAND_SLOT_COUNT
+    requires entry_count <= entries.length
+    requires slots.length > 0u64
+    requires slot_index < slots.length
+    requires probes_done <= slots.length
     reaches none
-    terminates by CA_EXPAND_SLOT_COUNT - probes_done
+    terminates by slots.length - probes_done
 {
-    transition probes_done < CA_EXPAND_SLOT_COUNT {
+    transition probes_done < slots.length {
         false -> false,
         true -> {
             let entry_index: u64 = slots[slot_index];
             match entry_index == CA_EXPAND_EMPTY_SLOT {
                 true -> false,
                 false ->
-                    match entry_index < CA_MAX_ROWS {
+                    match entry_index < entry_count {
                         false -> false,
                         true ->
                             match expand_key_eq(entries[entry_index], key) {
                                 true -> true,
-                                false -> expand_open_contains(entries, slots, (slot_index + 1u64) & 31u64, probes_done + 1u64, key)
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                                        true -> slot_index + 1u64,
+                                        false -> 0u64
+                                    };
+                                    expand_open_contains_slice(entries, entry_count, slots, next_slot, probes_done + 1u64, key)
+                                }
                             }
                     }
             }
@@ -360,48 +439,78 @@ machine expand_open_contains(
     }
 }
 
-// Inserts `(place_id, proj_id)`; returns true iff newly inserted, false on duplicate/full.
+// Inserts `(place_id, proj_id)` into caller-owned `entries` and open-addressed `slots` slices;
+// returns true iff newly inserted, false on duplicate or capacity exhaustion.
+// Requires `slots.length > next_len` once promoted past `CA_EXPAND_INLINE_LIMIT`.
+public machine alias_expand_insert_into(
+    state: @mutable AliasExpandSliceState,
+    entries: @mutable [AliasExpandKey],
+    slots: @mutable [u64],
+    key: AliasExpandKey
+) -> bool
+    reaches none
+{
+    let entry_count: u64 = state.len;
+    transition entry_count <= entries.length {
+        false -> false,
+        true -> {
+            transition state.using_open_slots && slots.length == 0u64 {
+                true -> false,
+                false -> {
+                    let present: bool = match
+                    state.using_open_slots {
+                        true -> {
+                            let start_slot: u64 = expand_key_hash(key) % slots.length;
+                            expand_open_contains_slice(@entries[..], entry_count, @slots[..], start_slot, 0u64, key)
+                        }, false -> expand_linear_contains(@entries[..], entry_count, 0u64, key)
+                    }
+                    ;
+                    match present || entry_count >= entries.length {
+                        true -> false,
+                        false -> {
+                            let next_count: u64 = entry_count + 1u64;
+                            let needs_open: bool = state.using_open_slots || next_count > CA_EXPAND_INLINE_LIMIT;
+                            match needs_open && slots.length <= next_count {
+                                true -> false,
+                                false -> {
+                                    entries[entry_count] = key;
+                                    state.len = next_count;
+                                    match state.using_open_slots {
+                                        true -> {
+                                            let start_slot: u64 = expand_key_hash(key) % slots.length;
+                                            expand_place_slot_slice(slots, start_slot, 0u64, entry_count);
+                                        },
+                                        false ->
+                                            match next_count > CA_EXPAND_INLINE_LIMIT {
+                                                true -> {
+                                                    expand_clear_slots(slots, 0u64);
+                                                    expand_rebuild_slots_slice(@entries[..], slots, 0u64, next_count);
+                                                    state.using_open_slots = true;
+                                                },
+                                                false -> {}
+                                            }
+                                    };
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Inserts `(place_id, proj_id)` (legacy 16-key / 32-slot wrapper); returns true iff newly inserted, false on duplicate/full.
 public machine alias_expand_insert(
     set: @mutable AliasExpandSet,
     key: AliasExpandKey
 ) -> bool
     reaches none
 {
-    let len: u64 = set.len;
-    transition len <= CA_MAX_ROWS {
-        false -> false,
-        true -> {
-            let present: bool = match set.using_open_slots {
-                true -> {
-                    let start_slot: u64 = expand_key_hash(key) & 31u64;
-                    expand_open_contains(@set.entries[..], @set.slots[..], start_slot, 0u64, key)
-                },
-                false -> expand_linear_contains(@set.entries[..], len, 0u64, key)
-            };
-            match present || len >= CA_MAX_ROWS {
-                true -> false,
-                false -> {
-                    set.entries[len] = key;
-                    let next_len: u64 = len + 1u64;
-                    set.len = next_len;
-                    match set.using_open_slots {
-                        true -> {
-                            let start_slot: u64 = expand_key_hash(key) & 31u64;
-                            expand_place_slot(@mutable set.slots[..], start_slot, 0u64, len);
-                        },
-                        false ->
-                            match next_len > CA_EXPAND_INLINE_LIMIT {
-                                true -> {
-                                    expand_clear_slots(@mutable set.slots[..], 0u64);
-                                    expand_rebuild_slots(set, 0u64, next_len);
-                                    set.using_open_slots = true;
-                                },
-                                false -> {}
-                            }
-                    };
-                    true
-                }
-            }
-        }
-    }
+    mutable slice_state: AliasExpandSliceState = AliasExpandSliceState { len: set.len, using_open_slots: set.using_open_slots };
+    let inserted: bool = alias_expand_insert_into(@mutable slice_state, @mutable set.entries[..], @mutable set.slots[..], key);
+    set.len = slice_state.len;
+    set.using_open_slots = slice_state.using_open_slots;
+    inserted
 }

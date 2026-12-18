@@ -15,6 +15,17 @@ public machine catalogue_register(
     |cat|::catalogue_register(cm, path_id, is_unconditional)
 }
 
+public machine catalogue_register_into(
+    state: @mutable |cat|::CatalogueSliceState,
+    entries: @mutable [|cat|::CatalogueEntry],
+    path_id: u64,
+    is_unconditional: bool
+) -> bool
+    reaches none
+{
+    |cat|::catalogue_register_into(state, entries, path_id, is_unconditional)
+}
+
 public machine catalogue_matches_return(
     cm: @|cat|::CatalogueMatcher,
     bindings: @[|cat|::ReturnBindingRow]
@@ -24,6 +35,17 @@ public machine catalogue_matches_return(
     |cat|::catalogue_matches_return(cm, bindings)
 }
 
+public machine catalogue_matches_return_with_scratch(
+    state: |cat|::CatalogueSliceState,
+    entries: @[|cat|::CatalogueEntry],
+    bindings: @[|cat|::ReturnBindingRow],
+    seen: @mutable [bool]
+) -> bool
+    reaches none
+{
+    |cat|::catalogue_matches_return_with_scratch(state, entries, bindings, seen)
+}
+
 public machine alias_expand_insert(
     set: @mutable |cat|::AliasExpandSet,
     key: |cat|::AliasExpandKey
@@ -31,6 +53,17 @@ public machine alias_expand_insert(
     reaches none
 {
     |cat|::alias_expand_insert(set, key)
+}
+
+public machine alias_expand_insert_into(
+    state: @mutable |cat|::AliasExpandSliceState,
+    entries: @mutable [|cat|::AliasExpandKey],
+    slots: @mutable [u64],
+    key: |cat|::AliasExpandKey
+) -> bool
+    reaches none
+{
+    |cat|::alias_expand_insert_into(state, entries, slots, key)
 }
 
 public machine validate_vacant_structural_local(
