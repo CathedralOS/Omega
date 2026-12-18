@@ -7089,6 +7089,13 @@ pub(super) fn carrier_name_for_type_reference(
                 let raw = ident.as_str(context.syntax);
                 return Some(raw.to_owned());
             }
+            syntax_trees::types::TypeReferenceNode::Generic {
+                base_name,
+                arguments,
+                ..
+            } if arguments.is_empty() => {
+                return Some(base_name.as_str(context.syntax).to_owned());
+            }
             _ => return None,
         }
     }
