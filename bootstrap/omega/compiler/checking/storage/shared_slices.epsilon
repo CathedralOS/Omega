@@ -36,6 +36,7 @@ machine OmegaScalarCompiler::direct_loan_backing(@mutable self, expression: i32)
         OmegaCheckedValueKind::QuotedBytes -> OmegaLoanBacking::Image
         OmegaCheckedValueKind::ForwardedReference -> OmegaLoanBacking::Slot(self.value_payloads[expression])
         OmegaCheckedValueKind::Borrow -> place_origin(self.value_payloads[expression])
+        OmegaCheckedValueKind::ConstantBorrow -> OmegaLoanBacking::Image
         OmegaCheckedValueKind::SliceRange -> slice_range(self.slice_ranges[expression])
         OmegaCheckedValueKind::SliceSubrange -> subrange(self.slice_subranges[expression].backing)
         _ -> OmegaLoanBacking::Computed
@@ -3703,8 +3704,21 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine midpoint_len_add(expr: i32, row: OmegaBinaryExpressionSyntax) {
         transition omega_unsigned_width(self.cell_types[98304 + expr]) > 0 {
-            true -> sub_offset_len_add(expr, row)
+            true -> guard_diff_len_add(expr, row)
             _ -> entry_minimum()
+        }
+    }
+    machine guard_diff_len_add(expr: i32, row: OmegaBinaryExpressionSyntax) {
+        transition expr == index {
+            true -> guard_diff_len_check(expr, row,
+                self.guard_diff_upper_operand(state_index, before, row.left, row.right, guard, truth, strict, 1))
+            _ -> sub_offset_len_add(expr, row)
+        }
+    }
+    machine guard_diff_len_check(expr: i32, row: OmegaBinaryExpressionSyntax, hi: i32) {
+        transition (hi >= 0) && (self.slice_length_operand(hi, slot) == 1) {
+            true -> 1
+            _ -> sub_offset_len_add(expr, row)
         }
     }
     machine sub_offset_len_add(expr: i32, row: OmegaBinaryExpressionSyntax) {

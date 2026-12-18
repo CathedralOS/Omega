@@ -35,7 +35,82 @@ machine OmegaScalarCompiler::prove_literal_sum(
                  OmegaGuardGoal::U64BelowMax(state_index, before, row.left, low)) == 1) ||
               (self.statement_arm_place_u64_below_max(state_index, before, row.left, low) == 1) ||
               (self.derived_below_max(source, state_index, before, row.left, low) == 1) ||
-              ((carrier == 64) && (low == 1) && (self.strict_sum_below_max(source, state_index, before, row.left) == 1)))));
+              ((carrier == 64) && (low == 1) &&
+                ((self.strict_sum_below_max(source, state_index, before, row.left) == 1) ||
+                 (self.below_any_slice_length(source, state_index, before, row.left,
+                    self.value_guard.condition, self.value_guard.truth) == 1) ||
+                 (self.below_call_param_upper(source, state_index, before, row.left,
+                    self.value_guard.condition, self.value_guard.truth) == 1))))));
+    }
+}
+
+// Any u64 expression strictly below a live slice parameter's length is strictly
+// below u64::MAX, so adding 1u64 cannot overflow.
+// If an immutable u64 local `v = call(...)` has `ensures result <= arg` (or `< arg`)
+// for an immutable u64 argument `arg`, and `v != arg` holds in the active/enclosing
+// branch scope, then `v < arg <= u64::MAX`, so `v + 1u64` cannot overflow.
+machine OmegaScalarCompiler::below_call_param_upper(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expr: i32, guard: i32, truth: i32
+) -> i32 {
+    let origin: i32 = self.immutable_value_source(expr);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::Call -> check_callee(origin, self.value_payloads[origin])
+        _ -> 0
+    }
+    machine check_callee(origin: i32, callee: i32) {
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
+            (self.result_param_upper[callee] >= 0) {
+            true -> check_call(callee, self.parser.call_expressions[self.parser.expressions[origin].payload0])
+            _ -> 0
+        }
+    }
+    machine check_call(callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (self.result_param_upper[callee] < crow.argument_count) &&
+            (self.pure_arguments(crow.first_argument, crow.argument_count) == 1) {
+            true -> check_arg(callee, self.parser.call_arguments[crow.first_argument + self.result_param_upper[callee]])
+            _ -> 0
+        }
+    }
+    machine check_arg(callee: i32, arg: i32) {
+        transition omega_unsigned_width(self.cell_types[98304 + arg]) > 0 {
+            true -> check_strict(callee, arg)
+            _ -> 0
+        }
+    }
+    machine check_strict(callee: i32, arg: i32) {
+        transition self.result_param_strict[callee] {
+            1 -> 1
+            _ -> check_ne(self.ordered_scalar_cell(source, state_index, before, expr, 1, 1),
+                self.ordered_scalar_cell(source, state_index, before, arg, 1, 1))
+        }
+    }
+    machine check_ne(lcell: i32, rcell: i32) {
+        transition (lcell >= 0) && (rcell >= 0) &&
+            (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(lcell, 0, rcell, 0), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(lcell, 0, rcell, 0)) == 1)) {
+            true -> 1
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::below_any_slice_length(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expr: i32, guard: i32, truth: i32
+) -> i32 {
+    let first: i32 = self.state_first_parameter(state_index);
+    transition true { true -> scan(first, first + self.state_parameter_count(state_index)) }
+    machine scan(slot: i32, end_slot: i32) {
+        transition slot < end_slot {
+            true -> check_slot(slot, end_slot)
+            _ -> 0
+        }
+    }
+    machine check_slot(slot: i32, end_slot: i32) {
+        transition (omega_slice_element(self.parameter_types[slot]) > 0) &&
+            (self.prove_index_at_length(source, state_index, before, expr, slot, guard, truth, 1) == 1) {
+            true -> 1
+            _ -> scan(slot + 1, end_slot)
+        }
     }
 }
 
@@ -796,14 +871,23 @@ machine OmegaScalarCompiler::wide_sum_fits_bounded(@mutable self, source: @[u8],
     }
     machine exact_capacity(value: i32, small: i32, bound: i32, retry: i32) {
         transition width {
-            32 -> check_exact(value, small, bound ^ -1, 0, retry)
-            64 -> check_exact(value, small, bound ^ -1, -1, retry)
+            32 -> check_exact(value, small, bound, bound ^ -1, 0, retry)
+            64 -> check_exact(value, small, bound, bound ^ -1, -1, retry)
             _ -> swapped(retry)
         }
     }
-    machine check_exact(value: i32, small: i32, rem_low: i32, rem_high: i32, retry: i32) {
-        transition self.prove_word_ceiling(source, state, before, value, rem_low, rem_high, guard, truth) {
-            1 -> 1
+    machine check_exact(value: i32, small: i32, bound: i32, rem_low: i32, rem_high: i32, retry: i32) {
+        transition (bound == 0) ||
+            (self.prove_word_ceiling(source, state, before, value, rem_low, rem_high, guard, truth) == 1) ||
+            ((bound >= 1) && (
+                (self.formal_offset_bound(source, state, before, value, bound) == 1) ||
+                (self.guard_implies(OmegaGuardGoal::U64BelowMax(state, before, value, bound), guard, truth) == 1) ||
+                (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::U64BelowMax(state, before, value, bound)) == 1) ||
+                (self.statement_arm_indexed_goal(state, before, value, OmegaGuardGoal::U64BelowMax(state, before, value, bound)) == 1) ||
+                (self.statement_arm_place_u64_below_max(state, before, value, bound) == 1) ||
+                (self.derived_below_max(source, state, before, value, bound) == 1) ||
+                ((width == 64) && (bound == 1) && (self.strict_sum_below_max(source, state, before, value) == 1)))) {
+            true -> 1
             _ -> bit_width(value, small, retry)
         }
     }
@@ -2575,6 +2659,8 @@ machine OmegaScalarCompiler::local_field_value_upper(
         b: OmegaResultFieldBound, best: OmegaWordUpper) {
         transition b.is_slice_len {
             2 -> bound_const(callee, crow, offset, b, best)
+            18 -> scan(callee, crow, offset + 1,
+                omega_word_upper_min(best, OmegaWordUpper::AtMost(b.param_offset, b.guard_value)))
             0 -> arg_scalar(callee, crow, offset, b, best)
             1 -> arg_slice(callee, crow, offset, b, best)
             _ -> scan(callee, crow, offset + 1, best)

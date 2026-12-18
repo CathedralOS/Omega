@@ -181,6 +181,39 @@ machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], stat
         transition (width == 64) &&
             (self.slice_term_zero_addend_subrange(source, state, before, term, slice, sub, strict, first, count, target, guard, truth) == 1) {
             true -> 1
+            _ -> subrange_exact(strict, self.subrange_exact_length_expr(state, sub))
+        }
+    }
+    machine subrange_exact(strict: i32, len_expr: i32) {
+        transition len_expr >= 0 {
+            true -> subrange_exact_sum(strict, len_expr, self.equation_terms[term])
+            _ -> length(strict, self.known_slice_length(source, slice))
+        }
+    }
+    machine subrange_exact_sum(strict: i32, len_expr: i32, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Addition{left, right} -> subrange_exact_add(strict, len_expr, self.term_slot(left), self.term_slot(right))
+            _ -> subrange_exact_cell(strict, self.ordered_scalar_cell(source, state, before, len_expr, 1, 1))
+        }
+    }
+    machine subrange_exact_add(strict: i32, len_expr: i32, left_slot: i32, right_slot: i32) {
+        transition (left_slot >= 0) && (right_slot >= 0) {
+            true -> subrange_exact_add_args(strict, len_expr,
+                self.equation_argument(left_slot, first, count, target),
+                self.equation_argument(right_slot, first, count, target))
+            _ -> subrange_exact_cell(strict, self.ordered_scalar_cell(source, state, before, len_expr, 1, 1))
+        }
+    }
+    machine subrange_exact_add_args(strict: i32, len_expr: i32, left_arg: i32, right_arg: i32) {
+        transition (left_arg >= 0) && (right_arg >= 0) &&
+            (self.prove_variable_sum(state, before, left_arg, right_arg, len_expr, relation, guard, truth) == 1) {
+            true -> 1
+            _ -> subrange_exact_cell(strict, self.ordered_scalar_cell(source, state, before, len_expr, 1, 1))
+        }
+    }
+    machine subrange_exact_cell(strict: i32, cell: i32) {
+        transition cell >= 0 {
+            true -> forward(strict, cell, 0)
             _ -> length(strict, self.known_slice_length(source, slice))
         }
     }

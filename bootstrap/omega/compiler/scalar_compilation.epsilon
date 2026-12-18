@@ -12,6 +12,7 @@ data OmegaCheckedValueKind {
     case RepresentationCast;
     case Place;
     case Borrow;
+    case ConstantBorrow;
     case RecordLiteral;
     case ArrayLiteral;
     case PackedByteAdd;
@@ -4629,6 +4630,7 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::RepresentationCast -> self.emit_value(self.value_payloads[expression])
         OmegaCheckedValueKind::Place -> self.emit_place_value(expression)
         OmegaCheckedValueKind::Borrow -> self.emit_place_address(self.value_payloads[expression])
+        OmegaCheckedValueKind::ConstantBorrow -> self.emit_constant_address(self.value_payloads[expression])
         OmegaCheckedValueKind::PackedByteEquality -> self.emit_packed_binary(expression, OmegaCheckedValueKind::PackedByteEquality)
         OmegaCheckedValueKind::PackedByteAdd -> self.emit_packed_binary(expression, OmegaCheckedValueKind::PackedByteAdd)
         OmegaCheckedValueKind::PackedByteSub -> self.emit_packed_binary(expression, OmegaCheckedValueKind::PackedByteSub)
@@ -9868,6 +9870,30 @@ machine OmegaScalarCompiler::check_borrow(
         }
     }
     machine place() {
+        let const_image: i32 = self.visible_array_constant(source, state_index, before, place_expression);
+        transition const_image >= 0 {
+            true -> constant_borrow(const_image)
+            _ -> place_storage()
+        }
+    }
+    machine constant_borrow(image: i32) {
+        transition access == 0 {
+            true -> constant_type(image)
+            _ -> rejected()
+        }
+    }
+    machine constant_type(image: i32) {
+        transition self.matches_array_or_value(source, self.const_types[image], self.reference_target(expected)) {
+            true -> constant_retain(image)
+            _ -> rejected()
+        }
+    }
+    machine constant_retain(image: i32) {
+        self.value_kinds[expression] = OmegaCheckedValueKind::ConstantBorrow;
+        self.value_payloads[expression] = image;
+        return 1;
+    }
+    machine place_storage() {
         transition self.check_place(source, state_index, before, place_expression, access) {
             1 -> type()
             _ -> 0
@@ -12181,7 +12207,10 @@ machine OmegaScalarCompiler::prove_place_bound(
         }
     }
     machine local_record_field_init(idx: i32, row: OmegaLocalDataStatementSyntax) {
-        transition (row.is_mutable == 0) && (row.has_initial_value == 1) &&
+        transition ((row.is_mutable == 0) ||
+                (self.place_unchanged_between(state_index, self.local_befores[idx] + 1, before,
+                    root, offset, omega_unsigned_width(kind) / 8) == 1)) &&
+            (row.has_initial_value == 1) &&
             (self.prove_result_field_const_upper(source, state_index, self.local_befores[idx],
                 row.initial_value, field, maximum,
                 self.local_guard_conditions[idx] - 1, self.local_guard_truths[idx], 8) == 1) {
@@ -13209,6 +13238,7 @@ machine OmegaScalarCompiler::retain_call_effects(
     machine borrowed(index: i32, expression: i32) {
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::Borrow -> place_range(index, self.value_payloads[expression])
+            OmegaCheckedValueKind::ConstantBorrow -> next(index + 1)
             OmegaCheckedValueKind::ForwardedReference -> place_range(index, expression)
             OmegaCheckedValueKind::SliceRange -> slice_range(index, expression)
             OmegaCheckedValueKind::SliceSubrange -> range(index, self.slice_subranges[expression].backing)
