@@ -508,3 +508,129 @@ public machine elide_fallthrough_jumps(
         }
     }
 }
+
+public const BLOCK_ORDER_DENSE: u8 = 0u8;
+public const BLOCK_ORDER_STRICTLY_SORTED: u8 = 1u8;
+public const BLOCK_ORDER_UNSORTED: u8 = 2u8;
+
+// Single-pass dense SoA classification mirroring `ordinary::BlockPositionLookup::build`.
+public machine classify_ordinary_block_ids(
+    block_ids: @[u32]
+) -> u8 {
+    scan_order(block_ids, 0u64, true, true, 0u32)
+
+    machine scan_order(
+        ids: @[u32],
+        idx: u64,
+        is_dense: bool,
+        is_strictly_sorted: bool,
+        prev_id: u32
+    ) -> u8
+        requires idx <= ids.length
+        terminates by ids.length - idx
+    {
+        transition idx < ids.length {
+            false ->
+                match is_dense {
+                    true -> BLOCK_ORDER_DENSE,
+                    false ->
+                        match is_strictly_sorted {
+                            true -> BLOCK_ORDER_STRICTLY_SORTED,
+                            false -> BLOCK_ORDER_UNSORTED
+                        }
+                },
+            true -> {
+                let curr: u32 = ids[idx];
+                let next_dense: bool = is_dense && (curr as u64 == idx);
+                let next_sorted: bool = match idx == 0u64 {
+                    true -> is_strictly_sorted,
+                    false -> is_strictly_sorted && prev_id < curr
+                };
+                scan_order(ids, idx + 1u64, next_dense, next_sorted, curr)
+            }
+        }
+    }
+}
+
+// Mirrors `ordinary::BlockPositionLookup::get` over a dense SoA `@[u32]` block-ID column:
+// O(1) direct index when dense, O(log B) binary search when strictly sorted, and linear
+// scan fallback when unsorted. Returns `block_ids.length` when absent.
+public machine find_ordinary_block_position(
+    block_ids: @[u32],
+    target_block: u32,
+    order_kind: u8
+) -> u64
+    ensures result <= block_ids.length
+{
+    match order_kind == BLOCK_ORDER_DENSE {
+        true -> {
+            let direct: u64 = target_block as u64;
+            match direct < block_ids.length {
+                true -> direct,
+                false -> block_ids.length
+            }
+        },
+        false ->
+            match order_kind == BLOCK_ORDER_STRICTLY_SORTED {
+                true -> {
+                    let pos: u64 = lower_bound_block(block_ids, target_block, 0u64, block_ids.length);
+                    match pos < block_ids.length {
+                        true ->
+                            match block_ids[pos] == target_block {
+                                true -> pos,
+                                false -> block_ids.length
+                            },
+                        false -> block_ids.length
+                    }
+                },
+                false -> scan_block_linear(block_ids, target_block, 0u64)
+            }
+    }
+
+    machine lower_bound_block(
+        ids: @[u32],
+        target: u32,
+        lo: u64,
+        len: u64
+    ) -> u64
+        requires lo <= ids.length && len <= ids.length - lo
+        ensures result <= ids.length
+        terminates by len
+    {
+        match len == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = len / 2u64;
+                match half < len && half < ids.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match ids[mid] < target {
+                            true -> lower_bound_block(ids, target, mid + 1u64, len - half - 1u64),
+                            false -> lower_bound_block(ids, target, lo, half)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_block_linear(
+        ids: @[u32],
+        target: u32,
+        idx: u64
+    ) -> u64
+        requires idx <= ids.length
+        ensures result <= ids.length
+        terminates by ids.length - idx
+    {
+        transition idx < ids.length {
+            false -> ids.length,
+            true ->
+                match ids[idx] == target {
+                    true -> idx,
+                    false -> scan_block_linear(ids, target, idx + 1u64)
+                }
+        }
+    }
+}
