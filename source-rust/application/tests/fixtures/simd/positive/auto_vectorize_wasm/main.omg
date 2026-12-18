@@ -1,0 +1,334 @@
+use {omega}/language/core/numeric/numeric_conversion.omg as convert;
+
+trait Checks {
+    machine suite()
+        terminates?
+        crashes? Trap;
+}
+
+machine expect(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> done(),
+        false -> failed()
+    }
+    machine done() {
+    }
+    machine failed()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine multiply_add(
+    source: @[i32; 24],
+    bias: @[i32; 24],
+    output: @mutable [i32; 24],
+    factor: i32,
+    start: u64,
+    end: u64
+)
+    requires end <= 24u64
+    terminates?
+{
+    transition {
+        _ -> visit(source, bias, output, factor, start, end)
+    }
+
+    machine visit(
+        source: @[i32; 24],
+        bias: @[i32; 24],
+        output: @mutable [i32; 24],
+        factor: i32,
+        index: u64,
+        end: u64
+    )
+        requires end <= 24u64
+        terminates?
+    {
+        transition index < end {
+            true -> {
+                output[index] = (source[index] *% factor) +% bias[index];
+                transition {
+                    _ -> visit(source, bias, output, factor, index + 1u64, end)
+                }
+            },
+            false -> done()
+        }
+    }
+    machine done() {
+    }
+}
+
+machine check_multiply_add()
+    satisfies Checks::suite
+    terminates?
+    crashes? Trap
+{
+    mutable source: [i32; 24];
+    mutable bias: [i32; 24];
+    mutable output: [i32; 24];
+    source[1] = 2147483647i32;
+    source[5] = -13i32;
+    source[12] = 17i32;
+    source[16] = -7i32;
+    source[20] = 11i32;
+    source[22] = 13i32;
+    bias[1] = 11i32;
+    bias[5] = 3i32;
+    bias[12] = -4i32;
+    bias[16] = 5i32;
+    bias[20] = 7i32;
+    bias[22] = -1i32;
+    output[0] = 101i32;
+    output[23] = 103i32;
+    // Empty ranges must never enter a vector loop, even when the start wraps on increment.
+    multiply_add(@source, @bias, @mutable output, 2i32, 0u64, 0u64);
+    multiply_add(@source, @bias, @mutable output, 2i32, 18446744073709551615u64, 23u64);
+    expect(output[0] == 101i32 && output[1] == 0i32 && output[23] == 103i32);
+    // Four full vectors, one cleanup vector and a two-element scalar tail.
+    multiply_add(@source, @bias, @mutable output, 2i32, 1u64, 23u64);
+    expect(output[0] == 101i32 && output[1] == 9i32 && output[16] == -9i32);
+    expect(output[5] == -23i32 && output[12] == 30i32);
+    expect(output[20] == 29i32 && output[22] == 25i32 && output[23] == 103i32);
+    multiply_add(@source, @bias, @mutable output, -3i32, 20u64, 21u64);
+    expect(output[20] == -26i32 && output[22] == 25i32 && output[23] == 103i32);
+}
+
+machine add_halfwords(
+    source: @[i16; 20],
+    output: @mutable [i16; 20],
+    increment: i16,
+    index: u64
+)
+    terminates?
+{
+    transition index < 19u64 {
+        true -> {
+            output[index] = source[index] +% increment;
+            transition {
+                _ -> add_halfwords(source, output, increment, index + 1u64)
+            }
+        },
+        false -> done()
+    }
+    machine done() {
+    }
+}
+
+machine check_halfwords()
+    satisfies Checks::suite
+    terminates?
+    crashes? Trap
+{
+    mutable source: [i16; 20];
+    mutable output: [i16; 20];
+    source[1] = 32767i16;
+    source[8] = -9i16;
+    source[9] = -32768i16;
+    source[16] = 14i16;
+    source[18] = 111i16;
+    output[0] = 123i16;
+    output[19] = 321i16;
+    add_halfwords(@source, @mutable output, 1i16, 1u64);
+    expect(output[0] == 123i16 && output[1] == -32768i16 && output[8] == -8i16);
+    expect(output[9] == -32767i16 && output[16] == 15i16 && output[18] == 112i16 && output[19] == 321i16);
+}
+
+data Rows {
+    source: [i32; 12];
+    output: [i32; 12];
+}
+
+machine truncate_signed(
+    rows: @mutable Rows,
+    index: u64
+)
+    terminates?
+{
+    transition index < 11u64 {
+        true -> {
+            rows.output[index] = |convert|::narrow_i32_to_i16_wrapping(rows.source[index]) as i32;
+            transition {
+                _ -> truncate_signed(rows, index + 1u64)
+            }
+        },
+        false -> done()
+    }
+    machine done() {
+    }
+}
+
+machine check_truncation()
+    satisfies Checks::suite
+    terminates?
+    crashes? Trap
+{
+    mutable rows: Rows;
+    rows.source[1] = 65535i32;
+    rows.source[2] = 32768i32;
+    rows.source[3] = 65537i32;
+    rows.source[4] = -32769i32;
+    rows.source[8] = -65539i32;
+    rows.source[10] = -1i32;
+    rows.output[0] = 101i32;
+    rows.output[11] = 103i32;
+    truncate_signed(@mutable rows, 1u64);
+    expect(rows.output[0] == 101i32 && rows.output[1] == -1i32 && rows.output[2] == -32768i32);
+    expect(rows.output[3] == 1i32 && rows.output[4] == 32767i32 && rows.output[8] == -3i32);
+    expect(rows.output[10] == -1i32 && rows.output[11] == 103i32 && rows.source[4] == -32769i32);
+}
+
+machine store_shifted(
+    source: @[i32; 12],
+    output: @mutable [i16; 12],
+    shift: u32,
+    index: u64
+)
+    terminates?
+{
+    transition index < 11u64 {
+        true -> {
+            let word: i32 = source[index] <<% (shift & 31u32);
+            output[index] = |convert|::narrow_i32_to_i16_wrapping(word);
+            transition {
+                _ -> store_shifted(source, output, shift, index + 1u64)
+            }
+        },
+        false -> done()
+    }
+    machine done() {
+    }
+}
+
+machine check_shift(
+    shift: u32,
+    first: i16,
+    second: i16,
+    third: i16,
+    fourth: i16
+)
+    terminates?
+    crashes? Trap
+{
+    mutable source: [i32; 12];
+    mutable output: [i16; 12];
+    source[1] = 65537i32;
+    source[2] = -32769i32;
+    source[3] = 32768i32;
+    source[4] = -2i32;
+    source[8] = 65537i32;
+    source[10] = -32769i32;
+    output[0] = 111i16;
+    output[11] = 333i16;
+    output[1] = 222i16;
+    output[8] = 444i16;
+    output[10] = 555i16;
+    store_shifted(@source, @mutable output, shift, 1u64);
+    expect(output[0] == 111i16 && output[1] == first && output[2] == second);
+    expect(output[3] == third && output[4] == fourth && output[8] == first);
+    expect(output[10] == second && output[11] == 333i16);
+}
+
+machine check_narrow_store()
+    satisfies Checks::suite
+    terminates?
+    crashes? Trap
+{
+    check_shift(0u32, 1i16, 32767i16, -32768i16, -2i16);
+    check_shift(15u32, -32768i16, -32768i16, 0i16, 0i16);
+    check_shift(16u32, 0i16, 0i16, 0i16, 0i16);
+    check_shift(31u32, 0i16, 0i16, 0i16, 0i16);
+    check_shift(4294967295u32, 0i16, 0i16, 0i16, 0i16);
+    check_shift(32u32, 1i16, 32767i16, -32768i16, -2i16);
+    check_shift(33u32, 2i16, -2i16, 0i16, -4i16);
+}
+
+machine store_offset_wrapping(
+    source: @[i32; 24],
+    output: @mutable [i16; 12],
+    offset: u64,
+    shift: u32,
+    index: u64
+)
+    requires offset <= 12u64
+    terminates?
+{
+    transition index < 11u64 {
+        true -> {
+            let word: i32 = source[index + offset] <<% (shift & 31u32);
+            output[index] = |convert|::narrow_i32_to_i16_wrapping(word);
+            transition {
+                _ -> store_offset_wrapping(source, output, offset, shift, index + 1u64)
+            }
+        },
+        false -> done()
+    }
+    machine done() {
+    }
+}
+
+// Keep the loop identical except for the conversion. A matching signature
+// alone does not establish that a call preserves the low sixteen bits.
+machine store_offset_saturating(
+    source: @[i32; 24],
+    output: @mutable [i16; 12],
+    offset: u64,
+    shift: u32,
+    index: u64
+)
+    requires offset <= 12u64
+    terminates?
+{
+    transition index < 11u64 {
+        true -> {
+            let word: i32 = source[index + offset] <<% (shift & 31u32);
+            output[index] = |convert|::narrow_i32_to_i16_saturating(word);
+            transition {
+                _ -> store_offset_saturating(source, output, offset, shift, index + 1u64)
+            }
+        },
+        false -> done()
+    }
+    machine done() {
+    }
+}
+
+machine check_offset_conversions()
+    satisfies Checks::suite
+    terminates?
+    crashes? Trap
+{
+    mutable source: [i32; 24];
+    mutable output: [i16; 12];
+    source[13] = 65537i32;
+    source[16] = -32769i32;
+    source[17] = 16384i32;
+    source[20] = -5i32;
+    source[22] = -65537i32;
+    output[0] = 111i16;
+    output[11] = 333i16;
+    store_offset_wrapping(@source, @mutable output, 12u64, 33u32, 1u64);
+    expect(output[1] == 2i16 && output[4] == -2i16 && output[5] == -32768i16);
+    expect(output[8] == -10i16 && output[10] == -2i16);
+    expect(output[0] == 111i16 && output[11] == 333i16);
+    store_offset_saturating(@source, @mutable output, 12u64, 33u32, 1u64);
+    expect(output[1] == 32767i16 && output[4] == -32768i16 && output[5] == 32767i16);
+    expect(output[8] == -10i16 && output[10] == -32768i16);
+    expect(output[0] == 111i16 && output[11] == 333i16);
+}
+
+public machine entry()
+    terminates?
+    crashes? Trap
+{
+    check_multiply_add();
+    check_halfwords();
+    check_truncation();
+    check_narrow_store();
+    check_offset_conversions();
+}
