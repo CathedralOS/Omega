@@ -4,6 +4,7 @@
 // verification, fragment emission, frame application, text placement, and
 // body/entry object publication across the modular Stage 04 sub-packages.
 
+use {backend_target}/target_profile.omg;
 use {body_encoding}/body_encoding.omg as body_enc;
 use {encoding_and_layout_body_object_pools}/body_object_pools.omg as body_pools;
 use {encoding_and_layout_code_and_entry_layout}/code_and_entry_layout.omg as code_entry;
@@ -356,5 +357,17 @@ public machine publish_entry_pipeline(
                 }
             }
         }
+    }
+}
+
+public machine unresolved_direct_call(
+    architecture: u8,
+    text: @[u8],
+    field: u64
+) -> bool {
+    match architecture {
+        |target_profile|::ARCH_X86_64 -> |code_entry|::unresolved_call_field(|code_entry|::ARCH_X86_64, text, field).ok,
+        |target_profile|::ARCH_AARCH64 -> |code_entry|::unresolved_call_field(|code_entry|::ARCH_AARCH64, text, field).ok,
+        _ -> false
     }
 }

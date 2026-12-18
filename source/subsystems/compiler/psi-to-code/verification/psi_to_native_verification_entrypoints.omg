@@ -2,6 +2,143 @@
 // checks/* verifiers through one package boundary.
 
 use psi_to_native_verification.omg as ver;
+use {native_image}/obj_verify.omg;
+use {text_placement_validation}/text_placement_validation.omg as placement;
+use {backend_target}/target_profile.omg;
+use {installation_admission}/selected.omg;
+use {installation_admission_selected_control_and_spills}/selected_control_and_spills.omg as control;
+use {installation_admission_selected_expressions}/selected_expressions.omg as expressions;
+use {native_provider_admission}/task_stack_and_entries.omg as entries;
+use {provider_admission_callback_entries}/callback_entries.omg as callbacks;
+use {provider_admission_fixed_activations}/fixed_activations.omg as fixed;
+use {provider_admission_static_interrupts}/static_interrupts.omg as interrupts;
+use {provider_admission_task_activations}/task_activations.omg as tasks;
+use {provider_stack_contribution}/admit_same_stack_contribution.omg as contribution;
+use {provider_cohorts}/cohorts.omg;
+use {wire}/hashes/digest_encoder.omg;
+
+// After relocation the writer may pad the image but must preserve every text byte.
+public machine verify_published_text(
+    bytes: @[u8],
+    text_offset: u64,
+    text_length: u64,
+    patched_text: @[u8]
+) -> bool {
+    mutable no_patches: [|placement|::PatchSpan; 0] = [];
+    match text_length > 0 && text_length <= patched_text.length && text_offset <= bytes.length && text_length <= bytes.length - text_offset {
+        true ->
+            |placement|::validate_unchanged_bytes(@patched_text[..text_length], @bytes[text_offset..text_offset + text_length], @mutable no_patches[..], 0) == |placement|::TPV_OK,
+        false -> false
+    }
+}
+
+// Caller supplies the exact image extent. Entry addresses follow the container
+// convention (ELF virtual address, PE RVA or Mach-O LC_MAIN file offset).
+public machine verify_native_executable(
+    bytes: @[u8],
+    profile: u8,
+    object_format: u8,
+    architecture: u8,
+    entry_address: u64
+) -> |obj_verify|::VerifiedImageResult {
+    mutable checked: |obj_verify|::VerifiedImageResult = |obj_verify|::verify_binary_image(bytes);
+    let family: u8 = |target_profile|::profile_platform_family(profile);
+    let expected: |target_profile|::NativeTarget = |target_profile|::profile_native_target(profile, |target_profile|::target_linux_x64());
+    let format_matches: bool = match family {
+        |target_profile|::FAMILY_LINUX -> checked.format == |obj_verify|::VERIFIED_FORMAT_ELF64,
+        |target_profile|::FAMILY_MACOS -> checked.format == |obj_verify|::VERIFIED_FORMAT_MACHO64,
+        |target_profile|::FAMILY_WINDOWS -> checked.format == |obj_verify|::VERIFIED_FORMAT_PE64,
+        |target_profile|::FAMILY_UEFI -> checked.format == |obj_verify|::VERIFIED_FORMAT_PE64,
+        _ -> false
+    };
+    match {
+        checked.error != |obj_verify|::VERIFY_OK -> {},
+        !format_matches || expected.object_format != object_format -> {
+            checked.error = |obj_verify|::VERIFY_ERR_INVALID_HEADER_LAYOUT;
+        },
+        expected.architecture != architecture || checked.architecture != architecture -> {
+            checked.error = |obj_verify|::VERIFY_ERR_UNSUPPORTED_MACHINE;
+        },
+        checked.entry_point == 0 || checked.entry_point != entry_address -> {
+            checked.error = |obj_verify|::VERIFY_ERR_INVALID_ENTRY_POINT;
+        },
+        _ -> {}
+    };
+    checked
+}
+
+// Installation and provider evidence is available only at these boundaries.
+public machine verify_selected_installation(
+    blocks: @[|control|::SelectedBlockInput],
+    block_count: u64,
+    entry_block: u64,
+    positions: @[|control|::InstrPos],
+    position_count: u64,
+    last_stores: @[u64],
+    reload_block: u64,
+    stores: @[|control|::BlockStore],
+    store_count: u64,
+    load_position: u64,
+    operands: @[|expressions|::InstrOperand],
+    operand_count: u64,
+    operand_index: u64,
+    arena: @|expressions|::ExprArena,
+    left: u64,
+    right: u64
+) -> |selected|::SelectedSpillExpressionOutcome {
+    |selected|::verify_selected_control_spill_and_expression_equivalence(
+        blocks,
+        block_count,
+        entry_block,
+        positions,
+        position_count,
+        last_stores,
+        reload_block,
+        stores,
+        store_count,
+        load_position,
+        operands,
+        operand_count,
+        operand_index,
+        arena,
+        left,
+        right
+    )
+}
+
+public machine verify_provider_entries(
+    request: |entries|::EntryAdmissionRequest,
+    context: @|callbacks|::AdmissionContext,
+    proposals: @[|callbacks|::ProjectedCallbackArgument],
+    activations: @|fixed|::SettleInput,
+    interrupt_input: @|interrupts|::AdmitInput,
+    task_input: @|tasks|::ValidateActivationsInput
+) -> |entries|::EntryAdmissionVerdict
+    requires proposals.length <= |callbacks|::MAX_OCCURRENCES
+{
+    |entries|::admit_entries_and_activations(request, context, proposals, proposals.length, activations, interrupt_input, task_input)
+}
+
+public machine verify_provider_stack(
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    candidate: @|contribution|::SameStackContributionAdmissionCandidate,
+    report_identity: u64,
+    commitment: @[u8; 32],
+    requirement_identity: u32,
+    admitted: @mutable |contribution|::AdmittedSameStackContribution
+) -> u8 {
+    |entries|::admit_provider_same_stack_contribution(encoder, candidate, report_identity, commitment, requirement_identity, admitted)
+}
+
+public machine verify_installed_interrupt(
+    current_psi: [u8; 32],
+    scope: |cohorts|::AdmittedInstalledInterruptScopeView,
+    entry: |cohorts|::AdmittedInstalledInterruptEntryView,
+    current_entries: @[|cohorts|::AdmittedInstalledInterruptEntryView],
+    current_scopes: @[|cohorts|::AdmittedInstalledInterruptScopeView]
+) -> u8 {
+    |entries|::verify_cohort_entry_execution_current(current_psi, scope, entry, current_entries, current_scopes)
+}
 
 public machine verify_published_objects_keyed_homes_roster(
     homes: @[u32],

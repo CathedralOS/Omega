@@ -3,6 +3,10 @@
 // Composes all 27 modular Stage 04 image-emission sub-packages into a single
 // validated image-emission envelope check.
 
+use {backend_target}/target_profile.omg;
+use {encoding_and_layout}/resolve_layout.omg as layout;
+use {native_image}/relocations.omg;
+use {backend_native_artifact}/native_artifact.omg as artifact;
 use {image_emission_body_footprint}/body_footprint.omg as ie_bf;
 use {image_emission_boundary_result_and_bytes}/boundary_result_and_bytes.omg as ie_brb;
 use {image_emission_completion_receipts}/completion_receipts.omg as ie_cr;
@@ -534,4 +538,21 @@ public machine ie_compute_pe_text_rva(
     image_base: u64
 ) -> |ie_uw|::PeTextRvaResult {
     |ie_uw|::compute_pe_text_rva(text_address, image_base)
+}
+
+// Both addresses are text-relative. Validate the unresolved instruction
+// before patching and check its decoded destination against the placed callee.
+public machine resolve_direct_call(
+    architecture: u8,
+    text: @mutable [u8],
+    field: u64,
+    callee: u64
+) -> bool {
+    let patched: bool = match {
+        callee >= text.length || !|layout|::unresolved_direct_call(architecture, text, field) -> false,
+        architecture == |target_profile|::ARCH_X86_64 -> |relocations|::patch_x86_64_relative32(text, field, 0, callee) == |relocations|::REL_OK,
+        architecture == |target_profile|::ARCH_AARCH64 -> |relocations|::patch_aarch64_branch26(text, field, field, callee) == |relocations|::REL_OK,
+        _ -> false
+    };
+    patched && |artifact|::resolved_direct_call_matches(text, field, callee, architecture)
 }

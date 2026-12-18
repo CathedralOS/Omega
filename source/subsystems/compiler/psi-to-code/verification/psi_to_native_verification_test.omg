@@ -2,6 +2,7 @@
 // stage-validator driver spanning all 12 verification subpackages.
 
 use psi_to_native_verification.omg as driver;
+use {provider_cohorts}/cohorts.omg;
 use psi_to_native_verification_entrypoints.omg as ver_ep;
 use checks/published_object_and_isa_verifier.omg as published_verifier;
 use checks/provider_and_installation_verifier.omg as admission_verifier;
@@ -1493,4 +1494,47 @@ public machine test_wired_published_objects_and_provider_correspondence_facades(
     require_true(|ver_ep|::verify_provider_correspondence_nominees(@one_nom[..], @ok_m[..]) == 0u8);
 
     bufs.effect_catalog.declaration_count = 0u64;
+}
+
+public machine test_published_text_extent(
+    bufs: @mutable VerificationTestBufs
+)
+    satisfies PsiToNativeVerificationTests::run
+    crashes? Trap
+{
+    let text: [u8; 2] = [0x90, 0xc3];
+    mutable image: [u8; 4] = [0, 0x90, 0xc3, 0];
+    require_true(|ver_ep|::verify_published_text(@image[..], 1, 2, @text[..]));
+    require_true(!|ver_ep|::verify_published_text(@image[..], 3, 2, @text[..]));
+    require_true(!|ver_ep|::verify_published_text(@image[..], 1, 3, @text[..]));
+    image[2] = 0;
+    require_true(!|ver_ep|::verify_published_text(@image[..], 1, 2, @text[..]));
+}
+
+public machine test_installed_interrupt_identity(
+    bufs: @mutable VerificationTestBufs
+)
+    satisfies PsiToNativeVerificationTests::run
+    crashes? Trap
+{
+    let identity: [u8; 32] = make_digest32(17);
+    let scope: |cohorts|::AdmittedInstalledInterruptScopeView = |cohorts|::AdmittedInstalledInterruptScopeView {
+        machine_id: 1,
+        operation_id: 2,
+        has_bootstrap_assumption: true,
+        bootstrap_psi: identity,
+        bootstrap_installation: 2,
+        ..
+    };
+    let entry: |cohorts|::AdmittedInstalledInterruptEntryView = |cohorts|::AdmittedInstalledInterruptEntryView {
+        machine_id: 1,
+        operation_id: 2,
+        entry_psi: identity,
+        target_arch: |cohorts|::ARCH_X86_64,
+        ..
+    };
+    let entries: [|cohorts|::AdmittedInstalledInterruptEntryView; 1] = [entry];
+    let scopes: [|cohorts|::AdmittedInstalledInterruptScopeView; 1] = [scope];
+    require_true(|ver_ep|::verify_installed_interrupt(identity, scope, entry, @entries[..], @scopes[..]) == |cohorts|::ENTRY_CHECK_OK);
+    require_true(|ver_ep|::verify_installed_interrupt(make_digest32(18), scope, entry, @entries[..], @scopes[..]) == |cohorts|::ENTRY_CHECK_ERR_PROGRAM_TARGET_INTERVAL);
 }
