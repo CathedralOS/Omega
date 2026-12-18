@@ -1,12 +1,11 @@
 // Requirement-based tests for `source/subsystems/compiler/psi-to-code/representations/machine-code/frame-admission/`.
 // Mirrors Rust tests in `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/frame-admission/src/frame_layout.rs`.
 
-use frame_protocol.omg as fp;
-use frame_layout.omg as fl;
+use frame/protocol.omg as fp;
+use frame/layout.omg as fl;
 use frame_admission.omg as fa;
-use local_lifetimes.omg as ll;
-use local_lifetimes_address_uses.omg as llau;
-use frame_admission_entrypoints.omg as fae;
+use lifetimes/local_lifetimes.omg as ll;
+use lifetimes/address_uses.omg as llau;
 
 public trait FrameAdmissionTests {
     machine run()
@@ -700,26 +699,26 @@ public machine test_wired_all_frame_admission_entrypoints()
     crashes? Trap
 {
     // 1. frame_admission.omg (positive bit vs fail-closed out-of-range unit)
-    require_true(|fae|::fa_unit_bit(0u16) == 1u64);
-    require_true(|fae|::fa_unit_bit(64u16) == 0u64);
+    require_true(|fa|::unit_bit(0u16) == 1u64);
+    require_true(|fa|::unit_bit(64u16) == 0u64);
 
     // 2. frame_layout.omg (positive power of two vs fail-closed non-power)
-    require_true(|fae|::fa_is_power_of_two(16u64));
-    require_true(!|fae|::fa_is_power_of_two(0u64));
-    require_true(!|fae|::fa_is_power_of_two(12u64));
+    require_true(|fa|::fa_is_power_of_two(16u64));
+    require_true(!|fa|::fa_is_power_of_two(0u64));
+    require_true(!|fa|::fa_is_power_of_two(12u64));
 
     // 3. frame_protocol.omg
-    let linux_x64: |fp|::NativeTargetSpec = |fae|::fa_target_linux_x64();
+    let linux_x64: |fp|::NativeTargetSpec = |fa|::fa_target_linux_x64();
     require_true(linux_x64.arch == |fp|::ARCH_X86_64 && linux_x64.object_format == |fp|::FMT_ELF);
 
     // 4. local_lifetimes.omg
     mutable lifetime: |ll|::LocalLifetime;
     lifetime.access_count = 3u64;
     lifetime.pinned = true;
-    |fae|::fa_local_lifetime_init(@mutable lifetime);
+    |fa|::fa_local_lifetime_init(@mutable lifetime);
     require_true(lifetime.access_count == 0u64 && lifetime.occupied_count == 0u64 && !lifetime.pinned);
 
     // 5. local_lifetimes_address_uses.omg
-    let empty_op: |llau|::AddressOperandFootprint = |fae|::fa_empty_address_operand();
+    let empty_op: |llau|::AddressOperandFootprint = |fa|::fa_empty_address_operand();
     require_true(empty_op.operand_id == 0u16 && empty_op.storage_units_mask == 0u64 && empty_op.write_semantics == |llau|::WRITE_SEMANTICS_NONE);
 }

@@ -1,9 +1,9 @@
 // Parity tests for `local_lifetimes.omg`, mirroring all 4 Rust tests in
 // `frame-admission/src/frame_layout/local_lifetimes.rs`.
 
-use local_lifetimes.omg as ll;
-use local_lifetimes_address_uses.omg as au;
-use frame_admission_entrypoints.omg as faep;
+use lifetimes/local_lifetimes.omg as ll;
+use lifetimes/address_uses.omg as au;
+use frame_admission.omg as faep;
 
 public data LocalLifetimesTestBufs {
     graph: |ll|::PredecessorGraph;
