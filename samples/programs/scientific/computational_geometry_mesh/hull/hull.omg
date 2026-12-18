@@ -1,0 +1,151 @@
+use geometry/geometry.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+// The lowest, then westernmost, pivot puts all rays in one half-plane.
+// Select successive polar keys directly from the borrowed survey. Equal
+// coordinates collapse to one key. Near points precede far ones on a ray.
+machine before(
+    pivot: |geometry|::Point,
+    first: |geometry|::Point,
+    second: |geometry|::Point
+) -> bool {
+    let determinant: i64 in |numeric_policy|::Wrapping = |geometry|::turn(pivot, first, second);
+    determinant > 0 || (determinant == 0 && |geometry|::distance_squared(pivot, first) < |geometry|::distance_squared(pivot, second))
+}
+machine push_turn(
+    hull: @mutable |geometry|::Polygon,
+    vertex: |geometry|::Point
+) -> bool
+    terminates?
+{
+    let count: u64 = hull.count;
+    transition {
+        count > 20 -> false,
+        count >= 2 && count <= 20 -> inspect(hull, vertex, count),
+        _ -> |geometry|::append(hull, vertex)
+    }
+    machine inspect(
+        hull: @mutable |geometry|::Polygon,
+        vertex: |geometry|::Point,
+        count: u64
+    ) -> bool
+        terminates?
+        requires count >= 2 && count <= 20
+    {
+        transition |geometry|::turn(hull.vertices[count - 2], hull.vertices[count - 1], vertex) <= 0 {
+            true -> pop(hull, vertex, count),
+            false -> |geometry|::append(hull, vertex)
+        }
+    }
+    machine pop(
+        hull: @mutable |geometry|::Polygon,
+        vertex: |geometry|::Point,
+        count: u64
+    ) -> bool
+        terminates?
+        requires count >= 2
+    {
+        hull.count = count - 1;
+        transition {
+            _ -> push_turn(hull, vertex)
+        }
+    }
+}
+public machine graham(
+    points: @[|geometry|::Point],
+    hull: @mutable |geometry|::Polygon
+) -> bool
+    terminates?
+{
+    hull.count = 0;
+    transition points.length > 0 {
+        true -> lowest(points, hull, points[0], 1),
+        false -> true
+    }
+    machine lowest(
+        points: @[|geometry|::Point],
+        hull: @mutable |geometry|::Polygon,
+        pivot: |geometry|::Point,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition index < points.length {
+            true -> compare(points, hull, pivot, index, points[index]),
+            false -> start(points, hull, pivot)
+        }
+    }
+    machine compare(
+        points: @[|geometry|::Point],
+        hull: @mutable |geometry|::Polygon,
+        pivot: |geometry|::Point,
+        index: u64,
+        candidate: |geometry|::Point
+    ) -> bool
+        terminates?
+        requires index < points.length
+    {
+        transition candidate.north < pivot.north || (candidate.north == pivot.north && candidate.east < pivot.east) {
+            true -> lowest(points, hull, candidate, index + 1),
+            false -> lowest(points, hull, pivot, index + 1)
+        }
+    }
+    machine start(
+        points: @[|geometry|::Point],
+        hull: @mutable |geometry|::Polygon,
+        pivot: |geometry|::Point
+    ) -> bool
+        terminates?
+    {
+        transition |geometry|::append(hull, pivot) {
+            true -> select_ray(points, hull, pivot, pivot, pivot, 0),
+            false -> false
+        }
+    }
+    machine select_ray(
+        points: @[|geometry|::Point],
+        hull: @mutable |geometry|::Polygon,
+        pivot: |geometry|::Point,
+        previous: |geometry|::Point,
+        best: |geometry|::Point,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            index < points.length -> consider(points, hull, pivot, previous, best, index, points[index]),
+            |geometry|::same(best, pivot) -> true,
+            _ -> advance(points, hull, pivot, best)
+        }
+    }
+    machine consider(
+        points: @[|geometry|::Point],
+        hull: @mutable |geometry|::Polygon,
+        pivot: |geometry|::Point,
+        previous: |geometry|::Point,
+        best: |geometry|::Point,
+        index: u64,
+        candidate: |geometry|::Point
+    ) -> bool
+        terminates?
+        requires index < points.length
+    {
+        transition before(pivot, previous, candidate) && (|geometry|::same(best, pivot) || before(pivot, candidate, best)) {
+            true -> select_ray(points, hull, pivot, previous, candidate, index + 1),
+            false -> select_ray(points, hull, pivot, previous, best, index + 1)
+        }
+    }
+    machine advance(
+        points: @[|geometry|::Point],
+        hull: @mutable |geometry|::Polygon,
+        pivot: |geometry|::Point,
+        best: |geometry|::Point
+    ) -> bool
+        terminates?
+    {
+        transition push_turn(hull, best) {
+            true -> select_ray(points, hull, pivot, best, pivot, 0),
+            false -> false
+        }
+    }
+}

@@ -1,0 +1,251 @@
+use geometry/geometry.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+// Complete depth-two point-region quadtree over [0,16) squared.
+// Morton order keeps each quadrant's four leaves contiguous. Links are
+// one-based survey indices so the index never copies a survey point.
+public data Tree {
+    heads: [u64; 16];
+    links: [u64; 16];
+}
+public data Window [copy] {
+    minimum: |geometry|::Point;
+    maximum: |geometry|::Point;
+}
+
+machine offset(
+    bit: u64
+) -> i64 in |numeric_policy|::Wrapping {
+    transition bit == 0 {
+        true -> 0 as + |numeric_policy|::Wrapping,
+        false -> 1 as + |numeric_policy|::Wrapping
+    }
+}
+machine quadrant(
+    east: i64 in |numeric_policy|::Wrapping,
+    north: i64 in |numeric_policy|::Wrapping,
+    half: i64 in |numeric_policy|::Wrapping
+) -> u64 {
+    transition {
+        east >= half && north >= half -> 3,
+        north >= half -> 2,
+        east >= half -> 1,
+        _ -> 0
+    }
+}
+public machine build_index(
+    points: @[|geometry|::Point],
+    tree: @mutable Tree
+) -> bool
+    terminates?
+{
+    transition {
+        _ -> clear(points, tree, 0)
+    }
+    machine clear(
+        points: @[|geometry|::Point],
+        tree: @mutable Tree,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition index < 16 {
+            true -> reset(points, tree, index),
+            false -> insert(points, tree, 0)
+        }
+    }
+    machine reset(
+        points: @[|geometry|::Point],
+        tree: @mutable Tree,
+        index: u64
+    ) -> bool
+        terminates?
+        requires index < 16
+    {
+        tree.heads[index] = 0;
+        transition {
+            _ -> clear(points, tree, index + 1)
+        }
+    }
+    machine insert(
+        points: @[|geometry|::Point],
+        tree: @mutable Tree,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            index == points.length -> true,
+            index < points.length && index < 16 -> locate(points, tree, index, points[index]),
+            _ -> false
+        }
+    }
+    machine locate(
+        points: @[|geometry|::Point],
+        tree: @mutable Tree,
+        index: u64,
+        vertex: |geometry|::Point
+    ) -> bool
+        terminates?
+        requires index < 16
+    {
+        let parent: u64 = quadrant(vertex.east, vertex.north, 8 as + |numeric_policy|::Wrapping);
+        let child: u64 = quadrant(vertex.east % 8, vertex.north % 8, 4 as + |numeric_policy|::Wrapping);
+        transition vertex.east >= 0 && vertex.east < 16 && vertex.north >= 0 && vertex.north < 16 && parent < 4 && child < 4 {
+            true -> link(points, tree, index, parent * 4 + child),
+            false -> false
+        }
+    }
+    machine link(
+        points: @[|geometry|::Point],
+        tree: @mutable Tree,
+        index: u64,
+        leaf: u64
+    ) -> bool
+        terminates?
+        requires index < 16 && leaf < 16
+    {
+        tree.links[index] = tree.heads[leaf];
+        tree.heads[leaf] = index + 1;
+        transition {
+            _ -> insert(points, tree, index + 1)
+        }
+    }
+}
+machine overlaps(
+    window: Window,
+    east: i64 in |numeric_policy|::Wrapping,
+    north: i64 in |numeric_policy|::Wrapping,
+    width: i64 in |numeric_policy|::Wrapping
+) -> bool {
+    window.minimum.east < east + width && window.maximum.east >= east && window.minimum.north < north + width && window.maximum.north >= north
+}
+machine contains(
+    window: Window,
+    vertex: |geometry|::Point
+) -> bool {
+    vertex.east >= window.minimum.east && vertex.east <= window.maximum.east && vertex.north >= window.minimum.north && vertex.north <= window.maximum.north
+}
+public machine count(
+    points: @[|geometry|::Point],
+    tree: @Tree,
+    window: Window
+) -> i64 in |numeric_policy|::Wrapping
+    terminates?
+{
+    transition {
+        _ -> parent(points, tree, window, 0, 0 as + |numeric_policy|::Wrapping)
+    }
+    machine parent(
+        points: @[|geometry|::Point],
+        tree: @Tree,
+        window: Window,
+        group: u64,
+        hits: i64 in |numeric_policy|::Wrapping
+    ) -> i64 in |numeric_policy|::Wrapping
+        terminates?
+    {
+        transition group < 4 {
+            true -> visit(points, tree, window, group, hits, offset(group % 2) * 8, offset(group / 2) * 8),
+            false -> hits
+        }
+    }
+    machine visit(
+        points: @[|geometry|::Point],
+        tree: @Tree,
+        window: Window,
+        group: u64,
+        hits: i64 in |numeric_policy|::Wrapping,
+        east: i64 in |numeric_policy|::Wrapping,
+        north: i64 in |numeric_policy|::Wrapping
+    ) -> i64 in |numeric_policy|::Wrapping
+        terminates?
+        requires group < 4
+    {
+        transition overlaps(window, east, north, 8 as + |numeric_policy|::Wrapping) {
+            true -> child(points, tree, window, group, hits, east, north, 0),
+            false -> parent(points, tree, window, group + 1, hits)
+        }
+    }
+    machine child(
+        points: @[|geometry|::Point],
+        tree: @Tree,
+        window: Window,
+        group: u64,
+        hits: i64 in |numeric_policy|::Wrapping,
+        east: i64 in |numeric_policy|::Wrapping,
+        north: i64 in |numeric_policy|::Wrapping,
+        slot: u64
+    ) -> i64 in |numeric_policy|::Wrapping
+        terminates?
+        requires group < 4
+    {
+        transition {
+            slot < 4 -> leaf(points, tree, window, group, hits, east, north, slot),
+            _ -> parent(points, tree, window, group + 1, hits)
+        }
+    }
+    machine leaf(
+        points: @[|geometry|::Point],
+        tree: @Tree,
+        window: Window,
+        group: u64,
+        hits: i64 in |numeric_policy|::Wrapping,
+        east: i64 in |numeric_policy|::Wrapping,
+        north: i64 in |numeric_policy|::Wrapping,
+        slot: u64
+    ) -> i64 in |numeric_policy|::Wrapping
+        terminates?
+        requires group < 4 && slot < 4
+    {
+        let west: i64 in |numeric_policy|::Wrapping = east + offset(slot % 2) * 4;
+        let south: i64 in |numeric_policy|::Wrapping = north + offset(slot / 2) * 4;
+        transition overlaps(window, west, south, 4 as + |numeric_policy|::Wrapping) {
+            true -> child(points, tree, window, group, hits + bucket(points, tree, window, tree.heads[group * 4 + slot]), east, north, slot + 1),
+            false -> child(points, tree, window, group, hits, east, north, slot + 1)
+        }
+    }
+}
+machine bucket(
+    points: @[|geometry|::Point],
+    tree: @Tree,
+    window: Window,
+    head: u64
+) -> i64 in |numeric_policy|::Wrapping
+    terminates?
+{
+    transition {
+        _ -> follow(points, tree, window, head, 0 as + |numeric_policy|::Wrapping)
+    }
+    machine follow(
+        points: @[|geometry|::Point],
+        tree: @Tree,
+        window: Window,
+        link: u64,
+        hits: i64 in |numeric_policy|::Wrapping
+    ) -> i64 in |numeric_policy|::Wrapping
+        terminates?
+    {
+        transition {
+            link == 0 -> hits,
+            link > 0 && link <= points.length && link <= 16 -> test(points, tree, window, link - 1, hits, points[link - 1]),
+            _ -> -1 as + |numeric_policy|::Wrapping
+        }
+    }
+    machine test(
+        points: @[|geometry|::Point],
+        tree: @Tree,
+        window: Window,
+        index: u64,
+        hits: i64 in |numeric_policy|::Wrapping,
+        vertex: |geometry|::Point
+    ) -> i64 in |numeric_policy|::Wrapping
+        terminates?
+        requires index < 16
+    {
+        transition contains (window, vertex) {
+            true -> follow(points, tree, window, tree.links[index], hits + 1),
+            false -> follow(points, tree, window, tree.links[index], hits)
+        }
+    }
+}
