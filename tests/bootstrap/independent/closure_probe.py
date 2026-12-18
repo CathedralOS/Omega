@@ -50,7 +50,11 @@ public machine main() -> u8 {{
     imports = construct.deployment_origins.hosted_imports(construct.ROOT, None)
     # Assign ordinals on first visit, preserving the hosted dependency order.
     pending = [subject]
-    indices = {subject: 1}
+    # Bundled core is implicit in the hosted graph. These closures import it
+    # through {omega}/language/core/ without a named dependency edge.
+    if subject in ("bound_framed_machine", "backend_isa_alpha", "alpha_entry"):
+        pending.append("omega_language_core")
+    indices = {name: index for index, name in enumerate(pending, 1)}
     for owner, name in enumerate(pending, 1):
         root, role = ROOTS[name]
         packages.append((name, role))
@@ -82,7 +86,7 @@ def probe(constructor, wire, work, seconds):
     try:
         status, output = execute(constructor, wire, seconds)
         if status:
-            return Result(f"ERROR(host={status})")
+            return Result(f"FAIL(host={status})")
         tape, outcome = construct.epsilon_tape(output)
         code = outcome.get("epsilon_exit")
         if "source_offset" in outcome or (code == 3 and len(output) == 5):
@@ -111,7 +115,7 @@ def probe(constructor, wire, work, seconds):
 def report(constructor, cases, seconds):
     histogram = Counter()
     passed = compiled = 0
-    print(f"{'package':24} {'pkgs':>4} {'units':>5} {'compile':12} {'Alpha':12} offset  source:byte")
+    print(f"{'package':24} {'pkgs':>4} {'units':>5} {'bytes':>9} {'compile':15} {'Alpha':15} offset  source:byte")
     for case in cases:
         name = ROOTS[case[0]][0].name
         wire, packages, locations = packet(*case)
@@ -125,10 +129,12 @@ def report(constructor, cases, seconds):
                        if start <= offset <= end]
         compiled += result.compiler == "PASS"
         passed += result.alpha == "PASS(42)"
-        print(f"{name:24} {packages:4} {len(locations):5} {result.compiler:12} {result.alpha:12} "
+        print(f"{name:24} {packages:4} {len(locations):5} {len(wire):9} {result.compiler:15} {result.alpha:15} "
               f"{offset if offset is not None else '-':>6}  {', '.join(sources) or '-'}", flush=True)
     print(f"Compiled {compiled}/{len(cases)}  Alpha passed {passed}/{compiled}")
     print("Blocker offset  Count")
+    if not histogram:
+        print("No offsets reported")
     for offset, count in sorted(histogram.items()):
         print(f"{offset:14}  {count:5}")
     return int(passed != len(cases))
@@ -139,7 +145,7 @@ def main():
     parser.add_argument("--constructor", type=Path, required=True)
     ladder = {ROOTS[case[0]][0].name: case for case in LADDER}
     parser.add_argument("--package", action="append", choices=ladder, help="repeat to select rungs")
-    parser.add_argument("--seconds", type=int, default=30, help="per process timeout (default 30)")
+    parser.add_argument("--seconds", type=int, default=90, help="per process timeout (default 90)")
     args = parser.parse_args()
     if args.seconds <= 0:
         parser.error("--seconds must be positive")

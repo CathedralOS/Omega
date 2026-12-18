@@ -28,6 +28,7 @@ python3 tests/bootstrap/independent/closure_probe.py --constructor build/closure
 Repeat `--package` to select rungs, for example `--package source-text
 --package native_layouts`. Each v1 packet includes a small caller and the
 selected package's transitive hosted dependencies in first-visit order.
+The last three rungs also include the implicitly imported bundled core.
 The probe reads unmodified working files, excluding Build and `*_test.omg`
 units. Counts include the caller. This measures source construction only.
 The Alpha checks exercise the indicated API or constant in each caller.
@@ -38,7 +39,9 @@ unsupported constructs and capacity or framing failures respectively.
 The histogram counts only reported absolute arena byte offsets, including
 zero. A dash means no coordinate was supplied or no source matched it.
 Adjacent files share a boundary, so both can appear at the same offset.
-Large closures can exceed v1 header limits before any source is read.
+The bytes column counts the entire request. A host exit such as 253 for
+input over the native construction adapter's 8 MiB limit precedes the
+Epsilon observation and contributes no offset.
 
 ## Follow a particular stage
 

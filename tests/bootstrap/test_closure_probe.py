@@ -22,6 +22,15 @@ class ClosureProbeTests(unittest.TestCase):
         self.assertEqual(arena[start:end], (probe.construct.ROOT / path).read_bytes())
         self.assertIn(b"|subject|::span_len(", arena)
 
+    def test_backend_packet_includes_implicit_core_and_transitive_sources(self):
+        case = next(case for case in probe.LADDER if case[0] == "backend_isa_alpha")
+        _, _, locations = probe.packet(*case)
+        paths = [path for _, _, path in locations]
+        self.assertIn("source/library/core/cryptography/blake3.omg", paths)
+        self.assertIn("source/foundation/wire/hashes/digest_encoder.omg", paths)
+        self.assertEqual(len(paths), len(set(paths)))
+        self.assertFalse(any(path.endswith(("/build.omg", "_test.omg")) for path in paths))
+
     def test_only_a_nonempty_tape_reaches_alpha(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(probe, "execute") as execute, \
                 patch.object(probe, "run_alpha_tape") as alpha:
