@@ -44,3 +44,20 @@ public machine shared_params_check_owned_copy_dissolvable(
         memory_accesses
     )
 }
+
+public machine shared_params_plan_slot_sharing_and_promotions_euler(
+    slots: @[|dss|::SlotLayoutInfo],
+    roots: @[|sp|::RootLatticeValue],
+    dom_tin: @[u32],
+    dom_tout: @[u32],
+    canonical_table: @mutable [|dss|::CanonicalInvariantEntry],
+    promoted_out: @mutable [bool],
+    renames_out: @mutable [|dss|::SlotRenamePair]
+) -> |dss|::SharePlanResult
+    requires roots.length == slots.length
+    requires promoted_out.length == slots.length
+    requires slots.length <= canonical_table.length
+    requires dom_tin.length == dom_tout.length
+{
+    |dss|::plan_slot_sharing_and_promotions_euler(slots, roots, dom_tin, dom_tout, canonical_table, promoted_out, renames_out)
+}
