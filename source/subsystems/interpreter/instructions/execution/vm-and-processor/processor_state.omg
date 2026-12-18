@@ -663,3 +663,471 @@ machine apply_tss_activation(
         }
     }
 }
+
+// =========================================================================
+// Unbounded slice-backed processor state (no MAX_MSRS / MAX_PORTS / MAX_GDT_ENTRIES caps)
+// =========================================================================
+
+public const MAX_ARCHITECTURAL_GDT_ENTRIES: u64 = 65535u64;
+
+public data ProcessorCoreState [copy] {
+    sysreg_present: [bool; 4];
+    sysreg_values: [u64; 4];
+    supports_interrupt_control: bool;
+    interrupts_enabled: bool;
+    has_descriptor_tables: bool;
+    tables: DescriptorTables;
+}
+
+public data ProcessorSliceUpdateResult [copy] {
+    status: u64;
+    accepted: bool;
+    state: ProcessorCoreState;
+    scratch: [u64; 10];
+}
+
+public data MsrWriteOutcome [copy] {
+    status: u64;
+    updated: bool;
+}
+
+public machine empty_processor_core_state(
+) -> ProcessorCoreState {
+    ProcessorCoreState {
+        sysreg_present: [false, false, false, false],
+        sysreg_values: [0u64, 0u64, 0u64, 0u64],
+        supports_interrupt_control: false,
+        interrupts_enabled: false,
+        has_descriptor_tables: false,
+        tables: default_descriptor_tables()
+    }
+}
+
+public machine read_core_system_register(
+    state: ProcessorCoreState,
+    register_index: u64
+) -> ProcessorReadResult {
+    transition (register_index >= SYSREG_COUNT) {
+        true -> ProcessorReadResult { status: PROC_UNSUPPORTED, value: 0u64 },
+        false -> {
+            transition (!state.sysreg_present[register_index]) {
+                true -> ProcessorReadResult { status: PROC_UNSUPPORTED, value: 0u64 },
+                false -> ProcessorReadResult { status: PROC_OK, value: state.sysreg_values[register_index] }
+            }
+        }
+    }
+}
+
+public machine write_core_system_register(
+    state: ProcessorCoreState,
+    register_index: u64,
+    value: u64
+) -> ProcessorCoreState {
+    transition (register_index >= SYSREG_COUNT) {
+        true -> state,
+        false ->
+            ProcessorCoreState {
+                sysreg_present: set_bool_4(state.sysreg_present, register_index, true),
+                sysreg_values: set_u64_4(state.sysreg_values, register_index, value),
+                supports_interrupt_control: state.supports_interrupt_control,
+                interrupts_enabled: state.interrupts_enabled,
+                has_descriptor_tables: state.has_descriptor_tables,
+                tables: state.tables
+            }
+    }
+}
+
+public machine set_core_interrupt_flag(
+    state: ProcessorCoreState,
+    enable: bool
+) -> ProcessorSliceUpdateResult {
+    transition (!state.supports_interrupt_control) {
+        true -> ProcessorSliceUpdateResult {
+                status: PROC_UNSUPPORTED,
+                accepted: false,
+                state: state,
+                scratch: zero_scratch()
+            },
+        false ->
+            ProcessorSliceUpdateResult {
+                status: PROC_OK,
+                accepted: true,
+                state: ProcessorCoreState {
+                    sysreg_present: state.sysreg_present,
+                    sysreg_values: state.sysreg_values,
+                    supports_interrupt_control: state.supports_interrupt_control,
+                    interrupts_enabled: enable,
+                    has_descriptor_tables: state.has_descriptor_tables,
+                    tables: state.tables
+                },
+                scratch: zero_scratch()
+            }
+    }
+}
+
+machine read_msr_slice_loop(
+    msrs: @[MsrEntry],
+    entry_index: u64,
+    entry_limit: u64,
+    msr_index: u64
+) -> ProcessorReadResult
+    requires entry_index <= entry_limit
+    requires entry_limit <= msrs.length
+    terminates by entry_limit - entry_index
+{
+    transition (entry_index >= entry_limit) {
+        true -> ProcessorReadResult { status: PROC_UNSUPPORTED, value: 0u64 },
+        false -> {
+            let entry: MsrEntry = msrs[entry_index];
+            transition (entry.present && entry.msr_index == msr_index) {
+                true -> ProcessorReadResult { status: PROC_OK, value: entry.value },
+                false -> read_msr_slice_loop(msrs, entry_index + 1u64, entry_limit, msr_index)
+            }
+        }
+    }
+}
+
+public machine read_msr_slice(
+    msrs: @[MsrEntry],
+    msr_count: u64,
+    msr_index: u64
+) -> ProcessorReadResult {
+    let entry_limit: u64 = match msr_count <= msrs.length {
+        true -> msr_count,
+        false -> msrs.length
+    };
+    read_msr_slice_loop(msrs, 0u64, entry_limit, msr_index)
+}
+
+machine write_msr_slice_loop(
+    msrs: @mutable [MsrEntry],
+    entry_index: u64,
+    entry_limit: u64,
+    msr_index: u64,
+    value: u64
+) -> MsrWriteOutcome
+    requires entry_index <= entry_limit
+    requires entry_limit <= msrs.length
+    terminates by entry_limit - entry_index
+{
+    transition (entry_index >= entry_limit) {
+        true -> MsrWriteOutcome { status: PROC_UNSUPPORTED, updated: false },
+        false -> {
+            let entry: MsrEntry = msrs[entry_index];
+            transition (entry.present && entry.msr_index == msr_index) {
+                true -> {
+                    msrs[entry_index] = MsrEntry { present: true, msr_index: msr_index, value: value };
+                    MsrWriteOutcome { status: PROC_OK, updated: true }
+                },
+                false -> write_msr_slice_loop(msrs, entry_index + 1u64, entry_limit, msr_index, value)
+            }
+        }
+    }
+}
+
+public machine write_msr_slice(
+    msrs: @mutable [MsrEntry],
+    msr_count: u64,
+    msr_index: u64,
+    value: u64
+) -> MsrWriteOutcome {
+    let entry_limit: u64 = match msr_count <= msrs.length {
+        true -> msr_count,
+        false -> msrs.length
+    };
+    write_msr_slice_loop(msrs, 0u64, entry_limit, msr_index, value)
+}
+
+machine read_port_slice_loop(
+    ports: @[PortEntry],
+    entry_index: u64,
+    entry_limit: u64,
+    port_number: u64
+) -> ProcessorReadResult
+    requires entry_index <= entry_limit
+    requires entry_limit <= ports.length
+    terminates by entry_limit - entry_index
+{
+    transition (entry_index >= entry_limit) {
+        true -> ProcessorReadResult { status: PROC_UNSUPPORTED, value: 0u64 },
+        false -> {
+            let entry: PortEntry = ports[entry_index];
+            transition (entry.present && entry.port == port_number) {
+                true -> ProcessorReadResult { status: PROC_OK, value: entry.byte_value & 255u64 },
+                false -> read_port_slice_loop(ports, entry_index + 1u64, entry_limit, port_number)
+            }
+        }
+    }
+}
+
+public machine read_port_input_slice(
+    ports: @[PortEntry],
+    port_count: u64,
+    port_number: u64
+) -> ProcessorReadResult {
+    let entry_limit: u64 = match port_count <= ports.length {
+        true -> port_count,
+        false -> ports.length
+    };
+    read_port_slice_loop(ports, 0u64, entry_limit, port_number)
+}
+
+machine check_core_cr4_ok(
+    state: ProcessorCoreState,
+    reload_kind: u64
+) -> bool {
+    transition (reload_kind == RELOAD_CODE) {
+        true -> (state.sysreg_values[SYSREG_CR4] & (1u64 << 23u64)) == 0u64,
+        false -> true
+    }
+}
+
+machine apply_segment_reload_slice(
+    state: ProcessorCoreState,
+    gdt_entries: @[u64],
+    gdt_entry_count: u64,
+    reload_kind: u64,
+    selector: u64,
+    scratch: [u64; 10]
+) -> ProcessorSliceUpdateResult
+    requires gdt_entry_count <= gdt_entries.length
+{
+    let slot_index: u64 = selector / 8u64;
+    transition (slot_index >= gdt_entry_count) {
+        true -> ProcessorSliceUpdateResult {
+                status: PROC_OK,
+                accepted: false,
+                state: state,
+                scratch: scratch
+            },
+        false -> {
+            let descriptor_value: u64 = gdt_entries[slot_index];
+            let descriptor_byte_5: u64 = (descriptor_value >> 40u64) & 255u64;
+            let descriptor_byte_6: u64 = (descriptor_value >> 48u64) & 255u64;
+            let descriptor_valid: bool = check_segment_descriptor(reload_kind, descriptor_byte_5, descriptor_byte_6);
+            transition (!descriptor_valid) {
+                true -> ProcessorSliceUpdateResult {
+                        status: PROC_OK,
+                        accepted: false,
+                        state: state,
+                        scratch: scratch
+                    },
+                false -> {
+                    let updated_tables: DescriptorTables = update_reloaded_tables(state.tables, reload_kind, selector);
+                    ProcessorSliceUpdateResult {
+                        status: PROC_OK,
+                        accepted: true,
+                        state: ProcessorCoreState {
+                            sysreg_present: state.sysreg_present,
+                            sysreg_values: state.sysreg_values,
+                            supports_interrupt_control: state.supports_interrupt_control,
+                            interrupts_enabled: state.interrupts_enabled,
+                            has_descriptor_tables: state.has_descriptor_tables,
+                            tables: updated_tables
+                        },
+                        scratch: scratch
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine execute_reload_segment_descriptors_slice(
+    state: ProcessorCoreState,
+    gdt_entries: @[u64],
+    gdt_entry_count: u64,
+    gdt_base_address: u64,
+    reload_kind: u64,
+    selector: u64
+) -> ProcessorSliceUpdateResult {
+    transition (reload_kind != RELOAD_CODE && reload_kind != RELOAD_DATA) {
+        true -> ProcessorSliceUpdateResult {
+                status: PROC_MALFORMED,
+                accepted: false,
+                state: state,
+                scratch: zero_scratch()
+            },
+        false -> {
+            transition (!state.has_descriptor_tables || gdt_entry_count > MAX_ARCHITECTURAL_GDT_ENTRIES || gdt_entry_count > gdt_entries.length) {
+                true -> ProcessorSliceUpdateResult {
+                        status: PROC_UNSUPPORTED,
+                        accepted: false,
+                        state: state,
+                        scratch: zero_scratch()
+                    },
+                false -> {
+                    transition (reload_kind == RELOAD_CODE && !state.sysreg_present[SYSREG_CR4]) {
+                        true -> ProcessorSliceUpdateResult {
+                                status: PROC_UNSUPPORTED,
+                                accepted: false,
+                                state: state,
+                                scratch: zero_scratch()
+                            },
+                        false -> {
+                            let tables: DescriptorTables = state.tables;
+                            let byte_count: u64 = gdt_entry_count * 8u64;
+                            let cr4_valid: bool = check_core_cr4_ok(state, reload_kind);
+                            let privilege_valid: bool = (tables.code_segment & 3u64) == 0u64 && !state.interrupts_enabled && cr4_valid;
+                            transition (!privilege_valid) {
+                                true -> ProcessorSliceUpdateResult {
+                                        status: PROC_OK,
+                                        accepted: false,
+                                        state: state,
+                                        scratch: zero_scratch()
+                                    },
+                                false -> {
+                                    let scratch: [u64; 10] = gdtr_to_bytes(tables);
+                                    let gdtr_valid: bool = tables.gdtr_limit <= 65535u64 && (tables.gdtr_limit + 1u64) == byte_count && tables.gdtr_base == gdt_base_address;
+                                    let selector_valid: bool = gdtr_valid && (selector & 7u64) == 0u64 && selector != 0u64 && selector <= 65528u64
+                                        && (selector + 8u64) <= byte_count;
+                                    transition (!selector_valid) {
+                                        true -> ProcessorSliceUpdateResult {
+                                                status: PROC_OK,
+                                                accepted: false,
+                                                state: state,
+                                                scratch: scratch
+                                            },
+                                        false -> apply_segment_reload_slice(state, gdt_entries, gdt_entry_count, reload_kind, selector, scratch)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_tss_activation_slice(
+    state: ProcessorCoreState,
+    gdt_entries: @mutable [u64],
+    gdt_entry_count: u64,
+    tss_base: u64,
+    selector: u64,
+    selector_offset: u64,
+    scratch: [u64; 10]
+) -> ProcessorSliceUpdateResult
+    requires gdt_entry_count <= gdt_entries.length
+{
+    let slot_index: u64 = selector_offset / 8u64;
+    transition (slot_index >= gdt_entry_count || slot_index >= gdt_entries.length) {
+        true -> ProcessorSliceUpdateResult {
+                status: PROC_OK,
+                accepted: false,
+                state: state,
+                scratch: scratch
+            },
+        false -> {
+            let next_slot_index: u64 = slot_index + 1u64;
+            transition (next_slot_index >= gdt_entry_count || next_slot_index >= gdt_entries.length) {
+                true -> ProcessorSliceUpdateResult {
+                        status: PROC_OK,
+                        accepted: false,
+                        state: state,
+                        scratch: scratch
+                    },
+                false -> {
+                    let descriptor_low: u64 = gdt_entries[slot_index];
+                    let descriptor_high: u64 = gdt_entries[next_slot_index];
+                    let descriptor_limit: u64 = descriptor_low & 65535u64;
+                    let byte_2: u64 = (descriptor_low >> 16u64) & 255u64;
+                    let byte_3: u64 = (descriptor_low >> 24u64) & 255u64;
+                    let byte_4: u64 = (descriptor_low >> 32u64) & 255u64;
+                    let byte_5: u64 = (descriptor_low >> 40u64) & 255u64;
+                    let byte_6: u64 = (descriptor_low >> 48u64) & 255u64;
+                    let byte_7: u64 = (descriptor_low >> 56u64) & 255u64;
+                    let high_base: u64 = descriptor_high & 4294967295u64;
+                    let reserved_upper: u64 = (descriptor_high >> 32u64) & 4294967295u64;
+                    let decoded_base: u64 = byte_2 | (byte_3 << 8u64) | (byte_4 << 16u64) | (byte_7 << 24u64) | (high_base << 32u64);
+                    let descriptor_valid: bool = descriptor_limit == 103u64 && (byte_5 & 159u64) == 137u64 && (byte_6 & 239u64) == 0u64 && reserved_upper == 0u64
+                        && decoded_base == tss_base;
+                    transition (!descriptor_valid) {
+                        true -> ProcessorSliceUpdateResult {
+                                status: PROC_OK,
+                                accepted: false,
+                                state: state,
+                                scratch: scratch
+                            },
+                        false -> {
+                            gdt_entries[slot_index] = descriptor_low | (2u64 << 40u64);
+                            let current_tables: DescriptorTables = state.tables;
+                            let updated_tables: DescriptorTables = DescriptorTables {
+                                gdtr_limit: current_tables.gdtr_limit,
+                                gdtr_base: current_tables.gdtr_base,
+                                code_segment: current_tables.code_segment,
+                                data_segment: current_tables.data_segment,
+                                extra_segment: current_tables.extra_segment,
+                                stack_segment: current_tables.stack_segment,
+                                fs_segment: current_tables.fs_segment,
+                                gs_segment: current_tables.gs_segment,
+                                task_register: selector
+                            };
+                            ProcessorSliceUpdateResult {
+                                status: PROC_OK,
+                                accepted: true,
+                                state: ProcessorCoreState {
+                                    sysreg_present: state.sysreg_present,
+                                    sysreg_values: state.sysreg_values,
+                                    supports_interrupt_control: state.supports_interrupt_control,
+                                    interrupts_enabled: state.interrupts_enabled,
+                                    has_descriptor_tables: state.has_descriptor_tables,
+                                    tables: updated_tables
+                                },
+                                scratch: scratch
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine execute_activate_task_register_slice(
+    state: ProcessorCoreState,
+    gdt_entries: @mutable [u64],
+    gdt_entry_count: u64,
+    gdt_base_address: u64,
+    tss_base: u64,
+    selector: u64
+) -> ProcessorSliceUpdateResult {
+    transition (!state.has_descriptor_tables || gdt_entry_count > MAX_ARCHITECTURAL_GDT_ENTRIES || gdt_entry_count > gdt_entries.length) {
+        true -> ProcessorSliceUpdateResult {
+                status: PROC_UNSUPPORTED,
+                accepted: false,
+                state: state,
+                scratch: zero_scratch()
+            },
+        false -> {
+            let tables: DescriptorTables = state.tables;
+            let byte_count: u64 = gdt_entry_count * 8u64;
+            let privilege_valid: bool = (tables.code_segment & 3u64) == 0u64 && !state.interrupts_enabled;
+            transition (!privilege_valid) {
+                true -> ProcessorSliceUpdateResult {
+                        status: PROC_OK,
+                        accepted: false,
+                        state: state,
+                        scratch: zero_scratch()
+                    },
+                false -> {
+                    let scratch: [u64; 10] = gdtr_to_bytes(tables);
+                    let gdtr_valid: bool = tables.gdtr_limit <= 65535u64 && (tables.gdtr_limit + 1u64) == byte_count && tables.gdtr_base == gdt_base_address;
+                    let selector_offset: u64 = selector & 65528u64;
+                    let selector_valid: bool = gdtr_valid && selector <= 65535u64 && (selector & 4u64) == 0u64 && selector_offset != 0u64 && selector_offset <= 65520u64
+                        && (selector_offset + 16u64) <= byte_count;
+                    transition (!selector_valid) {
+                        true -> ProcessorSliceUpdateResult {
+                                status: PROC_OK,
+                                accepted: false,
+                                state: state,
+                                scratch: scratch
+                            },
+                        false -> apply_tss_activation_slice(state, gdt_entries, gdt_entry_count, tss_base, selector, selector_offset, scratch)
+                    }
+                }
+            }
+        }
+    }
+}
