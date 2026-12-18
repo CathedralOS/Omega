@@ -592,6 +592,90 @@ machine collect_fixed_array_mask(
     }
 }
 
+// Unbounded mirror of `backing.rs::Backing::covers_complete_fixed_array_reborrow`
+// lifting the 64-element bitmask limit via caller-supplied `seen: @mutable [bool]`.
+public machine covers_fixed_array_elements_with_scratch(
+    pool: @[PathSegment],
+    parents: @[CapturedRegion],
+    child: CapturedRegion,
+    array_len: u64,
+    seen: @mutable [bool]
+) -> bool {
+    match array_len == 0u64 || array_len > seen.length || parents.length < array_len || segments_contains_kind(
+            pool,
+            child.seg_offset,
+            child.seg_len,
+            SEG_RUNTIME_INDEX
+        ) {
+        true -> false,
+        false -> {
+            clear_seen_indices(seen, array_len, 0u64);
+            let covered: u64 = collect_fixed_array_seen(pool, parents, child, array_len, seen, 0u64, 0u64);
+            covered == array_len
+        }
+    }
+
+    machine clear_seen_indices(
+        seen: @mutable [bool],
+        count: u64,
+        index: u64
+    )
+        requires count <= seen.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                seen[index] = false;
+                clear_seen_indices(seen, count, index + 1u64)
+            }
+        }
+    }
+
+    machine collect_fixed_array_seen(
+        pool: @[PathSegment],
+        parents: @[CapturedRegion],
+        child: CapturedRegion,
+        array_len: u64,
+        seen: @mutable [bool],
+        p_idx: u64,
+        covered: u64
+    ) -> u64
+        requires array_len <= seen.length && p_idx <= parents.length && covered <= array_len
+        terminates by parents.length - p_idx
+    {
+        transition p_idx < parents.length {
+            false -> covered,
+            true -> {
+                let p: CapturedRegion = parents[p_idx];
+                let matches_prefix: bool = p.place_is_exact && p.native_storage == child.native_storage && p.root == child.root && p.seg_len > 0u64
+                    && p.seg_len - 1u64 == child.seg_len && p.seg_offset <= pool.length && p.seg_len <= pool.length - p.seg_offset && child.seg_len < pool.length - p.seg_offset
+                    && segments_starts_with(pool, p.seg_offset, p.seg_len, child.seg_offset, child.seg_len);
+                let next_covered: u64 = match matches_prefix {
+                    false -> covered,
+                    true -> {
+                        let tail: PathSegment = pool[p.seg_offset + child.seg_len];
+                        match tail.kind == SEG_FIXED_INDEX && tail.payload < array_len {
+                            true -> {
+                                let already: bool = seen[tail.payload];
+                                match !already && covered < array_len {
+                                    true -> {
+                                        seen[tail.payload] = true;
+                                        covered + 1u64
+                                    },
+                                    false -> covered
+                                }
+                            },
+                            false -> covered
+                        }
+                    }
+                };
+                collect_fixed_array_seen(pool, parents, child, array_len, seen, p_idx + 1u64, next_covered)
+            }
+        }
+    }
+}
+
 // Mirrors `backing.rs::Backing::only_carrier_above_referent` per overlapping pair.
 public machine carrier_strictly_above_referent(
     pool: @[PathSegment],

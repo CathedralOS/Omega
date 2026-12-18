@@ -1135,3 +1135,59 @@ public machine test_wired_stage06_storage_subpackages()
     let mg: |pc|::SortedOriginMergeResult = |se|::places_merge_sorted_origin_sets(2u64, @dst_o[..], 2u64, @src_o[..], @mutable out_o[..]);
     assert_true(mg.changed && mg.merged_count == 3u64 && out_o[0u64] == 1u32 && out_o[1u64] == 3u32 && out_o[2u64] == 5u32);
 }
+
+machine fill_80_node_origin_chain(
+    offsets: @mutable [u32],
+    targets: @mutable [u32],
+    masks: @mutable [u64],
+    in_wl: @mutable [bool],
+    i: u64
+)
+    requires offsets.length == 81u64 && targets.length == 79u64 && masks.length == 80u64 && in_wl.length == 80u64
+    requires i <= 80u64
+    terminates by 80u64 - i
+{
+    transition i < 80u64 {
+        false -> {
+            offsets[80u64] = 79u32;
+        },
+        true -> {
+            masks[i] = match i == 0u64 {
+                true -> 5u64,
+                false -> 0u64
+            };
+            in_wl[i] = false;
+            match i < 79u64 {
+                true -> {
+                    offsets[i] = i as u32;
+                    targets[i] = (i + 1u64) as u32;
+                },
+                false -> {
+                    offsets[i] = 79u32;
+                }
+            };
+            fill_80_node_origin_chain(offsets, targets, masks, in_wl, i + 1u64)
+        }
+    }
+}
+
+public machine test_origin_graph_worklist_beyond_64_nodes()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    // 80-node flow chain 0 -> 1 -> ... -> 79 (exceeding the old 64-node cap).
+    mutable offsets: [u32; 81];
+    mutable targets: [u32; 79];
+    mutable masks: [u64; 80];
+    mutable in_wl: [bool; 80];
+    mutable wl: [u32; 80];
+    fill_80_node_origin_chain(@mutable offsets[..], @mutable targets[..], @mutable masks[..], @mutable in_wl[..], 0u64);
+    let status: u64 = |pc|::propagate_origin_graph_worklist(80u64, @offsets[..], @targets[..], @mutable masks[..], @mutable in_wl[..], @mutable wl[..]);
+    assert_true(status == 0u64 && masks[0u64] == 5u64 && masks[40u64] == 5u64 && masks[79u64] == 5u64);
+
+    // Negative twin: out-of-bounds target in CSR fails closed with non-zero status.
+    fill_80_node_origin_chain(@mutable offsets[..], @mutable targets[..], @mutable masks[..], @mutable in_wl[..], 0u64);
+    targets[78u64] = 80u32;
+    let bad_status: u64 = |pc|::propagate_origin_graph_worklist(80u64, @offsets[..], @targets[..], @mutable masks[..], @mutable in_wl[..], @mutable wl[..]);
+    assert_true(bad_status != 0u64);
+}

@@ -137,7 +137,7 @@ machine origin_graph_worklist_loop(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires node_count <= 64u64
+    requires node_count <= 4294967295u64
     requires node_count + 1u64 <= edge_offsets.length
     requires node_count <= node_origin_masks.length
     requires node_count <= in_worklist.length
@@ -204,7 +204,7 @@ public machine propagate_origin_graph_worklist(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires node_count <= 64u64
+    requires node_count <= 4294967295u64
     requires node_count + 1u64 <= edge_offsets.length
     requires node_count <= node_origin_masks.length
     requires node_count <= in_worklist.length
