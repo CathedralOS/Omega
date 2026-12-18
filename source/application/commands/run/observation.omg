@@ -111,8 +111,7 @@ machine publish(
                 !(blocks? write_file(directory, "/stdout", stdout)) -> failed(directory, "cannot write stdout"),
                 !(blocks? write_file(directory, "/stderr", stderr)) -> failed(directory, "cannot write stderr"),
                 !(blocks? write_file(directory, "/termination.tsv", record)) -> failed(directory, "cannot write termination record"),
-                complete -> |policy|::RUN_OK_EXIT,
-                _ -> |policy|::RUN_FAILURE_EXIT
+                _ -> |policy|::observation_write_exit_status(true, complete)
             }
         }
     }

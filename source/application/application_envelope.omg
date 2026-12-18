@@ -8,9 +8,13 @@ use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as capture;
 use {platform_custody}/bound_directory.omg as directory;
 use {omega_worker_host}/worker_host.omg as workers;
 use {cli_command_policies}/policy.omg as commands;
+use {cli_inspection}/inspection_entrypoints.omg as inspection;
+use {cli_inspection}/measurements.omg;
 use {cli_inspection}/metrics.omg;
-use {cli_inspection}/diagnostics.omg;
+use {cli_inspection}/summary.omg as inspection_summary;
 use {cli_options}/compile.omg as options;
+use {cli_execution}/execution_entrypoints.omg as execution_entry;
+use {cli_execution}/observation_and_cases.omg as execution_observation;
 use {cli_execution}/run.omg as run_policy;
 use {cli_execution}/policy.omg as execution;
 
@@ -93,25 +97,40 @@ machine verify_cli_policy_subpackages(
     // 10. cli_command_policies
     let audit_exit: i32 = |commands|::package_audit_exit_status(probe.audit_complete, false);
 
-    // 11. cli_inspection (metrics + diagnostics)
-    let rate_tier: |metrics|::RateDisplayTier = |metrics|::classify_rate_tier(2000000u64);
+    // 11. cli_inspection (unified entrypoints: metrics, diagnostics, diagnostic_output, measurements, summary)
+    let rate_tier: |metrics|::RateDisplayTier = |inspection|::classify_rate_tier(2000000u64);
     let tier_ok: bool = match rate_tier {
         |metrics|::RateDisplayTier::MillionsOneDecimal -> true,
         _ -> false
     };
-    let bypass_single: bool = |diagnostics|::should_bypass_diagnostic_grouping(1u64, false);
-    let group_multi: bool = !|diagnostics|::should_bypass_diagnostic_grouping(2u64, false);
+    let bypass_single: bool = |inspection|::should_bypass_diagnostic_grouping(1u64, false);
+    let group_multi: bool = !|inspection|::should_bypass_diagnostic_grouping(2u64, false);
+    mutable cause_buffer: [u8; 32];
+    let cause_written: |inspection_summary|::SummaryWriteResult = |inspection|::write_cause_of("probe 7; advice", @mutable cause_buffer[..]);
+    let digest_rejected: bool = match |inspection|::validate_non_zero_hex_digest("short", true) {
+        |measurements|::MeasurementErrorKind::None -> false,
+        _ -> true
+    };
+    let decimal_written: |inspection_summary|::SummaryWriteResult = |inspection|::append_u64_dec(@mutable cause_buffer[..], 0u64, 42u64);
 
     // 12. cli_options
     let combined: |options|::BatchOutcomeKind = |options|::combine_two_outcomes(|options|::BatchOutcomeKind::Complete, |options|::BatchOutcomeKind::Complete);
     let halt_code: u8 = |options|::outcome_halt_code(combined);
 
-    // 13. cli_execution (run + policy)
-    let incomplete_exit: i32 = |run_policy|::compile_failure_exit_status(true, true);
-    let default_budget: u64 = |execution|::resolve_run_work_budget(false, 0u64, true);
+    // 13. cli_execution (unified entrypoints: run, policy, observation_and_cases, host_cpu_features)
+    let incomplete_exit: i32 = |execution_entry|::compile_failure_exit_status(true, true);
+    let default_budget: u64 = |execution_entry|::resolve_run_work_budget(false, 0u64, true);
+    mutable termination_buffer: [u8; 32];
+    let termination_written: |execution_observation|::FormatResult = |execution_entry|::format_termination_tsv(
+        @mutable termination_buffer[..],
+        |execution|::PsiTerminationKind::Returned,
+        0i32,
+        ""
+    );
 
-    audit_exit == 0i32 && tier_ok && bypass_single && group_multi && halt_code == 0u8 && incomplete_exit == |run_policy|::RUN_INCOMPLETE_EXIT
-        && default_budget == |execution|::DEFAULT_PSI_WORK_ALLOWANCE
+    audit_exit == 0i32 && tier_ok && bypass_single && group_multi && cause_written.ok && digest_rejected && decimal_written.ok && halt_code == 0u8
+        && incomplete_exit == |run_policy|::RUN_INCOMPLETE_EXIT && default_budget == |execution|::DEFAULT_PSI_WORK_ALLOWANCE && termination_written.status == |execution_observation|::FMT_OK
+        && termination_written.len == 11u64
 }
 
 public machine admit_application_closure(

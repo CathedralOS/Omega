@@ -27,6 +27,114 @@ public machine write_u64_decimal(
     |obs|::write_u64_decimal(out, pos, val)
 }
 
+public machine write_i32_decimal(
+    out: @mutable [u8],
+    pos: u64,
+    val: i32
+) -> |obs|::FormatResult
+    requires pos <= out.length
+{
+    |obs|::write_i32_decimal(out, pos, val)
+}
+
+public machine format_termination_tsv(
+    out: @mutable [u8],
+    kind: |pol|::PsiTerminationKind,
+    exit_code: i32,
+    detail: @[u8]
+) -> |obs|::FormatResult {
+    |obs|::format_termination_tsv(out, kind, exit_code, detail)
+}
+
+public machine format_work_tsv(
+    out: @mutable [u8],
+    psi_work_budget: u64,
+    work_used: u64,
+    work_schedule_label: @[u8]
+) -> |obs|::FormatResult {
+    |obs|::format_work_tsv(out, psi_work_budget, work_used, work_schedule_label)
+}
+
+public machine format_case_work_tsv(
+    out: @mutable [u8],
+    psi_work_budget: u64,
+    work_used: u64,
+    work_schedule_label: @[u8],
+    has_fingerprint: bool,
+    program_fingerprint: @[u8; 32],
+    branches: @[|obs|::BranchExecutionRow]
+) -> |obs|::FormatResult {
+    |obs|::format_case_work_tsv(out, psi_work_budget, work_used, work_schedule_label, has_fingerprint, program_fingerprint, branches)
+}
+
+public machine format_results_tsv_header(
+    out: @mutable [u8]
+) -> |obs|::FormatResult {
+    |obs|::format_results_tsv_header(out)
+}
+
+public machine append_results_tsv_row(
+    out: @mutable [u8],
+    pos: u64,
+    case_name: @[u8],
+    kind: |pol|::PsiTerminationKind,
+    exit_code: i32,
+    detail: @[u8]
+) -> |obs|::FormatResult
+    requires pos <= out.length
+{
+    |obs|::append_results_tsv_row(out, pos, case_name, kind, exit_code, detail)
+}
+
+public machine extract_file_stem(
+    path: @[u8]
+) -> |obs|::TextSpan {
+    |obs|::extract_file_stem(path)
+}
+
+public machine search_seen_case_name(
+    seen_indices: @[u64],
+    seen_count: u64,
+    spans: @[|obs|::TextSpan],
+    pool: @[u8],
+    needle: |obs|::TextSpan
+) -> |obs|::CaseSearchResult
+    requires seen_count <= seen_indices.length
+{
+    |obs|::search_seen_case_name(seen_indices, seen_count, spans, pool, needle)
+}
+
+public machine validate_distinct_case_names(
+    spans: @[|obs|::TextSpan],
+    pool: @[u8],
+    seen_indices: @mutable [u64]
+) -> u8 {
+    |obs|::validate_distinct_case_names(spans, pool, seen_indices)
+}
+
+public machine should_retain_case_artifacts(
+    keep_artifacts: bool,
+    terminations: @[|pol|::PsiTerminationKind]
+) -> bool {
+    |obs|::should_retain_case_artifacts(keep_artifacts, terminations)
+}
+
+public machine format_entry_ram_filename(
+    out: @mutable [u8],
+    prefix: @[u8],
+    position: u32
+) -> |obs|::FormatResult {
+    |obs|::format_entry_ram_filename(out, prefix, position)
+}
+
+public machine format_case_output_filename(
+    out: @mutable [u8],
+    case_name: @[u8],
+    suffix: @[u8]
+) -> |obs|::FormatResult {
+    |obs|::format_case_output_filename(out, case_name, suffix)
+}
+
 public machine contained_default_limits(
 ) -> |pol|::ContainedPolicyLimits {
     |pol|::contained_default_limits()
@@ -38,6 +146,66 @@ public machine resolve_run_work_budget(
     is_contained: bool
 ) -> u64 {
     |pol|::resolve_run_work_budget(has_explicit_budget, explicit_budget, is_contained)
+}
+
+public machine resolve_cases_work_budget(
+    has_explicit_budget: bool,
+    explicit_budget: u64
+) -> u64 {
+    |pol|::resolve_cases_work_budget(has_explicit_budget, explicit_budget)
+}
+
+public machine should_stream_live_output(
+    stream_output: bool,
+    keep_artifacts: bool
+) -> bool {
+    |pol|::should_stream_live_output(stream_output, keep_artifacts)
+}
+
+public machine classify_terminal_outcome(
+    succeeded: bool,
+    unavailable_before_guest_effects: bool
+) -> |pol|::TerminalOutcomeKind {
+    |pol|::classify_terminal_outcome(succeeded, unavailable_before_guest_effects)
+}
+
+public machine classify_psi_termination(
+    outcome: |pol|::TerminalOutcomeKind,
+    status: |pol|::ExecutionStatusKind
+) -> |pol|::PsiTerminationKind {
+    |pol|::classify_psi_termination(outcome, status)
+}
+
+public machine is_termination_complete(
+    kind: |pol|::PsiTerminationKind
+) -> bool {
+    |pol|::is_termination_complete(kind)
+}
+
+public machine observation_record_has_detail_column(
+    kind: |pol|::PsiTerminationKind
+) -> bool {
+    |pol|::observation_record_has_detail_column(kind)
+}
+
+public machine is_valid_case_name(
+    bytes: @[u8]
+) -> bool {
+    |pol|::is_valid_case_name(bytes)
+}
+
+public machine validate_work_budget(
+    has_explicit_budget: bool,
+    explicit_budget: u64
+) -> bool {
+    |pol|::validate_work_budget(has_explicit_budget, explicit_budget)
+}
+
+public machine admit_contained_execution(
+    has_explicit_budget: bool,
+    explicit_budget: u64
+) -> bool {
+    |pol|::admit_contained_execution(has_explicit_budget, explicit_budget)
 }
 
 public machine present_terminal_exit_status(
@@ -53,4 +221,83 @@ public machine compile_failure_exit_status(
     is_incomplete_refusal: bool
 ) -> i32 {
     |run_mod|::compile_failure_exit_status(is_compilation_error, is_incomplete_refusal)
+}
+
+public machine observation_write_exit_status(
+    write_succeeded: bool,
+    completed_execution: bool
+) -> i32 {
+    |run_mod|::observation_write_exit_status(write_succeeded, completed_execution)
+}
+
+public machine cases_batch_exit_status(
+    all_cases_complete: bool
+) -> i32 {
+    |run_mod|::cases_batch_exit_status(all_cases_complete)
+}
+
+public machine has_stdin_extension(
+    bytes: @[u8]
+) -> bool {
+    |run_mod|::has_stdin_extension(bytes)
+}
+
+public machine has_psi_extension(
+    bytes: @[u8]
+) -> bool {
+    |run_mod|::has_psi_extension(bytes)
+}
+
+public machine should_run_case_batch(
+    has_outputs_directory: bool,
+    has_inputs_directory: bool,
+    input_file_count: u64
+) -> bool {
+    |run_mod|::should_run_case_batch(has_outputs_directory, has_inputs_directory, input_file_count)
+}
+
+public machine should_stream_run_output(
+    has_outputs_directory: bool,
+    keep_artifacts: bool
+) -> bool {
+    |run_mod|::should_stream_run_output(has_outputs_directory, keep_artifacts)
+}
+
+public machine classify_host_package_env(
+    has_lock_path: bool,
+    has_lock_blake3: bool
+) -> |run_mod|::HostPackageEnvState {
+    |run_mod|::classify_host_package_env(has_lock_path, has_lock_blake3)
+}
+
+public machine select_saved_program_route(
+    has_trusted_artifact: bool
+) -> |run_mod|::SavedProgramRoute {
+    |run_mod|::select_saved_program_route(has_trusted_artifact)
+}
+
+public machine check_artifact_read_size(
+    has_limit: bool,
+    limit_bytes: u64,
+    observed_bytes: u64
+) -> |run_mod|::ArtifactReadStatus {
+    |run_mod|::check_artifact_read_size(has_limit, limit_bytes, observed_bytes)
+}
+
+public machine validate_compilation_mode_inputs(
+    has_saved_artifact: bool,
+    has_build_snapshot: bool,
+    root_is_psi: bool
+) -> |run_mod|::CompilationInputStatus {
+    |run_mod|::validate_compilation_mode_inputs(has_saved_artifact, has_build_snapshot, root_is_psi)
+}
+
+public machine artifact_read_window(
+    has_limit: bool,
+    limit_bytes: u64,
+    capacity: u64
+) -> |run_mod|::ArtifactReadWindow
+    ensures result.length <= capacity
+{
+    |run_mod|::artifact_read_window(has_limit, limit_bytes, capacity)
 }

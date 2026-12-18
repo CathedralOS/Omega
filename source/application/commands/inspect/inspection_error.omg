@@ -59,9 +59,9 @@ public machine report(
         false,
         "cannot inspect Psi artifact"
     );
-    match diagnostic_summary.bypass_grouping {
+    match diagnostic_summary.displayed_count > 0u64 {
         true -> |err|::ErrorConsole::write("cannot inspect Psi artifact: "),
-        false -> |err|::ErrorConsole::write("cannot inspect Psi artifact: ")
+        false -> {}
     };
     match refusal {
         |mi|::ModuleInspection::UnsupportedDebugSection -> |err|::ErrorConsole::write_line("unsupported debug section"),
