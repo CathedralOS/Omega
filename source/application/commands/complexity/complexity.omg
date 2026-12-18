@@ -40,6 +40,7 @@ use {source_complexity}/paths.omg as complexity_paths;
 use {source_complexity}/report.omg as complexity_rep;
 use {source_complexity}/work_algebra.omg as complexity_work;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use commands/display_path.omg;
 use {system}/arguments.omg as argv;
 use {system}/console.omg;
 use {system}/stderr.omg as err;
@@ -58,17 +59,7 @@ const MAX_CYCLE_SLOTS: u64 = 512u64;
 
 domain ComplexityWorkspace::ComplexityMemory;
 
-data ComplexityWorkspace {
-    children: |bundled|::Workspace;
-    bound: |bound|::Workspace;
-    child: |project|::ChildWorkspace;
-    build_inputs: |build_sources|::Workspace;
-    roots: |planner|::EntryDeclarations;
-    frontend_workspace: |frontend|::Stage06Workspace;
-    publication_workspace: |frontend|::ApplicationPublicationWorkspace;
-    runtime: |activation|::InterpreterWorkspace;
-    artifact_bytes: [u8; 8388608];
-    // Complexity extraction scratch
+data ExtractionWorkspace {
     machines: [|complexity_paths|::PathMachine; 512];
     blocks: [|complexity_paths|::PathBlock; 512];
     operations: [|complexity_paths|::PathOperation; 10240];
@@ -83,6 +74,19 @@ data ComplexityWorkspace {
     machine_ids: [u64; 512];
     name_starts: [u64; 512];
     name_lengths: [u64; 512];
+}
+
+data ComplexityWorkspace {
+    children: |bundled|::Workspace;
+    bound: |bound|::Workspace;
+    child: |project|::ChildWorkspace;
+    build_inputs: |build_sources|::Workspace;
+    roots: |planner|::EntryDeclarations;
+    frontend_workspace: |frontend|::Stage06Workspace;
+    publication_workspace: |frontend|::ApplicationPublicationWorkspace;
+    runtime: |activation|::InterpreterWorkspace;
+    artifact_bytes: [u8; 8388608];
+    extraction: ExtractionWorkspace;
     summary_table: [|complexity_sum|::SummaryRecord; 1024];
     partial_helpers: [|complexity_rep|::PartialHelperEntry; 64];
     // Rendered outputs & comparison buffers
@@ -234,46 +238,6 @@ machine symbol_in_product(
     }
 }
 
-machine collect_display_segments(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    current: u32,
-    remaining: u64,
-    segments: @mutable [u32],
-    count: u64
-) -> u64
-    requires count <= segments.length
-    terminates by remaining
-{
-    transition {
-        remaining == 0u64 || current == 0u32 || current == |resolved_table|::ROOT_SYMBOL -> count,
-        current > resolved.symbol_count -> 0u64,
-        _ -> {
-            let slot: u64 = (current - 1u32) as u64;
-            transition slot >= |resolved_table|::MAX_SYMBOLS {
-                true -> 0u64,
-                false -> {
-                    let kind: u8 = resolved.symbol_kind[slot];
-                    transition kind == |resolved_table|::KIND_ROOT {
-                        true -> count,
-                        false -> {
-                            let name_id: u32 = resolved.symbol_name[slot];
-                            let parent: u32 = resolved.symbol_parent[slot];
-                            transition {
-                                name_id == 0u32 -> collect_display_segments(resolved, parent, remaining - 1u64, segments, count),
-                                count < segments.length -> {
-                                    segments[count] = name_id;
-                                    collect_display_segments(resolved, parent, remaining - 1u64, segments, count + 1u64)
-                                },
-                                _ -> 0u64
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine append_name_segment_bytes(
     pool: @|resolved_table|::NamePool,
     name_id: u32,
@@ -293,7 +257,13 @@ machine append_name_segment_bytes(
                     let byte_start: u64 = pool.starts[slot] as u64;
                     let byte_len: u64 = pool.lengths[slot] as u64;
                     transition byte_start <= pool.bytes.length && byte_len <= pool.bytes.length - byte_start {
-                        true -> |src|::append_bytes(output, cursor, @pool.bytes[byte_start..byte_start + byte_len]),
+                        true -> {
+                            let end: u64 = byte_start + byte_len;
+                            match byte_start <= end && end <= pool.bytes.length {
+                                true -> |src|::append_bytes(output, cursor, @pool.bytes[byte_start..end]),
+                                false -> cursor
+                            }
+                        },
                         false -> cursor
                     }
                 }
@@ -339,75 +309,10 @@ machine format_symbol_display_name(
     ensures result <= output.length
 {
     mutable segments: [u32; 16];
-    let count: u64 = collect_display_segments(resolved, symbol, |resolved_table|::MAX_WALK_DEPTH, @mutable segments[..], 0u64);
+    let count: u64 = |display_path|::collect_display_segments(resolved, symbol, |resolved_table|::MAX_WALK_DEPTH, @mutable segments[..], 0u64);
     transition count > 0u64 && count <= segments.length {
         true -> write_segments_forward(@resolved.names, @segments[..], count, output, start_cursor),
         false -> start_cursor
-    }
-}
-
-machine match_segments_forward(
-    pool: @|resolved_table|::NamePool,
-    segments: @[u32],
-    remaining: u64,
-    requested: @[u8],
-    offset: u64
-) -> bool
-    requires remaining <= segments.length, offset <= requested.length
-    terminates by remaining
-{
-    transition remaining == 0u64 {
-        true -> offset == requested.length,
-        false -> {
-            let name_id: u32 = segments[remaining - 1u64];
-            transition name_id == 0u32 {
-                true -> false,
-                false -> {
-                    let name_slot: u64 = (name_id - 1u32) as u64;
-                    transition name_slot >= (pool.count as u64) || name_slot >= |resolved_table|::MAX_NAMES {
-                        true -> false,
-                        false -> {
-                            let segment_length: u64 = pool.lengths[name_slot] as u64;
-                            let remaining_bytes: u64 = requested.length - offset;
-                            transition segment_length <= remaining_bytes && |resolved_table|::name_equals(
-                                    pool,
-                                    name_id,
-                                    @requested[offset..(offset + segment_length)]
-                                ) {
-                                false -> false,
-                                true -> {
-                                    let after_segment: u64 = offset + segment_length;
-                                    let tail_length: u64 = requested.length - after_segment;
-                                    transition {
-                                        remaining == 1u64 -> tail_length == 0u64,
-                                        tail_length >= 2u64 -> {
-                                            transition requested[after_segment] == 58u8 && requested[after_segment + 1u64] == 58u8 {
-                                                true -> match_segments_forward(pool, segments, remaining - 1u64, requested, after_segment + 2u64),
-                                                false -> false
-                                            }
-                                        },
-                                        _ -> false
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine display_path_matches(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    symbol: u32,
-    requested: @[u8]
-) -> bool {
-    mutable segments: [u32; 16];
-    let count: u64 = collect_display_segments(resolved, symbol, |resolved_table|::MAX_WALK_DEPTH, @mutable segments[..], 0u64);
-    transition count > 0u64 && count <= segments.length {
-        true -> match_segments_forward(@resolved.names, @segments[..], count, requested, 0u64),
-        false -> false
     }
 }
 
@@ -454,7 +359,7 @@ machine select_requested_machine(
                     resolved,
                     symbol,
                     |resolved_table|::MAX_WALK_DEPTH
-                ) && display_path_matches(resolved, symbol, requested);
+                ) && |display_path|::display_path_matches(resolved, symbol, requested);
                 transition candidate {
                     false -> scan(resolved, program, requested, slot + 1u64, count, found_index, found_machine_id, found_symbol),
                     true -> {
@@ -517,7 +422,9 @@ machine find_default_entry_machine(
 machine lower_inst_to_path_op(
     inst_index: u64,
     inst: |lowered_ir|::LoweredInst
-) -> |complexity_paths|::PathOperation {
+) -> |complexity_paths|::PathOperation
+    requires inst_index < 18446744073709551615u64
+{
     let op_kind: u8 = match inst.op {
         |lowered_ir|::OP_CONST_UINT -> |complexity_ie|::OP_INT_CONST,
         |lowered_ir|::OP_COLLECTION_LENGTH -> |complexity_ie|::OP_SEQ_LEN,
@@ -599,10 +506,10 @@ machine extract_block_ops_loop(
 
 machine extract_machine_blocks_loop(
     program: @|lowered_ir|::LoweredProgram,
-    block_start: u64,
-    block_offset: u64,
-    block_count: u64,
-    ws: @mutable ComplexityWorkspace,
+    block_start: u32,
+    block_offset: u32,
+    block_count: u32,
+    ws: @mutable ExtractionWorkspace,
     cursor: ExtractCursor
 ) -> ExtractCursor
     requires block_offset <= block_count
@@ -611,11 +518,12 @@ machine extract_machine_blocks_loop(
     transition block_offset == block_count || cursor.block_count >= MAX_COMPLEXITY_BLOCKS {
         true -> cursor,
         false -> {
-            let source_block_index: u64 = block_start +| block_offset;
+            let source_block_index: u64 = (block_start as u64) + (block_offset as u64);
             transition source_block_index >= program.blocks.length {
                 true -> cursor,
                 false -> {
                     let block_row: |lowered_ir|::LoweredBlock = program.blocks[source_block_index];
+                    let block_identity: u64 = source_block_index + 1u64;
                     let ops_start: u64 = cursor.op_count;
                     let next_op_count: u64 = match ops_start <= ws.operations.length {
                         true ->
@@ -660,7 +568,7 @@ machine extract_machine_blocks_loop(
                             }
                         },
                         |lowered_ir|::TERM_BRANCH -> {
-                            match edges_start +| 2u64 <= MAX_COMPLEXITY_EDGES {
+                            match edges_start <= MAX_COMPLEXITY_EDGES - 2u64 {
                                 true -> {
                                     ws.edges[edges_start] = |complexity_paths|::PathEdge {
                                         edge_id: edges_start + 1u64,
@@ -693,7 +601,7 @@ machine extract_machine_blocks_loop(
                     };
                     let edges_written: u64 = next_edge_count -| edges_start;
                     ws.blocks[cursor.block_count] = |complexity_paths|::PathBlock {
-                        block_id: source_block_index + 1u64,
+                        block_id: block_identity,
                         params_start: 0u64,
                         params_count: 0u64,
                         structural_params_start: 0u64,
@@ -726,7 +634,7 @@ machine extract_machine_blocks_loop(
                         cycle_count: cursor.cycle_count,
                         name_used: cursor.name_used
                     };
-                    extract_machine_blocks_loop(program, block_start, block_offset + 1u64, block_count, ws, next_cursor)
+                    extract_machine_blocks_loop(program, block_start, block_offset + 1u32, block_count, ws, next_cursor)
                 }
             }
         }
@@ -738,7 +646,7 @@ machine extract_all_machines_loop(
     program: @|lowered_ir|::LoweredProgram,
     machine_index: u64,
     total_machines: u64,
-    ws: @mutable ComplexityWorkspace,
+    ws: @mutable ExtractionWorkspace,
     cursor: ExtractCursor
 ) -> ExtractCursor
     requires machine_index <= total_machines
@@ -764,9 +672,9 @@ machine extract_all_machines_loop(
             let blocks_start: u64 = cursor.block_count;
             let after_blocks: ExtractCursor = extract_machine_blocks_loop(
                 program,
-                row.block_start as u64,
-                0u64,
-                row.block_count as u64,
+                row.block_start,
+                0u32,
+                row.block_count,
                 ws,
                 ExtractCursor {
                     machine_count: cursor.machine_count,
@@ -1017,7 +925,7 @@ machine analyze_checked_workspace(
                 @checked_ref.lowered,
                 0u64,
                 bounded_machines,
-                ws,
+                @mutable ws.extraction,
                 ExtractCursor {
                     machine_count: 0u64,
                     block_count: 0u64,
@@ -1040,18 +948,18 @@ machine analyze_checked_workspace(
                     mutable helper_buf: [u8; 4096];
                     match |argv|::ProcessArgumentReader::read_argument(request.helper_arg_index, @mutable helper_buf[..]) {
                         |argv|::ArgumentRead::Ok { length as hlen } -> {
-                            transition hlen <= helper_buf.length && extracted.machine_count <= ws.machine_ids.length && extracted.machine_count <= ws.name_starts.length
-                                    && extracted.machine_count <= ws.name_lengths.length {
+                            transition hlen <= helper_buf.length && extracted.machine_count <= ws.extraction.machine_ids.length && extracted.machine_count <= ws.extraction.name_starts.length
+                                    && extracted.machine_count <= ws.extraction.name_lengths.length {
                                 false -> {
                                     |err|::ErrorConsole::write_line("cannot select complexity helper: invalid helper argument");
                                     helper_failed = true;
                                 },
                                 true -> {
                                     let sel: |complexity_rep|::HelperSelection = |src|::select_complexity_helper(
-                                        @ws.name_bytes[..],
-                                        @ws.machine_ids[..],
-                                        @ws.name_starts[..],
-                                        @ws.name_lengths[..],
+                                        @ws.extraction.name_bytes[..],
+                                        @ws.extraction.machine_ids[..],
+                                        @ws.extraction.name_starts[..],
+                                        @ws.extraction.name_lengths[..],
                                         extracted.machine_count,
                                         @helper_buf[..hlen]
                                     );
@@ -1086,7 +994,7 @@ machine analyze_checked_workspace(
                 false -> {}
             };
 
-            transition helper_failed {
+            transition helper_failed || extracted.machine_count > ws.extraction.machines.length {
                 true -> fail_analysis(),
                 false -> {
                     let config: |complexity_paths|::WalkConfig = |complexity_paths|::WalkConfig {
@@ -1094,17 +1002,17 @@ machine analyze_checked_workspace(
                         max_steps: effective_limit
                     };
                     let report: |complexity_rep|::ComplexityReport = |src|::analyze_complexity_report(
-                        @ws.machines[..],
+                        @ws.extraction.machines[..],
                         extracted.machine_count,
-                        @ws.blocks[..],
-                        @ws.header_params[..],
-                        @ws.structural_params[..],
-                        @ws.operations[..],
-                        @ws.edges[..],
-                        @ws.scalar_args[..],
-                        @ws.view_args[..],
-                        @ws.cleanup_actions[..],
-                        @ws.cycle_blocks[..],
+                        @ws.extraction.blocks[..],
+                        @ws.extraction.header_params[..],
+                        @ws.extraction.structural_params[..],
+                        @ws.extraction.operations[..],
+                        @ws.extraction.edges[..],
+                        @ws.extraction.scalar_args[..],
+                        @ws.extraction.view_args[..],
+                        @ws.extraction.cleanup_actions[..],
+                        @ws.extraction.cycle_blocks[..],
                         has_entry,
                         entry_index,
                         entry_id,
@@ -1120,18 +1028,18 @@ machine analyze_checked_workspace(
                         true ->
                             |src|::render_complexity_report_text(
                                 @report,
-                                @ws.name_bytes[..],
-                                @ws.name_starts[..],
-                                @ws.name_lengths[..],
+                                @ws.extraction.name_bytes[..],
+                                @ws.extraction.name_starts[..],
+                                @ws.extraction.name_lengths[..],
                                 @ws.partial_helpers[..],
                                 @mutable ws.baseline_text[..]
                             ),
                         false ->
                             |src|::render_complexity_report_text(
                                 @report,
-                                @ws.name_bytes[..],
-                                @ws.name_starts[..],
-                                @ws.name_lengths[..],
+                                @ws.extraction.name_bytes[..],
+                                @ws.extraction.name_starts[..],
+                                @ws.extraction.name_lengths[..],
                                 @ws.partial_helpers[..],
                                 @mutable ws.current_text[..]
                             )
@@ -1143,15 +1051,15 @@ machine analyze_checked_workspace(
                         },
                         false -> {
                             mutable sel_len: u64 = 0u64;
-                            match has_entry && entry_index < extracted.machine_count && entry_index < ws.name_starts.length && entry_index < ws.name_lengths.length {
+                            match has_entry && entry_index < extracted.machine_count && entry_index < ws.extraction.name_starts.length && entry_index < ws.extraction.name_lengths.length {
                                 true -> {
-                                    let nstart: u64 = ws.name_starts[entry_index];
-                                    let nlen: u64 = ws.name_lengths[entry_index];
-                                    transition nstart <= ws.name_bytes.length && nlen <= ws.name_bytes.length - nstart && nlen <= 512u64 {
+                                    let nstart: u64 = ws.extraction.name_starts[entry_index];
+                                    let nlen: u64 = ws.extraction.name_lengths[entry_index];
+                                    transition nstart <= ws.extraction.name_bytes.length && nlen <= ws.extraction.name_bytes.length - nstart && nlen <= 512u64 {
                                         true -> {
                                             match write_baseline {
-                                                true -> copy_slice(@ws.name_bytes[nstart..nstart + nlen], @mutable ws.baseline_selection[..], 0u64),
-                                                false -> copy_slice(@ws.name_bytes[nstart..nstart + nlen], @mutable ws.current_selection[..], 0u64)
+                                                true -> copy_slice(@ws.extraction.name_bytes[nstart..nstart + nlen], @mutable ws.baseline_selection[..], 0u64),
+                                                false -> copy_slice(@ws.extraction.name_bytes[nstart..nstart + nlen], @mutable ws.current_selection[..], 0u64)
                                             };
                                             sel_len = nlen;
                                         },
@@ -1393,15 +1301,24 @@ machine hash_binary_file(
     }
 }
 
+data AppendedSpan {
+    span: |inspection_summary|::TextSpan;
+    end: u64;
+}
+
 machine append_span(
     pool: @mutable [u8],
     cursor: u64,
     bytes: @[u8]
-) -> |inspection_summary|::TextSpan
+) -> AppendedSpan
     requires cursor <= pool.length
+    ensures result.end <= pool.length
 {
     let end_cursor: u64 = |src|::append_bytes(pool, cursor, bytes);
-    |inspection_summary|::TextSpan { offset: cursor, length: end_cursor -| cursor }
+    AppendedSpan {
+        span: |inspection_summary|::TextSpan { offset: cursor, length: end_cursor -| cursor },
+        end: end_cursor
+    }
 }
 
 machine execute_complexity_in_workspace(
@@ -1562,83 +1479,79 @@ machine execute_complexity_in_workspace(
                                                                                 false -> {},
                                                                                 true -> {
                                                                                     mutable id_pool: [u8; 2048];
-                                                                                    let sp_target: |inspection_summary|::TextSpan = append_span(
+                                                                                    let sp_target: AppendedSpan = append_span(
                                                                                         @mutable id_pool[..],
                                                                                         0u64,
                                                                                         target_name
                                                                                     );
-                                                                                    let c1: u64 = sp_target.offset +| sp_target.length;
-                                                                                    let sp_cdig: |inspection_summary|::TextSpan = append_span(
+                                                                                    let c1: u64 = sp_target.end;
+                                                                                    let sp_cdig: AppendedSpan = append_span(
                                                                                         @mutable id_pool[..],
                                                                                         c1,
                                                                                         zero_digest
                                                                                     );
-                                                                                    let c2: u64 = sp_cdig.offset +| sp_cdig.length;
-                                                                                    let sp_cver: |inspection_summary|::TextSpan = append_span(
+                                                                                    let c2: u64 = sp_cdig.end;
+                                                                                    let sp_cver: AppendedSpan = append_span(
                                                                                         @mutable id_pool[..],
                                                                                         c2,
                                                                                         "0.1.0-dev"
                                                                                     );
-                                                                                    let c3: u64 = sp_cver.offset +| sp_cver.length;
-                                                                                    let sp_ccom: |inspection_summary|::TextSpan = append_span(
+                                                                                    let c3: u64 = sp_cver.end;
+                                                                                    let sp_ccom: AppendedSpan = append_span(
                                                                                         @mutable id_pool[..],
                                                                                         c3,
                                                                                         "unrecorded"
                                                                                     );
-                                                                                    let c4: u64 = sp_ccom.offset +| sp_ccom.length;
-                                                                                    let sp_skind: |inspection_summary|::TextSpan = append_span(
-                                                                                        @mutable id_pool[..],
-                                                                                        c4,
-                                                                                        sel_kind
-                                                                                    );
-                                                                                    let c5: u64 = sp_skind.offset +| sp_skind.length;
-                                                                                    let sp_bsel: |inspection_summary|::TextSpan = append_span(
+                                                                                    let c4: u64 = sp_ccom.end;
+                                                                                    let sp_skind: AppendedSpan = append_span(@mutable id_pool[..], c4, sel_kind);
+                                                                                    let c5: u64 = sp_skind.end;
+                                                                                    let sp_bsel: AppendedSpan = append_span(
                                                                                         @mutable id_pool[..],
                                                                                         c5,
                                                                                         base_sel_slice
                                                                                     );
-                                                                                    let c6: u64 = sp_bsel.offset +| sp_bsel.length;
-                                                                                    let sp_csel: |inspection_summary|::TextSpan = append_span(
+                                                                                    let c6: u64 = sp_bsel.end;
+                                                                                    let sp_csel: AppendedSpan = append_span(
                                                                                         @mutable id_pool[..],
                                                                                         c6,
                                                                                         cur_sel_slice
                                                                                     );
-                                                                                    let c7: u64 = sp_csel.offset +| sp_csel.length;
-                                                                                    let sp_bfp: |inspection_summary|::TextSpan = append_span(
+                                                                                    let c7: u64 = sp_csel.end;
+                                                                                    let sp_bfp: AppendedSpan = append_span(
                                                                                         @mutable id_pool[..],
                                                                                         c7,
                                                                                         @base_fp_hex.bytes[..]
                                                                                     );
-                                                                                    let c8: u64 = sp_bfp.offset +| sp_bfp.length;
-                                                                                    let sp_cfp: |inspection_summary|::TextSpan = append_span(
+                                                                                    let c8: u64 = sp_bfp.end;
+                                                                                    let sp_cfp: AppendedSpan = append_span(
                                                                                         @mutable id_pool[..],
                                                                                         c8,
                                                                                         @cur_fp_hex.bytes[..]
                                                                                     );
-                                                                                    let c9: u64 = sp_cfp.offset +| sp_cfp.length;
-                                                                                    let sp_bopt: |inspection_summary|::TextSpan = append_span(
+                                                                                    let c9: u64 = sp_cfp.end;
+                                                                                    let sp_bopt: AppendedSpan = append_span(
                                                                                         @mutable id_pool[..],
                                                                                         c9,
                                                                                         zero_digest
                                                                                     );
-                                                                                    let c10: u64 = sp_bopt.offset +| sp_bopt.length;
-                                                                                    let sp_copt: |inspection_summary|::TextSpan = append_span(
+                                                                                    let c10: u64 = sp_bopt.end;
+                                                                                    let sp_copt: AppendedSpan = append_span(
                                                                                         @mutable id_pool[..],
                                                                                         c10,
                                                                                         zero_digest
                                                                                     );
                                                                                     let identity: |measure|::MeasurementIdentity = |measure|::MeasurementIdentity {
-                                                                                        target_name: sp_target,
-                                                                                        compiler_digest_hex: sp_cdig,
-                                                                                        compiler_version: sp_cver,
-                                                                                        compiler_commit: sp_ccom,
-                                                                                        selection_kind: sp_skind,
-                                                                                        baseline_selection: sp_bsel,
-                                                                                        candidate_selection: sp_csel,
-                                                                                        baseline_psi_fingerprint: sp_bfp,
-                                                                                        candidate_psi_fingerprint: sp_cfp,
-                                                                                        baseline_optimizations_hex: sp_bopt,
-                                                                                        candidate_optimizations_hex: sp_copt
+                                                                                        target_name: sp_target.span,
+                                                                                        compiler_digest_hex: sp_cdig.span,
+                                                                                        compiler_version: sp_cver.span,
+                                                                                        compiler_commit: sp_ccom.span,
+                                                                                        selection_kind: sp_skind.span,
+                                                                                        baseline_selection: sp_bsel.span,
+                                                                                        candidate_selection: sp_csel.span,
+                                                                                        baseline_psi_fingerprint: sp_bfp.span,
+                                                                                        candidate_psi_fingerprint: sp_cfp.span,
+                                                                                        baseline_optimizations_hex: sp_bopt.span,
+                                                                                        candidate_optimizations_hex: sp_copt.span
                                                                                     };
 
                                                                                     mutable base_bin_hex: [u8; 64];

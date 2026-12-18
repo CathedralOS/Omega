@@ -471,16 +471,9 @@ public machine stage_test_executable(
                         false -> failed,
                         true -> {
                             let staged_path: @[u8] = @destination[..written.len];
-                            transition |bytes|::no_nul(staged_path) {
-                                false -> failed,
-                                true -> {
-                                    _ = blocks? |fs|::Filesystem::remove(staged_path as + |paths|::Path);
-                                    let ok: bool = blocks? stage(staged_path, !windows, image);
-                                    match ok {
-                                        true -> written,
-                                        false -> failed
-                                    }
-                                }
+                            match blocks? stage_test_path(staged_path, !windows, image) {
+                                true -> written,
+                                false -> failed
                             }
                         }
                     }
@@ -504,6 +497,24 @@ public machine remove_test_executable(
         },
         false -> {}
     };
+}
+
+machine stage_test_path(
+    path: @[u8],
+    executable: bool,
+    image: @[u8]
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    transition |bytes|::no_nul(path) {
+        false -> false,
+        true -> {
+            _ = blocks? |fs|::Filesystem::remove(path as + |paths|::Path);
+            blocks? stage(path, executable, image)
+        }
+    }
 }
 
 machine stage(

@@ -46,6 +46,7 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_publication_records}/published_entry.omg as publication;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use commands/display_path.omg;
 use {system}/arguments.omg as argv;
 use {system}/console.omg;
 use {system}/filesystem.omg as fs;
@@ -704,111 +705,6 @@ machine symbol_in_product(
     }
 }
 
-machine collect_display_segments(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    current: u32,
-    remaining: u64,
-    segments: @mutable [u32],
-    count: u64
-) -> u64
-    requires count <= segments.length
-    terminates by remaining
-{
-    transition {
-        remaining == 0u64 || current == 0u32 || current == |resolved_table|::ROOT_SYMBOL -> count,
-        current > resolved.symbol_count -> 0u64,
-        _ -> {
-            let slot: u64 = (current - 1u32) as u64;
-            transition slot >= |resolved_table|::MAX_SYMBOLS {
-                true -> 0u64,
-                false -> {
-                    let kind: u8 = resolved.symbol_kind[slot];
-                    transition kind == |resolved_table|::KIND_ROOT {
-                        true -> count,
-                        false -> {
-                            let name_id: u32 = resolved.symbol_name[slot];
-                            let parent: u32 = resolved.symbol_parent[slot];
-                            transition {
-                                name_id == 0u32 -> collect_display_segments(resolved, parent, remaining - 1u64, segments, count),
-                                count < segments.length -> {
-                                    segments[count] = name_id;
-                                    collect_display_segments(resolved, parent, remaining - 1u64, segments, count + 1u64)
-                                },
-                                _ -> 0u64
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine match_segments_forward(
-    pool: @|resolved_table|::NamePool,
-    segments: @[u32],
-    remaining: u64,
-    requested: @[u8],
-    offset: u64
-) -> bool
-    requires remaining <= segments.length, offset <= requested.length
-    terminates by remaining
-{
-    transition remaining == 0u64 {
-        true -> offset == requested.length,
-        false -> {
-            let name_id: u32 = segments[remaining - 1u64];
-            transition name_id == 0u32 {
-                true -> false,
-                false -> {
-                    let name_slot: u64 = (name_id - 1u32) as u64;
-                    transition name_slot >= (pool.count as u64) || name_slot >= |resolved_table|::MAX_NAMES {
-                        true -> false,
-                        false -> {
-                            let segment_length: u64 = pool.lengths[name_slot] as u64;
-                            let remaining_bytes: u64 = requested.length - offset;
-                            transition segment_length <= remaining_bytes && |resolved_table|::name_equals(
-                                    pool,
-                                    name_id,
-                                    @requested[offset..(offset + segment_length)]
-                                ) {
-                                false -> false,
-                                true -> {
-                                    let after_segment: u64 = offset + segment_length;
-                                    let tail_length: u64 = requested.length - after_segment;
-                                    transition {
-                                        remaining == 1u64 -> tail_length == 0u64,
-                                        tail_length >= 2u64 -> {
-                                            transition requested[after_segment] == 58u8 && requested[after_segment + 1u64] == 58u8 {
-                                                true -> match_segments_forward(pool, segments, remaining - 1u64, requested, after_segment + 2u64),
-                                                false -> false
-                                            }
-                                        },
-                                        _ -> false
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine display_path_matches(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    symbol: u32,
-    requested: @[u8]
-) -> bool {
-    mutable segments: [u32; 16];
-    let count: u64 = collect_display_segments(resolved, symbol, |resolved_table|::MAX_WALK_DEPTH, @mutable segments[..], 0u64);
-    transition count > 0u64 && count <= segments.length {
-        true -> match_segments_forward(@resolved.names, @segments[..], count, requested, 0u64),
-        false -> false
-    }
-}
-
 machine select_inspected_machine(
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
@@ -847,7 +743,7 @@ machine select_inspected_machine(
                     resolved,
                     symbol,
                     |resolved_table|::MAX_WALK_DEPTH
-                ) && display_path_matches(resolved, symbol, requested);
+                ) && |display_path|::display_path_matches(resolved, symbol, requested);
                 transition candidate {
                     false -> scan(resolved, program, requested, slot + 1u64, count, found_machine_id, found_symbol),
                     true -> {

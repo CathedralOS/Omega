@@ -90,7 +90,7 @@ machine match_prefix(
 {
     transition {
         idx == lit.length -> true,
-        pos + idx >= bytes.length -> false,
+        pos >= bytes.length || idx >= bytes.length - pos -> false,
         bytes[pos + idx] != lit[idx] -> false,
         _ -> match_prefix(bytes, pos, lit, idx + 1u64)
     }
@@ -124,7 +124,7 @@ machine emit_named_profiles(
         true -> {},
         false -> {
             let at_line_start: bool = pos == 0u64 || bytes[pos - 1u64] == 10u8;
-            transition at_line_start && match_prefix(bytes, pos, marker, 0u64) && pos + marker.length <= bytes.length {
+            match at_line_start && match_prefix(bytes, pos, marker, 0u64) && marker.length > 0u64 && marker.length <= bytes.length - pos {
                 true -> {
                     let name_start: u64 = pos + marker.length;
                     let name_end: u64 = scan_ident_end(bytes, name_start);
@@ -132,10 +132,10 @@ machine emit_named_profiles(
                         true -> |out|::Console::write_line(@bytes[name_start..name_end]),
                         false -> {}
                     };
-                    emit_named_profiles(bytes, name_end)
                 },
-                false -> emit_named_profiles(bytes, pos + 1u64)
-            }
+                false -> {}
+            };
+            emit_named_profiles(bytes, pos + 1u64)
         }
     }
 }
@@ -324,7 +324,13 @@ machine emit_compile_observations(
                 false -> 0u64
             };
             let elapsed_ms: u64 = match freq > 0u64 {
-                true -> (delta / freq) * 1000u64 + ((delta % freq) * 1000u64) / freq,
+                true -> {
+                    let milliseconds: u128 = ((delta as u128) * 1000u128) / (freq as u128);
+                    match milliseconds <= 18446744073709551615u128 {
+                        true -> milliseconds as u64,
+                        false -> 18446744073709551615u64
+                    }
+                },
                 false -> 0u64
             };
             match request.timings || request.stats {

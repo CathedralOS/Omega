@@ -864,7 +864,8 @@ machine collect_review_docs_loop(
                                                 @work.review_doc[0u64..effective_len],
                                                 @mutable work.review_rewritten[..]
                                             );
-                                            match !accepted.ok || accepted.written > work.review_rewritten.length || accepted.written > work.review_doc.length {
+                                            match !accepted.ok || accepted.accepted_count > 18446744073709551615u64 - next_acc.accepted_count
+                                                    || accepted.written > work.review_rewritten.length || accepted.written > work.review_doc.length {
                                                 true -> 0u64,
                                                 false -> {
                                                     match accepted.accepted_count > 0u64 {

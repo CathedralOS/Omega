@@ -17,6 +17,7 @@ use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {omega_interpreter}/engine.omg;
@@ -470,6 +471,15 @@ public machine compare_page_groups(
     }
 }
 
+domain StreamBuffers::Storage;
+
+data StreamBuffers {
+    psi_stdout: [u8; STREAM_CAPTURE_BYTES];
+    psi_stderr: [u8; STREAM_CAPTURE_BYTES];
+    native_stdout: [u8; STREAM_CAPTURE_BYTES];
+    native_stderr: [u8; STREAM_CAPTURE_BYTES];
+}
+
 machine allocate_and_compare_groups(
     session: @|installed|::Session,
     rows: @[|policy|::AdmittedTestGroupRow],
@@ -493,69 +503,42 @@ machine allocate_and_compare_groups(
     crashes? Trap
     crashes? Abort
 {
-    transition |input|::allocate(STREAM_CAPTURE_BYTES) {
-        |input|::Allocation::Failed -> CompareGroupResult::DiscoveryFailed,
-        |input|::Allocation::Ready { buffer as psi_out_owned } -> {
-            mutable psi_out_buf: |input|::Buffer = move psi_out_owned;
-            transition |input|::allocate(STREAM_CAPTURE_BYTES) {
-                |input|::Allocation::Failed -> {
-                    |input|::release(move psi_out_buf);
-                    CompareGroupResult::DiscoveryFailed
-                },
-                |input|::Allocation::Ready { buffer as psi_err_owned } -> {
-                    mutable psi_err_buf: |input|::Buffer = move psi_err_owned;
-                    transition |input|::allocate(STREAM_CAPTURE_BYTES) {
-                        |input|::Allocation::Failed -> {
-                            |input|::release(move psi_err_buf);
-                            |input|::release(move psi_out_buf);
-                            CompareGroupResult::DiscoveryFailed
-                        },
-                        |input|::Allocation::Ready { buffer as native_out_owned } -> {
-                            mutable native_out_buf: |input|::Buffer = move native_out_owned;
-                            transition |input|::allocate(STREAM_CAPTURE_BYTES) {
-                                |input|::Allocation::Failed -> {
-                                    |input|::release(move native_out_buf);
-                                    |input|::release(move psi_err_buf);
-                                    |input|::release(move psi_out_buf);
-                                    CompareGroupResult::DiscoveryFailed
-                                },
-                                |input|::Allocation::Ready { buffer as native_err_owned } -> {
-                                    mutable native_err_buf: |input|::Buffer = move native_err_owned;
-                                    let run_result: CompareGroupResult = blocks? compare_groups_loop(
-                                        session,
-                                        rows,
-                                        source,
-                                        product,
-                                        binding,
-                                        discovered,
-                                        directory,
-                                        target,
-                                        emission,
-                                        work_budget,
-                                        identities,
-                                        declarations,
-                                        metadata,
-                                        tables,
-                                        vm_state,
-                                        |run|::Run::as_mut_slice::<u8 in |input|::Placement, u8>(@mutable psi_out_buf.storage),
-                                        |run|::Run::as_mut_slice::<u8 in |input|::Placement, u8>(@mutable psi_err_buf.storage),
-                                        |run|::Run::as_mut_slice::<u8 in |input|::Placement, u8>(@mutable native_out_buf.storage),
-                                        |run|::Run::as_mut_slice::<u8 in |input|::Placement, u8>(@mutable native_err_buf.storage),
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        ComparisonFailure::None
-                                    );
-                                    |input|::release(move native_err_buf);
-                                    |input|::release(move native_out_buf);
-                                    |input|::release(move psi_err_buf);
-                                    |input|::release(move psi_out_buf);
-                                    run_result
-                                }
-                            }
-                        }
-                    }
+    let size: u64 = size_of::<StreamBuffers>();
+    let capacity: u64 = |vm|::page_round_up_4k(size);
+    transition capacity >= size && capacity > 0u64 {
+        false -> CompareGroupResult::DiscoveryFailed,
+        true -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(capacity) {
+                |vm|::VirtualMemoryResult::Failed { code as _ } -> CompareGroupResult::DiscoveryFailed,
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<StreamBuffers in StreamBuffers::Storage, StreamBuffers> in |run|::Run::Live<StreamBuffers in StreamBuffers::Storage, StreamBuffers> = |run|::Run::initialize_zeroed::<StreamBuffers in StreamBuffers::Storage, StreamBuffers>(move extent);
+                    let slots: @mutable [StreamBuffers] = |run|::Run::as_mut_slice::<StreamBuffers in StreamBuffers::Storage, StreamBuffers>(@mutable storage);
+                    let comparison: CompareGroupResult = blocks? compare_groups_loop(
+                        session,
+                        rows,
+                        source,
+                        product,
+                        binding,
+                        discovered,
+                        directory,
+                        target,
+                        emission,
+                        work_budget,
+                        identities,
+                        declarations,
+                        metadata,
+                        tables,
+                        vm_state,
+                        slots,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        ComparisonFailure::None
+                    );
+                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<StreamBuffers in StreamBuffers::Storage, StreamBuffers>(move storage);
+                    |vm|::VirtualMemoryHost::deallocate(move retired);
+                    comparison
                 }
             }
         }
@@ -578,10 +561,7 @@ machine compare_groups_loop(
     metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm_state: @mutable |storage|::InterpreterState,
-    psi_stdout: @mutable [u8],
-    psi_stderr: @mutable [u8],
-    native_stdout: @mutable [u8],
-    native_stderr: @mutable [u8],
+    slots: @mutable [StreamBuffers],
     group_index: u64,
     executed_tests: u64,
     failed_tests: u64,
@@ -596,6 +576,7 @@ machine compare_groups_loop(
     crashes? Abort
 {
     transition {
+        slots.length == 0u64 -> CompareGroupResult::DiscoveryFailed,
         group_index == rows.length ->
             CompareGroupResult::Completed {
                 admitted_groups: rows.length,
@@ -622,10 +603,7 @@ machine compare_groups_loop(
                 metadata,
                 tables,
                 vm_state,
-                psi_stdout,
-                psi_stderr,
-                native_stdout,
-                native_stderr,
+                slots,
                 group_index + 1u64,
                 executed_tests,
                 failed_tests,
@@ -652,10 +630,7 @@ machine compare_groups_loop(
                 metadata,
                 tables,
                 vm_state,
-                psi_stdout,
-                psi_stderr,
-                native_stdout,
-                native_stderr,
+                @mutable slots[0u64],
                 0u64,
                 root_count,
                 0u64,
@@ -682,10 +657,7 @@ machine compare_groups_loop(
                 metadata,
                 tables,
                 vm_state,
-                psi_stdout,
-                psi_stderr,
-                native_stdout,
-                native_stderr,
+                slots,
                 group_index + 1u64,
                 executed_tests +| step.executed,
                 failed_tests +| step.failed,
@@ -711,10 +683,7 @@ machine compare_group_entries(
     metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm_state: @mutable |storage|::InterpreterState,
-    psi_stdout: @mutable [u8],
-    psi_stderr: @mutable [u8],
-    native_stdout: @mutable [u8],
-    native_stderr: @mutable [u8],
+    buffers: @mutable StreamBuffers,
     root_index: u64,
     root_count: u64,
     executed: u64,
@@ -749,10 +718,7 @@ machine compare_group_entries(
                 metadata,
                 tables,
                 vm_state,
-                psi_stdout,
-                psi_stderr,
-                native_stdout,
-                native_stderr,
+                buffers,
                 root_index + 1u64,
                 root_count,
                 executed,
@@ -776,10 +742,10 @@ machine compare_group_entries(
                 metadata,
                 tables,
                 vm_state,
-                psi_stdout,
-                psi_stderr,
-                native_stdout,
-                native_stderr
+                @mutable buffers.psi_stdout[..],
+                @mutable buffers.psi_stderr[..],
+                @mutable buffers.native_stdout[..],
+                @mutable buffers.native_stderr[..]
             );
             let passed: bool = failure in ComparisonFailure::None;
             let next_failed: u64 = match passed {
@@ -805,10 +771,7 @@ machine compare_group_entries(
                 metadata,
                 tables,
                 vm_state,
-                psi_stdout,
-                psi_stderr,
-                native_stdout,
-                native_stderr,
+                buffers,
                 root_index + 1u64,
                 root_count,
                 executed +| 1u64,
