@@ -2258,8 +2258,8 @@ machine emit_window(
     bounds: |exprs|::TableRangeExpression,
     values: @ExprValueMap
 ) -> u32 {
-    let start: u32 = count(program, block, values, bounds.start);
-    let end: u32 = count(program, block, values, bounds.end);
+    let start: u32 = collection_index(program, block, values, bounds.start);
+    let end: u32 = collection_index(program, block, values, bounds.end);
     transition {
         (bounds.start.arena_index != 0 && start == 0) || ((bounds.end_inclusive || bounds.end.arena_index != 0) && end == 0) -> {
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
@@ -2278,20 +2278,22 @@ machine emit_window(
             |lpir|::append_inst(program, block, |lpir|::OP_COLLECTION_WINDOW, view, collection, start, stop as u64)
         }
     }
+}
 
-    machine count(
-        program: @mutable |lpir|::LoweredProgram,
-        block: u32,
-        values: @ExprValueMap,
-        bound: |rel|::PageHandle
-    ) -> u32 {
-        let value: u32 = get_expr_val(values, bound);
-        let id: u64 = value as u64;
-        transition {
-            id == 0 || id > program.insts.length || id >(program.inst_count as u64) -> |lpir|::VALUE_NONE,
-            program.insts[id - 1].type_id == |tside|::TYPE_U64 -> value,
-            _ -> |lpir|::append_inst(program, block, |lpir|::OP_CAST, |tside|::TYPE_U64, value, 0, 0)
-        }
+// Match lower_collection_index in the Rust lowering. Window endpoints
+// and single element selectors use the same count representation.
+machine collection_index(
+    program: @mutable |lpir|::LoweredProgram,
+    block: u32,
+    values: @ExprValueMap,
+    bound: |rel|::PageHandle
+) -> u32 {
+    let value: u32 = get_expr_val(values, bound);
+    let id: u64 = value as u64;
+    transition {
+        id == 0 || id > program.insts.length || id >(program.inst_count as u64) -> |lpir|::VALUE_NONE,
+        program.insts[id - 1].type_id == |tside|::TYPE_U64 -> value,
+        _ -> |lpir|::append_inst(program, block, |lpir|::OP_CAST, |tside|::TYPE_U64, value, 0, 0)
     }
 }
 
@@ -2869,7 +2871,7 @@ machine finish_lower_expr(
                                                 true -> ipol,
                                                 false -> |policies|::numeric_policy_from_type_id(resolved, typed, instance)
                                             };
-                                            let idx_val: u32 = get_expr_val(val_map, expression.index);
+                                            let idx_val: u32 = collection_index(program, block_id, val_map, expression.index);
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_INDEX_READ, expr_ty, coll_val, idx_val, 0u64)
                                         }
                                     }
