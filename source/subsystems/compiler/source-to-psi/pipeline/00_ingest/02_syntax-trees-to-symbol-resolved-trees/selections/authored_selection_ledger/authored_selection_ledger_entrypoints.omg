@@ -1,6 +1,71 @@
 use selection_reconciliation_and_groups.omg as srg;
 use statement_selections.omg as ss;
 
+public machine authored_selection_reconcile_copy_targets(
+    custody_table: @[|srg|::SymbolCustodyRow],
+    retained: |srg|::CandidateTargetValue,
+    candidate: |srg|::CandidateTargetValue
+) -> |srg|::ReconcileResult {
+    |srg|::reconcile_copy_targets(custody_table, retained, candidate)
+}
+
+public machine authored_selection_group_expression_candidates(
+    custody_table: @[|srg|::SymbolCustodyRow],
+    candidates: @[|srg|::ExpressionCandidateRow],
+    groups_out: @mutable [|srg|::GroupedOccurrenceRow]
+) -> |srg|::GroupingResult {
+    |srg|::group_expression_candidates(custody_table, candidates, groups_out)
+}
+
+public machine authored_selection_group_expression_candidates_indexed(
+    custody_table: @[|srg|::SymbolCustodyRow],
+    candidates: @[|srg|::ExpressionCandidateRow],
+    groups_out: @mutable [|srg|::GroupedOccurrenceRow],
+    hash_slots: @mutable [u32]
+) -> |srg|::GroupingResult {
+    |srg|::group_expression_candidates_indexed(custody_table, candidates, groups_out, hash_slots)
+}
+
+public machine authored_selection_resolve_trait_operation_record_fields(
+    root_trait_index: u32,
+    traits: @[|srg|::TraitClosureNode],
+    trait_members: @[|srg|::TraitClosureMemberRow],
+    parent_trait_indices: @[u32],
+    visited_traits: @mutable [u64],
+    seen_members: @mutable [u64],
+    work_stack: @mutable [u32],
+    closure_scratch: @mutable [|srg|::ClosureMemberEntry],
+    fields: @mutable [|srg|::OperationRecordFieldRow]
+) -> |srg|::FieldResolutionSummary {
+    |srg|::resolve_trait_operation_record_fields(
+        root_trait_index,
+        traits,
+        trait_members,
+        parent_trait_indices,
+        visited_traits,
+        seen_members,
+        work_stack,
+        closure_scratch,
+        fields
+    )
+}
+
+public machine authored_selection_finalize_normalized_static_operands(
+    occurrences: @mutable [|srg|::RecordedSelectionOccurrence],
+    operands: @[|srg|::NormalizedStaticOperandRow]
+) -> |srg|::StaticOperandFinalizeResult {
+    |srg|::finalize_normalized_static_operands(occurrences, operands)
+}
+
+public machine authored_selection_finalize_normalized_static_operands_indexed(
+    occurrences: @mutable [|srg|::RecordedSelectionOccurrence],
+    operands: @[|srg|::NormalizedStaticOperandRow],
+    bucket_heads: @mutable [u32],
+    next_in_bucket: @mutable [u32]
+) -> |srg|::StaticOperandFinalizeResult {
+    |srg|::finalize_normalized_static_operands_indexed(occurrences, operands, bucket_heads, next_in_bucket)
+}
+
 public machine authored_selection_should_record_call_candidate(
     input: |srg|::CallCandidateFilterInput
 ) -> bool {

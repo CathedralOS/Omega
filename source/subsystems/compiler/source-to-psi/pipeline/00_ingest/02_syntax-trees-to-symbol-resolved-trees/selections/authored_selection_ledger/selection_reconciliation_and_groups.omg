@@ -27,6 +27,7 @@ public const FINALIZE_OPERAND_OK: u32 = 0u32;
 public const FINALIZE_OPERAND_MISSING_OCCURRENCE: u32 = 1u32;
 public const FINALIZE_OPERAND_AMBIGUOUS_OCCURRENCE: u32 = 2u32;
 public const FINALIZE_OPERAND_CONFLICTING_TARGET: u32 = 3u32;
+public const FINALIZE_OPERAND_CAPACITY_EXCEEDED: u32 = 4u32;
 
 public const SELECTION_KIND_CALL: u32 = 1u32;
 public const SELECTION_KIND_OPERATOR: u32 = 2u32;
@@ -345,6 +346,219 @@ public machine group_expression_candidates(
                                     member_count: 1u32
                                 };
                                 group_loop(custody, candidate_table, candidate_index + 1u64, groups, group_count + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+const GROUP_PROBE_FOUND: u8 = 0u8;
+const GROUP_PROBE_EMPTY: u8 = 1u8;
+const GROUP_PROBE_FULL: u8 = 2u8;
+
+data GroupSlotProbe [copy] {
+    kind: u8;
+    group_index: u64;
+    table_slot: u64;
+}
+
+machine clear_u32_table(
+    slots: @mutable [u32],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        false -> {},
+        true -> {
+            slots[idx] = LEDGER_ABSENT;
+            clear_u32_table(slots, idx + 1u64)
+        }
+    }
+}
+
+machine hash_mix_u64(
+    h: u64,
+    v: u64
+) -> u64 {
+    let x: u64 = (h ^ v) *% 11400714819323198485u64;
+    x ^ (x >> 31u64)
+}
+
+machine hash_group_key(
+    candidate: ExpressionCandidateRow
+) -> u64 {
+    let h0: u64 = hash_mix_u64(14695981039346656037u64, candidate.source_span_key);
+    let h1: u64 = hash_mix_u64(h0, candidate.exposure as u64);
+    let h2: u64 = hash_mix_u64(h1, candidate.selection_kind as u64);
+    let h3: u64 = hash_mix_u64(h2, candidate.compiler_partition as u64);
+    hash_mix_u64(h3, candidate.operator_question as u64)
+}
+
+machine hash_static_occ_key(
+    source_span_key: u64,
+    exposure: u32
+) -> u64 {
+    let h0: u64 = hash_mix_u64(14695981039346656037u64, source_span_key);
+    hash_mix_u64(h0, exposure as u64)
+}
+
+// O(N) open-addressed candidate grouping supporting arbitrary/prime hash_slots lengths,
+// 100% load factor, dirty caller scratch, and fail-closed capacity enforcement.
+public machine group_expression_candidates_indexed(
+    custody_table: @[SymbolCustodyRow],
+    candidates: @[ExpressionCandidateRow],
+    groups_out: @mutable [GroupedOccurrenceRow],
+    hash_slots: @mutable [u32]
+) -> GroupingResult {
+    clear_u32_table(hash_slots, 0u64);
+    transition candidates.length == 0u64 {
+        true -> GroupingResult {
+                status: GROUP_STATUS_OK,
+                group_count: 0u32,
+                failing_expression_id: LEDGER_ABSENT
+            },
+        false ->
+            match hash_slots.length == 0u64 {
+                true -> GroupingResult {
+                        status: GROUP_STATUS_CAPACITY_EXCEEDED,
+                        group_count: 0u32,
+                        failing_expression_id: candidates[0u64].expression_id
+                    },
+                false -> group_loop_indexed(custody_table, candidates, 0u64, groups_out, 0u64, hash_slots)
+            }
+    }
+
+    machine probe_group_slot(
+        groups: @[GroupedOccurrenceRow],
+        group_count: u64,
+        hash_slots: @[u32],
+        slot: u64,
+        probes_left: u64,
+        candidate: ExpressionCandidateRow
+    ) -> GroupSlotProbe
+        requires hash_slots.length > 0u64 && slot < hash_slots.length
+        requires probes_left <= hash_slots.length && group_count <= groups.length
+        terminates by probes_left
+    {
+        transition probes_left == 0u64 {
+            true -> GroupSlotProbe { kind: GROUP_PROBE_FULL, group_index: 0u64, table_slot: 0u64 },
+            false -> {
+                let entry: u32 = hash_slots[slot];
+                transition entry == LEDGER_ABSENT {
+                    true -> GroupSlotProbe { kind: GROUP_PROBE_EMPTY, group_index: 0u64, table_slot: slot },
+                    false -> {
+                        let g_idx: u64 = entry as u64;
+                        let matched: bool = match g_idx < group_count && g_idx < groups.length {
+                            true -> {
+                                let row: GroupedOccurrenceRow = groups[g_idx];
+                                row.source_span_key == candidate.source_span_key && row.exposure == candidate.exposure && row.selection_kind == candidate.selection_kind
+                                    && row.compiler_partition == candidate.compiler_partition && row.operator_question == candidate.operator_question
+                            },
+                            false -> false
+                        };
+                        transition matched {
+                            true -> GroupSlotProbe {
+                                    kind: GROUP_PROBE_FOUND,
+                                    group_index: g_idx,
+                                    table_slot: slot
+                                },
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 < hash_slots.length {
+                                    true -> slot + 1u64,
+                                    false -> 0u64
+                                };
+                                probe_group_slot(groups, group_count, hash_slots, next_slot, probes_left - 1u64, candidate)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine group_loop_indexed(
+        custody: @[SymbolCustodyRow],
+        candidate_table: @[ExpressionCandidateRow],
+        candidate_index: u64,
+        groups: @mutable [GroupedOccurrenceRow],
+        group_count: u64,
+        hash_slots: @mutable [u32]
+    ) -> GroupingResult
+        requires hash_slots.length > 0u64
+        requires candidate_index <= candidate_table.length
+        requires group_count <= groups.length
+        terminates by candidate_table.length - candidate_index
+    {
+        transition candidate_index < candidate_table.length {
+            false -> GroupingResult {
+                    status: GROUP_STATUS_OK,
+                    group_count: clamp_u64_to_u32(group_count),
+                    failing_expression_id: LEDGER_ABSENT
+                },
+            true -> {
+                let candidate: ExpressionCandidateRow = candidate_table[candidate_index];
+                let start_slot: u64 = hash_group_key(candidate) % hash_slots.length;
+                let probe: GroupSlotProbe = probe_group_slot(@groups[..], group_count, @hash_slots[..], start_slot, hash_slots.length, candidate);
+                transition probe.kind == GROUP_PROBE_FOUND && probe.group_index < group_count && probe.group_index < groups.length {
+                    true -> {
+                        let existing: GroupedOccurrenceRow = groups[probe.group_index];
+                        transition existing.top_level_static_position != candidate.top_level_static_position {
+                            true -> GroupingResult {
+                                    status: GROUP_STATUS_POSITION_CONFLICT,
+                                    group_count: 0u32,
+                                    failing_expression_id: candidate.expression_id
+                                },
+                            false -> {
+                                let reconciled: ReconcileResult = reconcile_copy_targets(custody, existing.target, candidate.target);
+                                transition reconciled.status != RECONCILE_OK {
+                                    true ->
+                                        GroupingResult {
+                                            status: GROUP_STATUS_TARGET_CONFLICT,
+                                            group_count: 0u32,
+                                            failing_expression_id: candidate.expression_id
+                                        },
+                                    false -> {
+                                        groups[probe.group_index] = GroupedOccurrenceRow {
+                                            source_span_key: existing.source_span_key,
+                                            exposure: existing.exposure,
+                                            selection_kind: existing.selection_kind,
+                                            compiler_partition: existing.compiler_partition,
+                                            operator_question: existing.operator_question,
+                                            top_level_static_position: existing.top_level_static_position,
+                                            target: reconciled.chosen,
+                                            member_count: saturating_inc_u32(existing.member_count)
+                                        };
+                                        group_loop_indexed(custody, candidate_table, candidate_index + 1u64, groups, group_count, hash_slots)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    false ->
+                        match probe.kind == GROUP_PROBE_EMPTY && group_count < groups.length && group_count < 4294967295u64 && probe.table_slot < hash_slots.length {
+                            false ->
+                                GroupingResult {
+                                    status: GROUP_STATUS_CAPACITY_EXCEEDED,
+                                    group_count: 0u32,
+                                    failing_expression_id: candidate.expression_id
+                                },
+                            true -> {
+                                groups[group_count] = GroupedOccurrenceRow {
+                                    source_span_key: candidate.source_span_key,
+                                    exposure: candidate.exposure,
+                                    selection_kind: candidate.selection_kind,
+                                    compiler_partition: candidate.compiler_partition,
+                                    operator_question: candidate.operator_question,
+                                    top_level_static_position: candidate.top_level_static_position,
+                                    target: candidate.target,
+                                    member_count: 1u32
+                                };
+                                hash_slots[probe.table_slot] = group_count as u32;
+                                group_loop_indexed(custody, candidate_table, candidate_index + 1u64, groups, group_count + 1u64, hash_slots)
                             }
                         }
                 }
@@ -893,6 +1107,221 @@ public machine finalize_normalized_static_operands(
                                                 let already_matches: bool = row.target.target_kind == TARGET_KIND_RESOLVED && row.target.symbol_or_late_binding == operand.resolved_entry_symbol;
                                                 transition already_matches {
                                                     true -> finalize_loop(occurrence_table, operand_table, operand_index + 1u64, finalized_count),
+                                                    false ->
+                                                        StaticOperandFinalizeResult {
+                                                            status: FINALIZE_OPERAND_CONFLICTING_TARGET,
+                                                            failing_operand_index: clamp_u64_to_u32(operand_index),
+                                                            finalized_count: 0u32
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(M + O) hash-bucketed static-operand finalization with caller-owned scratch slices.
+// Indexes static-argument occurrences by (source_span_key, exposure) into intrusive chains
+// built in reverse order so bucket traversal visits occurrences in ascending index order.
+public machine finalize_normalized_static_operands_indexed(
+    occurrences: @mutable [RecordedSelectionOccurrence],
+    operands: @[NormalizedStaticOperandRow],
+    bucket_heads: @mutable [u32],
+    next_in_bucket: @mutable [u32]
+) -> StaticOperandFinalizeResult {
+    transition next_in_bucket.length < occurrences.length || occurrences.length >= 4294967295u64 || (occurrences.length > 0u64 && bucket_heads.length == 0u64) {
+        true -> StaticOperandFinalizeResult {
+                status: FINALIZE_OPERAND_CAPACITY_EXCEEDED,
+                failing_operand_index: LEDGER_ABSENT,
+                finalized_count: 0u32
+            },
+        false -> {
+            transition operands.length == 0u64 {
+                true -> StaticOperandFinalizeResult {
+                        status: FINALIZE_OPERAND_OK,
+                        failing_operand_index: LEDGER_ABSENT,
+                        finalized_count: 0u32
+                    },
+                false -> {
+                    transition occurrences.length == 0u64 {
+                        true -> StaticOperandFinalizeResult {
+                                status: FINALIZE_OPERAND_MISSING_OCCURRENCE,
+                                failing_operand_index: 0u32,
+                                finalized_count: 0u32
+                            },
+                        false -> {
+                            clear_u32_table(bucket_heads, 0u64);
+                            build_buckets_rev(@occurrences[..], occurrences.length, bucket_heads, next_in_bucket);
+                            finalize_indexed_loop(occurrences, operands, @bucket_heads[..], @next_in_bucket[..], 0u64, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_buckets_rev(
+        occurrence_table: @[RecordedSelectionOccurrence],
+        remaining: u64,
+        heads: @mutable [u32],
+        links: @mutable [u32]
+    )
+        requires remaining <= occurrence_table.length
+        requires occurrence_table.length <= links.length
+        requires occurrence_table.length < 4294967295u64
+        requires heads.length > 0u64
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                let row: RecordedSelectionOccurrence = occurrence_table[idx];
+                match row.selection_kind == SELECTION_KIND_STATIC_ARGUMENT {
+                    true -> {
+                        let bucket: u64 = hash_static_occ_key(row.source_span_key, row.exposure) % heads.length;
+                        links[idx] = heads[bucket];
+                        heads[bucket] = idx as u32;
+                    },
+                    false -> {}
+                };
+                build_buckets_rev(occurrence_table, idx, heads, links)
+            }
+        }
+    }
+
+    machine scan_bucket(
+        occurrence_table: @[RecordedSelectionOccurrence],
+        links: @[u32],
+        cur_id: u32,
+        operand: NormalizedStaticOperandRow,
+        match_count: u32,
+        first_slot: u32,
+        steps_left: u64
+    ) -> FieldMatchSummary
+        requires occurrence_table.length <= links.length
+        terminates by steps_left
+    {
+        transition cur_id == LEDGER_ABSENT || steps_left == 0u64 {
+            true -> FieldMatchSummary { match_count: match_count, first_member_symbol: first_slot },
+            false -> {
+                let cur_slot: u64 = cur_id as u64;
+                transition cur_slot >= occurrence_table.length {
+                    true -> FieldMatchSummary { match_count: match_count, first_member_symbol: first_slot },
+                    false -> {
+                        let row: RecordedSelectionOccurrence = occurrence_table[cur_slot];
+                        let matches: bool = row.source_span_key == operand.source_span_key && row.selection_kind == SELECTION_KIND_STATIC_ARGUMENT
+                            && row.exposure == operand.exposure && (!operand.has_exposure || row.compiler_partition == operand.compiler_partition);
+                        let next_count: u32 = match matches {
+                            true -> saturating_inc_u32(match_count),
+                            false -> match_count
+                        };
+                        let next_slot: u32 = match matches && match_count == 0u32 {
+                            true -> cur_id,
+                            false -> first_slot
+                        };
+                        transition next_count > 1u32 {
+                            true -> FieldMatchSummary { match_count: next_count, first_member_symbol: next_slot },
+                            false -> scan_bucket(occurrence_table, links, links[cur_slot], operand, next_count, next_slot, steps_left - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finalize_indexed_loop(
+        occurrence_table: @mutable [RecordedSelectionOccurrence],
+        operand_table: @[NormalizedStaticOperandRow],
+        heads: @[u32],
+        links: @[u32],
+        operand_index: u64,
+        finalized_count: u64
+    ) -> StaticOperandFinalizeResult
+        requires heads.length > 0u64
+        requires occurrence_table.length <= links.length
+        requires operand_index <= operand_table.length
+        requires finalized_count <= operand_index
+        terminates by operand_table.length - operand_index
+    {
+        transition operand_index < operand_table.length {
+            false ->
+                StaticOperandFinalizeResult {
+                    status: FINALIZE_OPERAND_OK,
+                    failing_operand_index: LEDGER_ABSENT,
+                    finalized_count: clamp_u64_to_u32(finalized_count)
+                },
+            true -> {
+                let operand: NormalizedStaticOperandRow = operand_table[operand_index];
+                let bucket: u64 = hash_static_occ_key(operand.source_span_key, operand.exposure) % heads.length;
+                let found: FieldMatchSummary = scan_bucket(@occurrence_table[..], links, heads[bucket], operand, 0u32, LEDGER_ABSENT, occurrence_table.length);
+                transition found.match_count == 0u32 {
+                    true ->
+                        StaticOperandFinalizeResult {
+                            status: FINALIZE_OPERAND_MISSING_OCCURRENCE,
+                            failing_operand_index: clamp_u64_to_u32(operand_index),
+                            finalized_count: 0u32
+                        },
+                    false -> {
+                        transition found.match_count > 1u32 {
+                            true ->
+                                StaticOperandFinalizeResult {
+                                    status: FINALIZE_OPERAND_AMBIGUOUS_OCCURRENCE,
+                                    failing_operand_index: clamp_u64_to_u32(operand_index),
+                                    finalized_count: 0u32
+                                },
+                            false -> {
+                                let occurrence_slot: u64 = found.first_member_symbol as u64;
+                                transition occurrence_slot >= occurrence_table.length {
+                                    true ->
+                                        StaticOperandFinalizeResult {
+                                            status: FINALIZE_OPERAND_MISSING_OCCURRENCE,
+                                            failing_operand_index: clamp_u64_to_u32(operand_index),
+                                            finalized_count: 0u32
+                                        },
+                                    false -> {
+                                        let row: RecordedSelectionOccurrence = occurrence_table[occurrence_slot];
+                                        let is_late_static: bool = row.target.target_kind == TARGET_KIND_LATE_BOUND && row.target.symbol_or_late_binding == LATE_BINDING_CHECKED_STATIC_ARGUMENT;
+                                        transition is_late_static {
+                                            true -> {
+                                                occurrence_table[occurrence_slot] = RecordedSelectionOccurrence {
+                                                    source_span_key: row.source_span_key,
+                                                    exposure: row.exposure,
+                                                    selection_kind: row.selection_kind,
+                                                    compiler_partition: row.compiler_partition,
+                                                    target: CandidateTargetValue {
+                                                        target_kind: TARGET_KIND_RESOLVED,
+                                                        symbol_or_late_binding: operand.resolved_entry_symbol
+                                                    }
+                                                };
+                                                finalize_indexed_loop(
+                                                    occurrence_table,
+                                                    operand_table,
+                                                    heads,
+                                                    links,
+                                                    operand_index + 1u64,
+                                                    finalized_count + 1u64
+                                                )
+                                            },
+                                            false -> {
+                                                let already_matches: bool = row.target.target_kind == TARGET_KIND_RESOLVED && row.target.symbol_or_late_binding == operand.resolved_entry_symbol;
+                                                transition already_matches {
+                                                    true ->
+                                                        finalize_indexed_loop(
+                                                            occurrence_table,
+                                                            operand_table,
+                                                            heads,
+                                                            links,
+                                                            operand_index + 1u64,
+                                                            finalized_count
+                                                        ),
                                                     false ->
                                                         StaticOperandFinalizeResult {
                                                             status: FINALIZE_OPERAND_CONFLICTING_TARGET,
