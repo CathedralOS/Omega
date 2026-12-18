@@ -4,7 +4,6 @@
 // edge, retaining only facts already established at this point.
 use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/machines/scalar_intervals.omg as ranges;
-use codecs/machines/scalar_requirements.omg as conditions;
 use codecs/machines/structural_cases.omg as cases;
 
 data BlockParameter [copy] {
@@ -26,7 +25,7 @@ data RangeInputs {
 }
 
 // A block parameter is an SSA value in its own right. Include the
-// argument at this position on every incoming edge, even when both
+// argument at this position on every feasible incoming edge, even when both
 // conditional arms enter the same block. Only consume established facts:
 // a missing definition or unresolved loop input leaves the join unknown.
 public machine of_value(
@@ -83,7 +82,7 @@ public machine of_value(
                 pending.covered = false;
                 transition {
                     formal.block == 0 || formal.block == body.entry_block || !|scalar|::same_type(formal.ty, pending.ty) -> false,
-                    !incoming(@body.requirements, @table.cases, blocks, arguments, params, prior, formal, blocks.length, pending) || !pending.covered -> false,
+                    !incoming(body, table, blocks, arguments, params, prior, formal, blocks.length, pending) || !pending.covered -> false,
                     _ -> resolve(body, table, blocks, arguments, params, prior, pending, index + 1)
                 }
             }
@@ -142,8 +141,8 @@ public machine of_value(
     }
 
     machine incoming(
-        facts: @|conditions|::Conditions,
-        dispatches: @|cases|::Table,
+        body: @|scalar|::ScalarBodyResult,
+        table: @|scalar|::ScalarBlocks,
         blocks: @[|scalar|::ScalarBlock],
         arguments: @[u64],
         params: @[|scalar|::ScalarValue],
@@ -160,18 +159,13 @@ public machine of_value(
             _ -> {
                 let block: |scalar|::ScalarBlock = blocks[count - 1];
                 let ok: bool = match block.exit {
-                    |scalar|::ScalarExit::StructuralCase { dispatch } -> payloads(dispatches, dispatch.first, dispatch.count, formal, pending),
-                    |scalar|::ScalarExit::Jump { successor } -> include(facts, arguments, params, prior, formal, successor, pending),
-                    |scalar|::ScalarExit::Conditional { when_true, when_false,.. } ->
-                        include(facts, arguments, params, prior, formal, when_true, pending) && include(
-                            facts,
-                            arguments,
-                            params,
-                            prior,
-                            formal,
-                            when_false,
-                            pending
-                        ),
+                    |scalar|::ScalarExit::StructuralCase { dispatch } -> payloads(@table.cases, dispatch.first, dispatch.count, formal, pending),
+                    |scalar|::ScalarExit::Jump { successor } -> include(body, table, block.id, arguments, params, prior, formal, successor, pending),
+                    |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
+                        let guard: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, params, prior, condition);
+                        let yes: bool = decided(guard, 0) || include(body, table, block.id, arguments, params, prior, formal, when_true, pending);
+                        yes && (decided(guard, 1) || include(body, table, block.id, arguments, params, prior, formal, when_false, pending))
+                    },
                     |scalar|::ScalarExit::Return { .. } -> true,
                     |scalar|::ScalarExit::ReturnUnit { .. } -> true,
                     |scalar|::ScalarExit::ReturnStructural { .. } -> true,
@@ -179,14 +173,61 @@ public machine of_value(
                 };
                 transition ok {
                     false -> false,
-                    true -> incoming(facts, dispatches, blocks, arguments, params, prior, formal, count - 1, pending)
+                    true -> incoming(body, table, blocks, arguments, params, prior, formal, count - 1, pending)
+                }
+            }
+        }
+    }
+
+    machine decided(
+        guard: |ranges|::ScalarInterval,
+        value: i128
+    ) -> bool {
+        guard.valid && |scalar|::is_boolean(guard.ty) && guard.lo == value && guard.hi == value
+    }
+
+    // A match arm can jump to the join through intermediate blocks.
+    // Exclude its input only when the sole path into that arm contradicts
+    // a proved Boolean. Stop at joins and never assume a loop invariant.
+    machine excluded(
+        body: @|scalar|::ScalarBodyResult,
+        table: @|scalar|::ScalarBlocks,
+        params: @[|scalar|::ScalarValue],
+        prior: @[|scalar|::ScalarOperation],
+        target: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || target == body.entry_block || body.cyclic -> false,
+            _ -> {
+                let index: u64 = |scalar|::unique_predecessor(table, body, target, body.block_count, |scalar|::MAX_BLOCKS);
+                transition {
+                    index >= table.rows.length -> false,
+                    _ -> {
+                        let source: |scalar|::ScalarBlock = table.rows[index];
+                        let impossible: bool = match source.exit {
+                            |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
+                                let guard: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, params, prior, condition);
+                                (when_true.target != target && decided(guard, 1)) || (when_false.target != target && decided(guard, 0))
+                            },
+                            _ -> false
+                        };
+                        transition impossible {
+                            true -> true,
+                            false -> excluded(body, table, params, prior, source.id, remaining - 1)
+                        }
+                    }
                 }
             }
         }
     }
 
     machine include(
-        facts: @|conditions|::Conditions,
+        body: @|scalar|::ScalarBodyResult,
+        table: @|scalar|::ScalarBlocks,
+        source: u64,
         arguments: @[u64],
         params: @[|scalar|::ScalarValue],
         prior: @[|scalar|::ScalarOperation],
@@ -196,10 +237,10 @@ public machine of_value(
     ) -> bool {
         let index: u64 = edge.argument_start +| formal.position;
         transition {
-            edge.target != formal.block -> true,
+            edge.target != formal.block || excluded(body, table, params, prior, source, body.block_count) -> true,
             formal.position >= edge.argument_count || index >= arguments.length -> false,
             _ -> {
-                let value: |ranges|::ScalarInterval = |scalar|::direct_range(facts, params, prior, arguments[index]);
+                let value: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, params, prior, arguments[index]);
                 transition value.valid {
                     true -> merge_range(formal, value, pending),
                     false -> {

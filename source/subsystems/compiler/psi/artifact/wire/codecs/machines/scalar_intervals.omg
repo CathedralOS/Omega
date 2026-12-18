@@ -97,6 +97,7 @@ public machine full_range(
     // Decoded scalar integers occupy one wire word. Use the widened
     // endpoint type so u64::MAX remains positive.
     transition {
+        |scalar|::is_boolean(ty) -> ScalarInterval { valid: true, lo: 0, hi: 1, ty: ty, .. },
         ty.tag != |places|::SCALAR_INTEGER || ty.is_address || ty.width == 0 || ty.width > 64 -> ScalarInterval { .. },
         _ -> {
             let mask: u64 = 18446744073709551615u64 >>(64u64 - (ty.width as u64));
@@ -188,6 +189,7 @@ public machine satisfy(
 ) -> bool {
     transition {
         !left.valid || !right.valid || left.lo > left.hi || right.lo > right.hi || !|scalar|::same_type(left.ty, right.ty) -> false,
+        |scalar|::is_boolean(left.ty) && relation_tag != |proposition|::EQUAL -> false,
         relation_tag == |proposition|::EQUAL -> same_value || (left.lo == left.hi && right.lo == right.hi && left.lo == right.lo),
         relation_tag == |proposition|::LESS_OR_EQUAL -> same_value || left.hi <= right.lo,
         relation_tag == |proposition|::LESS -> !same_value && left.hi < right.lo,
@@ -204,6 +206,7 @@ public machine leaf(
     let full: ScalarInterval = full_range(res_ty);
     transition {
         !full.valid -> full,
+        |scalar|::is_boolean(res_ty) -> boolean_result(op, left_iv, right_iv, full),
         op.kind == |scalar|::INTEGER_CONSTANT -> decode_int_constant_interval(op),
         op.kind == |scalar|::WRAPPING_INTEGER_ADD -> eval_add_interval(left_iv, right_iv, res_ty, false),
         op.kind == |scalar|::SATURATING_INTEGER_ADD -> eval_add_interval(left_iv, right_iv, res_ty, true),
@@ -223,6 +226,41 @@ public machine leaf(
                 ty: res_ty,
                 divisor: left_iv.divisor
             },
+        _ -> full
+    }
+}
+
+// Boolean intervals describe truth values only. Keep their carrier
+// distinct from integers even when the same endpoints would fit.
+machine boolean_result(
+    op: |scalar|::ScalarOperation,
+    left: ScalarInterval,
+    right: ScalarInterval,
+    full: ScalarInterval
+) -> ScalarInterval {
+    transition {
+        op.kind == |scalar|::BOOLEAN_CONSTANT && op.constant <= 1 -> constrain(full, |proposition|::EQUAL, true, op.constant as i128),
+        !left.valid || !|scalar|::is_boolean(left.ty) || left.lo != left.hi -> full,
+        op.kind == |scalar|::BOOLEAN_NOT ->
+            constrain(
+                full,
+                |proposition|::EQUAL,
+                true,
+                match left.lo == 0 {
+                    true -> 1i128,
+                    false -> 0i128
+                }
+            ),
+        op.kind == |scalar|::BOOLEAN_EQUAL && right.valid && |scalar|::is_boolean(right.ty) && right.lo == right.hi ->
+            constrain(
+                full,
+                |proposition|::EQUAL,
+                true,
+                match left.lo == right.lo {
+                    true -> 1i128,
+                    false -> 0i128
+                }
+            ),
         _ -> full
     }
 }

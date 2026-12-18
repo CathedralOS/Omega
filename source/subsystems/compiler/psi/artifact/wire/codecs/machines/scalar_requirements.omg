@@ -81,8 +81,7 @@ public machine value_id(
 
 public data Comparison [copy] {
     relation: u8;
-    width: u16;
-    signed: bool;
+    ty: |scalar|::ScalarType;
     left: Term;
     right: Term;
 }
@@ -105,7 +104,15 @@ machine term(
                 false -> Term::Invalid
             }
         },
-        size.value == 1 && tag.value == 35 -> {
+        size.value == 1 && tag.value == 2 && |scalar|::is_boolean(ty) -> {
+            let value: |wire|::ReadBoolResult = |wire|::read_bool(@mutable reader, bytes);
+            transition {
+                value.status != |err|::CODEC_OK -> Term::Invalid,
+                value.value -> Term::Constant { bits: 1 },
+                _ -> Term::Constant { bits: 0 }
+            }
+        },
+        size.value == 1 && (tag.value == 34 || tag.value == 35) -> {
             let root: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let place: u64 = |homes|::local_id(locals, root.value);
             mutable path: |homes|::FieldPath;
@@ -188,12 +195,14 @@ public machine comparison(
     let width: u16 = (row.operands.carrier & 65535) as u16;
     transition {
         row.status != |err|::CODEC_OK || row.rows != 1 || row.tag < |proposition|::EQUAL || row.tag > |proposition|::LESS_OR_EQUAL -> Comparison { .. },
-        (ty != 1 && ty != 2) || width == 0 || width > 64 -> Comparison { .. },
+        row.operands.boolean && row.tag != |proposition|::EQUAL -> Comparison { .. },
+        !row.operands.boolean && ((ty != 1 && ty != 2) || width == 0 || width > 64) -> Comparison { .. },
         row.operands.left >= row.operands.right || row.operands.right >= row.end || row.end > bytes.length -> Comparison { .. },
         _ -> {
-            let carrier: |scalar|::ScalarType = match ty == 1 {
-                true -> |scalar|::signed_type(width),
-                false -> |scalar|::unsigned_type(width)
+            let carrier: |scalar|::ScalarType = match {
+                row.operands.boolean -> |scalar|::boolean_type(),
+                ty == 1 -> |scalar|::signed_type(width),
+                _ -> |scalar|::unsigned_type(width)
             };
             let left: Term = term(@bytes[row.operands.left..row.operands.right], locals, formals, carrier);
             let right: Term = term(@bytes[row.operands.right..row.end], locals, formals, carrier);
@@ -201,13 +210,7 @@ public machine comparison(
                 left in Term::Invalid || right in Term::Invalid -> Comparison { .. },
                 row.tag == |proposition|::EQUAL && (value_id(left) == 0 || value_id(left) != value_id(right)) && !before(bytes, row.operands.left, row.operands.right, row.end) ->
                     Comparison { .. },
-                _ -> Comparison {
-                        relation: row.tag,
-                        width: width,
-                        signed: ty == 1,
-                        left: left,
-                        right: right
-                    }
+                _ -> Comparison { relation: row.tag, ty: carrier, left: left, right: right }
             }
         }
     }
@@ -237,7 +240,7 @@ public machine proved(
     caller: @Conditions,
     goal: Comparison
 ) -> bool {
-    let flip: u64 = match goal.signed {
+    let flip: u64 = match goal.ty.signed {
         true -> 9223372036854775808u64,
         false -> 0
     };
@@ -270,7 +273,7 @@ public machine proved(
                 let reversed: bool = fact.relation == |proposition|::EQUAL && same(fact.left, goal.right) && same(fact.right, goal.left);
                 transition {
                     fact.relation == 0 -> false,
-                    goal.width == fact.width && goal.signed == fact.signed && (fact.relation == goal.relation || goal.relation == |proposition|::LESS_OR_EQUAL) && (ordered || reversed) ->
+                    |scalar|::same_type(goal.ty, fact.ty) && (fact.relation == goal.relation || goal.relation == |proposition|::LESS_OR_EQUAL) && (ordered || reversed) ->
                         true,
                     _ -> implied(caller, remaining - 1, goal)
                 }
