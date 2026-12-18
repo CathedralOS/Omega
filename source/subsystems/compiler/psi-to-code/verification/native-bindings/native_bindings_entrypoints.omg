@@ -13,6 +13,22 @@ public machine nb_check_unique_boundaries(
     |bd|::check_unique_boundaries(boundary_ids)
 }
 
+public machine nb_check_unique_boundaries_into(
+    boundary_ids: @[u64],
+    scratch: @mutable [u64]
+) -> u8 {
+    |bd|::check_unique_boundaries_into(boundary_ids, scratch)
+}
+
+public machine nb_validate_opaque_applications_roster_into(
+    expected: @[|bd|::OpaqueCustodyRow],
+    actual: @[|bd|::OpaqueCustodyRow],
+    actual_scratch: @mutable [|bd|::OpaqueCustodyRow],
+    seen_scratch: @mutable [bool]
+) -> u8 {
+    |bd|::validate_opaque_applications_roster_into(expected, actual, actual_scratch, seen_scratch)
+}
+
 // 2. function_field.omg
 public machine nb_resolve_function_field_candidate(
     owner_matches: bool,
@@ -46,6 +62,16 @@ public machine nb_structural_type_contains_in_graph(
     |prov|::structural_type_contains_in_graph(type_count, edges, root_type_id, target_type_id)
 }
 
+public machine nb_build_call_graph_csr_u32(
+    machine_count: u64,
+    edges: @[|prov|::MachineCallEdge],
+    offsets_out: @mutable [u32],
+    write_cursors: @mutable [u32],
+    targets_out: @mutable [u32]
+) -> bool {
+    |prov|::build_call_graph_csr_u32(machine_count, edges, offsets_out, write_cursors, targets_out)
+}
+
 public machine nb_build_type_graph_csr_u32(
     type_count: u64,
     edges: @[|prov|::StructuralTypeEdge],
@@ -54,6 +80,19 @@ public machine nb_build_type_graph_csr_u32(
     targets_out: @mutable [u32]
 ) -> bool {
     |prov|::build_type_graph_csr_u32(type_count, edges, offsets_out, write_cursors, targets_out)
+}
+
+public machine nb_structural_type_contains_csr_u32(
+    type_count: u64,
+    type_offsets: @[u32],
+    type_targets: @[u32],
+    root_type_id: u32,
+    target_type_id: u32,
+    visit_gen: @mutable [u32],
+    cur_gen: u32,
+    worklist: @mutable [u32]
+) -> bool {
+    |prov|::structural_type_contains_csr_u32(type_count, type_offsets, type_targets, root_type_id, target_type_id, visit_gen, cur_gen, worklist)
 }
 
 public machine nb_structural_type_contains_pair_csr_u32(
