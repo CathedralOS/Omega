@@ -678,37 +678,37 @@ machine pending_heap_sift_up(
 machine pending_heap_sift_down(
     keys: @mutable [VisitedCoordinateKey],
     heap_len: u64,
-    parent_index: u64,
-    remaining: u64
+    parent_index: u64
 )
-    requires heap_len <= keys.length && parent_index < keys.length
-    terminates by remaining
+    requires heap_len <= keys.length && parent_index < heap_len
+    terminates by heap_len - parent_index
 {
-    transition remaining > 0u64 && parent_index < heap_len && parent_index <= 9223372036854775806u64 {
+    let tail_count: u64 = heap_len - parent_index;
+    transition tail_count > parent_index + 1u64 {
         false -> {},
         true -> {
-            let left_child: u64 = parent_index * 2u64 + 1u64;
-            transition left_child < heap_len && left_child < keys.length {
-                false -> {},
+            let rem_after_left: u64 = tail_count - (parent_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let smallest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let use_right: bool = match right_child < heap_len && right_child < keys.length {
-                        true -> visited_coord_key_lt(keys[right_child], keys[left_child]),
-                        false -> false
-                    };
-                    let smallest_child: u64 = match use_right {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match visited_coord_key_lt(keys[right_child], keys[left_child]) {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match visited_coord_key_lt(keys[smallest_child], keys[parent_index]) {
-                        false -> {},
-                        true -> {
-                            let temp: VisitedCoordinateKey = keys[parent_index];
-                            keys[parent_index] = keys[smallest_child];
-                            keys[smallest_child] = temp;
-                            pending_heap_sift_down(keys, heap_len, smallest_child, remaining - 1u64)
-                        }
                     }
+                },
+                false -> left_child
+            };
+            match smallest_child > parent_index && heap_len - smallest_child < heap_len - parent_index && visited_coord_key_lt(
+                    keys[smallest_child],
+                    keys[parent_index]
+                ) {
+                false -> {},
+                true -> {
+                    let temp: VisitedCoordinateKey = keys[parent_index];
+                    keys[parent_index] = keys[smallest_child];
+                    keys[smallest_child] = temp;
+                    pending_heap_sift_down(keys, heap_len, smallest_child)
                 }
             }
         }
@@ -864,7 +864,7 @@ public machine pending_coordinate_queue_pop_min_slices(
             match next_len > 0u64 {
                 true -> {
                     heap_keys[0u64] = heap_keys[next_len];
-                    pending_heap_sift_down(heap_keys, next_len, 0u64, 64u64);
+                    pending_heap_sift_down(heap_keys, next_len, 0u64);
                 },
                 false -> {}
             };

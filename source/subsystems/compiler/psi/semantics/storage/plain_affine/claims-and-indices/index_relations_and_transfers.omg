@@ -502,38 +502,35 @@ machine atoms_strictly_sorted(
 machine atom_heap_sift_down(
     items: @mutable [Atom],
     root_index: u64,
-    heap_len: u64,
-    steps_remaining: u64
+    heap_len: u64
 )
-    requires heap_len <= items.length && heap_len <= 4294967295u64 && root_index < heap_len
-    terminates by steps_remaining
+    requires heap_len <= items.length && root_index < heap_len
+    terminates by heap_len - root_index
 {
-    match steps_remaining == 0u64 {
-        true -> {},
-        false -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < items.length {
-                false -> {},
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
+        false -> {},
+        true -> {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_len && right_child < items.length {
-                        true ->
-                            match atom_cmp(items[left_child], items[right_child]) < 0i64 {
-                                true -> right_child,
-                                false -> left_child
-                            },
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match atom_cmp(items[left_child], items[right_child]) < 0i64 {
+                        true -> right_child,
                         false -> left_child
-                    };
-                    match atom_cmp(items[root_index], items[best_child]) < 0i64 {
-                        true -> {
-                            let tmp: Atom = items[root_index];
-                            items[root_index] = items[best_child];
-                            items[best_child] = tmp;
-                            atom_heap_sift_down(items, best_child, heap_len, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
-                }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_len - best_child < heap_len - root_index && atom_cmp(items[root_index], items[best_child]) < 0i64 {
+                true -> {
+                    let tmp: Atom = items[root_index];
+                    items[root_index] = items[best_child];
+                    items[best_child] = tmp;
+                    atom_heap_sift_down(items, best_child, heap_len)
+                },
+                false -> {}
             }
         }
     }
@@ -544,14 +541,14 @@ machine atom_heap_build(
     count: u64,
     remaining_parents: u64
 )
-    requires count <= items.length && count <= 4294967295u64 && remaining_parents <= count
+    requires count <= items.length && remaining_parents <= count
     terminates by remaining_parents
 {
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
             let parent_index: u64 = remaining_parents - 1u64;
-            atom_heap_sift_down(items, parent_index, count, count);
+            atom_heap_sift_down(items, parent_index, count);
             atom_heap_build(items, count, parent_index)
         }
     }
@@ -561,7 +558,7 @@ machine atom_heap_extract(
     items: @mutable [Atom],
     heap_len: u64
 )
-    requires heap_len <= items.length && heap_len <= 4294967295u64
+    requires heap_len <= items.length
     terminates by heap_len
 {
     match heap_len <= 1u64 {
@@ -571,7 +568,7 @@ machine atom_heap_extract(
             let max_atom: Atom = items[0u64];
             items[0u64] = items[last_index];
             items[last_index] = max_atom;
-            atom_heap_sift_down(items, 0u64, last_index, last_index);
+            atom_heap_sift_down(items, 0u64, last_index);
             atom_heap_extract(items, last_index)
         }
     }
@@ -709,38 +706,35 @@ machine term_pairs_strictly_sorted(
 machine term_pair_heap_sift_down(
     items: @mutable [TermPair],
     root_index: u64,
-    heap_len: u64,
-    steps_remaining: u64
+    heap_len: u64
 )
-    requires heap_len <= items.length && heap_len <= 4294967295u64 && root_index < heap_len
-    terminates by steps_remaining
+    requires heap_len <= items.length && root_index < heap_len
+    terminates by heap_len - root_index
 {
-    match steps_remaining == 0u64 {
-        true -> {},
-        false -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < items.length {
-                false -> {},
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
+        false -> {},
+        true -> {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_len && right_child < items.length {
-                        true ->
-                            match term_pair_cmp(items[left_child], items[right_child]) < 0i64 {
-                                true -> right_child,
-                                false -> left_child
-                            },
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match term_pair_cmp(items[left_child], items[right_child]) < 0i64 {
+                        true -> right_child,
                         false -> left_child
-                    };
-                    match term_pair_cmp(items[root_index], items[best_child]) < 0i64 {
-                        true -> {
-                            let tmp: TermPair = items[root_index];
-                            items[root_index] = items[best_child];
-                            items[best_child] = tmp;
-                            term_pair_heap_sift_down(items, best_child, heap_len, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
-                }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_len - best_child < heap_len - root_index && term_pair_cmp(items[root_index], items[best_child]) < 0i64 {
+                true -> {
+                    let tmp: TermPair = items[root_index];
+                    items[root_index] = items[best_child];
+                    items[best_child] = tmp;
+                    term_pair_heap_sift_down(items, best_child, heap_len)
+                },
+                false -> {}
             }
         }
     }
@@ -751,14 +745,14 @@ machine term_pair_heap_build(
     count: u64,
     remaining_parents: u64
 )
-    requires count <= items.length && count <= 4294967295u64 && remaining_parents <= count
+    requires count <= items.length && remaining_parents <= count
     terminates by remaining_parents
 {
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
             let parent_index: u64 = remaining_parents - 1u64;
-            term_pair_heap_sift_down(items, parent_index, count, count);
+            term_pair_heap_sift_down(items, parent_index, count);
             term_pair_heap_build(items, count, parent_index)
         }
     }
@@ -768,7 +762,7 @@ machine term_pair_heap_extract(
     items: @mutable [TermPair],
     heap_len: u64
 )
-    requires heap_len <= items.length && heap_len <= 4294967295u64
+    requires heap_len <= items.length
     terminates by heap_len
 {
     match heap_len <= 1u64 {
@@ -778,7 +772,7 @@ machine term_pair_heap_extract(
             let max_pair: TermPair = items[0u64];
             items[0u64] = items[last_index];
             items[last_index] = max_pair;
-            term_pair_heap_sift_down(items, 0u64, last_index, last_index);
+            term_pair_heap_sift_down(items, 0u64, last_index);
             term_pair_heap_extract(items, last_index)
         }
     }
