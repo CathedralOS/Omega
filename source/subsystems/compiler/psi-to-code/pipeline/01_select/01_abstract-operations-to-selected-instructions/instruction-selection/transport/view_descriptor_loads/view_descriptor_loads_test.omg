@@ -1382,3 +1382,180 @@ public machine test_select_hoisted_float_constants_heapsort_and_fast_paths()
     require_true(n_sorted == 3u64 && actions_heap[0u64].action_kind == |fch|::ACTION_HOIST && actions_heap[1u64].action_kind == |fch|::ACTION_REUSE
         && actions_heap[1u64].reuse_register == 100u32 && actions_heap[2u64].action_kind == |fch|::ACTION_HOIST);
 }
+
+machine fill_unsorted_written_places_loop(
+    buf: @mutable [u32],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count && count <= 64u64
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> {},
+        true -> {
+            // Descending even place IDs with duplicates (32 unique values from 2..64 + 8 duplicates = 40 entries, > 24 heapsort threshold).
+            let raw: u64 = ((count - 1u64 - idx) % 32u64) * 2u64 + 2u64;
+            buf[idx] = raw as u32;
+            fill_unsorted_written_places_loop(buf, count, idx + 1u64)
+        }
+    }
+}
+
+machine check_strictly_sorted_u32_loop(
+    values: @[u32],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= values.length && idx <= count
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> true,
+        true ->
+            match idx == 0u64 {
+                true -> check_strictly_sorted_u32_loop(values, count, idx + 1u64),
+                false ->
+                    match values[idx - 1u64] < values[idx] {
+                        false -> false,
+                        true -> check_strictly_sorted_u32_loop(values, count, idx + 1u64)
+                    }
+            }
+    }
+}
+
+public machine test_sorted_alias_expansion_heapsort_and_binary_search_immutability()
+    satisfies ViewDescriptorLoadsTests::run
+    crashes? Trap
+{
+    // 1. 40 unsorted+duplicate written places (> 24 triggers max-heap heapsort + dedup -> 32 unique places 2,4,...,64)
+    //    plus place 201 seeded for reverse-ordered transitive sibling alias chain: (203, 202), (202, 200), (201, 200).
+    mutable written: [u32; 48];
+    fill_unsorted_written_places_loop(@mutable written[..], 40u64, 0u64);
+    written[40u64] = 201u32;
+
+    let aliases: [|hpc|::DescriptorAlias; 3] = [
+        |hpc|::DescriptorAlias { access_place: 203u32, root_place: 202u32 },
+        |hpc|::DescriptorAlias { access_place: 202u32, root_place: 200u32 },
+        |hpc|::DescriptorAlias { access_place: 201u32, root_place: 200u32 }
+    ];
+    let final_count: u64 = |entry|::view_descriptor_loads_expand_aliased_written_places_sorted(@aliases[..], @mutable written[..], 41u64, false);
+    // 32 unique even places (2..64) + 4 transitive alias places (200, 201, 202, 203) = 36.
+    require_true(final_count == 36u64);
+    require_true(check_strictly_sorted_u32_loop(@written[..], final_count, 0u64));
+
+    // 2. O(log N) binary-search immutability matches linear reference on written, transitive-alias,
+    //    unwritten, local-slot, call, and opaque-write queries.
+    let written_slots: [u32; 3] = [1u32, 4u32, 9u32];
+    require_true(!|entry|::view_descriptor_loads_is_descriptor_function_immutable_sorted(
+        200u32,
+        false,
+        0u32,
+        false,
+        false,
+        @written[..],
+        final_count,
+        @written_slots[..],
+        3u64
+    ));
+    require_true(!|entry|::view_descriptor_loads_is_descriptor_function_immutable_sorted(
+        202u32,
+        false,
+        0u32,
+        false,
+        false,
+        @written[..],
+        final_count,
+        @written_slots[..],
+        3u64
+    ));
+    require_true(!|entry|::view_descriptor_loads_is_descriptor_function_immutable_sorted(
+        203u32,
+        false,
+        0u32,
+        false,
+        false,
+        @written[..],
+        final_count,
+        @written_slots[..],
+        3u64
+    ));
+    require_true(!|entry|::view_descriptor_loads_is_descriptor_function_immutable_sorted(
+        2u32,
+        false,
+        0u32,
+        false,
+        false,
+        @written[..],
+        final_count,
+        @written_slots[..],
+        3u64
+    ));
+    require_true(!|entry|::view_descriptor_loads_is_descriptor_function_immutable_sorted(
+        64u32,
+        false,
+        0u32,
+        false,
+        false,
+        @written[..],
+        final_count,
+        @written_slots[..],
+        3u64
+    ));
+    // Odd place 33 is not written -> immutable without local slot or with unwritten local slot 2 when call-free.
+    require_true(|entry|::view_descriptor_loads_is_descriptor_function_immutable_sorted(
+        33u32,
+        false,
+        0u32,
+        false,
+        true,
+        @written[..],
+        final_count,
+        @written_slots[..],
+        3u64
+    ));
+    require_true(|entry|::view_descriptor_loads_is_descriptor_function_immutable_sorted(
+        33u32,
+        true,
+        2u32,
+        false,
+        false,
+        @written[..],
+        final_count,
+        @written_slots[..],
+        3u64
+    ));
+    require_true(!|entry|::view_descriptor_loads_is_descriptor_function_immutable_sorted(
+        33u32,
+        true,
+        4u32,
+        false,
+        false,
+        @written[..],
+        final_count,
+        @written_slots[..],
+        3u64
+    ));
+    require_true(!|entry|::view_descriptor_loads_is_descriptor_function_immutable_sorted(
+        33u32,
+        true,
+        2u32,
+        false,
+        true,
+        @written[..],
+        final_count,
+        @written_slots[..],
+        3u64
+    ));
+    require_true(!|entry|::view_descriptor_loads_is_descriptor_function_immutable_sorted(
+        33u32,
+        false,
+        0u32,
+        true,
+        false,
+        @written[..],
+        final_count,
+        @written_slots[..],
+        3u64
+    ));
+}
