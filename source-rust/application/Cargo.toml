@@ -511,6 +511,10 @@ name = "unimplemented_native_optimizations"
 path = "tests/native/optimizations/unimplemented_native_optimizations.rs"
 
 [[test]]
+name = "differential_optimizer_equivalence"
+path = "tests/native/optimizations/differential_optimizer_equivalence.rs"
+
+[[test]]
 name = "uefi_returning_adapter"
 path = "tests/native/uefi_returning_adapter.rs"
 

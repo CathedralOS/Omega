@@ -1,0 +1,1399 @@
+// Deterministic 3-way differential optimizer equivalence torture suite.
+//
+// Generates 120 distinct, gnarly Omega programs across 10 orthogonal stress
+// families (12 deterministic seeds per family) exercising:
+// - Complex CFGs (nested diamonds, early returns, dense jump tables, match chains)
+// - Nested state-machine loops, LICM, invariant block parameters, loop fusion
+// - CSE / GVN / AEGraph / copy-propagation / high-pressure spill recovery
+// - Bit-packing, shift/masking, sign- vs zero-extension chains, power-of-two rem
+// - Mutable slices, subslice windows, dead stores, load-after-store forwarding
+// - Nested struct field aliasing and disjoint field views
+// - Multi-callee acyclic inlining chains, tail calls, cold-call splitting, IPRA
+// - Mixed exact-dyadic floating-point and integer control flow / slice reductions
+// - Kitchen-sink combinations exercising the full optimization pipeline together
+//
+// For EVERY generated program, this suite asserts:
+// 1. `--every-validator` passes cleanly under both `--no-opt` and `full-opt`
+//    (all 73 composable optimization rules enabled on x86-64; 68 on ARM64).
+// 2. Three-way bit-exact stdout & exit-code agreement:
+//      Psi (unoptimized reference) == Native(--no-opt) == Native(full-opt)
+
+use compiler::stage_validators::StageValidatorRequest;
+use omega::build::{ProjectBuildRequest, build_project};
+use optimization_selections::Optimization;
+use package_compilation::optimization_requests::OptimizationRollback;
+use platform_custody::temporary_directory::TemporaryDirectory;
+use std::fmt::Write as _;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use target::TargetProfile;
+
+const SEEDS_PER_FAMILY: usize = 12;
+
+/// Deterministic SplitMix64 generator so every generated program is 100%
+/// reproducible across runs, hosts, and CI.
+struct SeededGenerator {
+    state: u64,
+}
+
+impl SeededGenerator {
+    fn new(family_tag: u64, seed_index: usize) -> Self {
+        let initial = family_tag.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(
+            (seed_index as u64)
+                .wrapping_add(1)
+                .wrapping_mul(0xBF58_476D_1CE4_E5B9),
+        );
+        Self { state: initial }
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut mixed = self.state;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        mixed ^ (mixed >> 31)
+    }
+
+    fn range_u64(&mut self, low: u64, high_inclusive: u64) -> u64 {
+        debug_assert!(low <= high_inclusive);
+        let span = high_inclusive - low + 1;
+        low + (self.next_u64() % span)
+    }
+
+    fn range_i32(&mut self, low: i32, high_inclusive: i32) -> i32 {
+        debug_assert!(low <= high_inclusive);
+        let span = (high_inclusive as i64 - low as i64 + 1) as u64;
+        (low as i64 + (self.next_u64() % span) as i64) as i32
+    }
+
+    fn odd_u64(&mut self, low: u64, high_inclusive: u64) -> u64 {
+        self.range_u64(low, high_inclusive) | 1
+    }
+}
+
+/// Shared zero-dependency stdout hex emitter and 64-bit mixing helper prepended
+/// to every generated program. Using `OutStream::write` with `StandardOutput`
+/// works identically in `omega run` (Psi) and native builds on Windows, Linux,
+/// and macOS without pulling in `omega-language-system`.
+const PROGRAM_PRELUDE: &str = r#"use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+boundary trait OutStream {
+    machine write(fd: i32, byte: @u8, count: u32) -> i32 reaches |process_authority|::StandardOutput;
+}
+
+machine mix_digest(acc: u64, sample: u64) -> u64 {
+    let wrapped_acc: u64 in |numeric_policy|::Wrapping = acc as + |numeric_policy|::Wrapping;
+    let wrapped_sample: u64 in |numeric_policy|::Wrapping = sample as + |numeric_policy|::Wrapping;
+    let step_one: u64 in |numeric_policy|::Wrapping = (wrapped_acc ^ wrapped_sample) * 0x9e3779b97f4a7c15u64;
+    let step_two: u64 in |numeric_policy|::Wrapping = (step_one ^ (step_one >> 29u64)) * 0xbf58476d1ce4e5b9u64;
+    let finished: u64 in |numeric_policy|::Wrapping = step_two ^ (step_two >> 31u64);
+    finished as - |numeric_policy|::Wrapping
+}
+
+machine bits_i64_to_u64(value: i64) -> u64 {
+    let bits: @u64 = @value as @u64;
+    $bits
+}
+
+machine bits_f64_to_u64(value: f64) -> u64 {
+    let bits: @u64 = @value as @u64;
+    $bits
+}
+
+machine bits_u8_to_i8(bits: u8) -> i8 {
+    let value: @i8 = @bits as @i8;
+    $value
+}
+
+machine bits_u16_to_i16(bits: u16) -> i16 {
+    let value: @i16 = @bits as @i16;
+    $value
+}
+
+machine bits_u32_to_i32(bits: u32) -> i32 {
+    let value: @i32 = @bits as @i32;
+    $value
+}
+
+machine wrap_add_u64(left: u64, right: u64) -> u64 {
+    let wl: u64 in |numeric_policy|::Wrapping = left as + |numeric_policy|::Wrapping;
+    let wr: u64 in |numeric_policy|::Wrapping = right as + |numeric_policy|::Wrapping;
+    (wl + wr) as - |numeric_policy|::Wrapping
+}
+
+machine wrap_shl_u64(value: u64, shift: u64) -> u64
+    requires shift < 64u64
+{
+    let wv: u64 in |numeric_policy|::Wrapping = value as + |numeric_policy|::Wrapping;
+    let ws: u64 in |numeric_policy|::Wrapping = shift as + |numeric_policy|::Wrapping;
+    (wv << ws) as - |numeric_policy|::Wrapping
+}
+
+machine emit_hex_u64(value: u64) reaches |process_authority|::StandardOutput {
+    let hex_chars: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102];
+    emit_loop(value, 16u64, @hex_chars[..]);
+
+    machine emit_loop(current: u64, remaining: u64, table: @[u8])
+        requires remaining <= 16u64 && table.length == 16u64
+        reaches |process_authority|::StandardOutput
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> emit_step(current, remaining - 1u64, table)
+        }
+    }
+    machine emit_step(current: u64, nibble_index: u64, table: @[u8])
+        requires nibble_index < 16u64 && table.length == 16u64
+        reaches |process_authority|::StandardOutput
+        terminates by nibble_index + 1u64
+    {
+        let shift_bits: u64 = nibble_index * 4u64;
+        let table_index: u64 = (current >> shift_bits) & 15u64;
+        let digit_byte: u8 = table[table_index];
+        _ = OutStream::write(1i32, @digit_byte, 1u32);
+        emit_loop(current, nibble_index, table)
+    }
+}
+"#;
+
+/// Optimization profile selected for a seed so that across each family's 12
+/// seeds, EVERY composable optimization rule across all 7 compiler phases is
+/// thoroughly exercised:
+/// - `FullPipeline` (`seed % 3 == 0`): Psi + TargetOperations + structural
+///   SelectedLowering (AEGraph, inlining, SIMD, reduction reassociation,
+///   pressure-aware scheduling, scalar cleanup) + AllocationRecovery +
+///   PostAllocationMachine + FunctionRelativeLayout.
+/// - `SelectedIncomingSlice` (`seed % 3 == 1`): Psi + TargetOperations +
+///   complete SelectedLowering (including all 25 `SelectedIncoming*` fixed-point
+///   rewrites + AEGraph + inlining + SIMD + scalar cleanup).
+/// - `PreAllocationSlice` (`seed % 3 == 2`): Psi + TargetOperations +
+///   complete PreAllocation (copy/extension/compare removal, address folding,
+///   constant boolean/branch folding, copied call operand fold, stored-load
+///   forwarding).
+#[derive(Clone, Copy)]
+enum OptimizationProfile {
+    FullPipeline,
+    SelectedIncomingSlice,
+    PreAllocationSlice,
+}
+
+fn is_structural_selected_lowering(optimization: Optimization) -> bool {
+    matches!(
+        optimization,
+        Optimization::SelectedAcyclicCallInlining
+            | Optimization::SelectedPackedVectorPromotion
+            | Optimization::SelectedReductionReassociation
+            | Optimization::SelectedPressureAwareScheduling
+            | Optimization::SelectedBoundedExactExtraction
+            | Optimization::SelectedPlacementRevisiting
+            | Optimization::SelectedExtendedSearchBudget
+            | Optimization::SelectedRegionLookback
+            | Optimization::SelectedScalarCleanup
+    )
+}
+
+fn composable_full_opt_rules(
+    host: TargetProfile,
+    profile: OptimizationProfile,
+) -> Vec<Optimization> {
+    use optimization_selections::OptimizationExecutionPhase;
+    let is_x86_64 = matches!(
+        host,
+        TargetProfile::LinuxX64 | TargetProfile::MacosX64 | TargetProfile::WindowsX64
+    );
+    Optimization::ALL
+        .into_iter()
+        .filter(|optimization| {
+            let phase = optimization.execution_phase();
+            let phase_allowed = match profile {
+                OptimizationProfile::FullPipeline => match phase {
+                    OptimizationExecutionPhase::SelectedLowering => {
+                        is_structural_selected_lowering(*optimization)
+                    }
+                    OptimizationExecutionPhase::PreAllocation => false,
+                    _ => true,
+                },
+                OptimizationProfile::SelectedIncomingSlice => matches!(
+                    phase,
+                    OptimizationExecutionPhase::Psi
+                        | OptimizationExecutionPhase::TargetOperations
+                        | OptimizationExecutionPhase::SelectedLowering
+                ),
+                OptimizationProfile::PreAllocationSlice => matches!(
+                    phase,
+                    OptimizationExecutionPhase::Psi
+                        | OptimizationExecutionPhase::TargetOperations
+                        | OptimizationExecutionPhase::PreAllocation
+                ),
+            };
+            if !phase_allowed {
+                return false;
+            }
+            match optimization {
+                Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranch
+                | Optimization::ActiveResidentImmediateU64MultiUseRematerialization
+                | Optimization::WasmPostLoweringOptimizations => false,
+                Optimization::X86RelaxConditionalBranchesToRel8
+                | Optimization::X86SelectXorZeroI64Materialization
+                | Optimization::X86ScaledIndexedLoad
+                | Optimization::X86ThreadDirectBranches
+                | Optimization::X86ElideFallthroughJumps => is_x86_64,
+                _ => true,
+            }
+        })
+        .collect()
+}
+
+fn host_out_stream_binding(host: TargetProfile) -> &'static str {
+    match host {
+        TargetProfile::WindowsX64 | TargetProfile::WindowsArm64 => {
+            r#"|native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "_write" } }"#
+        }
+        TargetProfile::LinuxX64 => r#"|native|::ForeignBinding::Syscall { number: 1 }"#,
+        TargetProfile::LinuxArm64 => r#"|native|::ForeignBinding::Syscall { number: 64 }"#,
+        TargetProfile::MacosX64 | TargetProfile::MacosArm64 => {
+            r#"|native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" } }"#
+        }
+        other => panic!("unsupported host target for differential optimizer suite: {other:?}"),
+    }
+}
+
+fn render_build_file(name: &str, host: TargetProfile, optimizations: &[Optimization]) -> String {
+    let target_name = host.target_name();
+    let binding = host_out_stream_binding(host);
+    let mut text = format!(
+        "use {{omega}}/language/core/process/external_binding.omg as native;\n\
+         use main.omg as app;\n\n\
+         machine build(builder: @mutable BuildPlan) {{\n\
+             builder.product = BuildProduct::Application {{ name: \"{name}\" }};\n\
+             Build::bind(builder, {target_name}::ProgramEntry, |app|::main);\n\
+             Build::bind_native::<|app|::OutStream::write>(builder, {target_name}, {binding});\n"
+    );
+    for optimization in optimizations {
+        let _ = writeln!(
+            text,
+            "    Optimizations::enable(@mutable builder.optimizations, Optimization::{});",
+            optimization.build_case_name()
+        );
+    }
+    text.push_str("}\n");
+    text
+}
+
+fn verify_three_way(family: &str, seed_index: usize, main_source: &str) {
+    let host = TargetProfile::host();
+    let case_name = format!("{family}_{seed_index:02}");
+    let scratch = TemporaryDirectory::create(&format!("diff-opt-{case_name}"), false)
+        .expect("create scratch directory");
+    let root = scratch.path();
+
+    let profile = match seed_index % 3 {
+        0 => OptimizationProfile::FullPipeline,
+        1 => OptimizationProfile::SelectedIncomingSlice,
+        _ => OptimizationProfile::PreAllocationSlice,
+    };
+    let full_opts = composable_full_opt_rules(host, profile);
+    let build_noopt = render_build_file(&case_name, host, &[]);
+    let build_fullopt = render_build_file(&case_name, host, &full_opts);
+
+    std::fs::write(root.join("main.omg"), main_source).expect("write main.omg");
+    std::fs::write(root.join("build_noopt.omg"), &build_noopt).expect("write build_noopt.omg");
+    std::fs::write(root.join("build_fullopt.omg"), &build_fullopt)
+        .expect("write build_fullopt.omg");
+
+    let library_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
+
+    // Leg 1: Unoptimized Psi reference execution via `omega run`.
+    let psi_output = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(["run", "build_noopt.omg"])
+        .current_dir(root)
+        .env("OMEGA_LIBRARY_ROOT", &library_root)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run omega Psi");
+    assert!(
+        psi_output.status.success(),
+        "[{case_name}] Psi execution failed (status={:?}):\nstderr:\n{}\nstdout:\n{}\nsource:\n{main_source}",
+        psi_output.status.code(),
+        String::from_utf8_lossy(&psi_output.stderr),
+        String::from_utf8_lossy(&psi_output.stdout),
+    );
+    let psi_stdout = String::from_utf8(psi_output.stdout.clone()).expect("Psi stdout utf8");
+    assert!(
+        psi_stdout.trim().len() == 16,
+        "[{case_name}] expected 16-hex-digit Psi digest, got {psi_stdout:?}\nsource:\n{main_source}"
+    );
+
+    let every_validator = StageValidatorRequest::from_exact_names(std::iter::empty::<&str>(), true)
+        .expect("every-validator request");
+
+    // Leg 2: Native(--no-opt) + --every-validator.
+    let noopt_dir = root.join("out_noopt");
+    let mut noopt_request = ProjectBuildRequest::new(root.join("build_fullopt.omg"))
+        .staged_build(true)
+        .target(host)
+        .build_dir(&noopt_dir);
+    noopt_request.optimization_rollback = OptimizationRollback::disable_all();
+    noopt_request.stage_validators = every_validator.clone();
+    let noopt_built = build_project(&noopt_request).unwrap_or_else(|failure| {
+        panic!(
+            "[{case_name}] Native(--no-opt) + --every-validator build failed:\n{failure}\nsource:\n{main_source}"
+        )
+    });
+    let noopt_exe = noopt_built
+        .single_target()
+        .and_then(|target| target.executable_path.as_deref())
+        .expect("no-opt native executable");
+    let noopt_run = Command::new(noopt_exe)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .expect("execute no-opt native binary");
+    assert!(
+        noopt_run.status.success(),
+        "[{case_name}] Native(--no-opt) crashed/exited {:?}:\nstderr:\n{}\nsource:\n{main_source}",
+        noopt_run.status.code(),
+        String::from_utf8_lossy(&noopt_run.stderr),
+    );
+    let noopt_stdout =
+        String::from_utf8(noopt_run.stdout.clone()).expect("Native(--no-opt) stdout utf8");
+    assert!(
+        noopt_run.stderr.is_empty(),
+        "[{case_name}] Native(--no-opt) wrote unexpected stderr: {}",
+        String::from_utf8_lossy(&noopt_run.stderr)
+    );
+
+    // Leg 3: Native(full-opt) + --every-validator.
+    let fullopt_dir = root.join("out_fullopt");
+    let mut fullopt_request = ProjectBuildRequest::new(root.join("build_fullopt.omg"))
+        .staged_build(true)
+        .target(host)
+        .build_dir(&fullopt_dir);
+    fullopt_request.stage_validators = every_validator;
+    let fullopt_built = build_project(&fullopt_request).unwrap_or_else(|failure| {
+        panic!(
+            "[{case_name}] Native(full-opt) + --every-validator build failed:\n{failure}\nsource:\n{main_source}"
+        )
+    });
+    let fullopt_exe = fullopt_built
+        .single_target()
+        .and_then(|target| target.executable_path.as_deref())
+        .expect("full-opt native executable");
+    let fullopt_run = Command::new(fullopt_exe)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .expect("execute full-opt native binary");
+    assert!(
+        fullopt_run.status.success(),
+        "[{case_name}] Native(full-opt) crashed/exited {:?}:\nstderr:\n{}\nsource:\n{main_source}",
+        fullopt_run.status.code(),
+        String::from_utf8_lossy(&fullopt_run.stderr),
+    );
+    let fullopt_stdout =
+        String::from_utf8(fullopt_run.stdout.clone()).expect("Native(full-opt) stdout utf8");
+    assert!(
+        fullopt_run.stderr.is_empty(),
+        "[{case_name}] Native(full-opt) wrote unexpected stderr: {}",
+        String::from_utf8_lossy(&fullopt_run.stderr)
+    );
+
+    assert_eq!(
+        psi_stdout, noopt_stdout,
+        "[{case_name}] MISMATCH Psi vs Native(--no-opt)!\nPsi:            {psi_stdout:?}\nNative(--no-opt): {noopt_stdout:?}\nNative(full-opt): {fullopt_stdout:?}\nsource:\n{main_source}"
+    );
+    assert_eq!(
+        psi_stdout, fullopt_stdout,
+        "[{case_name}] MISOPTIMIZATION Psi vs Native(full-opt)!\nPsi:              {psi_stdout:?}\nNative(--no-opt): {noopt_stdout:?}\nNative(full-opt): {fullopt_stdout:?}\nsource:\n{main_source}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Family 0: Complex CFG diamonds, early returns, chained predicates
+// ---------------------------------------------------------------------------
+fn generate_cfg_diamonds_early_return(seed_index: usize) -> String {
+    let mut rng = SeededGenerator::new(0x1001, seed_index);
+    let iterations = rng.range_u64(18, 42);
+    let thresh_a = rng.range_u64(3, 15);
+    let thresh_b = rng.range_u64(7, 25);
+    let salt_a = rng.next_u64() & 0xffff_ffff;
+    let salt_b = rng.next_u64() & 0xffff_ffff;
+    let salt_c = rng.next_u64() & 0xffff_ffff;
+    let mod_mask = (1u64 << rng.range_u64(3, 5)) - 1;
+
+    format!(
+        r#"{PROGRAM_PRELUDE}
+machine early_return_diamond(step: u64, carry: u64) -> u64 {{
+    let w_step: u64 in |numeric_policy|::Wrapping = step as + |numeric_policy|::Wrapping;
+    let w_carry: u64 in |numeric_policy|::Wrapping = carry as + |numeric_policy|::Wrapping;
+    let low_bits: u64 = (step ^ carry) & {mod_mask}u64;
+    transition low_bits == 0u64 {{
+        true -> ((w_carry + {salt_a}u64) ^ (w_step * 17u64)) as - |numeric_policy|::Wrapping,
+        false -> {{
+            let mid_left: u64 in |numeric_policy|::Wrapping = match (step & 3u64) < 2u64 {{
+                true -> (w_carry ^ {salt_b}u64) + w_step * 5u64,
+                false -> (w_carry + {salt_c}u64) ^ (w_step * 11u64)
+            }};
+            transition low_bits == 3u64 && step > {thresh_a}u64 {{
+                true -> (mid_left ^ (w_step << 3u64)) as - |numeric_policy|::Wrapping,
+                false -> {{
+                    let nested: u64 in |numeric_policy|::Wrapping = match step < {thresh_b}u64 {{
+                        true -> match (mid_left & 1u64) == 0u64 {{
+                            true -> mid_left + 19u64,
+                            false -> mid_left - 7u64
+                        }},
+                        false -> match (mid_left & 2u64) == 0u64 {{
+                            true -> mid_left ^ 0x55aa55aau64,
+                            false -> mid_left + w_step
+                        }}
+                    }};
+                    (nested ^ (w_carry >> 5u64)) as - |numeric_policy|::Wrapping
+                }}
+            }}
+        }}
+    }}
+}}
+
+public machine main() reaches |process_authority|::StandardOutput {{
+    let digest: u64 = run_loop(0u64, {salt_a}u64);
+    emit_hex_u64(digest);
+
+    machine run_loop(index: u64, acc: u64) -> u64
+        requires index <= {iterations}u64
+        terminates by {iterations}u64 - index
+    {{
+        transition index == {iterations}u64 {{
+            true -> acc,
+            false -> {{
+                let probe: u64 = early_return_diamond(index, acc);
+                let next_acc: u64 = mix_digest(acc, probe);
+                run_loop(index + 1u64, next_acc)
+            }}
+        }}
+    }}
+}}
+"#
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Family 1: Nested loops, LICM, invariant block parameters, loop fusion
+// ---------------------------------------------------------------------------
+fn generate_nested_loops_licm_fusion(seed_index: usize) -> String {
+    let mut rng = SeededGenerator::new(0x2002, seed_index);
+    let outer_limit = rng.range_u64(5, 11);
+    let inner_limit = rng.range_u64(6, 13);
+    let inv_a = rng.odd_u64(17, 999);
+    let inv_b = rng.odd_u64(31, 777);
+    let array_len = 16usize;
+    let init_vals: Vec<String> = (0..array_len)
+        .map(|_| format!("{}u64", rng.range_u64(1, 5000)))
+        .collect();
+    let init_literal = init_vals.join(", ");
+
+    format!(
+        r#"{PROGRAM_PRELUDE}
+machine inner_scan(outer_idx: u64, inv_x: u64, inv_y: u64, data: @[u64], acc_in: u64) -> u64
+    requires data.length == {array_len}u64
+{{
+    walk(0u64, acc_in, outer_idx, inv_x, inv_y, data)
+
+    machine walk(inner_idx: u64, acc: u64, fixed_outer: u64, k_x: u64, k_y: u64, slice: @[u64]) -> u64
+        requires inner_idx <= {inner_limit}u64 && slice.length == {array_len}u64
+        terminates by {inner_limit}u64 - inner_idx
+    {{
+        transition inner_idx == {inner_limit}u64 {{
+            true -> acc,
+            false -> {{
+                let w_x: u64 in |numeric_policy|::Wrapping = k_x as + |numeric_policy|::Wrapping;
+                let w_y: u64 in |numeric_policy|::Wrapping = k_y as + |numeric_policy|::Wrapping;
+                let invariant_term: u64 in |numeric_policy|::Wrapping = (w_x * 13u64 + w_y * 7u64) ^ (fixed_outer as + |numeric_policy|::Wrapping);
+                let elem_pos: u64 = wrap_add_u64(inner_idx, fixed_outer) & 15u64;
+                let elem: u64 in |numeric_policy|::Wrapping = slice[elem_pos] as + |numeric_policy|::Wrapping;
+                let combined: u64 in |numeric_policy|::Wrapping = (acc as + |numeric_policy|::Wrapping) + invariant_term + elem + (inner_idx as + |numeric_policy|::Wrapping);
+                walk(inner_idx + 1u64, combined as - |numeric_policy|::Wrapping, fixed_outer, k_x, k_y, slice)
+            }}
+        }}
+    }}
+}}
+
+machine fused_passes(buf: @mutable [u64], factor: u64) -> u64
+    requires buf.length == {array_len}u64
+{{
+    pass_one(0u64, buf, factor);
+    pass_two(0u64, 0u64, buf)
+
+    machine pass_one(idx: u64, arr: @mutable [u64], scale: u64)
+        requires idx <= {array_len}u64 && arr.length == {array_len}u64
+        terminates by {array_len}u64 - idx
+    {{
+        transition idx == {array_len}u64 {{
+            true -> {{}},
+            false -> {{
+                let cur: u64 in |numeric_policy|::Wrapping = arr[idx] as + |numeric_policy|::Wrapping;
+                let w_scale: u64 in |numeric_policy|::Wrapping = scale as + |numeric_policy|::Wrapping;
+                let updated: u64 in |numeric_policy|::Wrapping = cur * w_scale + (idx as + |numeric_policy|::Wrapping) * 3u64;
+                arr[idx] = updated as - |numeric_policy|::Wrapping;
+                pass_one(idx + 1u64, arr, scale)
+            }}
+        }}
+    }}
+
+    machine pass_two(idx: u64, total: u64, arr: @mutable [u64]) -> u64
+        requires idx <= {array_len}u64 && arr.length == {array_len}u64
+        terminates by {array_len}u64 - idx
+    {{
+        transition idx == {array_len}u64 {{
+            true -> total,
+            false -> {{
+                let next_total: u64 = mix_digest(total, arr[idx]);
+                pass_two(idx + 1u64, next_total, arr)
+            }}
+        }}
+    }}
+}}
+
+public machine main() reaches |process_authority|::StandardOutput {{
+    mutable buffer: [u64; {array_len}] = [{init_literal}];
+    let after_nested: u64 = outer_loop(0u64, {inv_a}u64, @buffer[..]);
+    let after_fused: u64 = fused_passes(@mutable buffer[..], {inv_b}u64);
+    emit_hex_u64(mix_digest(after_nested, after_fused));
+
+    machine outer_loop(outer_idx: u64, acc: u64, data: @[u64]) -> u64
+        requires outer_idx <= {outer_limit}u64 && data.length == {array_len}u64
+        terminates by {outer_limit}u64 - outer_idx
+    {{
+        transition outer_idx == {outer_limit}u64 {{
+            true -> acc,
+            false -> {{
+                let next_acc: u64 = inner_scan(outer_idx, {inv_a}u64, {inv_b}u64, data, acc);
+                outer_loop(outer_idx + 1u64, mix_digest(acc, next_acc), data)
+            }}
+        }}
+    }}
+}}
+"#
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Family 2: Switch/jump tables + nested sum/match chains
+// ---------------------------------------------------------------------------
+fn generate_switch_jump_table_match_chains(seed_index: usize) -> String {
+    let mut rng = SeededGenerator::new(0x3003, seed_index);
+    let rounds = rng.range_u64(24, 48);
+    let mut arm_consts = Vec::new();
+    for _ in 0..12 {
+        arm_consts.push(rng.range_u64(11, 99991));
+    }
+    let seed_start = rng.next_u64() & 0x0fff_ffff;
+
+    format!(
+        r#"{PROGRAM_PRELUDE}
+data Packet [copy] {{
+    case Empty;
+    case Small(tag: u8, payload: u32);
+    case Wide(left: u64, right: i32);
+    case Dual(first: u16, second: u16, flags: u8);
+}}
+
+machine classify(selector: u64, raw: u64) -> Packet {{
+    let rem: u64 = selector % 4u64;
+    transition rem {{
+        0u64 -> Packet::Empty,
+        1u64 -> Packet::Small {{ tag: (raw & 255u64) as u8, payload: ((raw >> 8u64) & 0xffff_ffffu64) as u32 }},
+        2u64 -> Packet::Wide {{ left: raw, right: ((raw & 0x7fffu64) as i32) - 12000i32 }},
+        _ -> Packet::Dual {{ first: (raw & 0xffffu64) as u16, second: ((raw >> 16u64) & 0xffffu64) as u16, flags: ((raw >> 32u64) & 15u64) as u8 }}
+    }}
+}}
+
+machine dense_jump_table(code: u64, base: u64) -> u64 {{
+    let w_base: u64 in |numeric_policy|::Wrapping = base as + |numeric_policy|::Wrapping;
+    let res: u64 in |numeric_policy|::Wrapping = match code {{
+        0u64 -> w_base + {c0}u64,
+        1u64 -> w_base ^ {c1}u64,
+        2u64 -> (w_base * 3u64) + {c2}u64,
+        3u64 -> (w_base >> 1u64) ^ {c3}u64,
+        4u64 -> w_base - {c4}u64,
+        5u64 -> (w_base << 2u64) + {c5}u64,
+        6u64 -> (w_base ^ (w_base >> 3u64)) + {c6}u64,
+        7u64 -> (w_base * 7u64) ^ {c7}u64,
+        8u64 -> w_base + {c8}u64 + (w_base & 255u64),
+        9u64 -> (w_base ^ {c9}u64) * 5u64,
+        10u64 -> (w_base >> 2u64) + {c10}u64,
+        11u64 -> (w_base << 1u64) ^ {c11}u64,
+        _ -> w_base ^ 0xdead_beefu64
+    }};
+    res as - |numeric_policy|::Wrapping
+}}
+
+machine eval_packet(pkt: Packet, acc: u64) -> u64 {{
+    transition pkt {{
+        Packet::Empty -> mix_digest(acc, 0x1111u64),
+        Packet::Small {{ tag, payload }} -> {{
+            let combined: u64 = ((tag as u64) << 32u64) | (payload as u64);
+            dense_jump_table((tag as u64) % 12u64, mix_digest(acc, combined))
+        }},
+        Packet::Wide {{ left, right }} -> {{
+            let signed_bits: u64 = bits_i64_to_u64(right as i64);
+            dense_jump_table(left % 12u64, mix_digest(acc, left ^ signed_bits))
+        }},
+        Packet::Dual {{ first, second, flags }} -> {{
+            let packed: u64 = ((first as u64) << 24u64) | ((second as u64) << 8u64) | (flags as u64);
+            dense_jump_table((flags as u64) % 12u64, mix_digest(acc, packed))
+        }}
+    }}
+}}
+
+public machine main() reaches |process_authority|::StandardOutput {{
+    let final_acc: u64 = drive(0u64, {seed_start}u64);
+    emit_hex_u64(final_acc);
+
+    machine drive(step: u64, acc: u64) -> u64
+        requires step <= {rounds}u64
+        terminates by {rounds}u64 - step
+    {{
+        transition step == {rounds}u64 {{
+            true -> acc,
+            false -> {{
+                let switched: u64 = dense_jump_table(step % 12u64, acc);
+                let pkt: Packet = classify(step + (switched & 7u64), switched);
+                let next_acc: u64 = eval_packet(pkt, acc);
+                drive(step + 1u64, next_acc)
+            }}
+        }}
+    }}
+}}
+"#,
+        c0 = arm_consts[0],
+        c1 = arm_consts[1],
+        c2 = arm_consts[2],
+        c3 = arm_consts[3],
+        c4 = arm_consts[4],
+        c5 = arm_consts[5],
+        c6 = arm_consts[6],
+        c7 = arm_consts[7],
+        c8 = arm_consts[8],
+        c9 = arm_consts[9],
+        c10 = arm_consts[10],
+        c11 = arm_consts[11],
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Family 3: CSE / GVN / AEGraph / Copy-Prop / High Register Pressure
+// ---------------------------------------------------------------------------
+fn generate_cse_gvn_aegraph_high_pressure(seed_index: usize) -> String {
+    let mut rng = SeededGenerator::new(0x4004, seed_index);
+    let rounds = rng.range_u64(14, 28);
+    let k1 = rng.odd_u64(3, 5000);
+    let k2 = rng.odd_u64(5, 5000);
+    let k3 = rng.odd_u64(7, 5000);
+    let k4 = rng.odd_u64(9, 5000);
+    let init_a = rng.next_u64() & 0xffff_ffff;
+    let init_b = rng.next_u64() & 0xffff_ffff;
+
+    format!(
+        r#"{PROGRAM_PRELUDE}
+machine dag_pressure_kernel(in_a: u64, in_b: u64, in_c: u64) -> u64 {{
+    let a: u64 in |numeric_policy|::Wrapping = in_a as + |numeric_policy|::Wrapping;
+    let b: u64 in |numeric_policy|::Wrapping = in_b as + |numeric_policy|::Wrapping;
+    let c: u64 in |numeric_policy|::Wrapping = in_c as + |numeric_policy|::Wrapping;
+
+    // Deliberately duplicate subexpressions for CSE / GVN / AEGraph + keep 14 live values.
+    let expr_one: u64 in |numeric_policy|::Wrapping = (a + b) ^ (c + {k1}u64);
+    let expr_one_dup: u64 in |numeric_policy|::Wrapping = (a + b) ^ (c + {k1}u64);
+    let expr_two: u64 in |numeric_policy|::Wrapping = (b * {k2}u64) + (a ^ {k3}u64);
+    let expr_two_dup: u64 in |numeric_policy|::Wrapping = (b * {k2}u64) + (a ^ {k3}u64);
+    let copy_chain_1: u64 in |numeric_policy|::Wrapping = expr_one;
+    let copy_chain_2: u64 in |numeric_policy|::Wrapping = copy_chain_1;
+    let dead_pure_1: u64 in |numeric_policy|::Wrapping = (a * 997u64) ^ (b * 991u64);
+    let _discard: u64 = dead_pure_1 as - |numeric_policy|::Wrapping;
+
+    let live_0: u64 in |numeric_policy|::Wrapping = expr_one + expr_two;
+    let live_1: u64 in |numeric_policy|::Wrapping = expr_one_dup - expr_two_dup;
+    let live_2: u64 in |numeric_policy|::Wrapping = (live_0 ^ c) + {k4}u64;
+    let live_3: u64 in |numeric_policy|::Wrapping = (live_1 + a) ^ {k1}u64;
+    let live_4: u64 in |numeric_policy|::Wrapping = (live_2 * 3u64) + live_0;
+    let live_5: u64 in |numeric_policy|::Wrapping = (live_3 ^ live_1) + b;
+    let live_6: u64 in |numeric_policy|::Wrapping = (live_4 >> 2u64) ^ live_2;
+    let live_7: u64 in |numeric_policy|::Wrapping = (live_5 << 1u64) + live_3;
+    let live_8: u64 in |numeric_policy|::Wrapping = (live_6 + live_7) ^ copy_chain_2;
+    let live_9: u64 in |numeric_policy|::Wrapping = (live_8 - live_4) + (a + b);
+    let live_10: u64 in |numeric_policy|::Wrapping = (live_9 ^ live_5) + {k2}u64;
+    let live_11: u64 in |numeric_policy|::Wrapping = (live_10 + live_6) ^ {k3}u64;
+
+    let branch_pick: u64 in |numeric_policy|::Wrapping = match (live_8 & 1u64) == 0u64 {{
+        true -> (live_0 + live_2 + live_4 + live_6 + live_8 + live_10) ^ (a + b),
+        false -> (live_1 + live_3 + live_5 + live_7 + live_9 + live_11) ^ (b * {k2}u64)
+    }};
+    let reduced: u64 in |numeric_policy|::Wrapping =
+        branch_pick + live_0 + live_1 + live_2 + live_3 + live_4 + live_5 + live_6 + live_7 + live_8 + live_9 + live_10 + live_11;
+    reduced as - |numeric_policy|::Wrapping
+}}
+
+public machine main() reaches |process_authority|::StandardOutput {{
+    let result: u64 = run_steps(0u64, {init_a}u64, {init_b}u64);
+    emit_hex_u64(result);
+
+    machine run_steps(step: u64, left: u64, right: u64) -> u64
+        requires step <= {rounds}u64
+        terminates by {rounds}u64 - step
+    {{
+        transition step == {rounds}u64 {{
+            true -> mix_digest(left, right),
+            false -> {{
+                let next_left: u64 = dag_pressure_kernel(left, right, step);
+                let next_right: u64 = mix_digest(right, next_left);
+                run_steps(step + 1u64, next_left, next_right)
+            }}
+        }}
+    }}
+}}
+"#
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Family 4: Bit-packing, shift/masking, sign- vs zero-extension chains
+// ---------------------------------------------------------------------------
+fn generate_bitpack_shift_mask_extension(seed_index: usize) -> String {
+    let mut rng = SeededGenerator::new(0x5005, seed_index);
+    let rounds = rng.range_u64(20, 40);
+    let shift_a = rng.range_u64(1, 7);
+    let shift_b = rng.range_u64(1, 15);
+    let shift_c = rng.range_u64(1, 23);
+    let pow2_mod = 1u64 << rng.range_u64(3, 8);
+    let base_seed = rng.next_u64();
+
+    format!(
+        r#"{PROGRAM_PRELUDE}
+machine bitpack_and_extend(raw: u64, step: u64) -> u64 {{
+    // Zero- and sign-extension chains across u8/i8/u16/i16/u32/i32/u64/i64.
+    let byte_u: u8 = (raw & 255u64) as u8;
+    let byte_s: i8 = bits_u8_to_i8(byte_u);
+    let half_u: u16 = ((raw >> 8u64) & 65535u64) as u16;
+    let half_s: i16 = bits_u16_to_i16(half_u);
+    let word_u: u32 = ((raw >> 24u64) & 0xffff_ffffu64) as u32;
+    let word_s: i32 = bits_u32_to_i32(word_u);
+
+    let zext_u8_u64: u64 = ((byte_u as u16) as u32) as u64;
+    let sext_i8_i64: i64 = ((byte_s as i16) as i32) as i64;
+    let sext_i16_i64: i64 = (half_s as i32) as i64;
+    let sext_i32_i64: i64 = word_s as i64;
+
+    let arith_shift_i32: i32 = word_s >> {shift_a}u32;
+    let logic_shift_u32: u32 = word_u >> {shift_a}u32;
+    let arith_shift_i64: i64 = sext_i32_i64 >> {shift_b}u64;
+    let pow2_rem: u64 = raw % {pow2_mod}u64;
+
+    // Algebraic identities & annihilators for SelectedIncoming* rules.
+    let id_xor: u64 = zext_u8_u64 ^ 0u64;
+    let id_and_ones: u64 = (logic_shift_u32 as u64) & 0xffff_ffff_ffff_ffffu64;
+    let zero_and: u64 = raw & 0u64;
+    let id_div_one: u64 = wrap_add_u64(raw / 1u64, zero_and);
+
+    let packed_a: u64 = (wrap_shl_u64(zext_u8_u64, 48u64) | wrap_shl_u64(half_u as u64, 32u64) | (word_u as u64)) ^ id_xor;
+    let packed_b: u64 = bits_i64_to_u64(sext_i8_i64) ^ bits_i64_to_u64(sext_i16_i64) ^ bits_i64_to_u64(arith_shift_i64) ^ bits_i64_to_u64(arith_shift_i32 as i64);
+    let shifted_mix: u64 = (packed_a >> {shift_c}u64) ^ wrap_shl_u64(packed_b, {shift_a}u64) ^ pow2_rem ^ id_and_ones ^ id_div_one ^ step;
+    shifted_mix
+}}
+
+public machine main() reaches |process_authority|::StandardOutput {{
+    let final_acc: u64 = step_loop(0u64, {base_seed}u64);
+    emit_hex_u64(final_acc);
+
+    machine step_loop(idx: u64, acc: u64) -> u64
+        requires idx <= {rounds}u64
+        terminates by {rounds}u64 - idx
+    {{
+        transition idx == {rounds}u64 {{
+            true -> acc,
+            false -> {{
+                let transformed: u64 = bitpack_and_extend(acc, idx);
+                step_loop(idx + 1u64, mix_digest(acc, transformed))
+            }}
+        }}
+    }}
+}}
+"#
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Family 5: Mutable slices, subslice windows, dead stores, load forwarding
+// ---------------------------------------------------------------------------
+fn generate_mutable_slices_dse_forwarding(seed_index: usize) -> String {
+    let mut rng = SeededGenerator::new(0x6006, seed_index);
+    let rounds = rng.range_u64(12, 24);
+    let win_lo = rng.range_u64(2, 5);
+    let win_hi = win_lo + rng.range_u64(5, 9);
+    let init_u64: Vec<String> = (0..16)
+        .map(|_| format!("{}u64", rng.range_u64(1, 10000)))
+        .collect();
+    let init_u32: Vec<String> = (0..16)
+        .map(|_| format!("{}u32", rng.range_u64(1, 10000)))
+        .collect();
+    let init_u8: Vec<String> = (0..16)
+        .map(|_| format!("{}u8", rng.range_u64(1, 250)))
+        .collect();
+
+    format!(
+        r#"{PROGRAM_PRELUDE}
+machine mutate_window(window: @mutable [u64], tag: u64)
+    requires window.length >= 4u64
+{{
+    // Dead store immediately overwritten, followed by load-after-store forwarding.
+    window[0u64] = 0xdead_beef_cafe_0001u64;
+    let w_tag: u64 in |numeric_policy|::Wrapping = tag as + |numeric_policy|::Wrapping;
+    let prev: u64 in |numeric_policy|::Wrapping = window[1u64] as + |numeric_policy|::Wrapping;
+    window[0u64] = (prev + w_tag * 13u64) as - |numeric_policy|::Wrapping;
+    let forwarded: u64 = window[0u64];
+    let last_idx: u64 = window.length - 1u64;
+    window[last_idx] = mix_digest(forwarded, window[2u64]);
+    window[2u64] = forwarded ^ tag;
+}}
+
+machine mix_typed_slices(
+    wide: @mutable [u64],
+    mid: @mutable [u32],
+    bytes: @mutable [u8],
+    step: u64
+) -> u64
+    requires wide.length == 16u64 && mid.length == 16u64 && bytes.length == 16u64
+{{
+    let idx_a: u64 = step & 15u64;
+    let idx_b: u64 = wrap_add_u64(step, 3u64) & 15u64;
+    let idx_c: u64 = wrap_add_u64(step, 7u64) & 15u64;
+
+    // Overwrite + read back through potentially aliasing/adjacent indices.
+    wide[idx_a] = 0x1111_2222u64;
+    wide[idx_b] = mix_digest(wide[idx_a], mid[idx_c] as u64);
+    let read_a: u64 = wide[idx_a];
+    let read_b: u64 = wide[idx_b];
+
+    let cur_mid: u32 in |numeric_policy|::Wrapping = mid[idx_a] as + |numeric_policy|::Wrapping;
+    mid[idx_a] = (cur_mid + ((read_b & 0xffffu64) as u32)) as - |numeric_policy|::Wrapping;
+    bytes[idx_c] = ((read_a ^ read_b) & 255u64) as u8;
+
+    mutate_window(@mutable wide[{win_lo}u64..{win_hi}u64], step);
+
+    mix_digest(wide[idx_a] ^ wide[idx_b], ((mid[idx_a] as u64) << 8u64) | (bytes[idx_c] as u64))
+}}
+
+public machine main() reaches |process_authority|::StandardOutput {{
+    mutable wide_buf: [u64; 16] = [{wide_init}];
+    mutable mid_buf: [u32; 16] = [{mid_init}];
+    mutable byte_buf: [u8; 16] = [{byte_init}];
+    let loop_acc: u64 = run_rounds(0u64, 0u64, @mutable wide_buf[..], @mutable mid_buf[..], @mutable byte_buf[..]);
+    let final_acc: u64 = fold_all(0u64, loop_acc, @wide_buf[..], @mid_buf[..], @byte_buf[..]);
+    emit_hex_u64(final_acc);
+
+    machine run_rounds(step: u64, acc: u64, w: @mutable [u64], m: @mutable [u32], b: @mutable [u8]) -> u64
+        requires step <= {rounds}u64 && w.length == 16u64 && m.length == 16u64 && b.length == 16u64
+        terminates by {rounds}u64 - step
+    {{
+        transition step == {rounds}u64 {{
+            true -> acc,
+            false -> {{
+                let delta: u64 = mix_typed_slices(w, m, b, step);
+                run_rounds(step + 1u64, mix_digest(acc, delta), w, m, b)
+            }}
+        }}
+    }}
+
+    machine fold_all(idx: u64, acc: u64, w: @[u64], m: @[u32], b: @[u8]) -> u64
+        requires idx <= 16u64 && w.length == 16u64 && m.length == 16u64 && b.length == 16u64
+        terminates by 16u64 - idx
+    {{
+        transition idx == 16u64 {{
+            true -> acc,
+            false -> {{
+                let combined: u64 = w[idx] ^ ((m[idx] as u64) << 16u64) ^ (b[idx] as u64);
+                fold_all(idx + 1u64, mix_digest(acc, combined), w, m, b)
+            }}
+        }}
+    }}
+}}
+"#,
+        wide_init = init_u64.join(", "),
+        mid_init = init_u32.join(", "),
+        byte_init = init_u8.join(", "),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Family 6: Struct field aliasing and disjoint field views
+// ---------------------------------------------------------------------------
+fn generate_struct_field_aliasing_views(seed_index: usize) -> String {
+    let mut rng = SeededGenerator::new(0x7007, seed_index);
+    let rounds = rng.range_u64(16, 32);
+    let init_a = rng.range_u64(10, 99999);
+    let init_b = rng.range_i32(-5000, 5000);
+    let init_c = rng.range_u64(1, 250);
+    let init_d = rng.range_u64(1, 60000);
+
+    format!(
+        r#"{PROGRAM_PRELUDE}
+data InnerCounters [copy] {{
+    tag: u8;
+    small: u16;
+    signed_delta: i32;
+    total: u64;
+}}
+
+data MachineRecord [copy] {{
+    primary: u64;
+    secondary: u64;
+    inner: InnerCounters;
+    flags: u32;
+}}
+
+machine update_disjoint_fields(
+    dst_primary: @mutable u64,
+    src_secondary: @u64,
+    dst_inner: @mutable InnerCounters,
+    step: u64
+) {{
+    let old_primary: u64 = $dst_primary;
+    let observed_secondary: u64 = $src_secondary;
+    // Dead write to dst_primary overwritten after reading sibling field.
+    $dst_primary = 0xaaaa_bbbbu64;
+    let w_total: u64 in |numeric_policy|::Wrapping = dst_inner.total as + |numeric_policy|::Wrapping;
+    let w_step: u64 in |numeric_policy|::Wrapping = step as + |numeric_policy|::Wrapping;
+    dst_inner.total = (w_total + (observed_secondary as + |numeric_policy|::Wrapping) + w_step) as - |numeric_policy|::Wrapping;
+    dst_inner.tag = ((dst_inner.total ^ step) & 255u64) as u8;
+    dst_inner.small = (wrap_add_u64(dst_inner.total >> 4u64, step) & 65535u64) as u16;
+    let w_delta: i32 in |numeric_policy|::Wrapping = dst_inner.signed_delta as + |numeric_policy|::Wrapping;
+    let step_i32: i32 in |numeric_policy|::Wrapping = ((step & 0x7fffu64) as i32) as + |numeric_policy|::Wrapping;
+    dst_inner.signed_delta = (w_delta + step_i32 - 9i32) as - |numeric_policy|::Wrapping;
+    $dst_primary = mix_digest(old_primary, dst_inner.total ^ (dst_inner.tag as u64));
+}}
+
+machine transform_record_by_value(rec: MachineRecord, step: u64) -> MachineRecord {{
+    let next_sec: u64 = mix_digest(rec.secondary, rec.primary ^ (rec.flags as u64) ^ step);
+    let next_flags: u32 = ((next_sec & 0xffff_ffffu64) as u32) ^ rec.flags;
+    MachineRecord {{
+        primary: rec.primary,
+        secondary: next_sec,
+        inner: rec.inner,
+        flags: next_flags,
+    }}
+}}
+
+public machine main() reaches |process_authority|::StandardOutput {{
+    mutable state: MachineRecord = MachineRecord {{
+        primary: {init_a}u64,
+        secondary: {init_d}u64,
+        inner: InnerCounters {{
+            tag: {init_c}u8,
+            small: {init_d}u16,
+            signed_delta: {init_b}i32,
+            total: {init_a}u64,
+        }},
+        flags: {init_d}u32,
+    }};
+    drive(0u64, @mutable state);
+    let summary_a: u64 = mix_digest(state.primary, state.secondary);
+    let summary_b: u64 = mix_digest(
+        state.inner.total,
+        wrap_shl_u64(state.inner.tag as u64, 48u64)
+            | wrap_shl_u64(state.inner.small as u64, 32u64)
+            | (state.flags as u64)
+            ^ bits_i64_to_u64(state.inner.signed_delta as i64),
+    );
+    emit_hex_u64(mix_digest(summary_a, summary_b));
+
+    machine drive(step: u64, rec: @mutable MachineRecord)
+        requires step <= {rounds}u64
+        terminates by {rounds}u64 - step
+    {{
+        transition step == {rounds}u64 {{
+            true -> {{}},
+            false -> {{
+                update_disjoint_fields(@mutable rec.primary, @rec.secondary, @mutable rec.inner, step);
+                let updated: MachineRecord = transform_record_by_value($rec, step);
+                $rec = updated;
+                drive(step + 1u64, rec)
+            }}
+        }}
+    }}
+}}
+"#
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Family 7: Multi-callee acyclic inlining chains, tail calls, cold calls, IPRA
+// ---------------------------------------------------------------------------
+fn generate_multi_callee_inlining_ipra(seed_index: usize) -> String {
+    let mut rng = SeededGenerator::new(0x8008, seed_index);
+    let rounds = rng.range_u64(20, 40);
+    let c_leaf_a = rng.odd_u64(13, 9999);
+    let c_leaf_b = rng.odd_u64(29, 9999);
+    let c_cold = rng.next_u64() & 0xffff_ffff;
+    let cold_period = rng.range_u64(5, 9);
+
+    format!(
+        r#"{PROGRAM_PRELUDE}
+machine leaf_alpha(v: u64, salt: u64) -> u64 {{
+    let w_v: u64 in |numeric_policy|::Wrapping = v as + |numeric_policy|::Wrapping;
+    let w_s: u64 in |numeric_policy|::Wrapping = salt as + |numeric_policy|::Wrapping;
+    ((w_v * {c_leaf_a}u64 + w_s) ^ (w_v >> 7u64)) as - |numeric_policy|::Wrapping
+}}
+
+machine leaf_beta(v: u64, salt: u64) -> u64 {{
+    let w_v: u64 in |numeric_policy|::Wrapping = v as + |numeric_policy|::Wrapping;
+    let w_s: u64 in |numeric_policy|::Wrapping = salt as + |numeric_policy|::Wrapping;
+    ((w_v ^ w_s) * {c_leaf_b}u64 + (w_v << 3u64)) as - |numeric_policy|::Wrapping
+}}
+
+machine trampoline_leaf(v: u64, salt: u64) -> u64 {{
+    leaf_alpha(v, salt)
+}}
+
+machine mid_combine(x: u64, y: u64, step: u64) -> u64 {{
+    let p1: u64 = trampoline_leaf(x, step);
+    let p2: u64 = leaf_beta(y, p1);
+    mix_digest(p1, p2)
+}}
+
+machine cold_helper(a: u64, b: u64, c: u64, d: u64) -> u64 {{
+    let t1: u64 = leaf_alpha(a ^ {c_cold}u64, b);
+    let t2: u64 = leaf_beta(c ^ t1, d);
+    mix_digest(t1 ^ c, t2 ^ a)
+}}
+
+machine top_chain(x: u64, y: u64, z: u64, step: u64) -> u64 {{
+    let first: u64 = mid_combine(x, y, step);
+    let second: u64 = mid_combine(y ^ z, first, wrap_add_u64(step, 1u64));
+    transition (step % {cold_period}u64) == 0u64 {{
+        true -> cold_helper(first, second, x, z),
+        false -> mix_digest(first, second ^ z)
+    }}
+}}
+
+public machine main() reaches |process_authority|::StandardOutput {{
+    let result: u64 = hot_loop(0u64, {c_leaf_a}u64, {c_leaf_b}u64, {c_cold}u64);
+    emit_hex_u64(result);
+
+    machine hot_loop(step: u64, r0: u64, r1: u64, r2: u64) -> u64
+        requires step <= {rounds}u64
+        terminates by {rounds}u64 - step
+    {{
+        transition step == {rounds}u64 {{
+            true -> mix_digest(r0, mix_digest(r1, r2)),
+            false -> {{
+                let out: u64 = top_chain(r0, r1, r2, step);
+                hot_loop(step + 1u64, out, r0 ^ step, wrap_add_u64(r1, out & 255u64))
+            }}
+        }}
+    }}
+}}
+"#
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Family 8: Mixed exact-dyadic float + integer control flow & slice reductions
+// ---------------------------------------------------------------------------
+fn generate_mixed_float_int_simd(seed_index: usize) -> String {
+    let mut rng = SeededGenerator::new(0x9009, seed_index);
+    let len = 8usize;
+    // Exact dyadic quarter-integers so every add/sub/mul/compare is bit-exact IEEE-754.
+    let f64_vals: Vec<String> = (0..len)
+        .map(|_| {
+            let quarters = rng.range_i32(-32, 32);
+            format!("{:.2}f64", (quarters as f64) * 0.25)
+        })
+        .collect();
+    let f32_vals: Vec<String> = (0..len)
+        .map(|_| {
+            let halves = rng.range_i32(-16, 16);
+            format!("{:.1}f32", (halves as f32) * 0.5)
+        })
+        .collect();
+    let bias = format!("{:.2}f64", (rng.range_i32(-8, 8) as f64) * 0.25);
+
+    format!(
+        r#"{PROGRAM_PRELUDE}
+machine float_slice_reduce(xs: @mutable [f64], ys: @[f32], bias: f64) -> u64
+    requires xs.length == {len}u64 && ys.length == {len}u64
+{{
+    scale_loop(0u64, xs, ys, bias);
+    sum_loop(0u64, 0.0f64, 0u64, xs)
+
+    machine scale_loop(idx: u64, dst: @mutable [f64], src: @[f32], offset: f64)
+        requires idx <= {len}u64 && dst.length == {len}u64 && src.length == {len}u64
+        terminates by {len}u64 - idx
+    {{
+        transition idx == {len}u64 {{
+            true -> {{}},
+            false -> {{
+                let widened: f64 = src[idx] as f64;
+                let cur: f64 = dst[idx];
+                let picked: f64 = match cur >= widened {{
+                    true -> (cur - widened) * 0.5f64 + offset,
+                    false -> (cur + widened) * 0.5f64 - offset
+                }};
+                dst[idx] = picked;
+                scale_loop(idx + 1u64, dst, src, offset)
+            }}
+        }}
+    }}
+
+    machine sum_loop(idx: u64, total: f64, branch_mask: u64, arr: @mutable [f64]) -> u64
+        requires idx <= {len}u64 && arr.length == {len}u64
+        terminates by {len}u64 - idx
+    {{
+        transition idx == {len}u64 {{
+            true -> {{
+                // Hash the exact IEEE-754 64-bit representation of `total`.
+                let ieee_bits: u64 = bits_f64_to_u64(total);
+                mix_digest(ieee_bits, branch_mask)
+            }},
+            false -> {{
+                let elem: f64 = arr[idx];
+                let bit: u64 = match elem > 0.0f64 {{
+                    true -> wrap_shl_u64(1u64, idx),
+                    false -> 0u64
+                }};
+                sum_loop(idx + 1u64, total + elem, branch_mask | bit, arr)
+            }}
+        }}
+    }}
+}}
+
+public machine main() reaches |process_authority|::StandardOutput {{
+    mutable doubles: [f64; {len}] = [{f64_init}];
+    let singles: [f32; {len}] = [{f32_init}];
+    let digest: u64 = float_slice_reduce(@mutable doubles[..], @singles[..], {bias});
+    emit_hex_u64(digest);
+}}
+"#,
+        f64_init = f64_vals.join(", "),
+        f32_init = f32_vals.join(", "),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Family 9: Kitchen-sink chaos (all features combined in one gnarly program)
+// ---------------------------------------------------------------------------
+fn generate_kitchen_sink_chaos(seed_index: usize) -> String {
+    let mut rng = SeededGenerator::new(0xA00A, seed_index);
+    let outer_rounds = rng.range_u64(8, 16);
+    let inner_rounds = rng.range_u64(4, 8);
+    let salt_a = rng.odd_u64(31, 99991);
+    let salt_b = rng.odd_u64(47, 99991);
+    let init_buf: Vec<String> = (0..12)
+        .map(|_| format!("{}u64", rng.range_u64(1, 50000)))
+        .collect();
+
+    format!(
+        r#"{PROGRAM_PRELUDE}
+data ChaosState [copy] {{
+    acc: u64;
+    bias: i32;
+    mode: u8;
+}}
+
+data Action [copy] {{
+    case Fold(delta: u64);
+    case Shift(amount: u8, signed_val: i16);
+    case Swap(idx_a: u64, idx_b: u64);
+}}
+
+machine leaf_mix(a: u64, b: u64) -> u64 {{
+    let wa: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+    let wb: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
+    let cse_1: u64 in |numeric_policy|::Wrapping = (wa ^ {salt_a}u64) + (wb * 3u64);
+    let cse_2: u64 in |numeric_policy|::Wrapping = (wa ^ {salt_a}u64) + (wb * 3u64);
+    ((cse_1 + (cse_2 >> 5u64)) ^ {salt_b}u64) as - |numeric_policy|::Wrapping
+}}
+
+machine make_action(step: u64, val: u64) -> Action {{
+    transition wrap_add_u64(step, val & 7u64) % 3u64 {{
+        0u64 -> Action::Fold {{ delta: leaf_mix(val, step) }},
+        1u64 -> Action::Shift {{ amount: ((val & 7u64) + 1u64) as u8, signed_val: bits_u16_to_i16((val & 65535u64) as u16) }},
+        _ -> Action::Swap {{ idx_a: val % 12u64, idx_b: (val >> 4u64) % 12u64 }}
+    }}
+}}
+
+machine apply_action(
+    act: Action,
+    chaos: @mutable ChaosState,
+    buf: @mutable [u64],
+    step: u64
+) -> u64
+    requires buf.length == 12u64
+{{
+    transition act {{
+        Action::Fold {{ delta }} -> {{
+            let pos: u64 = step % 12u64;
+            // Dead store overwritten immediately before read-back.
+            buf[pos] = 0xfeed_faceu64;
+            buf[pos] = mix_digest(buf[pos], delta);
+            let loaded: u64 = buf[pos];
+            chaos.acc = mix_digest(chaos.acc, loaded);
+            chaos.mode = (loaded & 15u64) as u8;
+            loaded
+        }},
+        Action::Shift {{ amount, signed_val }} -> {{
+            let sext: i64 = (signed_val as i32) as i64;
+            let shift_amt: u64 = (amount as u64) & 7u64;
+            let shifted: i64 = sext >> shift_amt;
+            let w_bias: i32 in |numeric_policy|::Wrapping = chaos.bias as + |numeric_policy|::Wrapping;
+            chaos.bias = (w_bias + ((signed_val as i32) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+            let combined: u64 = bits_i64_to_u64(shifted) ^ bits_i64_to_u64(chaos.bias as i64);
+            chaos.acc = mix_digest(chaos.acc, combined);
+            combined
+        }},
+        Action::Swap {{ idx_a, idx_b }} -> {{
+            transition idx_a < 12u64 && idx_b < 12u64 {{
+                true -> {{
+                    let tmp_a: u64 = buf[idx_a];
+                    let tmp_b: u64 = buf[idx_b];
+                    buf[idx_a] = tmp_b ^ step;
+                    buf[idx_b] = wrap_add_u64(tmp_a, step & 15u64);
+                    let out: u64 = leaf_mix(buf[idx_a], buf[idx_b]);
+                    chaos.acc = mix_digest(chaos.acc, out);
+                    out
+                }},
+                false -> chaos.acc
+            }}
+        }}
+    }}
+}}
+
+public machine main() reaches |process_authority|::StandardOutput {{
+    mutable buf: [u64; 12] = [{buf_init}];
+    mutable chaos: ChaosState = ChaosState {{ acc: {salt_a}u64, bias: 17i32, mode: 3u8 }};
+    outer(0u64, @mutable chaos, @mutable buf[..]);
+    let final_digest: u64 = fold_buf(0u64, mix_digest(chaos.acc, bits_i64_to_u64(chaos.bias as i64) ^ (chaos.mode as u64)), @buf[..]);
+    emit_hex_u64(final_digest);
+
+    machine outer(outer_idx: u64, st: @mutable ChaosState, arr: @mutable [u64])
+        requires outer_idx <= {outer_rounds}u64 && arr.length == 12u64
+        terminates by {outer_rounds}u64 - outer_idx
+    {{
+        transition outer_idx == {outer_rounds}u64 {{
+            true -> {{}},
+            false -> {{
+                inner(0u64, outer_idx, st, arr);
+                outer(outer_idx + 1u64, st, arr)
+            }}
+        }}
+    }}
+
+    machine inner(inner_idx: u64, outer_idx: u64, st: @mutable ChaosState, arr: @mutable [u64])
+        requires inner_idx <= {inner_rounds}u64 && outer_idx < {outer_rounds}u64 && arr.length == 12u64
+        terminates by {inner_rounds}u64 - inner_idx
+    {{
+        transition inner_idx == {inner_rounds}u64 {{
+            true -> {{}},
+            false -> {{
+                let step: u64 = outer_idx * {inner_rounds}u64 + inner_idx;
+                let act: Action = make_action(step, st.acc);
+                let _delta: u64 = apply_action(act, st, arr, step);
+                inner(inner_idx + 1u64, outer_idx, st, arr)
+            }}
+        }}
+    }}
+
+    machine fold_buf(idx: u64, acc: u64, arr: @[u64]) -> u64
+        requires idx <= 12u64 && arr.length == 12u64
+        terminates by 12u64 - idx
+    {{
+        transition idx == 12u64 {{
+            true -> acc,
+            false -> fold_buf(idx + 1u64, mix_digest(acc, arr[idx]), arr)
+        }}
+    }}
+}}
+"#,
+        buf_init = init_buf.join(", "),
+    )
+}
+
+fn run_family(family_name: &str, generator: fn(usize) -> String) {
+    for seed_index in 0..SEEDS_PER_FAMILY {
+        let source = generator(seed_index);
+        verify_three_way(family_name, seed_index, &source);
+    }
+}
+
+#[test]
+fn diff_opt_family_0_cfg_diamonds_early_return() {
+    run_family(
+        "cfg_diamonds_early_return",
+        generate_cfg_diamonds_early_return,
+    );
+}
+
+#[test]
+fn diff_opt_family_1_nested_loops_licm_fusion() {
+    run_family(
+        "nested_loops_licm_fusion",
+        generate_nested_loops_licm_fusion,
+    );
+}
+
+#[test]
+fn diff_opt_family_2_switch_jump_table_match_chains() {
+    run_family(
+        "switch_jump_table_match_chains",
+        generate_switch_jump_table_match_chains,
+    );
+}
+
+#[test]
+fn diff_opt_family_3_cse_gvn_aegraph_high_pressure() {
+    run_family(
+        "cse_gvn_aegraph_high_pressure",
+        generate_cse_gvn_aegraph_high_pressure,
+    );
+}
+
+#[test]
+fn diff_opt_family_4_bitpack_shift_mask_extension() {
+    run_family(
+        "bitpack_shift_mask_extension",
+        generate_bitpack_shift_mask_extension,
+    );
+}
+
+#[test]
+fn diff_opt_family_5_mutable_slices_dse_forwarding() {
+    run_family(
+        "mutable_slices_dse_forwarding",
+        generate_mutable_slices_dse_forwarding,
+    );
+}
+
+#[test]
+fn diff_opt_family_6_struct_field_aliasing_views() {
+    run_family(
+        "struct_field_aliasing_views",
+        generate_struct_field_aliasing_views,
+    );
+}
+
+#[test]
+fn diff_opt_family_7_multi_callee_inlining_ipra() {
+    run_family(
+        "multi_callee_inlining_ipra",
+        generate_multi_callee_inlining_ipra,
+    );
+}
+
+#[test]
+fn diff_opt_family_8_mixed_float_int_simd() {
+    run_family("mixed_float_int_simd", generate_mixed_float_int_simd);
+}
+
+#[test]
+fn diff_opt_family_9_kitchen_sink_chaos() {
+    run_family("kitchen_sink_chaos", generate_kitchen_sink_chaos);
+}

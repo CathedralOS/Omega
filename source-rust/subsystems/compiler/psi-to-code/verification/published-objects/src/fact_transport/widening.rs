@@ -58,35 +58,78 @@ pub(super) fn collect(
     {
         return Vec::new();
     }
-    let Some(selected) = plan.function(machine) else {
-        return Vec::new();
-    };
     // The audit indexes operands by SSA value. Check every register actually
     // read by an exact instruction for that value, including propagated copies.
-    let sources = build_vreg_source_value_table(selected);
+    // When `machine` has been inlined into one or more callers, also scan those
+    // callers for exact instructions owned by `machine` whose operand registers
+    // are defined by instructions owned by `machine`.
+    let is_inlined = plan
+        .contracts
+        .inlined_callees()
+        .binary_search_by_key(&machine, |row| row.callee)
+        .is_ok();
     let mut uses = Vec::new();
-    for instruction in selected.blocks.iter().flat_map(|block| &block.instructions) {
-        if extract_selected_exact_instruction(instruction.kind).is_none() {
-            continue;
-        }
-        for id in instruction.vreg_uses() {
-            let Some(&Some(value)) = sources.get(id.0 as usize) else {
+    if let Some(selected) = plan.function(machine) {
+        let sources = build_vreg_source_value_table(selected);
+        for instruction in selected.blocks.iter().flat_map(|block| &block.instructions) {
+            if extract_selected_exact_instruction(instruction.kind).is_none() {
                 continue;
-            };
-            let carrier =
-                selected
-                    .virtual_register(id)
-                    .and_then(|register| match register.origin {
-                        VirtualRegisterOrigin::EntryParameter { source_value, .. }
-                        | VirtualRegisterOrigin::BlockParameter { source_value, .. }
-                        | VirtualRegisterOrigin::InstructionResult { source_value, .. }
-                            if source_value == value =>
-                        {
-                            Some((register.scalar_type, register.definition_site?))
-                        }
-                        _ => None,
-                    });
-            uses.push((value, carrier));
+            }
+            for id in instruction.vreg_uses() {
+                let Some(&Some(value)) = sources.get(id.0 as usize) else {
+                    continue;
+                };
+                let carrier =
+                    selected
+                        .virtual_register(id)
+                        .and_then(|register| match register.origin {
+                            VirtualRegisterOrigin::EntryParameter { source_value, .. }
+                            | VirtualRegisterOrigin::BlockParameter { source_value, .. }
+                            | VirtualRegisterOrigin::InstructionResult { source_value, .. }
+                                if source_value == value =>
+                            {
+                                Some((register.scalar_type, register.definition_site?))
+                            }
+                            _ => None,
+                        });
+                uses.push((value, carrier));
+            }
+        }
+    }
+    if is_inlined {
+        for caller in &plan.functions {
+            for instruction in caller.blocks.iter().flat_map(|block| &block.instructions) {
+                if instruction.provenance.inlined_machine() != Some(machine)
+                    || extract_selected_exact_instruction(instruction.kind).is_none()
+                {
+                    continue;
+                }
+                for id in instruction.vreg_uses() {
+                    let Some(register) = caller.virtual_register(id) else {
+                        continue;
+                    };
+                    if let VirtualRegisterOrigin::InstructionResult {
+                        instruction: def_id,
+                        source_value,
+                    } = register.origin
+                        && caller
+                            .blocks
+                            .iter()
+                            .flat_map(|block| &block.instructions)
+                            .find(|inst| inst.id == def_id)
+                            .is_some_and(|def_inst| {
+                                def_inst.provenance.inlined_machine() == Some(machine)
+                            })
+                    {
+                        uses.push((
+                            source_value,
+                            register
+                                .definition_site
+                                .map(|site| (register.scalar_type, site)),
+                        ));
+                    }
+                }
+            }
         }
     }
     if uses.is_empty() {
@@ -109,13 +152,9 @@ pub(super) fn collect(
         )
         .collect();
     super::sort_by_key_if_needed(&mut definitions, |row| row.0);
-    // An inlined use can refer to a different caller register. The local
-    // register table cannot establish that register's source.
-    let local = plan
-        .contracts
-        .inlined_callees()
-        .binary_search_by_key(&machine, |row| row.callee)
-        .is_err();
+    // Every use collected above (both local and inlined `InstructionResult`
+    // reads owned by `machine`) carries the register's verified `(scalar_type,
+    // definition_site)`.
     verified_aliases(
         machine,
         function.instructions(),
@@ -123,7 +162,7 @@ pub(super) fn collect(
         evidence,
         &definitions,
         &uses,
-        local,
+        true,
     )
 }
 
@@ -158,22 +197,13 @@ fn verified_aliases<'a>(
     };
 
     let mut aliases = Vec::new();
+    let mut widen_edges: Vec<(ValueId, ValueId, ClosedScalarType)> = Vec::new();
     for row in instructions {
         if let Some((result, operand, source)) = widening(row) {
             if definition(operand).is_none_or(|(ty, _)| ty != source) {
                 continue;
             }
-            // A policy removal can pass a captured value through a single
-            // successor parameter. Follow at most that one parallel binding.
-            let incoming = single_edge
-                .binary_search_by_key(&operand, |row| row.1)
-                .ok()
-                .map(|position| single_edge[position].2);
-            for origin in [Some(operand), incoming].into_iter().flatten() {
-                if present(origin, source) {
-                    aliases.push((machine, result, origin));
-                }
-            }
+            widen_edges.push((result, operand, source));
             continue;
         }
         // Only the checked exact conversion at this site proves that
@@ -213,6 +243,39 @@ fn verified_aliases<'a>(
             {
                 aliases.push((machine, result.value, operand));
             }
+        }
+    }
+    super::sort_by_key_if_needed(&mut widen_edges, |edge| edge.0);
+    // Selection can bind a chain of value-preserving widenings (e.g.
+    // `i16 -> i32 -> i64` or `u8 -> u16 -> u32 -> u64`) directly to the
+    // normalized source register; follow verified widening hops transitively.
+    for &(result, initial_operand, initial_source) in &widen_edges {
+        let mut current_operand = initial_operand;
+        let mut current_source = initial_source;
+        for _ in 0..8 {
+            // A policy removal can pass a captured value through a single
+            // successor parameter. Follow at most that one parallel binding.
+            let incoming = single_edge
+                .binary_search_by_key(&current_operand, |row| row.1)
+                .ok()
+                .map(|position| single_edge[position].2);
+            for origin in [Some(current_operand), incoming].into_iter().flatten() {
+                if present(origin, current_source) {
+                    aliases.push((machine, result, origin));
+                }
+            }
+            let next_edge = widen_edges
+                .binary_search_by_key(&current_operand, |edge| edge.0)
+                .ok()
+                .map(|position| widen_edges[position]);
+            let Some((_, parent_operand, parent_source)) = next_edge else {
+                break;
+            };
+            if parent_operand == current_operand || parent_operand == result {
+                break;
+            }
+            current_operand = parent_operand;
+            current_source = parent_source;
         }
     }
     aliases

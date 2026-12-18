@@ -1088,6 +1088,36 @@ pub(super) fn optimize_pure_region(
         || vec![None; eg.class_count()],
         |placement| std::mem::take(&mut placement.inputs),
     );
+    // Preserve the original virtual register, instruction ID, and provenance for
+    // any region-internal operand of a checked-arithmetic instruction so
+    // `FactTransportAccounting` can verify both operands against Stage 04.
+    let mut checked_operand_for_class: Vec<Option<(VirtualRegisterId, usize)>> =
+        vec![None; eg.class_count()];
+    if !checked_arithmetic.is_empty() {
+        for &(_, orig_pos, ..) in &checked_arithmetic {
+            for operand_reg in region[orig_pos].vreg_uses() {
+                let raw_class = scratch.vreg_to_class[operand_reg.0 as usize];
+                if raw_class == NO_REGION_POS {
+                    continue;
+                }
+                let operand_class = eg.find_const(EClassId(raw_class));
+                if primary_root_for_class[operand_class.0 as usize].is_some()
+                    || checked_operand_for_class[operand_class.0 as usize].is_some()
+                {
+                    continue;
+                }
+                if let Some(def_pos) = region[..orig_pos].iter().rposition(|inst| {
+                    inst.operands
+                        .last()
+                        .is_some_and(|op| op.access.writes() && op.virtual_register == operand_reg)
+                }) {
+                    checked_operand_for_class[operand_class.0 as usize] =
+                        Some((operand_reg, def_pos));
+                }
+            }
+        }
+    }
+
     let mut emitted: Vec<SelectedInstruction> = Vec::with_capacity(total_new_insts);
     let mut attached_merged_prov = false;
 
@@ -1146,30 +1176,34 @@ pub(super) fn optimize_pure_region(
             continue;
         }
 
-        let (dst_vreg, inst_id, mut prov) =
-            if let Some((root_vreg, orig_pos)) = primary_root_for_class[root.0 as usize] {
-                let orig = &region[orig_pos];
-                (root_vreg, orig.id, orig.provenance.clone())
-            } else {
-                let id = alloc_inst_id(&mut proposed_instruction);
-                let v = match node.reg_class() {
-                    RegFileClass::Gpr => alloc_scratch_vreg(
-                        &mut proposed_register,
-                        gpr64_class,
-                        false,
-                        id,
-                        &mut proposed_registers,
-                    ),
-                    RegFileClass::Vec128 => alloc_scratch_vreg(
-                        &mut proposed_register,
-                        emit_rows.vec128_class?,
-                        true,
-                        id,
-                        &mut proposed_registers,
-                    ),
-                };
-                (v, id, SelectedInstructionProvenance::default())
+        let (dst_vreg, inst_id, mut prov) = if let Some((root_vreg, orig_pos)) =
+            primary_root_for_class[root.0 as usize]
+        {
+            let orig = &region[orig_pos];
+            (root_vreg, orig.id, orig.provenance.clone())
+        } else if let Some((operand_vreg, orig_pos)) = checked_operand_for_class[root.0 as usize] {
+            let orig = &region[orig_pos];
+            (operand_vreg, orig.id, orig.provenance.clone())
+        } else {
+            let id = alloc_inst_id(&mut proposed_instruction);
+            let v = match node.reg_class() {
+                RegFileClass::Gpr => alloc_scratch_vreg(
+                    &mut proposed_register,
+                    gpr64_class,
+                    false,
+                    id,
+                    &mut proposed_registers,
+                ),
+                RegFileClass::Vec128 => alloc_scratch_vreg(
+                    &mut proposed_register,
+                    emit_rows.vec128_class?,
+                    true,
+                    id,
+                    &mut proposed_registers,
+                ),
             };
+            (v, id, SelectedInstructionProvenance::default())
+        };
 
         if !attached_merged_prov {
             merge_provenance_into(&mut prov, &merged_region_prov);
