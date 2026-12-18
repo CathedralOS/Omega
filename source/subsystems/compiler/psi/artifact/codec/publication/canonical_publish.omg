@@ -2204,6 +2204,127 @@ machine reserved_end(
     }
 }
 
+// attach_provider_contracts interns one schema per declaration/application
+// and one static provider per (schema, target). Both schema keys name the
+// trait. A provider identity is the suffix of its qualified declaration.
+machine matches_text(
+    pool: @[u8],
+    span: |entry_wire|::ByteSpan,
+    value: @[u8]
+) -> bool {
+    let start: u64 = span.start;
+    let size: u64 = span.len;
+    transition {
+        start > pool.length || size > pool.length - start -> false,
+        _ -> bytes_equal(@pool[start..start + size], value, 0)
+    }
+}
+
+machine provider_schema(
+    pool: @[u8],
+    schemas: @[|interfaces|::ServiceSchema],
+    name: @[u8],
+    index: u64
+) -> u64
+    requires index <= schemas.length
+    terminates by schemas.length - index
+{
+    transition {
+        index == schemas.length -> index,
+        matches_text(pool, schemas[index].declaration, name) && matches_text(pool, schemas[index].application, name) -> index,
+        _ -> provider_schema(pool, schemas, name, index + 1)
+    }
+}
+
+machine provider_slot(
+    pool: @[u8],
+    rows: @[|selections|::Selection],
+    schema: u64,
+    target: @[u8],
+    index: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> index,
+        rows[index].schema_index == schema && matches_text(pool, rows[index].target, target) -> index,
+        _ -> provider_slot(pool, rows, schema, target, index + 1)
+    }
+}
+
+public machine append_fused_provider(
+    input: @mutable CanonicalPublishInput,
+    target: @[u8],
+    name: @[u8],
+    surface: @[u8],
+    provider: @[u8],
+    owner: |pub_entry|::DeclarationCustody
+) -> bool {
+    let n: u64 = input.interfaces.schema_count;
+    let count: u64 = input.interfaces.provider_count;
+    let used: u64 = input.name_len;
+    transition {
+        n > input.interfaces.schemas.length || count > input.interfaces.providers.length || used > input.name_pool.length -> false,
+        name.length == 0 || provider.length == 0 || surface.length == 0 || !|selections|::valid_target(target) || |selections|::custody_tag(owner) == 0 -> false,
+        _ -> {
+            let schema: u64 = provider_schema(@input.name_pool[..used], @input.interfaces.schemas[..n], name, 0);
+            let slot: u64 = provider_slot(@input.name_pool[..used], @input.interfaces.providers[..count], schema, target, 0);
+            let after_schema: u64 = match schema == n {
+                true -> reserved_end(reserved_end(used, name.length), surface.length),
+                false -> used
+            };
+            let prefix: @[u8] = "side_table::provider::";
+            let id: u64 = reserved_end(reserved_end(after_schema, target.length), prefix.length);
+            transition {
+                schema > n || schema >= input.interfaces.schemas.length -> false,
+                schema < n && !matches_text(@input.name_pool[..used], input.interfaces.schemas[schema].surface, surface) -> false,
+                slot < count && slot < input.interfaces.providers.length -> {
+                    let prior: |selections|::Selection = input.interfaces.providers[slot];
+                    schema < n && prior.composition_mode == |entry_wire|::TAG_COMPOSITION_FUSED && prior.application.len == 0 && matches_text(
+                        @input.name_pool[..used],
+                        prior.identity,
+                        provider
+                    ) && prior.custody.kind == owner.kind && bytes_equal(@prior.custody.package_digest[..], @owner.package_digest[..], 0)
+                },
+                count >= input.interfaces.providers.length || id >= CANONICAL_MAX_NAMES || provider.length > CANONICAL_MAX_NAMES - id -> false,
+                _ -> {
+                    match schema == n {
+                        true -> {
+                            let start: u64 = push_name_bytes(input, name);
+                            let key: |entry_wire|::ByteSpan = |entry_wire|::ByteSpan { start: start, len: name.length };
+                            let body: u64 = push_name_bytes(input, surface);
+                            input.interfaces.schemas[schema] = |interfaces|::ServiceSchema {
+                                declaration: key,
+                                application: key,
+                                surface: |entry_wire|::ByteSpan { start: body, len: surface.length },
+                                custody: owner,
+                                ..
+                            };
+                            input.interfaces.schema_count = n + 1;
+                        },
+                        false -> {}
+                    };
+                    let platform: u64 = push_name_bytes(input, target);
+                    let declaration: u64 = push_name_bytes(input, prefix);
+                    let identity: u64 = push_name_bytes(input, provider);
+                    input.interfaces.providers[count] = |selections|::Selection {
+                        schema_index: schema,
+                        target: |entry_wire|::ByteSpan { start: platform, len: target.length },
+                        composition_mode: |entry_wire|::TAG_COMPOSITION_FUSED,
+                        declaration: |entry_wire|::ByteSpan { start: declaration, len: input.name_len -| declaration },
+                        identity: |entry_wire|::ByteSpan { start: identity, len: provider.length },
+                        custody: owner,
+                        ..
+                    };
+                    input.interfaces.provider_count = count + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
 // Installed selection owns both the service surface and its source digest.
 // Reserve the entire row before copying. The existing entry path checks
 // the machine, digest and target uniqueness before committing the target.
