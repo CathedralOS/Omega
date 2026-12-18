@@ -374,3 +374,41 @@ public machine vp_fuse_movemask_bitwise_block_unbounded_into(
         out_items
     )
 }
+
+public machine vp_compute_in_call_cycle_scc_csr(
+    num_blocks: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    has_call: @[bool],
+    in_call_cycle_out: @mutable [bool],
+    disc: @mutable [u64],
+    low: @mutable [u64],
+    on_stack: @mutable [bool],
+    dfs_node: @mutable [u64],
+    dfs_edge_cursor: @mutable [u64],
+    tarjan_stack: @mutable [u64]
+) -> bool
+    requires num_blocks < succ_offsets.length
+        && num_blocks <= has_call.length
+        && num_blocks <= in_call_cycle_out.length
+        && num_blocks <= disc.length
+        && num_blocks <= low.length
+        && num_blocks <= on_stack.length
+        && num_blocks <= dfs_node.length
+        && num_blocks <= dfs_edge_cursor.length
+        && num_blocks <= tarjan_stack.length
+{
+    |vp|::compute_in_call_cycle_scc_csr(
+        num_blocks,
+        succ_offsets,
+        succ_targets,
+        has_call,
+        in_call_cycle_out,
+        disc,
+        low,
+        on_stack,
+        dfs_node,
+        dfs_edge_cursor,
+        tarjan_stack
+    )
+}

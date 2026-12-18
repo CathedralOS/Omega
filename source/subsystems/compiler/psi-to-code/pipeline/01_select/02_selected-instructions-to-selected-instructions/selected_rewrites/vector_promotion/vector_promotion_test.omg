@@ -1053,3 +1053,151 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
         }
     }
 }
+
+public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
+    satisfies VectorPromotionTests::run
+    crashes? Trap
+{
+    // 72-block CSR CFG (> 64-block bitmask cap):
+    // Spine 0 -> 1 -> ... -> 65 (block 65 has a call, NOT in a cycle -> false)
+    // Call-free 2-cycle: 66 -> 67, 67 -> 66 (neither has a call -> false)
+    // 3-block call cycle: 68 -> 69 -> 70 -> 68, with has_call[69] = true -> 68, 69, 70 all true
+    // Self-loop call block: 71 -> 71 with has_call[71] = true -> true
+    mutable succ_offsets: [u64; 73];
+    mutable succ_targets: [u64; 72];
+    mutable has_call: [bool; 72];
+    mutable in_cycle: [bool; 72];
+    mutable disc: [u64; 72];
+    mutable low: [u64; 72];
+    mutable on_stack: [bool; 72];
+    mutable dfs_node: [u64; 72];
+    mutable dfs_cursor: [u64; 72];
+    mutable tarjan_stack: [u64; 72];
+
+    init_spine(@mutable succ_offsets[..], @mutable succ_targets[..], @mutable has_call[..], 0u64);
+
+    // Block 65: acyclic call block -> 66
+    succ_offsets[65u64] = 65u64;
+    succ_targets[65u64] = 66u64;
+    has_call[65u64] = true;
+
+    // Blocks 66, 67: call-free 2-cycle (66 -> 67, 67 -> 66)
+    succ_offsets[66u64] = 66u64;
+    succ_targets[66u64] = 67u64;
+    has_call[66u64] = false;
+
+    succ_offsets[67u64] = 67u64;
+    succ_targets[67u64] = 66u64;
+    has_call[67u64] = false;
+
+    // Blocks 68, 69, 70: 3-block call cycle (68 -> 69 -> 70 -> 68), call in 69
+    succ_offsets[68u64] = 68u64;
+    succ_targets[68u64] = 69u64;
+    has_call[68u64] = false;
+
+    succ_offsets[69u64] = 69u64;
+    succ_targets[69u64] = 70u64;
+    has_call[69u64] = true;
+
+    succ_offsets[70u64] = 70u64;
+    succ_targets[70u64] = 68u64;
+    has_call[70u64] = false;
+
+    // Block 71: self-loop call block (71 -> 71)
+    succ_offsets[71u64] = 71u64;
+    succ_targets[71u64] = 71u64;
+    succ_offsets[72u64] = 72u64;
+    has_call[71u64] = true;
+
+    // Positive: 72-block CSR Tarjan finds exact call cycles past block 64.
+    let ok1: bool = |vpe|::vp_compute_in_call_cycle_scc_csr(
+        72u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @has_call[..],
+        @mutable in_cycle[..],
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable dfs_node[..],
+        @mutable dfs_cursor[..],
+        @mutable tarjan_stack[..]
+    );
+    require_true(ok1);
+    require_true(!in_cycle[0u64] && !in_cycle[64u64] && !in_cycle[65u64]);
+    require_true(!in_cycle[66u64] && !in_cycle[67u64]);
+    require_true(in_cycle[68u64] && in_cycle[69u64] && in_cycle[70u64]);
+    require_true(in_cycle[71u64]);
+
+    // Negative twin 1: self-loop without call is NOT in a call cycle.
+    has_call[71u64] = false;
+    let ok2: bool = |vpe|::vp_compute_in_call_cycle_scc_csr(
+        72u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @has_call[..],
+        @mutable in_cycle[..],
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable dfs_node[..],
+        @mutable dfs_cursor[..],
+        @mutable tarjan_stack[..]
+    );
+    require_true(ok2 && !in_cycle[71u64] && in_cycle[68u64] && in_cycle[69u64] && in_cycle[70u64]);
+
+    // Negative twin 2: out-of-bounds CSR target (72 >= 72) fails closed, marking every block in_cycle = true.
+    succ_targets[71u64] = 72u64;
+    let bad_tgt: bool = |vpe|::vp_compute_in_call_cycle_scc_csr(
+        72u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @has_call[..],
+        @mutable in_cycle[..],
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable dfs_node[..],
+        @mutable dfs_cursor[..],
+        @mutable tarjan_stack[..]
+    );
+    require_true(!bad_tgt && in_cycle[0u64] && in_cycle[65u64] && in_cycle[66u64] && in_cycle[71u64]);
+    succ_targets[71u64] = 71u64;
+
+    // Negative twin 3: non-monotonic CSR offsets fail closed.
+    succ_offsets[71u64] = 73u64;
+    let bad_off: bool = |vpe|::vp_compute_in_call_cycle_scc_csr(
+        72u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @has_call[..],
+        @mutable in_cycle[..],
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable dfs_node[..],
+        @mutable dfs_cursor[..],
+        @mutable tarjan_stack[..]
+    );
+    require_true(!bad_off && in_cycle[0u64] && in_cycle[71u64]);
+
+    machine init_spine(
+        succ_offsets: @mutable [u64],
+        succ_targets: @mutable [u64],
+        has_call: @mutable [bool],
+        i: u64
+    )
+        requires succ_offsets.length == 73u64 && succ_targets.length == 72u64 && has_call.length == 72u64 && i <= 65u64
+        terminates by 65u64 - i
+    {
+        transition i < 65u64 {
+            false -> {},
+            true -> {
+                succ_offsets[i] = i;
+                succ_targets[i] = i + 1u64;
+                has_call[i] = false;
+                init_spine(succ_offsets, succ_targets, has_call, i + 1u64)
+            }
+        }
+    }
+}

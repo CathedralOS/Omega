@@ -1137,3 +1137,571 @@ public machine compute_in_call_cycle_scc(
         @mutable tarjan_stack[..]
     )
 }
+
+// =========================================================================
+// Unbounded O(V + E) CSR Tarjan SCC call-cycle analysis (no 64-block cap)
+// =========================================================================
+
+data PopSccCsrResult [copy] {
+    tarjan_depth: u64;
+    scc_size: u64;
+    scc_has_call: bool;
+}
+
+data TarjanCsrResult [copy] {
+    completed: bool;
+    next_disc: u64;
+}
+
+/// Unbounded O(V + E) CSR counterpart to `compute_in_call_cycle_scc_with_scratch`:
+/// single-pass iterative Tarjan SCC over arbitrarily many blocks (> 64), writing
+/// `in_call_cycle_out[b] = true` iff block `b` lies on a directed cycle passing
+/// through a call block. Fails closed (returns `false` and marks every block
+/// `in_call_cycle_out[b] = true`) on a malformed CSR CFG or budget exhaustion.
+public machine compute_in_call_cycle_scc_csr(
+    num_blocks: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    has_call: @[bool],
+    in_call_cycle_out: @mutable [bool],
+    disc: @mutable [u64],
+    low: @mutable [u64],
+    on_stack: @mutable [bool],
+    dfs_node: @mutable [u64],
+    dfs_edge_cursor: @mutable [u64],
+    tarjan_stack: @mutable [u64]
+) -> bool
+    requires num_blocks < succ_offsets.length
+        && num_blocks <= has_call.length
+        && num_blocks <= in_call_cycle_out.length
+        && num_blocks <= disc.length
+        && num_blocks <= low.length
+        && num_blocks <= on_stack.length
+        && num_blocks <= dfs_node.length
+        && num_blocks <= dfs_edge_cursor.length
+        && num_blocks <= tarjan_stack.length
+{
+    match num_blocks <= 1073741823u64 && succ_targets.length <= 1073741823u64 && csr_valid_blocks(num_blocks, succ_offsets, succ_targets, 0u64) {
+        false -> {
+            fill_bool_loop(in_call_cycle_out, num_blocks, true, 0u64);
+            false
+        },
+        true -> {
+            init_csr_scratch(num_blocks, in_call_cycle_out, disc, low, on_stack, 0u64);
+            let step_budget: u64 = num_blocks + succ_targets.length + 1u64;
+            let ok: bool = outer_csr_loop(
+                num_blocks,
+                succ_offsets,
+                succ_targets,
+                has_call,
+                in_call_cycle_out,
+                disc,
+                low,
+                on_stack,
+                dfs_node,
+                dfs_edge_cursor,
+                tarjan_stack,
+                0u64,
+                1u64,
+                step_budget
+            );
+            match ok {
+                true -> true,
+                false -> {
+                    fill_bool_loop(in_call_cycle_out, num_blocks, true, 0u64);
+                    false
+                }
+            }
+        }
+    }
+
+    machine fill_bool_loop(
+        buf: @mutable [bool],
+        count: u64,
+        val: bool,
+        idx: u64
+    )
+        requires count <= buf.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                buf[idx] = val;
+                fill_bool_loop(buf, count, val, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_csr_scratch(
+        num_blocks: u64,
+        in_call_cycle_out: @mutable [bool],
+        disc: @mutable [u64],
+        low: @mutable [u64],
+        on_stack: @mutable [bool],
+        idx: u64
+    )
+        requires num_blocks <= in_call_cycle_out.length
+            && num_blocks <= disc.length
+            && num_blocks <= low.length
+            && num_blocks <= on_stack.length
+            && idx <= num_blocks
+        terminates by num_blocks - idx
+    {
+        transition idx < num_blocks {
+            false -> {},
+            true -> {
+                in_call_cycle_out[idx] = false;
+                disc[idx] = 0u64;
+                low[idx] = 0u64;
+                on_stack[idx] = false;
+                init_csr_scratch(num_blocks, in_call_cycle_out, disc, low, on_stack, idx + 1u64)
+            }
+        }
+    }
+
+    machine csr_valid_edges(
+        succ_targets: @[u64],
+        edge_idx: u64,
+        edge_end: u64,
+        num_blocks: u64
+    ) -> bool
+        requires edge_idx <= edge_end && edge_end <= succ_targets.length
+        terminates by edge_end - edge_idx
+    {
+        transition edge_idx < edge_end {
+            false -> true,
+            true ->
+                match succ_targets[edge_idx] < num_blocks {
+                    false -> false,
+                    true -> csr_valid_edges(succ_targets, edge_idx + 1u64, edge_end, num_blocks)
+                }
+        }
+    }
+
+    machine csr_valid_blocks(
+        num_blocks: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        idx: u64
+    ) -> bool
+        requires num_blocks < succ_offsets.length && idx <= num_blocks
+        terminates by num_blocks - idx
+    {
+        transition idx < num_blocks {
+            false -> true,
+            true -> {
+                let s: u64 = succ_offsets[idx];
+                let e: u64 = succ_offsets[idx + 1u64];
+                match s <= e && e <= succ_targets.length {
+                    false -> false,
+                    true ->
+                        match csr_valid_edges(succ_targets, s, e, num_blocks) {
+                            false -> false,
+                            true -> csr_valid_blocks(num_blocks, succ_offsets, succ_targets, idx + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine node_has_self_loop_edges(
+        node: u64,
+        succ_targets: @[u64],
+        edge_idx: u64,
+        edge_end: u64
+    ) -> bool
+        requires edge_idx <= edge_end && edge_end <= succ_targets.length
+        terminates by edge_end - edge_idx
+    {
+        transition edge_idx < edge_end {
+            false -> false,
+            true ->
+                match succ_targets[edge_idx] == node {
+                    true -> true,
+                    false -> node_has_self_loop_edges(node, succ_targets, edge_idx + 1u64, edge_end)
+                }
+        }
+    }
+
+    machine node_has_self_loop(
+        node: u64,
+        num_blocks: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64]
+    ) -> bool
+        requires node < num_blocks && num_blocks < succ_offsets.length
+    {
+        let s: u64 = succ_offsets[node];
+        let e: u64 = succ_offsets[node + 1u64];
+        match s <= e && e <= succ_targets.length {
+            false -> false,
+            true -> node_has_self_loop_edges(node, succ_targets, s, e)
+        }
+    }
+
+    machine pop_scc_csr(
+        root_node: u64,
+        num_blocks: u64,
+        has_call: @[bool],
+        tarjan_stack: @[u64],
+        on_stack: @mutable [bool],
+        tarjan_depth: u64,
+        scc_size: u64,
+        scc_has_call: bool
+    ) -> PopSccCsrResult
+        requires num_blocks <= has_call.length
+            && num_blocks <= on_stack.length
+            && tarjan_depth <= tarjan_stack.length
+            && scc_size <= tarjan_stack.length - tarjan_depth
+        ensures result.tarjan_depth <= tarjan_depth
+        terminates by tarjan_depth
+    {
+        transition tarjan_depth == 0u64 {
+            true -> PopSccCsrResult {
+                    tarjan_depth: 0u64,
+                    scc_size: scc_size,
+                    scc_has_call: scc_has_call
+                },
+            false -> {
+                let top_idx: u64 = tarjan_depth - 1u64;
+                let member: u64 = tarjan_stack[top_idx];
+                let next_has_call: bool = match member < num_blocks {
+                    true -> {
+                        on_stack[member] = false;
+                        scc_has_call || has_call[member]
+                    },
+                    false -> scc_has_call
+                };
+                let next_size: u64 = scc_size + 1u64;
+                match member == root_node {
+                    true -> PopSccCsrResult {
+                            tarjan_depth: top_idx,
+                            scc_size: next_size,
+                            scc_has_call: next_has_call
+                        },
+                    false -> pop_scc_csr(root_node, num_blocks, has_call, tarjan_stack, on_stack, top_idx, next_size, next_has_call)
+                }
+            }
+        }
+    }
+
+    machine mark_scc_cycle_loop(
+        tarjan_stack: @[u64],
+        idx: u64,
+        end_idx: u64,
+        num_blocks: u64,
+        in_call_cycle_out: @mutable [bool]
+    )
+        requires idx <= end_idx && end_idx <= tarjan_stack.length && num_blocks <= in_call_cycle_out.length
+        terminates by end_idx - idx
+    {
+        transition idx < end_idx {
+            false -> {},
+            true -> {
+                let member: u64 = tarjan_stack[idx];
+                match member < num_blocks {
+                    true -> {
+                        in_call_cycle_out[member] = true;
+                    },
+                    false -> {}
+                };
+                mark_scc_cycle_loop(tarjan_stack, idx + 1u64, end_idx, num_blocks, in_call_cycle_out)
+            }
+        }
+    }
+
+    machine run_tarjan_csr(
+        num_blocks: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        has_call: @[bool],
+        in_call_cycle_out: @mutable [bool],
+        disc: @mutable [u64],
+        low: @mutable [u64],
+        on_stack: @mutable [bool],
+        dfs_node: @mutable [u64],
+        dfs_edge_cursor: @mutable [u64],
+        tarjan_stack: @mutable [u64],
+        dfs_depth: u64,
+        tarjan_depth: u64,
+        next_disc: u64,
+        budget: u64
+    ) -> TarjanCsrResult
+        requires num_blocks <= 1073741823u64
+            && num_blocks < succ_offsets.length
+            && num_blocks <= has_call.length
+            && num_blocks <= in_call_cycle_out.length
+            && num_blocks <= disc.length
+            && num_blocks <= low.length
+            && num_blocks <= on_stack.length
+            && num_blocks <= dfs_node.length
+            && num_blocks <= dfs_edge_cursor.length
+            && num_blocks <= tarjan_stack.length
+            && dfs_depth <= num_blocks
+            && tarjan_depth <= num_blocks
+            && next_disc <= num_blocks + 1u64
+        ensures result.next_disc <= num_blocks + 1u64
+        terminates by budget
+    {
+        transition dfs_depth == 0u64 || budget == 0u64 {
+            true -> TarjanCsrResult { completed: dfs_depth == 0u64, next_disc: next_disc },
+            false -> {
+                let top_idx: u64 = dfs_depth - 1u64;
+                let node: u64 = dfs_node[top_idx];
+                let cursor: u64 = dfs_edge_cursor[top_idx];
+                match node < num_blocks {
+                    false -> TarjanCsrResult { completed: false, next_disc: next_disc },
+                    true -> {
+                        let edge_end: u64 = succ_offsets[node + 1u64];
+                        match cursor < edge_end && cursor < succ_targets.length {
+                            true -> {
+                                dfs_edge_cursor[top_idx] = cursor + 1u64;
+                                let target: u64 = succ_targets[cursor];
+                                match target < num_blocks {
+                                    false -> TarjanCsrResult { completed: false, next_disc: next_disc },
+                                    true ->
+                                        match disc[target] == 0u64 {
+                                            true ->
+                                                match dfs_depth < num_blocks && tarjan_depth < num_blocks && next_disc <= num_blocks {
+                                                    false -> TarjanCsrResult { completed: false, next_disc: next_disc },
+                                                    true -> {
+                                                        disc[target] = next_disc;
+                                                        low[target] = next_disc;
+                                                        tarjan_stack[tarjan_depth] = target;
+                                                        on_stack[target] = true;
+                                                        dfs_node[dfs_depth] = target;
+                                                        dfs_edge_cursor[dfs_depth] = succ_offsets[target];
+                                                        run_tarjan_csr(
+                                                            num_blocks,
+                                                            succ_offsets,
+                                                            succ_targets,
+                                                            has_call,
+                                                            in_call_cycle_out,
+                                                            disc,
+                                                            low,
+                                                            on_stack,
+                                                            dfs_node,
+                                                            dfs_edge_cursor,
+                                                            tarjan_stack,
+                                                            dfs_depth + 1u64,
+                                                            tarjan_depth + 1u64,
+                                                            next_disc + 1u64,
+                                                            budget - 1u64
+                                                        )
+                                                    }
+                                                },
+                                            false -> {
+                                                match on_stack[target] && disc[target] < low[node] {
+                                                    true -> {
+                                                        low[node] = disc[target];
+                                                    },
+                                                    false -> {}
+                                                };
+                                                run_tarjan_csr(
+                                                    num_blocks,
+                                                    succ_offsets,
+                                                    succ_targets,
+                                                    has_call,
+                                                    in_call_cycle_out,
+                                                    disc,
+                                                    low,
+                                                    on_stack,
+                                                    dfs_node,
+                                                    dfs_edge_cursor,
+                                                    tarjan_stack,
+                                                    dfs_depth,
+                                                    tarjan_depth,
+                                                    next_disc,
+                                                    budget - 1u64
+                                                )
+                                            }
+                                        }
+                                }
+                            },
+                            false -> {
+                                match top_idx > 0u64 {
+                                    true -> {
+                                        let parent: u64 = dfs_node[top_idx - 1u64];
+                                        match parent < num_blocks && low[node] < low[parent] {
+                                            true -> {
+                                                low[parent] = low[node];
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                match low[node] == disc[node] {
+                                    true -> {
+                                        let popped: PopSccCsrResult = pop_scc_csr(
+                                            node,
+                                            num_blocks,
+                                            has_call,
+                                            @tarjan_stack[..],
+                                            on_stack,
+                                            tarjan_depth,
+                                            0u64,
+                                            false
+                                        );
+                                        let is_call_cycle: bool = popped.scc_has_call && (popped.scc_size > 1u64 || node_has_self_loop(
+                                            node,
+                                            num_blocks,
+                                            succ_offsets,
+                                            succ_targets
+                                        ));
+                                        match is_call_cycle {
+                                            true -> {
+                                                mark_scc_cycle_loop(@tarjan_stack[..], popped.tarjan_depth, tarjan_depth, num_blocks, in_call_cycle_out);
+                                            },
+                                            false -> {}
+                                        };
+                                        run_tarjan_csr(
+                                            num_blocks,
+                                            succ_offsets,
+                                            succ_targets,
+                                            has_call,
+                                            in_call_cycle_out,
+                                            disc,
+                                            low,
+                                            on_stack,
+                                            dfs_node,
+                                            dfs_edge_cursor,
+                                            tarjan_stack,
+                                            top_idx,
+                                            popped.tarjan_depth,
+                                            next_disc,
+                                            budget - 1u64
+                                        )
+                                    },
+                                    false ->
+                                        run_tarjan_csr(
+                                            num_blocks,
+                                            succ_offsets,
+                                            succ_targets,
+                                            has_call,
+                                            in_call_cycle_out,
+                                            disc,
+                                            low,
+                                            on_stack,
+                                            dfs_node,
+                                            dfs_edge_cursor,
+                                            tarjan_stack,
+                                            top_idx,
+                                            tarjan_depth,
+                                            next_disc,
+                                            budget - 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine outer_csr_loop(
+        num_blocks: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        has_call: @[bool],
+        in_call_cycle_out: @mutable [bool],
+        disc: @mutable [u64],
+        low: @mutable [u64],
+        on_stack: @mutable [bool],
+        dfs_node: @mutable [u64],
+        dfs_edge_cursor: @mutable [u64],
+        tarjan_stack: @mutable [u64],
+        start_node: u64,
+        next_disc: u64,
+        step_budget: u64
+    ) -> bool
+        requires num_blocks <= 1073741823u64
+            && num_blocks < succ_offsets.length
+            && num_blocks <= has_call.length
+            && num_blocks <= in_call_cycle_out.length
+            && num_blocks <= disc.length
+            && num_blocks <= low.length
+            && num_blocks <= on_stack.length
+            && num_blocks <= dfs_node.length
+            && num_blocks <= dfs_edge_cursor.length
+            && num_blocks <= tarjan_stack.length
+            && start_node <= num_blocks
+            && next_disc <= num_blocks + 1u64
+        terminates by num_blocks - start_node
+    {
+        transition start_node < num_blocks {
+            false -> true,
+            true ->
+                match disc[start_node] != 0u64 {
+                    true ->
+                        outer_csr_loop(
+                            num_blocks,
+                            succ_offsets,
+                            succ_targets,
+                            has_call,
+                            in_call_cycle_out,
+                            disc,
+                            low,
+                            on_stack,
+                            dfs_node,
+                            dfs_edge_cursor,
+                            tarjan_stack,
+                            start_node + 1u64,
+                            next_disc,
+                            step_budget
+                        ),
+                    false ->
+                        match next_disc <= num_blocks {
+                            false -> false,
+                            true -> {
+                                disc[start_node] = next_disc;
+                                low[start_node] = next_disc;
+                                tarjan_stack[0u64] = start_node;
+                                on_stack[start_node] = true;
+                                dfs_node[0u64] = start_node;
+                                dfs_edge_cursor[0u64] = succ_offsets[start_node];
+                                let step: TarjanCsrResult = run_tarjan_csr(
+                                    num_blocks,
+                                    succ_offsets,
+                                    succ_targets,
+                                    has_call,
+                                    in_call_cycle_out,
+                                    disc,
+                                    low,
+                                    on_stack,
+                                    dfs_node,
+                                    dfs_edge_cursor,
+                                    tarjan_stack,
+                                    1u64,
+                                    1u64,
+                                    next_disc + 1u64,
+                                    step_budget
+                                );
+                                match step.completed {
+                                    false -> false,
+                                    true ->
+                                        outer_csr_loop(
+                                            num_blocks,
+                                            succ_offsets,
+                                            succ_targets,
+                                            has_call,
+                                            in_call_cycle_out,
+                                            disc,
+                                            low,
+                                            on_stack,
+                                            dfs_node,
+                                            dfs_edge_cursor,
+                                            tarjan_stack,
+                                            start_node + 1u64,
+                                            step.next_disc,
+                                            step_budget
+                                        )
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
