@@ -1102,12 +1102,13 @@ machine direct_borrow(
             let target_node: |values|::ExpressionNode = roots.tables.expressions.nodes[id - 1];
             let shared: bool = expression.access as u32 == |tside|::REF_ACCESS_SHARED;
             let named: bool = target_node in |values|::ExpressionNode::Name;
+            let indexed: bool = target_node in |values|::ExpressionNode::Indexed;
             let writable: bool = expression.access as u32 == |tside|::REF_ACCESS_MUTABLE || expression.access == |semantics|::REF_WRITE_ONLY;
             (typed.expr_types[id - 1] == referent && ((record_reference(typed, ty) && (named || target_node in |values|::ExpressionNode::Member))
-                || (|field_storage|::scalar_referent(typed, referent) && (shared || (named && writable))))) || (|tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE
+                || (|field_storage|::scalar_referent(typed, referent) && (shared || ((named || indexed) && writable))))) || (|tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE
                 && target_node in |values|::ExpressionNode::Range)
                 // An indexed window already has the shared reference type.
-                || (target_node in |values|::ExpressionNode::Indexed && typed.expr_types[id - 1] == ty && shared && |tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE)
+                || (indexed && typed.expr_types[id - 1] == ty && shared && |tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE)
         }
     }
 }
@@ -1738,9 +1739,10 @@ machine supported_capture(
     }
 }
 
-// In rows[..] the selector is a range but the indexed expression
-// produces a reference to the slice. It does not load an element.
-machine whole_array_window(
+// A window borrows storage rather than loading an element. For a
+// byte prefix Stage 07 checks the zero start and the exact end value
+// certified for this window by Stage 06.
+machine shared_window(
     roots: @|parser|::ParsedRootItems,
     typed: @|tside|::TypedSyntaxSideTable,
     expression: |values|::TableIndexedExpression,
@@ -1752,6 +1754,12 @@ machine whole_array_window(
     let element: u32 = |tside|::type_data_a(@typed.pool, collection);
     transition {
         selector == 0 || selector > roots.tables.expressions.count || selector > roots.tables.expressions.nodes.length -> false,
+        collection == result && |views|::shared_bytes(@typed.pool, collection) ->
+            match roots.tables.expressions.nodes[selector - 1] {
+                |values|::ExpressionNode::Range { expression as bounds } ->
+                    bounds.start.arena_index != 0 && bounds.end.arena_index != 0 && !bounds.end_inclusive,
+                _ -> false
+            },
         !(|tside|::array_length(@typed.pool, collection) in |tside|::FixedArrayLength::Literal) || !direct_value(typed, element) -> false,
         |tside|::type_kind(@typed.pool, result) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, result) != |tside|::REF_ACCESS_SHARED ->
             false,
@@ -1821,6 +1829,16 @@ machine argument_read(
     }
 }
 
+// A block tail and a match arm carry the same kinds of results.
+// The checker owns access and lifetime checks for borrowed places.
+machine expression_result(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    ty == |tside|::TYPE_UNIT || direct_value(typed, ty) || float_scalar(typed, ty) || fixed_nested_scalar_array(typed, ty)
+        || |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_REFERENCE
+}
+
 machine supported_expressions(
     roots: @|parser|::ParsedRootItems,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1874,7 +1892,7 @@ machine supported_expressions(
                 },
                 |values|::ExpressionNode::Indexed { expression } -> {
                     let source: u64 = expression.collection.arena_index as u64;
-                    transition source > 0 && source <= typed.expr_types.length && index < typed.expr_types.length {
+                    match source > 0 && source <= typed.expr_types.length && index < typed.expr_types.length {
                         false -> false,
                         true -> {
                             let collection: u32 = typed.expr_types[source - 1];
@@ -1890,7 +1908,7 @@ machine supported_expressions(
                                 |tside|::type_data_a(@typed.pool, collection)
                             );
                             ((direct_value(typed, typed.expr_types[index]) || fixed_scalar_array(typed, typed.expr_types[index])) && (is_fixed || is_slice_ref))
-                                || whole_array_window(roots, typed, expression, collection, typed.expr_types[index]) || argument_read(
+                                || shared_window(roots, typed, expression, collection, typed.expr_types[index]) || argument_read(
                                 roots,
                                 typed,
                                 expression,
@@ -1902,9 +1920,7 @@ machine supported_expressions(
                 |values|::ExpressionNode::Range { .. } -> index < typed.expr_types.length,
                 // Stage 07 checks every incoming place and requires
                 // unrestricted storage for a nominal match result.
-                |values|::ExpressionNode::Match { .. } ->
-                    index < typed.expr_types.length && (typed.expr_types[index] == |tside|::TYPE_UNIT || direct_value(typed, typed.expr_types[index])
-                        || float_scalar(typed, typed.expr_types[index]) || fixed_nested_scalar_array(typed, typed.expr_types[index])),
+                |values|::ExpressionNode::Match { .. } -> index < typed.expr_types.length && expression_result(typed, typed.expr_types[index]),
                 // The parser keeps a binding template as well as its typed
                 // uses. Check the operand they all read, including unused bindings.
                 |values|::ExpressionNode::SavedSubject { value } -> supported_capture(roots, resolved, typed, value),
@@ -1928,18 +1944,14 @@ machine supported_expressions(
                 // match arm. A terminal dispatch or crash has no value to store.
                 |values|::ExpressionNode::Block { value } -> {
                     let tail: u64 = value.tail.arena_index as u64;
-                    transition {
+                    match {
                         tail == 0 ->
                             typed.expr_types[index] == |tside|::TYPE_UNIT || |flow|::ends_in_crash(@roots.tables.statements, value) || |flow|::ends_in_dispatch(
                                 @roots.tables.statements,
                                 value
                             ),
                         tail > roots.tables.expressions.count || tail > typed.expr_types.length -> false,
-                        _ ->
-                            typed.expr_types[tail - 1] == typed.expr_types[index] && (typed.expr_types[index] == |tside|::TYPE_UNIT || direct_value(
-                                typed,
-                                typed.expr_types[index]
-                            ) || float_scalar(typed, typed.expr_types[index]) || fixed_nested_scalar_array(typed, typed.expr_types[index]))
+                        _ -> typed.expr_types[tail - 1] == typed.expr_types[index] && expression_result(typed, typed.expr_types[index])
                     }
                 },
                 |values|::ExpressionNode::Integer { .. } -> true,
