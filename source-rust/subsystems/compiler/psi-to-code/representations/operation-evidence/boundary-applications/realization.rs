@@ -166,7 +166,7 @@ impl TerminalBoundaryApplicationRealizations {
                 "boundary application realizations do not cover the exact Terminal demand set",
             );
         }
-        if rows.len() > 1 {
+        if rows.len() > 1 && !rows.is_sorted_by_key(|row| row.terminal_operation().get()) {
             rows.sort_unstable_by_key(|row| row.terminal_operation().get());
         }
         if !rows
@@ -208,9 +208,15 @@ impl TerminalBoundaryApplicationRealizations {
 
 #[cfg(test)]
 mod tests {
-    use super::{BoundaryApplicationRealization, BoundaryApplicationRealizationCompanion};
+    use super::{
+        BoundaryApplicationRealization, BoundaryApplicationRealizationCompanion,
+        TerminalBoundaryApplicationRealizations,
+    };
     use semantic_vocabulary::OperationId;
-    use terminal_psi::NominalDeclarationIdentity;
+    use terminal_psi::{
+        BoundaryApplication, BoundaryOperatorRequirement, NominalDeclarationIdentity,
+        TerminalBoundaryApplicationDemand, TerminalBoundaryApplicationDemands,
+    };
 
     #[test]
     fn checked_roles_require_strong_plan_and_contract_commitments() {
@@ -242,5 +248,73 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn realizations_align_large_sorted_and_unsorted_demands() {
+        let terminal = terminal_psi::TerminalPsiIdentity {
+            vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+            program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([9; 32]),
+        };
+        let demand_rows: Vec<_> = (1_u64..=48)
+            .map(|op| {
+                TerminalBoundaryApplicationDemand::new(
+                    OperationId::new(op).unwrap(),
+                    BoundaryOperatorRequirement::new(
+                        NominalDeclarationIdentity::new(terminal_psi::TerminalIdentityIndex(
+                            op as u32,
+                        )),
+                        "operator::call()->unit".to_owned(),
+                        None,
+                    )
+                    .unwrap(),
+                    BoundaryApplication::Empty,
+                )
+            })
+            .collect();
+        let demands = TerminalBoundaryApplicationDemands::new(terminal, demand_rows).unwrap();
+        let companions: Vec<_> = (1_u64..=48)
+            .map(|op| {
+                BoundaryApplicationRealizationCompanion::new(
+                    OperationId::new(op).unwrap(),
+                    [op as u8; 32],
+                    BoundaryApplicationRealization::NongenericCheckedBody {
+                        realization_machine: NominalDeclarationIdentity::new(
+                            terminal_psi::TerminalIdentityIndex(op as u32),
+                        ),
+                        realization_state: NominalDeclarationIdentity::new(
+                            terminal_psi::TerminalIdentityIndex(op as u32),
+                        ),
+                        realization_contract_commitment: [1; 32],
+                    },
+                )
+                .unwrap()
+            })
+            .collect();
+
+        let from_sorted =
+            TerminalBoundaryApplicationRealizations::new(&demands, companions.clone()).unwrap();
+        let mut reversed = companions.clone();
+        reversed.reverse();
+        let from_unsorted =
+            TerminalBoundaryApplicationRealizations::new(&demands, reversed).unwrap();
+        assert_eq!(from_sorted.rows(), from_unsorted.rows());
+
+        let mut wrong = companions;
+        wrong[0] = BoundaryApplicationRealizationCompanion::new(
+            OperationId::new(999).unwrap(),
+            [1; 32],
+            BoundaryApplicationRealization::NongenericCheckedBody {
+                realization_machine: NominalDeclarationIdentity::new(
+                    terminal_psi::TerminalIdentityIndex(1),
+                ),
+                realization_state: NominalDeclarationIdentity::new(
+                    terminal_psi::TerminalIdentityIndex(1),
+                ),
+                realization_contract_commitment: [1; 32],
+            },
+        )
+        .unwrap();
+        assert!(TerminalBoundaryApplicationRealizations::new(&demands, wrong).is_err());
     }
 }

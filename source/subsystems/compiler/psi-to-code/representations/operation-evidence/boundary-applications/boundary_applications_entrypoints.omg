@@ -22,3 +22,52 @@ public machine boundary_applications_digest32_is_nonzero(
 ) -> bool {
     |real|::digest32_is_nonzero(d)
 }
+
+public machine boundary_applications_opaque_apps_canonicalize_slices(
+    pool: @[u8],
+    pool_len: u64,
+    input: @[|oa|::BoundaryOpaqueRepresentationApplication],
+    out_rows: @mutable [|oa|::BoundaryOpaqueRepresentationApplication],
+    scratch_roots: @mutable [u16]
+) -> |oa|::OpaqueCanonicalizeResult {
+    |oa|::opaque_apps_canonicalize_slices(pool, pool_len, input, out_rows, scratch_roots)
+}
+
+public machine boundary_applications_realizations_new_slices(
+    demand_ops: @[u64],
+    input: @[|real|::BoundaryApplicationRealizationCompanion],
+    out_rows: @mutable [|real|::BoundaryApplicationRealizationCompanion]
+) -> u8 {
+    |real|::realizations_new_slices(demand_ops, input, out_rows)
+}
+
+public machine boundary_applications_coverage_build_references_slices(
+    terminal: |real|::TerminalPsiIdentity,
+    demand_rows: @[|cov|::TerminalBoundaryApplicationDemand],
+    demand_ops: @[u64],
+    args: @[|cov|::BoundaryApplicationArgument],
+    pool: @[u8],
+    pool_len: u64,
+    reals_terminal: @|real|::TerminalPsiIdentity,
+    real_rows: @[|real|::BoundaryApplicationRealizationCompanion],
+    out_refs: @mutable [|cov|::OperatorApplicationCoverageRef],
+    enc: @mutable |dde|::DomainDigestEncoder
+) -> u8 {
+    |cov|::coverage_build_references_slices(terminal, demand_rows, demand_ops, args, pool, pool_len, reals_terminal, real_rows, out_refs, enc)
+}
+
+public machine boundary_applications_coverage_validate_for_terminal_slices(
+    demand_terminal: @|real|::TerminalPsiIdentity,
+    demand_rows: @[|cov|::TerminalBoundaryApplicationDemand],
+    demand_ops: @[u64],
+    args: @[|cov|::BoundaryApplicationArgument],
+    pool: @[u8],
+    pool_len: u64,
+    reals_terminal: @|real|::TerminalPsiIdentity,
+    real_rows: @[|real|::BoundaryApplicationRealizationCompanion],
+    refs: @[|cov|::OperatorApplicationCoverageRef],
+    enc: @mutable |dde|::DomainDigestEncoder,
+    terminal: |real|::TerminalPsiIdentity
+) -> u8 {
+    |cov|::coverage_validate_for_terminal_slices(demand_terminal, demand_rows, demand_ops, args, pool, pool_len, reals_terminal, real_rows, refs, enc, terminal)
+}
