@@ -3204,6 +3204,207 @@ impl<'a> SideTableContext<'a> {
             .unwrap_or(decl.type_parameters)
     }
 
+    pub(crate) fn qualified_scalar_carrier_record(
+        &mut self,
+        machine_id: MachineId,
+        base_id: StructuralTypeId,
+        scalar: ScalarType,
+        qualification: Qualification,
+    ) -> Checked<StructuralTypeId> {
+        if qualification.is_none() {
+            return Ok(base_id);
+        }
+        let Some(base) = self.records.get(base_id).cloned() else {
+            return Ok(base_id);
+        };
+        let qualified_identity = format!(
+            "{}[{}]",
+            base.identity,
+            self.scalar_identity(scalar, qualification)
+        );
+        if let Some((existing_id, _)) = self
+            .records
+            .iter()
+            .find(|(_, row)| row.identity == qualified_identity)
+        {
+            return Ok(existing_id);
+        }
+        let plain = ValueType::plain(scalar);
+        let qualified = ValueType::Scalar(scalar, qualification);
+        let root_place = crate::body::self_place().expect("self place nonzero");
+        let domain_clauses: Vec<semantic_vocabulary::Proposition> = qualification
+            .domains
+            .members()
+            .filter_map(|domain| {
+                self.scalar_applications
+                    .iter()
+                    .find(|app| app.instance == domain)
+            })
+            .flat_map(|app| app.clauses.iter().cloned())
+            .collect();
+        let field_predicates = |case_id: Option<StructuralCaseId>,
+                                field_id: StructuralFieldId|
+         -> Vec<semantic_vocabulary::Proposition> {
+            let path = match case_id {
+                None => vec![semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                    field_id,
+                )],
+                Some(case) => vec![
+                    semantic_vocabulary::CanonicalStructuralPathSegment::Case(case),
+                    semantic_vocabulary::CanonicalStructuralPathSegment::Field(field_id),
+                ],
+            };
+            let field_term = match scalar {
+                ScalarType::Integer(scalar_type) => semantic_vocabulary::ScalarTerm::IntegerField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root: root_place,
+                    path,
+                    scalar_type,
+                },
+                ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root: root_place,
+                    path,
+                },
+                _ => return Vec::new(),
+            };
+            struct FieldSubject {
+                subject: semantic_vocabulary::ValueId,
+                term: semantic_vocabulary::ScalarTerm,
+            }
+            impl terminal_semantics::substitution::clauses::ClauseBindings for FieldSubject {
+                type Error = &'static str;
+                fn value(
+                    &mut self,
+                    id: semantic_vocabulary::ValueId,
+                    scalar_type: ScalarType,
+                ) -> Result<semantic_vocabulary::ScalarTerm, Self::Error> {
+                    if id != self.subject || scalar_type != self.term.scalar_type() {
+                        return Err("unexpected scalar subject in domain clause");
+                    }
+                    Ok(self.term.clone())
+                }
+                fn field(
+                    &mut self,
+                    _: semantic_vocabulary::ContentPlaceVersion,
+                    _: semantic_vocabulary::PlaceId,
+                    _: &[semantic_vocabulary::CanonicalStructuralPathSegment],
+                    _: ScalarType,
+                ) -> Result<semantic_vocabulary::ScalarTerm, Self::Error> {
+                    Err("unexpected field in scalar domain clause")
+                }
+            }
+            let subject = semantic_vocabulary::ValueId::new(1).expect("subject value id");
+            let mut result = Vec::with_capacity(domain_clauses.len());
+            for clause in &domain_clauses {
+                if let Ok(substituted) =
+                    terminal_semantics::substitution::clauses::substitute_clause(
+                        clause,
+                        &mut FieldSubject {
+                            subject,
+                            term: field_term.clone(),
+                        },
+                    )
+                    && substituted != semantic_vocabulary::Proposition::Truth
+                {
+                    result.push(substituted);
+                }
+            }
+            result
+        };
+        let mut extra_requires = Vec::new();
+        let shape = match base.shape {
+            StorageShape::Sum(cases) => {
+                let mut new_cases: Vec<crate::body::CaseType> = cases
+                    .into_iter()
+                    .map(|mut case| {
+                        case.id = self.allocate_case_id();
+                        for field in &mut case.fields {
+                            field.id = self.allocate_field_id();
+                            if field.value_type == plain {
+                                field.value_type = qualified;
+                            }
+                        }
+                        case
+                    })
+                    .collect();
+                if !domain_clauses.is_empty() {
+                    let in_case =
+                        |case_id| semantic_vocabulary::Proposition::StructuralCaseMembership {
+                            subject: semantic_vocabulary::StructuralCaseSubject::new(
+                                root_place,
+                                Vec::new(),
+                            ),
+                            case: case_id,
+                        };
+                    for (current_ordinal, case) in new_cases.iter().enumerate() {
+                        let mut owed = Vec::new();
+                        for field in &case.fields {
+                            if field.value_type == qualified {
+                                owed.extend(field_predicates(Some(case.id), field.id));
+                            }
+                        }
+                        if owed.is_empty() {
+                            continue;
+                        }
+                        owed.push(in_case(case.id));
+                        let mut disjuncts = Vec::with_capacity(new_cases.len());
+                        disjuncts.push(crate::canonical::conjunction(owed, machine_id)?);
+                        for (other_ordinal, other_case) in new_cases.iter().enumerate() {
+                            if other_ordinal != current_ordinal {
+                                disjuncts.push(in_case(other_case.id));
+                            }
+                        }
+                        extra_requires.push(if disjuncts.len() == 1 {
+                            disjuncts.remove(0)
+                        } else {
+                            crate::canonical::disjunction(disjuncts, machine_id)?
+                        });
+                    }
+                }
+                new_cases.shrink_to_fit();
+                StorageShape::Sum(new_cases)
+            }
+            StorageShape::Record(fields) => {
+                let new_fields: Vec<crate::body::RecordField> = fields
+                    .into_iter()
+                    .map(|mut field| {
+                        field.id = self.allocate_field_id();
+                        if field.value_type == plain {
+                            field.value_type = qualified;
+                            if !domain_clauses.is_empty() {
+                                extra_requires.extend(field_predicates(None, field.id));
+                            }
+                        }
+                        field
+                    })
+                    .collect();
+                StorageShape::Record(new_fields)
+            }
+            other => other,
+        };
+        let mut requires = base.requires;
+        requires.extend(extra_requires);
+        let id = self.records.push(RecordType {
+            identity: qualified_identity,
+            shape,
+            requires,
+            ..base
+        });
+        let meta = self
+            .record_metadata
+            .get(base_id)
+            .cloned()
+            .unwrap_or_else(|| LoweredRecordMetadata {
+                owner: None,
+                field_names: Vec::new(),
+                case_names: Vec::new(),
+                case_field_names: Vec::new(),
+            });
+        self.record_metadata.push(meta);
+        Ok(id)
+    }
+
     fn atomic_record(
         &mut self,
         machine_id: MachineId,
@@ -3488,6 +3689,37 @@ impl<'a> SideTableContext<'a> {
                 scalar,
                 qualification,
             )?)));
+        }
+        // Recover constrained scalar generic arguments on generic data records
+        // (e.g. `AtomicCompareExchangeOutcome<u32 in AtMost<100>>`) before
+        // falling through to the carrier-only `TypeId` cache.
+        if type_reference.is_valid()
+            && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
+                *self.syntax.type_references.type_reference(type_reference)
+            && let Some(row) = self.typed.type_pool.row(type_id)
+            && row.kind == TypeKind::GenericInstance
+            && !self
+                .builtin_atomic_generic_symbols
+                .contains(&row.data_first)
+            && let &[resident] = self
+                .syntax
+                .type_references
+                .type_reference_handles(arguments)
+            && matches!(
+                self.syntax.type_references.type_reference(resident),
+                syntax_trees::types::TypeReferenceNode::Constrained { .. }
+            )
+            && let Some(inner) = self.type_reference_type(resident)
+            && let Some(ValueType::Scalar(scalar, _)) =
+                self.lower_type(machine_id, inner, spec_type_args)?
+            && let Some(ValueType::Record(base_id, qual, mult)) =
+                self.lower_type(machine_id, type_id, spec_type_args)?
+        {
+            let qualification =
+                self.resident_qualification(machine_id, scalar, resident, spec_type_args)?;
+            let qualified_id =
+                self.qualified_scalar_carrier_record(machine_id, base_id, scalar, qualification)?;
+            return Ok(Some(ValueType::Record(qualified_id, qual, mult)));
         }
         if type_reference.is_valid()
             && !spec_type_args.is_empty()

@@ -1929,10 +1929,17 @@ fn expand_domain_constraints_on_scope(
             .type_references
             .type_reference_handles(constraint.arguments);
         for (param, &arg_ref) in type_params.iter().zip(domain_args.iter()) {
+            let expected_scalar = match param.kind {
+                syntax_trees::item::TypeParameterKind::Const { type_reference } => context
+                    .type_reference_type(type_reference)
+                    .and_then(|ty| context.integer_type(ty))
+                    .map(ScalarType::Integer),
+                _ => None,
+            };
             if let syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) =
                 context.syntax.type_references.type_reference(arg_ref)
                 && let Ok((term, scalar_ty)) =
-                    lower_scalar_term(context, base_scope, *expr_handle, None)
+                    lower_scalar_term(context, base_scope, *expr_handle, expected_scalar)
             {
                 domain_scope.const_bindings.push((
                     param.name.as_str(context.syntax).to_owned(),
@@ -6736,7 +6743,7 @@ fn resolve_inline_callable_body(
     Some((params, body_expr))
 }
 
-fn carrier_name_for_type_reference(
+pub(super) fn carrier_name_for_type_reference(
     context: &SideTableContext<'_>,
     mut type_reference: syntax_trees::types::TypeReferenceHandle,
 ) -> Option<String> {
