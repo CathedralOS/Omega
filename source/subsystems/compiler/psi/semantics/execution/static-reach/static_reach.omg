@@ -6,6 +6,8 @@
 
 public const MAX_MACHINES: u64 = 32u64;
 public const MAX_STACK: u64 = 64u64;
+public const MAX_UNBOUNDED_MACHINES: u64 = 1000000u64;
+const RANK_PER_MACHINE: u64 = 453u64;
 
 public const DECL_NONE: u32 = 0u32;
 public const DECL_FALSE: u32 = 1u32;
@@ -30,6 +32,20 @@ public data ReachArg [copy] {
     selected: u64;
     nested_start: u64;
     nested_len: u64;
+}
+
+public data ReachSubFrame [copy] {
+    concrete: u64;
+    params: u64;
+    astart: u64;
+    alen: u64;
+}
+
+public data OpSubFrame [copy] {
+    concrete: bool;
+    params: u64;
+    astart: u64;
+    alen: u64;
 }
 
 public data MachineStaticDesc [copy] {
@@ -98,21 +114,29 @@ machine popcount64(
     }
 }
 
-machine unseen64(
-    mask: u64
-) -> u64
-    ensures result <= 64u64
-{
-    64u64 - popcount64(mask)
-}
-
 public const REACH_CEILING_MASK: u64 = 18446744073709551615u64;
 
 data ExpandOut [copy] {
     next_sp: u64;
     out_params: u64;
-    used_args: u64;
     overflow: bool;
+}
+
+machine clear_bools(
+    flags: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    requires count <= flags.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            flags[idx] = false;
+            clear_bools(flags, count, idx + 1u64)
+        },
+        _ -> {}
+    }
 }
 
 machine op_rank(
@@ -128,6 +152,7 @@ machine op_rank(
 
 machine lattice_rank_loop(
     count: u64,
+    max_rank: u64,
     out_reach: @[ReachTerm],
     out_suspend: @[OpTerm],
     out_block: @[OpTerm],
@@ -137,7 +162,8 @@ machine lattice_rank_loop(
     idx: u64,
     acc: u64
 ) -> u64
-    requires count <= MAX_MACHINES
+    requires count <= MAX_UNBOUNDED_MACHINES
+        && max_rank == count * RANK_PER_MACHINE
         && count <= out_reach.length
         && count <= out_suspend.length
         && count <= out_block.length
@@ -145,8 +171,8 @@ machine lattice_rank_loop(
         && count <= out_abort.length
         && count <= out_diverge.length
         && idx <= count
-        && acc <= 14496u64
-    ensures result <= 14496u64
+        && acc <= max_rank
+    ensures result <= max_rank
     terminates by count - idx
 {
     transition idx < count {
@@ -154,11 +180,11 @@ machine lattice_rank_loop(
         true -> {
             let r: ReachTerm = out_reach[idx];
             let row_rank: u64 = popcount64(r.concrete) + popcount64(r.params) + op_rank(out_suspend[idx]) + op_rank(out_block[idx]) + op_rank(out_trap[idx]) + op_rank(out_abort[idx]) + op_rank(out_diverge[idx]);
-            let next_acc: u64 = match acc + row_rank <= 14496u64 {
+            let next_acc: u64 = match acc + row_rank <= max_rank {
                 true -> acc + row_rank,
-                false -> 14496u64
+                false -> max_rank
             };
-            lattice_rank_loop(count, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, idx + 1u64, next_acc)
+            lattice_rank_loop(count, max_rank, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, idx + 1u64, next_acc)
         }
     }
 }
@@ -172,16 +198,17 @@ machine lattice_remaining(
     out_abort: @[OpTerm],
     out_diverge: @[OpTerm]
 ) -> u64
-    requires count <= MAX_MACHINES
+    requires count <= MAX_UNBOUNDED_MACHINES
         && count <= out_reach.length
         && count <= out_suspend.length
         && count <= out_block.length
         && count <= out_trap.length
         && count <= out_abort.length
         && count <= out_diverge.length
-    ensures result <= 14496u64
+    ensures result <= count * RANK_PER_MACHINE
 {
-    14496u64 - lattice_rank_loop(count, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, 0u64, 0u64)
+    let max_rank: u64 = count * RANK_PER_MACHINE;
+    max_rank - lattice_rank_loop(count, max_rank, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, 0u64, 0u64)
 }
 
 machine find_arg(
@@ -219,283 +246,31 @@ machine find_arg(
     }
 }
 
-/// 1:1 port of `static_reach::substitute`.
-public machine substitute_reach(
+/// 1:1 port of `static_reach::substitute` over caller-owned unbounded stack and visited slices.
+/// Fails closed to `REACH_CEILING_MASK` if `stack` is empty, `used_args` is shorter than `args`,
+/// any arg index/span is out of bounds, or the caller stack overflows.
+public machine substitute_reach_into(
     published: @[ReachTerm],
     root_term: ReachTerm,
     args: @[ReachArg],
     args_start: u64,
-    args_len: u64
+    args_len: u64,
+    stack: @mutable [ReachSubFrame],
+    used_args: @mutable [bool]
 ) -> ReachTerm {
-    mutable st_concrete: [u64; 64] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable st_params: [u64; 64] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable st_astart: [u64; 64] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable st_alen: [u64; 64] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    st_concrete[0] = root_term.concrete;
-    st_params[0] = root_term.params;
-    st_astart[0] = args_start;
-    st_alen[0] = args_len;
-    loop_pop(published, args, @mutable st_concrete[..], @mutable st_params[..], @mutable st_astart[..], @mutable st_alen[..], 1u64, 0u64, 0u64, 0u64, 64u64)
+    match stack.length == 0u64 || used_args.length < args.length || args.length == REACH_CEILING_MASK {
+        true -> ReachTerm { concrete: REACH_CEILING_MASK, params: REACH_CEILING_MASK },
+        false -> {
+            clear_bools(used_args, args.length, 0u64);
+            stack[0u64] = ReachSubFrame {
+                concrete: root_term.concrete,
+                params: root_term.params,
+                astart: args_start,
+                alen: args_len
+            };
+            loop_pop(published, args, stack, used_args, 1u64, 0u64, 0u64, args.length + 1u64)
+        }
+    }
 
     machine expand_params(
         published: @[ReachTerm],
@@ -503,102 +278,42 @@ public machine substitute_reach(
         astart: u64,
         alen: u64,
         pmask: u64,
-        st_concrete: @mutable [u64],
-        st_params: @mutable [u64],
-        st_astart: @mutable [u64],
-        st_alen: @mutable [u64],
+        stack: @mutable [ReachSubFrame],
+        used_args: @mutable [bool],
         sp: u64,
         req: u64,
-        out_params: u64,
-        used_args: u64
+        out_params: u64
     ) -> ExpandOut
-        requires st_concrete.length == MAX_STACK
-            && st_params.length == MAX_STACK
-            && st_astart.length == MAX_STACK
-            && st_alen.length == MAX_STACK
-            && sp <= MAX_STACK
-            && req <= MAX_MACHINES
-        ensures result.next_sp <= MAX_STACK
-        terminates by MAX_MACHINES - req
+        requires used_args.length >= args.length && sp <= stack.length && req <= 64u64
+        ensures result.next_sp <= stack.length
+        terminates by 64u64 - req
     {
-        transition req < MAX_MACHINES {
-            false -> ExpandOut {
-                    next_sp: sp,
-                    out_params: out_params,
-                    used_args: used_args,
-                    overflow: false
-                },
+        transition req < 64u64 {
+            false -> ExpandOut { next_sp: sp, out_params: out_params, overflow: false },
             true ->
                 match (pmask & bit_u64(req)) == 0u64 {
-                    true ->
-                        expand_params(published, args, astart, alen, pmask, st_concrete, st_params, st_astart, st_alen, sp, req + 1u64, out_params, used_args),
+                    true -> expand_params(published, args, astart, alen, pmask, stack, used_args, sp, req + 1u64, out_params),
                     _ -> {
                         let aidx: u64 = find_arg(args, astart, alen, req);
                         match aidx < args.length {
-                            false ->
-                                expand_params(
-                                    published,
-                                    args,
-                                    astart,
-                                    alen,
-                                    pmask,
-                                    st_concrete,
-                                    st_params,
-                                    st_astart,
-                                    st_alen,
-                                    sp,
-                                    req + 1u64,
-                                    out_params | bit_u64(req),
-                                    used_args
-                                ),
+                            false -> expand_params(published, args, astart, alen, pmask, stack, used_args, sp, req + 1u64, out_params | bit_u64(req)),
                             _ ->
-                                match aidx < 64u64 && (used_args & bit_u64(aidx)) != 0u64 {
-                                    true ->
-                                        expand_params(
-                                            published,
-                                            args,
-                                            astart,
-                                            alen,
-                                            pmask,
-                                            st_concrete,
-                                            st_params,
-                                            st_astart,
-                                            st_alen,
-                                            sp,
-                                            req + 1u64,
-                                            out_params,
-                                            used_args
-                                        ),
+                                match used_args[aidx] {
+                                    true -> expand_params(published, args, astart, alen, pmask, stack, used_args, sp, req + 1u64, out_params),
                                     false -> {
                                         let arg: ReachArg = args[aidx];
-                                        match arg.selected < published.length && sp < MAX_STACK && aidx < 64u64 {
-                                            false -> ExpandOut {
-                                                    next_sp: sp,
-                                                    out_params: REACH_CEILING_MASK,
-                                                    used_args: used_args,
-                                                    overflow: true
-                                                },
+                                        match arg.selected < published.length && sp < stack.length {
+                                            false -> ExpandOut { next_sp: sp, out_params: REACH_CEILING_MASK, overflow: true },
                                             true -> {
                                                 let sel: ReachTerm = published[arg.selected];
-                                                st_concrete[sp] = sel.concrete;
-                                                st_params[sp] = sel.params;
-                                                st_astart[sp] = arg.nested_start;
-                                                st_alen[sp] = arg.nested_len;
-                                                expand_params(
-                                                    published,
-                                                    args,
-                                                    astart,
-                                                    alen,
-                                                    pmask,
-                                                    st_concrete,
-                                                    st_params,
-                                                    st_astart,
-                                                    st_alen,
-                                                    sp + 1u64,
-                                                    req + 1u64,
-                                                    out_params,
-                                                    used_args | bit_u64(aidx)
-                                                )
+                                                used_args[aidx] = true;
+                                                stack[sp] = ReachSubFrame {
+                                                    concrete: sel.concrete,
+                                                    params: sel.params,
+                                                    astart: arg.nested_start,
+                                                    alen: arg.nested_len
+                                                };
+                                                expand_params(published, args, astart, alen, pmask, stack, used_args, sp + 1u64, req + 1u64, out_params)
                                             }
                                         }
                                     }
@@ -612,76 +327,189 @@ public machine substitute_reach(
     machine loop_pop(
         published: @[ReachTerm],
         args: @[ReachArg],
-        st_concrete: @mutable [u64],
-        st_params: @mutable [u64],
-        st_astart: @mutable [u64],
-        st_alen: @mutable [u64],
+        stack: @mutable [ReachSubFrame],
+        used_args: @mutable [bool],
         sp: u64,
         acc_concrete: u64,
         acc_params: u64,
-        used_args: u64,
-        rem_args: u64
+        steps_left: u64
     ) -> ReachTerm
-        requires st_concrete.length == MAX_STACK
-            && st_params.length == MAX_STACK
-            && st_astart.length == MAX_STACK
-            && st_alen.length == MAX_STACK
-            && sp <= MAX_STACK
-            && rem_args <= 64u64
-        terminates by 65u64 * rem_args + sp
+        requires used_args.length >= args.length && sp <= stack.length
+        terminates by steps_left
     {
         transition sp > 0u64 {
             false -> ReachTerm { concrete: acc_concrete, params: acc_params },
-            true -> {
-                let top: u64 = sp - 1u64;
-                let c: u64 = acc_concrete | st_concrete[top];
-                let pmask: u64 = st_params[top];
-                let astart: u64 = st_astart[top];
-                let alen: u64 = st_alen[top];
-                match astart <= args.length && alen <= args.length - astart {
-                    false -> ReachTerm { concrete: REACH_CEILING_MASK, params: REACH_CEILING_MASK },
-                    true -> {
-                        let res: ExpandOut = expand_params(
-                            published,
-                            args,
-                            astart,
-                            alen,
-                            pmask,
-                            st_concrete,
-                            st_params,
-                            st_astart,
-                            st_alen,
-                            top,
-                            0u64,
-                            acc_params,
-                            used_args
-                        );
-                        match res.overflow {
-                            true -> ReachTerm { concrete: REACH_CEILING_MASK, params: REACH_CEILING_MASK },
-                            false -> {
-                                let next_rem: u64 = unseen64(res.used_args);
-                                match 65u64 * next_rem + res.next_sp < 65u64 * rem_args + sp {
-                                    true ->
-                                        loop_pop(
-                                            published,
-                                            args,
-                                            st_concrete,
-                                            st_params,
-                                            st_astart,
-                                            st_alen,
-                                            res.next_sp,
-                                            c,
-                                            res.out_params,
-                                            res.used_args,
-                                            next_rem
-                                        ),
-                                    false -> ReachTerm { concrete: REACH_CEILING_MASK, params: REACH_CEILING_MASK }
+            true ->
+                match steps_left == 0u64 {
+                    true -> ReachTerm { concrete: REACH_CEILING_MASK, params: REACH_CEILING_MASK },
+                    false -> {
+                        let top: u64 = sp - 1u64;
+                        let frame: ReachSubFrame = stack[top];
+                        let c: u64 = acc_concrete | frame.concrete;
+                        match frame.astart <= args.length && frame.alen <= args.length - frame.astart {
+                            false -> ReachTerm { concrete: REACH_CEILING_MASK, params: REACH_CEILING_MASK },
+                            true -> {
+                                let res: ExpandOut = expand_params(
+                                    published,
+                                    args,
+                                    frame.astart,
+                                    frame.alen,
+                                    frame.params,
+                                    stack,
+                                    used_args,
+                                    top,
+                                    0u64,
+                                    acc_params
+                                );
+                                match res.overflow {
+                                    true -> ReachTerm { concrete: REACH_CEILING_MASK, params: REACH_CEILING_MASK },
+                                    false -> loop_pop(published, args, stack, used_args, res.next_sp, c, res.out_params, steps_left - 1u64)
                                 }
                             }
                         }
                     }
                 }
-            }
+        }
+    }
+}
+
+/// 1:1 port of `static_reach::substitute`.
+public machine substitute_reach(
+    published: @[ReachTerm],
+    root_term: ReachTerm,
+    args: @[ReachArg],
+    args_start: u64,
+    args_len: u64
+) -> ReachTerm {
+    mutable stack: [ReachSubFrame; 64] = zero_value::<[ReachSubFrame; 64]>();
+    mutable used_args: [bool; 64] = zero_value::<[bool; 64]>();
+    substitute_reach_into(published, root_term, args, args_start, args_len, @mutable stack[..], @mutable used_args[..])
+}
+
+/// 1:1 port of `static_reach::substitute_operational` over caller-owned unbounded stack and visited slices.
+/// Fails closed to `OpTerm { concrete: true, params: 0 }` on undersized scratch, out-of-bounds spans, or overflow.
+public machine substitute_operational_into(
+    published: @[OpTerm],
+    root_term: OpTerm,
+    args: @[ReachArg],
+    args_start: u64,
+    args_len: u64,
+    stack: @mutable [OpSubFrame],
+    used_args: @mutable [bool]
+) -> OpTerm {
+    match stack.length == 0u64 || used_args.length < args.length || args.length == REACH_CEILING_MASK {
+        true -> OpTerm { concrete: true, params: 0u64 },
+        false -> {
+            clear_bools(used_args, args.length, 0u64);
+            stack[0u64] = OpSubFrame {
+                concrete: root_term.concrete,
+                params: root_term.params,
+                astart: args_start,
+                alen: args_len
+            };
+            loop_pop(published, args, stack, used_args, 1u64, 0u64, args.length + 1u64)
+        }
+    }
+
+    machine expand_params(
+        published: @[OpTerm],
+        args: @[ReachArg],
+        astart: u64,
+        alen: u64,
+        pmask: u64,
+        stack: @mutable [OpSubFrame],
+        used_args: @mutable [bool],
+        sp: u64,
+        req: u64,
+        out_params: u64
+    ) -> ExpandOut
+        requires used_args.length >= args.length && sp <= stack.length && req <= 64u64
+        ensures result.next_sp <= stack.length
+        terminates by 64u64 - req
+    {
+        transition req < 64u64 {
+            false -> ExpandOut { next_sp: sp, out_params: out_params, overflow: false },
+            true ->
+                match (pmask & bit_u64(req)) == 0u64 {
+                    true -> expand_params(published, args, astart, alen, pmask, stack, used_args, sp, req + 1u64, out_params),
+                    _ -> {
+                        let aidx: u64 = find_arg(args, astart, alen, req);
+                        match aidx < args.length {
+                            false -> expand_params(published, args, astart, alen, pmask, stack, used_args, sp, req + 1u64, out_params | bit_u64(req)),
+                            _ ->
+                                match used_args[aidx] {
+                                    true -> expand_params(published, args, astart, alen, pmask, stack, used_args, sp, req + 1u64, out_params),
+                                    false -> {
+                                        let arg: ReachArg = args[aidx];
+                                        match arg.selected < published.length && sp < stack.length {
+                                            false -> ExpandOut { next_sp: sp, out_params: 0u64, overflow: true },
+                                            true -> {
+                                                let sel: OpTerm = published[arg.selected];
+                                                used_args[aidx] = true;
+                                                stack[sp] = OpSubFrame {
+                                                    concrete: sel.concrete,
+                                                    params: sel.params,
+                                                    astart: arg.nested_start,
+                                                    alen: arg.nested_len
+                                                };
+                                                expand_params(published, args, astart, alen, pmask, stack, used_args, sp + 1u64, req + 1u64, out_params)
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine loop_pop(
+        published: @[OpTerm],
+        args: @[ReachArg],
+        stack: @mutable [OpSubFrame],
+        used_args: @mutable [bool],
+        sp: u64,
+        acc_params: u64,
+        steps_left: u64
+    ) -> OpTerm
+        requires used_args.length >= args.length && sp <= stack.length
+        terminates by steps_left
+    {
+        transition sp > 0u64 {
+            false -> OpTerm { concrete: false, params: acc_params },
+            true ->
+                match steps_left == 0u64 {
+                    true -> OpTerm { concrete: true, params: 0u64 },
+                    false -> {
+                        let top: u64 = sp - 1u64;
+                        let frame: OpSubFrame = stack[top];
+                        match frame.concrete {
+                            true -> OpTerm { concrete: true, params: 0u64 },
+                            _ ->
+                                match frame.astart <= args.length && frame.alen <= args.length - frame.astart {
+                                    false -> OpTerm { concrete: true, params: 0u64 },
+                                    true -> {
+                                        let res: ExpandOut = expand_params(
+                                            published,
+                                            args,
+                                            frame.astart,
+                                            frame.alen,
+                                            frame.params,
+                                            stack,
+                                            used_args,
+                                            top,
+                                            0u64,
+                                            acc_params
+                                        );
+                                        match res.overflow {
+                                            true -> OpTerm { concrete: true, params: 0u64 },
+                                            false -> loop_pop(published, args, stack, used_args, res.next_sp, res.out_params, steps_left - 1u64)
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
         }
     }
 }
@@ -694,465 +522,9 @@ public machine substitute_operational(
     args_start: u64,
     args_len: u64
 ) -> OpTerm {
-    mutable st_concrete: [bool; 64] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-    ];
-    mutable st_params: [u64; 64] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable st_astart: [u64; 64] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable st_alen: [u64; 64] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    st_concrete[0] = root_term.concrete;
-    st_params[0] = root_term.params;
-    st_astart[0] = args_start;
-    st_alen[0] = args_len;
-    loop_pop(published, args, @mutable st_concrete[..], @mutable st_params[..], @mutable st_astart[..], @mutable st_alen[..], 1u64, 0u64, 0u64, 64u64)
-
-    machine expand_params(
-        published: @[OpTerm],
-        args: @[ReachArg],
-        astart: u64,
-        alen: u64,
-        pmask: u64,
-        st_concrete: @mutable [bool],
-        st_params: @mutable [u64],
-        st_astart: @mutable [u64],
-        st_alen: @mutable [u64],
-        sp: u64,
-        req: u64,
-        out_params: u64,
-        used_args: u64
-    ) -> ExpandOut
-        requires st_concrete.length == MAX_STACK
-            && st_params.length == MAX_STACK
-            && st_astart.length == MAX_STACK
-            && st_alen.length == MAX_STACK
-            && sp <= MAX_STACK
-            && req <= MAX_MACHINES
-        ensures result.next_sp <= MAX_STACK
-        terminates by MAX_MACHINES - req
-    {
-        transition req < MAX_MACHINES {
-            false -> ExpandOut {
-                    next_sp: sp,
-                    out_params: out_params,
-                    used_args: used_args,
-                    overflow: false
-                },
-            true ->
-                match (pmask & bit_u64(req)) == 0u64 {
-                    true ->
-                        expand_params(published, args, astart, alen, pmask, st_concrete, st_params, st_astart, st_alen, sp, req + 1u64, out_params, used_args),
-                    _ -> {
-                        let aidx: u64 = find_arg(args, astart, alen, req);
-                        match aidx < args.length {
-                            false ->
-                                expand_params(
-                                    published,
-                                    args,
-                                    astart,
-                                    alen,
-                                    pmask,
-                                    st_concrete,
-                                    st_params,
-                                    st_astart,
-                                    st_alen,
-                                    sp,
-                                    req + 1u64,
-                                    out_params | bit_u64(req),
-                                    used_args
-                                ),
-                            _ ->
-                                match aidx < 64u64 && (used_args & bit_u64(aidx)) != 0u64 {
-                                    true ->
-                                        expand_params(
-                                            published,
-                                            args,
-                                            astart,
-                                            alen,
-                                            pmask,
-                                            st_concrete,
-                                            st_params,
-                                            st_astart,
-                                            st_alen,
-                                            sp,
-                                            req + 1u64,
-                                            out_params,
-                                            used_args
-                                        ),
-                                    false -> {
-                                        let arg: ReachArg = args[aidx];
-                                        match arg.selected < published.length && sp < MAX_STACK && aidx < 64u64 {
-                                            false -> ExpandOut {
-                                                    next_sp: sp,
-                                                    out_params: 0u64,
-                                                    used_args: used_args,
-                                                    overflow: true
-                                                },
-                                            true -> {
-                                                let sel: OpTerm = published[arg.selected];
-                                                st_concrete[sp] = sel.concrete;
-                                                st_params[sp] = sel.params;
-                                                st_astart[sp] = arg.nested_start;
-                                                st_alen[sp] = arg.nested_len;
-                                                expand_params(
-                                                    published,
-                                                    args,
-                                                    astart,
-                                                    alen,
-                                                    pmask,
-                                                    st_concrete,
-                                                    st_params,
-                                                    st_astart,
-                                                    st_alen,
-                                                    sp + 1u64,
-                                                    req + 1u64,
-                                                    out_params,
-                                                    used_args | bit_u64(aidx)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                        }
-                    }
-                }
-        }
-    }
-
-    machine loop_pop(
-        published: @[OpTerm],
-        args: @[ReachArg],
-        st_concrete: @mutable [bool],
-        st_params: @mutable [u64],
-        st_astart: @mutable [u64],
-        st_alen: @mutable [u64],
-        sp: u64,
-        acc_params: u64,
-        used_args: u64,
-        rem_args: u64
-    ) -> OpTerm
-        requires st_concrete.length == MAX_STACK
-            && st_params.length == MAX_STACK
-            && st_astart.length == MAX_STACK
-            && st_alen.length == MAX_STACK
-            && sp <= MAX_STACK
-            && rem_args <= 64u64
-        terminates by 65u64 * rem_args + sp
-    {
-        transition sp > 0u64 {
-            false -> OpTerm { concrete: false, params: acc_params },
-            true -> {
-                let top: u64 = sp - 1u64;
-                match st_concrete[top] {
-                    true -> OpTerm { concrete: true, params: 0u64 },
-                    _ -> {
-                        let pmask: u64 = st_params[top];
-                        let astart: u64 = st_astart[top];
-                        let alen: u64 = st_alen[top];
-                        match astart <= args.length && alen <= args.length - astart {
-                            false -> OpTerm { concrete: true, params: 0u64 },
-                            true -> {
-                                let res: ExpandOut = expand_params(
-                                    published,
-                                    args,
-                                    astart,
-                                    alen,
-                                    pmask,
-                                    st_concrete,
-                                    st_params,
-                                    st_astart,
-                                    st_alen,
-                                    top,
-                                    0u64,
-                                    acc_params,
-                                    used_args
-                                );
-                                match res.overflow {
-                                    true -> OpTerm { concrete: true, params: 0u64 },
-                                    false -> {
-                                        let next_rem: u64 = unseen64(res.used_args);
-                                        match 65u64 * next_rem + res.next_sp < 65u64 * rem_args + sp {
-                                            true ->
-                                                loop_pop(
-                                                    published,
-                                                    args,
-                                                    st_concrete,
-                                                    st_params,
-                                                    st_astart,
-                                                    st_alen,
-                                                    res.next_sp,
-                                                    res.out_params,
-                                                    res.used_args,
-                                                    next_rem
-                                                ),
-                                            false -> OpTerm { concrete: true, params: 0u64 }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    mutable stack: [OpSubFrame; 64] = zero_value::<[OpSubFrame; 64]>();
+    mutable used_args: [bool; 64] = zero_value::<[bool; 64]>();
+    substitute_operational_into(published, root_term, args, args_start, args_len, @mutable stack[..], @mutable used_args[..])
 }
 
 machine join_op(
@@ -1185,8 +557,10 @@ machine apply_declared_axis(
     }
 }
 
-/// 1:1 port of the two-phase propagation engine in `static_reach::derive`.
-public machine derive_static_reach(
+/// 1:1 port of the two-phase propagation engine in `static_reach::derive` over
+/// caller-owned unbounded machine, output, and scratch slices (no 32-machine or 64-stack cap).
+/// Returns `false` (fail-closed) if any output/scratch slice is undersized or `machines.length > MAX_UNBOUNDED_MACHINES`.
+public machine derive_static_reach_into(
     machines: @[MachineStaticDesc],
     contribs: @[ContribDesc],
     args: @[ReachArg],
@@ -1195,21 +569,55 @@ public machine derive_static_reach(
     out_block: @mutable [OpTerm],
     out_trap: @mutable [OpTerm],
     out_abort: @mutable [OpTerm],
-    out_diverge: @mutable [OpTerm]
-)
-    requires machines.length <= MAX_MACHINES
-        && out_reach.length >= machines.length
-        && out_suspend.length >= machines.length
-        && out_block.length >= machines.length
-        && out_trap.length >= machines.length
-        && out_abort.length >= machines.length
-        && out_diverge.length >= machines.length
-{
-    init_rows(machines, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, 0u64);
-    // Phase 1: body-derived fixed point (`conservative = false`).
-    propagate_rounds(machines, contribs, args, false, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, 14497u64);
-    // Phase 2: conservative authored ceilings (`conservative = true` on axes 0..4).
-    propagate_rounds(machines, contribs, args, true, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, 14497u64);
+    out_diverge: @mutable [OpTerm],
+    reach_stack: @mutable [ReachSubFrame],
+    op_stack: @mutable [OpSubFrame],
+    used_args: @mutable [bool]
+) -> bool {
+    match machines.length > MAX_UNBOUNDED_MACHINES || out_reach.length < machines.length || out_suspend.length < machines.length || out_block.length < machines.length
+            || out_trap.length < machines.length || out_abort.length < machines.length || out_diverge.length < machines.length || reach_stack.length == 0u64
+            || op_stack.length == 0u64 || used_args.length < args.length {
+        true -> false,
+        false -> {
+            init_rows(machines, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, 0u64);
+            let max_rounds: u64 = machines.length * RANK_PER_MACHINE + 1u64;
+            // Phase 1: body-derived fixed point (`conservative = false`).
+            propagate_rounds(
+                machines,
+                contribs,
+                args,
+                false,
+                out_reach,
+                out_suspend,
+                out_block,
+                out_trap,
+                out_abort,
+                out_diverge,
+                reach_stack,
+                op_stack,
+                used_args,
+                max_rounds
+            );
+            // Phase 2: conservative authored ceilings (`conservative = true` on axes 0..4).
+            propagate_rounds(
+                machines,
+                contribs,
+                args,
+                true,
+                out_reach,
+                out_suspend,
+                out_block,
+                out_trap,
+                out_abort,
+                out_diverge,
+                reach_stack,
+                op_stack,
+                used_args,
+                max_rounds
+            );
+            true
+        }
+    }
 
     machine init_rows(
         machines: @[MachineStaticDesc],
@@ -1249,6 +657,8 @@ public machine derive_static_reach(
         contribs: @[ContribDesc],
         args: @[ReachArg],
         published: @[ReachTerm],
+        reach_stack: @mutable [ReachSubFrame],
+        used_args: @mutable [bool],
         start: u64,
         len: u64,
         offset: u64,
@@ -1272,7 +682,15 @@ public machine derive_static_reach(
                                         match c.callee < published.length {
                                             false -> ReachTerm { concrete: REACH_CEILING_MASK, params: REACH_CEILING_MASK },
                                             true -> {
-                                                let sub: ReachTerm = substitute_reach(published, published[c.callee], args, c.args_start, c.args_len);
+                                                let sub: ReachTerm = substitute_reach_into(
+                                                    published,
+                                                    published[c.callee],
+                                                    args,
+                                                    c.args_start,
+                                                    c.args_len,
+                                                    reach_stack,
+                                                    used_args
+                                                );
                                                 ReachTerm {
                                                     concrete: acc.concrete | sub.concrete,
                                                     params: acc.params | sub.params
@@ -1282,7 +700,7 @@ public machine derive_static_reach(
                                     _ -> acc
                                 }
                         };
-                        fold_reach(contribs, args, published, start, len, offset + 1u64, next_acc)
+                        fold_reach(contribs, args, published, reach_stack, used_args, start, len, offset + 1u64, next_acc)
                     }
                 }
         }
@@ -1292,6 +710,8 @@ public machine derive_static_reach(
         contribs: @[ContribDesc],
         args: @[ReachArg],
         published: @[OpTerm],
+        op_stack: @mutable [OpSubFrame],
+        used_args: @mutable [bool],
         axis_bit: u32,
         start: u64,
         len: u64,
@@ -1320,7 +740,15 @@ public machine derive_static_reach(
                                         match c.callee < published.length {
                                             false -> OpTerm { concrete: true, params: 0u64 },
                                             true -> {
-                                                let sub: OpTerm = substitute_operational(published, published[c.callee], args, c.args_start, c.args_len);
+                                                let sub: OpTerm = substitute_operational_into(
+                                                    published,
+                                                    published[c.callee],
+                                                    args,
+                                                    c.args_start,
+                                                    c.args_len,
+                                                    op_stack,
+                                                    used_args
+                                                );
                                                 join_op(acc, sub)
                                             }
                                         },
@@ -1335,7 +763,7 @@ public machine derive_static_reach(
                                         }
                                 }
                         };
-                        fold_op_axis(contribs, args, published, axis_bit, start, len, offset + 1u64, next_acc)
+                        fold_op_axis(contribs, args, published, op_stack, used_args, axis_bit, start, len, offset + 1u64, next_acc)
                     }
                 }
         }
@@ -1404,6 +832,9 @@ public machine derive_static_reach(
         out_trap: @mutable [OpTerm],
         out_abort: @mutable [OpTerm],
         out_diverge: @mutable [OpTerm],
+        reach_stack: @mutable [ReachSubFrame],
+        op_stack: @mutable [OpSubFrame],
+        used_args: @mutable [bool],
         idx: u64,
         changed: bool
     ) -> bool
@@ -1427,6 +858,8 @@ public machine derive_static_reach(
                             contribs,
                             args,
                             @out_reach[..],
+                            reach_stack,
+                            used_args,
                             m.contrib_start,
                             m.contrib_len,
                             0u64,
@@ -1447,31 +880,31 @@ public machine derive_static_reach(
                     _ -> {
                         let zero_op: OpTerm = OpTerm { concrete: false, params: 0u64 };
                         let s0: OpTerm = apply_declared_axis(
-                            fold_op_axis(contribs, args, @out_suspend[..], 1u32, m.contrib_start, m.contrib_len, 0u64, zero_op),
+                            fold_op_axis(contribs, args, @out_suspend[..], op_stack, used_args, 1u32, m.contrib_start, m.contrib_len, 0u64, zero_op),
                             0u32,
                             m.decl_suspend,
                             conservative
                         );
                         let s1: OpTerm = apply_declared_axis(
-                            fold_op_axis(contribs, args, @out_block[..], 2u32, m.contrib_start, m.contrib_len, 0u64, zero_op),
+                            fold_op_axis(contribs, args, @out_block[..], op_stack, used_args, 2u32, m.contrib_start, m.contrib_len, 0u64, zero_op),
                             1u32,
                             m.decl_block,
                             conservative
                         );
                         let s2: OpTerm = apply_declared_axis(
-                            fold_op_axis(contribs, args, @out_trap[..], 4u32, m.contrib_start, m.contrib_len, 0u64, zero_op),
+                            fold_op_axis(contribs, args, @out_trap[..], op_stack, used_args, 4u32, m.contrib_start, m.contrib_len, 0u64, zero_op),
                             2u32,
                             m.decl_trap,
                             conservative
                         );
                         let s3: OpTerm = apply_declared_axis(
-                            fold_op_axis(contribs, args, @out_abort[..], 8u32, m.contrib_start, m.contrib_len, 0u64, zero_op),
+                            fold_op_axis(contribs, args, @out_abort[..], op_stack, used_args, 8u32, m.contrib_start, m.contrib_len, 0u64, zero_op),
                             3u32,
                             m.decl_abort,
                             conservative
                         );
                         let s4: OpTerm = apply_declared_axis(
-                            fold_op_axis(contribs, args, @out_diverge[..], 16u32, m.contrib_start, m.contrib_len, 0u64, zero_op),
+                            fold_op_axis(contribs, args, @out_diverge[..], op_stack, used_args, 16u32, m.contrib_start, m.contrib_len, 0u64, zero_op),
                             4u32,
                             m.decl_diverge,
                             false
@@ -1497,6 +930,9 @@ public machine derive_static_reach(
                     out_trap,
                     out_abort,
                     out_diverge,
+                    reach_stack,
+                    op_stack,
+                    used_args,
                     idx + 1u64,
                     changed || c_reach || c_ops
                 )
@@ -1515,16 +951,18 @@ public machine derive_static_reach(
         out_trap: @mutable [OpTerm],
         out_abort: @mutable [OpTerm],
         out_diverge: @mutable [OpTerm],
+        reach_stack: @mutable [ReachSubFrame],
+        op_stack: @mutable [OpSubFrame],
+        used_args: @mutable [bool],
         prev_rem: u64
     )
-        requires machines.length <= MAX_MACHINES
+        requires machines.length <= MAX_UNBOUNDED_MACHINES
             && machines.length <= out_reach.length
             && machines.length <= out_suspend.length
             && machines.length <= out_block.length
             && machines.length <= out_trap.length
             && machines.length <= out_abort.length
             && machines.length <= out_diverge.length
-            && prev_rem <= 14497u64
         terminates by prev_rem
     {
         let changed: bool = sweep_machines(
@@ -1538,6 +976,9 @@ public machine derive_static_reach(
             out_trap,
             out_abort,
             out_diverge,
+            reach_stack,
+            op_stack,
+            used_args,
             0u64,
             false
         );
@@ -1554,11 +995,122 @@ public machine derive_static_reach(
                 );
                 match cur_rem < prev_rem {
                     true ->
-                        propagate_rounds(machines, contribs, args, conservative, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, cur_rem),
+                        propagate_rounds(
+                            machines,
+                            contribs,
+                            args,
+                            conservative,
+                            out_reach,
+                            out_suspend,
+                            out_block,
+                            out_trap,
+                            out_abort,
+                            out_diverge,
+                            reach_stack,
+                            op_stack,
+                            used_args,
+                            cur_rem
+                        ),
                     false -> widen_non_fixed_rows(machines, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, 0u64)
                 }
             },
             _ -> {}
+        }
+    }
+}
+
+/// 1:1 port of the two-phase propagation engine in `static_reach::derive`.
+public machine derive_static_reach(
+    machines: @[MachineStaticDesc],
+    contribs: @[ContribDesc],
+    args: @[ReachArg],
+    out_reach: @mutable [ReachTerm],
+    out_suspend: @mutable [OpTerm],
+    out_block: @mutable [OpTerm],
+    out_trap: @mutable [OpTerm],
+    out_abort: @mutable [OpTerm],
+    out_diverge: @mutable [OpTerm]
+)
+    requires machines.length <= MAX_MACHINES
+        && out_reach.length >= machines.length
+        && out_suspend.length >= machines.length
+        && out_block.length >= machines.length
+        && out_trap.length >= machines.length
+        && out_abort.length >= machines.length
+        && out_diverge.length >= machines.length
+{
+    mutable reach_stack: [ReachSubFrame; 64] = zero_value::<[ReachSubFrame; 64]>();
+    mutable op_stack: [OpSubFrame; 64] = zero_value::<[OpSubFrame; 64]>();
+    mutable used_args: [bool; 64] = zero_value::<[bool; 64]>();
+    let ok: bool = derive_static_reach_into(
+        machines,
+        contribs,
+        args,
+        out_reach,
+        out_suspend,
+        out_block,
+        out_trap,
+        out_abort,
+        out_diverge,
+        @mutable reach_stack[..],
+        @mutable op_stack[..],
+        @mutable used_args[..]
+    );
+    match ok {
+        true -> {},
+        false -> widen_all(machines, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, 0u64)
+    }
+
+    machine widen_all(
+        machines: @[MachineStaticDesc],
+        out_reach: @mutable [ReachTerm],
+        out_suspend: @mutable [OpTerm],
+        out_block: @mutable [OpTerm],
+        out_trap: @mutable [OpTerm],
+        out_abort: @mutable [OpTerm],
+        out_diverge: @mutable [OpTerm],
+        idx: u64
+    )
+        requires machines.length <= out_reach.length
+            && machines.length <= out_suspend.length
+            && machines.length <= out_block.length
+            && machines.length <= out_trap.length
+            && machines.length <= out_abort.length
+            && machines.length <= out_diverge.length
+            && idx <= machines.length
+        terminates by machines.length - idx
+    {
+        transition idx < machines.length {
+            false -> {},
+            true -> {
+                let m: MachineStaticDesc = machines[idx];
+                match m.reach_fixed {
+                    true -> {
+                        out_reach[idx] = m.init_reach;
+                    },
+                    false -> {
+                        out_reach[idx] = ReachTerm { concrete: REACH_CEILING_MASK, params: REACH_CEILING_MASK };
+                    }
+                };
+                match m.op_fixed {
+                    true -> {
+                        out_suspend[idx] = m.init_suspend;
+                        out_block[idx] = m.init_block;
+                        out_trap[idx] = m.init_trap;
+                        out_abort[idx] = m.init_abort;
+                        out_diverge[idx] = m.init_diverge;
+                    },
+                    false -> {
+                        let top_op: OpTerm = OpTerm { concrete: true, params: 0u64 };
+                        out_suspend[idx] = top_op;
+                        out_block[idx] = top_op;
+                        out_trap[idx] = top_op;
+                        out_abort[idx] = top_op;
+                        out_diverge[idx] = top_op;
+                    }
+                };
+                widen_all(machines, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, idx + 1u64)
+            }
         }
     }
 }
