@@ -138,3 +138,134 @@ public machine test_wired_all_provider_requests_and_preparation_entrypoints()
     require_true(|ep|::validate_stage_roots(@roots[..], @selected_ok[..], 10u64) == |prep_mod|::STAGE_ROOTS_OK);
     require_true(|ep|::validate_stage_roots(@roots[..], @selected_miss[..], 10u64) != |prep_mod|::STAGE_ROOTS_OK);
 }
+
+public machine test_provider_requests_and_preparation_into_exceed_legacy_caps()
+    satisfies CompilerDriverProviderRequestsAndPreparationTests::run
+    crashes? Trap
+{
+    // 1. resolve_formation_authors_into with 16 declared requests (> MAX_FORMATIONS = 8).
+    mutable declared: [|reqs_mod|::DeclaredRequestSummary; 16];
+    mutable occurrences: [|reqs_mod|::SelectionOccurrenceRow; 16];
+    fill_formation_inputs(@mutable declared[..], @mutable occurrences[..], 0u64);
+    mutable author_rows: [|reqs_mod|::FormationAuthorRow; 16];
+    let authors_ok: |reqs_mod|::FormationAuthorsOutcome = |reqs_mod|::resolve_formation_authors_into(@declared[..], @occurrences[..], @mutable author_rows[..]);
+    require_true(authors_ok.status == |reqs_mod|::FORMATION_OK && authors_ok.count == 16u64);
+    require_true(author_rows[0u64].request_fingerprint == 500u64 && author_rows[0u64].owner_symbol_id == 900u64);
+    require_true(author_rows[15u64].request_fingerprint == 515u64 && author_rows[15u64].owner_symbol_id == 915u64);
+
+    // Undersized 15-row slice and legacy fixed-8 wrapper fail closed.
+    let authors_short: |reqs_mod|::FormationAuthorsOutcome = |reqs_mod|::resolve_formation_authors_into(
+        @declared[..],
+        @occurrences[..],
+        @mutable author_rows[0u64..15u64]
+    );
+    require_true(authors_short.status == |reqs_mod|::FORMATION_CAPACITY_EXCEEDED && authors_short.count == 15u64);
+    mutable legacy_authors: |reqs_mod|::FormationAuthorTable;
+    require_true(|reqs_mod|::resolve_formation_authors(@declared[..], @occurrences[..], @mutable legacy_authors) == |reqs_mod|::FORMATION_CAPACITY_EXCEEDED);
+    require_true(legacy_authors.count == 8u64);
+
+    // 2. collect_settled_selections_into with 8 scope + 8 override (2 dup IDs) + 4 default + 4 apps
+    //    -> 24 selected declarations (> 16) and 18 unique demanded providers (> 16).
+    mutable scope_provs: [|prep_mod|::SelectedDeclarationRow; 8];
+    mutable override_provs: [|prep_mod|::SelectedDeclarationRow; 8];
+    mutable default_provs: [|prep_mod|::SelectedDeclarationRow; 4];
+    mutable entry_apps: [u64; 4];
+    fill_provider_rows(@mutable scope_provs[..], 0u64, 100u64);
+    fill_provider_rows(@mutable override_provs[..], 0u64, 106u64);
+    fill_provider_rows(@mutable default_provs[..], 0u64, 114u64);
+    entry_apps[0u64] = 800u64;
+    entry_apps[1u64] = 801u64;
+    entry_apps[2u64] = 802u64;
+    entry_apps[3u64] = 803u64;
+
+    mutable out_selected: [|prep_mod|::SelectedDeclarationRow; 24];
+    mutable out_demanded: [u64; 18];
+    let settled_ok: |prep_mod|::SettledSelectionOutcome = |prep_mod|::collect_settled_selections_into(
+        @scope_provs[..],
+        @override_provs[..],
+        @default_provs[..],
+        @entry_apps[..],
+        @mutable out_selected[..],
+        @mutable out_demanded[..]
+    );
+    require_true(settled_ok.status == |prep_mod|::SETTLED_SELECTION_OK);
+    require_true(settled_ok.selected_count == 24u64 && settled_ok.demanded_provider_count == 18u64);
+    require_true(out_demanded[0u64] == 100u64 && out_demanded[17u64] == 117u64);
+    require_true(out_selected[23u64].kind == |prep_mod|::SELECTED_KIND_MACHINE_APP && out_selected[23u64].application_id == 803u64);
+
+    // Fail-closed twins on undersized out_selected (23) and undersized out_demanded (17).
+    let selected_short: |prep_mod|::SettledSelectionOutcome = |prep_mod|::collect_settled_selections_into(
+        @scope_provs[..],
+        @override_provs[..],
+        @default_provs[..],
+        @entry_apps[..],
+        @mutable out_selected[0u64..23u64],
+        @mutable out_demanded[..]
+    );
+    require_true(selected_short.status == |prep_mod|::SETTLED_SELECTION_CAPACITY_EXCEEDED && selected_short.selected_count == 23u64);
+
+    let demanded_short: |prep_mod|::SettledSelectionOutcome = |prep_mod|::collect_settled_selections_into(
+        @scope_provs[..],
+        @override_provs[..],
+        @default_provs[..],
+        @entry_apps[..],
+        @mutable out_selected[..],
+        @mutable out_demanded[0u64..17u64]
+    );
+    require_true(demanded_short.status == |prep_mod|::SETTLED_SELECTION_CAPACITY_EXCEEDED && demanded_short.demanded_provider_count == 17u64);
+
+    machine fill_formation_inputs(
+        declared: @mutable [|reqs_mod|::DeclaredRequestSummary],
+        occurrences: @mutable [|reqs_mod|::SelectionOccurrenceRow],
+        idx: u64
+    )
+        reaches none
+        requires declared.length == 16u64 && occurrences.length == 16u64
+        requires idx <= 16u64
+        terminates by 16u64 - idx
+    {
+        match idx == 16u64 {
+            true -> {},
+            false -> {
+                let key: |reqs_mod|::RequestSpanKey = |reqs_mod|::RequestSpanKey { source_id: 1u64, span_start: idx, span_end: idx + 1u64 };
+                declared[idx] = |reqs_mod|::DeclaredRequestSummary {
+                    operation: |reqs_mod|::OP_PROVIDER_SELECTION,
+                    span_key: key,
+                    request_fingerprint: 500u64 + idx,
+                    has_applied_operand: true
+                };
+                occurrences[idx] = |reqs_mod|::SelectionOccurrenceRow {
+                    span_key: key,
+                    request_fingerprint: 500u64 + idx,
+                    authored_origin_symbol_id: 900u64 + idx
+                };
+                fill_formation_inputs(declared, occurrences, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_provider_rows(
+        dst: @mutable [|prep_mod|::SelectedDeclarationRow],
+        idx: u64,
+        base_id: u64
+    )
+        reaches none
+        requires idx <= dst.length
+        requires dst.length <= 8u64
+        requires base_id <= 200u64
+        terminates by dst.length - idx
+    {
+        match idx == dst.length {
+            true -> {},
+            false -> {
+                dst[idx] = |prep_mod|::SelectedDeclarationRow {
+                    kind: |prep_mod|::SELECTED_KIND_PROVIDER,
+                    declaration_id: base_id + idx,
+                    has_application: false,
+                    application_id: 0u64
+                };
+                fill_provider_rows(dst, idx + 1u64, base_id)
+            }
+        }
+    }
+}

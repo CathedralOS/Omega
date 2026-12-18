@@ -16,6 +16,9 @@ public const STAGE_ROOTS_UNSELECTED: u8 = 2u8;
 public const SELECTED_KIND_PROVIDER: u8 = 0u8;
 public const SELECTED_KIND_MACHINE_APP: u8 = 1u8;
 
+public const SETTLED_SELECTION_OK: u8 = 0u8;
+public const SETTLED_SELECTION_CAPACITY_EXCEEDED: u8 = 1u8;
+
 public const MAX_SELECTED_DECLARATIONS: u64 = 16u64;
 
 public data SelectedDeclarationRow [copy] {
@@ -30,6 +33,12 @@ public data SettledSelectionBatch [copy] {
     selected: [SelectedDeclarationRow; 16];
     demanded_provider_count: u64;
     demanded_providers: [u64; 16];
+}
+
+public data SettledSelectionOutcome [copy] {
+    status: u8;
+    selected_count: u64;
+    demanded_provider_count: u64;
 }
 
 // Mirrors `ParsedStageSources::parse_using` and `into_request` root checks.
@@ -94,6 +103,165 @@ public machine validate_stage_roots(
 
 // Mirrors single-pass `selected_declarations` + `demanded.include(provider.symbol)`
 // assembly in `SourcePreparationRequest::settle`.
+public machine collect_settled_selections_into(
+    scope_providers: @[SelectedDeclarationRow],
+    override_providers: @[SelectedDeclarationRow],
+    default_providers: @[SelectedDeclarationRow],
+    entry_application_ids: @[u64],
+    out_selected: @mutable [SelectedDeclarationRow],
+    out_demanded_providers: @mutable [u64]
+) -> SettledSelectionOutcome
+    reaches none
+{
+    let after_scope: SettledSelectionOutcome = append_providers(scope_providers, 0u64, out_selected, 0u64, out_demanded_providers, 0u64);
+    match after_scope.status != SETTLED_SELECTION_OK || after_scope.selected_count > out_selected.length || after_scope.demanded_provider_count > out_demanded_providers.length {
+        true -> after_scope,
+        false -> {
+            let after_override: SettledSelectionOutcome = append_providers(
+                override_providers,
+                0u64,
+                out_selected,
+                after_scope.selected_count,
+                out_demanded_providers,
+                after_scope.demanded_provider_count
+            );
+            match after_override.status != SETTLED_SELECTION_OK || after_override.selected_count > out_selected.length || after_override.demanded_provider_count > out_demanded_providers.length {
+                true -> after_override,
+                false -> {
+                    let after_default: SettledSelectionOutcome = append_providers(
+                        default_providers,
+                        0u64,
+                        out_selected,
+                        after_override.selected_count,
+                        out_demanded_providers,
+                        after_override.demanded_provider_count
+                    );
+                    match after_default.status != SETTLED_SELECTION_OK || after_default.selected_count > out_selected.length {
+                        true -> after_default,
+                        false ->
+                            append_entry_apps(entry_application_ids, 0u64, out_selected, after_default.selected_count, after_default.demanded_provider_count)
+                    }
+                }
+            }
+        }
+    }
+
+    machine demanded_contains_in_slice(
+        demanded: @[u64],
+        remaining: u64,
+        provider_id: u64
+    ) -> bool
+        reaches none
+        requires remaining <= demanded.length
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> false,
+            false -> {
+                let item_index: u64 = remaining - 1u64;
+                match demanded[item_index] == provider_id {
+                    true -> true,
+                    false -> demanded_contains_in_slice(demanded, item_index, provider_id)
+                }
+            }
+        }
+    }
+
+    machine append_providers(
+        providers: @[SelectedDeclarationRow],
+        provider_index: u64,
+        out_selected: @mutable [SelectedDeclarationRow],
+        selected_count: u64,
+        out_demanded: @mutable [u64],
+        demanded_count: u64
+    ) -> SettledSelectionOutcome
+        reaches none
+        requires provider_index <= providers.length
+        requires selected_count <= out_selected.length
+        requires demanded_count <= out_demanded.length
+        terminates by providers.length - provider_index
+    {
+        match provider_index == providers.length {
+            true -> SettledSelectionOutcome {
+                    status: SETTLED_SELECTION_OK,
+                    selected_count: selected_count,
+                    demanded_provider_count: demanded_count
+                },
+            false -> {
+                let row: SelectedDeclarationRow = providers[provider_index];
+                let already_demanded: bool = demanded_contains_in_slice(@out_demanded[..], demanded_count, row.declaration_id);
+                match !already_demanded && demanded_count >= out_demanded.length {
+                    true ->
+                        SettledSelectionOutcome {
+                            status: SETTLED_SELECTION_CAPACITY_EXCEEDED,
+                            selected_count: selected_count,
+                            demanded_provider_count: demanded_count
+                        },
+                    false ->
+                        match selected_count >= out_selected.length {
+                            true ->
+                                SettledSelectionOutcome {
+                                    status: SETTLED_SELECTION_CAPACITY_EXCEEDED,
+                                    selected_count: selected_count,
+                                    demanded_provider_count: demanded_count
+                                },
+                            false -> {
+                                let next_demanded_count: u64 = match already_demanded {
+                                    true -> demanded_count,
+                                    false -> {
+                                        out_demanded[demanded_count] = row.declaration_id;
+                                        demanded_count + 1u64
+                                    }
+                                };
+                                out_selected[selected_count] = row;
+                                append_providers(providers, provider_index + 1u64, out_selected, selected_count + 1u64, out_demanded, next_demanded_count)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine append_entry_apps(
+        entry_application_ids: @[u64],
+        app_index: u64,
+        out_selected: @mutable [SelectedDeclarationRow],
+        selected_count: u64,
+        demanded_count: u64
+    ) -> SettledSelectionOutcome
+        reaches none
+        requires app_index <= entry_application_ids.length
+        requires selected_count <= out_selected.length
+        terminates by entry_application_ids.length - app_index
+    {
+        match app_index == entry_application_ids.length {
+            true -> SettledSelectionOutcome {
+                    status: SETTLED_SELECTION_OK,
+                    selected_count: selected_count,
+                    demanded_provider_count: demanded_count
+                },
+            false ->
+                match selected_count >= out_selected.length {
+                    true ->
+                        SettledSelectionOutcome {
+                            status: SETTLED_SELECTION_CAPACITY_EXCEEDED,
+                            selected_count: selected_count,
+                            demanded_provider_count: demanded_count
+                        },
+                    false -> {
+                        out_selected[selected_count] = SelectedDeclarationRow {
+                            kind: SELECTED_KIND_MACHINE_APP,
+                            declaration_id: 0u64,
+                            has_application: true,
+                            application_id: entry_application_ids[app_index]
+                        };
+                        append_entry_apps(entry_application_ids, app_index + 1u64, out_selected, selected_count + 1u64, demanded_count)
+                    }
+                }
+        }
+    }
+}
+
 public machine collect_settled_selections(
     scope_providers: @[SelectedDeclarationRow],
     override_providers: @[SelectedDeclarationRow],
@@ -103,99 +271,14 @@ public machine collect_settled_selections(
 )
     reaches none
 {
-    output.selected_count = 0u64;
-    output.demanded_provider_count = 0u64;
-    append_providers(scope_providers, 0u64, output);
-    append_providers(override_providers, 0u64, output);
-    append_providers(default_providers, 0u64, output);
-    append_entry_apps(entry_application_ids, 0u64, output)
-
-    machine demanded_contains(
-        output: @SettledSelectionBatch,
-        remaining: u64,
-        provider_id: u64
-    ) -> bool
-        reaches none
-        requires remaining <= MAX_SELECTED_DECLARATIONS
-        terminates by remaining
-    {
-        match remaining == 0u64 {
-            true -> false,
-            false -> {
-                let item_index: u64 = remaining - 1u64;
-                match output.demanded_providers[item_index] == provider_id {
-                    true -> true,
-                    false -> demanded_contains(output, item_index, provider_id)
-                }
-            }
-        }
-    }
-
-    machine append_providers(
-        providers: @[SelectedDeclarationRow],
-        provider_index: u64,
-        output: @mutable SettledSelectionBatch
-    )
-        reaches none
-        requires provider_index <= providers.length
-        terminates by providers.length - provider_index
-    {
-        match provider_index == providers.length {
-            true -> {},
-            false -> {
-                let row: SelectedDeclarationRow = providers[provider_index];
-                let bounded_demanded: u64 = match output.demanded_provider_count <= MAX_SELECTED_DECLARATIONS {
-                    true -> output.demanded_provider_count,
-                    false -> MAX_SELECTED_DECLARATIONS
-                };
-                match !demanded_contains(output, bounded_demanded, row.declaration_id) && output.demanded_provider_count < MAX_SELECTED_DECLARATIONS {
-                    true -> {
-                        let demand_index: u64 = output.demanded_provider_count;
-                        output.demanded_providers[demand_index] = row.declaration_id;
-                        output.demanded_provider_count = demand_index + 1u64;
-                    },
-                    false -> {}
-                };
-                match output.selected_count < MAX_SELECTED_DECLARATIONS {
-                    true -> {
-                        let write_index: u64 = output.selected_count;
-                        output.selected[write_index] = row;
-                        output.selected_count = write_index + 1u64;
-                    },
-                    false -> {}
-                };
-                append_providers(providers, provider_index + 1u64, output)
-            }
-        }
-    }
-
-    machine append_entry_apps(
-        entry_application_ids: @[u64],
-        app_index: u64,
-        output: @mutable SettledSelectionBatch
-    )
-        reaches none
-        requires app_index <= entry_application_ids.length
-        terminates by entry_application_ids.length - app_index
-    {
-        match app_index == entry_application_ids.length {
-            true -> {},
-            false -> {
-                match output.selected_count < MAX_SELECTED_DECLARATIONS {
-                    true -> {
-                        let write_index: u64 = output.selected_count;
-                        output.selected[write_index] = SelectedDeclarationRow {
-                            kind: SELECTED_KIND_MACHINE_APP,
-                            declaration_id: 0u64,
-                            has_application: true,
-                            application_id: entry_application_ids[app_index]
-                        };
-                        output.selected_count = write_index + 1u64;
-                    },
-                    false -> {}
-                };
-                append_entry_apps(entry_application_ids, app_index + 1u64, output)
-            }
-        }
-    }
+    let outcome: SettledSelectionOutcome = collect_settled_selections_into(
+        scope_providers,
+        override_providers,
+        default_providers,
+        entry_application_ids,
+        @mutable output.selected[..],
+        @mutable output.demanded_providers[..]
+    );
+    output.selected_count = outcome.selected_count;
+    output.demanded_provider_count = outcome.demanded_provider_count;
 }
