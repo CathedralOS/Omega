@@ -32,3 +32,38 @@ public machine validate_target_geometry(
 ) -> |lay|::TargetGeometryOutcome {
     |lay|::validate_target_geometry(inputs, members, is_sum)
 }
+
+public machine sort_and_dedup_target_facts(
+    rows: @mutable [|lay|::TargetFactsRow],
+    count: u64
+) -> u64
+    requires count <= rows.length
+    ensures result <= count
+{
+    |lay|::sort_and_dedup_target_facts(rows, count)
+}
+
+public machine layout_storage_multiplicity(
+    arg_count: u64,
+    value_kind: u64,
+    record_multiplicity_known: bool,
+    record_multiplicity: u64
+) -> |lay|::LayoutStorageMultiplicityOutcome {
+    |lay|::layout_storage_multiplicity(arg_count, value_kind, record_multiplicity_known, record_multiplicity)
+}
+
+public machine layout_storage_schema_abi_version(
+    overlay_member_count: u64
+) -> u64 {
+    |lay|::layout_storage_schema_abi_version(overlay_member_count)
+}
+
+public machine remap_layout_storage_fields(
+    schema_field_ids: @[u64],
+    next_field_id: u64,
+    out_pairs: @mutable [|lay|::LayoutStorageFieldPair]
+) -> |lay|::LayoutStorageRemapOutcome
+    ensures result.pair_count <= out_pairs.length
+{
+    |lay|::remap_layout_storage_fields(schema_field_ids, next_field_id, out_pairs)
+}

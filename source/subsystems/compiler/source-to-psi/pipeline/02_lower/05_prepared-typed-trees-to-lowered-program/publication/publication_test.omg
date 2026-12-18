@@ -2009,3 +2009,84 @@ public machine test_closed_call_csr_and_policy_sig_buckets()
     let n2: u64 = |rch|::policy_sig_bucket_collect_sorted_dedup(@heads[..], @nodes[..], p3.next_len, 2u64, @mutable out[..]);
     fail_if(n2 != 1u64 || out[0u64] != 3u64);
 }
+
+public machine test_boundary_trait_invokes_validation_and_propagation()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    // Validation: boundary trait resolves as service; undeclared or non-boundary fails closed.
+    fail_if(|pub_ep|::publication_validate_boundary_invokes_entry(true, true, true, false, false) != |rch|::INVOKES_ENTRY_SERVICE);
+    fail_if(|pub_ep|::publication_validate_boundary_invokes_entry(true, true, false, false, false) != |rch|::INVOKES_ENTRY_INVALID);
+    fail_if(|pub_ep|::publication_validate_boundary_invokes_entry(false, true, true, false, false) != |rch|::INVOKES_ENTRY_INVALID);
+    fail_if(|pub_ep|::publication_validate_boundary_invokes_entry(true, false, false, true, true) != |rch|::INVOKES_ENTRY_CALLABLE_PARAM);
+    fail_if(|pub_ep|::publication_validate_boundary_invokes_entry(true, false, false, true, false) != |rch|::INVOKES_ENTRY_INVALID);
+
+    // Propagation: m0 (derived) calls m1 (derived) which invokes boundary 1 (invokes {11});
+    // m2 (authored invokes {7}) also invokes boundary 1 and must keep its authored ceiling {7}.
+    let machines: [|rch|::MachineReachInput; 3] = [
+        |rch|::MachineReachInput {
+            has_authored_ceiling: false,
+            direct_start: 0u64,
+            direct_count: 1u64,
+            boundary_start: 0u64,
+            boundary_count: 0u64
+        },
+        |rch|::MachineReachInput {
+            has_authored_ceiling: false,
+            direct_start: 1u64,
+            direct_count: 0u64,
+            boundary_start: 0u64,
+            boundary_count: 1u64
+        },
+        |rch|::MachineReachInput {
+            has_authored_ceiling: true,
+            direct_start: 1u64,
+            direct_count: 0u64,
+            boundary_start: 1u64,
+            boundary_count: 1u64
+        }
+    ];
+    let direct_callees: [u64; 1] = [1u64];
+    let boundary_calls: [u64; 2] = [1u64, 1u64];
+    let boundaries: [|rch|::BoundaryReachInput; 1] = [|rch|::BoundaryReachInput { boundary_id: 1u64, ceiling_start: 0u64, ceiling_count: 1u64, has_install_work: false, install_work_machine: 0u64 }];
+    let boundary_invokes_pool: [u64; 1] = [11u64];
+    mutable rows: [u64; 12] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        7u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable row_counts: [u64; 3] = [0u64, 0u64, 1u64];
+    mutable slots: [|rch|::ReachSlot; 3] = zero_value::<[|rch|::ReachSlot; 3]>();
+    mutable links: [|rch|::ReachLink; 4] = zero_value::<[|rch|::ReachLink; 4]>();
+    mutable scratch: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let status: u64 = |pub_ep|::publication_propagate_boundary_invokes(
+        @machines[..],
+        3u64,
+        @direct_callees[..],
+        @boundary_calls[..],
+        @boundaries[..],
+        1u64,
+        @boundary_invokes_pool[..],
+        @mutable rows[..],
+        @mutable row_counts[..],
+        4u64,
+        @mutable slots[..],
+        @mutable links[..],
+        @mutable scratch[..]
+    );
+    fail_if(status != |rch|::REACH_OK);
+    // m0 and m1 both receive boundary invokes ceiling {11}.
+    fail_if(row_counts[0u64] != 1u64 || rows[0u64] != 11u64);
+    fail_if(row_counts[1u64] != 1u64 || rows[4u64] != 11u64);
+    // m2 keeps its authored invokes ceiling {7}.
+    fail_if(row_counts[2u64] != 1u64 || rows[8u64] != 7u64);
+}

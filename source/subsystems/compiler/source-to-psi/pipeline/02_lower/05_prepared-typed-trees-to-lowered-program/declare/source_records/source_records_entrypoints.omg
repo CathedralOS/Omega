@@ -23,3 +23,52 @@ public machine prepare_opaque_carriers(
 ) -> |op|::PrepareOpaqueOutcome {
     |op|::prepare_opaque_carriers(selections, record_sources, out_carriers)
 }
+
+public machine sort_and_dedup_opaque_carriers(
+    carriers: @mutable [|op|::OpaqueCarrierEntry],
+    count: u64
+) -> u64
+    requires count <= carriers.length
+    ensures result <= count
+{
+    |op|::sort_and_dedup_opaque_carriers(carriers, count)
+}
+
+public machine publish_opaque_carriers(
+    carriers: @[|op|::OpaqueCarrierEntry],
+    sorted_demand: @[u64],
+    structural_types: @mutable [|op|::OpaqueTypeDeclRow],
+    carrier_field_ids: @[u64],
+    fields_minted: u64,
+    cases_minted: u64,
+    rebase_out: @mutable [|op|::FieldRebasePair],
+    published_out: @mutable [|op|::PublishedOpaqueRow]
+) -> |op|::PublishOpaqueOutcome {
+    |op|::publish_opaque_carriers(carriers, sorted_demand, structural_types, carrier_field_ids, fields_minted, cases_minted, rebase_out, published_out)
+}
+
+public machine publish_opaque_carriers_with_native_layouts(
+    carriers: @[|op|::OpaqueCarrierEntry],
+    sorted_demand: @[u64],
+    structural_types: @mutable [|op|::OpaqueTypeDeclRow],
+    carrier_has_native_layout: @[bool],
+    carrier_field_ids: @[u64],
+    fields_minted: u64,
+    cases_minted: u64,
+    rebase_out: @mutable [|op|::FieldRebasePair],
+    published_out: @mutable [|op|::PublishedOpaqueRow]
+) -> |op|::PublishOpaqueOutcome
+    requires carrier_has_native_layout.length == structural_types.length
+{
+    |op|::publish_opaque_carriers_with_native_layouts(
+        carriers,
+        sorted_demand,
+        structural_types,
+        carrier_has_native_layout,
+        carrier_field_ids,
+        fields_minted,
+        cases_minted,
+        rebase_out,
+        published_out
+    )
+}

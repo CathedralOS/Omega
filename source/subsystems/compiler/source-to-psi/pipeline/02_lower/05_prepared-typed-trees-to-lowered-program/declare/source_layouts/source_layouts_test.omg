@@ -300,3 +300,128 @@ public machine test_source_layouts_entrypoints_wiring()
     let geom: |lay|::TargetGeometryOutcome = |entry|::validate_target_geometry(@row[..], @row[..], false);
     assert_eq_u64(geom.status, |lay|::STATUS_OK);
 }
+
+public machine test_target_layout_sort_dedup_and_strict_order()
+    satisfies Stage05SourceLayoutsTests::run
+    crashes? Trap
+{
+    // Negative twin: unsorted target profiles must fail closed as MALFORMED.
+    let unsorted: [|lay|::TargetFactsRow; 2] = [
+        |lay|::TargetFactsRow {
+            target_id: 20u64,
+            pointer_size: 8u64,
+            pointer_alignment: 8u64,
+            case_tag_size: 4u64,
+            case_tag_alignment: 4u64,
+            little_endian: true
+        },
+        |lay|::TargetFactsRow {
+            target_id: 10u64,
+            pointer_size: 4u64,
+            pointer_alignment: 4u64,
+            case_tag_size: 4u64,
+            case_tag_alignment: 4u64,
+            little_endian: true
+        }
+    ];
+    let bad_order: |lay|::TargetGeometryOutcome = |lay|::validate_target_geometry(@unsorted[..], @unsorted[..], false);
+    assert_eq_u64(bad_order.status, |lay|::STATUS_MALFORMED);
+
+    // Positive: sort_and_dedup_target_facts orders by target_id and keeps the first occurrence.
+    mutable rows: [|lay|::TargetFactsRow; 4] = [
+        |lay|::TargetFactsRow {
+            target_id: 30u64,
+            pointer_size: 8u64,
+            pointer_alignment: 8u64,
+            case_tag_size: 4u64,
+            case_tag_alignment: 4u64,
+            little_endian: false
+        },
+        |lay|::TargetFactsRow {
+            target_id: 10u64,
+            pointer_size: 4u64,
+            pointer_alignment: 4u64,
+            case_tag_size: 2u64,
+            case_tag_alignment: 2u64,
+            little_endian: true
+        },
+        |lay|::TargetFactsRow {
+            target_id: 20u64,
+            pointer_size: 8u64,
+            pointer_alignment: 8u64,
+            case_tag_size: 4u64,
+            case_tag_alignment: 4u64,
+            little_endian: true
+        },
+        |lay|::TargetFactsRow {
+            target_id: 10u64,
+            pointer_size: 16u64,
+            pointer_alignment: 16u64,
+            case_tag_size: 8u64,
+            case_tag_alignment: 8u64,
+            little_endian: false
+        }
+    ];
+    let unique_count: u64 = |entry|::sort_and_dedup_target_facts(@mutable rows[..], 4u64);
+    assert_eq_u64(unique_count, 3u64);
+    assert_eq_u64(rows[0u64].target_id, 10u64);
+    assert_eq_u64(rows[0u64].pointer_size, 4u64);
+    assert_eq_u64(rows[1u64].target_id, 20u64);
+    assert_eq_u64(rows[2u64].target_id, 30u64);
+
+    let sorted_ok: |lay|::TargetGeometryOutcome = |entry|::validate_target_geometry(@rows[0u64..unique_count], @rows[0u64..unique_count], false);
+    assert_eq_u64(sorted_ok.status, |lay|::STATUS_OK);
+    assert_eq_u64(sorted_ok.realization_count, 3u64);
+    assert_eq_u64(sorted_ok.report_count, 3u64);
+}
+
+public machine test_layout_storage_multiplicity_abi_and_field_remapping()
+    satisfies Stage05SourceLayoutsTests::run
+    crashes? Trap
+{
+    let shared_ref: |lay|::LayoutStorageMultiplicityOutcome = |entry|::layout_storage_multiplicity(2u64, |lay|::VALUE_KIND_REF_SHARED, false, 0u64);
+    assert_eq_u64(shared_ref.status, |lay|::LAYOUT_STORAGE_OK);
+    assert_eq_u64(shared_ref.multiplicity, |lay|::MULTIPLICITY_UNRESTRICTED);
+
+    let mut_ref: |lay|::LayoutStorageMultiplicityOutcome = |entry|::layout_storage_multiplicity(2u64, |lay|::VALUE_KIND_REF_MUTABLE, false, 0u64);
+    assert_eq_u64(mut_ref.status, |lay|::LAYOUT_STORAGE_OK);
+    assert_eq_u64(mut_ref.multiplicity, |lay|::MULTIPLICITY_AFFINE);
+
+    let affine_rec: |lay|::LayoutStorageMultiplicityOutcome = |entry|::layout_storage_multiplicity(
+        2u64,
+        |lay|::VALUE_KIND_RECORD,
+        true,
+        |lay|::MULTIPLICITY_AFFINE
+    );
+    assert_eq_u64(affine_rec.status, |lay|::LAYOUT_STORAGE_OK);
+    assert_eq_u64(affine_rec.multiplicity, |lay|::MULTIPLICITY_AFFINE);
+
+    // Negative twin: rigid/unknown value or wrong arity fails closed.
+    let bad_rigid: |lay|::LayoutStorageMultiplicityOutcome = |entry|::layout_storage_multiplicity(2u64, |lay|::VALUE_KIND_RIGID_OR_UNKNOWN, false, 0u64);
+    assert_eq_u64(bad_rigid.status, |lay|::LAYOUT_STORAGE_ERR_UNKNOWN_VALUE);
+    let bad_arity: |lay|::LayoutStorageMultiplicityOutcome = |entry|::layout_storage_multiplicity(1u64, |lay|::VALUE_KIND_SCALAR, false, 0u64);
+    assert_eq_u64(bad_arity.status, |lay|::LAYOUT_STORAGE_ERR_UNKNOWN_VALUE);
+
+    // ABI version selection: v4 without overlays, v6 with overlays.
+    assert_eq_u64(|entry|::layout_storage_schema_abi_version(0u64), |lay|::SCHEMA_ABI_VERSION_BASE);
+    assert_eq_u64(|entry|::layout_storage_schema_abi_version(2u64), |lay|::SCHEMA_ABI_VERSION_OVERLAY);
+
+    // Field remapping mints fresh 1-based IDs paired with schema fields.
+    let schema_fields: [u64; 2] = [11u64, 12u64];
+    mutable pairs: [|lay|::LayoutStorageFieldPair; 2] = [
+        |lay|::LayoutStorageFieldPair { record_field_id: 0u64, schema_field_id: 0u64 },
+        |lay|::LayoutStorageFieldPair { record_field_id: 0u64, schema_field_id: 0u64 }
+    ];
+    let remap_ok: |lay|::LayoutStorageRemapOutcome = |entry|::remap_layout_storage_fields(@schema_fields[..], 40u64, @mutable pairs[..]);
+    assert_eq_u64(remap_ok.status, |lay|::LAYOUT_STORAGE_OK);
+    assert_eq_u64(remap_ok.pair_count, 2u64);
+    assert_eq_u64(remap_ok.next_field_id, 42u64);
+    assert_eq_u64(pairs[0u64].record_field_id, 41u64);
+    assert_eq_u64(pairs[0u64].schema_field_id, 11u64);
+    assert_eq_u64(pairs[1u64].record_field_id, 42u64);
+    assert_eq_u64(pairs[1u64].schema_field_id, 12u64);
+
+    // Negative twin: insufficient output capacity refuses cleanly.
+    let remap_cap: |lay|::LayoutStorageRemapOutcome = |entry|::remap_layout_storage_fields(@schema_fields[..], 40u64, @mutable pairs[0u64..1u64]);
+    assert_eq_u64(remap_cap.status, |lay|::LAYOUT_STORAGE_ERR_CAPACITY);
+}

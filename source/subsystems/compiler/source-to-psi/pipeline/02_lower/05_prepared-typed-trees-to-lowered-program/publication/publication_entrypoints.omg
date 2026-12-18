@@ -77,3 +77,49 @@ public machine publication_sorted_insert_one_u64(
 {
     |rch|::sorted_insert_one_u64(to, to_count, value)
 }
+
+public machine publication_validate_boundary_invokes_entry(
+    symbol_found: bool,
+    is_trait_kind: bool,
+    is_boundary_trait: bool,
+    is_local_machine_param: bool,
+    allow_machine_param: bool
+) -> u64 {
+    |rch|::validate_boundary_invokes_entry(symbol_found, is_trait_kind, is_boundary_trait, is_local_machine_param, allow_machine_param)
+}
+
+public machine publication_propagate_boundary_invokes(
+    machines: @[|rch|::MachineReachInput],
+    machine_count: u64,
+    direct_callees: @[u64],
+    boundary_calls: @[u64],
+    boundaries: @[|rch|::BoundaryReachInput],
+    boundary_count: u64,
+    boundary_invokes_pool: @[u64],
+    rows: @mutable [u64],
+    row_counts: @mutable [u64],
+    row_stride: u64,
+    slots: @mutable [|rch|::ReachSlot],
+    links: @mutable [|rch|::ReachLink],
+    scratch: @mutable [u64]
+) -> u64
+    requires machine_count <= machines.length && machine_count <= row_counts.length
+    requires boundary_count <= boundaries.length
+    requires machine_count <= slots.length && row_stride <= scratch.length
+{
+    |rch|::propagate_boundary_invokes(
+        machines,
+        machine_count,
+        direct_callees,
+        boundary_calls,
+        boundaries,
+        boundary_count,
+        boundary_invokes_pool,
+        rows,
+        row_counts,
+        row_stride,
+        slots,
+        links,
+        scratch
+    )
+}

@@ -1576,3 +1576,72 @@ public machine policy_sig_bucket_collect_sorted_dedup(
         }
     }
 }
+
+public const INVOKES_ENTRY_INVALID: u64 = 0u64;
+public const INVOKES_ENTRY_SERVICE: u64 = 1u64;
+public const INVOKES_ENTRY_CALLABLE_PARAM: u64 = 2u64;
+
+// Mirrors `lower_service_invokes` (`side_table_lowering/context.rs`) and boundary trait
+// `invokes` resolution (PR #21126): a declared boundary trait resolves as a service entry,
+// an in-scope machine parameter is allowed only on machine-level `invokes` (never on a
+// boundary trait requirement), and undeclared or non-boundary symbols fail closed.
+public machine validate_boundary_invokes_entry(
+    symbol_found: bool,
+    is_trait_kind: bool,
+    is_boundary_trait: bool,
+    is_local_machine_param: bool,
+    allow_machine_param: bool
+) -> u64 {
+    match !symbol_found {
+        true -> INVOKES_ENTRY_INVALID,
+        false ->
+            match is_trait_kind && is_boundary_trait {
+                true -> INVOKES_ENTRY_SERVICE,
+                false ->
+                    match allow_machine_param && is_local_machine_param {
+                        true -> INVOKES_ENTRY_CALLABLE_PARAM,
+                        false -> INVOKES_ENTRY_INVALID
+                    }
+            }
+    }
+}
+
+// Mirrors `derived_invokes_machines` fixed-point propagation in `side_table_lowering.rs`
+// (PR #21126): propagates boundary trait `invokes` ceilings into callers with derived
+// (non-authored) `invokes` rows across both `BoundaryCall` and direct/tail calls while
+// leaving authored `invokes` ceilings unchanged.
+public machine propagate_boundary_invokes(
+    machines: @[MachineReachInput],
+    machine_count: u64,
+    direct_callees: @[u64],
+    boundary_calls: @[u64],
+    boundaries: @[BoundaryReachInput],
+    boundary_count: u64,
+    boundary_invokes_pool: @[u64],
+    rows: @mutable [u64],
+    row_counts: @mutable [u64],
+    row_stride: u64,
+    slots: @mutable [ReachSlot],
+    links: @mutable [ReachLink],
+    scratch: @mutable [u64]
+) -> u64
+    requires machine_count <= machines.length && machine_count <= row_counts.length
+    requires boundary_count <= boundaries.length
+    requires machine_count <= slots.length && row_stride <= scratch.length
+{
+    propagate_service_reach(
+        machines,
+        machine_count,
+        direct_callees,
+        boundary_calls,
+        boundaries,
+        boundary_count,
+        boundary_invokes_pool,
+        rows,
+        row_counts,
+        row_stride,
+        slots,
+        links,
+        scratch
+    )
+}
