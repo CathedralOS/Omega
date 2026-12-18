@@ -3108,3 +3108,198 @@ public machine can_specialize_encoded_scalar_block(
             }
     }
 }
+
+// ---------------------------------------------------------------------------
+// 1:1 port of Rust `FunctionLatticeBuckets` intrusive `u32` bucket chain in
+// `encoded_scalar_specialization.rs` (replaces 4 `Vec<FlatMap>` tables).
+// ---------------------------------------------------------------------------
+
+public const LATTICE_BUCKET_EMPTY: u32 = 4294967295u32;
+
+public data LatticeBucketNode [copy] {
+    key: u32;
+    value: ConstLattice;
+    next: u32;
+}
+
+public data LatticeBucketJoinOutcome [copy] {
+    ok: bool;
+    changed: bool;
+    next_node_count: u64;
+}
+
+public machine lattice_buckets_init(
+    heads: @mutable [u32],
+    func_count: u64
+) -> bool {
+    transition func_count > heads.length {
+        true -> false,
+        false -> {
+            fill_heads(heads, func_count, 0u64);
+            true
+        }
+    }
+
+    machine fill_heads(
+        heads: @mutable [u32],
+        count: u64,
+        idx: u64
+    )
+        requires count <= heads.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                heads[idx] = LATTICE_BUCKET_EMPTY;
+                fill_heads(heads, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine lattice_buckets_get(
+    heads: @[u32],
+    nodes: @[LatticeBucketNode],
+    node_count: u64,
+    func_idx: u64,
+    key: u32
+) -> ConstLattice {
+    transition func_idx >= heads.length || node_count > nodes.length {
+        true -> const_bottom(),
+        false -> walk_get(nodes, node_count, heads[func_idx], key, node_count)
+    }
+
+    machine walk_get(
+        nodes: @[LatticeBucketNode],
+        node_count: u64,
+        cursor: u32,
+        key: u32,
+        budget: u64
+    ) -> ConstLattice
+        requires node_count <= nodes.length
+        terminates by budget
+    {
+        transition cursor == LATTICE_BUCKET_EMPTY || budget == 0u64 {
+            true -> const_bottom(),
+            false -> {
+                let idx: u64 = cursor as u64;
+                transition idx < node_count {
+                    false -> const_bottom(),
+                    true -> {
+                        let node: LatticeBucketNode = nodes[idx];
+                        transition node.key == key {
+                            true -> node.value,
+                            false -> walk_get(nodes, node_count, node.next, key, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lattice_buckets_join(
+    heads: @mutable [u32],
+    nodes: @mutable [LatticeBucketNode],
+    node_count: u64,
+    func_idx: u64,
+    key: u32,
+    incoming: ConstLattice
+) -> LatticeBucketJoinOutcome {
+    transition func_idx >= heads.length || node_count > nodes.length || nodes.length >= 4294967295u64 {
+        true -> LatticeBucketJoinOutcome { ok: false, changed: false, next_node_count: node_count },
+        false -> {
+            transition incoming.state == LATTICE_BOTTOM {
+                true -> LatticeBucketJoinOutcome { ok: true, changed: false, next_node_count: node_count },
+                false -> walk_join(heads, nodes, node_count, func_idx, heads[func_idx], key, incoming, node_count)
+            }
+        }
+    }
+
+    machine walk_join(
+        heads: @mutable [u32],
+        nodes: @mutable [LatticeBucketNode],
+        node_count: u64,
+        func_idx: u64,
+        cursor: u32,
+        key: u32,
+        incoming: ConstLattice,
+        budget: u64
+    ) -> LatticeBucketJoinOutcome
+        requires func_idx < heads.length && node_count <= nodes.length && nodes.length < 4294967295u64
+        terminates by budget
+    {
+        transition cursor == LATTICE_BUCKET_EMPTY {
+            true -> {
+                transition node_count < nodes.length {
+                    false -> LatticeBucketJoinOutcome { ok: false, changed: false, next_node_count: node_count },
+                    true -> {
+                        let prev_head: u32 = heads[func_idx];
+                        nodes[node_count] = LatticeBucketNode { key: key, value: incoming, next: prev_head };
+                        heads[func_idx] = node_count as u32;
+                        LatticeBucketJoinOutcome { ok: true, changed: true, next_node_count: node_count + 1u64 }
+                    }
+                }
+            },
+            false -> {
+                transition budget == 0u64 {
+                    true -> LatticeBucketJoinOutcome { ok: false, changed: false, next_node_count: node_count },
+                    false -> {
+                        let idx: u64 = cursor as u64;
+                        transition idx < node_count {
+                            false -> LatticeBucketJoinOutcome { ok: false, changed: false, next_node_count: node_count },
+                            true -> {
+                                let node: LatticeBucketNode = nodes[idx];
+                                transition node.key == key {
+                                    true -> {
+                                        let merged: ConstLattice = join_const_lattice(node.value, incoming);
+                                        transition const_lattice_equal(merged, node.value) {
+                                            true -> LatticeBucketJoinOutcome { ok: true, changed: false, next_node_count: node_count },
+                                            false -> {
+                                                nodes[idx] = LatticeBucketNode { key: node.key, value: merged, next: node.next };
+                                                LatticeBucketJoinOutcome { ok: true, changed: true, next_node_count: node_count }
+                                            }
+                                        }
+                                    },
+                                    false -> walk_join(heads, nodes, node_count, func_idx, node.next, key, incoming, budget - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lattice_buckets_poison_all(
+    nodes: @mutable [LatticeBucketNode],
+    node_count: u64
+) -> bool {
+    transition node_count > nodes.length {
+        true -> false,
+        false -> {
+            poison_loop(nodes, node_count, 0u64);
+            true
+        }
+    }
+
+    machine poison_loop(
+        nodes: @mutable [LatticeBucketNode],
+        count: u64,
+        idx: u64
+    )
+        requires count <= nodes.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                let n: LatticeBucketNode = nodes[idx];
+                nodes[idx] = LatticeBucketNode { key: n.key, value: const_top(), next: n.next };
+                poison_loop(nodes, count, idx + 1u64)
+            }
+        }
+    }
+}

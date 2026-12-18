@@ -1540,57 +1540,109 @@ pub(super) fn specialize_encoded_scalar_codecs(
 
 const MAX_INTERPROCEDURAL_WORKLIST_POPS: u8 = 8;
 
+const LATTICE_BUCKET_EMPTY: u32 = u32::MAX;
+
+/// Lazy flat intrusive `u32` bucket chain indexed by function ordinal,
+/// replacing `Vec<FlatMap<K, ConstLattice>>` with at most two contiguous
+/// allocations (and zero allocations when no non-`Bottom` entry is joined).
+struct FunctionLatticeBuckets<K> {
+    function_count: usize,
+    heads: Vec<u32>,
+    nodes: Vec<(K, ConstLattice, u32)>,
+}
+
+impl<K: Copy + Eq> FunctionLatticeBuckets<K> {
+    fn new(function_count: usize) -> Self {
+        Self {
+            function_count,
+            heads: Vec::new(),
+            nodes: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn get(&self, func_idx: usize, key: K) -> ConstLattice {
+        let Some(&head) = self.heads.get(func_idx) else {
+            return ConstLattice::Bottom;
+        };
+        let mut cursor = head;
+        while cursor != LATTICE_BUCKET_EMPTY {
+            let (node_key, val, next) = self.nodes[cursor as usize];
+            if node_key == key {
+                return val;
+            }
+            cursor = next;
+        }
+        ConstLattice::Bottom
+    }
+
+    /// Joins `incoming` into `(func_idx, key)` and returns `true` iff the
+    /// stored lattice value changed.
+    fn join(&mut self, func_idx: usize, key: K, incoming: ConstLattice) -> bool {
+        if incoming == ConstLattice::Bottom || func_idx >= self.function_count {
+            return false;
+        }
+        if self.heads.is_empty() {
+            self.heads.resize(self.function_count, LATTICE_BUCKET_EMPTY);
+        }
+        let mut cursor = self.heads[func_idx];
+        while cursor != LATTICE_BUCKET_EMPTY {
+            let (node_key, val, next) = self.nodes[cursor as usize];
+            if node_key == key {
+                let next_val = val.join(incoming);
+                if next_val != val {
+                    self.nodes[cursor as usize].1 = next_val;
+                    return true;
+                }
+                return false;
+            }
+            cursor = next;
+        }
+        let node_id =
+            u32::try_from(self.nodes.len()).expect("codec lattice bucket count fits in u32");
+        assert!(
+            node_id != LATTICE_BUCKET_EMPTY,
+            "codec lattice bucket sentinel overflow"
+        );
+        let prev_head = self.heads[func_idx];
+        self.nodes.push((key, incoming, prev_head));
+        self.heads[func_idx] = node_id;
+        true
+    }
+
+    fn poison_all(&mut self) {
+        for (_, val, _) in &mut self.nodes {
+            *val = ConstLattice::Top;
+        }
+    }
+}
+
 struct InterproceduralCodecLattices {
-    param_direct: Vec<FlatMap<RegisterViewId, ConstLattice>>,
-    param_deref8: Vec<FlatMap<RegisterViewId, ConstLattice>>,
-    incoming_direct8: Vec<FlatMap<u32, ConstLattice>>,
-    incoming_deref8: Vec<FlatMap<u32, ConstLattice>>,
+    param_direct: FunctionLatticeBuckets<RegisterViewId>,
+    param_deref8: FunctionLatticeBuckets<RegisterViewId>,
+    incoming_direct8: FunctionLatticeBuckets<u32>,
+    incoming_deref8: FunctionLatticeBuckets<u32>,
     failed_closed: bool,
 }
 
 impl InterproceduralCodecLattices {
     fn new(function_count: usize, allocate_tables: bool) -> Self {
-        if allocate_tables {
-            Self {
-                param_direct: vec![FlatMap::new(); function_count],
-                param_deref8: vec![FlatMap::new(); function_count],
-                incoming_direct8: vec![FlatMap::new(); function_count],
-                incoming_deref8: vec![FlatMap::new(); function_count],
-                failed_closed: false,
-            }
-        } else {
-            Self {
-                param_direct: Vec::new(),
-                param_deref8: Vec::new(),
-                incoming_direct8: Vec::new(),
-                incoming_deref8: Vec::new(),
-                failed_closed: false,
-            }
+        let count = if allocate_tables { function_count } else { 0 };
+        Self {
+            param_direct: FunctionLatticeBuckets::new(count),
+            param_deref8: FunctionLatticeBuckets::new(count),
+            incoming_direct8: FunctionLatticeBuckets::new(count),
+            incoming_deref8: FunctionLatticeBuckets::new(count),
+            failed_closed: false,
         }
     }
 
     fn poison_all(&mut self) {
         self.failed_closed = true;
-        for table in &mut self.param_direct {
-            for val in table.values_mut() {
-                *val = ConstLattice::Top;
-            }
-        }
-        for table in &mut self.param_deref8 {
-            for val in table.values_mut() {
-                *val = ConstLattice::Top;
-            }
-        }
-        for table in &mut self.incoming_direct8 {
-            for val in table.values_mut() {
-                *val = ConstLattice::Top;
-            }
-        }
-        for table in &mut self.incoming_deref8 {
-            for val in table.values_mut() {
-                *val = ConstLattice::Top;
-            }
-        }
+        self.param_direct.poison_all();
+        self.param_deref8.poison_all();
+        self.incoming_direct8.poison_all();
+        self.incoming_deref8.poison_all();
     }
 }
 
@@ -1614,12 +1666,7 @@ fn resolve_qword(
                 return if lattices.failed_closed || externally_callable[f_idx] {
                     ConstLattice::Top
                 } else {
-                    lattices
-                        .param_direct
-                        .get(f_idx)
-                        .and_then(|table| table.get(&view))
-                        .copied()
-                        .unwrap_or(ConstLattice::Bottom)
+                    lattices.param_direct.get(f_idx, view)
                 };
             }
             QwordSource::EntryDeref8(view) => {
@@ -1631,12 +1678,7 @@ fn resolve_qword(
                 {
                     ConstLattice::Top
                 } else {
-                    lattices
-                        .param_deref8
-                        .get(f_idx)
-                        .and_then(|table| table.get(&view))
-                        .copied()
-                        .unwrap_or(ConstLattice::Bottom)
+                    lattices.param_deref8.get(f_idx, view)
                 };
             }
             QwordSource::IncomingDirect8(param_idx) => {
@@ -1648,12 +1690,7 @@ fn resolve_qword(
                 {
                     ConstLattice::Top
                 } else {
-                    lattices
-                        .incoming_direct8
-                        .get(f_idx)
-                        .and_then(|table| table.get(&param_idx))
-                        .copied()
-                        .unwrap_or(ConstLattice::Bottom)
+                    lattices.incoming_direct8.get(f_idx, param_idx)
                 };
             }
             QwordSource::IncomingDeref8(param_idx) => {
@@ -1665,12 +1702,7 @@ fn resolve_qword(
                 {
                     ConstLattice::Top
                 } else {
-                    lattices
-                        .incoming_deref8
-                        .get(f_idx)
-                        .and_then(|table| table.get(&param_idx))
-                        .copied()
-                        .unwrap_or(ConstLattice::Bottom)
+                    lattices.incoming_deref8.get(f_idx, param_idx)
                 };
             }
             QwordSource::LocalSlot(slot, off) => {
@@ -1829,13 +1861,7 @@ fn propagate_interprocedural_const_lattices(
                         )
                     },
                 );
-                let cur_direct = lattices.param_direct[callee]
-                    .get(&view)
-                    .copied()
-                    .unwrap_or(ConstLattice::Bottom);
-                let next_direct = cur_direct.join(direct_val);
-                if next_direct != cur_direct {
-                    lattices.param_direct[callee].insert(view, next_direct);
+                if lattices.param_direct.join(callee, view, direct_val) {
                     callee_changed = true;
                 }
 
@@ -1853,13 +1879,7 @@ fn propagate_interprocedural_const_lattices(
                         )
                     },
                 );
-                let cur_deref8 = lattices.param_deref8[callee]
-                    .get(&view)
-                    .copied()
-                    .unwrap_or(ConstLattice::Bottom);
-                let next_deref8 = cur_deref8.join(deref8_val);
-                if next_deref8 != cur_deref8 {
-                    lattices.param_deref8[callee].insert(view, next_deref8);
+                if lattices.param_deref8.join(callee, view, deref8_val) {
                     callee_changed = true;
                 }
             }
@@ -1889,13 +1909,7 @@ fn propagate_interprocedural_const_lattices(
                                     ),
                                     QwordLattice::Bottom | QwordLattice::Top => ConstLattice::Top,
                                 };
-                                let cur = lattices.incoming_direct8[callee]
-                                    .get(&arg_idx)
-                                    .copied()
-                                    .unwrap_or(ConstLattice::Bottom);
-                                let next = cur.join(val);
-                                if next != cur {
-                                    lattices.incoming_direct8[callee].insert(arg_idx, next);
+                                if lattices.incoming_direct8.join(callee, arg_idx, val) {
                                     callee_changed = true;
                                 }
                             }
@@ -1920,13 +1934,7 @@ fn propagate_interprocedural_const_lattices(
                                     orig,
                                 )
                             });
-                            let cur = lattices.incoming_deref8[callee]
-                                .get(&arg_idx)
-                                .copied()
-                                .unwrap_or(ConstLattice::Bottom);
-                            let next = cur.join(val);
-                            if next != cur {
-                                lattices.incoming_deref8[callee].insert(arg_idx, next);
+                            if lattices.incoming_deref8.join(callee, arg_idx, val) {
                                 callee_changed = true;
                             }
                         }
@@ -2145,8 +2153,8 @@ mod view_mutation_worklist_tests {
         );
         assert!(lattices_cap.failed_closed);
         assert_eq!(
-            lattices_cap.param_direct[leaf_idx].get(&v0),
-            Some(&ConstLattice::Top)
+            lattices_cap.param_direct.get(leaf_idx, v0),
+            ConstLattice::Top
         );
         assert_eq!(
             resolve_qword(
@@ -2206,9 +2214,9 @@ mod view_mutation_worklist_tests {
         let externally_callable = vec![false];
         let local_safe = vec![FlatSet::new()];
         let mut lattices = super::InterproceduralCodecLattices::new(1, true);
-        lattices.param_deref8[0].insert(v0, ConstLattice::Const(4));
-        lattices.incoming_direct8[0].insert(1, ConstLattice::Const(2));
-        lattices.incoming_deref8[0].insert(2, ConstLattice::Const(8));
+        lattices.param_deref8.join(0, v0, ConstLattice::Const(4));
+        lattices.incoming_direct8.join(0, 1, ConstLattice::Const(2));
+        lattices.incoming_deref8.join(0, 2, ConstLattice::Const(8));
 
         let empty_mutated = vec![FlatSet::new()];
         assert_eq!(
@@ -2297,14 +2305,39 @@ mod view_mutation_worklist_tests {
     }
 
     #[test]
+    fn function_lattice_buckets_lazy_join_poison_and_fail_closed() {
+        let mut buckets: super::FunctionLatticeBuckets<u32> = super::FunctionLatticeBuckets::new(3);
+        assert!(buckets.heads.is_empty());
+        assert_eq!(buckets.get(0, 7), ConstLattice::Bottom);
+        assert!(!buckets.join(0, 7, ConstLattice::Bottom));
+        assert!(!buckets.join(3, 7, ConstLattice::Const(4)));
+        assert!(buckets.heads.is_empty());
+
+        // Bottom -> Const(4) -> Const(4) (idempotent) -> Const(8) (widens to Top).
+        assert!(buckets.join(1, 7, ConstLattice::Const(4)));
+        assert!(!buckets.join(1, 7, ConstLattice::Const(4)));
+        assert_eq!(buckets.get(1, 7), ConstLattice::Const(4));
+        assert!(buckets.join(1, 9, ConstLattice::Const(2)));
+        assert_eq!(buckets.get(1, 9), ConstLattice::Const(2));
+        assert!(buckets.join(1, 7, ConstLattice::Const(8)));
+        assert_eq!(buckets.get(1, 7), ConstLattice::Top);
+        assert!(!buckets.join(1, 7, ConstLattice::Const(4)));
+
+        // poison_all widens every populated node in one flat sweep.
+        buckets.poison_all();
+        assert_eq!(buckets.get(1, 9), ConstLattice::Top);
+        assert_eq!(buckets.get(2, 9), ConstLattice::Bottom);
+    }
+
+    #[test]
     fn resolve_ptr_deref8_distinguishes_incoming_direct_from_incoming_deref() {
         let analyses = vec![empty_func_analysis()];
         let externally_callable = vec![false];
         let local_safe = vec![FlatSet::new()];
         let mutated = vec![FlatSet::new()];
         let mut lattices = super::InterproceduralCodecLattices::new(1, true);
-        lattices.incoming_direct8[0].insert(0, ConstLattice::Const(2));
-        lattices.incoming_deref8[0].insert(0, ConstLattice::Const(8));
+        lattices.incoming_direct8.join(0, 0, ConstLattice::Const(2));
+        lattices.incoming_deref8.join(0, 0, ConstLattice::Const(8));
 
         assert_eq!(
             resolve_ptr_deref8(
