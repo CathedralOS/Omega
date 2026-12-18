@@ -149,10 +149,10 @@ machine valid_event(
 public data Targeted {
     target: u8;
     original: |tickets|::Receiver;
-    selections: Executed;
+    requests: Executed;
 }
 
-// Verify the whole returned sequence before projecting a target. An invalid
+// Verify the whole returned sequence before retaining Product requests. An invalid
 // row for another platform must not disappear behind a target filter.
 public machine for_target(
     companion: @|source|::Companions,
@@ -165,7 +165,7 @@ public machine for_target(
 ) -> bool {
     output.target = |catalog|::TARGET_NONE;
     output.original = |tickets|::Receiver { .. };
-    clear(@mutable output.selections);
+    clear(@mutable output.requests);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
     let count: u64 = retained.count;
     transition {
@@ -179,14 +179,14 @@ public machine for_target(
         count == 0 && (retained.owner.invocation != 0 || retained.names.count != 0 || retained.names.byte_len != 0) -> false,
         count != 0 && !|tickets|::returned_to(@host.roots, retained.owner) -> false,
         !matches(@companion.providers, @host.roots.providers[..count], retained, 0) -> false,
-        !project(retained, target, @mutable output.selections, 0) -> {
-            clear(@mutable output.selections);
+        !retain_product(retained, @mutable output.requests, 0) -> {
+            clear(@mutable output.requests);
             false
         },
         _ -> {
             output.target = target;
             output.original = original;
-            output.selections.owner = owner;
+            output.requests.owner = owner;
             true
         }
     }
@@ -257,9 +257,17 @@ machine matches(
     }
 }
 
-machine project(
+// Resolve declarations in every Product request. Only the matching
+// target contributes implementation edges to this checked program.
+public machine applies(
+    row: Selection,
+    target: u8
+) -> bool {
+    (row.scope in |tickets|::ProviderScope::Product) && target < |catalog|::TARGET_COUNT && (row.target == |catalog|::TARGET_NONE || row.target == target)
+}
+
+machine retain_product(
     input: @Executed,
-    target: u8,
     output: @mutable Executed,
     cursor: u64
 ) -> bool
@@ -273,9 +281,8 @@ machine project(
             let row: Selection = input.rows[cursor];
             transition {
                 // A test-only provider cannot enter the Product roster.
-                (row.scope in |tickets|::ProviderScope::Product) && (row.target == |catalog|::TARGET_NONE || row.target == target) && !append(@input.names, row, output) ->
-                    false,
-                _ -> project(input, target, output, cursor + 1)
+                (row.scope in |tickets|::ProviderScope::Product) && !append(@input.names, row, output) -> false,
+                _ -> retain_product(input, output, cursor + 1)
             }
         }
     }

@@ -1,3 +1,4 @@
+use product/provider_declarations.omg as providers;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -179,6 +180,19 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
     page.source_id.index = 4;
     page.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
     check(|bytes|::bytes_equal(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, @names), "app"));
+    mutable files: [|custody|::SourceFile; 2] = [page, page];
+    files[0].source_id.index = 0;
+    files[0].path.start = 15;
+    files[1].source_id.index = 1;
+    match |providers|::select(pool, @build, @items[..], @members[..], operand, @names, pool, @files[..]) {
+        |providers|::Page::Selected { index, alias } -> check(index == 1 && alias.start == 33 && alias.end == 36),
+        _ -> check(false)
+    };
+    files[1].has_package_identity = true;
+    check(|providers|::select(pool, @build, @items[..], @members[..], operand, @names, pool, @files[..]) in |providers|::Page::Refused);
+    files[1].has_package_identity = false;
+    files[0].path.start = 0;
+    check(|providers|::select(pool, @build, @items[..], @members[..], operand, @names, pool, @files[..]) in |providers|::Page::Refused);
     page.path.start = 15;
     check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, @names).length == 0);
     page.path.start = 30;

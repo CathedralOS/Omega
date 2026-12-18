@@ -40,6 +40,7 @@ use project_build/bound_product.omg as bound;
 use {build_entry}/product/local_product.omg as local;
 use commands/packages/toolchain.omg;
 use {source_admission}/custody.omg;
+use project_build/provider_declarations.omg as providers;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use arguments/build_inputs.omg as capture;
 use project_build/activation.omg;
@@ -479,6 +480,28 @@ public machine check_product<'stage>(
     crashes? Trap
     crashes? Abort
 {
+    let loaded: SourceCheck = blocks? lower_product(origin, source, logical_path, prefix, inventory, inputs, workspace);
+    check_lowered_product(loaded, source, logical_path, inputs, workspace)
+}
+
+// Pending means the entry and its pages have been lowered. A bound
+// Product resolves its Build selections here, before Stage 06 checks
+// calls through those members.
+machine lower_product<'stage>(
+    origin: |build_sources|::Origin<'stage>,
+    source: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    inputs: @mutable |build_sources|::Workspace,
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> SourceCheck
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
     workspace.verdict.admitted = false;
     transition {
         logical_path.length == 0 -> SourceCheck::InvalidImports,
@@ -512,22 +535,35 @@ public machine check_product<'stage>(
                             transition {
                                 !|frontend|::load_application_entry(@inputs.entry_binding, @inputs.typed_pages[0], @inputs.prepared_pages[0], workspace) ->
                                     SourceCheck::InvalidImports,
-                                !|frontend|::admit_product_lowering_before_check(!|ir|::is_ok(@workspace.lowered)) || !|frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) ->
-                                    finished(
-                                        source,
-                                        |frontend|::ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal },
-                                        @workspace.lowered
-                                    ),
-                                _ -> {
-                                    unused_imports(source, logical_path, @workspace.parsed.roots, 0);
-                                    warn_pages(inputs, 1);
-                                    finished(source, |frontend|::ParseThroughCheckResult::Complete, @workspace.lowered)
-                                }
+                                _ -> SourceCheck::Pending
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+machine check_lowered_product(
+    loaded: SourceCheck,
+    source: @[u8],
+    logical_path: @[u8],
+    inputs: @|build_sources|::Workspace,
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> SourceCheck
+    reaches |process|::StandardError
+{
+    transition {
+        !(loaded in SourceCheck::Pending) -> loaded,
+        !|ir|::is_ok(@workspace.lowered) ->
+            finished(source, |frontend|::ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal }, @workspace.lowered),
+        !|frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) ->
+            finished(source, |frontend|::ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal }, @workspace.lowered),
+        _ -> {
+            unused_imports(source, logical_path, @workspace.parsed.roots, 0);
+            warn_pages(inputs, 1);
+            finished(source, |frontend|::ParseThroughCheckResult::Complete, @workspace.lowered)
         }
     }
 }
@@ -3282,26 +3318,41 @@ machine prepare_bound_member(
             let body: |custody|::TextSpan = product.files.files[0].source;
             let used: u64 = product.files.used;
             transition {
-                alias.start > inputs.pool.length || alias.len > inputs.pool.length - alias.start -> |bound|::Preparation::InvalidAlias,
+                inputs.source_length > inputs.pool.length || alias.start > inputs.pool.length || alias.len > inputs.pool.length - alias.start ->
+                    |bound|::Preparation::InvalidAlias,
                 used > product.pool.length || body.start >= used || body.len != used - body.start -> |bound|::Preparation::InvalidSource,
                 path.start != 0 || path.len == 0 || path.len != body.start -> |bound|::Preparation::InvalidSource,
                 _ -> {
                     let source: @[u8] = @product.pool[body.start..used];
                     let prepared: |bound|::Preparation = match {
-                        product.checked.verdict.admitted -> |bound|::Preparation::Ready,
+                        product.checked.verdict.admitted && product.planning.providers.requests.count == 0 -> |bound|::Preparation::Ready,
                         !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) -> |bound|::Preparation::InvalidEncoding,
                         !(|syntax|::parse_page(source, 0, 1, false, @mutable product.checked.parsed) in |syntax|::ParseResult::Complete) ->
                             |bound|::Preparation::ParseFailed,
                         _ -> {
-                            match blocks? check_product(
-                                    |build_sources|::bound(inputs, frozen),
-                                    source,
-                                    @product.pool[..path.len],
-                                    prefix,
-                                    inventory,
+                            let logical_path: @[u8] = @product.pool[..path.len];
+                            let loaded: SourceCheck = blocks? lower_product(
+                                |build_sources|::bound(inputs, frozen),
+                                source,
+                                logical_path,
+                                prefix,
+                                inventory,
+                                pages,
+                                @mutable product.checked
+                            );
+                            match loaded in SourceCheck::Pending && !|providers|::bind(
+                                    inputs,
+                                    roots,
+                                    @product.planning.providers,
                                     pages,
-                                    @mutable product.checked
+                                    @product.checked.resolved,
+                                    @product.checked.typed,
+                                    @mutable product.checked.lowered
                                 ) {
+                                true -> |ir|::record_refusal(@mutable product.checked.lowered, |ir|::LOWER_REFUSAL_MACHINE_SUPPLY, 0, 0, 0),
+                                false -> {}
+                            };
+                            match check_lowered_product(loaded, source, logical_path, pages, @mutable product.checked) {
                                 SourceCheck::Finished { outcome,.. } -> {
                                     match {
                                         !(outcome in |frontend|::ParseThroughCheckResult::Complete) -> |bound|::Preparation::CheckFailed { outcome: outcome },
@@ -3344,7 +3395,17 @@ machine finish_application(
 {
     transition planned {
         |local|::PlanResult::InvalidDependencies { reason } -> fail_child(command, display_path, child_reason(reason)),
-        |local|::PlanResult::NeedsProviders -> fail_child(command, display_path, "Build inputs still require Product provider admission"),
+        |local|::PlanResult::NeedsProviders -> {
+            // Stage 06 must see the provider edges before checking the
+            // caller. Target supply is still required before publication.
+            let prepared: |bound|::Preparation = blocks? prepare_bound_member(inputs, @parsed.roots, inventory, prefix, target, pages, frozen, product);
+            product.machine_id = 0;
+            match prepared {
+                |bound|::Preparation::CheckFailed { outcome as refusal } -> report_member_check(command, prefix, product, refusal),
+                |bound|::Preparation::Ready -> fail_child(command, display_path, "Build inputs still require Product provider admission"),
+                _ -> fail_child(command, display_path, |bound|::preparation_message(prepared))
+            }
+        },
         |local|::PlanResult::NeedsPackages -> fail_child(command, display_path, "Build inputs still require package and provider admission"),
         |local|::PlanResult::InvalidCount -> {
             mutable message: [u8; 8192];

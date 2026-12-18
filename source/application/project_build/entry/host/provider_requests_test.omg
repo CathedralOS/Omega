@@ -355,24 +355,27 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     };
     mutable output: |returned|::Targeted;
     check(linux(buffers, original, @mutable output));
-    check(output.target == |catalog|::TARGET_LINUX_X86_64 && output.selections.count == 2 && output.selections.owner.invocation == 9);
-    let common: |returned|::Selection = output.selections.rows[0];
-    let selected: |returned|::Selection = output.selections.rows[1];
+    check(output.target == |catalog|::TARGET_LINUX_X86_64 && output.requests.count == 3 && output.requests.owner.invocation == 9);
+    let common: |returned|::Selection = output.requests.rows[0];
+    let selected: |returned|::Selection = output.requests.rows[2];
+    check(|returned|::applies(common, output.target) && |returned|::applies(selected, output.target));
+    check(output.requests.rows[1].execution == 1 && !|returned|::applies(output.requests.rows[1], output.target));
+    check(!|returned|::applies(buffers.session.providers.rows[3], output.target));
     check(common.site == 2 && common.execution == 0 && common.target == |catalog|::TARGET_NONE && common.mode == |catalog|::COMP_MODE_INDEPENDENT);
     check(selected.site == 0 && selected.execution == 2 && selected.target == |catalog|::TARGET_LINUX_X86_64 && selected.mode == |catalog|::COMP_MODE_FUSED);
     check(selected.request.source_span.source_id == 3 && selected.request.provider.written.start == 48);
-    check(|symbols|::name_equals(@output.selections.names, selected.request.subject.name, "|time_host|::TimeHost"));
-    check(|symbols|::name_equals(@output.selections.names, selected.request.provider.name, "|linux_x86_64_time_host|::LinuxX8664TimeHost"));
+    check(|symbols|::name_equals(@output.requests.names, selected.request.subject.name, "|time_host|::TimeHost"));
+    check(|symbols|::name_equals(@output.requests.names, selected.request.provider.name, "|linux_x86_64_time_host|::LinuxX8664TimeHost"));
 
     buffers.session.providers.rows[3].scope = |tickets|::ProviderScope::Product;
     check(!linux(buffers, original, @mutable output));
     buffers.session.providers.rows[3].scope = |tickets|::ProviderScope::Group { registration: 0 };
 
-    // Even the discarded Windows execution must still match the publication.
+    // Even the inactive Windows execution must still match the publication.
     let skipped: |returned|::Selection = buffers.session.providers.rows[1];
     buffers.session.providers.rows[1].request.provider.written.end = 1;
     check(!linux(buffers, original, @mutable output));
-    check(output.selections.count == 0 && output.selections.names.byte_len == 0 && output.target == |catalog|::TARGET_NONE);
+    check(output.requests.count == 0 && output.requests.names.byte_len == 0 && output.target == |catalog|::TARGET_NONE);
     buffers.session.providers.rows[1] = skipped;
     buffers.session.providers.rows[1].site = 0;
     check(!linux(buffers, original, @mutable output));
@@ -400,7 +403,7 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     check(linux(buffers, original, @mutable output));
     |installed|::clear(@mutable buffers.session);
     buffers.companion.providers.names.bytes[0] = 0;
-    check(|symbols|::name_equals(@output.selections.names, selected.request.subject.name, "|time_host|::TimeHost"));
+    check(|symbols|::name_equals(@output.requests.names, selected.request.subject.name, "|time_host|::TimeHost"));
     check(!linux(buffers, original, @mutable output));
-    check(output.selections.owner.invocation == 0 && output.selections.count == 0);
+    check(output.requests.owner.invocation == 0 && output.requests.count == 0);
 }

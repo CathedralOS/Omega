@@ -1,3 +1,4 @@
+use driver/source_batch/provider_members.omg as providers;
 use {omega_source}/source.omg as src;
 use source_to_psi_envelope.omg as envelope;
 use {checked_program}/checked_program_verdict.omg as verdict;
@@ -77,11 +78,22 @@ machine prepare_pair(
         true -> |custody|::SOURCE_ORIGIN_TOOLCHAIN,
         false -> |custody|::SOURCE_ORIGIN_USER
     };
+    prepare_files(bytes, @bytes[..split], @files[..], pair);
+}
+
+machine prepare_files(
+    bytes: @[u8],
+    entry: @[u8],
+    files: @[|custody|::SourceFile],
+    pair: @mutable PreparedPair
+)
+    crashes? Trap
+{
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pair.pages[..]) in |batch|::BatchResult::Complete);
+    check(|batch|::parse_selected(files, bytes, @all, 5u32, @mutable pair.pages[..]) in |batch|::BatchResult::Complete);
     check(|resolve_batch|::resolve_module_pages(bytes, @pair.pages[..], @mutable pair.bindings[..], @mutable pair.symbols) in |resolve_batch|::ModuleResult::Complete);
     check(|type_batch|::type_with_entry(
-        @bytes[..split],
+        entry,
         @pair.pages[0].parsed.roots,
         @pair.bindings[0],
         bytes,
@@ -112,8 +124,17 @@ machine lower_pair(
 ) -> |lower|::ModuleResult
     requires split <= bytes.length
 {
+    lower_files(bytes, @bytes[..split], pair, program)
+}
+
+machine lower_files(
+    bytes: @[u8],
+    entry: @[u8],
+    pair: @mutable PreparedPair,
+    program: @mutable |ir|::LoweredProgram
+) -> |lower|::ModuleResult {
     |lower|::lower_with_entry(
-        @bytes[..split],
+        entry,
         @pair.pages[0].parsed,
         @pair.bindings[0],
         bytes,
@@ -131,6 +152,71 @@ machine lower_pair(
 public trait ImportedApplicationTests {
     machine run()
         crashes? Trap;
+}
+
+public machine test_selected_provider_binds_only_its_lowered_members()
+    satisfies ImportedApplicationTests::run
+    crashes? Trap
+{
+    check_provider_pair(
+        "boundary trait Provider { machine get() -> u64 reaches none; } Actual satisfies Provider { machine get() -> u64 { 100u64 } } Other satisfies Provider { machine get() -> u64 { 200u64 } } machine main() -> u64 reaches Provider { Provider::get() }",
+        "machine unused() {}",
+        0
+    );
+}
+
+public machine test_imported_provider_keeps_its_declaration_page()
+    satisfies ImportedApplicationTests::run
+    crashes? Trap
+{
+    check_provider_pair(
+        "use helper.omg as selected; machine main() -> u64 reaches |selected|::Provider { |selected|::Provider::get() }",
+        "public boundary trait Provider { machine get() -> u64 reaches none; } public Actual satisfies Provider { machine get() -> u64 { 100u64 } } public Other satisfies Provider { machine get() -> u64 { 200u64 } }",
+        1
+    );
+}
+
+machine check_provider_pair(
+    entry: @[u8],
+    helper: @[u8],
+    page: u64
+)
+    requires page < 2
+    crashes? Trap
+{
+    mutable pool: [u8; 1024];
+    mutable cursor: u64 = 0;
+    mutable files: [|custody|::SourceFile; 2];
+    let user: u8 = |custody|::SOURCE_ORIGIN_USER;
+    files[0] = append_batch_file(@mutable pool[..], @mutable cursor, 0, "app", "app/main.omg", entry, user);
+    files[1] = append_batch_file(@mutable pool[..], @mutable cursor, 1, "app", "app/helper.omg", helper, user);
+    let bytes: @[u8] = @pool[..];
+    mutable pair: PreparedPair;
+    prepare_files(bytes, entry, @files[..], @mutable pair);
+    mutable program: |ir|::LoweredProgram;
+    check(lower_files(bytes, entry, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+    let subject: u32 = pair.bindings[page].root_syms[0];
+    let actual: u32 = pair.bindings[page].root_syms[1];
+    let other: u32 = pair.bindings[page].root_syms[2];
+    let provider: u64 = actual as u64;
+    check(provider > 0 && provider <= pair.symbols.implementation_heads.length);
+    check(pair.symbols.implementation_heads[provider - 1].source_id == page);
+    check(program.boundary_provider_selection_count == 0);
+    check(|providers|::bind(@pair.symbols, @pair.typed, @mutable program, subject, actual));
+    check(program.boundary_provider_selection_count == 1);
+    let row: |ir|::BoundaryProviderSelection = program.boundary_provider_selections[0];
+    check(row.requirement_member != 0);
+    let id: u64 = row.provider_machine as u64;
+    check(id > 0 && id <= program.machines.length && id <= (program.machine_count as u64));
+    check(id <= program.machine_requirement.length && program.machine_requirement[id - 1] == row.requirement_member);
+    let symbol: u64 = program.machines[id - 1].sym_id as u64;
+    check(symbol > 0 && symbol <= pair.symbols.symbol_parent.length && pair.symbols.symbol_parent[symbol - 1] == actual);
+    check(|providers|::bind(@pair.symbols, @pair.typed, @mutable program, subject, actual));
+    check(!|providers|::bind(@pair.symbols, @pair.typed, @mutable program, subject, other));
+    check(program.boundary_provider_selection_count == 1 && program.boundary_provider_selections[0].provider_machine == row.provider_machine);
+    mutable checked: |verdict|::CheckedProgramVerdict;
+    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    check(|checking|::is_admitted(@checked));
 }
 
 public machine test_checked_application_uses_the_selected_entry_alias()

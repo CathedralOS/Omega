@@ -1,0 +1,130 @@
+// Resolve the Build's selected providers after loading the Product page.
+// Stage 06 uses the resulting requirement-to-machine edges for call progress.
+use project_build/build_sources.omg as sources;
+use {compiler_source_to_psi}/driver/source_batch/provider_members.omg as members;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {build_entry}/activation/returned_providers.omg as providers;
+use {build_entry}/product/provider_declarations.omg as declarations;
+use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+public machine bind(
+    build: @|sources|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    policy: @|providers|::Targeted,
+    pages: @|sources|::Workspace,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    let count: u64 = policy.requests.count;
+    transition {
+        count == 0 -> true,
+        !|ir|::is_ok(program) || !|types|::is_ok(typed) || !|symbols|::is_ok(resolved) -> false,
+        pages.entry_binding.headers_only || pages.entry_binding.module_scope != |symbols|::ROOT_SYMBOL || resolved.active_module != |symbols|::ROOT_SYMBOL ->
+            false,
+        program.boundary_provider_selection_count != 0 || count > policy.requests.rows.length || policy.requests.owner.invocation == 0 -> false,
+        _ -> visit(build, roots, policy, pages, resolved, typed, program, 0)
+    }
+}
+
+machine visit(
+    build: @|sources|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    policy: @|providers|::Targeted,
+    pages: @|sources|::Workspace,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    index: u64
+) -> bool
+    requires index <= policy.requests.count
+    terminates by policy.requests.count - index
+{
+    transition {
+        index == policy.requests.count -> true,
+        index >= policy.requests.rows.length -> false,
+        _ -> {
+            let row: |providers|::Selection = policy.requests.rows[index];
+            let selected: |declarations|::Resolution = lookup(build, roots, policy, row, pages, resolved);
+            transition selected {
+                |declarations|::Resolution::Selected { subject, provider } -> {
+                    transition {
+                        |providers|::applies(row, policy.target) && !|members|::bind(resolved, typed, program, subject, provider) -> false,
+                        _ -> visit(build, roots, policy, pages, resolved, typed, program, index + 1)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine lookup(
+    build: @|sources|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    policy: @|providers|::Targeted,
+    row: |providers|::Selection,
+    pages: @|sources|::Workspace,
+    resolved: @|symbols|::ResolvedSyntaxSideTable
+) -> |declarations|::Resolution {
+    let n: u64 = pages.retained;
+    let count: u64 = roots.import_count;
+    let used: u64 = roots.used as u64;
+    let length: u64 = build.source_length;
+    transition {
+        length == 0 || length > build.pool.length || build.files[0].source.start != 0 || build.files[0].source.len != length ->
+            |declarations|::Resolution::InvalidSubject,
+        count > roots.imports.length || used > roots.members.length || n == 0 || n > pages.files.length || n > pages.prepared.file_count ->
+            |declarations|::Resolution::InvalidSubject,
+        _ -> {
+            let selected: |declarations|::Page = |declarations|::select(
+                @build.pool[..],
+                @build.files[0],
+                @roots.imports[..count],
+                @roots.members[..used],
+                row.request,
+                @policy.requests.names,
+                @pages.pool[..],
+                @pages.files[..n]
+            );
+            transition selected {
+                |declarations|::Page::Refused -> |declarations|::Resolution::InvalidSubject,
+                |declarations|::Page::Selected { index, alias } -> {
+                    transition {
+                        index >= n || index > pages.additional_bindings.length || alias.start >= alias.end || alias.end > length ->
+                            |declarations|::Resolution::InvalidSubject,
+                        _ -> {
+                            let source: @[u8] = @build.pool[..length];
+                            let name: @[u8] = @build.pool[alias.start..alias.end];
+                            let id: u64 = build.files[0].source_id.index;
+                            transition index == 0 {
+                                true -> resolve_page(source, id, name, row, @policy.requests.names, resolved, index, @pages.entry_binding),
+                                false -> resolve_page(source, id, name, row, @policy.requests.names, resolved, index, @pages.additional_bindings[index - 1])
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_page(
+    source: @[u8],
+    id: u64,
+    alias: @[u8],
+    row: |providers|::Selection,
+    names: @|symbols|::NamePool,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    index: u64,
+    page: @|resolution|::ResolvedPage
+) -> |declarations|::Resolution {
+    transition {
+        page.headers_only || page.source_id != index || page.generation == 0 || (page.module_scope == |symbols|::ROOT_SYMBOL) != (index == 0) ->
+            |declarations|::Resolution::InvalidSubject,
+        _ -> |declarations|::resolve(source, id, alias, row.request, names, resolved, page.source_id, page.module_scope, @page.root_syms[..])
+    }
+}

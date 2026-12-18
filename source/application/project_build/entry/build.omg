@@ -2,6 +2,7 @@ use {omega}/build/dependency.omg;
 use product/imported_member_test.omg as imported;
 use product/query_answers_test.omg as query_answers;
 use product/local_product_test.omg as local;
+use product/provider_declarations_test.omg as provider_names;
 use product/product_imports_test.omg as deferred;
 use product/native_service_test.omg as contracts;
 use product/native_imports_test.omg as native_selection;
@@ -139,6 +140,7 @@ machine build(
     _ = builder.tests.group::<|imported|::ImportedMemberTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|query_answers|::QueryAnswerTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|local|::LocalProductTests::run, |imported|::with_product>();
+    _ = builder.tests.group::<|provider_names|::ProviderDeclarationTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|local|::LocalPlanTests::run>();
     _ = builder.tests.group::<|local|::LocalCaptureTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|deferred|::ProductImportTests::run>();
